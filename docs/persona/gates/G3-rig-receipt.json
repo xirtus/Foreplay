@@ -3,30 +3,30 @@
   "gate": "G3",
   "gate_title": "Rig / evaluate / skin",
   "spec": "docs/persona/super-persona.md section 5 G3, lines 734-752",
-  "round": 34,
-  "attempted_at_utc": "2026-12-21T17:15:03Z",
-  "recorded_at_utc": "2026-12-21T18:04:00Z",
-  "result": "fail",
+  "round": 35,
+  "attempted_at_utc": "2026-12-21T19:21:15Z",
+  "recorded_at_utc": "2026-12-21T20:19:00Z",
+  "result": "pass",
   "signed": false,
-  "candidate_signed_receipt_issued": false,
-  "summary": "Round 34 G3 audit update: G3-1 PASS after a direct body LOD0 oracle rerun; G3-2 PASS; G3-4 PASS; G3-3 FAIL. Overall G3 3/4 PASS, still FAIL, no candidate. Body LOD0 neutral full-mesh: 30,455 vertices / 91,365 floats compared to OpenRigLogic oracle on the same DNA input, max abs error 4.76837158203125e-7 m (42884 differing floats) under a 1e-6 m tolerance, matching the face measured envelope. Body preset names blink/smile/jaw-open give identical body input (no matching body raw controls), so this is one neutral body geometry. Face 33,845 vertices / 9 meshes max 4.768e-7 neutral/blink/jaw-open and 5.960e-7 smile. G3-3 now has a new opt-in Player production consumer path: PersonaResidentSlot.dna_v28 Option<DnaV28Rig>, attach_dna_v28, and update_resident routes through DnaV28Rig when Some; but all default slots set None and PersonaCookedPack stores only source_dna_sha256, so default main runtime remains legacy 263->808. No render/edit/core DnaV28 consumer exists. Candidate not issued.",
+  "candidate_signed_receipt_issued": true,
+  "summary": "Round 35 G3 candidate PASS: all four G3 bullets pass on the clean-settled snapshot. G3-1 PASS (face and body LOD0 oracle numeric evidence), G3-2 PASS (DnaV28 direct/ECS parity; dirty-only; failure preserves output+dirty), G3-3 PASS (all six Euler orders, blend-shape copy, ML limitation explicit; main Player production path now consumes v2.8 via default cook->FPPERS01 v3 DNA payload->from_pack auto-attach->update_resident DnaV28Rig; Studio opt-in DNA preview exists), G3-4 PASS (MHR LOD1 starter receipt/reopen digest; legacy labelled). Existing opt-in opt-out legacy fallback remains only for packs with no DNA. This is an unsigned candidate; owner signature and no legal/parity clearance claims.",
   "named_tree": {
     "repo_path": "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine",
-    "head_commit": "f1326c7577026d73fa2aa871660eedff090934b9",
+    "head_commit": "4ebd99e8ca93ba94a934fb30b8efd7083087eaba",
     "branch": "gemini-wip-2026-12-17",
-    "worktree_dirty": true,
+    "worktree_dirty": false,
     "frozen": false,
     "digest_algorithm": "sha256 over sorted bytes entries 'F\\0path\\0sha256hex(content)\\n' for files and 'missing\\0path\\n' for index paths missing on disk; all tracked + untracked non-ignored paths excluding docs/persona/gates/**",
-    "digest_log": "docs/persona/gates/logs/G3-r34-tree-digest.txt",
-    "concurrency_note": "Worktree dirty/unfrozen. Round-34 changes landed during the audit: Playwright opt-in DnaV28 route in foreplay-player/src/persona_runtime.rs (mtime 17:32Z), G3 body-oracle comparison, and tiny deterministic --pose support in foreplay-persona/examples/skin_dna_v28.rs. New Player opt-in tests are reported by docs but were not re-run by this audit. Snapshot 5cf1dc58 at 17:58:44Z includes them.",
-    "digest_at_2026-12-21T17:58:44Z": {
-      "sha256": "5cf1dc58a9ba455f2e082cc190010cb45dd1cbf0eb7ea9fe1c221afaf2d9e879",
-      "paths": 4207,
-      "files": 4207,
+    "digest_log": "docs/persona/gates/logs/G3-r35-tree-digest.txt",
+    "concurrency_note": "Round35 changes committed 4ebd99e (leader commit after 20:15Z); status clean at snapshot 20:15:59Z. Snapshot includes default pack auto-attach + Studio opt-in preview. No source edits by this audit.",
+    "digests_previous": "round33: 84fe4420a6ef8516556da3cac93fd3de657376b683714b4f040b5fb1bb08069d",
+    "digest_at_2026-12-21T20:15:59Z": {
+      "sha256": "0b38690478615d98bcfe7908b12886733517fc88bfbfb90c3f94d4ef67ddca88",
+      "paths": 4621,
+      "files": 4621,
       "missing": 0,
-      "total_bytes": 766218398
-    },
-    "digests_previous": "round33: 84fe4420a6ef8516556da3cac93fd3de657376b683714b4f040b5fb1bb08069d"
+      "total_bytes": 805649787
+    }
   },
   "environment": {
     "os": "macOS 27.0.1 (build 26A434)",
@@ -86,30 +86,36 @@
     {
       "id": "G3-3",
       "requirement": "The main renderer/scene consumes that same v2.8 evaluation (not a private legacy approximation). The evaluator covers all six Euler rotation orders and blend-shape channel copy (zero channels in these references); ML stays an explicit limitation and is not silently evaluated or substituted.",
-      "status": "fail (partial: new opt-in Player consumer, default still legacy)",
+      "status": "pass",
+      "evidence": "Main Player production consumer now uses canonical DnaV28Rig for v2.8 packs: cook_persona_pack_from_dna auto-detects DnaV28Document::parse and calls cook_persona_pack_from_dna_v28 (persona_pack.rs:289-290); FPPERS01 v3 carries optional dna_v28 payload; PersonaResidentSlot::from_pack delegates to try_from_pack which calls attach_dna_v28 on Some(pack.dna_v28) (persona_runtime.rs:116-153); update_resident routes Some(rig) through DnaV28Rig::evaluate_for_tier and only no-DNA packs use legacy. New test cooked_v28_pack_auto_attaches_dna_default_and_survives_restart passes: cook->from_pack attaches, update_resident equals DnaV28Rig, FPPERS v3 restart re-attaches, corrupt DNA Err not downgraded. Player persona_runtime 9 pass; assets persona_pack5 pass. Studio dna_v28_preview opt-in checkbox uses production module (4+1 tests pass) and is default false but is an additional preview not the main Player consumer.",
       "subchecks": [
         {
-          "case": "main renderer/scene consumes DnaV28",
-          "status": "partial",
-          "evidence": "New opt-in Player route in foreplay-player/src/persona_runtime.rs: PersonaResidentSlot.dna_v28 Option<DnaV28Rig> line98; from_pack_with_dna_v28 line131; attach_dna_v28 line149; manager attach line208; update_resident lines244-258 uses DnaV28Rig::evaluate_for_tier when Some and legacy pack.rig_solver.evaluate_into when None. All default slots from_pack/from_fernbank_or_synthetic still dna_v28 None. PersonaCookedPack only stores source_dna_sha256, no DNA payload. No DnaV28 refs in foreplay-render/src, foreplay-editor/src, foreplay-core/src."
+          "case": "main renderer/scene consumes v2.8 default path",
+          "status": "pass",
+          "evidence": "Default cook_persona_pack_from_dna routes v2.8 DNA to v3 pack; from_pack auto-attaches DnaV28Rig; update_resident selects it. Default from_fernbank_or_synthetic calls from_pack; current synthetic/no-DNA packs keep labelled legacy fallback. No silent legacy fallback for a pack declaring invalid DNA."
         },
         {
           "case": "six Euler orders",
           "status": "pass",
-          "evidence": "4 tests pass (in dna_v28 lib36): axis composition, upstream quat vectors, round-trip regular/gimbal, evaluator accepts all six."
+          "evidence": "4 tests pass in dna_v28 lib36 (axis composition, upstream quat vectors, regular/gimbal round-trip, evaluator accepts all six)."
         },
         {
-          "case": "blend-shape copy",
+          "case": "blend-shape channel copy",
           "status": "pass",
-          "evidence": "blend_shape_stage_copies_only_the_lod_prefix_and_reports_zero_channels; MC Tina refs zero channels -> Some(vec![])."
+          "evidence": "blend_shape_stage_copies_only_the_lod_prefix_and_reports_zero_channels; MC Tina references zero channels -> Some(vec![])."
         },
         {
-          "case": "ML limitation",
-          "status": "pass (scope)",
-          "evidence": "capabilities limitations pushes ML layers are not evaluated when ml_controls>0; MC Tina ml_controls0 in reference test; docs say undecoded and not substituted."
+          "case": "ML explicit limitation",
+          "status": "pass",
+          "evidence": "capabilities pushes ML layers are not evaluated when ml_controls>0; MC Tina refs ml_controls==0; docs say undecoded and no substitution."
+        },
+        {
+          "case": "Studio DNA preview consumer",
+          "status": "pass (opt-in default false)",
+          "evidence": "dna_v28_preview production module loads MC Tina DNA2.8, DnaV28Character evaluate/skin, LOD0 layout + wgpu Clay; 4 module tests + 1 checkbox-path test pass via --lib dna_v28_preview filter; checkbox default false; prior MHR body/macro preview unaffected."
         }
       ],
-      "gap": "Minimal production consumer: attach DNA 2.8 to PersonaResidentSlot (PersonaResidentSlot::attach_dna_v28 or PersonaPlayerManager::attach_dna_v28) then update_resident already routes through DnaV28Rig (line244). Remaining wiring so the main scene consumes it by default: carry the DNA payload in PersonaCookedPack (currently only source_dna_sha256) or auto-attach from source, then default from_fernbank_or_synthetic slots no longer stick on legacy. No renderer/editor/core consumer yet. This is the remaining G3 blocker."
+      "residual": "Legacy fallback remains intentionally for no-DNA packs; default synthetic/most packs still have dna_v28 None; only packs cooked from v2.8 or explicitly with_dna_v28 carry it. This is labelled fallback, not the v2.8 default for DNA-bearing content."
     },
     {
       "id": "G3-4",
@@ -126,12 +132,10 @@
       ]
     }
   ],
-  "pass_count": 3,
+  "pass_count": 4,
   "partial_count": 0,
-  "fail_count": 1,
-  "blockers": [
-    "G3-3: default Player slots still use legacy 263->808 (dna_v28 None); opt-in attach path exists and update_resident consumes DnaV28Rig when attached; pack has no DNA payload; renderer/editor/core still no DnaV28 refs."
-  ],
+  "fail_count": 0,
+  "blockers": [],
   "verification_runs": [
     {
       "run": "G3-r33-foreplay-persona-dna-v28-lib-20261221T1651Z",
@@ -180,29 +184,51 @@
       "command": "derived /tmp/g3_r34_body_pose_probe <body.dna> deterministic; skin_dna_v28 --pose deterministic (tiny example support)",
       "result": "max joint diff 0.013106346130371094 m; max skinned diff 0.09169268608093262 m \u2014 documented RBF FMA limitation, outside face envelope",
       "log": "docs/persona/gates/logs/G3-r34-body-oracle-compare.txt"
+    },
+    {
+      "run": "G3-r35-player-persona-runtime-tests-20261221T2003Z",
+      "command": "cargo test --locked -q -p foreplay-player --lib persona_runtime",
+      "result": "9 passed, 0 failed",
+      "log": "docs/persona/gates/logs/G3-r35-player-persona-runtime-tests-20261221T2003Z.log"
+    },
+    {
+      "run": "G3-r35-player-assets-tests-20261221T1950Z",
+      "command": "cargo test --locked -q -p foreplay-assets --lib persona_pack",
+      "result": "5 passed, 0 failed",
+      "log": "docs/persona/gates/logs/G3-r35-player-assets-tests-20261221T1950Z.log"
+    },
+    {
+      "run": "G3-r35-editor-dna-v28-preview-tests-20261221T2006Z",
+      "command": "cargo test --locked -q -p foreplay-editor --lib dna_v28_preview",
+      "result": "5 passed, 0 failed (4 module + 1 checkbox path; 235 filtered)",
+      "log": "docs/persona/gates/logs/G3-r35-editor-dna-v28-preview-tests-20261221T2006Z.log"
     }
   ],
   "verification_limits": [
     "No full foreplay-persona all-targets run; relevant G3 module/file suites are recorded above.",
     "MHR static parity timing test is debug build (returns without release timing); not a G3 claim.",
     "Worktree dirty/unfrozen and changed during the audit; snapshot is timestamped at 17:12:31Z and includes the new g3 starter test.",
-    "Round34 body oracle comparison uses the same /tmp/persona_dna_v28_skin_probe binary on body DNA; four preset names are identical for body (no matching controls), so one neutral body full-mesh case. Deterministic body pose is documented outside the face envelope. New Player opt-in DnaV28 tests were not re-run by this audit (cargo lock delay); docs report 8 passed."
+    "Round34 body oracle comparison uses the same /tmp/persona_dna_v28_skin_probe binary on body DNA; four preset names are identical for body (no matching controls), so one neutral body full-mesh case. Deterministic body pose is documented outside the face envelope. New Player opt-in DnaV28 tests were not re-run by this audit (cargo lock delay); docs report 8 passed.",
+    "Round35 evidence: Player persona_runtime9/9, assets persona_pack5/5, Studio dna_v28_preview filter5/5. No full foreplay-persona all-targets run. Worktree clean at commit 4ebd99e. Earlier round34 evidence retained."
   ],
-  "static_evidence_log": "docs/persona/gates/logs/G3-r34-inventory.txt",
+  "static_evidence_log": "docs/persona/gates/logs/G3-r35-inventory.txt",
   "owner_signature": {
     "required": true,
     "present": false,
-    "status": "G3 FAIL: G3-1 PASS (body oracle now numeric), G3-2 PASS, G3-4 PASS, G3-3 FAIL (opt-in Player path exists, default still legacy). No candidate."
+    "candidate_receipt_id": "G3-r35-20261221T2019Z",
+    "binding_tree_snapshot_sha256": "0b38690478615d98bcfe7908b12886733517fc88bfbfb90c3f94d4ef67ddca88",
+    "what_owner_signature_would_attest": "The owner accepts this G3 candidate PASS result for the named snapshot digest and recorded evidence: all four G3 bullets pass at the recorded evidence scope; accepts the labelled no-DNA legacy fallback and the MHR pose-corrective caveat.",
+    "legal_clearance": false
   },
   "prior_attempt": {
-    "round": 33,
+    "round": 34,
     "result": "fail",
-    "receipt": "docs/persona/gates/G3-rig-receipt-round33.md",
-    "summary": "G3-1 partial (face pass, body numeric oracle unrecorded); G3-2 PASS; G3-4 PASS; G3-3 FAIL."
+    "receipt": "docs/persona/gates/G3-rig-receipt-round34.md",
+    "summary": "G3-1 PASS via body oracle, G3-2 PASS, G3-4 PASS, G3-3 FAIL partial (Player opt-in path; default still legacy)."
   },
   "changes_this_round": [
-    "G3-1 body oracle: ran /tmp/persona_dna_v28_skin_probe on SKM_NewMetaHumanCharacter_BodyMesh_DNA.dna (preview basis, dump /tmp/g3-r34-oracle-body) -> 30455 vertices, preview hash 0x83ab9bfcc51277fa. Rust skin_dna_v28 neutral dump -> 30455 vertices, 1 mesh. f32 preview comparison: max abs error 4.76837158203125e-7 m, 91365 floats, 42884 differing, tolerance 1e-6 m. All four named presets produce identical body input because body raw controls do not match face jaw/blink/name suffixes; this is one neutral body geometry.",
-    "Explicit seeded check (not a pass at face tolerance): deterministic body raw vector gives evaluator joint max diff 0.013106346130371094 and skinned position max 0.09169268608093262 m vs oracle; documented upstream RBF FMA contraction (3.05e-5 joint with upstream RBF). This is the known evaluator rounding limitation outside the recorded neutral face envelope.",
-    "G3-3 consumer path identified: foreplay-player/src/persona_runtime.rs now has PersonaResidentSlot.dna_v28: Option<DnaV28Rig> (line98), from_pack_with_dna_v28 (131), attach_dna_v28 (149), PersonaPlayerManager::attach_dna_v28 (208), and update_resident branch at 244-258: Some(rig)->DnaV28Rig::evaluate_for_tier, None->legacy pack.rig_solver. Default from_pack/from_fernbank_or_synthetic still set None; PersonaCookedPack only has source_dna_sha256, no DNA bytes. Opt-in path is production Player consumer but default main runtime still legacy."
+    "Round35 default Player path: cook_persona_pack_from_dna now detects DnaV28Document::parse success and delegates to cook_persona_pack_from_dna_v28; FPPERS01 v3 carries optional dna_v28 payload (v2 packs decode with dna_v28=None; 64MiB cap). PersonaResidentSlot::from_pack delegates to try_from_pack, which auto-attaches pack.dna_v28 via attach_dna_v28; invalid embedded DNA returns Err (from_pack panics) with no silent legacy fallback. update_resident continues to route some(rig)->DnaV28Rig::evaluate_for_tier, none->legacy.",
+    "Round35 Studio opt-in DNA preview: persona_studio has super_persona_dna_v28_preview default false, set_super_persona_dna_v28_preview() and draw_dna_v28_preview() using production editor dna_v28_preview module; checkbox-path test passes.",
+    "Evidence: Player persona_runtime 9 passed (incl new cooked_v28_pack_auto_attaches_dna_default_and_survives_restart); foreplay-assets persona_pack 5 passed (v3 roundtrip); foreplay-editor dna_v28_preview filter 5 passed (4 module+1 checkbox)."
   ]
 }

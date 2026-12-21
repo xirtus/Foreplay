@@ -10,6 +10,7 @@
 //! bend and `fs_grass` adds the submerged blade palette and lighting.
 
 use std::f32::consts::TAU;
+use std::sync::OnceLock;
 
 use bevy_math::{Vec2, Vec3};
 
@@ -57,6 +58,95 @@ const CLUSTER_LOW: f32 = 0.40;
 const CLUSTER_HIGH: f32 = 0.64;
 const FAR_DENSITY_FLOOR: f32 = 0.20;
 
+/// Keep-out halo around the cooked intertidal rock silhouettes (metres).
+const ROCK_MARGIN: f32 = 0.10;
+
+/// One cooked rock's projected (XZ) footprint. The triangles are the rendered
+/// RockForge mesh's own triangles after removing edge-on slivers, so this is a
+/// read of the existing scene authority, not a second rock layout.
+struct RockFootprint {
+    min: Vec2,
+    max: Vec2,
+    triangles: Vec<[Vec2; 3]>,
+}
+
+fn rock_footprints() -> &'static [RockFootprint] {
+    static FOOTPRINTS: OnceLock<Vec<RockFootprint>> = OnceLock::new();
+    FOOTPRINTS.get_or_init(|| {
+        let Ok(rocks) = crate::shore_rockforge::cook_rocks() else {
+            return Vec::new();
+        };
+        rocks
+            .iter()
+            .map(|rock| {
+                let local = |index: u32| {
+                    let p = rock.vertices[index as usize].position;
+                    Vec2::new(p[0] - SURF_COVE_POS.x, p[2] - SURF_COVE_POS.z)
+                };
+                let mut triangles = Vec::with_capacity(rock.indices.len() / 3);
+                let mut min = Vec2::splat(f32::INFINITY);
+                let mut max = Vec2::splat(f32::NEG_INFINITY);
+                for tri in rock.indices.chunks_exact(3) {
+                    let a = local(tri[0]);
+                    let b = local(tri[1]);
+                    let c = local(tri[2]);
+                    let double_area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                    if double_area.abs() < 1e-7 {
+                        continue; // edge-on sliver: no XZ footprint
+                    }
+                    triangles.push([a, b, c]);
+                    min = min.min(a.min(b).min(c));
+                    max = max.max(a.max(b).max(c));
+                }
+                RockFootprint {
+                    min,
+                    max,
+                    triangles,
+                }
+            })
+            .collect()
+    })
+}
+
+fn point_in_triangle_xz(p: Vec2, [a, b, c]: [Vec2; 3]) -> bool {
+    let d1 = (p.x - b.x) * (a.y - b.y) - (a.x - b.x) * (p.y - b.y);
+    let d2 = (p.x - c.x) * (b.y - c.y) - (b.x - c.x) * (p.y - c.y);
+    let d3 = (p.x - a.x) * (c.y - a.y) - (c.x - a.x) * (p.y - a.y);
+    let has_negative = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let has_positive = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    !(has_negative && has_positive)
+}
+
+/// True when `p` (local Surf Cove metres) is outside every cooked rock
+/// silhouette with a `ROCK_MARGIN` diamond of slack on the cardinal axes.
+fn clear_of_rocks(p: Vec2) -> bool {
+    for rock in rock_footprints() {
+        if rock.triangles.is_empty() {
+            continue;
+        }
+        for offset in [
+            Vec2::ZERO,
+            Vec2::new(ROCK_MARGIN, 0.0),
+            Vec2::new(-ROCK_MARGIN, 0.0),
+            Vec2::new(0.0, ROCK_MARGIN),
+            Vec2::new(0.0, -ROCK_MARGIN),
+        ] {
+            let q = p + offset;
+            if q.x < rock.min.x || q.x > rock.max.x || q.y < rock.min.y || q.y > rock.max.y {
+                continue;
+            }
+            if rock
+                .triangles
+                .iter()
+                .any(|&triangle| point_in_triangle_xz(q, triangle))
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Deterministic eelgrass instances ready for `Study::grass` upload.
 ///
 /// Every root is keyed to the live `bed_height` field, sits 2 cm in the bed,
@@ -80,6 +170,10 @@ pub(super) fn eelgrass_instances() -> Vec<GrassInstance> {
             // Camps sit above the waterline; keep the exclusion true if this
             // domain is ever widened toward them.
             if camp_clearance(p) < 2.10 {
+                continue;
+            }
+            // No shoot inside or hugging a cooked intertidal crag silhouette.
+            if !clear_of_rocks(p) {
                 continue;
             }
             let floor = bed_height(p.x, p.y);
@@ -207,6 +301,21 @@ mod tests {
         }
         assert!(near >= 400, "only {near} eelgrass tufts in the camera-4 band");
         assert!(near < meadow.len(), "outer bed should keep sparse coverage");
+    }
+
+    #[test]
+    fn eelgrass_roots_stay_outside_the_cooked_rock_footprints() {
+        let footprints = rock_footprints();
+        assert!(!footprints.is_empty(), "RockForge cook returned no rocks");
+        assert!(
+            footprints.iter().any(|rock| !rock.triangles.is_empty()),
+            "RockForge rock silhouettes have no XZ footprint"
+        );
+        for tuft in eelgrass_instances() {
+            let local = Vec3::from_array(tuft.root_pos) - SURF_COVE_POS;
+            let p = Vec2::new(local.x, local.z);
+            assert!(clear_of_rocks(p), "eelgrass root inside a rock at {p:?}");
+        }
     }
 
     #[test]
