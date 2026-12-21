@@ -3325,7 +3325,7 @@ fn readback_mapped_buffer(
 mod tests {
     use super::*;
 
-        #[test]
+    #[test]
     fn round17_shadow_energy_default_is_full_strength_no_fill() {
         let uniforms = HeroStrandUniformsGpu::default();
         assert_eq!(uniforms.shadow_energy, [1.0, 0.0, 1.0, 0.0]);
@@ -3333,7 +3333,7 @@ mod tests {
         assert!(PERSONA_HAIR_STRAND_3D_WGSL.contains("u_hero.shadow_energy.y"));
     }
 
-#[test]
+    #[test]
     fn gpu_groom_followers_preserve_the_root_and_clear_the_collider() {
         let gpu = crate::WgpuRenderDevice::new_or_fallback();
         let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {

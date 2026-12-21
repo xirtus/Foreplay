@@ -1,7 +1,7 @@
 # Super Persona status
 
-**Snapshot:** 2026-12-21 **14:25 CST**, round-36 status refresh (after the
-round-35 G3 candidate PASS). [super-persona.md](super-persona.md) is the target
+**Snapshot:** 2026-12-21 **15:43 CST**, round-38 status refresh (after the
+round-38 G4 re-audit). [super-persona.md](super-persona.md) is the target
 specification; [super-persona-gap-audit.md](super-persona-gap-audit.md) is the
 gap register. Counts are reported evidence; this docs-only refresh did not
 re-run suites. Gate receipts were not modified. “Verified” is component
@@ -9,136 +9,175 @@ evidence, not a signed gate.
 
 ## Bottom line
 
-**G0, G1, G2 and G3 are candidate PASS, unsigned. G3 round-35 re-audit:
-PASS 4/4 bullets, signed:false, snapshot `0b386904…`; owner signature is
-required.** G2 remains candidate PASS 4/4, signed:false. **G4 is in progress**
-(lead-reported; no G4 receipt or gate-log artifact appears in
-`docs/persona/gates` at this snapshot). No G5–G8 receipt; no signed gate,
-parity or release-clearance claim.
+**G0, G1, G2 and G3 are candidate PASS, unsigned. G4 round-38 re-audit: still
+FAIL — 3 PASS / 1 FAIL: G4-1 PASS, G4-2 PASS, G4-3 PASS, G4-4 FAIL. No G4
+candidate.** No G5–G8 receipt; no signed gate, parity or release-clearance
+claim.
 
-**G3 round-35 candidate PASS closes the round-34 G3-3 default-runtime gap:**
-`cook_persona_pack_from_dna` auto-routes v2.8 DNA to
-`cook_persona_pack_from_dna_v28`; FPPERS01 v3 carries optional `dna_v28`;
-`PersonaResidentSlot::from_pack` → `try_from_pack` auto-attaches `DnaV28Rig`;
-`update_resident` uses `DnaV28Rig::evaluate_for_tier` for DNA packs and legacy
-only for no-DNA packs; invalid embedded DNA returns Err (no silent legacy
-downgrade). Studio adds the opt-in DNA 2.8 preview checkbox (default false).
+**The only failing G4 clause is G4-4 (authored optics):** raw authored eye
+values regress eye-band-v2 — lit-right **372 > 300 gate**, shadow-left
+**166 > 40 gate** (old v18 remained passing), 3,117 changed pixels authored-eye
+vs v18; no authored iris pattern/albedo map, no eye normal/SRMF, no per-texel
+face SRMF/normal/Scatter shading (MFP carried only), teeth/freckle change not
+visible on the closed-mouth board (2 px), gum colour not separated, and many
+eye/cornea/freckle/accent fields remain unmapped and warn. Smallest next step:
+add a jaw-open authored-teeth board/receipt (or teeth-only surface check)
+proving the bound `T_Gray_Teeth_D` albedo+tint appear; then authored iris/
+eye-map shading and per-texel skin SRMF/Scatter shading. Do not promote raw
+authored eye values until eye-band-v2 gates are re-based against matched UE
+evidence.
 
-## G3 round-35 candidate PASS receipt
+**G4-1, G4-2, G4-3 PASS** as their respective data/document/channel-data/
+resolver clauses: G4-1 typed RuntimeLookDocument is enough for the data-only
+clause (shading remains G4-4); G4-2 carries the exact channel arrays (the
+coverage table explicitly notes metallic/fuzz/MFP/micro masks are
+carried-not-shaded, which belongs to G4-4); G4-3 resolver/emission is complete
+(actual renderer consumption remains G4-4).
 
-[G3-rig-receipt.md](gates/G3-rig-receipt.md) / [JSON](gates/G3-rig-receipt.json):
-**PASS (candidate), signed:false — all four bullets PASS.** G3-1 PASS,
-G3-2 PASS, G3-3 PASS, G3-4 PASS. Attempted 2026-12-21T19:21:15Z; recorded
-20:19:00Z. Snapshot `0b386904…` at 20:15:59Z (4,621 files / 0 missing /
-805,649,787 B); HEAD `4ebd99e8…` (clean tree at commit); not frozen. Owner
-signature still required; no G4 claim in the receipt. Previous:
-[round34](gates/G3-rig-receipt-round34.md) (3 PASS / 1 FAIL).
+## G4 round-38 re-audit receipt
 
-### What changed in round 35
+[G4-look-receipt.md](gates/G4-look-receipt.md) / [JSON](gates/G4-look-receipt.json):
+**G4 still FAIL — 3 PASS / 1 FAIL.** G4-1 PASS, G4-2 PASS, G4-3 PASS,
+**G4-4 FAIL**. No candidate. Attempted 2026-12-21T21:38:16Z; recorded
+21:43:00Z. Snapshot commit `c9ac820…` ("Round 37: G4 look layer document,
+channel consumption, logical-key resolver, authored optics") — clean tree at
+start; content digest `e134a162…` at 21:41:34Z (4,684 files / 832,342,619 B,
+git archive of commit tree). Concurrent uncommitted round-38 edits landed
+during the audit (21:40–21:41Z) and are excluded. Prior:
+[round36](gates/G4-look-receipt-round36.md) archived.
 
-- **Default Player path:** `cook_persona_pack_from_dna` now detects a v2.8 DNA
-  stream and delegates to `cook_persona_pack_from_dna_v28`; FPPERS01 v3
-  carries optional canonical `dna_v28` (v2 packs still read with None, 64 MiB
-  cap, `with_dna_v28`). `from_pack` → `try_from_pack` reads `pack.dna_v28` and
-  calls `attach_dna_v28`; invalid embedded payload returns Err (no silent
-  legacy downgrade). `update_resident` routes `Some(rig)` through
-  `DnaV28Rig::evaluate_for_tier`; only no-DNA packs use legacy
-  `pack.rig_solver.evaluate_into`.
-- **Studio:** `dna_v28_preview` production module + opt-in
-  `super_persona_dna_v28_preview` checkbox (default false) loads MC Tina DNA
-  2.8 into `DnaV28Character`, evaluate/skin, LOD0 layout + existing wgpu Clay
-  path. Additional production consumer, not default path.
-- New test `cooked_v28_pack_auto_attaches_dna_default_and_survives_restart`:
-  cook→auto-attach→update_resident equals DnaV28Rig→FPPERS v3 reopen
-  re-attaches→corrupt DNA returns Err not legacy fallback. Player
-  `persona_runtime` **9 passed**; assets `persona_pack` **5 passed**; Studio
-  `dna_v28_preview` filter **5 passed** (4 module + 1 checkbox test).
+### G4-1 — PASS (data-only)
 
-### G3 bullets
+`foreplay-persona/src/runtime_look.rs`: `MhpkgLookSpec::to_runtime_look() ->
+RuntimeLookDocument`. MC Tina fixture: 359 authored leaves → 158 active +201
+inactive/context, exact disjoint partition; 26 layers over 11 families (skin1,
+nails2, freckles1, accents8, makeup4, iris/pupil/cornea/sclera each2,
+eyelashes1, teeth1); 13 texture roles (8 requested-resolution +5 explicit
+overrides); typed Scalar/Integer/Bool/Text/Color values; masks for freckle,
+accent region, makeup type, eye side/iris pattern, eyelash type. `tears` and
+`wetness` explicitly unavailable (no authored field; no default invented).
+Legacy to_skin_complexion_params remains compatibility-only and is not called.
+`runtime_look` **2 tests pass**. Data-only is enough for this clause.
 
-- **G3-1 PASS:** Face LOD0 33,845 vertices/9 meshes: direct OpenRigLogic oracle
-  neutral/blink/jaw-open 4.76837158203125e-7 m, smile 5.9604644775390625e-7 m.
-  Body LOD0: 30,455 vertices/91,365 floats, max abs
-  4.76837158203125e-7 m, 42,884 differing floats, tolerance ≤1.0e-6 m (one
-  neutral body full-mesh case; oracle face presets give same body input).
-  Body evaluator stats pass (3,078 joints, nonzero1232, named29/39, RBF
-  prefix<5e-5). **Non-envelope caveat recorded:** deterministic raw body gives
-  joint max0.013106346130371094 and skinned max0.09169268608093262 m vs oracle
-  (upstream RBF FMA contraction; documented3.05e-5 joint with upstream RBF).
-- **G3-2 PASS:** direct DnaV28Character evaluate/skin equals direct evaluator/
-  skin; dirty ECS equals direct; clean sentinel untouched; out-of-range tier
-  keeps old output and dirty flag (36 dna_v28 library tests, round34 unchanged).
-- **G3-3 PASS:** main Player production consumer (cook→v3 pack→auto-attach→
-  update_resident) and Studio opt-in consumer exist; six Euler orders and
-  blend-shape copy pass; ML explicit (`ML layers are not evaluated`, refs
-  ml_controls0). **Residual scope:** legacy 263→808 fallback remains for
-  no-DNA packs (labelled); synthetic/most current packs have dna_v28=None until
-  cooked from v2.8 or `with_dna_v28` — labelled fallback, not a v2.8 path.
-- **G3-4 PASS (unchanged):** MHR starter neutral1.091e-6 m, pose4.773e-6 m,
-  three morphs; 18,439→19,455 verts/36,874 tris/126 joints; raw+receipt SHA and
-  reopened position/index digests identical; pose_correctives=false. Legacy
-  rig_eval 6 tests pass separately.
+### G4-2 — PASS (channel data contract)
 
-**Round-35 verification:** Player `--lib persona_runtime` **9 passed**;
-assets `--lib persona_pack` **5 passed**; Studio `--lib dna_v28_preview`
-**5 passed** (4 module+1 checkbox). No full all-targets run. Candidate is
-unsigned; no legal clearance; no G4 claim in the receipt. Inventory/digest:
-[G3-r35-inventory.txt](gates/logs/G3-r35-inventory.txt),
-[G3-r35-tree-digest.txt](gates/logs/G3-r35-tree-digest.txt).
+`mhpkg_material.rs` carries exact per-texel channel arrays: SRMF rgba.r
+specular/rgba.g roughness; `metallic[]` = authored B, `fuzz[]` = authored A,
+per-channel stats; `T_Body_SRMF.B=0` gives all-zero metallic plane via
+metallic_is_zero (no bool). Scatter RGB→mfp_rgb (linear,no sRGB), stats,
+anisotropy0.0. Micro-mask order MaskA..D, body strengths[1,1,0,0], head
+[0,0,0,1]; head-mask 10-entry slice order0..9; separate UI setter and baked
+family name tables. `mhpkg_material` **10 tests pass**. Coverage table
+explicitly records metallic/fuzz/MFP/micro masks as carried-not-shaded; those
+visual gaps are G4-4, not this clause.
 
-## Evidence and test counts (reported round 36)
+### G4-3 — PASS (resolver/emission)
+
+`super-persona/src/look_import.rs` + `tests/look_texture_keys.rs` (**3 tests
+pass**): `resolve_look_texture_keys(look,plan)` always emits exactly 9 face /
+11 body logical keys in canonical order, matching MC Tina fixture maps.
+Enabled non-empty overrides final (2 face +3 body=5), remaining7+8
+HighResolution; missing high-res info → UnresolvedHighResolution + explicit
+warning (never placeholder); disabling overrides yields all HighResolution;
+missing plan asset keeps final override and warns. Exactly one unsupported VT:
+`Chest_Cavity` → supported `Cavity_Chest` runtime param plus
+`Unsupported("Cavity_Chest VT")`. Resolver/emission complete; actual renderer
+consumption remains G4-4.
+
+### G4-4 — FAIL (authored optics attempt still partial)
+
+Round37 `persona_face_refinement.rs` adds authored eye transport (pupil
+dilation .955, limbal ring .775, sclera tint .878/.837/.817, iris fibre
+contrast .9998), freckle density .12000015, bound `T_Gray_Teeth_D` albedo
+atlas + teeth_color tint, and 8 `authored-optics WARN` lines via
+authored_channel_warnings. But the checked-in numeric receipt says:
+
+- eye-band-v2 lit-right **372 > 300 gate**; shadow-left **166 > 40 gate**
+  (raw authored look; old v18 stayed passing);
+- 3,117 changed pixels authored-eye vs v18;
+- no authored iris pattern/albedo map (Iris006 is a picker; generic
+  T_Gray_Eyes_D not bound), no eye normal/SRMF;
+- no per-texel face SRMF/normal/Scatter shading; MFP carried only;
+- teeth/freckle change not visible on closed-mouth board (2 px) — needs
+  jaw-open; gum colour not separated;
+- many eye/cornea/freckle/accent fields stay unmapped and warn.
+
+**Round37 module test counts:** `runtime_look` 2, `mhpkg_material` 10,
+`look_texture_keys` 3, `persona_face_refinement` 10 + existing eye-override
+1+1 passed. The round38 audit reran only runtime_look/mhpkg_material and
+look_texture_keys; G4-4 numeric receipt is carried from the round37 doc, and
+its suite was not rerun.
+
+**Smallest next step:** add a jaw-open authored-teeth board/receipt (or
+teeth-only surface check) proving bound T_Gray_Teeth_D albedo and tint appear.
+Then authored iris/eye-map shading and per-texel skin SRMF/Scatter shading
+remain; do not promote raw authored eye values until eye-band-v2 gates are
+re-based against matched UE evidence.
+
+### Round-38 test runs
+
+[runtime_look + mhpkg_material](gates/logs/G4-look-r38-persona-tests-20261221T2140Z.log)
+**2+10 passed**; [look_texture_keys](gates/logs/G4-look-r38-texture-key-tests-20261221T2140Z.log)
+**3 passed**. No slow all-targets/re-render was run. G4-4 numeric receipt is
+carried from the checked-in round37 research doc; the example suite was not
+re-run here. Digest:
+[G4-look-r38-tree-digest.txt](gates/logs/G4-look-r38-tree-digest.txt).
+
+## Evidence and test counts (reported round 38)
 
 | Check | Result | Scope |
 | --- | ---: | --- |
-| G3 round35 | **candidate PASS 4/4, signed:false** | G3-1,G3-2,G3-3,G3-4 PASS |
-| G3 round35 Player runtime | **9 passed, 0 failed** | `foreplay-player --lib persona_runtime` |
-| G3 round35 assets | **5 passed, 0 failed** | `foreplay-assets --lib persona_pack` |
-| G3 round35 Studio preview | **5 passed, 0 failed** | `foreplay-editor --lib dna_v28_preview` (4+1) |
-| G3 round35 snapshot | `0b386904…` at20:15:59Z | 4,621 files/0 missing/805,649,787 B; HEAD4ebd99e8 clean at commit |
+| G4 round38 audit | **FAIL 3 PASS / 1 FAIL** | G4-1,G4-2,G4-3 PASS; G4-4 FAIL; no candidate |
+| G4 round38 snapshot | `c9ac820…` commit; digest`e134a162…` at21:41:34Z | 4,684 files/832,342,619 B; git archive commit tree |
+| G4 round38 tests | runtime_look **2** + mhpkg_material **10**; look_texture_keys **3** | no all-targets/re-render |
+| G4 round36 prior | **FAIL 0/4 archived** | [round36 receipt](gates/G4-look-receipt-round36.md) |
+| G3 round35 | **candidate PASS 4/4, signed:false** | snapshot0b386904…; Player9,assets5,Studio5 |
 | G2 round32 | **candidate PASS 4/4, signed:false** | snapshot232bcd89…; focused56,Studio41,harness20 |
-| G2 exposure | CLI28 / harness30 tools / Studio25/25 | all25 commands |
-| last full super-persona all-targets | **83 passed, 0 failed, 1 ignored** | round25; no full run round32+ |
-| round34 G3 other tests | dna_v28 36, rig_eval6, mhr_static_parity2, mhpkg_mc_tina_reference1, native starter1, identity3, static_document_cli1 | no full all-targets |
-| G4 | **in progress (lead-reported)** | no G4 receipt/log artifact in docs/persona/gates at snapshot |
+| exposure | CLI28 / harness30 tools / Studio25/25 | all25 commands |
+| last full super-persona all-targets | **83 passed,0 failed,1 ignored** | round25; no full run round32+ |
 
 The one ignored super-persona test is fixture-gated Humanoit handoff. No full
-all-targets run round35. G0 snapshot counts remain persona all-targets
-274/0/7 (library252/7), super62/1, assets86, licence-boundary1, Python
-rights18.
+all-targets run round38. G0 snapshot counts remain persona all-targets274/0/7
+(library252/7), super62/1, assets86, licence-boundary1, Python rights18.
 
 ## Gate state
 
-- **G0/G1:** candidate PASS, unsigned (`17eeb21f…`, `803d2ed1…`).
-- **G2:** candidate PASS 4/4, signed:false (round32, `232bcd89…`).
-- **G3:** **candidate PASS 4/4, signed:false** (round35, `0b386904…`).
-- **G4:** in progress (lead-reported; no G4 receipt/log artifact seen yet).
-- **G5–G8:** no receipt. No G5–G8 claim; no signed gate or release clearance.
+- **G0/G1/G2/G3:** candidate PASS, unsigned. G3 round35 candidate PASS4/4
+  (`0b386904…`); G2 round32 candidate PASS4/4 (`232bcd89…`).
+- **G4:** **FAIL — 3 PASS / 1 FAIL** (round38, commit`c9ac820…`, digest
+  `e134a162…`): G4-1,G4-2,G4-3 PASS; G4-4 FAIL. No candidate.
+- **G5–G8:** no receipt. No G5–G8 claim; no signed gate/release clearance.
 
 ## Top remaining gates / latest priorities
 
-1. **G4 in progress:** the look/material compiler gate is next. No G4 receipt
-   or gate log artifact is present yet. Continue there only on its own
-   evidence; owner signatures for G0/G1/G2/G3 remain required.
-2. **Residual G3 scope:** default v2.8 consumption covers v2.8 packs; no-DNA
-   packs stay on labelled legacy263→808 (synthetic/most current packs None
-   until cooked from v2.8 or with_dna_v28). Keep legacy labelled and preserve
-   G3 evidence.
+1. **G4-4 is the only remaining G4 clause:** add jaw-open authored-teeth
+   board/receipt (or teeth-only check) proving bound T_Gray_Teeth_D albedo and
+   tint appear; then authored iris/eye-map shading and per-texel skin
+   SRMF/normal/Scatter shading; do not promote raw authored eye values until
+   eye-band-v2 gates are re-based against matched UE evidence. Then re-audit
+   G4; owner signatures for G0–G3 remain required.
+2. **G0/G1/G2/G3 candidate PASS await owner signatures.** G2/G3 4/4 candidate,
+   signed:false; all25 commands exposed CLI28/harness30/Studio25.
 3. **Deeper capabilities beyond G2 minimal standard:** source/import plans;
    anatomy measurements/locks/regional sculpt/asymmetry/blend; look layers;
    groom editing; garment layer/seams/grading/fit/cloth simulation; animation
    retarget/face curves/playback; notice/export policy/generic publish.
-4. **Cloth generality / MHR-ANSUR / hair / face:** cloth round22 best35/121
-   fail/35flips, no adopted solver; macro preview rest-only/no correctives;
+4. **Cloth generality:** round22 best35/121 fail/35flips; no adopted solver;
+   no true gait clip; structural solver/contact work; no self-collision/layers/
+   CCD/runtime sim; top material bake/UV.
+5. **MHR/ANSUR body, hair, face:** macro preview rest-only/no correctives;
    ANSUR A3 fails; H06 opt-in; LOD1 Studio-only; iris opt-in/procedural; no
    authored maps/parity.
-5. **Release:** no G5–G8 receipt; no legal clearance.
+6. **Release:** no G5–G8 receipt; no legal clearance.
 
 ## Stale claims still in other docs (not rewritten here)
 
-- Pre-round35 G3 text says round34 FAIL3/4 or default runtime legacy; the
-  round35 candidate PASS receipt supersedes it, with G3-1..G3-4 all PASS.
-  Round34 snapshot numbers (`5cf1dc58…`) and old round33 material are
-  historical only.
+- Pre-round38 G4 text says “G4 in progress” or “round36 FAIL0/4 with no
+  re-audit”; the round38 receipt now records **FAIL3/4** (G4-1,G4-2,G4-3 PASS;
+  G4-4 FAIL). Older round36 snapshot `5fb12a6d…` and round37 module-only
+  statements are historical.
+- Pre-round35 G3 text says round34 FAIL3/4; round35 candidate PASS4/4
+  supersedes it. Round32–34 snapshots are historical only.
 - Studio doc old line “no cross-process file freshness/lock check” is stale;
   round22 G2-1 added lock/CAS (revalidated round32).
 - [body-controls.md](body-controls.md) etc stale program-integration wording;
@@ -146,22 +185,3 @@ rights18.
   snapshot notes.
 
 See [super-persona-gap-audit.md](super-persona-gap-audit.md) for the evidence register.
-
-## Round 37 — G4-1 typed runtime look document (uncommitted, not audited)
-
-`crates/foreplay-persona/src/runtime_look.rs` (new module) adds
-`MhpkgLookSpec::to_runtime_look() -> RuntimeLookDocument`: typed layers
-(`RuntimeLookLayer` with `RuntimeLookValue` scalars/ints/bools/text/colors,
-plus masks), 13 texture roles (8 requested-resolution + 5 MC Tina explicit
-overrides), and a lossless active report. MC Tina fixture: **359 authored leaf
-fields → 158 active / 201 inactive-context**, **26 layers**, **11 families**
-(skin 9, nails 8, freckles 5, accents 24, makeup 21, eye iris 30, pupil 4,
-cornea 6, sclera 14, eyelashes 8, teeth 16 = 145 layer fields + 13 texture-role
-fields), `tears` and `wetness` reported unavailable (no authored field; no
-default invented). The old `to_skin_complexion_params` freckle-only shortcut
-remains compatibility-only and is not called. Tests:
-`cargo test -p foreplay-persona --lib runtime_look` → **2 passed, 0 failed**
-(270 filtered). Data/document layer only — no shader/render consumer is wired
-by this change; no G4/G4-1 claim; [G4-look-receipt.md](gates/G4-look-receipt.md)
-still says FAIL. See [research/g4-1-runtime-look.md](research/g4-1-runtime-look.md).
-

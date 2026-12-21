@@ -473,6 +473,7 @@ pub fn render_dna_v28_preview_rgba(
         albedo_rgba: None,
         normal_rgba: None,
         srmf_rgba: None,
+        authored_skin: None,
     };
     static GPU: OnceLock<WgpuRenderDevice> = OnceLock::new();
     let device = GPU.get_or_init(WgpuRenderDevice::new_or_fallback);

@@ -521,22 +521,39 @@ impl Study {
             let transition = (outside_x / 18.0).max(offshore / 4.0).clamp(0.0, 1.0);
             let weight = transition * transition * (3.0 - 2.0 * transition);
             let (y, normal, mut foam, flow) = if p.z <= last.y + 0.001 && weight < 1.0 {
-                let column = (((p.x - first.x) / pitch).round() as usize).min(grid.width - 1);
-                let row = (((p.z - first.y) / pitch).round() as usize).min(grid.height - 1);
-                let idx = row * grid.width + column;
-                let y = self.breakers.surface[idx];
-                let depth = grid.water_depth[idx];
-                let at = |x, z| self.breakers.surface[z * grid.width + x];
-                let normal = Vec3::new(
-                    at(column.saturating_sub(1), row) - at((column + 1).min(grid.width - 1), row),
-                    pitch * 2.0,
-                    at(column, row.saturating_sub(1)) - at(column, (row + 1).min(grid.height - 1)),
-                )
-                .normalize();
-                let velocity = grid.flux_z[idx] / depth.max(0.08);
-                let edge = (1.0 - depth / 0.19).clamp(0.0, 1.0);
+                // The T5 shoreline mesh is refined to 0.10 m, so sample the
+                // 0.40 m breaker reconstruction bilinearly at the actual vertex
+                // position. A nearest-cell lookup would turn the water sheet
+                // into 0.4 m blocks (visible terraces in 07-clear-shallows).
+                let fx = ((p.x - first.x) / pitch).clamp(0.0, (grid.width - 1) as f32);
+                let fz = ((p.z - first.y) / pitch).clamp(0.0, (grid.height - 1) as f32);
+                let sample = |field: &[f32], x: f32, y: f32| {
+                    let x = x.clamp(0.0, (grid.width - 1) as f32);
+                    let y = y.clamp(0.0, (grid.height - 1) as f32);
+                    let x0 = x.floor() as usize;
+                    let y0 = y.floor() as usize;
+                    let x1 = (x0 + 1).min(grid.width - 1);
+                    let y1 = (y0 + 1).min(grid.height - 1);
+                    let tx = x - x0 as f32;
+                    let ty = y - y0 as f32;
+                    let a = field[y0 * grid.width + x0];
+                    let b = field[y0 * grid.width + x1];
+                    let c = field[y1 * grid.width + x0];
+                    let d = field[y1 * grid.width + x1];
+                    (a + (b - a) * tx) * (1.0 - ty) + (c + (d - c) * tx) * ty
+                };
+                let surface = &self.breakers.surface;
+                let y = sample(surface, fx, fz);
+                let water_depth = sample(&grid.water_depth, fx, fz);
+                let dhdx = (sample(surface, fx + 1.0, fz) - sample(surface, fx - 1.0, fz))
+                    / (2.0 * pitch);
+                let dhdz = (sample(surface, fx, fz + 1.0) - sample(surface, fx, fz - 1.0))
+                    / (2.0 * pitch);
+                let normal = Vec3::new(-dhdx, 1.0, -dhdz).normalize();
+                let velocity = sample(&grid.flux_z, fx, fz) / water_depth.max(0.08);
+                let edge = (1.0 - water_depth / 0.19).clamp(0.0, 1.0);
                 let rim = edge * (0.16 + 0.44 * (velocity * 0.66).clamp(0.0, 1.0));
-                let foam = (grid.foam[idx] * 1.15 + rim).min(0.97);
+                let foam = (sample(&grid.foam, fx, fz) * 1.15 + rim).min(0.97);
                 let flow = velocity.mul_add(0.22, 0.5).clamp(0.0, 1.0);
                 if weight > 0.0 {
                     let (open_y, open_normal, open_foam, open_flow) = open_sea();
@@ -1015,17 +1032,44 @@ fn camera(view: usize) -> CameraFrame {
 fn choose_footprint_line(study: &Study) -> (Vec2, Vec2) {
     let mut best = (Vec2::new(-7.3, 2.9), Vec2::new(-2.4, 3.15));
     let mut best_score = f32::NEG_INFINITY;
-    for i in 0..=10 {
-        let z = 1.4 + i as f32 * 0.28;
+    let mut best_dry = false;
+    let grid = &study.sim.grid;
+    let width = grid.width;
+    let height = grid.height;
+    let cell = grid.cell_size;
+    let depth_at = |x: f32, z: f32| -> f32 {
+        let fx = ((x - grid.origin_xz.x) / cell - 0.5).clamp(0.0, (width - 1) as f32);
+        let fz = ((z - grid.origin_xz.y) / cell - 0.5).clamp(0.0, (height - 1) as f32);
+        let x0 = fx.floor() as usize;
+        let z0 = fz.floor() as usize;
+        let x1 = (x0 + 1).min(width - 1);
+        let z1 = (z0 + 1).min(height - 1);
+        let tx = fx - x0 as f32;
+        let tz = fz - z0 as f32;
+        let a = grid.water_depth[z0 * width + x0];
+        let b = grid.water_depth[z0 * width + x1];
+        let c = grid.water_depth[z1 * width + x0];
+        let d = grid.water_depth[z1 * width + x1];
+        (a + (b - a) * tx) * (1.0 - tz) + (c + (d - c) * tx) * tz
+    };
+    for i in 0..=20 {
+        let z = 1.2 + i as f32 * 0.18;
         let from = Vec2::new(-7.3, z);
-        let to = Vec2::new(-2.4, z + 0.25);
+        let to = Vec2::new(-2.4, z + 0.2);
         let mut sum = 0.0_f32;
+        let mut deepest = 0.0_f32;
         for k in 0..=24 {
             let p = from.lerp(to, k as f32 / 24.0);
             sum += study.sim.wetness_at(p.x, p.y);
+            deepest = deepest.max(depth_at(p.x, p.y));
         }
+        // Require truly exposed sand: a residual breaker sheet of even a few
+        // millimetres hides the geometry. Among exposed candidates take the
+        // wettest so the cut and rim still read on damp sand.
+        let exposed = deepest < 0.0004;
         let score = sum / 25.0;
-        if score > best_score {
+        if (exposed && !best_dry) || (exposed == best_dry && score > best_score) {
+            best_dry = exposed;
             best_score = score;
             best = (from, to);
         }

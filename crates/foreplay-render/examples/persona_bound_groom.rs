@@ -85,6 +85,7 @@ impl Surface {
                 })),
                 normal_rgba: None,
                 srmf_rgba: Some((&CLAY_SRMF, 1, 1)),
+                authored_skin: None,
             },
             base_color_tint: [1.0; 4],
             alpha_cutoff: 0.0,

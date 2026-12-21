@@ -985,4 +985,290 @@ mod tests {
         assert!(document.is_active("makeup_settings.lips.opacity"));
         assert!(document.layer("skin.base").unwrap().values.len() >= 9);
     }
+
+    #[test]
+    fn runtime_look_preview_params_and_summary_track_exactly_what_preview_can_apply() {
+        let Some(look) = mc_tina_look() else {
+            return;
+        };
+        let document = look.to_runtime_look();
+        let params = document.preview_params();
+        assert_eq!(params.skin_roughness, Some(look.skin_settings.skin.roughness));
+        assert_eq!(params.freckle_density, Some(look.skin_settings.freckles.density));
+        let accents = &look.skin_settings.accents;
+        let mean = (accents.scalp.redness
+            + accents.forehead.redness
+            + accents.nose.redness
+            + accents.under_eye.redness
+            + accents.cheeks.redness
+            + accents.lips.redness
+            + accents.chin.redness
+            + accents.ears.redness)
+            / 8.0;
+        assert!(
+            (params.accent_redness_mean.unwrap() - mean).abs() < 1e-6,
+            "accent mean"
+        );
+        assert_eq!(
+            params.foundation_linear_rgb,
+            Some([
+                look.makeup_settings.foundation.color.r,
+                look.makeup_settings.foundation.color.g,
+                look.makeup_settings.foundation.color.b,
+            ])
+        );
+        assert_eq!(
+            params.foundation_intensity,
+            Some(look.makeup_settings.foundation.intensity)
+        );
+
+        let summary = document.preview_summary();
+        assert_eq!(summary.applied_source_fields.len(), 12);
+        assert_eq!(summary.applied.len(), 4);
+        assert_eq!(summary.active_fields, 158);
+        assert_eq!(summary.unsupported_source_fields.len(), 146);
+        assert_eq!(
+            summary.unsupported_by_family.values().sum::<usize>(),
+            146
+        );
+        assert!(summary.applied_source_fields.iter().any(|field| field == "skin_settings.skin.roughness"));
+        assert!(summary.applied_source_fields.iter().any(|field| field == "skin_settings.freckles.density"));
+        assert!(summary.applied_source_fields.iter().any(|field| field == "makeup_settings.foundation.color"));
+        assert!(summary.applied_source_fields.iter().filter(|field| field.ends_with(".redness")).count() == 8);
+        assert!(!summary.unsupported_source_fields.contains(&"skin_settings.skin.roughness".to_string()));
+        assert_eq!(summary.unavailable_groups, ["tears", "wetness"]);
+        assert!(summary.summary_line().contains("applied 4/158"));
+        assert!(summary.unsupported_by_family.contains_key("texture_roles"));
+        eprintln!("RUNTIME_LOOK_PREVIEW_SUMMARY {:?}", summary.unsupported_by_family);
+    }
+
+}
+
+/// Preview-applicable subset derived from active [`RuntimeLookDocument`] layers.
+///
+/// These are the authored values that the existing Persona skin preview can
+/// honestly consume: it has one skin surface tile (no region/makeup/eye/teeth
+/// masks). Everything else stays in the typed document and is reported as
+/// unsupported by [`RuntimeLookDocument::preview_summary`] — no value is
+/// invented or silently defaulted here.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RuntimeLookPreviewParams {
+    /// `skin_settings.skin.roughness` -> `PersonaSkinSurfaceSpec::base_roughness`
+    /// (the preview consumer clamps to `[0, 1]`).
+    pub skin_roughness: Option<f32>,
+    /// `skin_settings.freckles.density` -> `SkinComplexionParams::freckle_density`.
+    pub freckle_density: Option<f32>,
+    /// Mean of the eight `skin_settings.accents.*.redness` values ->
+    /// `SkinComplexionParams::hemoglobin_flush` and
+    /// `PersonaSkinSurfaceSpec::base_flush` (region masks collapse to one
+    /// global preview value; documented approximation).
+    pub accent_redness_mean: Option<f32>,
+    /// `makeup_settings.foundation.color` linear RGB when
+    /// `apply_foundation == true`. The preview blends it into its one
+    /// `PersonaSkinAlbedoSwatch::base_linear_rgb` by `foundation_intensity`.
+    pub foundation_linear_rgb: Option<[f32; 3]>,
+    /// `makeup_settings.foundation.intensity`.
+    pub foundation_intensity: Option<f32>,
+}
+
+impl RuntimeLookPreviewParams {
+    /// Builds the preview-only parameter subset from the document's active
+    /// layer values. Missing layers simply stay `None`.
+    #[must_use]
+    pub fn from_document(document: &RuntimeLookDocument) -> Self {
+        let skin_roughness = document
+            .layer("skin.base")
+            .and_then(|layer| layer.values.get("roughness"))
+            .and_then(RuntimeLookValue::as_f32);
+        let freckle_density = document
+            .layer("freckles")
+            .and_then(|layer| layer.values.get("density"))
+            .and_then(RuntimeLookValue::as_f32);
+        let accent_redness: Vec<f32> = document
+            .layers
+            .iter()
+            .filter(|layer| layer.family == RuntimeLookFamily::Accents)
+            .filter_map(|layer| layer.values.get("redness").and_then(RuntimeLookValue::as_f32))
+            .collect();
+        let accent_redness_mean = if accent_redness.is_empty() {
+            None
+        } else {
+            Some(accent_redness.iter().sum::<f32>() / accent_redness.len() as f32)
+        };
+        let foundation = document.layer("makeup.foundation");
+        let apply_foundation = foundation
+            .and_then(|layer| layer.values.get("apply_foundation"))
+            .is_some_and(|value| matches!(value, RuntimeLookValue::Bool(true)));
+        let foundation_linear_rgb = if apply_foundation {
+            foundation
+                .and_then(|layer| layer.values.get("color"))
+                .and_then(|value| match value {
+                    RuntimeLookValue::Color(color) => Some([color.r, color.g, color.b]),
+                    _ => None,
+                })
+        } else {
+            None
+        };
+        let foundation_intensity = if apply_foundation {
+            foundation
+                .and_then(|layer| layer.values.get("intensity"))
+                .and_then(RuntimeLookValue::as_f32)
+        } else {
+            None
+        };
+        Self {
+            skin_roughness,
+            freckle_density,
+            accent_redness_mean,
+            foundation_linear_rgb,
+            foundation_intensity,
+        }
+    }
+
+    /// True when no authored preview parameter is present (the default
+    /// preview must then use the legacy defaults unchanged).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.skin_roughness.is_none()
+            && self.freckle_density.is_none()
+            && self.accent_redness_mean.is_none()
+            && self.foundation_linear_rgb.is_none()
+            && self.foundation_intensity.is_none()
+    }
+}
+
+/// Exact report of what a preview consumer can apply from the document.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RuntimeLookPreviewSummary {
+    /// Source field paths that feed a typed preview parameter.
+    pub applied_source_fields: Vec<String>,
+    /// Human-readable `source -> consumer` mapping lines.
+    pub applied: Vec<String>,
+    /// Active source paths that have no supported preview application.
+    pub unsupported_source_fields: Vec<String>,
+    /// Number of unsupported active fields per look family.
+    pub unsupported_by_family: BTreeMap<String, usize>,
+    /// Groups reported unavailable by the document (`tears`, `wetness`).
+    pub unavailable_groups: Vec<String>,
+    pub active_fields: usize,
+}
+
+impl RuntimeLookPreviewSummary {
+    /// One-line summary suitable for a Studio status label.
+    #[must_use]
+    pub fn summary_line(&self) -> String {
+        format!(
+            "RuntimeLook preview params: applied {}/{} active fields ({} source fields); \
+             unsupported {} active fields; unavailable: {}",
+            self.applied.len(),
+            self.active_fields,
+            self.applied_source_fields.len(),
+            self.unsupported_source_fields.len(),
+            self.unavailable_groups.join(", "),
+        )
+    }
+}
+
+impl RuntimeLookDocument {
+    /// The preview-applicable parameter subset (see [`RuntimeLookPreviewParams`]).
+    #[must_use]
+    pub fn preview_params(&self) -> RuntimeLookPreviewParams {
+        RuntimeLookPreviewParams::from_document(self)
+    }
+
+    /// Exact report of what the preview consumer applies and what it does not.
+    #[must_use]
+    pub fn preview_summary(&self) -> RuntimeLookPreviewSummary {
+        let params = self.preview_params();
+        let mut applied_sources = BTreeSet::new();
+        let mut applied = Vec::new();
+        if params.skin_roughness.is_some() {
+            applied_sources.insert("skin_settings.skin.roughness".to_string());
+            applied.push(
+                "skin_settings.skin.roughness -> PersonaSkinSurfaceSpec.base_roughness"
+                    .to_string(),
+            );
+        }
+        if params.freckle_density.is_some() {
+            applied_sources.insert("skin_settings.freckles.density".to_string());
+            applied.push(
+                "skin_settings.freckles.density -> SkinComplexionParams.freckle_density"
+                    .to_string(),
+            );
+        }
+        if params.accent_redness_mean.is_some() {
+            for layer in &self.layers {
+                if layer.family == RuntimeLookFamily::Accents
+                    && layer.values.contains_key("redness")
+                {
+                    for source in &layer.source_fields {
+                        if source.ends_with(".redness") {
+                            applied_sources.insert(source.clone());
+                        }
+                    }
+                }
+            }
+            applied.push(
+                "skin_settings.accents.*.redness (mean) -> SkinComplexionParams.hemoglobin_flush \
+                 + PersonaSkinSurfaceSpec.base_flush"
+                    .to_string(),
+            );
+        }
+        if params.foundation_linear_rgb.is_some() {
+            applied_sources.insert("makeup_settings.foundation.color".to_string());
+            applied_sources.insert("makeup_settings.foundation.intensity".to_string());
+            applied.push(
+                "makeup_settings.foundation.color + .intensity -> \
+                 PersonaSkinAlbedoSwatch.base_linear_rgb blend"
+                    .to_string(),
+            );
+        }
+        let applied_source_fields: Vec<String> = applied_sources.iter().cloned().collect();
+        let unsupported_source_fields: Vec<String> = self
+            .active_fields
+            .iter()
+            .filter(|field| !applied_sources.contains(*field))
+            .cloned()
+            .collect();
+        let mut unsupported_by_family: BTreeMap<String, usize> = BTreeMap::new();
+        for layer in &self.layers {
+            let mut count = 0usize;
+            for field in &layer.source_fields {
+                if !applied_sources.contains(field) {
+                    count += 1;
+                }
+            }
+            if count > 0 {
+                *unsupported_by_family
+                    .entry(layer.family.name().to_string())
+                    .or_insert(0) += count;
+            }
+        }
+        // texture-role fields are structural recipe metadata, not preview params
+        let role_only = self
+            .texture_roles
+            .iter()
+            .flat_map(|role| role.source_fields.iter())
+            .filter(|field| !applied_sources.contains(*field))
+            .count();
+        if role_only > 0 {
+            *unsupported_by_family
+                .entry("texture_roles".to_string())
+                .or_insert(0) += role_only;
+        }
+        RuntimeLookPreviewSummary {
+            applied_source_fields,
+            applied,
+            unsupported_source_fields,
+            unsupported_by_family,
+            unavailable_groups: self
+                .unavailable
+                .iter()
+                .map(|entry| entry.group.clone())
+                .collect(),
+            active_fields: self.active_fields.len(),
+        }
+    }
+
+
 }

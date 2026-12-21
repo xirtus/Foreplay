@@ -271,7 +271,10 @@ impl ImportedMaterialLayout {
                     Cow::Borrowed(map.rgba.as_slice())
                 } else {
                     let mut rgba = map.rgba.clone();
-                    rgba.iter_mut().skip(2).step_by(4).for_each(|blue| *blue = 255);
+                    rgba.iter_mut()
+                        .skip(2)
+                        .step_by(4)
+                        .for_each(|blue| *blue = 255);
                     Cow::Owned(rgba)
                 };
                 let mip_levels = if blue_is_clean {
@@ -281,7 +284,10 @@ impl ImportedMaterialLayout {
                         .iter()
                         .map(|level| {
                             let mut rgba = level.clone();
-                            rgba.iter_mut().skip(2).step_by(4).for_each(|blue| *blue = 255);
+                            rgba.iter_mut()
+                                .skip(2)
+                                .step_by(4)
+                                .for_each(|blue| *blue = 255);
                             rgba
                         })
                         .collect()

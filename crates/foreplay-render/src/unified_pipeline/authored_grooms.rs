@@ -242,13 +242,8 @@ mod tests {
         let params = authored_hair_marschner_params(&AuthoredGroomLook::ROUND12);
         assert!((params.longitudinal_roughness - 0.55).abs() < 1e-6);
         assert!((params.azimuthal_roughness - 0.75).abs() < 1e-6);
-        let grid = HairVolumeVoxelGrid::new(
-            Vec3::splat(-0.2),
-            Vec3::splat(0.2),
-            [2, 2, 2],
-            0.25,
-            8.0,
-        );
+        let grid =
+            HairVolumeVoxelGrid::new(Vec3::splat(-0.2), Vec3::splat(0.2), [2, 2, 2], 0.25, 8.0);
         let uniforms = HeroStrandUniformsGpu::from_params(
             &params,
             Mat4::IDENTITY,
@@ -300,7 +295,8 @@ mod tests {
         };
         let draw = UnifiedAuthoredGroomDraw::from_world_strands(&[strand.clone()], 1.0);
         assert!(!draw.has_self_shadow());
-        let grid = HairVolumeVoxelGrid::new(Vec3::splat(-0.2), Vec3::splat(0.2), [4, 4, 4], 0.25, 8.0);
+        let grid =
+            HairVolumeVoxelGrid::new(Vec3::splat(-0.2), Vec3::splat(0.2), [4, 4, 4], 0.25, 8.0);
         let shadowed = draw.with_self_shadow(grid, 3.0, 0.5);
         assert!(shadowed.has_self_shadow());
     }

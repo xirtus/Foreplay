@@ -1630,8 +1630,7 @@ impl FntcV2Material {
                 let tid = ty * tiles_x + tx;
                 let desc10 = (tile_params_packed[tid / 3] >> ((tid % 3) * 10)) & 0x3FF;
                 let bias = min_bias + (f32::from((desc10 & 0x1F) as u16) / 31.0) * bias_range;
-                let span =
-                    min_span + (f32::from(((desc10 >> 5) & 0xF) as u16) / 15.0) * span_range;
+                let span = min_span + (f32::from(((desc10 >> 5) & 0xF) as u16) / 15.0) * span_range;
                 let cb = &codebooks[((desc10 >> 9) & 1) as usize];
                 let c_mid = 0.5 * (cb.centroids[0] + cb.centroids[1]);
                 for y in y0..y1 {

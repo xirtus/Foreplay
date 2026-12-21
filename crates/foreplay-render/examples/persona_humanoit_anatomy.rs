@@ -465,6 +465,7 @@ fn render_body_clay(
             albedo_rgba: Some((&BODY_ALBEDO, 1, 1)),
             normal_rgba: None,
             srmf_rgba: Some((&CLAY_SRMF, 1, 1)),
+            authored_skin: None,
         },
         base_color_tint: [1.0; 4],
         alpha_cutoff: 0.0,

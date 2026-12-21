@@ -814,3 +814,71 @@ authored microdetail blending, animated head-mask blending, runtime UI MID
 mutation. Those remain G4-4/G4-1 work; this round consumed the channel
 *contract* (decode + per-texel values + numeric stats + roles + order + names)
 without re-labelling unsupported channels as cavity/flush or inventing values.
+
+## 11. Authored channels in the Persona preview shader (Round 38)
+
+Round 37 carried the values; Round 38 consumes them in the WGSL skin shader.
+
+**API.** `PersonaMeshInput` has a new optional field
+`authored_skin: Option<PersonaAuthoredSkinChannels>` (re-exported from
+`foreplay_render`). `PersonaAuthoredSkinChannels` holds three optional linear
+RGBA8 planes: `metallic_rgba` (R = `SRMF.B`), `fuzz_rgba` (R = `SRMF.A`) and
+`mean_free_path_rgba` (RGB = Scatter RGB). The channel planes come from
+`compile_baked_skin_srmf_preview` (`metallic_rgba8()`, `fuzz_rgba8()`) and
+`compile_baked_skin_scatter_preview` (`mfp_rgba8()`). New bindings 8/9/10
+(`t_authored_metallic`, `t_authored_fuzz`, `t_authored_mfp`) are uploaded
+linear (`Rgba8Unorm`) and flagged by a new `authored_skin: vec4<f32>` uniform
+trailer (`[has_metallic, has_fuzz, has_mfp, 0]`).
+
+**Consumption in `fs_persona_mesh`:**
+- **Metallic** (when flagged): `f0 = mix(dielectric_f0, luminance(albedo), metallic)`
+  (clamped `0.004..0.16`), `spec_gain = mix(mix(0.30,1.70,srmf_spec), 1.0, metallic)`
+  and the diffuse albedo is `albedo * (1 - metallic)` (both diffuse SSS and
+  hemisphere ambient). Authored `T_Body_SRMF.B = 0` therefore runs the
+  dielectric path through the authored channel — metallic 0 is read, not an
+  absent flag; a nonzero metallic plane changes the output.
+- **Fuzz** (when flagged): an extra grazing-angle sheen is added per light:
+  `fuzz * pow(1 - n·v, 2.5) * (0.20 * max(n·l,0) + 0.04) * mix(albedo, 1, 0.35)`.
+  It is not added to albedo. `fuzz = 0` is exactly zero.
+- **Scatter MFP** (when flagged): the RGB MFP luminance scales the existing
+  scalar wrap-SSS weight: `local_scatter * clamp(dot(mfp.rgb, luma), 0, 1)`.
+  MFP = 1.0 scale is unchanged; MFP = 0 removes the scatter weight. The MFP
+  chroma is not used yet (single scalar scatter term) — recorded as partial
+  coverage, not faked.
+- **Defaults unchanged:** unflagged channels compile to constant metallic 0,
+  fuzz 0 and MFP scale 1.0, so the legacy path is bit-identical. An authored
+  plane whose values equal those defaults (metallic 0, fuzz 0, MFP 1) is also
+  exactly equal to legacy (asserted in the pixel test).
+
+**Example wiring.** `persona_mc_tina_clay.rs` now passes the authored planes
+for the body submesh of the corrected textured tiles
+(`FullBodyTextures.body_authored` → `textured_full_body_submesh` →
+`PersonaMeshInput.authored_skin`): metallic/fuzz from `T_Body_SRMF`, MFP from
+`T_Body_Scatter`. Because Tina's metallic plane is all zero and her fuzz plane
+varies, the metallic path is a consumed-but-neutral dielectric value and fuzz
+changes the sheen; this is the first board that actually shades authored
+channels instead of only decoding them.
+
+**Numeric pixel/shader test** (`persona_gpu::tests::authored_metallic_fuzz_and_mfp_channels_are_consumed_by_the_skin_shader`):
+renders a 96x96 UV-sphere skin patch and asserts:
+`authored_skin = None` equals `Some(all None)`; authored metallic=0, fuzz=0 and
+MFP=1.0 each equal legacy; authored metallic=1 changes >500 px and lowers mean
+luma (diffuse lobe removed), fuzz=1 changes >200 px and raises mean luma, MFP=0
+changes >100 px; the combined 3-channel case differs from each single channel.
+The test also asserts the three WGSL texture declarations exist. Measured on
+this run: metallic=1 changed 3,477 px (mean luma 83.32 → 34.67), fuzz=1 changed
+2,939 px (83.32 → 86.66), MFP=0 changed 3,171 px.
+
+### Coverage after Round 38
+
+| channel | decoded | preview shader |
+| --- | --- | --- |
+| SRMF.R specular / G roughness | yes | shaded (existing) |
+| SRMF.B metallic (0 on Tina) | yes | **shaded** — dielectric f0/diffuse path, nonzero changes output |
+| SRMF.A fuzz | yes | **shaded** — grazing sheen |
+| Scatter RGB MFP | yes | **shaded (luminance scale of scatter weight)**; chroma still partial |
+| Scatter anisotropy 0.0 | yes | constant, no separate term |
+| micro masks (T_Skin_Microtiling_M RG) | yes | still compiled only; no preview microdetail shader stage |
+| micro-detail normal/cavity scalars | yes | recorded only |
+| head_wm array 0..9 | yes (order) | weights all 0; no animated shader sampling |
+| runtime UI setter/baked names | yes | name tables only |

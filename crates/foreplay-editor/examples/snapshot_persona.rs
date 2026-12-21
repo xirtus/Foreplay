@@ -727,6 +727,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 albedo_rgba: Some((floor_img.bytes.as_slice(), floor_img.width, floor_img.height)),
                 normal_rgba: None,
                 srmf_rgba: None,
+                authored_skin: None,
             },
             base_color_tint: [1.0, 1.0, 1.0, 1.0],
             alpha_cutoff: 0.0,
@@ -849,6 +850,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             albedo_rgba: Some((albedo_img.as_raw(), albedo_img.width(), albedo_img.height())),
             normal_rgba: Some((normal_img.as_raw(), normal_img.width(), normal_img.height())),
             srmf_rgba: None,
+            authored_skin: None,
         };
         let portrait_rgba = gpu.render_persona_mesh_offscreen_rgba(
             &dispatch,
@@ -1231,6 +1233,7 @@ fn make_gpu_submeshes<'a>(
                     albedo_rgba,
                     normal_rgba,
                     srmf_rgba,
+                    authored_skin: None,
                 },
                 base_color_tint,
                 alpha_cutoff: sub.alpha_cutoff,
@@ -2959,6 +2962,7 @@ fn render_lee_perry_smith_male_proof(
             albedo_rgba: Some((albedo_img.as_raw(), albedo_img.width(), albedo_img.height())),
             normal_rgba: Some((normal_img.as_raw(), normal_img.width(), normal_img.height())),
             srmf_rgba: None,
+            authored_skin: None,
         },
         base_color_tint: [1.0, 1.0, 1.0, 1.0],
         alpha_cutoff: 0.0,

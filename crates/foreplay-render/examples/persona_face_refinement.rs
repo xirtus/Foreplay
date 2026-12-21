@@ -54,6 +54,7 @@ use bevy_math::{Vec2, Vec3};
 use foreplay_persona::{
     MhpkgLookSpec, PersonaLodTier, SkinComplexionParams,
     dna_v28::{DnaV28Document, DnaV28Geometry, DnaV28MeshGeometry},
+    dna_v28_eval::DnaV28Evaluator,
     dna_v28_skin::{DnaV28SkinnedGeometry, skin_dna_v28},
     face_library::mesh_normals,
 };
@@ -228,6 +229,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let eyeshell = build_surface(&document, geometry, &neutral_skinned, reverse, |name| {
         name.starts_with("eyeshell")
     })?;
+    // Round 38: jaw-open geometry for the authored teeth-atlas verification.
+    // Same DNA controls as persona_mc_tina_clay ("jaw-open": .jawOpen 0.77).
+    let evaluator = DnaV28Evaluator::new(&document)
+        .map_err(|error| io::Error::other(format!("cannot build DNA 2.8 evaluator: {error}")))?;
+    let mut jaw_raw = vec![0.0_f32; document.definition.raw_control_names.len()];
+    let mut jaw_active = Vec::new();
+    for (index, name) in document.definition.raw_control_names.iter().enumerate() {
+        if name.ends_with(".jawOpen") {
+            jaw_raw[index] = 0.77;
+            jaw_active.push(format!("{name}=0.77"));
+        }
+    }
+    let jaw_eval = evaluator
+        .evaluate_lod(&jaw_raw, 0)
+        .map_err(|error| io::Error::other(format!("cannot evaluate jaw-open: {error}")))?;
+    let jaw_skinned = skin_dna_v28(&document, Some(&jaw_eval), 0)
+        .map_err(|error| io::Error::other(format!("cannot skin jaw-open: {error}")))?;
+    let jaw_head = build_surface(&document, geometry, &jaw_skinned, reverse, |name| {
+        name.starts_with("head")
+    })?;
+    let jaw_teeth = build_surface(&document, geometry, &jaw_skinned, reverse, |name| {
+        name.starts_with("teeth")
+    })?;
+    println!(
+        "jaw-open pose (round 38): active {:?}; jaw head {} verts / {} tris; jaw teeth {} verts / {} tris",
+        jaw_active,
+        jaw_head.positions.len(),
+        jaw_head.indices.len() / 3,
+        jaw_teeth.positions.len(),
+        jaw_teeth.indices.len() / 3
+    );
     print_eye_aperture_envelope(&head, &eye_left, &eye_right);
     for (label, mesh) in [
         ("eyeEdge", &eye_edge),
@@ -608,6 +640,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for warning in authored_channel_warnings(&look, spec_mean, rough_mean) {
         println!("authored-optics WARN: {warning}");
     }
+
+    // Round 38 bounded calibration. Isolation: change only authored pupil or
+    // only authored sclera. Candidate: authored pupil + authored sclera
+    // chroma, with the sclera RGB luminance scaled back to the v18 target
+    // (our sclera_tint_rgb is a direct multiplier, unlike UE's tint input).
+    fn luma3(rgb: [f32; 3]) -> f32 {
+        0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+    }
+    let authored_sclera = eye_look.sclera_tint_rgb;
+    let v18_sclera = eye_look_v18.sclera_tint_rgb;
+    let v18_luma = luma3(v18_sclera);
+    let sclera_luma_gain = v18_luma / luma3(authored_sclera).max(1e-6);
+    let cal_sclera = [
+        authored_sclera[0] * sclera_luma_gain,
+        authored_sclera[1] * sclera_luma_gain,
+        authored_sclera[2] * sclera_luma_gain,
+    ];
+    let eye_look_v38_pupil_only = PersonaEyeLookOverride {
+        pupil_dilation: eye_look.pupil_dilation,
+        ..eye_look_v18
+    };
+    let eye_look_v38_sclera_only = PersonaEyeLookOverride {
+        sclera_tint_rgb: authored_sclera,
+        ..eye_look_v18
+    };
+    let eye_look_v38_cal = PersonaEyeLookOverride {
+        pupil_dilation: eye_look.pupil_dilation,
+        sclera_tint_rgb: cal_sclera,
+        ..eye_look_v18
+    };
+    println!(
+        "v38 calibration: authored sclera {:?} luma {:.5} -> v18 luma {:.5} gain {:.5} => calibrated sclera {:?}; authored pupil {:.4}",
+        authored_sclera,
+        luma3(authored_sclera),
+        v18_luma,
+        sclera_luma_gain,
+        cal_sclera,
+        eye_look.pupil_dilation
+    );
     println!(
         "authored v37 channels: eye pupil_dilation {:.4}, limbus_darkening {:.4}, sclera_tint {:?}, iris_fiber_contrast {:.5}; skin freckle_density {:.5}; teeth_color {:?}",
         eye_look_v37_authored.pupil_dilation,
@@ -1070,14 +1141,105 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             brows: false,
             brow_v16: true,
         },
+        // Round 38 isolation: authored pupil only (sclera stays v18 calibrated).
+        TileRequest {
+            label: "eye-refined-v38-pupil-only",
+            srmf: skin_srmf,
+            complexion: &skin_complexion,
+            iris_rgb: iris_rgb_refined,
+            normal: &refined_normal_v16,
+            eye_look: Some(eye_look_v38_pupil_only),
+            extra_eye_edge: false,
+            lashes: false,
+            strands: false,
+            soft_strands: false,
+            dense_strands: true,
+            variance: true,
+            brows: false,
+            brow_v16: true,
+        },
+        // Round 38 isolation: authored sclera only (pupil stays .22).
+        TileRequest {
+            label: "eye-refined-v38-sclera-only",
+            srmf: skin_srmf,
+            complexion: &skin_complexion,
+            iris_rgb: iris_rgb_refined,
+            normal: &refined_normal_v16,
+            eye_look: Some(eye_look_v38_sclera_only),
+            extra_eye_edge: false,
+            lashes: false,
+            strands: false,
+            soft_strands: false,
+            dense_strands: true,
+            variance: true,
+            brows: false,
+            brow_v16: true,
+        },
+        // Round 38 candidate: authored pupil + authored sclera chroma at the
+        // bounded luma gain needed to meet the prior eye-band-v2 gates.
+        TileRequest {
+            label: "eye-refined-v38-cal",
+            srmf: skin_srmf,
+            complexion: &skin_complexion,
+            iris_rgb: iris_rgb_refined,
+            normal: &refined_normal_v16,
+            eye_look: Some(eye_look_v38_cal),
+            extra_eye_edge: false,
+            lashes: false,
+            strands: false,
+            soft_strands: false,
+            dense_strands: true,
+            variance: true,
+            brows: false,
+            brow_v16: true,
+        },
+        // Round 38 jaw-open (same v18 eye look): clay teeth vs authored atlas.
+        TileRequest {
+            label: "eye-refined-v38-jaw-clay",
+            srmf: skin_srmf,
+            complexion: &skin_complexion,
+            iris_rgb: iris_rgb_refined,
+            normal: &refined_normal_v16,
+            eye_look: Some(eye_look_v18),
+            extra_eye_edge: false,
+            lashes: false,
+            strands: false,
+            soft_strands: false,
+            dense_strands: true,
+            variance: true,
+            brows: false,
+            brow_v16: true,
+        },
+        TileRequest {
+            label: "eye-refined-v38-jaw-authored-teeth",
+            srmf: skin_srmf,
+            complexion: &skin_complexion,
+            iris_rgb: iris_rgb_refined,
+            normal: &refined_normal_v16,
+            eye_look: Some(eye_look_v18),
+            extra_eye_edge: false,
+            lashes: false,
+            strands: false,
+            soft_strands: false,
+            dense_strands: true,
+            variance: true,
+            brows: false,
+            brow_v16: true,
+        },
     ];
 
     let mut tiles: Vec<(String, Vec<u8>)> = Vec::new();
     for request in &requests {
+        let jaw_open = request.label.starts_with("eye-refined-v38-jaw");
+        let (tile_head, tile_teeth) = if jaw_open {
+            (&jaw_head, &jaw_teeth)
+        } else {
+            (&head, &teeth)
+        };
         let rgba = render_tile(
             &gpu,
-            &head,
-            &teeth,
+            tile_head,
+            tile_teeth,
             &eye_left,
             &eye_right,
             if request.extra_eye_edge {
@@ -1101,7 +1263,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             request.iris_rgb,
             request.eye_look,
             &lighting,
-            (request.label == "eye-refined-v37-authored").then_some((
+            uses_authored_teeth_atlas(request.label).then_some((
                 authored_teeth.as_slice(),
                 authored_teeth_w,
                 authored_teeth_h,
@@ -1463,6 +1625,60 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eye_v37_ablation
             .save(output.join("face-refinement-eye-v37-authored-ablation-board.png"))?;
 
+        // Round 38 calibration: UE | before | v18 | calibrated-authored; plus isolation strip.
+        let mut eye_v38_board = image::RgbaImage::new(TILE * 4, TILE);
+        for (i, src) in [
+            &ue_small,
+            &small(find("before")),
+            &small(find("eye-refined-v18")),
+        ]
+        .iter()
+        .enumerate()
+        {
+            image::imageops::replace(&mut eye_v38_board, *src, i64::from(TILE) * i as i64, 0);
+        }
+        image::imageops::replace(
+            &mut eye_v38_board,
+            &small(find("eye-refined-v38-cal")),
+            i64::from(TILE * 3),
+            0,
+        );
+        eye_v38_board.save(output.join("face-refinement-eye-v38-board.png"))?;
+        let mut eye_v38_ablation = image::RgbaImage::new(TILE * 3, TILE);
+        for (i, label) in [
+            "eye-refined-v38-pupil-only",
+            "eye-refined-v38-sclera-only",
+            "eye-refined-v38-cal",
+        ]
+        .iter()
+        .enumerate()
+        {
+            image::imageops::replace(
+                &mut eye_v38_ablation,
+                &small(find(label)),
+                i64::from(TILE) * i as i64,
+                0,
+            );
+        }
+        eye_v38_ablation.save(output.join("face-refinement-eye-v38-ablation-board.png"))?;
+        // Round 38 jaw-open teeth atlas board: clay teeth | authored T_Gray_Teeth_D.
+        let mut jaw_teeth_board = image::RgbaImage::new(TILE * 2, TILE);
+        for (i, label) in [
+            "eye-refined-v38-jaw-clay",
+            "eye-refined-v38-jaw-authored-teeth",
+        ]
+        .iter()
+        .enumerate()
+        {
+            image::imageops::replace(
+                &mut jaw_teeth_board,
+                &small(find(label)),
+                i64::from(TILE) * i as i64,
+                0,
+            );
+        }
+        jaw_teeth_board.save(output.join("face-refinement-eye-v38-jaw-teeth-board.png"))?;
+
         // Round 16 ablation strip: v15 | v16-brow | v16-hf | v16.
         let mut eye_v16_ablation = image::RgbaImage::new(TILE * 4, TILE);
         for (i, label) in [
@@ -1718,6 +1934,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 image::imageops::replace(&mut v37_zoom, &zoom(src), 720 * i as i64, 0);
             }
             v37_zoom.save(output.join("face-refinement-eye-v37-authored-zoom.png"))?;
+            let v38_image = to_image(find("eye-refined-v38-cal"));
+            let v38_sources: [&image::RgbaImage; 4] =
+                [&ue_1280, &before_image, &v18_image, &v38_image];
+            let mut v38_zoom = image::RgbaImage::new(720 * 4, 520);
+            for (i, src) in v38_sources.iter().enumerate() {
+                image::imageops::replace(&mut v38_zoom, &zoom(src), 720 * i as i64, 0);
+            }
+            v38_zoom.save(output.join("face-refinement-eye-v38-zoom.png"))?;
             // Eye-band measurements: same boxes as the diagnosis in
             // docs/persona/face-refinement.md.
             print_eye_stats("UE", &ue_1280);
@@ -1779,6 +2003,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             print_iris_stats("UE", &ue_1280);
             for (label, rgba) in &tiles {
                 print_iris_stats(label, &to_image(rgba));
+            }
+            for label in [
+                "eye-refined-v38-pupil-only",
+                "eye-refined-v38-sclera-only",
+                "eye-refined-v38-cal",
+                "eye-refined-v38-jaw-clay",
+                "eye-refined-v38-jaw-authored-teeth",
+            ] {
+                let image = to_image(find(label));
+                print_eye_stats(label, &image);
+                print_eye_band_v2(label, &image);
             }
         }
         Ok(())
@@ -3537,6 +3772,17 @@ fn eye_look_from(look: &MhpkgLookSpec) -> PersonaEyeLookOverride {
     }
 }
 
+/// Round 38: explicit allowlist for tiles that bind the supplied authored
+/// T_Gray_Teeth_D atlas. Keeping this pure helper prevents the earlier
+/// label-scope miss (the jaw-authored tile fell back to clay and produced an
+/// identical image).
+fn uses_authored_teeth_atlas(label: &str) -> bool {
+    matches!(
+        label,
+        "eye-refined-v37-authored" | "eye-refined-v38-jaw-authored-teeth"
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_tile(
     gpu: &WgpuRenderDevice,
@@ -3573,6 +3819,7 @@ fn render_tile(
             albedo_rgba: Some((albedo, tex_w, tex_h)),
             normal_rgba: Some((normal, tex_w, tex_h)),
             srmf_rgba: Some((srmf, 1, 1)),
+            authored_skin: None,
         },
         base_color_tint: [1.0; 4],
         alpha_cutoff: 0.0,
@@ -3588,6 +3835,7 @@ fn render_tile(
             albedo_rgba: authored_teeth_albedo.or(Some((&CLAY_ALBEDO, 1, 1))),
             normal_rgba: None,
             srmf_rgba: Some((&CLAY_SRMF, 1, 1)),
+            authored_skin: None,
         },
         base_color_tint: teeth_tint,
         alpha_cutoff: 0.0,
@@ -3603,6 +3851,7 @@ fn render_tile(
             albedo_rgba: Some((albedo, tex_w, tex_h)),
             normal_rgba: Some((normal, tex_w, tex_h)),
             srmf_rgba: Some((srmf, 1, 1)),
+            authored_skin: None,
         },
         base_color_tint: [1.0; 4],
         alpha_cutoff: 0.0,
@@ -3670,6 +3919,7 @@ fn eye_submesh(eye: &SurfaceMesh) -> PersonaCharacterSubmesh<'_> {
             albedo_rgba: None,
             normal_rgba: None,
             srmf_rgba: None,
+            authored_skin: None,
         },
         base_color_tint: [1.0; 4],
         alpha_cutoff: 0.0,
@@ -3709,6 +3959,7 @@ fn untextured_fiber_submesh(
             albedo_rgba: None,
             normal_rgba: None,
             srmf_rgba: None,
+            authored_skin: None,
         },
         base_color_tint,
         alpha_cutoff: 0.0,
@@ -4219,5 +4470,14 @@ mod tests {
         assert!(warnings.iter().any(|w| w.contains("T_Gray_Eyes_D")));
         assert!(warnings.iter().any(|w| w.contains("T_Gray_Teeth_D")));
         assert!(warnings.iter().any(|w| w.contains("T_Body_Scatter")));
+    }
+    #[test]
+    fn round38_jaw_authored_teeth_tile_uses_the_atlas_allowlist() {
+        assert!(uses_authored_teeth_atlas(
+            "eye-refined-v38-jaw-authored-teeth"
+        ));
+        assert!(uses_authored_teeth_atlas("eye-refined-v37-authored"));
+        assert!(!uses_authored_teeth_atlas("eye-refined-v38-jaw-clay"));
+        assert!(!uses_authored_teeth_atlas("eye-refined-v18"));
     }
 }

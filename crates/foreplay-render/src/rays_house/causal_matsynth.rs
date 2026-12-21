@@ -1431,9 +1431,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let sun_dir = safe_normalize(u.sun_dir_ambient.xyz, vec3<f32>(0.4, 0.85, 0.3));
     let l_rest = safe_normalize(hit_f_inv * sun_dir, sun_dir);
     let env_amp = max(select(bitcast<f32>(tile.holoprism_words[2].y), max(abs(tile.height_bounds_f0.x), abs(tile.height_bounds_f0.y)), uses_gaussian), 1e-4);
+    // `lip_s` is the certified Lipschitz bound used for conservative ray-march stepping.
+    // For the Gaussian lobe sum it is additive over |amplitude| and therefore grows with the
+    // lobe budget (2.568 at 24 lobes, 4.366 at 64) even though the field has the same slope
+    // statistics. It must not drive the AO/crest shading heuristic: the bound is a worst-case
+    // safety value, not a local surface slope, and using it as one darkened the Gaussian path
+    // monotonically with budget. AO and the crest horizon instead share one representation-
+    // independent measure: the local gradient magnitude of the resolved height jet at the hit.
+    // Gaussian and HoloPrism both supply dh_du/dh_dv through `jet`, so the heuristic sees the
+    // same local slope for the same surface. `lip_s` stays in the shadow-march step below,
+    // where the conservative bound is what keeps the step from skipping an occluder.
     let lip_s = max(select(bitcast<f32>(tile.holoprism_words[2].z), gaussian_slope_bound(), uses_gaussian), 1e-4);
     let depth_def = clamp((env_amp - jet.h) / (2.0 * env_amp), 0.0, 1.0);
-    let slope_term = clamp(lip_s / (lip_s + 2.0), 0.0, 1.0);
+    let local_slope = max(sqrt(jet.dh_du * jet.dh_du + jet.dh_dv * jet.dh_dv), 1e-4);
+    let slope_term = clamp(local_slope / (local_slope + 2.0), 0.0, 1.0);
     let holoprism_ao = clamp(1.0 - 0.55 * depth_def * slope_term, 0.20, 1.0) * clamp(tex.rough_ao_grain.y, 0.1, 1.0);
 
     var holo_dir_shadow = 1.0;
@@ -1444,8 +1455,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         } else {
             let l_horiz = max(sqrt(pow(dot(l_rest, tbn[0]), 2.0) + pow(dot(l_rest, tbn[1]), 2.0)), 1e-4);
             let light_slope = l_elev / l_horiz;
-            let slope_mag = sqrt(jet.dh_du * jet.dh_du + jet.dh_dv * jet.dh_dv);
-            let crest_slope = depth_def * (lip_s * 0.35 + slope_mag * 0.15);
+            // The crest horizon keeps the original 0.35/0.15 blend, now over the shared local
+            // slope instead of the representation's Lipschitz bound.
+            let crest_slope = depth_def * local_slope * 0.5;
             holo_dir_shadow = smoothstep(crest_slope - 0.12, crest_slope + 0.32, light_slope);
 
             // Safeguarded shadow march inside HoloPrism slab
@@ -2581,6 +2593,136 @@ mod tests {
         assert!(silk_brdf.hemispherical_albedo(0.6) <= 1.0);
         assert!(silk_glint[2] > 0.2);
         assert_eq!(silk_glint[3], 420.0);
+    }
+
+    #[test]
+    fn causal_matsynth_eval_shaders_validate_with_and_without_gaussian_relief() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        // Mirror the two shader assemblies built by `CausalMatsynthGpuShaders::compile` and
+        // `CausalMatsynthGaussianEval::compile`; the Gaussian pipeline needs the lobe helpers,
+        // the HoloPrism-only pipeline needs the disabled Gaussian stubs.
+        let disabled = format!(
+            "{WGSL_CAUSAL_COMMON}\n{WGSL_GAUSSIAN_DISABLED}\n{WGSL_CAUSAL_MATSYNTH_EVAL}"
+        );
+        let gaussian = format!(
+            "{WGSL_CAUSAL_COMMON}\n{}\n{}\n{WGSL_CAUSAL_MATSYNTH_EVAL}",
+            gaussian_relief::WGSL_GAUSSIAN_RELIEF_COMMON,
+            include_str!("causal_matsynth/gaussian_relief_live.wgsl"),
+        );
+        for (label, source) in [("holoprism-only", disabled), ("gaussian", gaussian)] {
+            let module = wgpu::naga::front::wgsl::parse_str(&source).unwrap_or_else(|err| {
+                panic!(
+                    "[{label}] Naga WGSL parse failed:\n{}",
+                    err.emit_to_string(&source)
+                )
+            });
+            Validator::new(ValidationFlags::all(), Capabilities::empty())
+                .validate(&module)
+                .unwrap_or_else(|err| {
+                    panic!("[{label}] Naga WGSL validation failed: {err:?}")
+                });
+        }
+    }
+
+    /// The AO/crest heuristic must use the local gradient magnitude, not the certified
+    /// Lipschitz bound. That bound is additive over Gaussian lobes, so using it as a shading
+    /// slope made the Gaussian path darken monotonically with budget (see
+    /// `docs/design/matsynth-causal-relief-parity-sweep-v1/README.md`). The local slope term
+    /// has to stay budget-flat and in the same range as the HoloPrism jet's.
+    #[test]
+    fn local_slope_heuristic_is_budget_flat_while_the_certified_bound_grows() {
+        let tile = MatsynthCausalTile::procedural_stone_fissures(
+            Vec3::new(-0.5, 0.0, 0.5),
+            1.0,
+            0,
+            ResponseCardId::Granite.as_u16(),
+            0,
+        );
+        use bevy_math::Vec2;
+
+        let size_m = tile.size_m();
+        const GRID: u32 = 32;
+        let samples = f64::from(GRID * GRID);
+        let slope_term = |slope: f32| slope / (slope + 2.0);
+        let mut holo_term_sum = 0.0_f64;
+        let mut holo_slope_sum = 0.0_f64;
+        for y in 0..GRID {
+            for x in 0..GRID {
+                let uv = Vec2::new((x as f32 + 0.5) / GRID as f32, (y as f32 + 0.5) / GRID as f32);
+                let jet = tile.holoprism.eval_jet2_nyquist(uv, 0.0);
+                let local = (jet.dh_du * jet.dh_du + jet.dh_dv * jet.dh_dv).sqrt();
+                holo_slope_sum += f64::from(local);
+                holo_term_sum += f64::from(slope_term(local));
+            }
+        }
+        let holo_mean_slope = holo_slope_sum / samples;
+        let holo_mean_term = holo_term_sum / samples;
+        let holo_bound = tile.holoprism.lipschitz_max_slope;
+
+        let mut previous_bound_term = 0.0_f64;
+        let mut min_local_term = f64::INFINITY;
+        let mut max_local_term = 0.0_f64;
+        for budget in [24usize, 48, 64] {
+            let fit = tile
+                .fit_gaussian_relief(budget)
+                .expect("procedural stone tile must fit");
+            let mut local_term_sum = 0.0_f64;
+            let mut local_slope_sum = 0.0_f64;
+            for y in 0..GRID {
+                for x in 0..GRID {
+                    let uv = Vec2::new(
+                        (x as f32 + 0.5) / GRID as f32,
+                        (y as f32 + 0.5) / GRID as f32,
+                    );
+                    let sample = fit
+                        .sample(uv * size_m, [0.0; 3])
+                        .expect("dense tile sample is in range");
+                    let local = (sample.slope * size_m).length();
+                    assert!(
+                        local <= fit.maximum_slope() as f32 * size_m + 1e-4,
+                        "sampled gradient {local} exceeds the certified bound at budget {budget}"
+                    );
+                    local_slope_sum += f64::from(local);
+                    local_term_sum += f64::from(slope_term(local));
+                }
+            }
+            let mean_local_slope = local_slope_sum / samples;
+            let mean_local_term = local_term_sum / samples;
+            let bound = (fit.maximum_slope() * f64::from(size_m)) as f32;
+            let bound_term = f64::from(slope_term(bound));
+            println!(
+                "budget {budget}: local slope mean {mean_local_slope:.5} term {mean_local_term:.5} \
+                 bound slope {bound:.5} term {bound_term:.5} | holoprism slope {holo_mean_slope:.5} \
+                 term {holo_mean_term:.5} bound {holo_bound:.5} term {:.5}",
+                slope_term(holo_bound)
+            );
+            // The old heuristic input (the certified bound) grows with lobe budget.
+            assert!(
+                bound_term > previous_bound_term,
+                "Gaussian bound slope term must grow with budget: {bound_term} vs {previous_bound_term}"
+            );
+            previous_bound_term = bound_term;
+            // The local heuristic stays small and roughly matches the HoloPrism local slope.
+            assert!(
+                mean_local_slope < f64::from(holo_mean_slope) * 3.0,
+                "Gaussian local slope {mean_local_slope} diverges from HoloPrism {holo_mean_slope}"
+            );
+            assert!(
+                mean_local_term < bound_term * 0.25,
+                "local slope term {mean_local_term} should be far below the bound term {bound_term}"
+            );
+            min_local_term = min_local_term.min(mean_local_term);
+            max_local_term = max_local_term.max(mean_local_term);
+        }
+        // The new heuristic is budget-flat: changing the lobe budget must not change the mean
+        // local slope term like the bound term does (0.5622 at 24 lobes, 0.6858 at 64).
+        assert!(
+            max_local_term <= min_local_term * 1.25,
+            "local slope heuristic still tracks lobe budget: {min_local_term}..{max_local_term}"
+        );
+        assert!(max_local_term < 0.2, "local slope term should be modest: {max_local_term}");
+        assert!(holo_mean_term > 0.0);
     }
 
     #[test]

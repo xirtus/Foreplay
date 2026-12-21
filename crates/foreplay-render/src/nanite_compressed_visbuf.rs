@@ -1478,6 +1478,83 @@ fn cs_compressed_visbuf_shade(@builtin(global_invocation_id) gid: vec3<u32>) {
 // Live Hardware `wgpu 30` Zero-Uncompressed-VRAM Pipeline
 // ============================================================================
 
+/// Build the 128-byte raster uniform block used by the clear / SW raster / HW-finalize dispatches.
+#[allow(clippy::too_many_arguments)]
+fn build_raster_uniforms(
+    width: u32,
+    height: u32,
+    view_proj: Mat4,
+    raster_config: &SwRasterConfig,
+    work_item_count: u32,
+) -> GpuCompressedRasterUniforms {
+    let hw_capacity = work_item_count.max(1);
+    let dispatch_x = work_item_count.clamp(1, MAX_DISPATCH_DIM_X);
+    GpuCompressedRasterUniforms {
+        view_proj: view_proj.to_cols_array_2d(),
+        viewport_params: [
+            width as f32,
+            height as f32,
+            raster_config.clamped_max_extent_px(),
+            raster_config.near_eps,
+        ],
+        counts_flags: [
+            work_item_count,
+            hw_capacity,
+            raster_config
+                .clamped_max_cluster_tris()
+                .min(SW_RASTER_MAX_CLUSTER_TRIS),
+            dispatch_x,
+        ],
+        deform: raster_config.deform,
+    }
+}
+
+/// Build the 224-byte shade uniform block from the camera, atmosphere and light count.
+fn build_shade_uniforms(
+    width: u32,
+    height: u32,
+    view_proj: Mat4,
+    shade_config: &CompressedVisBufShadeConfig,
+    active_lights: u32,
+) -> GpuCompressedShadeUniforms {
+    let inv_view_proj = view_proj.inverse();
+    GpuCompressedShadeUniforms {
+        view_proj: view_proj.to_cols_array_2d(),
+        inv_view_proj: inv_view_proj.to_cols_array_2d(),
+        camera_pos_exposure: [
+            shade_config.camera_pos.x,
+            shade_config.camera_pos.y,
+            shade_config.camera_pos.z,
+            shade_config.exposure,
+        ],
+        sun_dir_intensity: [
+            shade_config.sun_dir.x,
+            shade_config.sun_dir.y,
+            shade_config.sun_dir.z,
+            shade_config.sun_intensity,
+        ],
+        sun_color_haze: [
+            shade_config.sun_color.x,
+            shade_config.sun_color.y,
+            shade_config.sun_color.z,
+            shade_config.haze_density,
+        ],
+        sky_zenith_time: [
+            shade_config.sky_zenith.x,
+            shade_config.sky_zenith.y,
+            shade_config.sky_zenith.z,
+            shade_config.time_sec,
+        ],
+        sky_horizon_fog: [
+            shade_config.sky_horizon.x,
+            shade_config.sky_horizon.y,
+            shade_config.sky_horizon.z,
+            0.0,
+        ],
+        viewport_light_counts: [width, height, active_lights, 0],
+    }
+}
+
 /// Compiled `wgpu 30` compute pipeline fusing `PackedClusterPool` directly into SW rasterization
 /// and deferred PBR/Sky/MegaLights VisBuffer resolve with zero uncompressed vertex buffers in VRAM.
 #[derive(Debug)]
@@ -1659,62 +1736,12 @@ impl HardwareCompressedVisBufPipeline {
             work_item_count.div_ceil(dispatch_x)
         };
 
-        let raster_uniforms = GpuCompressedRasterUniforms {
-            view_proj: view_proj.to_cols_array_2d(),
-            viewport_params: [
-                width as f32,
-                height as f32,
-                raster_config.clamped_max_extent_px(),
-                raster_config.near_eps,
-            ],
-            counts_flags: [
-                work_item_count,
-                hw_capacity,
-                raster_config
-                    .clamped_max_cluster_tris()
-                    .min(SW_RASTER_MAX_CLUSTER_TRIS),
-                dispatch_x,
-            ],
-            deform: raster_config.deform,
-        };
+        let raster_uniforms =
+            build_raster_uniforms(width, height, view_proj, raster_config, work_item_count);
 
-        let inv_view_proj = view_proj.inverse();
         let active_lights = city_lights.len().min(MAX_CITY_LIGHTS);
-        let shade_uniforms = GpuCompressedShadeUniforms {
-            view_proj: view_proj.to_cols_array_2d(),
-            inv_view_proj: inv_view_proj.to_cols_array_2d(),
-            camera_pos_exposure: [
-                shade_config.camera_pos.x,
-                shade_config.camera_pos.y,
-                shade_config.camera_pos.z,
-                shade_config.exposure,
-            ],
-            sun_dir_intensity: [
-                shade_config.sun_dir.x,
-                shade_config.sun_dir.y,
-                shade_config.sun_dir.z,
-                shade_config.sun_intensity,
-            ],
-            sun_color_haze: [
-                shade_config.sun_color.x,
-                shade_config.sun_color.y,
-                shade_config.sun_color.z,
-                shade_config.haze_density,
-            ],
-            sky_zenith_time: [
-                shade_config.sky_zenith.x,
-                shade_config.sky_zenith.y,
-                shade_config.sky_zenith.z,
-                shade_config.time_sec,
-            ],
-            sky_horizon_fog: [
-                shade_config.sky_horizon.x,
-                shade_config.sky_horizon.y,
-                shade_config.sky_horizon.z,
-                0.0,
-            ],
-            viewport_light_counts: [width, height, active_lights as u32, 0],
-        };
+        let shade_uniforms =
+            build_shade_uniforms(width, height, view_proj, shade_config, active_lights as u32);
 
         let mut light_block = GpuCityLightUniformBlock::default();
         light_block.lights[..active_lights].copy_from_slice(&city_lights[..active_lights]);

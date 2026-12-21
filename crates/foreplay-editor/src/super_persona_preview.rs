@@ -37,6 +37,7 @@ use bevy_math::{Vec2, Vec3};
 use foreplay_persona::body_controls::{BodyControlBase, BodyControlState, BodyControlSymmetry};
 use foreplay_persona::body_mhr::BodyMeasurements;
 use foreplay_persona::humanoit_macro::HumanoitMacroState;
+use foreplay_persona::runtime_look::{RuntimeLookDocument, RuntimeLookPreviewParams};
 use foreplay_persona::mhr_static::{
     MHR_STATIC_IDENTITY_COEFFICIENTS, MHR_STATIC_MODEL_PARAMETERS, MhrStaticModel,
 };
@@ -751,23 +752,121 @@ pub fn skin_preview_textures(size: u32) -> Result<Arc<SkinPreviewTextures>, Stri
     if let Some(textures) = cache.get(&size) {
         return Ok(Arc::clone(textures));
     }
-    let textures = Arc::new(synthesize_skin_preview_textures(size)?);
+    let textures = Arc::new(synthesize_skin_preview_textures(size, None)?);
     cache.insert(size, Arc::clone(&textures));
     Ok(textures)
 }
 
-fn synthesize_skin_preview_textures(size: u32) -> Result<SkinPreviewTextures, String> {
-    let spec = PersonaSkinSurfaceSpec::new(
+/// Round-38 preview consumer for [`RuntimeLookPreviewParams`]: same
+/// deterministic skin maps, synthesized with the authored skin roughness,
+/// accent-flush mean and foundation tint applied where the existing Persona
+/// preview path supports them. `None` / empty params return the exact legacy
+/// `skin_preview_textures(size)` cache entry (default behavior unchanged).
+pub fn skin_preview_textures_with_look(
+    size: u32,
+    params: Option<&RuntimeLookPreviewParams>,
+) -> Result<Arc<SkinPreviewTextures>, String> {
+    if !(64..=1024).contains(&size) {
+        return Err(format!(
+            "skin preview texture size {size} is outside 64..=1024"
+        ));
+    }
+    let Some(params) = params else {
+        return skin_preview_textures(size);
+    };
+    if params.is_empty() {
+        return skin_preview_textures(size);
+    }
+    static CACHE: OnceLock<Mutex<HashMap<String, Arc<SkinPreviewTextures>>>> = OnceLock::new();
+    let key = format!(
+        "{size}|{:?}|{:?}|{:?}|{:?}",
+        params.skin_roughness,
+        params.accent_redness_mean,
+        params.foundation_linear_rgb,
+        params.foundation_intensity
+    );
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(textures) = cache.get(&key) {
+        return Ok(Arc::clone(textures));
+    }
+    let textures = Arc::new(synthesize_skin_preview_textures(size, Some(params))?);
+    cache.insert(key, Arc::clone(&textures));
+    Ok(textures)
+}
+
+fn look_surface_spec(size: u32, params: &RuntimeLookPreviewParams) -> PersonaSkinSurfaceSpec {
+    let mut spec = PersonaSkinSurfaceSpec::new(
         size,
         size,
         [0.08, 0.08],
         PersonaSkinRegion::Body,
         SKIN_PREVIEW_SEED,
     );
+    if let Some(roughness) = params.skin_roughness {
+        spec.base_roughness = roughness.clamp(0.0, 1.0);
+    }
+    if let Some(flush) = params.accent_redness_mean {
+        spec.base_flush = flush.clamp(0.0, 1.0);
+    }
+    spec
+}
+
+fn look_albedo_swatch(params: &RuntimeLookPreviewParams) -> PersonaSkinAlbedoSwatch {
+    let mut swatch = PersonaSkinAlbedoSwatch::default();
+    if let (Some(rgb), Some(intensity)) = (params.foundation_linear_rgb, params.foundation_intensity)
+    {
+        let t = intensity.clamp(0.0, 1.0);
+        for (base, tint) in swatch.base_linear_rgb.iter_mut().zip(rgb) {
+            *base = *base * (1.0 - t) + tint.clamp(0.0, 1.0) * t;
+        }
+    }
+    swatch
+}
+
+/// The `SkinComplexionParams` the preview shader consumes for a look:
+/// authored `freckles.density` -> `freckle_density`, mean accent redness ->
+/// `hemoglobin_flush`; all other fields stay the legacy defaults.
+#[must_use]
+pub fn preview_look_complexion(
+    params: Option<&RuntimeLookPreviewParams>,
+) -> SkinComplexionParams {
+    let mut complexion = SkinComplexionParams::default();
+    let Some(params) = params else {
+        return complexion;
+    };
+    if let Some(density) = params.freckle_density {
+        complexion.freckle_density = density.clamp(0.0, 1.0);
+    }
+    if let Some(flush) = params.accent_redness_mean {
+        complexion.hemoglobin_flush = flush.clamp(0.0, 1.0);
+    }
+    complexion
+}
+
+fn synthesize_skin_preview_textures(
+    size: u32,
+    params: Option<&RuntimeLookPreviewParams>,
+) -> Result<SkinPreviewTextures, String> {
+    let spec = match params {
+        Some(params) => look_surface_spec(size, params),
+        None => PersonaSkinSurfaceSpec::new(
+            size,
+            size,
+            [0.08, 0.08],
+            PersonaSkinRegion::Body,
+            SKIN_PREVIEW_SEED,
+        ),
+    };
     let surface = spec
         .synthesize()
         .map_err(|error| format!("skin synthesis failed: {error}"))?;
-    let swatch = PersonaSkinAlbedoSwatch::default();
+    let swatch = match params {
+        Some(params) => look_albedo_swatch(params),
+        None => PersonaSkinAlbedoSwatch::default(),
+    };
     let albedo = surface
         .albedo_with_swatch(&swatch)
         .map_err(|error| format!("skin albedo swatch failed: {error}"))?;
@@ -924,6 +1023,63 @@ pub fn render_preview_rgba_look(
         height,
         look,
         skin_texture_size,
+        None,
+    )
+}
+
+/// Round-38 preview consumer: same as [`render_preview_rgba_look`] but feeds
+/// the authored RuntimeLook-derived parameters into the Persona skin dispatch
+/// (`SkinComplexionParams::freckle_density` / `hemoglobin_flush`) and into the
+/// synthesized skin maps (`base_roughness`, `base_flush`, foundation tint).
+/// `None` is byte-identical to the legacy path.
+pub fn render_preview_rgba_look_with_look_params(
+    base: &MhrPreviewBase,
+    preview: &SuperPersonaPreview,
+    width: u32,
+    height: u32,
+    look: PreviewLook,
+    skin_texture_size: u32,
+    look_params: Option<&RuntimeLookPreviewParams>,
+) -> Result<Vec<u8>, String> {
+    if preview.triangle_count != base.triangle_count() {
+        return Err(format!(
+            "preview has {} triangles but the base has {}",
+            preview.triangle_count,
+            base.triangle_count()
+        ));
+    }
+    render_preview_vertices_look(
+        base,
+        &preview.vertices,
+        width,
+        height,
+        look,
+        skin_texture_size,
+        look_params,
+    )
+}
+
+/// Round-38 production consumer: build the preview parameter subset from a
+/// typed [`RuntimeLookDocument`] and render the MHR preview with it applied
+/// (skin roughness, freckle density, accent-flush mean, foundation tint).
+pub fn render_preview_rgba_look_from_runtime_look(
+    base: &MhrPreviewBase,
+    preview: &SuperPersonaPreview,
+    width: u32,
+    height: u32,
+    look: PreviewLook,
+    skin_texture_size: u32,
+    document: &RuntimeLookDocument,
+) -> Result<Vec<u8>, String> {
+    let params = document.preview_params();
+    render_preview_rgba_look_with_look_params(
+        base,
+        preview,
+        width,
+        height,
+        look,
+        skin_texture_size,
+        Some(&params),
     )
 }
 
@@ -951,6 +1107,7 @@ pub fn render_macro_preview_rgba_look(
         height,
         look,
         skin_texture_size,
+        None,
     )
 }
 
@@ -961,6 +1118,7 @@ fn render_preview_vertices_look(
     height: u32,
     look: PreviewLook,
     skin_texture_size: u32,
+    look_params: Option<&RuntimeLookPreviewParams>,
 ) -> Result<Vec<u8>, String> {
     if width == 0 || height == 0 || width > 4096 || height > 4096 {
         return Err(format!(
@@ -984,7 +1142,7 @@ fn render_preview_vertices_look(
                         .to_owned(),
                 );
             }
-            Some(skin_preview_textures(skin_texture_size)?)
+            Some(skin_preview_textures_with_look(skin_texture_size, look_params)?)
         }
     };
     let normals = recompute_normals(vertices, base.indices());
@@ -997,7 +1155,7 @@ fn render_preview_vertices_look(
         None => vec![Vec2::ZERO; vertices.len()],
     };
     let dispatch = PersonaGpuFrameDispatch::from_persona(
-        &SkinComplexionParams::default(),
+        &preview_look_complexion(look_params),
         PersonaLodTier::HeroLod0,
         &[],
         &[],
@@ -1024,6 +1182,7 @@ fn render_preview_vertices_look(
         srmf_rgba: textures
             .as_ref()
             .map(|textures| (textures.srmf_rgba.as_slice(), textures.size, textures.size)),
+        authored_skin: None,
     };
     static GPU: OnceLock<WgpuRenderDevice> = OnceLock::new();
     let device = GPU.get_or_init(WgpuRenderDevice::new_or_fallback);
@@ -2014,4 +2173,73 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn preview_look_params_apply_the_runtime_look_to_skin_textures_complexion_and_render() {
+        let params = RuntimeLookPreviewParams {
+            skin_roughness: Some(1.0),
+            freckle_density: Some(0.72),
+            accent_redness_mean: Some(0.81),
+            foundation_linear_rgb: Some([0.22, 0.12, 0.08]),
+            foundation_intensity: Some(0.55),
+        };
+        let default = preview_look_complexion(None);
+        assert_eq!(default, SkinComplexionParams::default());
+        let complexion = preview_look_complexion(Some(&params));
+        assert!((complexion.freckle_density - 0.72).abs() < 1e-6);
+        assert!((complexion.hemoglobin_flush - 0.81).abs() < 1e-6);
+        assert_eq!(complexion.melanin, default.melanin);
+        assert_eq!(complexion.ior, default.ior);
+
+        let base_textures = skin_preview_textures_with_look(128, None).unwrap();
+        let look_textures = skin_preview_textures_with_look(128, Some(&params)).unwrap();
+        assert_ne!(base_textures.srmf_rgba, look_textures.srmf_rgba, "roughness/base_flush must change SRMF");
+        assert_ne!(base_textures.albedo_rgba, look_textures.albedo_rgba, "foundation tint must change albedo");
+
+        let Some(starter) = local_mhr_starter_for_test() else {
+            return;
+        };
+        let base = MhrPreviewBase::load(&starter).unwrap();
+        let preview = base
+            .evaluate_preview(&BodyControlState::default(), 1)
+            .unwrap();
+        let legacy = render_preview_rgba_look(&base, &preview, 128, 128, PreviewLook::Skin, 128).unwrap();
+        let with_none = render_preview_rgba_look_with_look_params(
+            &base, &preview, 128, 128, PreviewLook::Skin, 128, Some(&RuntimeLookPreviewParams::default()),
+        )
+        .unwrap();
+        assert_eq!(legacy, with_none, "empty params must equal the legacy path");
+        let with_params = render_preview_rgba_look_with_look_params(
+            &base, &preview, 128, 128, PreviewLook::Skin, 128, Some(&params),
+        )
+        .unwrap();
+        let changed = legacy
+            .chunks_exact(4)
+            .zip(with_params.chunks_exact(4))
+            .filter(|(left, right)| left != right)
+            .count();
+        assert!(changed > 500, "authored look must visibly change the preview (changed {changed} px)");
+
+        let document = look_document_for_params_test();
+        let from_document = render_preview_rgba_look_from_runtime_look(
+            &base,
+            &preview,
+            128,
+            128,
+            PreviewLook::Skin,
+            128,
+            &document,
+        )
+        .unwrap();
+        assert_eq!(from_document.len(), legacy.len());
+    }
+
+    fn look_document_for_params_test() -> RuntimeLookDocument {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../port_mounts/persona-mc-tina-look.json");
+        let json = std::fs::read_to_string(&path).unwrap();
+        let spec = foreplay_persona::mhpkg_look::MhpkgLookSpec::from_json_str(&json).unwrap();
+        spec.to_runtime_look()
+    }
+
 }

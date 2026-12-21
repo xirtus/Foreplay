@@ -51,8 +51,8 @@ use foreplay_persona::{
     mhpkg_material::{compile_baked_skin_scatter_preview, compile_baked_skin_srmf_preview},
 };
 use foreplay_render::{
-    PersonaCharacterSubmesh, PersonaGpuFrameDispatch, PersonaLineupEntry, PersonaMeshInput,
-    PersonaStudioLightingOverride, WgpuRenderDevice,
+    PersonaAuthoredSkinChannels, PersonaCharacterSubmesh, PersonaGpuFrameDispatch,
+    PersonaLineupEntry, PersonaMeshInput, PersonaStudioLightingOverride, WgpuRenderDevice,
     persona_portrait::{render_comparison_clay, render_library_clay},
 };
 
@@ -1185,6 +1185,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         body_scatter.stats[0].mean,
         body_scatter.anisotropy,
     );
+    // Linear RGBA8 upload planes for the persona skin shader (R=metallic, R=fuzz,
+    // RGB=MFP). Authored metallic=0 takes the dielectric path unchanged; defaults
+    // (no authored planes) are still the legacy preview.
+    let authored_metallic_rgba = body_srmf.metallic_rgba8();
+    let authored_fuzz_rgba = body_srmf.fuzz_rgba8();
+    let authored_mfp_rgba = body_scatter.mfp_rgba8();
     println!(
         "body-map choice: chosen assembly uses character override Tex/Body/Body (plain skin albedo without baked underwear) + flat Tex/Body/2 override normal; T_Body_N is kept as a green-flipped diagnostic because its baked underwear seam detail is visible when paired with the underwear-free override albedo"
     );
@@ -1262,6 +1268,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             body_albedo: (&CLAY_ALBEDO[..], 1, 1),
             body_normal: None,
             body_srmf: None,
+            body_authored: None,
             head_albedo: head_tex,
             head_normal: head_norm_tex,
             shorts: flat_shorts_garment(),
@@ -1277,6 +1284,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         body_albedo: (&body_bc[..], body_bc_w, body_bc_h),
         body_normal: Some((&body_n_inverted_green[..], body_n_w, body_n_h)),
         body_srmf: None,
+        body_authored: None,
         head_albedo: head_tex,
         head_normal: head_norm_tex,
         shorts: flat_shorts_garment(),
@@ -1307,6 +1315,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(messy_strands),
         FullBodyTextures {
             body_srmf: Some((&body_srmf.rgba, body_srmf_w, body_srmf_h)),
+            body_authored: None,
             shorts: flat_shorts_garment(),
             top: flat_top_garment(),
             ..baked_body_textures
@@ -1340,6 +1349,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             body_albedo: (&body_override[..], body_override_w, body_override_h),
             body_normal: Some((&body_n_inverted_green[..], body_n_w, body_n_h)),
             body_srmf: None,
+            body_authored: None,
             head_albedo: head_tex,
             head_normal: head_norm_tex,
             shorts: flat_shorts_garment(),
@@ -1362,6 +1372,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         FullBodyTextures {
             body_albedo: (&body_override[..], body_override_w, body_override_h),
             body_srmf: None,
+            body_authored: None,
             body_normal: Some((
                 &body_override_normal[..],
                 body_override_normal_w,
@@ -1390,6 +1401,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             body_albedo: (&body_override[..], body_override_w, body_override_h),
             body_normal: Some((&body_n_source[..], body_n_w, body_n_h)),
             body_srmf: None,
+            body_authored: None,
             head_albedo: head_tex,
             head_normal: head_norm_tex,
             shorts: flat_shorts_garment(),
@@ -1428,6 +1440,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             body_override_normal_h,
         )),
         body_srmf: None,
+        body_authored: Some(PersonaAuthoredSkinChannels {
+            metallic_rgba: Some((&authored_metallic_rgba[..], body_srmf_w, body_srmf_h)),
+            fuzz_rgba: Some((&authored_fuzz_rgba[..], body_srmf_w, body_srmf_h)),
+            mean_free_path_rgba: Some((&authored_mfp_rgba[..], body_scatter_w, body_scatter_h)),
+        }),
         head_albedo: head_tex,
         head_normal: head_norm_tex,
         shorts: authored_shorts,
@@ -1891,6 +1908,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         FullBodyTextures {
             body_albedo: (&body_override[..], body_override_w, body_override_h),
             body_srmf: None,
+            body_authored: None,
             body_normal: Some((
                 &body_override_normal[..],
                 body_override_normal_w,
@@ -2144,6 +2162,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         FullBodyTextures {
             body_albedo: (&body_override[..], body_override_w, body_override_h),
             body_srmf: None,
+            body_authored: None,
             body_normal: Some((
                 &body_override_normal[..],
                 body_override_normal_w,
@@ -2587,6 +2606,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             body_albedo: (&fb_body_override[..], fb_body_w, fb_body_h),
             body_normal: Some((&fb_body_override_normal[..], fb_body_nw, fb_body_nh)),
             body_srmf: None,
+            body_authored: None,
             head_albedo: (&fb_head_albedo[..], texture_width, texture_height),
             head_normal: (fb_chosen_head_normal, texture_width, texture_height),
             shorts: flat_shorts_garment(),
@@ -3135,6 +3155,7 @@ fn render_textured_clay(
             albedo_rgba: Some((albedo_rgba, texture_width, texture_height)),
             normal_rgba: Some((normal_rgba, texture_width, texture_height)),
             srmf_rgba: Some((&CLAY_SRMF, 1, 1)),
+            authored_skin: None,
         },
         base_color_tint: [1.0; 4],
         alpha_cutoff: 0.0,
@@ -3150,6 +3171,7 @@ fn render_textured_clay(
             albedo_rgba: Some((&CLAY_ALBEDO, 1, 1)),
             normal_rgba: None,
             srmf_rgba: Some((&CLAY_SRMF, 1, 1)),
+            authored_skin: None,
         },
         base_color_tint: [1.0; 4],
         alpha_cutoff: 0.0,
@@ -3195,6 +3217,7 @@ fn eye_submesh_from_surface(eye: &SurfaceMesh) -> PersonaCharacterSubmesh<'_> {
             albedo_rgba: None,
             normal_rgba: None,
             srmf_rgba: None,
+            authored_skin: None,
         },
         base_color_tint: [1.0; 4],
         alpha_cutoff: 0.0,
@@ -3228,6 +3251,7 @@ fn render_textured_clay_with_eyes(
             albedo_rgba: Some((albedo_rgba, texture_width, texture_height)),
             normal_rgba: Some((normal_rgba, texture_width, texture_height)),
             srmf_rgba: Some((&CLAY_SRMF, 1, 1)),
+            authored_skin: None,
         },
         base_color_tint: [1.0; 4],
         alpha_cutoff: 0.0,
@@ -3243,6 +3267,7 @@ fn render_textured_clay_with_eyes(
             albedo_rgba: Some((&CLAY_ALBEDO, 1, 1)),
             normal_rgba: None,
             srmf_rgba: Some((&CLAY_SRMF, 1, 1)),
+            authored_skin: None,
         },
         base_color_tint: [1.0; 4],
         alpha_cutoff: 0.0,
@@ -3564,6 +3589,7 @@ fn full_body_submesh<'a>(
             albedo_rgba: Some((albedo, 1, 1)),
             normal_rgba: None,
             srmf_rgba: Some((&CLAY_SRMF, 1, 1)),
+            authored_skin: None,
         },
         base_color_tint: [1.0; 4],
         alpha_cutoff: 0.0,
@@ -3678,6 +3704,8 @@ struct FullBodyTextures<'a> {
     body_albedo: (&'a [u8], u32, u32),
     body_normal: Option<(&'a [u8], u32, u32)>,
     body_srmf: Option<(&'a [u8], u32, u32)>,
+    /// Authored metallic/fuzz/MFP planes finally consumed by the skin shader.
+    body_authored: Option<PersonaAuthoredSkinChannels<'a>>,
     head_albedo: (&'a [u8], u32, u32),
     head_normal: (&'a [u8], u32, u32),
     /// Authored garment material slots sampled with the cloth UV0 set.
@@ -3691,6 +3719,7 @@ fn textured_full_body_submesh<'a>(
     normal: Option<(&'a [u8], u32, u32)>,
     srmf: Option<(&'a [u8], u32, u32)>,
     tint: [f32; 4],
+    authored_skin: Option<PersonaAuthoredSkinChannels<'a>>,
 ) -> PersonaCharacterSubmesh<'a> {
     PersonaCharacterSubmesh {
         mesh: PersonaMeshInput {
@@ -3701,6 +3730,7 @@ fn textured_full_body_submesh<'a>(
             albedo_rgba: Some(albedo),
             normal_rgba: normal,
             srmf_rgba: Some(srmf.unwrap_or((&CLAY_SRMF, 1, 1))),
+            authored_skin,
         },
         base_color_tint: tint,
         alpha_cutoff: 0.0,
@@ -3731,6 +3761,7 @@ fn render_textured_full_body(
             textures.body_normal,
             textures.body_srmf,
             [1.0; 4],
+            textures.body_authored,
         ),
         textured_full_body_submesh(
             head,
@@ -3738,6 +3769,7 @@ fn render_textured_full_body(
             Some(textures.head_normal),
             None,
             [1.0; 4],
+            None,
         ),
         full_body_submesh(rest, &CLAY_ALBEDO),
         textured_full_body_submesh(
@@ -3746,6 +3778,7 @@ fn render_textured_full_body(
             textures.shorts.normal,
             textures.shorts.srmf,
             textures.shorts.tint,
+            None,
         ),
         textured_full_body_submesh(
             top,
@@ -3753,6 +3786,7 @@ fn render_textured_full_body(
             textures.top.normal,
             textures.top.srmf,
             textures.top.tint,
+            None,
         ),
     ];
     let mut dispatch = PersonaGpuFrameDispatch::from_persona(
@@ -4621,6 +4655,7 @@ fn render_clay_with_hair(
             albedo_rgba: Some((&CLAY_ALBEDO, 1, 1)),
             normal_rgba: None,
             srmf_rgba: Some((&CLAY_SRMF, 1, 1)),
+            authored_skin: None,
         },
         base_color_tint: [1.0; 4],
         alpha_cutoff: 0.0,

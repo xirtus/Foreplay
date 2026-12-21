@@ -4004,7 +4004,9 @@ impl WgpuRenderDevice {
         input: &crate::unified_pipeline::UnifiedRenderFrameInput,
     ) -> Result<crate::unified_pipeline::UnifiedGpuProfileFrame, RenderHardwareError> {
         let mut renderer = self.unified_renderer.take().unwrap_or_else(|| {
-            Box::new(crate::unified_pipeline::UnifiedSceneRenderer::new(Some(self)))
+            Box::new(crate::unified_pipeline::UnifiedSceneRenderer::new(Some(
+                self,
+            )))
         });
         let result = renderer.profile_frame(self, input);
         self.unified_renderer = Some(renderer);

@@ -245,6 +245,9 @@ pub struct PrecipitationLensSettings {
     /// Closest and farthest camera-space candidate distance, in metres.
     pub near_min_m: f32,
     pub near_max_m: f32,
+    /// Preview-only isolation: draw just this deterministic rain id. `None`
+    /// keeps the normal partition. This is a capture aid, never a new drop.
+    pub only_id: Option<u32>,
 }
 
 impl Default for PrecipitationLensSettings {
@@ -255,6 +258,7 @@ impl Default for PrecipitationLensSettings {
             strength: 0.0,
             near_min_m: 0.3,
             near_max_m: 2.0,
+            only_id: None,
         }
     }
 }
@@ -291,6 +295,22 @@ impl PrecipitationLensSettings {
             0
         } else {
             self.sanitized().candidate_count.min(counts.rain)
+        }
+    }
+
+    /// Number of lens instances actually submitted. A focused preview draws
+    /// one instance; the normal partition draws every reserved id.
+    #[must_use]
+    pub fn submitted_count(self, counts: PrecipitationCounts) -> u32 {
+        if !self.active(counts) {
+            return 0;
+        }
+        let settings = self.sanitized();
+        let limit = settings.candidate_count.min(counts.rain);
+        match settings.only_id {
+            Some(id) if id < limit => 1,
+            Some(_) => 0,
+            None => limit,
         }
     }
 }
@@ -449,8 +469,7 @@ pub fn snow_sample(id: u32) -> SnowSample {
     } else {
         SnowHabit::Aggregate
     };
-    let size_t = ((diameter_m - SNOW_MIN_DIAMETER_M)
-        / (SNOW_MAX_DIAMETER_M - SNOW_MIN_DIAMETER_M))
+    let size_t = ((diameter_m - SNOW_MIN_DIAMETER_M) / (SNOW_MAX_DIAMETER_M - SNOW_MIN_DIAMETER_M))
         .clamp(0.0, 1.0);
     let speed_r = rand01(id, SALT_SPEED);
     let mut terminal_speed_mps = mix(0.95, 1.75, speed_r) + 0.28 * size_t;
@@ -464,8 +483,7 @@ pub fn snow_sample(id: u32) -> SnowSample {
         habit,
         terminal_speed_mps: terminal_speed_mps.clamp(0.85, 2.05),
         wind_scale: mix(1.06, 0.76, size_t),
-        flutter_amplitude_m: mix(0.22, 0.07, size_t)
-            * (0.70 + 0.30 * rand01(id, SALT_FLUTTER_AMP)),
+        flutter_amplitude_m: mix(0.22, 0.07, size_t) * (0.70 + 0.30 * rand01(id, SALT_FLUTTER_AMP)),
         flutter_frequency_hz: mix(0.8, 1.7, rand01(id, SALT_FLUTTER_FREQ)),
         flutter_phase: rand01(id, SALT_PHASE) * TAU,
         rotation_rad: rand01(id, SALT_ROT) * TAU,
@@ -566,9 +584,8 @@ pub fn snow_particle_position_m(
         (omega * 0.77 * t + phase * 0.7).cos() * amp,
     );
     let gust = 0.11 * (t * 0.31 + phase * 1.7).sin();
-    let drift = Vec3::new(wind.x, wind.y - sample.terminal_speed_mps, wind.z) * t
-        + flutter
-        + wind * gust;
+    let drift =
+        Vec3::new(wind.x, wind.y - sample.terminal_speed_mps, wind.z) * t + flutter + wind * gust;
     let rel = wrap_around_camera(base + drift, frame.camera_position, extent);
     Some((frame.camera_position + rel).to_array())
 }
@@ -666,7 +683,11 @@ pub fn rain_lens_candidate(
     let weather = weather.sanitized();
     let counts = weather.active_counts();
     let limit = settings.partition_count(counts);
-    if id >= limit || !frame.is_finite() || frame.focal_px <= 0.0 {
+    if id >= limit
+        || settings.only_id.is_some_and(|only_id| only_id != id)
+        || !frame.is_finite()
+        || frame.focal_px <= 0.0
+    {
         return None;
     }
     let sample = rain_sample(id);
@@ -689,27 +710,15 @@ pub fn rain_lens_candidate(
     }
     let diameter_px = projected_diameter_px(sample.diameter_mm * 0.001, clip.w, frame.focal_px);
     let wind = Vec3::from_array(weather.wind_mps) * sample.wind_scale;
-    let speed = Vec3::new(
-        wind.x,
-        wind.y - sample.terminal_speed_mps,
-        wind.z,
-    )
-    .length();
+    let speed = Vec3::new(wind.x, wind.y - sample.terminal_speed_mps, wind.z).length();
     let smear_px = speed * weather.shutter_s * frame.focal_px / clip.w;
     let smear_diameters = smear_px / diameter_px.max(0.0001);
     let size_gate = rain_lens_size_gate_px(diameter_px);
-    let motion_gate = rain_lens_motion_gate(
-        sample.diameter_mm,
-        speed,
-        weather.shutter_s,
-    );
+    let motion_gate = rain_lens_motion_gate(sample.diameter_mm, speed, weather.shutter_s);
     let gate = size_gate * motion_gate * settings.strength;
     Some(RainLensCandidate {
         id,
-        screen_uv: [
-            (clip.x / clip.w) * 0.5 + 0.5,
-            0.5 - (clip.y / clip.w) * 0.5,
-        ],
+        screen_uv: [(clip.x / clip.w) * 0.5 + 0.5, 0.5 - (clip.y / clip.w) * 0.5],
         distance_m: clip.w,
         diameter_mm: sample.diameter_mm,
         diameter_px,
@@ -783,6 +792,7 @@ struct PrecipitationUniforms {
     snow_far: [f32; 4],
     rain: [f32; 4],
     lens: [f32; 4],
+    lens_focus: [f32; 4],
     viewport: [f32; 4],
 }
 
@@ -795,9 +805,10 @@ impl PrecipitationUniforms {
     ) -> Self {
         let width = frame.viewport[0].max(1) as f32;
         let height = frame.viewport[1].max(1) as f32;
-        let lens = lens
+        let lens_settings = lens
             .map(|settings| settings.sanitized())
-            .filter(|settings| settings.active(counts))
+            .filter(|settings| settings.active(counts));
+        let lens = lens_settings
             .map(|settings| {
                 [
                     settings.partition_count(counts) as f32,
@@ -807,6 +818,14 @@ impl PrecipitationUniforms {
                 ]
             })
             .unwrap_or([0.0; 4]);
+        let lens_focus = [
+            lens_settings
+                .and_then(|settings| settings.only_id)
+                .map_or(-1.0, |id| id as f32),
+            0.0,
+            0.0,
+            0.0,
+        ];
         Self {
             view_projection: frame.view_projection.to_cols_array_2d(),
             camera_time: [
@@ -821,12 +840,7 @@ impl PrecipitationUniforms {
                 frame.camera_right.z,
                 0.0,
             ],
-            camera_up: [
-                frame.camera_up.x,
-                frame.camera_up.y,
-                frame.camera_up.z,
-                0.0,
-            ],
+            camera_up: [frame.camera_up.x, frame.camera_up.y, frame.camera_up.z, 0.0],
             light_color: [
                 frame.light_color[0],
                 frame.light_color[1],
@@ -857,12 +871,7 @@ impl PrecipitationUniforms {
                 counts.snow_near as f32,
                 weather.snow_near_extent_m,
             ],
-            snow_far: [
-                weather.snow_extent_m,
-                frame.focal_px,
-                0.0,
-                0.0,
-            ],
+            snow_far: [weather.snow_extent_m, frame.focal_px, 0.0, 0.0],
             rain: [
                 weather.rain_intensity,
                 counts.rain as f32,
@@ -870,6 +879,7 @@ impl PrecipitationUniforms {
                 0.0,
             ],
             lens,
+            lens_focus,
             viewport: [width, height, 1.0 / width, 1.0 / height],
         }
     }
@@ -903,6 +913,7 @@ struct PrecipitationUniforms {
     snow_far: vec4<f32>,
     rain: vec4<f32>,
     lens: vec4<f32>,
+    lens_focus: vec4<f32>,
     viewport: vec4<f32>,
 }
 
@@ -1018,6 +1029,9 @@ fn rain_lens_diameter_px(id: u32) -> f32 {
 
 fn rain_lens_gate_for_id(id: u32) -> f32 {
     if (precip.lens.x <= 0.0 || precip.lens.y <= 0.0 || f32(id) >= precip.lens.x) {
+        return 0.0;
+    }
+    if (precip.lens_focus.x >= 0.0 && f32(id) != precip.lens_focus.x) {
         return 0.0;
     }
     let d_mm = rain_diameter_mm(id);
@@ -1349,6 +1363,7 @@ struct PrecipitationUniforms {
     snow_far: vec4<f32>,
     rain: vec4<f32>,
     lens: vec4<f32>,
+    lens_focus: vec4<f32>,
     viewport: vec4<f32>,
 }
 
@@ -1431,6 +1446,9 @@ fn vs_lens(
     if (f32(id) >= precip.rain.y || precip.rain.x <= 0.001
         || precip.lens.x <= 0.0 || precip.lens.y <= 0.0
         || f32(id) >= precip.lens.x) {
+        return cull_out();
+    }
+    if (precip.lens_focus.x >= 0.0 && f32(id) != precip.lens_focus.x) {
         return cull_out();
     }
     let camera = precip.camera_time.xyz;
@@ -1557,7 +1575,10 @@ impl std::fmt::Debug for PrecipitationPass {
             .debug_struct("PrecipitationPass")
             .field("snow_pipeline", &self.snow_pipeline)
             .field("rain_pipeline", &self.rain_pipeline)
-            .field("uniform_bytes", &std::mem::size_of::<PrecipitationUniforms>())
+            .field(
+                "uniform_bytes",
+                &std::mem::size_of::<PrecipitationUniforms>(),
+            )
             .finish()
     }
 }
@@ -1679,7 +1700,11 @@ impl PrecipitationPass {
     ) -> PrecipitationCounts {
         let weather = weather.sanitized();
         let counts = weather.active_counts();
-        if counts.total() == 0 || !frame.is_finite() || frame.viewport[0] == 0 || frame.viewport[1] == 0 {
+        if counts.total() == 0
+            || !frame.is_finite()
+            || frame.viewport[0] == 0
+            || frame.viewport[1] == 0
+        {
             return counts;
         }
         let uniforms = PrecipitationUniforms::new(frame, &weather, counts, lens);
@@ -1712,7 +1737,10 @@ impl std::fmt::Debug for PrecipitationLensPass {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("PrecipitationLensPass")
-            .field("uniform_bytes", &std::mem::size_of::<PrecipitationUniforms>())
+            .field(
+                "uniform_bytes",
+                &std::mem::size_of::<PrecipitationUniforms>(),
+            )
             .finish()
     }
 }
@@ -1868,19 +1896,16 @@ impl PrecipitationLensPass {
         let settings = settings.sanitized();
         let counts = weather.active_counts();
         let candidates = settings.partition_count(counts);
+        let submitted = settings.submitted_count(counts);
         if candidates == 0
+            || submitted == 0
             || !frame.is_finite()
             || frame.viewport[0] == 0
             || frame.viewport[1] == 0
         {
             return 0;
         }
-        let uniforms = PrecipitationUniforms::new(
-            frame,
-            &weather,
-            counts,
-            Some(&settings),
-        );
+        let uniforms = PrecipitationUniforms::new(frame, &weather, counts, Some(&settings));
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniforms));
         let scene_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("near-drop liquid lens scene bind group"),
@@ -1903,8 +1928,9 @@ impl PrecipitationLensPass {
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_bind_group(1, &scene_group, &[]);
         pass.set_pipeline(&self.pipeline);
-        pass.draw(0..6, 0..candidates);
-        candidates
+        let first = settings.only_id.unwrap_or(0);
+        pass.draw(0..6, first..first + submitted);
+        submitted
     }
 }
 
@@ -1950,7 +1976,8 @@ mod tests {
             min = min.min(sample.diameter_m);
             max = max.max(sample.diameter_m);
             assert!(
-                sample.diameter_m >= SNOW_MIN_DIAMETER_M && sample.diameter_m <= SNOW_MAX_DIAMETER_M,
+                sample.diameter_m >= SNOW_MIN_DIAMETER_M
+                    && sample.diameter_m <= SNOW_MAX_DIAMETER_M,
                 "diameter out of physical range for id {id}: {}",
                 sample.diameter_m
             );
@@ -1961,8 +1988,14 @@ mod tests {
             assert!((0.85..=2.05).contains(&sample.terminal_speed_mps));
             habits[sample.habit.id() as usize] += 1;
         }
-        assert!(min < 0.001 && max > 0.008, "sample distribution must span fine crystals to aggregates");
-        assert!(habits.iter().all(|&count| count > 0), "all four habits must occur");
+        assert!(
+            min < 0.001 && max > 0.008,
+            "sample distribution must span fine crystals to aggregates"
+        );
+        assert!(
+            habits.iter().all(|&count| count > 0),
+            "all four habits must occur"
+        );
         assert!(habits[SnowHabit::Dendrite.id() as usize] > habits[SnowHabit::Plate.id() as usize]);
     }
 
@@ -1973,7 +2006,10 @@ mod tests {
         assert!((focal - 900.0 * 0.5 / (58.0_f32.to_radians() * 0.5).tan()).abs() < 0.1);
         let near = projected_diameter_px(0.004, 1.0, focal);
         let far = projected_diameter_px(0.004, 10.0, focal);
-        assert!(near > 3.0 && near < 4.0, "4 mm at 1 m should be roughly 3.9 px at 1080p; got {near}");
+        assert!(
+            near > 3.0 && near < 4.0,
+            "4 mm at 1 m should be roughly 3.9 px at 1080p; got {near}"
+        );
         assert!(far < 0.6, "4 mm at 10 m should be subpixel; got {far}");
         assert_eq!(snow_pixel_class(1.24), SnowPixelClass::Splat);
         assert_eq!(snow_pixel_class(1.25), SnowPixelClass::Star);
@@ -2000,7 +2036,11 @@ mod tests {
             let b = snow_particle_position_m(id, &frame, &weather, counts).unwrap();
             assert_eq!(a, b);
             let rel = Vec3::from_array(a) - frame.camera_position;
-            let extent = if id < counts.snow_near { weather.snow_near_extent_m } else { weather.snow_extent_m };
+            let extent = if id < counts.snow_near {
+                weather.snow_near_extent_m
+            } else {
+                weather.snow_extent_m
+            };
             assert!(
                 rel.length() <= extent * 3.0_f32.sqrt() * 0.5 + 1.0e-3,
                 "id {id} escaped its wrap cube"
@@ -2045,7 +2085,12 @@ mod tests {
                     }
                     if tier == 2 {
                         let len = 0.15 * k;
-                        d = d.min(segment(p, (0.46, 0.0), (0.46 + len * 0.57, len * 0.82), 0.028));
+                        d = d.min(segment(
+                            p,
+                            (0.46, 0.0),
+                            (0.46 + len * 0.57, len * 0.82),
+                            0.028,
+                        ));
                     }
                     d.min(r - 0.18)
                 }
@@ -2080,7 +2125,12 @@ mod tests {
             }
         }
         let n = 256usize;
-        for habit in [SnowHabit::Plate, SnowHabit::Dendrite, SnowHabit::Needle, SnowHabit::Aggregate] {
+        for habit in [
+            SnowHabit::Plate,
+            SnowHabit::Dendrite,
+            SnowHabit::Needle,
+            SnowHabit::Aggregate,
+        ] {
             for tier in 0..=2_u8 {
                 let seed = 0.5;
                 let mut hit = 0usize;
@@ -2107,7 +2157,13 @@ mod tests {
 
     #[test]
     fn rain_terminal_speeds_and_size_distribution_are_physical() {
-        let expected = [(1.0, 4.03), (2.0, 6.49), (3.0, 8.06), (4.0, 8.83), (5.0, 9.09)];
+        let expected = [
+            (1.0, 4.03),
+            (2.0, 6.49),
+            (3.0, 8.06),
+            (4.0, 8.83),
+            (5.0, 9.09),
+        ];
         for (mm, expected_speed) in expected {
             let speed = rain_terminal_speed_mps(mm);
             assert!(
@@ -2126,8 +2182,14 @@ mod tests {
             max = max.max(sample.diameter_mm);
             sum += sample.diameter_mm;
         }
-        assert!(min < 0.7 && max > 4.0, "drop-size sample must span the distribution");
-        assert!((sum / 20_000.0) < 2.3, "distribution must be weighted toward small drops");
+        assert!(
+            min < 0.7 && max > 4.0,
+            "drop-size sample must span the distribution"
+        );
+        assert!(
+            (sum / 20_000.0) < 2.3,
+            "distribution must be weighted toward small drops"
+        );
     }
 
     #[test]
@@ -2144,7 +2206,12 @@ mod tests {
         let full = weather.active_counts();
         assert!(full.snow > half.snow && full.rain > half.rain);
         assert!(full.snow <= MAX_SNOW_PARTICLES && full.rain <= MAX_RAIN_PARTICLES);
-        let edge = PrecipitationWeather { snow_intensity: f32::NAN, rain_intensity: -4.0, ..weather }.active_counts();
+        let edge = PrecipitationWeather {
+            snow_intensity: f32::NAN,
+            rain_intensity: -4.0,
+            ..weather
+        }
+        .active_counts();
         assert_eq!(edge.total(), 0);
     }
 
@@ -2160,7 +2227,11 @@ mod tests {
         let height = 256_u32;
         let color = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("precipitation validation colour"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -2170,7 +2241,11 @@ mod tests {
         });
         let depth = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("precipitation validation depth"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -2180,7 +2255,11 @@ mod tests {
         });
         let color_view = color.create_view(&Default::default());
         let depth_view = depth.create_view(&Default::default());
-        let pipelines = PrecipitationPass::new(device, wgpu::TextureFormat::Rgba8UnormSrgb, wgpu::TextureFormat::Depth32Float);
+        let pipelines = PrecipitationPass::new(
+            device,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            wgpu::TextureFormat::Depth32Float,
+        );
         let frame = test_frame([width, height]);
         let weather = PrecipitationWeather {
             snow_intensity: 1.0,
@@ -2205,7 +2284,10 @@ mod tests {
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &depth_view,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
                     stencil_ops: None,
                 }),
                 ..Default::default()
@@ -2222,16 +2304,32 @@ mod tests {
         });
         encoder.copy_texture_to_buffer(
             color.as_image_copy(),
-            wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout {
-                offset: 0, bytes_per_row: Some(stride), rows_per_image: Some(height),
-            } },
-            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
         );
         queue.submit([encoder.finish()]);
         let slice = readback.slice(..);
         let (tx, rx) = mpsc::sync_channel(1);
-        slice.map_async(wgpu::MapMode::Read, move |result| { let _ = tx.send(result); });
-        device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).expect("device poll");
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: None,
+            })
+            .expect("device poll");
         rx.recv().expect("map callback").expect("map result");
         let bytes = slice.get_mapped_range().expect("mapped range");
         let mut lit = 0usize;
@@ -2257,7 +2355,10 @@ mod tests {
         }
         drop(bytes);
         readback.unmap();
-        assert!(lit > 0, "live snow pass rendered no visible pixels on the validation target");
+        assert!(
+            lit > 0,
+            "live snow pass rendered no visible pixels on the validation target"
+        );
     }
 
     #[test]
@@ -2325,11 +2426,23 @@ mod tests {
             strength: 1.0,
             near_min_m: 0.3,
             near_max_m: 2.0,
+            only_id: None,
         };
         let a = rain_lens_candidates(&frame, &weather, &settings);
         let b = rain_lens_candidates(&frame, &weather, &settings);
         assert_eq!(a, b, "candidate selection must be deterministic");
-        assert!(!a.is_empty(), "high shutter must produce at least one lens candidate");
+        assert!(
+            !a.is_empty(),
+            "high shutter must produce at least one lens candidate"
+        );
+        let focused = PrecipitationLensSettings {
+            only_id: Some(a[0].id),
+            ..settings
+        };
+        let focused_candidates = rain_lens_candidates(&frame, &weather, &focused);
+        assert_eq!(focused_candidates.len(), 1);
+        assert_eq!(focused_candidates[0].id, a[0].id);
+        assert_eq!(focused.submitted_count(weather.active_counts()), 1);
         for candidate in &a {
             assert!(candidate.id < settings.candidate_count);
             assert_eq!(candidate.diameter_mm, rain_sample(candidate.id).diameter_mm);
@@ -2454,9 +2567,13 @@ mod tests {
             strength: 1.0,
             near_min_m: 0.3,
             near_max_m: 1.0,
+            only_id: None,
         };
         let expected = rain_lens_candidates(&frame, &weather, &settings);
-        eprintln!("rain lens GPU validation: {} gated candidate(s)", expected.len());
+        eprintln!(
+            "rain lens GPU validation: {} gated candidate(s)",
+            expected.len()
+        );
         assert!(!expected.is_empty());
         let lens = PrecipitationLensPass::new(
             device,
@@ -2562,6 +2679,9 @@ mod tests {
         eprintln!("rain lens GPU validation: {lit} lit pixels, brightest sum {brightest}");
         drop(bytes);
         readback.unmap();
-        assert!(lit > 0, "live rain-lens pass rendered no visible pixels on the validation target");
+        assert!(
+            lit > 0,
+            "live rain-lens pass rendered no visible pixels on the validation target"
+        );
     }
 }

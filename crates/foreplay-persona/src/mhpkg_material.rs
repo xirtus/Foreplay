@@ -160,6 +160,26 @@ impl MhpkgSkinSrmfPreview {
     pub fn metallic_is_zero(&self) -> bool {
         self.metallic.iter().all(|&value| value == 0)
     }
+
+    /// RGBA8 expansion of the authored metallic plane for GPU upload:
+    /// `R` = metallic, G/B = 0, A = 255 (four bytes per texel).
+    #[must_use]
+    pub fn metallic_rgba8(&self) -> Vec<u8> {
+        self.metallic
+            .iter()
+            .flat_map(|&value| [value, 0, 0, 255])
+            .collect()
+    }
+
+    /// RGBA8 expansion of the authored fuzz plane for GPU upload:
+    /// `R` = fuzz, G/B = 0, A = 255 (four bytes per texel).
+    #[must_use]
+    pub fn fuzz_rgba8(&self) -> Vec<u8> {
+        self.fuzz
+            .iter()
+            .flat_map(|&value| [value, 0, 0, 255])
+            .collect()
+    }
 }
 
 /// Converts linear `SRMF Baked` texels into the Persona skin shader's layout.
@@ -213,6 +233,18 @@ pub struct MhpkgSkinScatterPreview {
     pub stats: [MhpkgChannelStats; 3],
     /// `Scatter Anisotropy (PT)` from the active instance (0.0 on MC Tina).
     pub anisotropy: f32,
+}
+
+impl MhpkgSkinScatterPreview {
+    /// RGBA8 expansion of the mean-free-path vector for GPU upload:
+    /// RGB = MFP, A = 255 (four bytes per texel).
+    #[must_use]
+    pub fn mfp_rgba8(&self) -> Vec<u8> {
+        self.mfp_rgb
+            .chunks_exact(3)
+            .flat_map(|rgb| [rgb[0], rgb[1], rgb[2], 255])
+            .collect()
+    }
 }
 
 /// Compiles a linear `Scatter Baked` RGBA8 texture into the Persona MFP vector.
@@ -507,6 +539,8 @@ mod tests {
         assert_eq!(preview.source_stats[3].max, 221);
         assert_eq!(preview.source_stats[3].nonzero, 1);
         assert_eq!(preview.fuzz[0] as usize, 221);
+        assert_eq!(preview.metallic_rgba8(), [240, 0, 0, 255, 240, 0, 0, 255]);
+        assert_eq!(preview.fuzz_rgba8(), [221, 0, 0, 255, 0, 0, 0, 255]);
     }
 
     #[test]
@@ -578,6 +612,7 @@ mod tests {
         assert_eq!(scatter.stats[1].max, 20);
         assert_eq!(scatter.stats[2].nonzero, 2);
         assert_eq!(scatter.anisotropy, 0.0);
+        assert_eq!(scatter.mfp_rgba8(), [10, 20, 30, 255, 169, 0, 169, 255]);
         assert!(compile_baked_skin_scatter_preview(&[]).is_none());
         assert!(compile_baked_skin_scatter_preview(&[0; 6]).is_none());
     }

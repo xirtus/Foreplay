@@ -264,9 +264,10 @@ pub use persona_frame_graph::{
 };
 pub use persona_gpu::{
     PERSONA_DEFORM_COMPUTE_WGSL, PERSONA_HAIR_CARD_WGSL, PERSONA_MESH_SSS_WGSL,
-    PERSONA_SKIN_SSS_WGSL, PersonaCharacterSubmesh, PersonaDeformUniforms, PersonaEyeLookOverride, PersonaGpuFrameDispatch,
-    PersonaHairCardQuadGpu, PersonaHairUniforms, PersonaLineupEntry, PersonaLodBudget,
-    PersonaMeshInput, PersonaSkinFrameUniforms, PersonaSkinningMode, PersonaStudioLightingOverride,
+    PERSONA_SKIN_SSS_WGSL, PersonaAuthoredSkinChannels, PersonaCharacterSubmesh,
+    PersonaDeformUniforms, PersonaEyeLookOverride, PersonaGpuFrameDispatch, PersonaHairCardQuadGpu,
+    PersonaHairUniforms, PersonaLineupEntry, PersonaLodBudget, PersonaMeshInput,
+    PersonaSkinFrameUniforms, PersonaSkinningMode, PersonaStudioLightingOverride,
 };
 pub use persona_hair_gpu::{
     HairCurveCwbvh8Upload, HairCurveSegGpu, HairParticleGpu, HairStrandMetaGpu,
@@ -309,11 +310,11 @@ pub use tessera::{
 pub use textures::{DecodedTexture, GpuTexture, MipFilter, TextureAssetLoader, TextureError};
 pub use unified_pipeline::{
     CompiledWgpuMaterialPipeline, GdShaderDrawItem3D, GdShaderMaterialParams, GdShaderSceneLight,
-    GdShaderSpatialSceneUniforms, GdShaderUniformValue, GdShaderVertex3D,
-    ImportedImage, ImportedPbrTextures,
-    UnifiedBakedLightingReceiver, UnifiedDrawExtras, UnifiedMultiMeshDraw, UnifiedPipelineConfig,
-    UnifiedReadbackMode, UnifiedRenderFrameInput, UnifiedRenderFrameOutput, UnifiedSceneRenderer,
-    compile_gdshader_for_wgpu_material, compile_gdshader_for_wgpu_material_with_options,
+    GdShaderSpatialSceneUniforms, GdShaderUniformValue, GdShaderVertex3D, ImportedImage,
+    ImportedPbrTextures, UnifiedBakedLightingReceiver, UnifiedDrawExtras, UnifiedMultiMeshDraw,
+    UnifiedPipelineConfig, UnifiedReadbackMode, UnifiedRenderFrameInput, UnifiedRenderFrameOutput,
+    UnifiedSceneRenderer, compile_gdshader_for_wgpu_material,
+    compile_gdshader_for_wgpu_material_with_options,
 };
 pub use velo_cluster::{
     VELOCLUSTER_COARSE_TRIANGLE_DIVISOR, VELOCLUSTER_IMPOSTOR_INDICES,

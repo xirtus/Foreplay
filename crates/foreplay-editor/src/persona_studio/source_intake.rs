@@ -2096,6 +2096,7 @@ fn inspect_glb_geometry(
                         .material
                         .and_then(|index| skin_surfaces.get(index)?.as_ref())
                         .map(texture_data),
+                    authored_skin: None,
                 },
                 base_color_tint: material.map_or([1.0; 4], |mat| mat.base_color_factor),
                 alpha_cutoff,

@@ -38,8 +38,8 @@ use bevy_math::{Mat4, Vec2, Vec3};
 use bytemuck::{Pod, Zeroable};
 
 mod authored_grooms;
-pub use authored_grooms::UnifiedAuthoredGroomDraw;
 use authored_grooms::AuthoredGroomPass;
+pub use authored_grooms::UnifiedAuthoredGroomDraw;
 mod imported_material;
 pub use imported_material::{ImportedImage, ImportedPbrTextures};
 use imported_material::{ImportedMaterialCache, ImportedMaterialLayout};
@@ -1019,10 +1019,16 @@ impl UnifiedEncoderTimestamps {
         self.write(encoder, first_query + 1);
     }
 
-    fn resolve(self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(Vec<UnifiedGpuCommandTiming>, f64), RenderHardwareError> {
+    fn resolve(
+        self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<(Vec<UnifiedGpuCommandTiming>, f64), RenderHardwareError> {
         let count = self.names.len() * 2;
         if count == 0 {
-            return Err(RenderHardwareError::Execution("GPU profile recorded no command encoders".into()));
+            return Err(RenderHardwareError::Execution(
+                "GPU profile recorded no command encoders".into(),
+            ));
         }
         let size = (count * std::mem::size_of::<u64>()) as u64;
         let resolve = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1047,19 +1053,30 @@ impl UnifiedEncoderTimestamps {
         let mut counters: Vec<u64> = Vec::with_capacity(count);
         copy_mapped_pod_into(&staging, count, &mut counters)?;
         let nanoseconds_per_tick = f64::from(queue.get_timestamp_period());
-        let commands = self.names.into_iter().zip(counters.chunks_exact(2)).map(|(name, ticks)| {
-            let elapsed = ticks[1].checked_sub(ticks[0]).filter(|_| ticks[0] != 0).ok_or_else(|| {
-                RenderHardwareError::Execution(format!("Invalid GPU timestamps for {name}"))
-            })?;
-            Ok::<UnifiedGpuCommandTiming, RenderHardwareError>(UnifiedGpuCommandTiming {
-                name,
-                elapsed_ms: elapsed as f64 * nanoseconds_per_tick / 1_000_000.0,
+        let commands = self
+            .names
+            .into_iter()
+            .zip(counters.chunks_exact(2))
+            .map(|(name, ticks)| {
+                let elapsed = ticks[1]
+                    .checked_sub(ticks[0])
+                    .filter(|_| ticks[0] != 0)
+                    .ok_or_else(|| {
+                        RenderHardwareError::Execution(format!("Invalid GPU timestamps for {name}"))
+                    })?;
+                Ok::<UnifiedGpuCommandTiming, RenderHardwareError>(UnifiedGpuCommandTiming {
+                    name,
+                    elapsed_ms: elapsed as f64 * nanoseconds_per_tick / 1_000_000.0,
+                })
             })
-        }).collect::<Result<Vec<_>, _>>()?;
-        let timeline = counters[count - 1].checked_sub(counters[0]).ok_or_else(|| {
-            RenderHardwareError::Execution("Invalid GPU timestamp span".into())
-        })?;
-        Ok((commands, timeline as f64 * nanoseconds_per_tick / 1_000_000.0))
+            .collect::<Result<Vec<_>, _>>()?;
+        let timeline = counters[count - 1]
+            .checked_sub(counters[0])
+            .ok_or_else(|| RenderHardwareError::Execution("Invalid GPU timestamp span".into()))?;
+        Ok((
+            commands,
+            timeline as f64 * nanoseconds_per_tick / 1_000_000.0,
+        ))
     }
 }
 
@@ -3145,7 +3162,9 @@ impl UnifiedSceneRenderer {
         input: &UnifiedRenderFrameInput,
     ) -> Result<UnifiedGpuProfileFrame, RenderHardwareError> {
         let (Some(device), Some(queue)) = (render_device.device(), render_device.queue()) else {
-            return Err(RenderHardwareError::Execution("GPU profile requires hardware rendering".into()));
+            return Err(RenderHardwareError::Execution(
+                "GPU profile requires hardware rendering".into(),
+            ));
         };
         let mut profile = UnifiedEncoderTimestamps::new(device)?;
         let frame = self.render_frame_inner(
@@ -3156,7 +3175,11 @@ impl UnifiedSceneRenderer {
             Some(&mut profile),
         )?;
         let (commands, gpu_timeline_span_ms) = profile.resolve(device, queue)?;
-        Ok(UnifiedGpuProfileFrame { frame, commands, gpu_timeline_span_ms })
+        Ok(UnifiedGpuProfileFrame {
+            frame,
+            commands,
+            gpu_timeline_span_ms,
+        })
     }
 
     fn render_frame_inner(
@@ -3692,14 +3715,21 @@ impl UnifiedSceneRenderer {
 
         for (idx, item) in input.draw_items.iter().enumerate() {
             let vis = self.scratch.is_visible[idx];
-            let alpha_blend = input.imported_pbr_textures.get(idx).and_then(Option::as_ref)
+            let alpha_blend = input
+                .imported_pbr_textures
+                .get(idx)
+                .and_then(Option::as_ref)
                 .and_then(|material| material.alpha_blend_double_sided());
             let cast_shadows = item.cast_shadows && alpha_blend.is_none();
             if (!vis && !cast_shadows) || item.vertices.is_empty() || item.indices.is_empty() {
                 continue;
             }
             let extra = input.draw_item_extras.get(idx).copied().unwrap_or_default();
-            let receiver = if alpha_blend.is_none() { input.baked_lighting_receivers.get(idx) } else { None };
+            let receiver = if alpha_blend.is_none() {
+                input.baked_lighting_receivers.get(idx)
+            } else {
+                None
+            };
             if vis && alpha_blend.is_none() && extra.sss_strength > 1e-4 {
                 has_any_sss_item = true;
             }
@@ -3775,10 +3805,13 @@ impl UnifiedSceneRenderer {
             });
         }
         self.gpu.imported_materials.prepare(
-            device, queue, &layouts.imported_material,
-            packed_items.iter().filter(|draw| draw.visible).filter_map(|draw| {
-                input.imported_pbr_textures.get(draw.draw_index)?.clone()
-            }),
+            device,
+            queue,
+            &layouts.imported_material,
+            packed_items
+                .iter()
+                .filter(|draw| draw.visible)
+                .filter_map(|draw| input.imported_pbr_textures.get(draw.draw_index)?.clone()),
         );
         if !packed_items.is_empty() {
             self.gpu.pool.write_slice(
@@ -3935,7 +3968,9 @@ impl UnifiedSceneRenderer {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("unified_geometry_shadow_encoder"),
         });
-        let geometry_query = profile.as_deref_mut().map(|t| t.begin(&mut encoder, "geometry_shadows"));
+        let geometry_query = profile
+            .as_deref_mut()
+            .map(|t| t.begin(&mut encoder, "geometry_shadows"));
 
         encode_compute_pass(
             &mut encoder,
@@ -4049,9 +4084,16 @@ impl UnifiedSceneRenderer {
                         continue;
                     }
                     gpass.set_bind_group(2, mbg, &[p.dyn_model_offset]);
-                    let material = input.imported_pbr_textures.get(p.draw_index).and_then(Option::as_ref);
+                    let material = input
+                        .imported_pbr_textures
+                        .get(p.draw_index)
+                        .and_then(Option::as_ref);
                     gpass.set_bind_group(
-                        3, self.gpu.imported_materials.get(&layouts.imported_material, material), &[],
+                        3,
+                        self.gpu
+                            .imported_materials
+                            .get(&layouts.imported_material, material),
+                        &[],
                     );
                     gpass.set_vertex_buffer(0, vb.slice(p.v_start..p.v_end));
                     gpass.set_index_buffer(ib.slice(p.i_start..p.i_end), wgpu::IndexFormat::Uint32);
@@ -4128,7 +4170,10 @@ impl UnifiedSceneRenderer {
             );
         }
         if let Some(query) = geometry_query {
-            profile.as_deref().expect("active frame profiler").end(&mut encoder, query);
+            profile
+                .as_deref()
+                .expect("active frame profiler")
+                .end(&mut encoder, query);
         }
         queue.submit(Some(encoder.finish()));
         if let Some(err) = pollster::block_on(scope.pop()) {
@@ -4568,7 +4613,9 @@ impl UnifiedSceneRenderer {
         let mut light_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("unified_deferred_lighting_encoder"),
         });
-        let lighting_query = profile.as_deref_mut().map(|t| t.begin(&mut light_enc, "deferred_lighting"));
+        let lighting_query = profile
+            .as_deref_mut()
+            .map(|t| t.begin(&mut light_enc, "deferred_lighting"));
         encode_compute_pass(
             &mut light_enc,
             "unified_direct_pbr_pass",
@@ -4622,7 +4669,10 @@ impl UnifiedSceneRenderer {
             );
         }
         if let Some(query) = lighting_query {
-            profile.as_deref().expect("active frame profiler").end(&mut light_enc, query);
+            profile
+                .as_deref()
+                .expect("active frame profiler")
+                .end(&mut light_enc, query);
         }
         queue.submit(Some(light_enc.finish()));
         if let Some(err) = pollster::block_on(light_scope.pop()) {
@@ -4954,7 +5004,9 @@ impl UnifiedSceneRenderer {
             let mut ov_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("unified_gdshader_particle_encoder"),
             });
-            let overlay_query = profile.as_deref_mut().map(|t| t.begin(&mut ov_enc, "surface_overlay"));
+            let overlay_query = profile
+                .as_deref_mut()
+                .map(|t| t.begin(&mut ov_enc, "surface_overlay"));
             {
                 let mut rpass = ov_enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("unified_gdshader_particle_pass"),
@@ -5038,7 +5090,10 @@ impl UnifiedSceneRenderer {
                 h,
             );
             if let Some(query) = overlay_query {
-                profile.as_deref().expect("active frame profiler").end(&mut ov_enc, query);
+                profile
+                    .as_deref()
+                    .expect("active frame profiler")
+                    .end(&mut ov_enc, query);
             }
             queue.submit(Some(ov_enc.finish()));
             if let Some(err) = pollster::block_on(ov_scope.pop()) {
@@ -5444,7 +5499,9 @@ impl UnifiedSceneRenderer {
             let mut ray_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("unified_rays_house_seam_encoder"),
             });
-            let ray_query = profile.as_deref_mut().map(|t| t.begin(&mut ray_enc, "ray_surface_prepare"));
+            let ray_query = profile
+                .as_deref_mut()
+                .map(|t| t.begin(&mut ray_enc, "ray_surface_prepare"));
             encode_compute_pass(
                 &mut ray_enc,
                 "unified_pack_rays_house_surface",
@@ -5462,7 +5519,10 @@ impl UnifiedSceneRenderer {
                 );
             }
             if let Some(query) = ray_query {
-                profile.as_deref().expect("active frame profiler").end(&mut ray_enc, query);
+                profile
+                    .as_deref()
+                    .expect("active frame profiler")
+                    .end(&mut ray_enc, query);
             }
             queue.submit(Some(ray_enc.finish()));
             if let Some(err) = pollster::block_on(ray_scope.pop()) {
@@ -5643,15 +5703,19 @@ impl UnifiedSceneRenderer {
 
         let ldr_unpadded = w * 4;
         let ldr_padded = align_up_u32(ldr_unpadded, wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let transparent_capture = blocking_cpu
-            && (!transparent_depths.is_empty() || !input.authored_grooms.is_empty());
+        let transparent_capture =
+            blocking_cpu && (!transparent_depths.is_empty() || !input.authored_grooms.is_empty());
         let hdr_row_pitch = align_up_u32(w * 8, wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         if blocking_cpu {
             self.gpu
                 .pool
                 .ensure_readback(device, "u_ldr_rb", u64::from(ldr_padded * h));
             if transparent_capture {
-                self.gpu.pool.ensure_readback(device, "u_alpha_hdr_rb", u64::from(hdr_row_pitch) * u64::from(h));
+                self.gpu.pool.ensure_readback(
+                    device,
+                    "u_alpha_hdr_rb",
+                    u64::from(hdr_row_pitch) * u64::from(h),
+                );
             }
         }
 
@@ -5670,7 +5734,9 @@ impl UnifiedSceneRenderer {
         let mut tm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("unified_tonemap_encoder"),
         });
-        let tonemap_query = profile.as_deref_mut().map(|t| t.begin(&mut tm_enc, "hdr_resolve_and_tonemap"));
+        let tonemap_query = profile
+            .as_deref_mut()
+            .map(|t| t.begin(&mut tm_enc, "hdr_resolve_and_tonemap"));
         // The native-resolution intersections follow the same pixel rays as the unified G-buffer.
         // Keep macro depth at reduced tracing resolution to avoid stamping across silhouettes.
         let mut resolved_gaussian_depth = false;
@@ -5713,13 +5779,25 @@ impl UnifiedSceneRenderer {
                 [wg_x, wg_y, 1],
             );
         }
-        self.gpu.authored_grooms.truncate(input.authored_grooms.len());
+        self.gpu
+            .authored_grooms
+            .truncate(input.authored_grooms.len());
         for (index, groom) in input.authored_grooms.iter().enumerate() {
             if index == self.gpu.authored_grooms.len() {
-                self.gpu.authored_grooms.push(AuthoredGroomPass::new(device)?);
+                self.gpu
+                    .authored_grooms
+                    .push(AuthoredGroomPass::new(device)?);
             }
             let pass = &mut self.gpu.authored_grooms[index];
-            pass.stage(device, queue, groom, &active_cam, active_vp, [w, h], &input.lights)?;
+            pass.stage(
+                device,
+                queue,
+                groom,
+                &active_cam,
+                active_vp,
+                [w, h],
+                &input.lights,
+            )?;
             if groom.segment_count() > 0 {
                 pass.draw(
                     &mut tm_enc,
@@ -5733,7 +5811,10 @@ impl UnifiedSceneRenderer {
         if !transparent_depths.is_empty() {
             transparent_depths.sort_by(|a, b| b.1.total_cmp(&a.1));
             let materials = &self.gpu.imported_materials;
-            let pass = self.gpu.transparent_material.get_or_insert_with(|| TransparentMaterialPass::new(device, layouts));
+            let pass = self
+                .gpu
+                .transparent_material
+                .get_or_insert_with(|| TransparentMaterialPass::new(device, layouts));
             let pool = &mut self.gpu.pool;
             pass.bind_geometry(device, pool);
             let mut blend_pass = tm_enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -5742,11 +5823,17 @@ impl UnifiedSceneRenderer {
                     view: &pool.texture("u_final_hdr").view,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &pool.texture("u_depth").view,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,
@@ -5758,12 +5845,26 @@ impl UnifiedSceneRenderer {
             blend_pass.set_bind_group(0, pool.bind_group("bg_direct_global"), &[]);
             for (index, _) in transparent_depths {
                 let draw = &packed_items[index];
-                let material = input.imported_pbr_textures.get(draw.draw_index).and_then(Option::as_ref);
+                let material = input
+                    .imported_pbr_textures
+                    .get(draw.draw_index)
+                    .and_then(Option::as_ref);
                 blend_pass.set_pipeline(pass.pipeline(draw.alpha_blend.unwrap_or_default()));
-                blend_pass.set_bind_group(1, pool.bind_group("bg_alpha_geometry"), &[draw.dyn_model_offset]);
-                blend_pass.set_bind_group(2, materials.get(&layouts.imported_material, material), &[]);
+                blend_pass.set_bind_group(
+                    1,
+                    pool.bind_group("bg_alpha_geometry"),
+                    &[draw.dyn_model_offset],
+                );
+                blend_pass.set_bind_group(
+                    2,
+                    materials.get(&layouts.imported_material, material),
+                    &[],
+                );
                 blend_pass.set_vertex_buffer(0, vertices.slice(draw.v_start..draw.v_end));
-                blend_pass.set_index_buffer(indices.slice(draw.i_start..draw.i_end), wgpu::IndexFormat::Uint32);
+                blend_pass.set_index_buffer(
+                    indices.slice(draw.i_start..draw.i_end),
+                    wgpu::IndexFormat::Uint32,
+                );
                 blend_pass.draw_indexed(0..draw.index_count, 0, 0..1);
                 telemetry.draw_calls += 1;
             }
@@ -5810,8 +5911,14 @@ impl UnifiedSceneRenderer {
         }
         if blocking_cpu {
             if transparent_capture {
-                copy_tex_to_buf(&mut tm_enc, &self.gpu.pool.texture("u_final_hdr").texture,
-                    self.gpu.pool.buffer("u_alpha_hdr_rb"), hdr_row_pitch, w, h);
+                copy_tex_to_buf(
+                    &mut tm_enc,
+                    &self.gpu.pool.texture("u_final_hdr").texture,
+                    self.gpu.pool.buffer("u_alpha_hdr_rb"),
+                    hdr_row_pitch,
+                    w,
+                    h,
+                );
             } else if rays_applied {
                 tm_enc.copy_buffer_to_buffer(
                     self.gpu.pool.buffer("u_linear_hdr_stor"),
@@ -5843,7 +5950,10 @@ impl UnifiedSceneRenderer {
             }
         }
         if let Some(query) = tonemap_query {
-            profile.as_deref().expect("active frame profiler").end(&mut tm_enc, query);
+            profile
+                .as_deref()
+                .expect("active frame profiler")
+                .end(&mut tm_enc, query);
         }
         queue.submit(Some(tm_enc.finish()));
         if let Some(err) = pollster::block_on(tm_scope.pop()) {
@@ -5863,11 +5973,22 @@ impl UnifiedSceneRenderer {
                 } else {
                     map_and_wait_read_buffers(device, &[hdr_rb, ldr_rb])?;
                 }
-                copy_mapped_bytes_into(hdr_rb, hdr_row_pitch as usize * h as usize, &mut self.scratch.hdr_f16_bytes)?;
+                copy_mapped_bytes_into(
+                    hdr_rb,
+                    hdr_row_pitch as usize * h as usize,
+                    &mut self.scratch.hdr_f16_bytes,
+                )?;
                 hdr_rgba32f.clear();
-                for row in self.scratch.hdr_f16_bytes.chunks_exact(hdr_row_pitch as usize) {
-                    hdr_rgba32f.extend(row[..w as usize * 8].chunks_exact(2)
-                        .map(|bits| f16_bits_to_f32(u16::from_le_bytes([bits[0], bits[1]]))));
+                for row in self
+                    .scratch
+                    .hdr_f16_bytes
+                    .chunks_exact(hdr_row_pitch as usize)
+                {
+                    hdr_rgba32f.extend(
+                        row[..w as usize * 8]
+                            .chunks_exact(2)
+                            .map(|bits| f16_bits_to_f32(u16::from_le_bytes([bits[0], bits[1]]))),
+                    );
                 }
             } else if rays_applied {
                 let hdr_rb = self.gpu.pool.buffer("u_linear_hdr_rb");
@@ -6107,7 +6228,12 @@ fn acquire_or_lookup_unified_pipelines(
     .with_layout(
         make_pl(
             "unified_gbuffer_pl",
-            &[&layouts.cam_bgl, &layouts.palette_bgl, &layouts.model_bgl, &layouts.imported_material.layout],
+            &[
+                &layouts.cam_bgl,
+                &layouts.palette_bgl,
+                &layouts.model_bgl,
+                &layouts.imported_material.layout,
+            ],
         ),
         0x1001,
     )
@@ -6973,20 +7099,33 @@ mod tests {
         let mut input = UnifiedRenderFrameInput::new(64, 64, camera);
         input.config = minimal_dark_config();
         input.lights.push(ClusteredLight3D::directional(
-            [-0.6, -0.15, -1.0], [1.0; 3], 3.0, false,
+            [-0.6, -0.15, -1.0],
+            [1.0; 3],
+            3.0,
+            false,
         ));
         input.draw_items.push(HardwareDrawItem3D::new_cube(
-            1.0, Mat4::IDENTITY, [1.0; 4], 0.85, 0.0,
+            1.0,
+            Mat4::IDENTITY,
+            [1.0; 4],
+            0.85,
+            0.0,
         ));
         let original = input.draw_items.clone();
         let mut renderer = UnifiedSceneRenderer::new(Some(&device));
         let plain = renderer.render_frame(Some(&device), &input).unwrap();
-        let colored = || ImportedImage::new(2, 2, vec![
-            210, 150, 110, 255, 105, 65, 70, 255,
-            205, 170, 150, 255, 115, 77, 90, 255,
-        ]);
+        let colored = || {
+            ImportedImage::new(
+                2,
+                2,
+                vec![
+                    210, 150, 110, 255, 105, 65, 70, 255, 205, 170, 150, 255, 115, 77, 90, 255,
+                ],
+            )
+        };
         input.imported_pbr_textures = vec![Some(Arc::new(ImportedPbrTextures {
-            albedo: colored(), ..Default::default()
+            albedo: colored(),
+            ..Default::default()
         }))];
         let albedo = renderer.render_frame(Some(&device), &input).unwrap();
         input.imported_pbr_textures = vec![Some(Arc::new(ImportedPbrTextures {
@@ -6997,8 +7136,10 @@ mod tests {
         }))];
         let shaded = renderer.render_frame(Some(&device), &input).unwrap();
         let altered_pixels = |a: &[u8], b: &[u8]| {
-            a.chunks_exact(4).zip(b.chunks_exact(4))
-                .filter(|(left, right)| left[..3] != right[..3]).count()
+            a.chunks_exact(4)
+                .zip(b.chunks_exact(4))
+                .filter(|(left, right)| left[..3] != right[..3])
+                .count()
         };
         assert!(plain.used_hardware_gpu && albedo.used_hardware_gpu && shaded.used_hardware_gpu);
         assert!(altered_pixels(&plain.rgba8, &albedo.rgba8) > 100);
@@ -7040,7 +7181,10 @@ mod tests {
             cast_shadows: false,
         });
         input.lights.push(ClusteredLight3D::directional(
-            [-0.4, 0.0, -1.0], [1.0; 3], 4.0, false,
+            [-0.4, 0.0, -1.0],
+            [1.0; 3],
+            4.0,
+            false,
         ));
         let mesh = input.draw_items.clone();
         let surface = |green: [u8; 2], blue: [u8; 2], packed: bool| {
@@ -7048,7 +7192,11 @@ mod tests {
                 .flat_map(|x| [128, green[x / 4], blue[x / 4], 255])
                 .collect();
             let image = ImportedImage::new(8, 1, rgba).unwrap();
-            if packed { image.with_packed_metallic_roughness() } else { image }
+            if packed {
+                image.with_packed_metallic_roughness()
+            } else {
+                image
+            }
         };
         let pixel = |frame: &UnifiedRenderFrameOutput, x: usize| {
             let start = (32 * 64 + x) * 4;
@@ -7056,8 +7204,15 @@ mod tests {
         };
         for blend in [false, true] {
             let mut frame = |roughness| {
-                let maps = ImportedPbrTextures { roughness, ..Default::default() };
-                let maps = if blend { maps.with_alpha_blend(false) } else { maps };
+                let maps = ImportedPbrTextures {
+                    roughness,
+                    ..Default::default()
+                };
+                let maps = if blend {
+                    maps.with_alpha_blend(false)
+                } else {
+                    maps
+                };
                 input.imported_pbr_textures = vec![Some(Arc::new(maps))];
                 let frame = renderer.render_scene_unified_hdr(&input).unwrap();
                 assert!(frame.used_hardware_gpu);
@@ -7071,8 +7226,16 @@ mod tests {
             let white = frame(Some(surface([255, 255], [255, 255], true)));
             let no_map = frame(None);
 
-            assert_ne!(pixel(&source, 20), pixel(&changed_green, 20), "G affects roughness");
-            assert_ne!(pixel(&source, 20), pixel(&changed_blue, 20), "B affects metalness");
+            assert_ne!(
+                pixel(&source, 20),
+                pixel(&changed_green, 20),
+                "G affects roughness"
+            );
+            assert_ne!(
+                pixel(&source, 20),
+                pixel(&changed_blue, 20),
+                "B affects metalness"
+            );
             assert_eq!(pixel(&source, 44), pixel(&changed_green, 44));
             assert_eq!(pixel(&source, 44), pixel(&changed_blue, 44));
             assert_eq!(legacy.hdr_rgba32f, full_metal_factor.hdr_rgba32f);
@@ -7093,25 +7256,46 @@ mod tests {
         let mut input = UnifiedRenderFrameInput::new(64, 64, camera);
         input.config = minimal_dark_config();
         let overlay = |distance, rgb| HardwareDrawItem3D {
-            vertices: [[-0.5, -0.5, 0.0], [0.5, -0.5, 0.0], [0.5, 0.5, 0.0], [-0.5, 0.5, 0.0]]
-                .into_iter().map(|position| HardwareVertex3D {
-                    position, normal: [0.0, 0.0, 1.0], ..Default::default()
-                }).collect(),
+            vertices: [
+                [-0.5, -0.5, 0.0],
+                [0.5, -0.5, 0.0],
+                [0.5, 0.5, 0.0],
+                [-0.5, 0.5, 0.0],
+            ]
+            .into_iter()
+            .map(|position| HardwareVertex3D {
+                position,
+                normal: [0.0, 0.0, 1.0],
+                ..Default::default()
+            })
+            .collect(),
             indices: vec![0, 1, 2, 0, 2, 3],
             model_matrix: Mat4::from_translation(Vec3::new(0.0, 0.0, distance)),
             albedo_color: [0.0, 0.0, 0.0, 0.5],
-            roughness: 1.0, metallic: 0.0, emission: rgb, skin_palette_index: None,
+            roughness: 1.0,
+            metallic: 0.0,
+            emission: rgb,
+            skin_palette_index: None,
             cast_shadows: true,
         };
-        let solid = HardwareDrawItem3D::new_cube(1.7, Mat4::IDENTITY, [0.1, 0.2, 0.3, 1.0], 0.8, 0.0);
+        let solid =
+            HardwareDrawItem3D::new_cube(1.7, Mat4::IDENTITY, [0.1, 0.2, 0.3, 1.0], 0.8, 0.0);
         input.draw_items.push(solid);
-        input.lights.push(ClusteredLight3D::directional([0.0, 0.0, -1.0], [1.0; 3], 4.0, false));
+        input.lights.push(ClusteredLight3D::directional(
+            [0.0, 0.0, -1.0],
+            [1.0; 3],
+            4.0,
+            false,
+        ));
         let opaque = renderer.render_scene_unified_hdr(&input).unwrap();
         let alpha = Arc::new(ImportedPbrTextures::default().with_alpha_blend(false));
         input.draw_items.push(overlay(0.0, [1.0, 0.0, 0.0]));
         input.imported_pbr_textures = vec![None, Some(alpha.clone())];
         let hidden = renderer.render_scene_unified_hdr(&input).unwrap();
-        assert_eq!(hidden.rgba8, opaque.rgba8, "the opaque surface covers the deeper card");
+        assert_eq!(
+            hidden.rgba8, opaque.rgba8,
+            "the opaque surface covers the deeper card"
+        );
         assert_eq!(hidden.depth_ndc, opaque.depth_ndc);
 
         input.lights.clear();
@@ -7119,28 +7303,52 @@ mod tests {
         input.imported_pbr_textures = vec![Some(alpha.clone()), Some(alpha)];
         let captured = renderer.render_scene_unified_hdr(&input).unwrap();
         let center = (32 * 64 + 32) * 4;
-        assert_eq!(&captured.hdr_rgba32f[center..center + 4], &[0.25, 0.0, 0.5, 1.0]);
-        assert_eq!(captured.depth_ndc[32 * 64 + 32], 1.0, "BLEND does not write opaque depth");
+        assert_eq!(
+            &captured.hdr_rgba32f[center..center + 4],
+            &[0.25, 0.0, 0.5, 1.0]
+        );
+        assert_eq!(
+            captured.depth_ndc[32 * 64 + 32],
+            1.0,
+            "BLEND does not write opaque depth"
+        );
         input.draw_items.reverse();
         let reordered = renderer.render_scene_unified_hdr(&input).unwrap();
         assert_eq!(reordered.rgba8, captured.rgba8);
 
-        let (device, queue) = (renderer.device().unwrap().clone(), renderer.queue().unwrap().clone());
+        let (device, queue) = (
+            renderer.device().unwrap().clone(),
+            renderer.queue().unwrap().clone(),
+        );
         let mut viewport = ZeroCopyViewportBridge::new();
         viewport.ensure_target(&device, 64, 64);
-        let gpu = renderer.render_scene_unified_zero_copy(&input, &mut viewport).unwrap();
+        let gpu = renderer
+            .render_scene_unified_zero_copy(&input, &mut viewport)
+            .unwrap();
         assert!(gpu.rgba8.is_empty() && gpu.hdr_rgba32f.is_empty());
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("transparent_viewport_test"), size: 64 * 64 * 4,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false,
+            label: Some("transparent_viewport_test"),
+            size: 64 * 64 * 4,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        copy_tex_to_buf(&mut encoder, viewport.texture().unwrap(), &buffer, 64 * 4, 64, 64);
+        copy_tex_to_buf(
+            &mut encoder,
+            viewport.texture().unwrap(),
+            &buffer,
+            64 * 4,
+            64,
+            64,
+        );
         queue.submit(Some(encoder.finish()));
         map_and_wait_read_buffers(&device, &[&buffer]).unwrap();
         let mut resident = Vec::new();
         copy_mapped_bytes_into(&buffer, 64 * 64 * 4, &mut resident).unwrap();
-        assert_eq!(&resident[center..center + 4], &captured.rgba8[center..center + 4]);
+        assert_eq!(
+            &resident[center..center + 4],
+            &captured.rgba8[center..center + 4]
+        );
     }
 
     #[test]
@@ -7183,15 +7391,13 @@ mod tests {
             false,
         ));
         let base = || ImportedPbrTextures::default().with_alpha_blend(false);
-        let direction = |rg: [u8; 2], strength| {
-            ImportedImage::new(1, 1, vec![rg[0], rg[1], strength, 255])
-        };
-        let frame = |renderer: &mut WgpuRenderDevice,
-                     input: &mut UnifiedRenderFrameInput,
-                     material| {
-            input.imported_pbr_textures = vec![Some(Arc::new(material))];
-            renderer.render_scene_unified_hdr(input).unwrap()
-        };
+        let direction =
+            |rg: [u8; 2], strength| ImportedImage::new(1, 1, vec![rg[0], rg[1], strength, 255]);
+        let frame =
+            |renderer: &mut WgpuRenderDevice, input: &mut UnifiedRenderFrameInput, material| {
+                input.imported_pbr_textures = vec![Some(Arc::new(material))];
+                renderer.render_scene_unified_hdr(input).unwrap()
+            };
         let isotropic = frame(&mut renderer, &mut input, base());
         let zero = frame(
             &mut renderer,

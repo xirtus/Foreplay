@@ -2308,8 +2308,15 @@ mod tests {
             .push_meshlet_adaptive(&positions, &tris, -10, 3.5)
             .expect("adaptive exponent must meet the budget");
         assert_eq!(pool.total_triangles, tris.len());
-        assert!(pool.bytes_per_triangle() <= 3.5, "{:.3} B/tri", pool.bytes_per_triangle());
-        assert!(exponent > -10, "coarsening should be automatic, got {exponent}");
+        assert!(
+            pool.bytes_per_triangle() <= 3.5,
+            "{:.3} B/tri",
+            pool.bytes_per_triangle()
+        );
+        assert!(
+            exponent > -10,
+            "coarsening should be automatic, got {exponent}"
+        );
         let mut decoded_tris = 0;
         let tolerance = 0.5 * 2f32.powi(i32::from(exponent)) + 1e-6;
         for block in &pool.blocks[range] {
@@ -2319,7 +2326,8 @@ mod tests {
                 let nearest = positions
                     .iter()
                     .map(|q| {
-                        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
+                        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2))
+                            .sqrt()
                     })
                     .fold(f32::INFINITY, f32::min);
                 assert!(nearest <= tolerance, "decode drift {nearest} > {tolerance}");
@@ -2333,7 +2341,10 @@ mod tests {
         let positions = [[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         let triangles = [[0_u32, 1, 2]];
         let mut pool = DgfBlockPool::new();
-        assert!(pool.push_meshlet_adaptive(&positions, &triangles, -10, 0.01).is_err());
+        assert!(
+            pool.push_meshlet_adaptive(&positions, &triangles, -10, 0.01)
+                .is_err()
+        );
         assert!(pool.blocks.is_empty());
         assert_eq!(pool.total_triangles, 0);
         assert_eq!(pool.total_vertices, 0);

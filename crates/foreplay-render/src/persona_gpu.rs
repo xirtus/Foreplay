@@ -1275,6 +1275,22 @@ pub const PERSONA_SHADOW_MAP_SIZE: u32 = 2048;
 /// Neutral 1×1 linear `SRMF` fallback texel (`R`=spec 0.50, `G`=rough 0.59, `B`=cavity 1.0, `A`=flush 0.50).
 const DEFAULT_SRMF_PIXEL: [u8; 4] = [128, 150, 255, 128];
 
+/// Optional authored skin channel planes from the mhpkg `SRMF Baked` / `Scatter Baked` path.
+///
+/// Every field is optional; `None` (or a `None` entry) keeps the legacy Persona preview
+/// shading unchanged. The authored planes are *linear data* (never sRGB-decoded):
+/// - `metallic_rgba`: R = authored metallic (`SRMF Baked` channel B); 0 is the
+///   authored dielectric value (`T_Body_SRMF.B = 0`) and is actually consumed.
+/// - `fuzz_rgba`: R = authored fuzz (`SRMF Baked` channel A).
+/// - `mean_free_path_rgba`: RGB = scatter mean free path (`Scatter Baked` RGB),
+///   whose luminance scales the scalar SSS scatter weight.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PersonaAuthoredSkinChannels<'a> {
+    pub metallic_rgba: Option<(&'a [u8], u32, u32)>,
+    pub fuzz_rgba: Option<(&'a [u8], u32, u32)>,
+    pub mean_free_path_rgba: Option<(&'a [u8], u32, u32)>,
+}
+
 /// Input geometry and optional textures for [`WgpuRenderDevice::render_persona_mesh_offscreen_rgba`].
 #[derive(Clone, Copy, Debug)]
 pub struct PersonaMeshInput<'a> {
@@ -1293,6 +1309,9 @@ pub struct PersonaMeshInput<'a> {
     /// Optional tightly-packed linear RGBA8 `SRMF` texture `(bytes, width, height)`:
     /// `R` = specular intensity, `G` = roughness, `B` = micro-cavity/AO, `A` = vascular flush mask.
     pub srmf_rgba: Option<(&'a [u8], u32, u32)>,
+    /// Optional authored mhpkg skin channels (metallic, fuzz, mean free path).
+    /// `None` keeps the legacy preview shading exactly unchanged.
+    pub authored_skin: Option<PersonaAuthoredSkinChannels<'a>>,
 }
 
 /// A single submesh belonging to a multi-mesh character rendered via
@@ -1441,6 +1460,9 @@ struct PersonaMeshFrameUniforms {
     lighting_controls: [f32; 4],
     /// `[s8_enabled, s8_gain, 0, 0]` for the S8 micro-normal variance path.
     micro_normal_controls: [f32; 4],
+    /// `[has_authored_metallic, has_authored_fuzz, has_authored_mfp, 0]`.
+    /// Zero keeps the legacy preview shading unchanged.
+    authored_skin: [f32; 4],
 }
 
 const _: () = assert!(std::mem::size_of::<PersonaMeshFrameUniforms>().is_multiple_of(16));
@@ -1477,6 +1499,7 @@ struct PersonaMeshFrameUniforms {
     source_surface: vec4<f32>,
     lighting_controls: vec4<f32>,
     micro_normal_controls: vec4<f32>,
+    authored_skin: vec4<f32>,
 };
 
 struct SkinWgslUniforms {
@@ -1493,6 +1516,9 @@ struct SkinWgslUniforms {
 @group(0) @binding(5) var s_mesh_linear: sampler;
 @group(0) @binding(6) var t_srmf: texture_2d<f32>;
 @group(0) @binding(7) var t_anisotropy: texture_2d<f32>;
+@group(0) @binding(8) var t_authored_metallic: texture_2d<f32>;
+@group(0) @binding(9) var t_authored_fuzz: texture_2d<f32>;
+@group(0) @binding(10) var t_authored_mfp: texture_2d<f32>;
 
 @group(1) @binding(0) var t_shadow_map: texture_depth_2d;
 @group(1) @binding(1) var s_shadow_cmp: sampler_comparison;
@@ -1758,6 +1784,7 @@ fn eval_studio_light(
     cavity_ao: f32,
     f0: f32,
     is_rim: bool,
+    fuzz_amount: f32,
 ) -> vec3<f32> {
     let n_dot_l = dot(n, light_dir);
     let n_dot_l_sat = clamp(n_dot_l, 0.0, 1.0);
@@ -1804,10 +1831,17 @@ fn eval_studio_light(
     let spec_oil = ggx_ndf_mesh(n_dot_h, rough_oil) * g_oil * fresnel * (oil_sheen * 0.16 + sweat_amount * 0.35) / spec_denom;
     let spec = vec3<f32>(spec_base + spec_oil) * n_dot_l_sat * spec_gain * spec_ao;
 
+    // Authored fuzz: a grazing-angle sheen (not an albedo term). fuzz_amount is
+    // exactly 0 when no authored fuzz plane is bound, so the legacy path is unchanged.
+    let fuzz_sheen = fuzz_amount
+        * pow(1.0 - n_dot_v, 2.5)
+        * (0.20 * n_dot_l_sat + 0.04)
+        * mix(albedo, vec3<f32>(1.0), 0.35);
+
     // Subtle cool Fresnel rim grazing lift for studio separation.
     let rim_grazing = select(0.0, pow(1.0 - n_dot_v, 3.2) * (0.12 + 0.55 * clamp(dot(n_geom, light_dir) * 0.5 + 0.5, 0.0, 1.0)) * cavity_ao, is_rim);
 
-    return (diffuse + spec + vec3<f32>(rim_grazing * 0.05)) * radiance;
+    return (diffuse + spec + fuzz_sheen + vec3<f32>(rim_grazing * 0.05)) * radiance;
 }
 
 fn aces_filmic(x: vec3<f32>) -> vec3<f32> {
@@ -1931,6 +1965,29 @@ fn fs_persona_mesh(in: MeshVertexOut, @builtin(front_facing) front_facing: bool)
     let srmf_rough = clamp(srmf.g, 0.0, 1.0);
     let srmf_cavity = clamp(srmf.b, 0.0, 1.0);
     let srmf_flush_mask = clamp(srmf.a * 2.0, 0.0, 2.0);
+    // Authored mhpkg channel planes (optional; flags keep the legacy preview unchanged).
+    // The textures are linear data: no sRGB decode. Defaults are metallic 0, fuzz 0
+    // and MFP scale 1.0, which reproduce the legacy skin shading exactly.
+    let authored_metallic = select(
+        0.0,
+        clamp(textureSample(t_authored_metallic, s_mesh_linear, in.uv).r, 0.0, 1.0),
+        u_frame.authored_skin.x > 0.5,
+    );
+    let authored_fuzz = select(
+        0.0,
+        clamp(textureSample(t_authored_fuzz, s_mesh_linear, in.uv).r, 0.0, 1.0),
+        u_frame.authored_skin.y > 0.5,
+    );
+    let authored_mfp_scale = select(
+        1.0,
+        clamp(
+            dot(textureSample(t_authored_mfp, s_mesh_linear, in.uv).rgb, vec3<f32>(0.2126, 0.7152, 0.0722)),
+            0.0,
+            1.0,
+        ),
+        u_frame.authored_skin.z > 0.5,
+    );
+    let authored_local_scatter = clamp(local_scatter * authored_mfp_scale, 0.0, 1.0);
 
     let tex_albedo = tex_sample.rgb * u_frame.base_color_tint.rgb;
     let freckle_noise = value_noise_2d_mesh(in.uv * 48.0);
@@ -1954,8 +2011,12 @@ fn fs_persona_mesh(in: MeshVertexOut, @builtin(front_facing) front_facing: bool)
 
     let view_dir = normalize(u_frame.camera_pos_time.xyz - in.world_pos);
     let f0_base = pow((1.0 - ior) / (1.0 + ior), 2.0);
-    let f0 = clamp(f0_base * mix(0.25, 1.75, srmf_spec), 0.004, 0.16);
-    let spec_gain = mix(0.30, 1.70, srmf_spec);
+    let dielectric_f0 = clamp(f0_base * mix(0.25, 1.75, srmf_spec), 0.004, 0.16);
+    let metallic_f0 = clamp(dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.004, 0.16);
+    let f0 = mix(dielectric_f0, metallic_f0, authored_metallic);
+    let spec_gain = mix(mix(0.30, 1.70, srmf_spec), 1.0, authored_metallic);
+    // Metals have no diffuse lobe; authored metallic 0 (T_Body_SRMF.B) leaves this equal to albedo.
+    let diffuse_albedo = albedo * (1.0 - authored_metallic);
     let rough_base0 = clamp(srmf_rough - 0.16 * sweat_amount + 0.06 * (pore.z - 0.5), 0.08, 0.96);
     let rough_oil0 = clamp(srmf_rough * 0.51 - 0.10 * sweat_amount, 0.04, 0.62);
     // S8: spread both GGX lobes by the detail-normal variance
@@ -1974,27 +2035,27 @@ fn fs_persona_mesh(in: MeshVertexOut, @builtin(front_facing) front_facing: bool)
 
     let key_shadow = sample_persona_key_shadow_pcf(in.world_pos, n_geom, key_dir);
     let lit_key = eval_studio_light(
-        albedo, n, n_geom, view_dir, key_dir, key_rad,
-        local_scatter, thinness, local_flush, scatter_radius_mm,
+        diffuse_albedo, n, n_geom, view_dir, key_dir, key_rad,
+        authored_local_scatter, thinness, local_flush, scatter_radius_mm,
         oil_sheen, sweat_amount, rough_base, rough_oil, spec_gain,
-        diffuse_ao, srmf_cavity, f0, false,
+        diffuse_ao, srmf_cavity, f0, false, authored_fuzz,
     ) * key_shadow;
     let lit_fill = eval_studio_light(
-        albedo, n, n_geom, view_dir, fill_dir, fill_rad,
-        local_scatter, thinness, local_flush, scatter_radius_mm,
+        diffuse_albedo, n, n_geom, view_dir, fill_dir, fill_rad,
+        authored_local_scatter, thinness, local_flush, scatter_radius_mm,
         oil_sheen, sweat_amount, rough_base, rough_oil, spec_gain,
-        diffuse_ao, srmf_cavity, f0, false,
+        diffuse_ao, srmf_cavity, f0, false, authored_fuzz,
     );
     let lit_rim = eval_studio_light(
-        albedo, n, n_geom, view_dir, rim_dir, rim_rad,
-        local_scatter, thinness, local_flush, scatter_radius_mm,
+        diffuse_albedo, n, n_geom, view_dir, rim_dir, rim_rad,
+        authored_local_scatter, thinness, local_flush, scatter_radius_mm,
         oil_sheen, sweat_amount, rough_base, rough_oil, spec_gain,
-        diffuse_ao, srmf_cavity, f0, true,
+        diffuse_ao, srmf_cavity, f0, true, authored_fuzz,
     );
 
     // Subtle studio hemisphere bounce keeps shadowed folds sculpted.
     let hemi = n.y * 0.5 + 0.5;
-    let ambient = albedo * mix(vec3<f32>(0.028, 0.024, 0.026), vec3<f32>(0.055, 0.068, 0.095), hemi) * ambient_ao * u_frame.lighting_controls.x;
+    let ambient = diffuse_albedo * mix(vec3<f32>(0.028, 0.024, 0.026), vec3<f32>(0.055, 0.068, 0.095), hemi) * ambient_ao * u_frame.lighting_controls.x;
     let hdr = max(ambient + lit_key + lit_fill + lit_rim, vec3<f32>(0.0));
     return vec4<f32>(hdr, select(1.0, tex_sample.a * u_frame.base_color_tint.a * in.color.a, u_frame.source_surface.x > 0.5));
 }
@@ -4691,6 +4752,36 @@ impl crate::WgpuRenderDevice {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let shadow_g1_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -5590,10 +5681,71 @@ impl crate::WgpuRenderDevice {
                     )?;
                     tex_cache.insert(anisotropy_key, uploaded);
                 }
+                let authored_skin = mesh.authored_skin;
+                let authored_metallic_key = (
+                    authored_skin
+                        .and_then(|channels| channels.metallic_rgba)
+                        .map(|(data, w, h)| (data.as_ptr() as usize, w, h)),
+                    5_u8,
+                    false,
+                );
+                if !tex_cache.contains_key(&authored_metallic_key) {
+                    let uploaded = upload_rgba8_texture_or_fallback(
+                        device,
+                        queue,
+                        &format!("persona_e{entry_idx}_sub_{idx}_authored_metallic_tex"),
+                        authored_skin.and_then(|channels| channels.metallic_rgba),
+                        [0, 0, 0, 0],
+                        wgpu::TextureFormat::Rgba8Unorm,
+                        false,
+                    )?;
+                    tex_cache.insert(authored_metallic_key, uploaded);
+                }
+                let authored_fuzz_key = (
+                    authored_skin
+                        .and_then(|channels| channels.fuzz_rgba)
+                        .map(|(data, w, h)| (data.as_ptr() as usize, w, h)),
+                    6_u8,
+                    false,
+                );
+                if !tex_cache.contains_key(&authored_fuzz_key) {
+                    let uploaded = upload_rgba8_texture_or_fallback(
+                        device,
+                        queue,
+                        &format!("persona_e{entry_idx}_sub_{idx}_authored_fuzz_tex"),
+                        authored_skin.and_then(|channels| channels.fuzz_rgba),
+                        [0, 0, 0, 0],
+                        wgpu::TextureFormat::Rgba8Unorm,
+                        false,
+                    )?;
+                    tex_cache.insert(authored_fuzz_key, uploaded);
+                }
+                let authored_mfp_key = (
+                    authored_skin
+                        .and_then(|channels| channels.mean_free_path_rgba)
+                        .map(|(data, w, h)| (data.as_ptr() as usize, w, h)),
+                    7_u8,
+                    false,
+                );
+                if !tex_cache.contains_key(&authored_mfp_key) {
+                    let uploaded = upload_rgba8_texture_or_fallback(
+                        device,
+                        queue,
+                        &format!("persona_e{entry_idx}_sub_{idx}_authored_mfp_tex"),
+                        authored_skin.and_then(|channels| channels.mean_free_path_rgba),
+                        [255, 255, 255, 255],
+                        wgpu::TextureFormat::Rgba8Unorm,
+                        false,
+                    )?;
+                    tex_cache.insert(authored_mfp_key, uploaded);
+                }
                 let anisotropy_view = &tex_cache[&anisotropy_key].1;
                 let albedo_view = &tex_cache[&albedo_key].1;
                 let normal_view = &tex_cache[&normal_key].1;
                 let srmf_view = &tex_cache[&srmf_key].1;
+                let authored_metallic_view = &tex_cache[&authored_metallic_key].1;
+                let authored_fuzz_view = &tex_cache[&authored_fuzz_key].1;
+                let authored_mfp_view = &tex_cache[&authored_mfp_key].1;
 
                 let mesh_frame = PersonaMeshFrameUniforms {
                     view_proj,
@@ -5659,6 +5811,26 @@ impl crate::WgpuRenderDevice {
                         0.0,
                         0.0,
                     ],
+                    authored_skin: [
+                        if authored_skin.is_some_and(|channels| channels.metallic_rgba.is_some()) {
+                            1.0
+                        } else {
+                            0.0
+                        },
+                        if authored_skin.is_some_and(|channels| channels.fuzz_rgba.is_some()) {
+                            1.0
+                        } else {
+                            0.0
+                        },
+                        if authored_skin
+                            .is_some_and(|channels| channels.mean_free_path_rgba.is_some())
+                        {
+                            1.0
+                        } else {
+                            0.0
+                        },
+                        0.0,
+                    ],
                 };
                 vertex_offset = vertex_offset.saturating_add(mesh.positions.len() as u32);
 
@@ -5702,6 +5874,18 @@ impl crate::WgpuRenderDevice {
                         wgpu::BindGroupEntry {
                             binding: 7,
                             resource: wgpu::BindingResource::TextureView(anisotropy_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 8,
+                            resource: wgpu::BindingResource::TextureView(authored_metallic_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 9,
+                            resource: wgpu::BindingResource::TextureView(authored_fuzz_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 10,
+                            resource: wgpu::BindingResource::TextureView(authored_mfp_view),
                         },
                     ],
                 });
@@ -6771,6 +6955,7 @@ mod tests {
                     albedo_rgba: None,
                     normal_rgba: None,
                     srmf_rgba: None,
+                    authored_skin: None,
                 },
                 base_color_tint: [0.8, 0.5, 0.16, alpha],
                 alpha_cutoff: 0.0,
@@ -7232,6 +7417,7 @@ mod tests {
             albedo_rgba: Some((&albedo_px, 2, 2)),
             normal_rgba: Some((&normal_px, 2, 2)),
             srmf_rgba: None,
+            authored_skin: None,
         };
 
         let bytes = render_device
@@ -7318,6 +7504,7 @@ mod tests {
                 albedo_rgba: None,
                 normal_rgba: None,
                 srmf_rgba: None,
+                authored_skin: None,
             },
             base_color_tint: [1.0; 4],
             alpha_cutoff: 0.0,
@@ -7437,6 +7624,7 @@ mod tests {
                     albedo_rgba: Some((&body_albedo, 1, 1)),
                     normal_rgba: None,
                     srmf_rgba: None,
+                    authored_skin: None,
                 },
                 base_color_tint: [1.0, 1.0, 1.0, 1.0],
                 alpha_cutoff: 0.0,
@@ -7452,6 +7640,7 @@ mod tests {
                     albedo_rgba: Some((&body_albedo, 1, 1)),
                     normal_rgba: None,
                     srmf_rgba: None,
+                    authored_skin: None,
                 },
                 base_color_tint: [1.0, 0.98, 0.96, 1.0],
                 alpha_cutoff: 0.0,
@@ -7467,6 +7656,7 @@ mod tests {
                     albedo_rgba: Some((&hair_albedo, 2, 2)),
                     normal_rgba: None,
                     srmf_rgba: None,
+                    authored_skin: None,
                 },
                 base_color_tint: [0.08, 0.05, 0.04, 1.0],
                 alpha_cutoff: 0.35,
@@ -7641,6 +7831,7 @@ mod tests {
                 albedo_rgba: None,
                 normal_rgba: None,
                 srmf_rgba: None,
+                authored_skin: None,
             },
             base_color_tint: [0.8, 0.7, 0.65, 1.0],
             alpha_cutoff: 0.0,
@@ -7795,6 +7986,7 @@ mod tests {
                 albedo_rgba: None,
                 normal_rgba: None,
                 srmf_rgba: None,
+                authored_skin: None,
             },
             base_color_tint: [0.8, 0.7, 0.65, 1.0],
             alpha_cutoff: 0.0,
@@ -7842,6 +8034,7 @@ mod tests {
                         albedo_rgba: None,
                         normal_rgba: None,
                         srmf_rgba: None,
+                        authored_skin: None,
                     },
                     base_color_tint: [0.8, 0.7, 0.65, 1.0],
                     alpha_cutoff: 0.0,
@@ -7902,6 +8095,7 @@ mod tests {
                 albedo_rgba: Some((&skin_albedo, 1, 1)),
                 normal_rgba: None,
                 srmf_rgba: None,
+                authored_skin: None,
             },
             base_color_tint: [1.0, 1.0, 1.0, 1.0],
             alpha_cutoff: 0.0,
@@ -7980,6 +8174,7 @@ mod tests {
                         albedo_rgba: Some((&skin_albedo, 1, 1)),
                         normal_rgba: None,
                         srmf_rgba: None,
+                        authored_skin: None,
                     },
                     base_color_tint: [1.0, 1.0, 1.0, 1.0],
                     alpha_cutoff: 0.0,
@@ -7995,6 +8190,7 @@ mod tests {
                         albedo_rgba: Some((&skin_albedo, 1, 1)),
                         normal_rgba: None,
                         srmf_rgba: None,
+                        authored_skin: None,
                     },
                     base_color_tint: [1.0, 1.0, 1.0, 1.0],
                     alpha_cutoff: 0.0,
@@ -8010,6 +8206,7 @@ mod tests {
                         albedo_rgba: None,
                         normal_rgba: None,
                         srmf_rgba: None,
+                        authored_skin: None,
                     },
                     base_color_tint: [1.0, 1.0, 1.0, 1.0],
                     alpha_cutoff: 0.0,
@@ -8085,6 +8282,7 @@ mod tests {
                         albedo_rgba: Some((&skin_albedo, 1, 1)),
                         normal_rgba: None,
                         srmf_rgba: None,
+                        authored_skin: None,
                     },
                     base_color_tint: [1.0, 1.0, 1.0, 1.0],
                     alpha_cutoff: 0.0,
@@ -8100,6 +8298,7 @@ mod tests {
                         albedo_rgba: Some((&skin_albedo, 1, 1)),
                         normal_rgba: None,
                         srmf_rgba: None,
+                        authored_skin: None,
                     },
                     base_color_tint: [1.0, 1.0, 1.0, 1.0],
                     alpha_cutoff: 0.0,
@@ -8115,6 +8314,7 @@ mod tests {
                         albedo_rgba: None,
                         normal_rgba: None,
                         srmf_rgba: None,
+                        authored_skin: None,
                     },
                     base_color_tint: [1.0, 1.0, 1.0, 1.0],
                     alpha_cutoff: 0.0,
@@ -8207,6 +8407,7 @@ mod tests {
                     albedo_rgba: Some((&albedo, 1, 1)),
                     normal_rgba: None,
                     srmf_rgba: Some((&srmf, 1, 1)),
+                    authored_skin: None,
                 },
                 base_color_tint: [1.0, 1.0, 1.0, 1.0],
                 alpha_cutoff: 0.0,
@@ -8272,6 +8473,202 @@ mod tests {
                 eye_render, open_cavity,
                 "is_eye=true must route through dedicated unblurred corneal eye shader in Pass 2c"
             );
+        }
+    }
+
+    #[test]
+    fn authored_metallic_fuzz_and_mfp_channels_are_consumed_by_the_skin_shader() {
+        assert!(PERSONA_MESH_SSS_WGSL.contains("var t_authored_metallic: texture_2d<f32>"));
+        assert!(PERSONA_MESH_SSS_WGSL.contains("var t_authored_fuzz: texture_2d<f32>"));
+        assert!(PERSONA_MESH_SSS_WGSL.contains("var t_authored_mfp: texture_2d<f32>"));
+
+        let device = crate::WgpuRenderDevice::new_or_fallback();
+        let (w, h) = (96_u32, 96_u32);
+
+        // Curved sphere patch: both near-facing and grazing pixels exist.
+        let stacks = 12_usize;
+        let slices = 16_usize;
+        let mut positions = Vec::new();
+        let mut normals = Vec::new();
+        let mut uvs = Vec::new();
+        let mut indices = Vec::new();
+        for lat in 0..=stacks {
+            let v = lat as f32 / stacks as f32;
+            let theta = v * std::f32::consts::PI;
+            for lon in 0..=slices {
+                let u = lon as f32 / slices as f32;
+                let phi = u * std::f32::consts::TAU;
+                let n = Vec3::new(
+                    theta.sin() * phi.cos(),
+                    theta.cos(),
+                    theta.sin() * phi.sin(),
+                )
+                .normalize();
+                positions.push(n * 0.25);
+                normals.push(n);
+                uvs.push(Vec2::new(u, v));
+            }
+        }
+        let stride = slices + 1;
+        for lat in 0..stacks {
+            for lon in 0..slices {
+                let i00 = (lat * stride + lon) as u32;
+                let i01 = i00 + 1;
+                let i10 = i00 + stride as u32;
+                let i11 = i10 + 1;
+                indices.extend_from_slice(&[i00, i01, i11, i00, i11, i10]);
+            }
+        }
+        let optics =
+            pack_skin_optics_vertices(&vec![0.55; positions.len()], &vec![0.65; positions.len()]);
+        let complexion = SkinComplexionParams {
+            melanin: 0.25,
+            hemoglobin_flush: 0.65,
+            oil_sheen: 0.70,
+            sweat_amount: 0.0,
+            ..Default::default()
+        };
+        let dispatch = PersonaGpuFrameDispatch::from_persona(
+            &complexion,
+            PersonaLodTier::HeroLod0,
+            &optics,
+            &[],
+        );
+        let albedo = [212_u8, 174, 152, 255];
+        let srmf = [128_u8, 168, 255, 128];
+        let channel_zero = [0_u8; 4];
+        let channel_one = [255_u8; 4];
+
+        let render = |authored: Option<PersonaAuthoredSkinChannels<'_>>| -> Vec<u8> {
+            let sub = PersonaCharacterSubmesh {
+                mesh: PersonaMeshInput {
+                    positions: &positions,
+                    normals: &normals,
+                    uvs: &uvs,
+                    indices: &indices,
+                    albedo_rgba: Some((&albedo, 1, 1)),
+                    normal_rgba: None,
+                    srmf_rgba: Some((&srmf, 1, 1)),
+                    authored_skin: authored,
+                },
+                base_color_tint: [1.0, 1.0, 1.0, 1.0],
+                alpha_cutoff: 0.0,
+                is_hair_or_eyelash: false,
+                is_eye: false,
+            };
+            device
+                .render_persona_character_offscreen_rgba(&dispatch, &[sub], w, h)
+                .expect("authored channel sphere render succeeds")
+        };
+
+        let base = render(None);
+        let base_again = render(None);
+        assert_eq!(base, base_again, "legacy path must be deterministic");
+
+        // No authored data -> exact legacy output. An authored texture whose values are
+        // the dielectric default (metallic 0, fuzz 0) also leaves the legacy output equal:
+        // the 0 is a consumed authored value, not an absent channel.
+        let no_channels = render(Some(PersonaAuthoredSkinChannels::default()));
+        assert_eq!(
+            base, no_channels,
+            "authored_skin with all None must equal legacy"
+        );
+        let metallic_zero = render(Some(PersonaAuthoredSkinChannels {
+            metallic_rgba: Some((&channel_zero, 1, 1)),
+            ..Default::default()
+        }));
+        assert_eq!(
+            base, metallic_zero,
+            "authored metallic=0 (T_Body_SRMF.B) must take the dielectric path unchanged"
+        );
+        let fuzz_zero = render(Some(PersonaAuthoredSkinChannels {
+            fuzz_rgba: Some((&channel_zero, 1, 1)),
+            ..Default::default()
+        }));
+        assert_eq!(base, fuzz_zero, "authored fuzz=0 must equal legacy");
+        let mfp_white = render(Some(PersonaAuthoredSkinChannels {
+            mean_free_path_rgba: Some((&channel_one, 1, 1)),
+            ..Default::default()
+        }));
+        assert_eq!(base, mfp_white, "authored MFP scale=1.0 must equal legacy");
+
+        let mean_luma = |rgba: &[u8]| -> f64 {
+            rgba.chunks_exact(4)
+                .map(|px| {
+                    0.2126 * f64::from(px[0])
+                        + 0.7152 * f64::from(px[1])
+                        + 0.0722 * f64::from(px[2])
+                })
+                .sum::<f64>()
+                / (rgba.len() / 4) as f64
+        };
+        let changed_pixels = |a: &[u8], b: &[u8]| -> usize {
+            a.chunks_exact(4)
+                .zip(b.chunks_exact(4))
+                .filter(|(p, q)| p[..3] != q[..3])
+                .count()
+        };
+
+        if device.device().is_some() {
+            let metallic_one = render(Some(PersonaAuthoredSkinChannels {
+                metallic_rgba: Some((&channel_one, 1, 1)),
+                ..Default::default()
+            }));
+            let metal_changed = changed_pixels(&base, &metallic_one);
+            assert!(
+                metal_changed > 500,
+                "authored metallic=1 must change the skin shading (changed {metal_changed} px)"
+            );
+            assert!(
+                mean_luma(&metallic_one) < mean_luma(&base) - 1.0,
+                "metallic=1 removes the diffuse albedo lobe (base {:.2}, metallic {:.2})",
+                mean_luma(&base),
+                mean_luma(&metallic_one)
+            );
+
+            let fuzz_one = render(Some(PersonaAuthoredSkinChannels {
+                fuzz_rgba: Some((&channel_one, 1, 1)),
+                ..Default::default()
+            }));
+            let fuzz_changed = changed_pixels(&base, &fuzz_one);
+            assert!(
+                fuzz_changed > 200,
+                "authored fuzz=1 must add a visible grazing sheen (changed {fuzz_changed} px)"
+            );
+            assert!(
+                mean_luma(&fuzz_one) > mean_luma(&base) + 0.05,
+                "fuzz=1 must raise luminance (base {:.2}, fuzz {:.2})",
+                mean_luma(&base),
+                mean_luma(&fuzz_one)
+            );
+
+            let mfp_zero = render(Some(PersonaAuthoredSkinChannels {
+                mean_free_path_rgba: Some((&channel_zero, 1, 1)),
+                ..Default::default()
+            }));
+            let mfp_changed = changed_pixels(&base, &mfp_zero);
+            assert!(
+                mfp_changed > 100,
+                "authored MFP=0 must change the scatter weight (changed {mfp_changed} px)"
+            );
+
+            println!(
+                "authored skin channels: metallic changed {metal_changed} px (mean luma {:.2} -> {:.2}); fuzz changed {fuzz_changed} px (mean luma {:.2} -> {:.2}); mfp=0 changed {mfp_changed} px",
+                mean_luma(&base),
+                mean_luma(&metallic_one),
+                mean_luma(&base),
+                mean_luma(&fuzz_one),
+            );
+
+            let combined = render(Some(PersonaAuthoredSkinChannels {
+                metallic_rgba: Some((&channel_one, 1, 1)),
+                fuzz_rgba: Some((&channel_one, 1, 1)),
+                mean_free_path_rgba: Some((&channel_zero, 1, 1)),
+            }));
+            assert_ne!(combined, base);
+            assert_ne!(combined, metallic_one);
+            assert_ne!(combined, fuzz_one);
+            assert_ne!(combined, mfp_zero);
         }
     }
 
@@ -8374,6 +8771,7 @@ mod tests {
                 albedo_rgba: None,
                 normal_rgba: None,
                 srmf_rgba: None,
+                authored_skin: None,
             },
             base_color_tint: [1.0, 1.0, 1.0, 1.0],
             alpha_cutoff: 0.0,
@@ -8463,6 +8861,7 @@ mod tests {
                 albedo_rgba: None,
                 normal_rgba: None,
                 srmf_rgba: None,
+                authored_skin: None,
             },
             base_color_tint: [1.0, 1.0, 1.0, 1.0],
             alpha_cutoff: 0.0,
@@ -8557,6 +8956,7 @@ mod tests {
                 albedo_rgba: None,
                 normal_rgba: None,
                 srmf_rgba: None,
+                authored_skin: None,
             },
             base_color_tint: [1.0, 1.0, 1.0, 1.0],
             alpha_cutoff: 0.0,
@@ -8707,6 +9107,7 @@ mod tests {
                 albedo_rgba: Some((&albedo_px, 1, 1)),
                 normal_rgba: Some((&normal_px, nw, nh)),
                 srmf_rgba: Some((&srmf_px, 1, 1)),
+                authored_skin: None,
             },
             base_color_tint: [1.0; 4],
             alpha_cutoff: 0.0,

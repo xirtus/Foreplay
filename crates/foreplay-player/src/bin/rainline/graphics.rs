@@ -3010,8 +3010,13 @@ pub(super) fn capture_rain_lens(
         strength: 1.0,
         near_min_m: 0.3,
         near_max_m: 2.0,
+        only_id: None,
     };
     let lens_field = lens_hero;
+    let lens_zoom = PrecipitationLensSettings {
+        only_id: Some(563),
+        ..lens_hero
+    };
     // Preview framing only: narrow the same creek camera from 50° to 18°.
     // The same candidate id 563 (same 4.03 mm sample, distance and time) then
     // projects to about 31 px. Re-aim so the leaf/sky edge that sat at the
@@ -3057,7 +3062,7 @@ pub(super) fn capture_rain_lens(
         ("field-control.png", lens_view, field_weather, lens_off, "control"),
         ("field.png", lens_view, field_weather, lens_field, "lens-field"),
         ("zoom-control.png", zoom_view, field_weather, lens_off, "control"),
-        ("zoom.png", zoom_view, field_weather, lens_hero, "lens-zoom"),
+        ("zoom.png", zoom_view, field_weather, lens_zoom, "lens-zoom"),
     ];
     let mut receipts = Vec::new();
     for (filename, camera, weather, lens, role) in shots {
@@ -3069,7 +3074,7 @@ pub(super) fn capture_rain_lens(
         image.save(out.join(filename))?;
         let counts = weather.active_counts();
         let frame = precipitation_probe_frame(camera, resolution, time);
-        let submitted = lens.partition_count(counts);
+        let submitted = lens.submitted_count(counts);
         let candidates = if submitted == 0 {
             Vec::new()
         } else {
@@ -3169,6 +3174,229 @@ pub(super) fn capture_rain_lens(
     });
     std::fs::write(out.join("receipt.json"), serde_json::to_vec_pretty(&receipt)?)?;
     println!("{receipt:#}");
+    Ok(())
+}
+
+/// Live native cinematic macro pullback: 72 fixed-step 1440×900 captures at
+/// 24 fps. It starts on hero candidate 563 at the 18° preview framing and
+/// pulls the camera/FOV back to the vista while the same screen-space hero
+/// anchor shrinks from about 31 px to about 10 px. The near-lens candidate is
+/// a camera-locked presentation anchor (no world parallax claimed); the
+/// surrounding world, waterfall and rain are real Rainline frames.
+pub(super) fn capture_rain_lens_cinematic(
+    mut world: World,
+    out: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(out)?;
+    let journal = out.join("player-journal");
+    if journal.exists() {
+        return Err("--capture-rain-lens-cinematic needs a fresh output directory".into());
+    }
+    let frames_dir = out.join("frames");
+    std::fs::create_dir_all(&frames_dir)?;
+    let (mut play, _) = ContactPlay::prepare(&mut world, Some(&journal), None, false)?;
+    let resolution = [1440_u32, 900_u32];
+    let mut graphics = Graphics::offscreen(&world, resolution[0], resolution[1])?;
+    let time0 = 5.25_f32;
+    let fps = 24_u32;
+    let frame_count = 72_u32;
+    let duration_s = (frame_count - 1) as f32 / fps as f32;
+    play.session.select_season(Season::Summer);
+    play.project_season(&mut graphics, view(1).eye.xz(), 0.0);
+    play.project(&mut graphics, 0.0, true)?;
+    graphics.set_precipitation_lens(PrecipitationLensSettings::default());
+
+    // The same wide creek-eye shot used by the still lens proof.
+    let base_view = view(5);
+    let base_forward = (base_view.target - base_view.eye).normalize();
+    let base_right = base_forward.cross(Vec3::Y).normalize();
+    let base_up = base_right.cross(base_forward).normalize();
+    let focus = (base_forward
+        + base_right * (32.0 / 965.0)
+        + base_up * (60.0 / 965.0))
+        .normalize();
+    let lens_view = View {
+        eye: base_view.eye,
+        target: base_view.eye + focus * (base_view.target - base_view.eye).length(),
+        fov: base_view.fov,
+    };
+    let weather = PrecipitationWeather {
+        rain_intensity: 0.95,
+        shutter_s: 1.0 / 4000.0,
+        ..Default::default()
+    };
+    let lens_base = PrecipitationLensSettings {
+        enabled: true,
+        candidate_count: 1024,
+        strength: 1.0,
+        near_min_m: 0.3,
+        near_max_m: 2.0,
+        only_id: None,
+    };
+    let hero_probe = precipitation_probe_frame(lens_view, resolution, time0);
+    let hero_sample = rain_lens_candidate(563, &hero_probe, &weather, &lens_base)
+        .ok_or("rain-lens cinematic hero candidate 563 is not in the active partition")?;
+    let hero_id = hero_sample.id;
+    let lens = PrecipitationLensSettings {
+        only_id: Some(hero_id),
+        ..lens_base
+    };
+
+    // Re-aim the 18° opening so the same leaf/sky edge sits behind candidate
+    // 563's fixed screen UV, exactly as in --capture-rain-lens zoom.png.
+    let zoom_fov = 18.0_f32;
+    let nx = hero_sample.screen_uv[0] * 2.0 - 1.0;
+    let ny = 1.0 - hero_sample.screen_uv[1] * 2.0;
+    let aspect = resolution[0] as f32 / resolution[1] as f32;
+    let tan_y_old = (lens_view.fov.to_radians() * 0.5).tan();
+    let tan_x_old = tan_y_old * aspect;
+    let old_forward = (lens_view.target - lens_view.eye).normalize();
+    let old_right = old_forward.cross(Vec3::Y).normalize();
+    let old_up = old_right.cross(old_forward).normalize();
+    let look_dir = (old_forward
+        + old_right * (nx * tan_x_old)
+        + old_up * (ny * tan_y_old))
+        .normalize();
+    let tan_y_new = (zoom_fov.to_radians() * 0.5).tan();
+    let tan_x_new = tan_y_new * aspect;
+    let mut zoom_forward = look_dir;
+    for _ in 0..4 {
+        let right = zoom_forward.cross(Vec3::Y).normalize();
+        let up = right.cross(zoom_forward).normalize();
+        zoom_forward = (look_dir
+            - right * (nx * tan_x_new)
+            - up * (ny * tan_y_new))
+            .normalize();
+    }
+    let zoom_view = View {
+        eye: lens_view.eye,
+        target: lens_view.eye
+            + zoom_forward * (lens_view.target - lens_view.eye).length(),
+        fov: zoom_fov,
+    };
+    let end_view = view(1);
+    let mut keyframes = Vec::new();
+    for frame in 0..frame_count {
+        let t = frame as f32 / (frame_count - 1) as f32;
+        let s = t * t * (3.0 - 2.0 * t);
+        let fov = zoom_view.fov * (end_view.fov / zoom_view.fov).powf(s);
+        let camera = View {
+            eye: zoom_view.eye.lerp(end_view.eye, s),
+            target: zoom_view.target.lerp(end_view.target, s),
+            fov,
+        };
+        let time = time0 + frame as f32 / fps as f32;
+        graphics.set_precipitation_weather(weather);
+        graphics.set_precipitation_lens(lens);
+        let image = graphics.capture(camera, time)?;
+        image.save(frames_dir.join(format!("frame-{frame:03}.png")))?;
+        if frame % 8 == 0 || frame + 1 == frame_count {
+            let probe = precipitation_probe_frame(camera, resolution, time);
+            let candidate = rain_lens_candidate(hero_id, &probe, &weather, &lens);
+            keyframes.push(serde_json::json!({
+                "frame": frame,
+                "time_s": time,
+                "eye_m": camera.eye.to_array(),
+                "target_m": camera.target.to_array(),
+                "vertical_fov_deg": camera.fov,
+                "candidate_id": hero_id,
+                "diameter_mm": candidate.as_ref().map(|c| c.diameter_mm),
+                "diameter_px": candidate.as_ref().map(|c| c.diameter_px),
+                "smear_px": candidate.as_ref().map(|c| c.smear_px),
+                "smear_diameters": candidate.as_ref().map(|c| c.smear_diameters),
+                "size_gate": candidate.as_ref().map(|c| c.size_gate),
+                "motion_gate": candidate.as_ref().map(|c| c.motion_gate),
+                "gate": candidate.as_ref().map(|c| c.gate),
+                "screen_uv": candidate.as_ref().map(|c| c.screen_uv),
+            }));
+        }
+        if frame % 12 == 0 || frame + 1 == frame_count {
+            eprintln!("rain-lens cinematic {}/{} frames (fov {:.1}°, {:.1} px)",
+                frame + 1, frame_count, camera.fov,
+                rain_lens_candidate(hero_id, &precipitation_probe_frame(camera, resolution, time), &weather, &lens)
+                    .map_or(0.0, |c| c.diameter_px));
+        }
+    }
+    let receipt = serde_json::json!({
+        "source": "LIVE — Rainline 1440×900 Metal capture, not reference footage",
+        "live_renderer": "foreplay-render::precipitation::PrecipitationPass + PrecipitationLensPass",
+        "command": "target/debug/rainline --capture-rain-lens-cinematic OUTPUT_DIR",
+        "adapter": graphics.adapter().name,
+        "backend": format!("{:?}", graphics.adapter().backend),
+        "device_type": format!("{:?}", graphics.adapter().device_type),
+        "resolution_px": resolution,
+        "fps": fps,
+        "frame_count": frame_count,
+        "duration_s": duration_s,
+        "time_start_s": time0,
+        "time_end_s": time0 + (frame_count - 1) as f32 / fps as f32,
+        "fixed_step": "time_s = 5.25 + frame / 24; camera is a pure eased path, no wall-clock input",
+        "easing": "s = smoothstep(t); fov = start_fov * (end_fov/start_fov)^s; eye and target lerp(start,end,s)",
+        "camera_path": {
+            "start": {"eye_m": zoom_view.eye.to_array(), "target_m": zoom_view.target.to_array(), "vertical_fov_deg": zoom_view.fov},
+            "end": {"eye_m": end_view.eye.to_array(), "target_m": end_view.target.to_array(), "vertical_fov_deg": end_view.fov},
+            "hero_anchor": "camera-locked screen-space near-lens partition: candidate 563 stays at its fixed screen UV; it is a preview anchor, not a world-parallax drop",
+        },
+        "shutter_s": weather.sanitized().shutter_s,
+        "weather": weather,
+        "lens": lens,
+        "gate": {
+            "diameter_min_px": RAIN_LENS_MIN_DIAMETER_PX,
+            "diameter_full_px": RAIN_LENS_FULL_DIAMETER_PX,
+            "max_smear_diameters": RAIN_LENS_MAX_SMEAR_DIAMETERS,
+        },
+        "hero_candidate": {
+            "id": hero_id,
+            "diameter_mm": hero_sample.diameter_mm,
+            "distance_m": hero_sample.distance_m,
+            "screen_uv": hero_sample.screen_uv,
+        },
+        "keyframes": keyframes,
+        "frames_pattern": "frames/frame-%03d.png",
+        "outputs": {
+            "mp4": "macro-pullback.mp4",
+            "poster": "poster.png",
+            "contact_sheet": "contact-sheet.jpg",
+        },
+        "note": "The FOV and eye/target path are a deliberate cinematic preview framing, not a new physical drop, density or gameplay camera. The 45,600-drop field and hero diameter/speed sample are unchanged; the hero lens is presentation-only and camera-locked.",
+    });
+    std::fs::write(out.join("receipt.json"), serde_json::to_vec_pretty(&receipt)?)?;
+    std::fs::copy(frames_dir.join("frame-000.png"), out.join("poster.png"))?;
+    let mp4 = out.join("macro-pullback.mp4");
+    let encode = std::process::Command::new("ffmpeg")
+        .args([
+            "-y", "-hide_banner", "-loglevel", "error",
+            "-framerate", "24",
+            "-i",
+        ])
+        .arg(frames_dir.join("frame-%03d.png"))
+        .args([
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+            "-preset", "medium", "-movflags", "+faststart",
+        ])
+        .arg(&mp4)
+        .status()?;
+    if !encode.success() {
+        return Err("ffmpeg failed to encode macro-pullback.mp4".into());
+    }
+    let contact = std::process::Command::new("ffmpeg")
+        .args([
+            "-y", "-hide_banner", "-loglevel", "error",
+            "-i",
+        ])
+        .arg(&mp4)
+        .args([
+            "-vf",
+            "select='eq(n,0)+eq(n,12)+eq(n,24)+eq(n,36)+eq(n,48)+eq(n,71)',scale=480:-1,tile=3x2",
+            "-frames:v", "1", "-q:v", "2",
+        ])
+        .arg(out.join("contact-sheet.jpg"))
+        .status()?;
+    if !contact.success() {
+        return Err("ffmpeg failed to render the contact sheet".into());
+    }
+    println!("rain-lens cinematic: {}", receipt["source"]);
+    println!("{}{}", out.join("macro-pullback.mp4").display(), " · 72 frames @24 fps");
     Ok(())
 }
 
