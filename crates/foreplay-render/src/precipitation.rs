@@ -43,6 +43,15 @@ pub const SNOW_SPLAT_ENERGY_FACTOR: f32 = 0.977;
 pub const RAIN_MIN_DIAMETER_MM: f32 = 0.5;
 pub const RAIN_MAX_DIAMETER_MM: f32 = 5.0;
 pub const RAIN_SIZE_LAMBDA_PER_MM: f32 = 2.2;
+/// Near-drop liquid-lens LOD: a soft lens fades in from 3 px and reaches the
+/// full/oblate hero form at 6 px. Its motion gate closes by 1.25 diameters of
+/// smear, which keeps the ordinary 1/48 s gameplay path on the streak tier.
+pub const RAIN_LENS_MIN_DIAMETER_PX: f32 = 3.0;
+pub const RAIN_LENS_FULL_DIAMETER_PX: f32 = 6.0;
+pub const RAIN_LENS_MAX_SMEAR_DIAMETERS: f32 = 1.25;
+/// A presentation-only near-lens partition of the same deterministic rain
+/// ids. It is not an extra weather/collision population.
+pub const MAX_RAIN_LENS_CANDIDATES: u32 = 1024;
 
 const SALT_SIZE: u32 = 0x11;
 const SALT_HABIT: u32 = 0x23;
@@ -61,6 +70,9 @@ const SALT_RAIN_SPEED: u32 = 0x113;
 const SALT_RAIN_BASE_X: u32 = 0x125;
 const SALT_RAIN_BASE_Y: u32 = 0x137;
 const SALT_RAIN_BASE_Z: u32 = 0x149;
+const SALT_RAIN_LENS_X: u32 = 0x203;
+const SALT_RAIN_LENS_Y: u32 = 0x205;
+const SALT_RAIN_LENS_Z: u32 = 0x211;
 
 const TAU: f32 = std::f32::consts::TAU;
 
@@ -191,7 +203,10 @@ impl PrecipitationWeather {
         self.rain_extent_m = finite_clamp(self.rain_extent_m, 4.0, 128.0, 36.0);
         self.snow_near_extent_m = finite_clamp(self.snow_near_extent_m, 1.0, 16.0, 5.0);
         self.snow_near_fraction = finite_clamp(self.snow_near_fraction, 0.0, 1.0, 0.0);
-        self.shutter_s = finite_clamp(self.shutter_s, 1.0 / 1000.0, 0.25, 1.0 / 48.0);
+        // High-shutter stills are the only regime where a resolved rain lens
+        // is allowed (see the raindrop study's 1/2000 s gate). The default
+        // weather remains 1/48 s and keeps the ordinary streak tier.
+        self.shutter_s = finite_clamp(self.shutter_s, 1.0 / 8000.0, 0.25, 1.0 / 48.0);
         self.max_snow_particles = self.max_snow_particles.min(MAX_SNOW_PARTICLES);
         self.max_rain_particles = self.max_rain_particles.min(MAX_RAIN_PARTICLES);
         self
@@ -208,6 +223,74 @@ impl PrecipitationWeather {
             snow,
             snow_near: near.min(snow),
             rain,
+        }
+    }
+}
+
+/// Settings for the near-drop liquid-lens optical LOD.
+///
+/// The lens is a **presentation-only partition** of the active deterministic
+/// rain ids: it reuses the same sampled 0.5–5 mm diameters, terminal speeds
+/// and wind scales, but places a bounded near-field candidate set on screen.
+/// It never changes weather, wetness, puddles or collision state.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PrecipitationLensSettings {
+    /// Master switch. The default is off so existing rain/snow output is
+    /// pixel-equivalent to the streak-only path.
+    pub enabled: bool,
+    /// Number of deterministic rain ids reserved for the near-lens partition.
+    pub candidate_count: u32,
+    /// Final optical strength in `[0, 1]`; zero is a no-op.
+    pub strength: f32,
+    /// Closest and farthest camera-space candidate distance, in metres.
+    pub near_min_m: f32,
+    pub near_max_m: f32,
+}
+
+impl Default for PrecipitationLensSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            candidate_count: 0,
+            strength: 0.0,
+            near_min_m: 0.3,
+            near_max_m: 2.0,
+        }
+    }
+}
+
+impl PrecipitationLensSettings {
+    #[must_use]
+    pub fn sanitized(mut self) -> Self {
+        self.candidate_count = self.candidate_count.min(MAX_RAIN_LENS_CANDIDATES);
+        self.strength = finite_clamp(self.strength, 0.0, 1.0, 0.0);
+        self.near_min_m = finite_clamp(self.near_min_m, 0.2, 6.0, 0.3);
+        self.near_max_m = finite_clamp(self.near_max_m, 0.25, 8.0, 2.0);
+        if self.near_max_m < self.near_min_m + 0.05 {
+            self.near_max_m = self.near_min_m + 0.05;
+        }
+        self
+    }
+
+    /// Whether this configuration can submit any lens work. A closed shutter
+    /// or diameter gate is evaluated per deterministic candidate in the
+    /// shader; this switch is only the cheap default-path guard.
+    #[must_use]
+    pub fn active(self, counts: PrecipitationCounts) -> bool {
+        let settings = self.sanitized();
+        settings.enabled
+            && settings.strength > 0.0
+            && settings.candidate_count > 0
+            && counts.rain > 0
+    }
+
+    /// The partition size for this frame: the first N active rain ids.
+    #[must_use]
+    pub fn partition_count(self, counts: PrecipitationCounts) -> u32 {
+        if !self.active(counts) {
+            0
+        } else {
+            self.sanitized().candidate_count.min(counts.rain)
         }
     }
 }
@@ -515,6 +598,145 @@ pub fn rain_particle_position_m(
     Some((frame.camera_position + rel).to_array())
 }
 
+#[inline]
+fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
+    if !value.is_finite() || !(edge1 > edge0) {
+        return 0.0;
+    }
+    let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Continuous near-drop lens diameter gate: zero below/at 3 px, soft lens
+/// from 3–6 px, full hero form at 6 px and above.
+#[must_use]
+pub fn rain_lens_size_gate_px(diameter_px: f32) -> f32 {
+    smoothstep(
+        RAIN_LENS_MIN_DIAMETER_PX,
+        RAIN_LENS_FULL_DIAMETER_PX,
+        diameter_px,
+    )
+}
+
+/// Continuous shutter gate: full lens at ≤1 diameter of smear per exposure,
+/// fading to zero by 1.25 diameters. At the default 1/48 s gameplay shutter
+/// this is zero even for a 5 mm drop, so the streak path is unchanged.
+#[must_use]
+pub fn rain_lens_motion_gate(diameter_mm: f32, speed_mps: f32, shutter_s: f32) -> f32 {
+    if !diameter_mm.is_finite()
+        || !speed_mps.is_finite()
+        || !shutter_s.is_finite()
+        || diameter_mm <= 0.0
+        || shutter_s <= 0.0
+    {
+        return 0.0;
+    }
+    let ratio = speed_mps * shutter_s / (diameter_mm * 0.001);
+    1.0 - smoothstep(1.0, RAIN_LENS_MAX_SMEAR_DIAMETERS, ratio)
+}
+
+/// One deterministic near-lens candidate as the CPU mirror of the vertex
+/// shader. `gate` already includes the configured optical strength.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RainLensCandidate {
+    pub id: u32,
+    pub screen_uv: [f32; 2],
+    pub distance_m: f32,
+    pub diameter_mm: f32,
+    pub diameter_px: f32,
+    pub smear_px: f32,
+    pub smear_diameters: f32,
+    pub size_gate: f32,
+    pub motion_gate: f32,
+    pub gate: f32,
+}
+
+/// Evaluate one candidate from the presentation-only near-lens partition of
+/// the live rain field. Positions are deterministic in the same rain `id`
+/// and span the viewport at `near_min_m..near_max_m`; diameters, terminal
+/// speeds and wind scales are the same samples as the normal rain pass.
+#[must_use]
+pub fn rain_lens_candidate(
+    id: u32,
+    frame: &PrecipitationFrame,
+    weather: &PrecipitationWeather,
+    settings: &PrecipitationLensSettings,
+) -> Option<RainLensCandidate> {
+    let settings = settings.sanitized();
+    let weather = weather.sanitized();
+    let counts = weather.active_counts();
+    let limit = settings.partition_count(counts);
+    if id >= limit || !frame.is_finite() || frame.focal_px <= 0.0 {
+        return None;
+    }
+    let sample = rain_sample(id);
+    let distance = {
+        let t = rand01(id, SALT_RAIN_LENS_Z).powf(1.7);
+        settings.near_min_m + (settings.near_max_m - settings.near_min_m) * t
+    };
+    let nx = rand01(id, SALT_RAIN_LENS_X) * 2.0 - 1.0;
+    let ny = rand01(id, SALT_RAIN_LENS_Y) * 2.0 - 1.0;
+    let tan_x = frame.viewport[0] as f32 / (2.0 * frame.focal_px);
+    let tan_y = frame.viewport[1] as f32 / (2.0 * frame.focal_px);
+    let forward = -(frame.camera_right.cross(frame.camera_up));
+    let center = frame.camera_position
+        + forward * distance
+        + frame.camera_right * (nx * distance * tan_x)
+        + frame.camera_up * (ny * distance * tan_y);
+    let clip = frame.view_projection * center.extend(1.0);
+    if clip.w <= 0.08 || !clip.is_finite() {
+        return None;
+    }
+    let diameter_px = projected_diameter_px(sample.diameter_mm * 0.001, clip.w, frame.focal_px);
+    let wind = Vec3::from_array(weather.wind_mps) * sample.wind_scale;
+    let speed = Vec3::new(
+        wind.x,
+        wind.y - sample.terminal_speed_mps,
+        wind.z,
+    )
+    .length();
+    let smear_px = speed * weather.shutter_s * frame.focal_px / clip.w;
+    let smear_diameters = smear_px / diameter_px.max(0.0001);
+    let size_gate = rain_lens_size_gate_px(diameter_px);
+    let motion_gate = rain_lens_motion_gate(
+        sample.diameter_mm,
+        speed,
+        weather.shutter_s,
+    );
+    let gate = size_gate * motion_gate * settings.strength;
+    Some(RainLensCandidate {
+        id,
+        screen_uv: [
+            (clip.x / clip.w) * 0.5 + 0.5,
+            0.5 - (clip.y / clip.w) * 0.5,
+        ],
+        distance_m: clip.w,
+        diameter_mm: sample.diameter_mm,
+        diameter_px,
+        smear_px,
+        smear_diameters,
+        size_gate,
+        motion_gate,
+        gate,
+    })
+}
+
+/// Candidates that would survive the on-screen diameter and shutter gate
+/// before the final scene-depth test. Used for native capture receipts.
+#[must_use]
+pub fn rain_lens_candidates(
+    frame: &PrecipitationFrame,
+    weather: &PrecipitationWeather,
+    settings: &PrecipitationLensSettings,
+) -> Vec<RainLensCandidate> {
+    let counts = weather.sanitized().active_counts();
+    let limit = settings.sanitized().partition_count(counts);
+    (0..limit)
+        .filter_map(|id| rain_lens_candidate(id, frame, weather, settings))
+        .filter(|candidate| candidate.gate > 0.001)
+        .collect()
+}
+
 /// Classify every active snowflake by the same projected-diameter LOD rule as
 /// the shader. This is a CPU receipt helper, not a draw list: it does not
 /// perform viewport/edge clipping, so the totals describe the population
@@ -560,6 +782,7 @@ struct PrecipitationUniforms {
     snow: [f32; 4],
     snow_far: [f32; 4],
     rain: [f32; 4],
+    lens: [f32; 4],
     viewport: [f32; 4],
 }
 
@@ -569,8 +792,29 @@ impl PrecipitationUniforms {
         weather: &PrecipitationWeather,
         counts: PrecipitationCounts,
     ) -> Self {
+        Self::new_with_lens(frame, weather, counts, None)
+    }
+
+    fn new_with_lens(
+        frame: &PrecipitationFrame,
+        weather: &PrecipitationWeather,
+        counts: PrecipitationCounts,
+        lens: Option<&PrecipitationLensSettings>,
+    ) -> Self {
         let width = frame.viewport[0].max(1) as f32;
         let height = frame.viewport[1].max(1) as f32;
+        let lens = lens
+            .map(|settings| settings.sanitized())
+            .filter(|settings| settings.active(counts))
+            .map(|settings| {
+                [
+                    settings.partition_count(counts) as f32,
+                    settings.strength,
+                    settings.near_min_m,
+                    settings.near_max_m,
+                ]
+            })
+            .unwrap_or([0.0; 4]);
         Self {
             view_projection: frame.view_projection.to_cols_array_2d(),
             camera_time: [
@@ -633,6 +877,7 @@ impl PrecipitationUniforms {
                 weather.rain_extent_m,
                 0.0,
             ],
+            lens,
             viewport: [width, height, 1.0 / width, 1.0 / height],
         }
     }
@@ -665,6 +910,7 @@ struct PrecipitationUniforms {
     snow: vec4<f32>,
     snow_far: vec4<f32>,
     rain: vec4<f32>,
+    lens: vec4<f32>,
     viewport: vec4<f32>,
 }
 
@@ -762,6 +1008,35 @@ fn rain_terminal_speed(d_mm: f32) -> f32 {
 
 fn rain_wind_scale(id: u32) -> f32 {
     return 0.94 + 0.10 * rand01(id, 0x113u);
+}
+
+const RAIN_LENS_MIN_PX: f32 = 3.0;
+const RAIN_LENS_FULL_PX: f32 = 6.0;
+const RAIN_LENS_MAX_SMEAR: f32 = 1.25;
+const RAIN_LENS_MIN_GATE: f32 = 0.001;
+
+fn rain_lens_distance(id: u32) -> f32 {
+    return mix(precip.lens.z, precip.lens.w, pow(rand01(id, 0x211u), 1.7));
+}
+
+fn rain_lens_diameter_px(id: u32) -> f32 {
+    return rain_diameter_mm(id) * 0.001 * precip.snow_far.y
+        / max(rain_lens_distance(id), 0.0001);
+}
+
+fn rain_lens_gate_for_id(id: u32) -> f32 {
+    if (precip.lens.x <= 0.0 || precip.lens.y <= 0.0 || f32(id) >= precip.lens.x) {
+        return 0.0;
+    }
+    let d_mm = rain_diameter_mm(id);
+    let distance = rain_lens_distance(id);
+    let d_px = rain_lens_diameter_px(id);
+    let wind = precip.wind_shutter.xyz * rain_wind_scale(id);
+    let speed = length(vec3<f32>(wind.x, wind.y - rain_terminal_speed(d_mm), wind.z));
+    let smear_px = speed * precip.wind_shutter.w * precip.snow_far.y / max(distance, 0.0001);
+    let ratio = smear_px / max(d_px, 0.0001);
+    return smoothstep(RAIN_LENS_MIN_PX, RAIN_LENS_FULL_PX, d_px)
+        * (1.0 - smoothstep(1.0, RAIN_LENS_MAX_SMEAR, ratio)) * precip.lens.y;
 }
 
 fn cull_out() -> PrecipitationVertexOut {
@@ -863,6 +1138,11 @@ fn snow_vertex(vid: u32, id: u32) -> PrecipitationVertexOut {
 
 fn rain_vertex(vid: u32, id: u32) -> PrecipitationVertexOut {
     if (f32(id) >= precip.rain.y || precip.rain.x <= 0.001) { return cull_out(); }
+    // When the near-lens LOD is enabled, only ids that actually pass its
+    // diameter and shutter gates leave the ordinary streak population.
+    // If the lens is off/gated closed this condition is never taken, which
+    // keeps the gameplay path pixel-equivalent to the old streak output.
+    if (rain_lens_gate_for_id(id) > RAIN_LENS_MIN_GATE) { return cull_out(); }
     let camera = precip.camera_time.xyz;
     let time = precip.camera_time.w;
     let extent = precip.rain.z;
@@ -1051,6 +1331,225 @@ fn fs(in: PrecipitationVertexOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// Near-drop liquid-lens shader. It is a separate pass because its fragment
+/// stage reads the resolved opaque scene colour (the precipitation colour
+/// attachment cannot sample itself). The lens is a presentation-only optical
+/// LOD of the same deterministic rain ids, presented on a near-screen
+/// partition; it never owns weather, wetness or collision state.
+pub const PRECIPITATION_LENS_WGSL: &str = r#"
+const LENS_MIN_PX: f32 = 3.0;
+const LENS_FULL_PX: f32 = 6.0;
+const LENS_HERO_FULL_PX: f32 = 18.0;
+const LENS_MAX_SMEAR: f32 = 1.25;
+const LENS_MIN_GATE: f32 = 0.001;
+const LENS_F0: f32 = 0.02;
+
+struct PrecipitationUniforms {
+    view_projection: mat4x4<f32>,
+    camera_time: vec4<f32>,
+    camera_right: vec4<f32>,
+    camera_up: vec4<f32>,
+    light_color: vec4<f32>,
+    ambient_color: vec4<f32>,
+    sun_time: vec4<f32>,
+    wind_shutter: vec4<f32>,
+    snow: vec4<f32>,
+    snow_far: vec4<f32>,
+    rain: vec4<f32>,
+    lens: vec4<f32>,
+    viewport: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> precip: PrecipitationUniforms;
+@group(1) @binding(0) var scene_color: texture_2d<f32>;
+@group(1) @binding(1) var scene_sampler: sampler;
+@group(1) @binding(2) var scene_depth: texture_depth_2d;
+
+struct LensVertexOut {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) local_uv: vec2<f32>,
+    @location(1) @interpolate(flat) shape: vec4<f32>,
+    @location(2) @interpolate(flat) optical: vec4<f32>,
+}
+
+fn hash_u32(x_in: u32) -> u32 {
+    var x = x_in;
+    x = x ^ (x >> 16u);
+    x = x * 0x7feb352du;
+    x = x ^ (x >> 15u);
+    x = x * 0x846ca68bu;
+    x = x ^ (x >> 16u);
+    return x;
+}
+
+fn unit_from_seed(seed: u32) -> f32 {
+    return f32(hash_u32(seed) >> 8u) * (1.0 / 16777216.0);
+}
+
+fn rand01(id: u32, salt: u32) -> f32 {
+    return unit_from_seed((id + salt) * 0x9e3779b9u);
+}
+
+fn rain_diameter_mm(id: u32) -> f32 {
+    let u = rand01(id, 0x101u);
+    let span = 5.0 - 0.5;
+    let survival = exp(-2.2 * span);
+    let x = 1.0 - u * (1.0 - survival);
+    return clamp(0.5 - log(x) / 2.2, 0.5, 5.0);
+}
+
+fn rain_terminal_speed(d_mm: f32) -> f32 {
+    return clamp(9.65 - 10.3 * exp(-0.6 * d_mm), 1.5, 9.6);
+}
+
+fn rain_wind_scale(id: u32) -> f32 {
+    return 0.94 + 0.10 * rand01(id, 0x113u);
+}
+
+fn quad_corner(vid: u32) -> vec2<f32> {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>( 1.0, -1.0),
+        vec2<f32>( 1.0,  1.0),
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>( 1.0,  1.0),
+        vec2<f32>(-1.0,  1.0)
+    );
+    return corners[vid % 6u];
+}
+
+fn cull_out() -> LensVertexOut {
+    var out: LensVertexOut;
+    out.clip_position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    out.local_uv = vec2<f32>(0.0);
+    out.shape = vec4<f32>(0.0);
+    out.optical = vec4<f32>(0.0);
+    return out;
+}
+
+fn lens_distance(id: u32) -> f32 {
+    return mix(precip.lens.z, precip.lens.w, pow(rand01(id, 0x211u), 1.7));
+}
+
+@vertex
+fn vs_lens(
+    @builtin(vertex_index) vid: u32,
+    @builtin(instance_index) id: u32
+) -> LensVertexOut {
+    if (f32(id) >= precip.rain.y || precip.rain.x <= 0.001
+        || precip.lens.x <= 0.0 || precip.lens.y <= 0.0
+        || f32(id) >= precip.lens.x) {
+        return cull_out();
+    }
+    let camera = precip.camera_time.xyz;
+    let focal = precip.snow_far.y;
+    if (focal <= 0.001) { return cull_out(); }
+    let d_mm = rain_diameter_mm(id);
+    let diameter = d_mm * 0.001;
+    let distance = lens_distance(id);
+    let nx = rand01(id, 0x203u) * 2.0 - 1.0;
+    let ny = rand01(id, 0x205u) * 2.0 - 1.0;
+    let tan_x = precip.viewport.x / (2.0 * focal);
+    let tan_y = precip.viewport.y / (2.0 * focal);
+    let forward = -normalize(cross(precip.camera_right.xyz, precip.camera_up.xyz));
+    let center = camera + forward * distance
+        + precip.camera_right.xyz * (nx * distance * tan_x)
+        + precip.camera_up.xyz * (ny * distance * tan_y);
+    let center_clip = precip.view_projection * vec4<f32>(center, 1.0);
+    if (center_clip.w <= 0.08) { return cull_out(); }
+    let diameter_px = diameter * focal / center_clip.w;
+    let wind = precip.wind_shutter.xyz * rain_wind_scale(id);
+    let speed = length(vec3<f32>(wind.x, wind.y - rain_terminal_speed(d_mm), wind.z));
+    let smear_px = speed * precip.wind_shutter.w * focal / center_clip.w;
+    let smear_diameters = smear_px / max(diameter_px, 0.0001);
+    let gate = smoothstep(LENS_MIN_PX, LENS_FULL_PX, diameter_px)
+        * (1.0 - smoothstep(1.0, LENS_MAX_SMEAR, smear_diameters))
+        * precip.lens.y;
+    if (gate <= LENS_MIN_GATE) { return cull_out(); }
+    let corner = quad_corner(vid);
+    let world_pos = center
+        + precip.camera_right.xyz * (corner.x * diameter * 0.5)
+        + precip.camera_up.xyz * (corner.y * diameter * 0.5);
+    var out: LensVertexOut;
+    out.clip_position = precip.view_projection * vec4<f32>(world_pos, 1.0);
+    out.local_uv = corner;
+    out.shape = vec4<f32>(diameter_px, d_mm, gate, center_clip.z / center_clip.w);
+    out.optical = vec4<f32>(rand01(id, 0x229u), 0.0, 0.0, 0.0);
+    return out;
+}
+
+fn lens_scene(uv: vec2<f32>, center_uv: vec2<f32>, center_depth: f32) -> vec3<f32> {
+    let uv_clamped = clamp(uv, vec2<f32>(0.001), vec2<f32>(0.999));
+    let pixel = vec2<i32>(
+        clamp(uv_clamped * precip.viewport.xy, vec2<f32>(0.0),
+              precip.viewport.xy - vec2<f32>(1.001))
+    );
+    let sampled_depth = textureLoad(scene_depth, pixel, 0);
+    // Do not refract a nearer occluder through the drop. The center sample is
+    // the normal resolved opaque scene behind the lens; an offset tap that
+    // lands in front of the lens falls back to that center.
+    if (sampled_depth + 0.0001 < center_depth) {
+        return textureSampleLevel(scene_color, scene_sampler, center_uv, 0.0).rgb;
+    }
+    return textureSampleLevel(scene_color, scene_sampler, uv_clamped, 0.0).rgb;
+}
+
+@fragment
+fn fs_lens(in: LensVertexOut) -> @location(0) vec4<f32> {
+    let q = in.local_uv;
+    let diameter_px = in.shape.x;
+    let gate = in.shape.z;
+    let center_depth = in.shape.w;
+    let seed = in.optical.x;
+    let soft = smoothstep(LENS_MIN_PX, LENS_FULL_PX, diameter_px);
+    let hero = smoothstep(LENS_FULL_PX, LENS_HERO_FULL_PX, diameter_px);
+    // A small drop is nearly round; a resolved hero drop is oblate (about
+    // 0.77–0.80 vertical/horizontal for the 4 mm case in the raindrop study).
+    let aspect = mix(1.0, 0.79 + 0.02 * (seed * 2.0 - 1.0), hero);
+    let q_lens = vec2<f32>(q.x, q.y / aspect);
+    let r = length(q_lens);
+    let aa = clamp(fwidth(r), 0.002, 0.30);
+    let coverage = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, r);
+    if (coverage <= 0.0) { return vec4<f32>(0.0); }
+    let r2 = min(r * r, 1.0);
+    let cap_h = sqrt(max(1.0 - r2, 0.0));
+    let cap_normal = normalize(vec3<f32>(q_lens.x, q_lens.y, cap_h + 0.001));
+    // The Gaussian height is the analytic anti-aliasing / normal proxy; the
+    // hero tier blends in the spherical-cap normal for a firmer Fresnel rim.
+    let g_h = exp(-3.2 * r2);
+    let gaussian_normal = normalize(vec3<f32>(q_lens.x * g_h * 5.0, q_lens.y * g_h * 5.0, g_h + 0.001));
+    let normal = normalize(mix(gaussian_normal, cap_normal, hero));
+    let ndv = clamp(normal.z, 0.0, 1.0);
+    let fresnel = LENS_F0 + (1.0 - LENS_F0) * pow(1.0 - ndv, 5.0);
+    let center_uv = clamp(in.clip_position.xy * precip.viewport.zw, vec2<f32>(0.0), vec2<f32>(1.0));
+    let radius_px = diameter_px * 0.5;
+    // The on-axis ray is straight behind; toward the rim the effective
+    // refracted direction bends to the opposite side (fit to the Snell map in
+    // the study: 0.6 R ~ 20 deg, 0.95 R ~ 53 deg). This is a screen-space
+    // approximation, not a ray-traced sphere.
+    let bend_gain = 0.47 * min(inversesqrt(max(1.0 - r2, 0.015)), 2.5);
+    let bend_uv = -q_lens * (bend_gain * radius_px) * precip.viewport.zw;
+    let source_uv = center_uv - bend_uv;
+    // Four-tap prefilter plus two small chromatic-offset taps: six scene
+    // samples total. The taps are bounded by the projected drop radius.
+    let blur_px = min(radius_px * 0.28, 1.5);
+    let bx = vec2<f32>(blur_px, 0.0) * precip.viewport.zw;
+    let by = vec2<f32>(0.0, blur_px) * precip.viewport.zw;
+    let base = (lens_scene(source_uv + bx + by, center_uv, center_depth)
+        + lens_scene(source_uv - bx + by, center_uv, center_depth)
+        + lens_scene(source_uv + bx - by, center_uv, center_depth)
+        + lens_scene(source_uv - bx - by, center_uv, center_depth)) * 0.25;
+    let dispersion = hero * 0.045;
+    let red = lens_scene(center_uv - bend_uv * (1.0 + dispersion), center_uv, center_depth).r;
+    let blue = lens_scene(center_uv - bend_uv * (1.0 - dispersion), center_uv, center_depth).b;
+    let refracted = vec3<f32>(red, base.g, blue);
+    let sky = precip.ambient_color.rgb * 0.75 + precip.light_color.rgb * 0.18;
+    let color = refracted * (1.0 - fresnel) + sky * fresnel;
+    let alpha = clamp(coverage * gate * 0.95, 0.0, 0.95);
+    return vec4<f32>(color, alpha);
+}
+"#;
+
 /// Shared live precipitation render pipeline. Create one per device/format,
 /// update weather from the scene, then call [`Self::draw`] in the existing
 /// depth-tested transparent colour pass.
@@ -1170,12 +1669,29 @@ impl PrecipitationPass {
         frame: &PrecipitationFrame,
         weather: &PrecipitationWeather,
     ) -> PrecipitationCounts {
+        self.draw_with_lens(queue, pass, frame, weather, None)
+    }
+
+    /// Variant used by a caller that also submits the near-drop lens pass.
+    /// Eligible near-lens ids are removed from the ordinary streak draw so
+    /// the lens is a partition of the same rain field, not a duplicate source.
+    /// The caller must still invoke [`PrecipitationLensPass::draw`] for those
+    /// ids. With `None` or a disabled/default settings value this is exactly
+    /// the original streak path.
+    pub fn draw_with_lens(
+        &self,
+        queue: &wgpu::Queue,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &PrecipitationFrame,
+        weather: &PrecipitationWeather,
+        lens: Option<&PrecipitationLensSettings>,
+    ) -> PrecipitationCounts {
         let weather = weather.sanitized();
         let counts = weather.active_counts();
         if counts.total() == 0 || !frame.is_finite() || frame.viewport[0] == 0 || frame.viewport[1] == 0 {
             return counts;
         }
-        let uniforms = PrecipitationUniforms::new(frame, &weather, counts);
+        let uniforms = PrecipitationUniforms::new_with_lens(frame, &weather, counts, lens);
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniforms));
         pass.set_bind_group(0, &self.bind_group, &[]);
         if counts.snow > 0 {
@@ -1187,6 +1703,217 @@ impl PrecipitationPass {
             pass.draw(0..6, 0..counts.rain);
         }
         counts
+    }
+}
+
+/// The near-drop liquid-lens optical pass. It samples a resolved scene colour
+/// source plus its depth, and must be called after that scene colour has been
+/// resolved (never against the colour attachment it writes).
+pub struct PrecipitationLensPass {
+    pipeline: wgpu::RenderPipeline,
+    uniform: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    scene_layout: wgpu::BindGroupLayout,
+    scene_sampler: wgpu::Sampler,
+}
+
+impl std::fmt::Debug for PrecipitationLensPass {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PrecipitationLensPass")
+            .field("uniform_bytes", &std::mem::size_of::<PrecipitationUniforms>())
+            .finish()
+    }
+}
+
+impl PrecipitationLensPass {
+    #[must_use]
+    pub fn new(
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        depth_format: wgpu::TextureFormat,
+    ) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("near-drop liquid lens shader"),
+            source: wgpu::ShaderSource::Wgsl(PRECIPITATION_LENS_WGSL.into()),
+        });
+        let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("near-drop liquid lens uniform layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                count: None,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            }],
+        });
+        let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("near-drop liquid lens scene layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    count: None,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    count: None,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    count: None,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                },
+            ],
+        });
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("near-drop liquid lens uniforms"),
+            size: std::mem::size_of::<PrecipitationUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("near-drop liquid lens uniform bind group"),
+            layout: &uniform_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("near-drop liquid lens pipeline layout"),
+            bind_group_layouts: &[Some(&uniform_layout), Some(&scene_layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("near-drop liquid lens"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_lens"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_lens"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: depth_format,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let scene_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("near-drop liquid lens scene sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        Self {
+            pipeline,
+            uniform,
+            bind_group,
+            scene_layout,
+            scene_sampler,
+        }
+    }
+
+    /// Submit the near-lens partition. `scene_color` must be a resolved
+    /// colour texture (the live Rainline first slice uses the opaque target,
+    /// so transparent water/falls are not in the refraction source).
+    /// `scene_depth` is sampled to reject offset taps that land in front of
+    /// the lens; the render pass must also bind the destination depth for the
+    /// normal per-pixel occlusion test.
+    ///
+    /// Returns the number of candidate instances submitted (before the
+    /// per-candidate diameter/motion gate and scene-depth test). A disabled or
+    /// zero-strength configuration returns 0 and touches nothing.
+    pub fn draw(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &PrecipitationFrame,
+        weather: &PrecipitationWeather,
+        settings: &PrecipitationLensSettings,
+        scene_color: &wgpu::TextureView,
+        scene_depth: &wgpu::TextureView,
+    ) -> u32 {
+        let weather = weather.sanitized();
+        let settings = settings.sanitized();
+        let counts = weather.active_counts();
+        let candidates = settings.partition_count(counts);
+        if candidates == 0
+            || !frame.is_finite()
+            || frame.viewport[0] == 0
+            || frame.viewport[1] == 0
+        {
+            return 0;
+        }
+        let uniforms = PrecipitationUniforms::new_with_lens(
+            frame,
+            &weather,
+            counts,
+            Some(&settings),
+        );
+        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniforms));
+        let scene_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("near-drop liquid lens scene bind group"),
+            layout: &self.scene_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(scene_color),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.scene_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(scene_depth),
+                },
+            ],
+        });
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(1, &scene_group, &[]);
+        pass.set_pipeline(&self.pipeline);
+        pass.draw(0..6, 0..candidates);
+        candidates
     }
 }
 
@@ -1540,5 +2267,299 @@ mod tests {
         drop(bytes);
         readback.unmap();
         assert!(lit > 0, "live snow pass rendered no visible pixels on the validation target");
+    }
+
+    #[test]
+    fn rain_lens_shader_parses_and_validates_with_naga() {
+        let module = wgpu::naga::front::wgsl::parse_str(PRECIPITATION_LENS_WGSL)
+            .expect("rain lens WGSL must parse");
+        let _ = wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .expect("rain lens WGSL must validate");
+    }
+
+    #[test]
+    fn rain_lens_diameter_and_shutter_gates_are_continuous() {
+        assert_eq!(rain_lens_size_gate_px(2.99), 0.0);
+        let soft = rain_lens_size_gate_px(4.5);
+        assert!(soft > 0.0 && soft < 1.0);
+        assert_eq!(rain_lens_size_gate_px(6.0), 1.0);
+        let mut previous = 0.0;
+        for step in 0..=100 {
+            let value = rain_lens_size_gate_px(3.0 + step as f32 * 0.04);
+            assert!(value >= previous, "size gate must be monotone");
+            previous = value;
+        }
+        let speed = rain_terminal_speed_mps(4.0);
+        assert_eq!(rain_lens_motion_gate(4.0, speed, 1.0 / 48.0), 0.0);
+        assert!(rain_lens_motion_gate(4.0, speed, 1.0 / 2000.0) > 0.5);
+        assert!(rain_lens_motion_gate(4.0, speed, 1.0 / 4000.0) > 0.99);
+        assert_eq!(rain_lens_motion_gate(f32::NAN, speed, 0.01), 0.0);
+        // High-shutter capture is only legal because the shutter sanitizer
+        // now accepts 1/2000 s. Default weather remains the 1/48 s streak.
+        let mut high = PrecipitationWeather::rain(0.95);
+        high.shutter_s = 1.0 / 2000.0;
+        assert!((high.sanitized().shutter_s - 1.0 / 2000.0).abs() < 1.0e-7);
+        assert_eq!(PrecipitationWeather::default().shutter_s, 1.0 / 48.0);
+    }
+
+    #[test]
+    fn rain_lens_candidates_are_deterministic_same_field_and_gated() {
+        let frame = test_frame([1440, 900]);
+        let weather = PrecipitationWeather {
+            rain_intensity: 0.95,
+            shutter_s: 1.0 / 2000.0,
+            wind_mps: [3.8, 0.0, 1.75],
+            ..Default::default()
+        };
+        let settings = PrecipitationLensSettings {
+            enabled: true,
+            candidate_count: 1024,
+            strength: 1.0,
+            near_min_m: 0.3,
+            near_max_m: 2.0,
+        };
+        let a = rain_lens_candidates(&frame, &weather, &settings);
+        let b = rain_lens_candidates(&frame, &weather, &settings);
+        assert_eq!(a, b, "candidate selection must be deterministic");
+        assert!(!a.is_empty(), "high shutter must produce at least one lens candidate");
+        for candidate in &a {
+            assert!(candidate.id < settings.candidate_count);
+            assert_eq!(candidate.diameter_mm, rain_sample(candidate.id).diameter_mm);
+            assert!(candidate.gate > 0.001);
+            assert!(candidate.diameter_px >= RAIN_LENS_MIN_DIAMETER_PX);
+            assert!(candidate.smear_diameters <= RAIN_LENS_MAX_SMEAR_DIAMETERS);
+            assert!(candidate.screen_uv.iter().all(|v| (0.0..=1.0).contains(v)));
+            assert!(candidate.distance_m >= 0.3 && candidate.distance_m <= 2.0);
+        }
+        let mut slow = weather;
+        slow.shutter_s = 1.0 / 48.0;
+        assert!(
+            rain_lens_candidates(&frame, &slow, &settings).is_empty(),
+            "the default 1/48 s shutter must close the lens gate"
+        );
+        let mut short_frame = frame;
+        short_frame.viewport = [1440, 900];
+        let default = PrecipitationLensSettings::default();
+        assert!(default.partition_count(weather.active_counts()) == 0);
+        assert!(rain_lens_candidates(&frame, &weather, &default).is_empty());
+        assert_eq!(settings.partition_count(weather.active_counts()), 1024);
+    }
+
+    #[test]
+    fn live_wgpu30_rain_lens_pass_executes_on_hardware_or_skips() {
+        let render_device = WgpuRenderDevice::new_or_fallback();
+        let Some(device) = render_device.device() else {
+            eprintln!("skipping live rain-lens GPU test: no wgpu adapter");
+            return;
+        };
+        let queue = render_device.queue().expect("queue with device");
+        let width = 512_u32;
+        let height = 512_u32;
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let color = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rain lens validation colour"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let render_depth = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rain lens validation depth"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let scene_depth = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rain lens validation scene depth"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let scene = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rain lens validation resolved scene"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let mut pixels = vec![0_u8; (width * height * 4) as usize];
+        for y in 0..height {
+            for x in 0..width {
+                let index = ((y * width + x) * 4) as usize;
+                let bright = ((x / 32) + (y / 32)) % 2 == 0;
+                pixels[index] = if bright { 210 } else { 25 };
+                pixels[index + 1] = if bright { 170 } else { 50 };
+                pixels[index + 2] = if bright { 110 } else { 90 };
+                pixels[index + 3] = 255;
+            }
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &scene,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            size,
+        );
+        let mut camera = PerspectiveCamera3D::new(Vec3::new(0.0, 2.0, 5.0), 30.0, 1.0);
+        camera.near = 0.12;
+        camera.look_at(Vec3::new(0.0, 1.6, 0.0), Vec3::Y);
+        let frame = PrecipitationFrame::from_perspective_camera(
+            &camera,
+            [width, height],
+            1.25,
+            [0.95, 0.97, 1.0],
+            [0.28, 0.32, 0.38],
+            Vec3::new(-0.3, 0.8, 0.5),
+        );
+        let weather = PrecipitationWeather {
+            rain_intensity: 1.0,
+            shutter_s: 1.0 / 2000.0,
+            ..Default::default()
+        };
+        let settings = PrecipitationLensSettings {
+            enabled: true,
+            candidate_count: 1024,
+            strength: 1.0,
+            near_min_m: 0.3,
+            near_max_m: 1.0,
+        };
+        let expected = rain_lens_candidates(&frame, &weather, &settings);
+        eprintln!("rain lens GPU validation: {} gated candidate(s)", expected.len());
+        assert!(!expected.is_empty());
+        let lens = PrecipitationLensPass::new(
+            device,
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureFormat::Depth32Float,
+        );
+        let color_view = color.create_view(&Default::default());
+        let depth_view = render_depth.create_view(&Default::default());
+        let scene_view = scene.create_view(&Default::default());
+        let scene_depth_view = scene_depth.create_view(&Default::default());
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("rain lens validation pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &color_view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            let submitted = lens.draw(
+                device,
+                queue,
+                &mut pass,
+                &frame,
+                &weather,
+                &settings,
+                &scene_view,
+                &scene_depth_view,
+            );
+            assert!(submitted > 0);
+            assert_eq!(
+                lens.draw(
+                    device,
+                    queue,
+                    &mut pass,
+                    &frame,
+                    &weather,
+                    &PrecipitationLensSettings::default(),
+                    &scene_view,
+                    &scene_depth_view,
+                ),
+                0
+            );
+        }
+        let stride = (width * 4).div_ceil(256) * 256;
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rain lens validation readback"),
+            size: u64::from(stride) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            color.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: Some(height),
+                },
+            },
+            size,
+        );
+        queue.submit([encoder.finish()]);
+        let slice = readback.slice(..);
+        let (tx, rx) = mpsc::sync_channel(1);
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: None,
+            })
+            .expect("device poll");
+        rx.recv().expect("map callback").expect("map result");
+        let bytes = slice.get_mapped_range().expect("mapped range");
+        let mut lit = 0_usize;
+        let mut brightest = 0_u32;
+        for row in bytes.chunks_exact(stride as usize).take(height as usize) {
+            for pixel in row[..width as usize * 4].chunks_exact(4) {
+                let sum = u32::from(pixel[0]) + u32::from(pixel[1]) + u32::from(pixel[2]);
+                brightest = brightest.max(sum);
+                if sum > 70 {
+                    lit += 1;
+                }
+            }
+        }
+        eprintln!("rain lens GPU validation: {lit} lit pixels, brightest sum {brightest}");
+        drop(bytes);
+        readback.unmap();
+        assert!(lit > 0, "live rain-lens pass rendered no visible pixels on the validation target");
     }
 }

@@ -11,6 +11,7 @@ pub mod locomotion_studio;
 pub mod modals;
 pub mod persona_live_protocol;
 pub mod persona_studio;
+pub mod dna_v28_preview;
 pub mod super_persona_preview;
 pub mod super_persona_session;
 pub mod scene_doc;
@@ -145,6 +146,7 @@ pub struct ForeplayEditorApp {
     pub(crate) road_tool: crate::worldcraft::road_tool::RoadToolState,
     pub mandala_graph_state: crate::tabs::mandala_graph::MandalaGraphState,
     pub spreadsheet_state: crate::tabs::spreadsheet::GeometrySpreadsheetState,
+    pub neptune_builder: crate::tabs::neptune_builder::NeptuneBuilderState,
     pub causal_field_state: crate::tabs::causal_strip::CausalFieldDirectorState,
     pub(crate) rock_authoring: crate::tabs::rock_forge::RockAuthoringState,
     pub(crate) rock_terrain: crate::tabs::rock_terrain::RockTerrainAuthoring,
@@ -275,6 +277,7 @@ func _physics_process(delta: float) -> void:
             road_tool: Default::default(),
             mandala_graph_state: Default::default(),
             spreadsheet_state: Default::default(),
+            neptune_builder: Default::default(),
             causal_field_state: Default::default(),
             rock_authoring: Default::default(),
             rock_terrain: Default::default(),
@@ -2353,5 +2356,4 @@ void fragment() {
         assert!(edl.duration_sec > 0.0);
     }
 }
-
 

@@ -24,6 +24,11 @@ pub(super) use shared_review::capture_shared;
 pub(super) use shared_save::{SharedSnowJournal, snapshot_fingerprint};
 mod shared_field;
 
+pub(super) use shared_field::{
+    SnowEnvironment, SnowMaterialAdvance, SnowMaterialSample, SnowPackReceipt, SnowPlaceReceipt,
+    SnowPlacement,
+};
+
 use bow_wave::{BERM_DENSITY, BowReceipt, BowWave, PACKED_DENSITY, POWDER_DENSITY};
 use foreplay_physics::vehicle::VehicleInput;
 use serde::{Deserialize, Serialize};
@@ -127,6 +132,21 @@ struct Cell {
     packed_m: f32,
     placed_m: f64,
     placed_kg: f64,
+    /// Relative packing / compaction history, 0 = freshly fallen, 1 = fully
+    /// packed. History of construction, not a second mass layer.
+    #[serde(default)]
+    packing: f32,
+    /// Sintered ice cohesion, 0..1. Grows with cold, dry, packed contact time
+    /// and is lost to liquid water and above-freezing temperatures.
+    #[serde(default)]
+    bond: f32,
+    /// Liquid water held in the pore space, 0..1. Cold dry snow stays at 0.
+    #[serde(default)]
+    wetness: f32,
+    /// Seconds since this column was last mechanically disturbed (u16 would
+    /// overflow for a long simulation tick count).
+    #[serde(default)]
+    age_s: f32,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -140,6 +160,12 @@ pub(super) struct Field {
     removed_m3: f32,
     rim_m3: f32,
     revision: u64,
+    /// Part of `revision` contributed by material-state-only evolution
+    /// (sintering, wetting, compaction history). Mesh rebuilds only depend on
+    /// geometry, so `geometry_revision()` subtracts this and ambient aging
+    /// does not force a rebuild every tick.
+    #[serde(default)]
+    material_revision: u64,
 }
 
 impl Field {
@@ -164,6 +190,7 @@ impl Field {
             removed_m3: 0.0,
             rim_m3: 0.0,
             revision: 0,
+            material_revision: 0,
         }
     }
 
@@ -187,6 +214,10 @@ impl Field {
             out.packed_m += self.cells[idx].packed_m * weight;
             out.placed_m += self.cells[idx].placed_m * f64::from(weight);
             out.placed_kg += self.cells[idx].placed_kg * f64::from(weight);
+            out.packing += self.cells[idx].packing * weight;
+            out.bond += self.cells[idx].bond * weight;
+            out.wetness += self.cells[idx].wetness * weight;
+            out.age_s += self.cells[idx].age_s * weight;
         }
         out
     }
@@ -641,6 +672,11 @@ pub(super) struct DeepPlay {
     locomotion: Option<oxide_player::LocomotionPlayer>,
     third_person: bool,
     tool_effort: f32,
+    /// Ambient material driver for the shared snow field. The normal shared
+    /// mode uses the documented cold/dry baseline; tests and authoring can
+    /// switch to `SnowEnvironment::warm_wet()` or a loaded profile.
+    material_environment: shared_field::SnowEnvironment,
+    last_material_advance: shared_field::SnowMaterialAdvance,
 }
 
 #[derive(Clone, Copy)]
@@ -752,7 +788,22 @@ impl DeepPlay {
             locomotion,
             third_person,
             tool_effort: 0.0,
+            material_environment: shared_field::SnowEnvironment::cold_dry(),
+            last_material_advance: shared_field::SnowMaterialAdvance::default(),
         })
+    }
+
+    /// Test / authoring hook: switch the deterministic ambient material driver.
+    pub(crate) fn set_material_environment(&mut self, environment: shared_field::SnowEnvironment) {
+        self.material_environment = environment;
+    }
+
+    pub(crate) fn material_environment(&self) -> shared_field::SnowEnvironment {
+        self.material_environment
+    }
+
+    pub(crate) fn last_material_advance(&self) -> shared_field::SnowMaterialAdvance {
+        self.last_material_advance
     }
 
     pub fn entry_view(&self) -> View {
@@ -892,7 +943,7 @@ impl DeepPlay {
         mut input: WalkInput,
         drive: VehicleInput,
     ) -> Result<Option<super::walk::SnowPlant>, String> {
-        let revision = self.truck.field.revision();
+        let revision = self.truck.field.geometry_revision();
         let plant = if self.in_truck {
             let had_powder = !self.truck.powder.is_empty();
             self.truck.step(drive);
@@ -928,8 +979,15 @@ impl DeepPlay {
             events.snow_plant
         };
         self.tool_effort = (self.tool_effort - STEP_S * 2.2).max(0.0);
+        // One fixed-step material tick for the shared field, after all
+        // contacts/tools have written this tick. Time comes only from STEP_S,
+        // never from a wall clock, so save/reload and replay remain exact.
+        self.last_material_advance = self
+            .truck
+            .field
+            .advance_material(STEP_S, &self.material_environment);
         self.mesh_dirty |= self.tools.step(&mut self.truck.field, STEP_S)
-            || revision != self.truck.field.revision();
+            || revision != self.truck.field.geometry_revision();
         Ok(plant)
     }
 

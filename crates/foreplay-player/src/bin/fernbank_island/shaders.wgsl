@@ -354,15 +354,18 @@ struct SolidVertIn {
     @location(4) uv: vec2<f32>,
     @location(5) ao: f32,
     @location(6) tint_pack: u32,
+    // Fast surface film. Pore / moisture still rides in `wetness`; only the
+    // Surf Cove sand material reads `film`.
+    @location(7) film: f32,
 };
 
 struct DynamicInstIn {
-    @location(7) inst_c0: vec4<f32>,
-    @location(8) inst_c1: vec4<f32>,
-    @location(9) inst_c2: vec4<f32>,
-    @location(10) inst_c3: vec4<f32>,
-    @location(11) inst_color: vec4<f32>,
-    @location(12) inst_mat: u32,
+    @location(8) inst_c0: vec4<f32>,
+    @location(9) inst_c1: vec4<f32>,
+    @location(10) inst_c2: vec4<f32>,
+    @location(11) inst_c3: vec4<f32>,
+    @location(12) inst_color: vec4<f32>,
+    @location(13) inst_mat: u32,
 };
 
 struct SolidVertOut {
@@ -374,6 +377,7 @@ struct SolidVertOut {
     @location(4) ao: f32,
     @location(5) tint: vec4<f32>,
     @location(6) @interpolate(flat) material_id: u32,
+    @location(7) film: f32,
 };
 
 fn safe_normalize(v: vec3<f32>) -> vec3<f32> {
@@ -392,6 +396,7 @@ fn vs_solid(v: SolidVertIn) -> SolidVertOut {
     out.ao = v.ao;
     out.tint = unpack4x8unorm(v.tint_pack);
     out.material_id = v.material_id;
+    out.film = v.film;
     return out;
 }
 
@@ -419,6 +424,7 @@ fn vs_dynamic(v: SolidVertIn, inst: DynamicInstIn) -> SolidVertOut {
     out.ao = v.ao;
     out.tint = vec4<f32>(v_tint.rgb * use_inst_col, v_tint.a);
     out.material_id = mat_id;
+    out.film = v.film;
     return out;
 }
 
@@ -437,6 +443,7 @@ fn decode_material(
     n: vec3<f32>,
     uv: vec2<f32>,
     wetness: f32,
+    film: f32,
     tint: vec3<f32>,
 ) -> PbrMaterial {
     var m: PbrMaterial;
@@ -494,10 +501,19 @@ fn decode_material(
             let dune_soil = mix(vec3f(0.24, 0.23, 0.135), vec3f(0.26, 0.30, 0.133), n_mid);
             let ash = uv.y * (0.56 + n_micro * 0.44);
             let sand = mix(dry + shell_grain * 0.18, dune_soil, dunes * 0.79);
+            // `wetness` carries the persistent pore layer: matte, broad albedo
+            // darkening. `film` is the fast surface film: low roughness, a
+            // flattened micro-normal and a narrow sun sheen (see shade_solid).
+            let pore_wet = clamp(wetness + frame.sun_dir.w * 0.22 * clamp(n.y, 0.0, 1.0), 0.0, 1.0);
+            let film_wet = clamp(film, 0.0, 1.0);
             m.albedo = mix(sand, vec3f(0.105, 0.088, 0.071) + shell_grain * 0.19, ash)
-                * mix(1.0, 0.45, rain_wet);
-            m.roughness = mix(0.87, 0.16 + n_hi * 0.15, rain_wet);
-            m.normal_perturb = vec3<f32>(n_fine_dx * 0.24, 0.0, n_fine_dz * 0.30 + (ripples - 0.5) * 0.10);
+                * mix(1.0, 0.45, pore_wet)
+                * mix(1.0, 0.82, film_wet);
+            let matte_rough = mix(0.87, 0.55 + n_hi * 0.12, pore_wet);
+            m.roughness = mix(matte_rough, 0.052 + n_hi * 0.045, film_wet);
+            let film_flatten = 1.0 - 0.62 * film_wet;
+            m.normal_perturb = vec3<f32>(n_fine_dx * 0.24 * film_flatten, 0.0,
+                (n_fine_dz * 0.30 + (ripples - 0.5) * 0.10) * film_flatten);
         }
         case MAT_HEARTH_WOOD: {
             let distance_from_fire = distance(wp, frame.hearth_light.xyz);
@@ -572,7 +588,13 @@ fn decode_material(
             let ripple = sin(wp.x * 2.6 + wp.z * 1.5 + n_low * 3.8) * 0.5 + 0.5;
             let dry_sand = mix(vec3<f32>(0.87, 0.78, 0.60), vec3<f32>(0.96, 0.90, 0.74), n_low * 0.7 + ripple * 0.3);
             let grain = (n_hi - 0.5) * 0.07 + (n_micro - 0.5) * 0.05;
-            let shore_wet = clamp(rain_wet + smoothstep(1.9, 0.05, wp.y) * 0.85, 0.0, 1.0);
+            // Legacy island sand relied on a static altitude band as a fake
+            // wet edge. The Surf Cove shore-optics path (sky_horizon.w > 0.5)
+            // has a real, persistent two-layer field, so gate the band off
+            // there instead of changing unrelated island modes.
+            let legacy_band = select(smoothstep(1.9, 0.05, wp.y) * 0.85, 0.0,
+                frame.sky_horizon.w > 0.5);
+            let shore_wet = clamp(rain_wet + legacy_band, 0.0, 1.0);
             let sand_col = mix(dry_sand + grain, dry_sand * vec3<f32>(0.44, 0.40, 0.35), shore_wet);
             let sand_rough = mix(0.76, 0.10, shore_wet);
             let sand_bump = vec3<f32>(n_fine_dx * 0.14 + (ripple - 0.5) * 0.12, 0.0, n_fine_dz * 0.14);
@@ -896,7 +918,8 @@ fn shade_solid(in: SolidVertOut, front_facing: bool) -> vec4<f32> {
     let wp = in.world_pos;
     let time_s = frame.camera_pos.w;
 
-    var mat = decode_material(in.material_id, wp, base_n, in.uv, in.wetness, in.tint.rgb);
+    var mat = decode_material(in.material_id, wp, base_n, in.uv, in.wetness, in.film, in.tint.rgb);
+    let beach_film = select(0.0, clamp(in.film, 0.0, 1.0), in.material_id == MAT_SWASH_BEACH);
     if (in.material_id == MAT_MOUNTED_VEHICLE) {
         mat.metallic = in.tint.a;
     }
@@ -935,6 +958,13 @@ fn shade_solid(in: SolidVertOut, front_facing: bool) -> vec4<f32> {
     let sun_warm = frame.sun_color.rgb * vec3<f32>(1.04, 1.00, 0.94);
     let sun_radiance = sun_warm * frame.sun_color.w * sun_vis;
     var color = (kd * mat.albedo / PI + spec) * sun_radiance * ndotl;
+    // A narrow film sheen on wet Surf Cove sand only; rocks and all other
+    // materials keep their existing response (beach_film is zero for them).
+    if (beach_film > 0.001) {
+        let sheen_cos = max(dot(n, h), 0.0);
+        color += sun_radiance * (pow(sheen_cos, 280.0) * 1.5 + pow(sheen_cos, 56.0) * 0.10)
+            * beach_film * ndotl;
+    }
 
     // Vivid backlit foliage & moss subsurface scattering (passes sunlit warmth through leaves)
     if (mat.subsurface > 0.01) {
@@ -959,7 +989,8 @@ fn shade_solid(in: SolidVertOut, front_facing: bool) -> vec4<f32> {
 
     // Crisp specular environment reflection for glossy / wet-rock / metallic surfaces
     let refl = reflect(-v, n);
-    let wet_boost = 1.0 + clamp(in.wetness + frame.sun_dir.w * 0.3, 0.0, 1.0) * 0.65;
+    let wet_boost = 1.0 + clamp(in.wetness + frame.sun_dir.w * 0.3, 0.0, 1.0) * 0.65
+        + beach_film * 1.25;
     let env_spec = evaluate_sky(refl) * f_schlick(ndotv, f0) * (1.0 - mat.roughness) * (1.0 - mat.roughness) * wet_boost;
     color = color + env_spec * ao * select(0.42, 0.12, frame.flags.z > 0.5);
 

@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Player-carried snow and short, mass-bearing throws in the shared Rainline drift.
 
-use super::{Mesh, Vertex, deep_snow::Field, road};
+use super::{
+    Mesh, Vertex,
+    deep_snow::{Field, SnowPlacement},
+    road,
+};
+use crate::walk::PLAYER_WEIGHT_N;
 use bevy_math::{Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +17,13 @@ const DENSITY: f32 = 300.0;
 const WALL_RADIUS_M: f32 = 0.28;
 const ROAD_MARGIN_M: f32 = 1.5;
 const MIN_KG: f64 = 0.00001;
+/// Footprint and load of one Pack action: a boot/body leaning press.
+const PACK_RADIUS_M: f32 = 0.30;
+const PACK_LOAD_N: f32 = PLAYER_WEIGHT_N * 0.82;
+const PACK_WORK_J: f32 = 60.0;
+/// A thrown lump sets into the powder up to this much above the local surface
+/// instead of stacking a new spike; excess is spread to neighbours.
+const LANDING_CAP_M: f32 = 0.08;
 
 #[derive(Clone, Copy)]
 pub(super) enum SnowAction {
@@ -30,6 +42,7 @@ struct Flight {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub(super) struct SnowToolReceipt {
     pub scooped_kg: f64,
     pub packed_process_kg: f64,
@@ -44,6 +57,25 @@ pub(super) struct SnowToolReceipt {
     pub wall_placements: u32,
     pub impact_xz_m: Option<[f32; 2]>,
     pub wall_xz_m: Option<[f32; 2]>,
+    // Spatial material receipts (additive; older checkpoints default to 0).
+    /// Total snow mass in the field footprint reached by Pack actions.
+    pub field_pack_kg: f64,
+    /// Field volume removed by Pack densification.
+    pub field_compacted_m3: f64,
+    /// Sum of Pack work applied to the field.
+    pub field_pack_work_j: f64,
+    pub field_pack_count: u32,
+    /// Mean packing/bond of the last packed field footprint.
+    pub field_packing: f32,
+    pub field_bond: f32,
+    /// Material state of the last set-in throw landing.
+    pub landing_packing: f32,
+    pub landing_bond: f32,
+    pub landing_wetness: f32,
+    /// Material state of the last wall course placed.
+    pub wall_packing: f32,
+    pub wall_bond: f32,
+    pub wall_wetness: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -112,6 +144,28 @@ impl SnowTools {
         if carried > CARRY_KG + MIN_KG || drift > (inventory.scooped_kg * 1e-10).max(MIN_KG) {
             return Err("Rainline snow carry does not match the scooped mass".into());
         }
+        if [
+            inventory.field_pack_kg,
+            inventory.field_compacted_m3,
+            inventory.field_pack_work_j,
+        ]
+        .iter()
+        .any(|&value| !value.is_finite() || value < 0.0)
+            || [
+                inventory.field_packing,
+                inventory.field_bond,
+                inventory.landing_packing,
+                inventory.landing_bond,
+                inventory.landing_wetness,
+                inventory.wall_packing,
+                inventory.wall_bond,
+                inventory.wall_wetness,
+            ]
+            .iter()
+            .any(|&value| !value.is_finite() || !(0.0..=1.0).contains(&value))
+        {
+            return Err("Rainline snow material receipt is outside its bounds".into());
+        }
         for (site, radius) in [
             (inventory.impact_xz_m, 0.15),
             (inventory.wall_xz_m, WALL_RADIUS_M + 0.26),
@@ -170,7 +224,10 @@ impl SnowTools {
         let aim = look.normalize_or(Vec3::Z);
         match action {
             SnowAction::Dig => self.dig(target(eye, aim, field, 1.20), field),
-            SnowAction::Pack => self.pack(),
+            SnowAction::Pack => {
+                let point = target(eye, aim, field, 1.40);
+                self.pack(point, field)
+            }
             SnowAction::Throw => self.throw_ball(eye, aim, field),
             SnowAction::Wall => self.wall(target(eye, aim, field, 1.45), aim.xz(), field),
         }
@@ -197,15 +254,37 @@ impl SnowTools {
         accepted > 0.0
     }
 
-    fn pack(&mut self) -> bool {
-        if self.loose_kg <= 0.0 {
-            self.hint = Some("Dig some loose snow");
+    /// Press the field at the aimed point (same hit ray as Dig/Wall) and
+    /// compact carried loose snow into a throwable packed snowball.
+    ///
+    /// Everything is preflighted before any write: an out-of-field point or
+    /// a footprint with no snow refuses without touching the inventory or the
+    /// field.
+    fn pack(&mut self, point: Vec2, field: &mut Field) -> bool {
+        if !valid_site(field, point, PACK_RADIUS_M) {
+            self.hint = Some("Aim at the snow bank");
             return false;
         }
-        let mass = std::mem::take(&mut self.loose_kg);
-        self.packed_kg += mass;
-        self.receipt.packed_process_kg += mass;
-        self.hint = Some("Packed snow");
+        let Some(compaction) =
+            field.pack_surface(point, PACK_RADIUS_M, PACK_LOAD_N, PACK_WORK_J)
+        else {
+            self.hint = Some("No snow within reach");
+            return false;
+        };
+        let converted = std::mem::take(&mut self.loose_kg);
+        self.packed_kg += converted;
+        self.receipt.packed_process_kg += converted;
+        self.receipt.field_pack_kg += compaction.snow_kg;
+        self.receipt.field_compacted_m3 += compaction.compacted_volume_m3;
+        self.receipt.field_pack_work_j += f64::from(compaction.work_j);
+        self.receipt.field_pack_count += 1;
+        self.receipt.field_packing = compaction.packing_after;
+        self.receipt.field_bond = compaction.bond_after;
+        self.hint = Some(if converted > 0.0 {
+            "Packed snow"
+        } else {
+            "Pressed the snow"
+        });
         true
     }
 
@@ -256,24 +335,44 @@ impl SnowTools {
             self.hint = Some("Aim at a clear spot in the snow lane");
             return false;
         }
+        let courses = [(-0.26_f32, 0.28_f64), (0.0, 0.44), (0.26, 0.28)];
+        // Preflight every course point before any write so a bad aim cannot
+        // leave a half-built ridge behind.
+        if courses
+            .iter()
+            .any(|(offset, _)| !valid_site(field, center + across * offset, WALL_RADIUS_M))
+        {
+            self.hint = Some("Aim at a clear spot in the snow lane");
+            return false;
+        }
         let available = self.packed_kg.min(6.0);
-        let deposited: f64 = [(-0.26, 0.28), (0.0, 0.44), (0.26, 0.28)]
-            .into_iter()
-            .map(|(offset, weight)| {
-                field.deposit_snow(
-                    center + across * offset,
-                    WALL_RADIUS_M,
-                    available * weight,
-                    DENSITY,
-                )
-            })
-            .sum();
+        let placement = SnowPlacement::wall_course();
+        let mut deposited = 0.0;
+        let (mut packing_sum, mut bond_sum, mut wetness_sum) = (0.0, 0.0, 0.0);
+        for (offset, weight) in courses {
+            let Some(receipt) = field.place_snow_lump(
+                center + across * offset,
+                WALL_RADIUS_M,
+                available * weight,
+                DENSITY,
+                placement,
+            ) else {
+                continue;
+            };
+            deposited += receipt.accepted_kg;
+            packing_sum += f64::from(receipt.packing) * receipt.accepted_kg;
+            bond_sum += f64::from(receipt.bond) * receipt.accepted_kg;
+            wetness_sum += f64::from(receipt.wetness) * receipt.accepted_kg;
+        }
         self.packed_kg = (self.packed_kg - deposited).max(0.0);
         self.receipt.wall_kg += deposited;
         if deposited > 0.0 {
             self.wall_course = Some((center, across));
             self.receipt.wall_placements += 1;
             self.receipt.wall_xz_m = Some(center.to_array());
+            self.receipt.wall_packing = (packing_sum / deposited) as f32;
+            self.receipt.wall_bond = (bond_sum / deposited) as f32;
+            self.receipt.wall_wetness = (wetness_sum / deposited) as f32;
             self.hint = Some("Added a course to the wall");
         } else {
             self.hint = Some("Choose another build spot");
@@ -307,7 +406,22 @@ impl SnowTools {
             previous.xz()
         };
         let accepted = if valid_site(field, point, 0.15) {
-            field.deposit_snow(point, 0.15, flight.mass_kg, DENSITY)
+            let cap = field.surface_at(point) + LANDING_CAP_M;
+            match field.place_snow_lump(
+                point,
+                0.15,
+                flight.mass_kg,
+                DENSITY,
+                SnowPlacement::thrown(cap),
+            ) {
+                Some(receipt) => {
+                    self.receipt.landing_packing = receipt.packing;
+                    self.receipt.landing_bond = receipt.bond;
+                    self.receipt.landing_wetness = receipt.wetness;
+                    receipt.accepted_kg
+                }
+                None => 0.0,
+            }
         } else {
             0.0
         };
@@ -460,7 +574,7 @@ mod tests {
             assert!(tools.dig(berm, &mut field));
         }
         assert!(field.surface_at(berm) < berm_before_scoop);
-        assert!(tools.pack());
+        assert!(tools.pack(berm, &mut field));
         assert!(tools.wall(wall, lane.forward, &mut field));
         assert!(field.surface_at(wall) > old_wall_y + 0.015);
 

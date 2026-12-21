@@ -53,7 +53,11 @@ pub const MAT_MOUNTED_VEHICLE: u32 = 19;
 pub const MAT_WILDFLOWER: u32 = 27;
 pub const MAT_TRAIL_EARTH: u32 = 28;
 
-/// Unified PBR vertex for all static/dynamic solid meshes (48 bytes, 16-byte aligned).
+/// Unified PBR vertex for all static/dynamic solid meshes (52 bytes).
+///
+/// `wetness` carries the persistent pore/moisture layer. `film` is the fast
+/// surface-film layer used by the Surf Cove sand material (`MAT_SWASH_BEACH`);
+/// every other material leaves it at the default 0 and keeps its old shading.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct IslandVertex {
@@ -64,6 +68,7 @@ pub struct IslandVertex {
     pub uv: [f32; 2],
     pub ao: f32,
     pub tint_pack: u32, // RGBA8 packed vertex tint (0xFFFF_FFFF = white)
+    pub film: f32,
 }
 
 impl IslandVertex {
@@ -77,7 +82,14 @@ impl IslandVertex {
             uv: uv.to_array(),
             ao,
             tint_pack,
+            film: 0.0,
         }
+    }
+
+    /// Set the fast surface-film layer without touching the pore wetness.
+    pub fn with_film(mut self, film: f32) -> Self {
+        self.film = film;
+        self
     }
 }
 

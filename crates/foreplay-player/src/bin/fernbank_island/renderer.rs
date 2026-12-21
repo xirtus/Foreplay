@@ -418,6 +418,7 @@ impl IslandRenderer {
             4 => Float32x2,
             5 => Float32,
             6 => Uint32,
+            7 => Float32,
         ];
         let solid_layout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<IslandVertex>() as wgpu::BufferAddress,
@@ -426,12 +427,12 @@ impl IslandRenderer {
         };
 
         let instance_attrs = wgpu::vertex_attr_array![
-            7 => Float32x4,
             8 => Float32x4,
             9 => Float32x4,
             10 => Float32x4,
             11 => Float32x4,
-            12 => Uint32,
+            12 => Float32x4,
+            13 => Uint32,
         ];
         let instance_layout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<DynamicInstance>() as wgpu::BufferAddress,

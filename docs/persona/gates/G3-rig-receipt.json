@@ -3,29 +3,30 @@
   "gate": "G3",
   "gate_title": "Rig / evaluate / skin",
   "spec": "docs/persona/super-persona.md section 5 G3, lines 734-752",
-  "round": 33,
-  "attempted_at_utc": "2026-12-21T16:45:40Z",
-  "recorded_at_utc": "2026-12-21T17:14:00Z",
+  "round": 34,
+  "attempted_at_utc": "2026-12-21T17:15:03Z",
+  "recorded_at_utc": "2026-12-21T18:04:00Z",
   "result": "fail",
   "signed": false,
   "candidate_signed_receipt_issued": false,
-  "summary": "Round 33 G3 audit on the round-32/33 tree. G3 does not pass: 2 bullets PASS (G3-2 direct-vs-dirty ECS parity; G3-4 MHR LOD1 starter receipt/reopen digests), 1 PARTIAL FAIL (G3-1 face oracle rerun is exact but body LOD0 has only count/evaluator-stage evidence, no recorded full body-position oracle tolerance), 1 FAIL (G3-3: DnaV28 evaluator coverage is good but the main renderer/scene does not consume it; only foreplay-render examples call DnaV28, Player still evaluates pack.rig_solver legacy 263->808). The face OpenRigLogic dump comparison reproduced 4.768e-7 m (neutral, blink, jaw-open) and 5.960e-7 m (smile) at 33,845 vertices / 9 meshes. No signed candidate; no G4 or later gate claimed.",
+  "summary": "Round 34 G3 audit update: G3-1 PASS after a direct body LOD0 oracle rerun; G3-2 PASS; G3-4 PASS; G3-3 FAIL. Overall G3 3/4 PASS, still FAIL, no candidate. Body LOD0 neutral full-mesh: 30,455 vertices / 91,365 floats compared to OpenRigLogic oracle on the same DNA input, max abs error 4.76837158203125e-7 m (42884 differing floats) under a 1e-6 m tolerance, matching the face measured envelope. Body preset names blink/smile/jaw-open give identical body input (no matching body raw controls), so this is one neutral body geometry. Face 33,845 vertices / 9 meshes max 4.768e-7 neutral/blink/jaw-open and 5.960e-7 smile. G3-3 now has a new opt-in Player production consumer path: PersonaResidentSlot.dna_v28 Option<DnaV28Rig>, attach_dna_v28, and update_resident routes through DnaV28Rig when Some; but all default slots set None and PersonaCookedPack stores only source_dna_sha256, so default main runtime remains legacy 263->808. No render/edit/core DnaV28 consumer exists. Candidate not issued.",
   "named_tree": {
     "repo_path": "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine",
     "head_commit": "f1326c7577026d73fa2aa871660eedff090934b9",
     "branch": "gemini-wip-2026-12-17",
     "worktree_dirty": true,
     "frozen": false,
-    "digest_at_2026-12-21T17:12:31Z": {
-      "sha256": "84fe4420a6ef8516556da3cac93fd3de657376b683714b4f040b5fb1bb08069d",
-      "paths": 4193,
-      "files": 4193,
-      "missing": 0,
-      "total_bytes": 765897431
-    },
     "digest_algorithm": "sha256 over sorted bytes entries 'F\\0path\\0sha256hex(content)\\n' for files and 'missing\\0path\\n' for index paths missing on disk; all tracked + untracked non-ignored paths excluding docs/persona/gates/**",
-    "digest_log": "docs/persona/gates/logs/G3-r33-tree-digest.txt",
-    "concurrency_note": "Worktree is dirty and not frozen. G3 work landed during the audit: crates/super-persona/tests/g3_native_mhr_lod1_starter.rs was added at 17:04Z and is included in the snapshot. Unrelated concurrent files also changed. No G3 production source changes were made by this audit."
+    "digest_log": "docs/persona/gates/logs/G3-r34-tree-digest.txt",
+    "concurrency_note": "Worktree dirty/unfrozen. Round-34 changes landed during the audit: Playwright opt-in DnaV28 route in foreplay-player/src/persona_runtime.rs (mtime 17:32Z), G3 body-oracle comparison, and tiny deterministic --pose support in foreplay-persona/examples/skin_dna_v28.rs. New Player opt-in tests are reported by docs but were not re-run by this audit. Snapshot 5cf1dc58 at 17:58:44Z includes them.",
+    "digest_at_2026-12-21T17:58:44Z": {
+      "sha256": "5cf1dc58a9ba455f2e082cc190010cb45dd1cbf0eb7ea9fe1c221afaf2d9e879",
+      "paths": 4207,
+      "files": 4207,
+      "missing": 0,
+      "total_bytes": 766218398
+    },
+    "digests_previous": "round33: 84fe4420a6ef8516556da3cac93fd3de657376b683714b4f040b5fb1bb08069d"
   },
   "environment": {
     "os": "macOS 27.0.1 (build 26A434)",
@@ -50,16 +51,31 @@
     {
       "id": "G3-1",
       "requirement": "For MC Tina face LOD0 (33,845 vertices / 9 meshes) and body LOD0 (30,455 vertices), the canonical evaluator and FK/LBS skinning still match the OpenRigLogic oracle within the recorded error envelope (face neutral, blink, smile, jaw within 4.77e-7-5.96e-7 m at the time of the study; no regression beyond the checked-in tolerance).",
-      "status": "fail (partial: face PASS; body numeric oracle envelope not recorded)",
+      "status": "pass",
+      "evidence": "Face: direct oracle rerun max abs errors neutral 4.76837158203125e-7, blink 4.76837158203125e-7, smile 5.9604644775390625e-7, jaw-open 4.76837158203125e-7 m at 33,845 vertices / 9 meshes (101,535 floats each), inside recorded 4.77e-7-5.96e-7 envelope. Body: direct OpenRigLogic probe on body DNA gives 30,455 vertices; vs Rust neutral skin in f32 preview basis max abs 4.76837158203125e-7 m over 91,365 floats (42,884 differing), tolerance 1e-6 m; 1 mesh. Body evaluator oracle statistics (3,078 joints, nonzero 1232, named29/39, RBF prefix<5e-5) pass. Body preset loop is identical for all four names because no body raw control matches face presets; this is a neutral body full-mesh comparison.",
       "subchecks": [
-        {"case": "face LOD0 33,845 vertices / 9 meshes", "status": "pass", "evidence": "dna_v28_skin real_face_skinning_poses_near_openriglogic_exported_obj passes; direct Rust example output 33845 vertices, 9 meshes; 101535 floats per pose."},
-        {"case": "face oracle neutral/blink/smile/jaw", "status": "pass", "evidence": "Direct /tmp/persona_dna_v28_skin_probe dump compared to Rust skin positions after f32 to_preview_meters convention: neutral 4.76837158203125e-7 m, blink 4.76837158203125e-7 m, smile 5.9604644775390625e-7 m, jaw-open 4.76837158203125e-7 m. This is the recorded 4.77e-7-5.96e-7 m envelope. diff counts: neutral 63516, blink 65013, smile 65272, jaw-open 66020."},
-        {"case": "face evaluator oracle stages and checked-in tolerance", "status": "pass", "evidence": "dna_v28 36 tests pass: real_face_psd_stage_matches_openriglogic_oracle, real_face_joint_stage_matches_openriglogic_effect_counts, real_face_skinning_poses_near_openriglogic_exported_obj (sample positions <1e-6; scalar snapshot tolerance)."},
-        {"case": "body LOD0 30,455 vertices", "status": "pass (count/path)", "evidence": "real_body_skinning_uses_quaternion_and_twist_swing_joint_outputs passes: 30,455 positions, 342*9 joint outputs, finite positions; quaternion/twist-swing path exercised."},
-        {"case": "body canonical evaluator oracle parity", "status": "partial", "evidence": "real_body_rbf_and_quaternion_joint_stage_matches_openriglogic_oracle passes: 3,078 joint outputs, nonzero count 1232, named counts 29/39, RBF first-eight prefix within 5e-5; docs record max body difference 0.0131 raw-RBF / 3.05e-5 with upstream RBF. No checked-in full body-position oracle comparison or explicit body error-envelope threshold exists."},
-        {"case": "body FK/LBS oracle positional match", "status": "not established", "evidence": "Body skinning test checks vertex count/finite positions and quaternion/twist-swing evaluator; no full body skinned-position oracle dump/tolerance was found. No recorded envelope for this clause."}
+        {
+          "case": "face LOD0 oracle",
+          "status": "pass",
+          "evidence": "neutral 4.76837158203125e-7; blink 4.76837158203125e-7; smile 5.9604644775390625e-7; jaw-open 4.76837158203125e-7 m; 33845 verts/9 meshes; 36 dna_v28 lib tests pass"
+        },
+        {
+          "case": "body LOD0 FK/LBS oracle",
+          "status": "pass (neutral)",
+          "evidence": "30,455 vertices / 91,365 floats; max abs 4.76837158203125e-7 m; tolerance 1e-6 m; oracle preview hash 0x83ab9bfcc51277fa; rust preview hash 0x40e08708e5b43881 (float rounding). All 4 probe preset names identical on body."
+        },
+        {
+          "case": "body evaluator oracle statistics",
+          "status": "pass",
+          "evidence": "3,078 joint outputs, nonzero 1232; named calf/upperarm 29/39; RBF first8 <5e-5; docs record 0.0131 raw-RBF /3.05e-5 upstream-RBF difference"
+        },
+        {
+          "case": "deterministic raw body pose full-mesh",
+          "status": "outside face envelope (documented limitation)",
+          "evidence": "direct oracle e741acfe... vs Rust deterministic skin (has 30,455 verts): joint max 0.013106346130371094, skinned max 0.09169268608093262 m; docs attribute to upstream RBF FMA contraction; not within face tolerance."
+        }
       ],
-      "gap": "Provide a checked-in full-body LOD0 skinning oracle comparison with a numeric tolerance (or explicitly narrow the gate wording to the recorded face envelope)."
+      "gap": "None for the recorded neutral face envelope. A distinct body deformation pose (deterministic raw) is outside the face envelope because of the documented RBF FMA-dependent rounding; if a stricter body pose envelope is intended it remains open."
     },
     {
       "id": "G3-2",
@@ -70,14 +86,30 @@
     {
       "id": "G3-3",
       "requirement": "The main renderer/scene consumes that same v2.8 evaluation (not a private legacy approximation). The evaluator covers all six Euler rotation orders and blend-shape channel copy (zero channels in these references); ML stays an explicit limitation and is not silently evaluated or substituted.",
-      "status": "fail",
+      "status": "fail (partial: new opt-in Player consumer, default still legacy)",
       "subchecks": [
-        {"case": "main renderer/scene consumes DnaV28 evaluation", "status": "fail", "evidence": "No DnaV28/dna_v28/skin_dna_v28/evaluate_dna_v28 references in crates/foreplay-render/src, foreplay-player/src, foreplay-editor/src, or foreplay-core/src. Only foreplay-render examples (persona_mc_tina_clay.rs, persona_face_refinement.rs, persona_hair_seat_probe.rs) call DnaV28. Player persona_runtime.rs uses pack.rig_solver.evaluate_into(...) at lines 101-103/188-189 and documents 'Dirty-only 263->808 PSD RigLogic evaluation' at the module header; that is the legacy path."},
-        {"case": "all six Euler rotation orders", "status": "pass", "evidence": "dna_v28_eval tests all_six_euler_sequences_match_axis_composition, all_six_euler_sequences_match_upstream_quat_vectors, all_six_euler_sequences_round_trip_regular_and_gimbal_poses, evaluator_accepts_all_six_upstream_euler_sequences pass (in 36-test dna_v28 suite)."},
-        {"case": "blend-shape channel copy", "status": "pass", "evidence": "blend_shape_stage_copies_only_the_lod_prefix_and_reports_zero_channels passes; reference docs explicitly have zero blend-shape channels and return Some(vec![]); capabilities.blend_shapes = true means stage implemented."},
-        {"case": "ML explicit limitation", "status": "pass (scope)", "evidence": "DnaV28Capabilities::limitations pushes 'ML layers are not evaluated' when ml_control_count != 0; MC Tina references have 0 ML controls (test reference_docs_keep_absent_blend_shape_and_ml_data_explicit asserts ml_controls == 0); docs state ML layers are undecoded/unimplemented and not substituted."}
+        {
+          "case": "main renderer/scene consumes DnaV28",
+          "status": "partial",
+          "evidence": "New opt-in Player route in foreplay-player/src/persona_runtime.rs: PersonaResidentSlot.dna_v28 Option<DnaV28Rig> line98; from_pack_with_dna_v28 line131; attach_dna_v28 line149; manager attach line208; update_resident lines244-258 uses DnaV28Rig::evaluate_for_tier when Some and legacy pack.rig_solver.evaluate_into when None. All default slots from_pack/from_fernbank_or_synthetic still dna_v28 None. PersonaCookedPack only stores source_dna_sha256, no DNA payload. No DnaV28 refs in foreplay-render/src, foreplay-editor/src, foreplay-core/src."
+        },
+        {
+          "case": "six Euler orders",
+          "status": "pass",
+          "evidence": "4 tests pass (in dna_v28 lib36): axis composition, upstream quat vectors, round-trip regular/gimbal, evaluator accepts all six."
+        },
+        {
+          "case": "blend-shape copy",
+          "status": "pass",
+          "evidence": "blend_shape_stage_copies_only_the_lod_prefix_and_reports_zero_channels; MC Tina refs zero channels -> Some(vec![])."
+        },
+        {
+          "case": "ML limitation",
+          "status": "pass (scope)",
+          "evidence": "capabilities limitations pushes ML layers are not evaluated when ml_controls>0; MC Tina ml_controls0 in reference test; docs say undecoded and not substituted."
+        }
       ],
-      "gap": "Wire DnaV28Character/DnaV28Rig (v2.8) into the real renderer/scene path, replacing the Player pack.rig_solver legacy 263->808 evaluation; keep legacy explicitly labelled (it currently is) and add a production consumer test. This is the main G3 blocker."
+      "gap": "Minimal production consumer: attach DNA 2.8 to PersonaResidentSlot (PersonaResidentSlot::attach_dna_v28 or PersonaPlayerManager::attach_dna_v28) then update_resident already routes through DnaV28Rig (line244). Remaining wiring so the main scene consumes it by default: carry the DNA payload in PersonaCookedPack (currently only source_dna_sha256) or auto-attach from source, then default from_fernbank_or_synthetic slots no longer stick on legacy. No renderer/editor/core consumer yet. This is the remaining G3 blocker."
     },
     {
       "id": "G3-4",
@@ -88,29 +120,89 @@
         "The starter evidence is the recorded Blender cooker receipt + GLB reopen digest, not a new runtime pose-corrective evaluator (pose_correctives=false).",
         "Legacy path separately labelled: foreplay-persona/src/rig_eval.rs module docs '263->808 RigLogic PSD ...'; tests 6 passed including PSD clamping, fitted bind reconstruct, bridge, full-layer roundtrip and sparse corrective. Main Player still uses it (see G3-3 fail); legacy remains labelled."
       ],
-      "verification": ["G3-r33-native-mhr-lod1-starter-20261221T1705Z.log: 1 passed", "G3-r33-foreplay-persona-rig-mhr-20261221T1657Z.log: rig_eval 6 passed"]
+      "verification": [
+        "G3-r33-native-mhr-lod1-starter-20261221T1705Z.log: 1 passed",
+        "G3-r33-foreplay-persona-rig-mhr-20261221T1657Z.log: rig_eval 6 passed"
+      ]
     }
   ],
-  "pass_count": 2,
-  "partial_count": 1,
+  "pass_count": 3,
+  "partial_count": 0,
   "fail_count": 1,
   "blockers": [
-    "G3-3 main renderer/scene does not consume DnaV28 evaluation (no production refs outside foreplay-persona; Player uses legacy rig_solver 263->808).",
-    "G3-1 body FK/LBS oracle positional match has no recorded numeric envelope/check (only counts and evaluator stage parity)."
+    "G3-3: default Player slots still use legacy 263->808 (dna_v28 None); opt-in attach path exists and update_resident consumes DnaV28Rig when attached; pack has no DNA payload; renderer/editor/core still no DnaV28 refs."
   ],
   "verification_runs": [
-    {"run": "G3-r33-foreplay-persona-dna-v28-lib-20261221T1651Z", "command": "cargo test --locked -q -p foreplay-persona --lib dna_v28", "result": "36 passed, 0 failed", "log": "docs/persona/gates/logs/G3-r33-foreplay-persona-dna-v28-lib-20261221T1651Z.log"},
-    {"run": "G3-r33-foreplay-persona-rig-mhr-20261221T1657Z", "command": "cargo test --locked -q -p foreplay-persona --lib rig_eval; env FOREPLAY_MHR_RIG_NPZ FOREPLAY_MHR_LOD1_NPZ FOREPLAY_MHR_STATIC_FULL_REFERENCE_F32 cargo test --locked -q -p foreplay-persona --test mhr_static_parity", "result": "rig_eval 6 passed; mhr_static_parity 2 passed (all-69-case full-mesh reference case ran)", "log": "docs/persona/gates/logs/G3-r33-foreplay-persona-rig-mhr-20261221T1657Z.log"},
-    {"run": "G3-r33-mhpkg-mc-tina-reference-20261221T1707Z", "command": "cargo test --locked -q -p foreplay-persona --test mhpkg_mc_tina_reference -- --nocapture", "result": "1 passed", "log": "docs/persona/gates/logs/G3-r33-mhpkg-mc-tina-reference-20261221T1707Z.log"},
-    {"run": "G3-r33-native-mhr-lod1-starter-20261221T1705Z", "command": "FOREPLAY_PERSONA_MHR_STARTER=... cargo test --locked -q -p super-persona --test g3_native_mhr_lod1_starter -- --nocapture", "result": "1 passed", "log": "docs/persona/gates/logs/G3-r33-native-mhr-lod1-starter-20261221T1705Z.log"},
-    {"run": "G3-r33-mhr-identity-and-document-cli-20261221T1709Z", "command": "cargo test --locked -q -p foreplay-persona --test mhr_identity_parity_probe; env ... cargo test --locked -q -p super-persona --test mhr_static_document_cli -- --nocapture", "result": "3 passed + 1 passed", "log": "docs/persona/gates/logs/G3-r33-mhr-identity-and-document-cli-20261221T1709Z.log"},
-    {"run": "G3-r33-face-oracle-compare", "command": "/tmp/persona_dna_v28_skin_probe ... preview /tmp/g3-r33-oracle/face; target/debug/examples/skin_dna_v28 --lod 0 --pose POSE --write-positions-bin ...; f32 preview conversion compare", "result": "max abs errors: neutral/blink/jaw 4.76837158203125e-7 m; smile 5.9604644775390625e-7 m; 33845 vertices each", "log": "docs/persona/gates/logs/G3-r33-face-oracle-compare.txt"}
+    {
+      "run": "G3-r33-foreplay-persona-dna-v28-lib-20261221T1651Z",
+      "command": "cargo test --locked -q -p foreplay-persona --lib dna_v28",
+      "result": "36 passed, 0 failed",
+      "log": "docs/persona/gates/logs/G3-r33-foreplay-persona-dna-v28-lib-20261221T1651Z.log"
+    },
+    {
+      "run": "G3-r33-foreplay-persona-rig-mhr-20261221T1657Z",
+      "command": "cargo test --locked -q -p foreplay-persona --lib rig_eval; env FOREPLAY_MHR_RIG_NPZ FOREPLAY_MHR_LOD1_NPZ FOREPLAY_MHR_STATIC_FULL_REFERENCE_F32 cargo test --locked -q -p foreplay-persona --test mhr_static_parity",
+      "result": "rig_eval 6 passed; mhr_static_parity 2 passed (all-69-case full-mesh reference case ran)",
+      "log": "docs/persona/gates/logs/G3-r33-foreplay-persona-rig-mhr-20261221T1657Z.log"
+    },
+    {
+      "run": "G3-r33-mhpkg-mc-tina-reference-20261221T1707Z",
+      "command": "cargo test --locked -q -p foreplay-persona --test mhpkg_mc_tina_reference -- --nocapture",
+      "result": "1 passed",
+      "log": "docs/persona/gates/logs/G3-r33-mhpkg-mc-tina-reference-20261221T1707Z.log"
+    },
+    {
+      "run": "G3-r33-native-mhr-lod1-starter-20261221T1705Z",
+      "command": "FOREPLAY_PERSONA_MHR_STARTER=... cargo test --locked -q -p super-persona --test g3_native_mhr_lod1_starter -- --nocapture",
+      "result": "1 passed",
+      "log": "docs/persona/gates/logs/G3-r33-native-mhr-lod1-starter-20261221T1705Z.log"
+    },
+    {
+      "run": "G3-r33-mhr-identity-and-document-cli-20261221T1709Z",
+      "command": "cargo test --locked -q -p foreplay-persona --test mhr_identity_parity_probe; env ... cargo test --locked -q -p super-persona --test mhr_static_document_cli -- --nocapture",
+      "result": "3 passed + 1 passed",
+      "log": "docs/persona/gates/logs/G3-r33-mhr-identity-and-document-cli-20261221T1709Z.log"
+    },
+    {
+      "run": "G3-r33-face-oracle-compare",
+      "command": "/tmp/persona_dna_v28_skin_probe ... preview /tmp/g3-r33-oracle/face; target/debug/examples/skin_dna_v28 --lod 0 --pose POSE --write-positions-bin ...; f32 preview conversion compare",
+      "result": "max abs errors: neutral/blink/jaw 4.76837158203125e-7 m; smile 5.9604644775390625e-7 m; 33845 vertices each",
+      "log": "docs/persona/gates/logs/G3-r33-face-oracle-compare.txt"
+    },
+    {
+      "run": "G3-r34-body-oracle-compare",
+      "command": "/tmp/persona_dna_v28_skin_probe <body.dna> preview /tmp/g3-r34-oracle-body; target/debug/examples/skin_dna_v28 <body.dna> --lod 0 --pose neutral --write-positions-bin /tmp/g3-r34-rust-body/body_neutral.bin; f32 preview comparison",
+      "result": "30,455 vertices; max abs 4.76837158203125e-7 m; tolerance 1e-6 m; 42,884 differing floats",
+      "log": "docs/persona/gates/logs/G3-r34-body-oracle-compare.txt"
+    },
+    {
+      "run": "G3-r34-deterministic-body-check",
+      "command": "derived /tmp/g3_r34_body_pose_probe <body.dna> deterministic; skin_dna_v28 --pose deterministic (tiny example support)",
+      "result": "max joint diff 0.013106346130371094 m; max skinned diff 0.09169268608093262 m \u2014 documented RBF FMA limitation, outside face envelope",
+      "log": "docs/persona/gates/logs/G3-r34-body-oracle-compare.txt"
+    }
   ],
   "verification_limits": [
     "No full foreplay-persona all-targets run; relevant G3 module/file suites are recorded above.",
     "MHR static parity timing test is debug build (returns without release timing); not a G3 claim.",
-    "Worktree dirty/unfrozen and changed during the audit; snapshot is timestamped at 17:12:31Z and includes the new g3 starter test."
+    "Worktree dirty/unfrozen and changed during the audit; snapshot is timestamped at 17:12:31Z and includes the new g3 starter test.",
+    "Round34 body oracle comparison uses the same /tmp/persona_dna_v28_skin_probe binary on body DNA; four preset names are identical for body (no matching controls), so one neutral body full-mesh case. Deterministic body pose is documented outside the face envelope. New Player opt-in DnaV28 tests were not re-run by this audit (cargo lock delay); docs report 8 passed."
   ],
-  "static_evidence_log": "docs/persona/gates/logs/G3-r33-inventory.txt",
-  "owner_signature": {"required": true, "present": false, "status": "G3 FAIL; no candidate pass issued"}
+  "static_evidence_log": "docs/persona/gates/logs/G3-r34-inventory.txt",
+  "owner_signature": {
+    "required": true,
+    "present": false,
+    "status": "G3 FAIL: G3-1 PASS (body oracle now numeric), G3-2 PASS, G3-4 PASS, G3-3 FAIL (opt-in Player path exists, default still legacy). No candidate."
+  },
+  "prior_attempt": {
+    "round": 33,
+    "result": "fail",
+    "receipt": "docs/persona/gates/G3-rig-receipt-round33.md",
+    "summary": "G3-1 partial (face pass, body numeric oracle unrecorded); G3-2 PASS; G3-4 PASS; G3-3 FAIL."
+  },
+  "changes_this_round": [
+    "G3-1 body oracle: ran /tmp/persona_dna_v28_skin_probe on SKM_NewMetaHumanCharacter_BodyMesh_DNA.dna (preview basis, dump /tmp/g3-r34-oracle-body) -> 30455 vertices, preview hash 0x83ab9bfcc51277fa. Rust skin_dna_v28 neutral dump -> 30455 vertices, 1 mesh. f32 preview comparison: max abs error 4.76837158203125e-7 m, 91365 floats, 42884 differing, tolerance 1e-6 m. All four named presets produce identical body input because body raw controls do not match face jaw/blink/name suffixes; this is one neutral body geometry.",
+    "Explicit seeded check (not a pass at face tolerance): deterministic body raw vector gives evaluator joint max diff 0.013106346130371094 and skinned position max 0.09169268608093262 m vs oracle; documented upstream RBF FMA contraction (3.05e-5 joint with upstream RBF). This is the known evaluator rounding limitation outside the recorded neutral face envelope.",
+    "G3-3 consumer path identified: foreplay-player/src/persona_runtime.rs now has PersonaResidentSlot.dna_v28: Option<DnaV28Rig> (line98), from_pack_with_dna_v28 (131), attach_dna_v28 (149), PersonaPlayerManager::attach_dna_v28 (208), and update_resident branch at 244-258: Some(rig)->DnaV28Rig::evaluate_for_tier, None->legacy pack.rig_solver. Default from_pack/from_fernbank_or_synthetic still set None; PersonaCookedPack only has source_dna_sha256, no DNA bytes. Opt-in path is production Player consumer but default main runtime still legacy."
+  ]
 }

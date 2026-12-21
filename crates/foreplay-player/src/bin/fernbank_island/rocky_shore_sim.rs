@@ -4,6 +4,10 @@ use std::f32::consts::TAU;
 
 use bevy_math::{Vec2, Vec3};
 use foreplay_player::rock_water::{RockWaterMesh, RockWaterObstacles};
+use foreplay_terrain::shore_contact::{
+    ShoreContactConfig, ShoreContactField, ShoreContactSample, ShoreFoamConfig, ShoreFoamField,
+    ShoreMemorySnapshot, WetForcing,
+};
 use neptune::ShallowWaterGrid;
 
 const CELL: f32 = 0.4;
@@ -15,7 +19,6 @@ const WAVE_PERIOD: f32 = 5.6;
 const SPONGE_ROWS: usize = 11;
 const OVERTOP_STAGE: f32 = 0.55;
 const MIN_WET: f32 = 0.018;
-const ROCK_DRY_TIME: f32 = 7.0;
 pub(super) const DT: f32 = 1.0 / 60.0;
 
 /// Metre-space beach bathymetry, shared by render and the Neptune reach.
@@ -105,7 +108,16 @@ pub(super) struct ShoreSim {
     rock_contacts: Vec<RockContact>,
     foam_before: Vec<f32>,
     foam_advected: Vec<f32>,
-    wetness: Vec<f32>,
+    /// Persistent two-layer sand contact memory. Sole source of sand wetness.
+    contact: ShoreContactField,
+    /// Stranded dry-sand foam residue (the wet foam stays in `grid.foam`).
+    foam_residue: ShoreFoamField,
+    /// Diagnostics refreshed every tick.
+    pub stranded_foam_cells: usize,
+    pub peak_stranded_foam: f32,
+    /// Verification switch: false freezes the contact field to prove that the
+    /// sand field never feeds back into water depth, flux or volume.
+    pub contact_feedback: bool,
 }
 
 impl ShoreSim {
@@ -185,6 +197,17 @@ impl ShoreSim {
         }
         let initial_volume_m3 = volume_m3(&grid);
 
+        let mut contact_config = ShoreContactConfig::default();
+        contact_config.width = WIDTH;
+        contact_config.height = HEIGHT;
+        contact_config.cell_size_m = CELL;
+        contact_config.origin_m = [ORIGIN.x, ORIGIN.y];
+        contact_config.sea_level_m = 0.0;
+        let contact = ShoreContactField::new(contact_config, &grid.bed_height)
+            .map_err(|err| format!("shore contact field: {err}"))?;
+        let foam_residue = ShoreFoamField::new(WIDTH, HEIGHT, ShoreFoamConfig::default())
+            .map_err(|err| format!("shore foam residue field: {err}"))?;
+
         Ok(Self {
             grid,
             tick: 0,
@@ -197,7 +220,11 @@ impl ShoreSim {
             rock_contacts,
             foam_before: vec![0.0; WIDTH * HEIGHT],
             foam_advected: vec![0.0; WIDTH * HEIGHT],
-            wetness: vec![0.0; WIDTH * HEIGHT],
+            contact,
+            foam_residue,
+            stranded_foam_cells: 0,
+            peak_stranded_foam: 0.0,
+            contact_feedback: true,
         })
     }
 
@@ -207,13 +234,74 @@ impl ShoreSim {
         self.drive_boundary();
         self.foam_before.copy_from_slice(&self.grid.foam);
         self.grid.step(DT);
+        if self.contact_feedback {
+            self.update_contact_memory();
+        }
         self.update_surface_memory();
         self.update_contacts();
     }
 
+    /// Legacy-compatible scalar: the wetter of the film and pore layers.
+    /// Camps and the track decal keep using this accessor.
     pub(super) fn wetness_at(&self, x: f32, z: f32) -> f32 {
-        let cell = (Vec2::new(x, z) - ORIGIN) / CELL - Vec2::splat(0.5);
-        sample_grid(&self.wetness, cell.x, cell.y)
+        self.contact.sample_world(x, z).total
+    }
+
+    /// Sampled persistent contact state at a world position in the sim frame.
+    pub(super) fn contact_at(&self, x: f32, z: f32) -> ShoreContactSample {
+        self.contact.sample_world(x, z)
+    }
+
+    /// Fast surface-film layer (`0..=1`).
+    pub(super) fn film_at(&self, x: f32, z: f32) -> f32 {
+        self.contact.sample_world(x, z).film
+    }
+
+    /// Slow pore-water layer (`0..=1`).
+    pub(super) fn pore_at(&self, x: f32, z: f32) -> f32 {
+        self.contact.sample_world(x, z).pore
+    }
+
+    pub(super) fn contact_field(&self) -> &ShoreContactField {
+        &self.contact
+    }
+
+    pub(super) fn foam_residue(&self) -> &ShoreFoamField {
+        &self.foam_residue
+    }
+
+    pub(super) fn stranded_foam_total(&self) -> f32 {
+        self.foam_residue.total_density()
+    }
+
+    pub(super) fn strand_foam_at(&self, column: usize, row: usize) -> f32 {
+        self.foam_residue.density()[row * WIDTH + column]
+    }
+
+    /// Whole contact + foam-residue state for save slots and restore tests.
+    pub(super) fn memory_snapshot(&self) -> ShoreMemorySnapshot {
+        ShoreMemorySnapshot {
+            contact: self.contact.snapshot(),
+            foam: self.foam_residue.snapshot(),
+        }
+    }
+
+    /// Restore the persistent contact + foam-residue state. Validated by the
+    /// fields themselves; no water state is replaced here.
+    pub(super) fn restore_memory(&mut self, snapshot: ShoreMemorySnapshot) -> Result<(), String> {
+        let contact =
+            ShoreContactField::restore(snapshot.contact).map_err(|err| err.to_string())?;
+        let foam = ShoreFoamField::restore(snapshot.foam).map_err(|err| err.to_string())?;
+        if contact.width() != WIDTH
+            || contact.height() != HEIGHT
+            || foam.width() != WIDTH
+            || foam.height() != HEIGHT
+        {
+            return Err("shore contact snapshot dimensions do not match the Surf Cove grid".into());
+        }
+        self.contact = contact;
+        self.foam_residue = foam;
+        Ok(())
     }
 
     /// Highest still-damp point on the windward portion of a rock, in metres.
@@ -292,20 +380,73 @@ impl ShoreSim {
         self.boundary_volume_m3 += net_depth * f64::from(CELL).powi(2);
     }
 
+    /// Advance the persistent sand contact field from the solved water sample.
+    /// Neptune's depth and depth-averaged speed are the only forcing; the field
+    /// never writes back into the water solver.
+    fn update_contact_memory(&mut self) {
+        let grid = &self.grid;
+        let contact = &mut self.contact;
+        contact
+            .step(DT, |index| {
+                let column = index % WIDTH;
+                let row = index / WIDTH;
+                let raw_depth = grid.water_depth[index];
+                let depth = if raw_depth.is_finite() {
+                    raw_depth.max(0.0)
+                } else {
+                    0.0
+                };
+                let qx_before = if column > 0 {
+                    grid.flux_x[index - 1]
+                } else {
+                    0.0
+                };
+                let qz_before = if row > 0 {
+                    grid.flux_z[index - WIDTH]
+                } else {
+                    0.0
+                };
+                let velocity_x = 0.5 * (grid.flux_x[index] + qx_before) / depth.max(0.07);
+                let velocity_z = 0.5 * (grid.flux_z[index] + qz_before) / depth.max(0.07);
+                let speed = if velocity_x.is_finite() && velocity_z.is_finite() {
+                    (velocity_x * velocity_x + velocity_z * velocity_z).sqrt()
+                } else {
+                    0.0
+                };
+                WetForcing {
+                    depth_m: depth,
+                    speed_mps: speed,
+                    blocked: grid.is_cell_solid(column, row),
+                }
+            })
+            .expect("shore contact forcing is finite and dt is fixed");
+    }
+
     fn update_surface_memory(&mut self) {
         let foam_keep = (-self.grid.foam_decay * DT).exp();
-        let wet_keep = (-DT / ROCK_DRY_TIME).exp();
+        let strand_fraction = self.foam_residue.config().strand_fraction;
+        self.stranded_foam_cells = 0;
         for row in 0..HEIGHT {
             for column in 0..WIDTH {
                 let index = row * WIDTH + column;
                 let depth = self.grid.water_depth[index];
                 let is_wet = depth > MIN_WET && !self.grid.is_cell_solid(column, row);
                 if !is_wet {
-                    self.wetness[index] *= wet_keep;
+                    // Dry sand keeps a bounded share of the foam that was here
+                    // before the cell drained. Older residue keeps aging; it is
+                    // no longer wiped to zero on the first dry tick.
+                    let deposit = self.foam_before[index].max(0.0) * foam_keep * strand_fraction;
                     self.foam_advected[index] = 0.0;
+                    self.foam_residue
+                        .apply(index, DT, false, deposit)
+                        .expect("valid foam residue step");
+                    let residue = self.foam_residue.density()[index];
+                    if residue > 0.05 && self.foam_residue.is_stranded()[index] != 0 {
+                        self.stranded_foam_cells += 1;
+                    }
+                    self.peak_stranded_foam = self.peak_stranded_foam.max(residue);
                     continue;
                 }
-                self.wetness[index] = 1.0;
                 let qx_before = if column > 0 {
                     self.grid.flux_x[index - 1]
                 } else {
@@ -329,10 +470,17 @@ impl ShoreSim {
                 // first spreads onto dry sand. It weakens with the backwash.
                 let edge =
                     (1.0 - depth / 0.14).clamp(0.0, 1.0) * velocity_z.max(0.0).min(2.0) * DT * 1.4;
+                // Residue that is covered again is resuspended into the same
+                // advected surface foam, so there is only one live foam field.
+                let lifted = self
+                    .foam_residue
+                    .apply(index, DT, true, 0.0)
+                    .expect("valid foam residue step");
                 self.foam_advected[index] =
-                    (transported * foam_keep + source + edge).clamp(0.0, 1.0);
+                    (transported * foam_keep + source + edge + lifted).clamp(0.0, 1.0);
             }
         }
+        self.foam_residue.mark_stepped();
         std::mem::swap(&mut self.foam_advected, &mut self.grid.foam);
     }
 

@@ -28,7 +28,9 @@ use bytemuck::{Pod, Zeroable};
 use foreplay_flora::hornbeam::{HornbeamWindPose, HornbeamWindRig, HornbeamWindSway};
 use foreplay_gameplay::{SIM_DT, VehicleInput};
 use foreplay_render::precipitation::{
-    PrecipitationFrame, PrecipitationPass, PrecipitationWeather, snow_lod_counts,
+    PrecipitationFrame, PrecipitationLensPass, PrecipitationLensSettings, PrecipitationPass,
+    PrecipitationWeather, rain_lens_candidate, rain_lens_candidates, rain_lens_motion_gate,
+    rain_lens_size_gate_px, snow_lod_counts,
 };
 use foreplay_render::{PerspectiveCamera3D, SurfaceSwapchainPresenter};
 use foreplay_terrain::contact_trail::ContactTrail;

@@ -3,6 +3,8 @@
 **Date:** 2026-12-21  
 **State:** partial proof chain; not an AAA-quality or full-game-renderer claim.
 
+**Visual overview:** [matsynth-trim-proof-report.html](matsynth-trim-proof-report.html)
+
 ## Proof chain at a glance
 
 | Step | Artifact | Evidence |
@@ -10,7 +12,7 @@
 | Research + plan | [completion report](continuum-tessera-rea-completion-report.md) §6–§7 | MatSynth/foil audits, gap ledger M-01…M-13, AAA references, six-capture programme, fan-out lanes |
 | Data contract | [trim_sheet.rs](../../crates/foreplay-ir/src/trim_sheet.rs) | `TrimSheetSpec`, coverage, per-triangle density + `TexelDensityContract`; 12 tests |
 | UV authoring | [uv_atlas.rs](../../crates/foreplay-polyamour/src/uv_atlas.rs) | pinned foil-core 0.2.0 adapter; 15 tests; MIT NOTICE; density/UDIM limits recorded |
-| Baseline atlas | [matsynth-trim-baseline-fixture](matsynth-trim-baseline-fixture/README.md) | 3072×1536, 768 px/m, 12 regions, zero uncovered, SHA-256 manifest; 7 tests |
+| Baseline atlas | [matsynth-trim-baseline-fixture](matsynth-trim-baseline-fixture/README.md) | 3072×1536, 768 px/m, 12 regions, zero uncovered, SHA-256 manifest; [density SVG](matsynth-trim-baseline-fixture/texel_density_map.svg) + [report](matsynth-trim-baseline-fixture/texel_density_report.json); 7 tests |
 | CPU shaded proof | [matsynth-trim-proof-v1](matsynth-trim-proof-v1/README.md) | flat → raking normal/AO/roughness → 24-layer parallax for 2 regions; 3 tests |
 | Real renderer proof | [matsynth-trim-engine-proof-v1](matsynth-trim-engine-proof-v1/README.md) | production unified HDR renderer via `ImportedPbrTextures`; albedo-only vs normal+roughness; hardware GPU; 85.8% / 88.5% pixels changed |
 | Mip / gutter audit | [matsynth-trim-mips-v1](matsynth-trim-mips-v1/README.md) | height-aware per-region mips; 12/12 packed regions have 0 px gutter; 3 tests |

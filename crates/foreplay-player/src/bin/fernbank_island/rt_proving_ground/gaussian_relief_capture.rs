@@ -8,6 +8,7 @@ use super::{
 };
 use crate::types::{ISLAND_SEED, MAT_BASALT_CLIFF};
 use bevy_math::Vec4;
+use foreplay_render::rays_house::causal_matsynth::MAX_GAUSSIAN_RELIEF_LOBES;
 use serde::Serialize;
 use std::path::Path;
 
@@ -15,11 +16,49 @@ const WIDTH: u32 = 320;
 const HEIGHT: u32 = 240;
 const TILE_SIZE_M: f32 = 1.8;
 const HEIGHT_AMPLITUDE_M: f32 = 0.045;
-const LOBE_BUDGET: usize = 24;
+const DEFAULT_LOBE_BUDGET: usize = 24;
 const DEPTH_IMAGE_LIMIT_M: f32 = 0.03;
+/// Environment knobs for a reproducible parameter sweep. The output directory is still supplied
+/// on the command line (`--rt-gaussian-relief <dir>`); use one directory per sweep point because
+/// every run overwrites the same filenames.
+const LOBE_BUDGET_ENV: &str = "FOREPLAY_GAUSSIAN_RELIEF_LOBES";
+const HEIGHT_AMPLITUDE_ENV: &str = "FOREPLAY_GAUSSIAN_RELIEF_HEIGHT_AMP_M";
+
+fn env_usize(name: &str) -> Result<Option<usize>, String> {
+    match std::env::var(name) {
+        Ok(value) => value
+            .trim()
+            .parse::<usize>()
+            .map(Some)
+            .map_err(|err| format!("{name}={value:?} is not a non-negative integer: {err}")),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(err) => Err(format!("{name} is not readable as UTF-8: {err}")),
+    }
+}
+
+fn env_f32(name: &str) -> Result<Option<f32>, String> {
+    match std::env::var(name) {
+        Ok(value) => value
+            .trim()
+            .parse::<f32>()
+            .map(Some)
+            .map_err(|err| format!("{name}={value:?} is not a finite number: {err}")),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(err) => Err(format!("{name} is not readable as UTF-8: {err}")),
+    }
+}
 
 /// Capture one landscape patch with the same camera and field cell in both relief modes.
 pub fn run_gaussian_relief_capture(dir: &Path) -> Result<(), String> {
+    let requested_lobe_budget = env_usize(LOBE_BUDGET_ENV)?.unwrap_or(DEFAULT_LOBE_BUDGET);
+    if requested_lobe_budget == 0 {
+        return Err(format!("{LOBE_BUDGET_ENV} must be at least 1"));
+    }
+    let effective_lobe_budget = requested_lobe_budget.min(MAX_GAUSSIAN_RELIEF_LOBES);
+    let height_amplitude_m = env_f32(HEIGHT_AMPLITUDE_ENV)?.unwrap_or(HEIGHT_AMPLITUDE_M);
+    if !height_amplitude_m.is_finite() || height_amplitude_m <= 0.0 {
+        return Err(format!("{HEIGHT_AMPLITUDE_ENV} must be finite and positive"));
+    }
     let mut device = WgpuRenderDevice::new_or_fallback();
     let (gpu, queue) = device
         .device()
@@ -39,7 +78,7 @@ pub fn run_gaussian_relief_capture(dir: &Path) -> Result<(), String> {
         0,
         ResponseCardId::WetBasalt,
         0,
-        HEIGHT_AMPLITUDE_M,
+        height_amplitude_m,
     );
     tile.base_normal_aniso[..3].copy_from_slice(&normal.to_array());
     tile = tile.with_world_center(center);
@@ -72,7 +111,7 @@ pub fn run_gaussian_relief_capture(dir: &Path) -> Result<(), String> {
         })
         .map(|offset| offset.dot(normal).abs())
         .fold(0.0_f32, f32::max);
-    if macro_plane_sample_max_m > 0.5 * HEIGHT_AMPLITUDE_M {
+    if macro_plane_sample_max_m > 0.5 * height_amplitude_m {
         return Err(format!(
             "selected basalt has {macro_plane_sample_max_m:.5} m of macro curvature against the local tile plane"
         ));
@@ -113,7 +152,7 @@ pub fn run_gaussian_relief_capture(dir: &Path) -> Result<(), String> {
     renderer.reset_temporal_history();
     if !renderer
         .ray_pipeline_mut()
-        .set_causal_matsynth_gaussian_scene(scene, 0, LOBE_BUDGET)
+        .set_causal_matsynth_gaussian_scene(scene, 0, effective_lobe_budget)
     {
         return Err("the selected MatSynth tile could not be fitted".into());
     }
@@ -218,6 +257,7 @@ pub fn run_gaussian_relief_capture(dir: &Path) -> Result<(), String> {
         ));
     }
 
+    let fit_diagnostics = measure_fit_diagnostics(&tile, effective_lobe_budget)?;
     let receipt = GaussianReliefReceipt {
         adapter: device.adapter_summary(),
         width: WIDTH,
@@ -225,6 +265,11 @@ pub fn run_gaussian_relief_capture(dir: &Path) -> Result<(), String> {
         island_seed: ISLAND_SEED,
         basalt_center_world_m: center.to_array(),
         tile_size_m: TILE_SIZE_M,
+        requested_lobe_budget,
+        effective_lobe_budget,
+        lobe_budget_cap: MAX_GAUSSIAN_RELIEF_LOBES,
+        lobe_budget_clamped: requested_lobe_budget > MAX_GAUSSIAN_RELIEF_LOBES,
+        height_amplitude_m,
         authored_height_bounds_m,
         macro_plane_sample_max_m,
         accepted_pixels: accepted,
@@ -235,6 +280,7 @@ pub fn run_gaussian_relief_capture(dir: &Path) -> Result<(), String> {
         signed_depth_image_clamp_m: DEPTH_IMAGE_LIMIT_M,
         shared_depth_changed_pixels: changed_shared_depth,
         shared_depth_max_ndc_error: max_shared_ndc_error,
+        fit_diagnostics,
     };
     std::fs::create_dir_all(dir).map_err(|err| format!("create capture directory: {err}"))?;
     save_unified_outputs(dir, "fernbank_holoprism", &baseline)?;
@@ -248,6 +294,112 @@ pub fn run_gaussian_relief_capture(dir: &Path) -> Result<(), String> {
         .map_err(|err| format!("save Gaussian relief receipt: {err}"))?;
     println!("{json}");
     Ok(())
+}
+
+/// Offline, side-effect-free comparison of the fitted lobe field against its two possible
+/// targets: the 16x16 texel array (node interpolation used by the fit) and the compiled
+/// HoloPrism cosine-Chebyshev field that the baseline actually shades. `cell_center_remapped`
+/// evaluates HoloPrism at the cell-center coordinate its DCT coefficients were fitted from,
+/// which is the alternate convention to the node-aligned `uv_of_texel` used by the Gaussian fit.
+#[derive(Serialize)]
+struct FitDiagnostics {
+    fitted_lobe_count: usize,
+    dense_grid: u32,
+    texel_node_height_rms_residual_m: f64,
+    texel_node_height_max_abs_residual_m: f32,
+    dense_fit_vs_holoprism_height_rms_m: f64,
+    dense_fit_vs_holoprism_height_max_abs_m: f32,
+    dense_fit_vs_holoprism_slope_rms_per_m: f64,
+    dense_fit_vs_holoprism_slope_max_abs_per_m: f32,
+    dense_fit_vs_remapped_holoprism_height_rms_m: f64,
+    dense_holoprism_vs_texel_bilinear_height_rms_m: f64,
+    dense_remapped_holoprism_vs_texel_bilinear_height_rms_m: f64,
+    gaussian_slope_bound_uv: f32,
+    holoprism_lipschitz_slope_bound_uv: f32,
+}
+
+fn measure_fit_diagnostics(
+    tile: &super::MatsynthCausalTile,
+    effective_lobe_budget: usize,
+) -> Result<FitDiagnostics, String> {
+    let fit = tile
+        .fit_gaussian_relief(effective_lobe_budget)
+        .ok_or("the diagnostic Gaussian fit failed")?;
+    let size_m = TILE_SIZE_M;
+    let dim = super::MATSYNTH_TILE_DIM;
+    let mut node_sq = 0.0_f64;
+    let mut node_max = 0.0_f32;
+    for index in 0..super::MATSYNTH_TILE_TEXELS {
+        let uv = Vec2::new(
+            (index % dim) as f32 / (dim - 1) as f32,
+            (index / dim) as f32 / (dim - 1) as f32,
+        );
+        let expected = tile.texels[index].albedo_height[3];
+        let model = fit
+            .sample(uv * size_m, [0.0; 3])
+            .ok_or("the diagnostic Gaussian fit query was out of range")?
+            .height_m;
+        let delta = model - expected;
+        node_sq += f64::from(delta).powi(2);
+        node_max = node_max.max(delta.abs());
+    }
+    let node_rms = (node_sq / super::MATSYNTH_TILE_TEXELS as f64).sqrt();
+    let dense_grid = 64_u32;
+    let mut fit_vs_holo_sq = 0.0_f64;
+    let mut fit_vs_holo_max = 0.0_f32;
+    let mut slope_sq = 0.0_f64;
+    let mut slope_max = 0.0_f32;
+    let mut fit_vs_remap_sq = 0.0_f64;
+    let mut holo_vs_bilinear_sq = 0.0_f64;
+    let mut remap_vs_bilinear_sq = 0.0_f64;
+    for y in 0..dense_grid {
+        for x in 0..dense_grid {
+            let uv = Vec2::new(
+                (x as f32 + 0.5) / dense_grid as f32,
+                (y as f32 + 0.5) / dense_grid as f32,
+            );
+            let sample = fit
+                .sample(uv * size_m, [0.0; 3])
+                .ok_or("the dense diagnostic Gaussian fit query was out of range")?;
+            let jet = tile.holoprism.eval_jet2_nyquist(uv, 0.0);
+            let remap_uv = uv * ((dim - 1) as f32 / dim as f32) + Vec2::splat(0.5 / dim as f32);
+            let remapped_jet = tile.holoprism.eval_jet2_nyquist(remap_uv, 0.0);
+            let bilinear = tile.height_m_at_uv(uv.x, uv.y);
+            let delta = sample.height_m - jet.height_m;
+            fit_vs_holo_sq += f64::from(delta).powi(2);
+            fit_vs_holo_max = fit_vs_holo_max.max(delta.abs());
+            let slope_delta = Vec2::new(
+                sample.slope.x * size_m - jet.dh_du,
+                sample.slope.y * size_m - jet.dh_dv,
+            );
+            let slope_sq_elem = f64::from(slope_delta.x).powi(2) + f64::from(slope_delta.y).powi(2);
+            slope_sq += slope_sq_elem;
+            slope_max = slope_max.max(slope_sq_elem.sqrt());
+            let remap_delta = sample.height_m - remapped_jet.height_m;
+            fit_vs_remap_sq += f64::from(remap_delta).powi(2);
+            holo_vs_bilinear_sq += f64::from(jet.height_m - bilinear).powi(2);
+            remap_vs_bilinear_sq += f64::from(remapped_jet.height_m - bilinear).powi(2);
+        }
+    }
+    let dense_samples = f64::from(dense_grid * dense_grid);
+    Ok(FitDiagnostics {
+        fitted_lobe_count: fit.lobe_count(),
+        dense_grid,
+        texel_node_height_rms_residual_m: node_rms,
+        texel_node_height_max_abs_residual_m: node_max,
+        dense_fit_vs_holoprism_height_rms_m: (fit_vs_holo_sq / dense_samples).sqrt(),
+        dense_fit_vs_holoprism_height_max_abs_m: fit_vs_holo_max,
+        dense_fit_vs_holoprism_slope_rms_per_m: (slope_sq / dense_samples).sqrt(),
+        dense_fit_vs_holoprism_slope_max_abs_per_m: slope_max,
+        dense_fit_vs_remapped_holoprism_height_rms_m: (fit_vs_remap_sq / dense_samples).sqrt(),
+        dense_holoprism_vs_texel_bilinear_height_rms_m: (holo_vs_bilinear_sq / dense_samples)
+            .sqrt(),
+        dense_remapped_holoprism_vs_texel_bilinear_height_rms_m: (remap_vs_bilinear_sq
+            / dense_samples)
+            .sqrt(),
+        gaussian_slope_bound_uv: (fit.maximum_slope() * f64::from(size_m)) as f32,
+        holoprism_lipschitz_slope_bound_uv: tile.holoprism.lipschitz_max_slope,
+    })
 }
 
 /// Finds a native basalt surface whose curvature is small over a tangent-space tile.
@@ -288,6 +440,11 @@ struct GaussianReliefReceipt {
     island_seed: u64,
     basalt_center_world_m: [f32; 3],
     tile_size_m: f32,
+    requested_lobe_budget: usize,
+    effective_lobe_budget: usize,
+    lobe_budget_cap: usize,
+    lobe_budget_clamped: bool,
+    height_amplitude_m: f32,
     authored_height_bounds_m: [f32; 2],
     macro_plane_sample_max_m: f32,
     accepted_pixels: usize,
@@ -298,4 +455,5 @@ struct GaussianReliefReceipt {
     signed_depth_image_clamp_m: f32,
     shared_depth_changed_pixels: usize,
     shared_depth_max_ndc_error: f32,
+    fit_diagnostics: FitDiagnostics,
 }

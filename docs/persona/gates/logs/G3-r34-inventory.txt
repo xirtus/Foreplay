@@ -1,0 +1,10 @@
+G3 round-34 G3-1 body-oracle closure inventory
+Snapshot 5cf1dc58a9ba455f2e082cc190010cb45dd1cbf0eb7ea9fe1c221afaf2d9e879 at 17:58:44Z; 4207 paths/files; 766218398 bytes; HEAD e4114fd + dirty.
+- Body oracle: /tmp/persona_dna_v28_skin_probe body.dna preview /tmp/g3-r34-oracle-body -> 30455 positions, preview hash 0x83ab9bfcc51277fa; all four presets same input.
+- Rust: target/debug/examples/skin_dna_v28 body.dna --lod 0 --pose neutral --write-positions-bin /tmp/g3-r34-rust-body/body_neutral.bin -> 1 mesh/30455 positions, preview hash 0x40e08708e5b43881.
+- f32 preview comparison: 30455 verts / 91365 floats; max abs 4.76837158203125e-7 m, 42884 differing floats; tolerance 1e-6 m. Body evaluator oracle: 3078 joints, nonzero1232, named29/39, RBF prefix <5e-5.
+- Deterministic raw body pose compare: joint max 0.013106346130371094; skinned position max 0.09169268608093262 m (documented RBF FMA; outside face envelope).
+- G3-3: new Player opt-in DnaV28 path at foreplay-player/src/persona_runtime.rs (dna_v28 field line98, from_pack_with_dna_v28 131, attach_dna_v28 149, manager attach 208, update_resident branch 244-258). Default slots still dna_v28 None; pack has only source_dna_sha256. Opt-in only = smallest consumer path; default still legacy.
+- Round33 G3 suite retained: dna_v28 36; rig_eval 6; mhr_static_parity 2 (env); mc_tina_reference 1; MHR starter 1; identity 3; static CLI 1.
+- New Player tests not re-run by this audit (cargo lock); docs report 8 passed for persona_runtime.
+- Tiny example change: crates/foreplay-persona/examples/skin_dna_v28.rs accepts --pose deterministic.

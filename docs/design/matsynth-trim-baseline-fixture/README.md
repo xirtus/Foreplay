@@ -25,8 +25,17 @@ the metric decode (`height_m = min_m + code/65535 × range_m`) in the manifest.
 | `height16.png` | normalized 16-bit height with metric range in manifest |
 | `trim_sheet_spec.json` | `TrimSheetSpec` (regions, physical rects, seeds, recipes) |
 | `trim_sheet_manifest.json` | schema, artifact hashes, region records, height stats, limitations |
+| `texel_density_report.json` | authored-rectangle per-region density, anisotropy and ±5% compliance |
+| `texel_density_map.svg` | labelled density heatmap with 1 m scale bar (all 12 regions 768.00 px/m) |
 
 **Known limits:** level-0 maps only; no mip/gutter regeneration, seam or lighting bake, UV
 assignment/unwrap, POM, baked sky visibility, mesh-level texel-density validation, or
 before/after quality comparison. A raw albedo/normal view is intentionally shown as a
 control; it can look flat under uniform light until the shaded proof harness exists.
+
+### Texel density overlay
+
+`python3 scripts/matsynth_trim_texel_density.py` writes the report and the labelled SVG map.
+All 12 regions are **768.000 px/m** (1.302 mm/texel), anisotropy 1.0, **100%** compliance with the
+±5% target. This is the authored-rectangle invariant; the independent UV-derived per-triangle
+density gate lives in `trim_sheet.rs` and the builder tests.

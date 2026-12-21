@@ -47,6 +47,14 @@ def main() -> int:
     if atlas["px_per_m"] != atlas["target_px_per_m"]:
         problems.append("baseline px_per_m != target_px_per_m")
 
+    density = load("matsynth-trim-baseline-fixture/texel_density_report.json")
+    if density.get("region_count") != 12 or density.get("compliance_fraction") != 1.0:
+        problems.append("texel density report is not 12/12 target-compliant")
+    if density.get("max_px_per_m", 0.0) - density.get("min_px_per_m", 0.0) > 1.0e-4 * max(1.0, density.get("target_px_per_m") or 0.0):
+        problems.append("texel density report has non-uniform densities")
+    if not (fixture / "texel_density_map.svg").is_file():
+        problems.append("missing texel density map SVG")
+
     cpu = DESIGN / "matsynth-trim-proof-v1"
     cpu_manifest = load("matsynth-trim-proof-v1/proof_manifest.json")
     for region in cpu_manifest["regions"]:

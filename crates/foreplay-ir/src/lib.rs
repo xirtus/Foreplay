@@ -14,7 +14,9 @@ pub mod rainline_bank;
 pub mod road;
 pub mod rock_recipe;
 pub mod rock_finish;
+pub mod shore_recipe;
 pub mod terrain_recipe;
+pub mod trim_mip_tail;
 pub mod trim_sheet;
 
 use serde::{Deserialize, Serialize};
@@ -41,6 +43,12 @@ pub use trim_sheet::{
     TexelDensityTriangle, TexelDensityValidation, TrimSheetCapPolicy, TrimSheetCoverage,
     TrimSheetError, TrimSheetOrientation, TrimSheetPhysicalRect, TrimSheetPixelRect, TrimSheetRect,
     TrimSheetRegion, TrimSheetSpec, triangle_texel_density_px_per_m,
+};
+pub use trim_mip_tail::{
+    TRIM_MIP_TAIL_FORMAT_VERSION, TRIM_MIP_TAIL_MAX_MIP_LEVEL, TRIM_MIP_TAIL_SCHEMA,
+    TrimMipTailArtifact, TrimMipTailError, TrimMipTailLevel, TrimMipTailManifest,
+    TrimMipTailRegion, TrimMipTailRegionReport, TrimMipTailSampling, TrimMipTailSamplingScope,
+    TrimMipTailValidationReport, trim_atlas_required_padding_px, trim_mip_tail_dimension,
 };
 
 /// Generational handle identifying a `Node` in a `SceneTree` or `IrScene`.
@@ -278,6 +286,7 @@ pub enum IrError {
     InvalidTerrainRecipe(String),
     InvalidRockRecipe(String),
     InvalidFloraRecipe(String),
+    InvalidShoreRecipe(String),
 }
 
 impl fmt::Display for IrError {
@@ -293,6 +302,7 @@ impl fmt::Display for IrError {
             Self::InvalidTerrainRecipe(reason) => write!(f, "invalid terrain recipe: {reason}"),
             Self::InvalidRockRecipe(reason) => write!(f, "invalid RockForge recipe: {reason}"),
             Self::InvalidFloraRecipe(reason) => write!(f, "invalid Flora recipe: {reason}"),
+            Self::InvalidShoreRecipe(reason) => write!(f, "invalid Neptune shore recipe: {reason}"),
         }
     }
 }
@@ -461,6 +471,10 @@ impl EditorCommand {
                     rock_recipe::RockRecipeBinding::from_node(node)
                         .map_err(IrError::InvalidRockRecipe)?;
                 }
+                if let Some(value) = node.properties.get(shore_recipe::SHORE_RECIPE_PROPERTY) {
+                    shore_recipe::ShoreRecipe::from_value(value)
+                        .map_err(IrError::InvalidShoreRecipe)?;
+                }
                 flora_recipe::FloraRecipe::from_node(node).map_err(IrError::InvalidFloraRecipe)?;
                 flora_patch::FloraPatchRecipe::from_node(node).map_err(IrError::InvalidFloraRecipe)?;
                 scene.nodes.insert(node.id, node.clone());
@@ -574,6 +588,17 @@ impl EditorCommand {
                     if let Some(value) = new_value {
                         flora_patch::FloraPatchRecipe::from_value(value)
                             .map_err(IrError::InvalidFloraRecipe)?;
+                    }
+                }
+                if key == shore_recipe::SHORE_RECIPE_PROPERTY {
+                    if target.properties.get(key) != old_value.as_ref() {
+                        return Err(IrError::InvalidShoreRecipe(
+                            "stale shore recipe edit".into(),
+                        ));
+                    }
+                    if let Some(value) = new_value {
+                        shore_recipe::ShoreRecipe::from_value(value)
+                            .map_err(IrError::InvalidShoreRecipe)?;
                     }
                 }
                 if target.class_name == road::ROAD_CLASS && key == road::ROAD_SPEC_PROPERTY {

@@ -8,7 +8,9 @@
 //! - Automatic distance-based LOD selection (`HeroLod0` < 6 m, `NearLod1` < 18 m,
 //!   `CrowdLod2` < 45 m, `ImpostorLod3` >= 45 m)
 //! - Audio phoneme-to-viseme speech coarticulation (`PersonaSpeechAudioBridge`)
-//! - Dirty-only 263->808 PSD RigLogic evaluation (`PersonaDirtyFlags`)
+//! - Dirty-only expression evaluation: canonical `DnaV28Rig` when a slot has
+//!   opt-in DNA 2.8 bytes, otherwise the legacy 263->808 PSD RigLogic solver
+//!   (`PersonaDirtyFlags`)
 //! - Fixed-step XPBD garment cloth updates (`PersonaClothRig::step_fixed`)
 //! - Packed 2-byte/vertex GPU frame dispatch emission (`PersonaGpuFrameDispatch`)
 
@@ -17,12 +19,12 @@ use foreplay_assets::persona_pack::{PersonaCookedPack, cook_persona_pack_from_dn
 use foreplay_core::metahuman_contextual::FacsControl;
 use foreplay_persona::{
     BodyMeasurements, DnaBehaviorData, DnaBlendshapeDrive, DnaBlendshapeVertexDelta,
-    DnaDefinitionData, DnaGeometryData, DnaJointDrive, DnaPsdEntry, DnaWrinkleCurveMapping,
-    DnaWriter, ExtremityProfile, GarmentBakeCache, GarmentDrapeSolver, HairCardAtlas, HairCardQuad,
-    HairLockCluster, HairStrand, PatternPanel2D, PersonaBodyParams, PersonaDirtyFlags,
-    PersonaExpressionState, PersonaLodTier, PersonaRigOutput, PersonaSpeechAudioBridge,
-    RAW_EXPRESSION_COUNT, SeamEdge, SkinComplexionParams, SkinOpticsVertex, StrandToCardBaker,
-    pack_skin_optics_vertices,
+    DnaDefinitionData, DnaGeometryData, DnaJointDrive, DnaPsdEntry, DnaV28Character, DnaV28Rig,
+    DnaWrinkleCurveMapping, DnaWriter, ExtremityProfile, GarmentBakeCache, GarmentDrapeSolver,
+    HairCardAtlas, HairCardQuad, HairLockCluster, HairStrand, PatternPanel2D, PersonaBodyParams,
+    PersonaDirtyFlags, PersonaExpressionState, PersonaLodTier, PersonaRigOutput,
+    PersonaSpeechAudioBridge, RAW_EXPRESSION_COUNT, SeamEdge, SkinComplexionParams,
+    SkinOpticsVertex, StrandToCardBaker, pack_skin_optics_vertices,
 };
 use foreplay_physics::persona_cloth::{PersonaBodyCapsule, PersonaClothRig};
 use foreplay_render::persona_gpu::{PersonaGpuFrameDispatch, PersonaLodBudget};
@@ -90,6 +92,10 @@ pub struct PersonaResidentSlot {
     pub cloth: PersonaClothRig,
     /// Currently selected LOD tier.
     pub lod: PersonaLodTier,
+    /// Optional canonical DNA 2.8 rig. When present, dirty expression
+    /// evaluation routes through [`DnaV28Rig::evaluate_for_tier`] instead of
+    /// the legacy 263→808 pack rig solver. `None` keeps the legacy path.
+    pub dna_v28: Option<DnaV28Rig>,
 }
 
 impl PersonaResidentSlot {
@@ -111,7 +117,46 @@ impl PersonaResidentSlot {
             speech: PersonaSpeechAudioBridge::default(),
             cloth,
             lod: PersonaLodTier::HeroLod0,
+            dna_v28: None,
         }
+    }
+
+    /// Opt-in: builds a slot whose expression evaluation uses the canonical
+    /// DNA 2.8 evaluator from `dna_bytes`.
+    ///
+    /// `from_pack` always produces the legacy pack-solver slot (`dna_v28`
+    /// `None`). This constructor parses the DNA, performs an initial
+    /// `evaluate_for_tier` for the current neutral expression state/LOD and
+    /// stores the rig.
+    pub fn from_pack_with_dna_v28(
+        body_id: impl Into<String>,
+        pack: PersonaCookedPack,
+        dna_bytes: &[u8],
+    ) -> Result<Self, String> {
+        let mut slot = Self::from_pack(body_id, pack);
+        slot.attach_dna_v28(dna_bytes)?;
+        Ok(slot)
+    }
+
+    /// Opt-in: attaches canonical DNA 2.8 bytes and evaluates the slot's
+    /// current expression state/LOD once through [`DnaV28Rig`].
+    ///
+    /// On parse or evaluation failure the slot is left untouched (still
+    /// legacy). Once attached, `update_resident` does not fall back to the
+    /// legacy solver on evaluation failure: it keeps the previous output and
+    /// leaves `dirty.expression_dirty` set, matching the canonical ECS dirty
+    /// system convention.
+    pub fn attach_dna_v28(&mut self, dna_bytes: &[u8]) -> Result<(), String> {
+        let character = DnaV28Character::from_bytes(dna_bytes)
+            .map_err(|error| format!("invalid canonical DNA 2.8 stream: {error}"))?;
+        let rig = DnaV28Rig::new(character);
+        let output = rig
+            .evaluate_for_tier(&self.expr_state, self.lod)
+            .map_err(|error| format!("canonical DNA 2.8 evaluation failed: {error}"))?;
+        self.rig_output = output;
+        self.dirty.expression_dirty = false;
+        self.dna_v28 = Some(rig);
+        Ok(())
     }
 }
 
@@ -157,6 +202,17 @@ impl PersonaPlayerManager {
         self.residents.get_mut(id)
     }
 
+    /// Opt-in: attaches canonical DNA 2.8 bytes to the registered resident
+    /// `id`. Unknown ids and invalid/evaluating DNA return an explicit error
+    /// without mutating any other slot.
+    pub fn attach_dna_v28(&mut self, id: &str, dna_bytes: &[u8]) -> Result<(), String> {
+        let slot = self
+            .residents
+            .get_mut(id)
+            .ok_or_else(|| format!("unknown Persona resident '{id}'"))?;
+        slot.attach_dna_v28(dna_bytes)
+    }
+
     /// Advances a registered resident by `dt` seconds at `camera_dist_m`:
     /// 1. Selects [`PersonaLodTier`] from `camera_dist_m`.
     /// 2. Applies optional `phoneme_id` + `amplitude` speech coarticulation, marking `expression_dirty`.
@@ -182,12 +238,30 @@ impl PersonaPlayerManager {
                 .apply_phoneme(pid, amplitude, dt, &mut slot.expr_state, &mut slot.dirty);
         }
 
-        // 3. Dirty-only RigLogic evaluation (skip clean slots and distant billboard impostors).
+        // 3. Dirty-only evaluation (skip clean slots and distant billboard impostors).
+        //    A slot with canonical DNA 2.8 evaluates through `DnaV28Rig`;
+        //    slots without it keep the legacy 263->808 pack solver path.
         if slot.dirty.expression_dirty && slot.lod != PersonaLodTier::ImpostorLod3 {
-            slot.pack
-                .rig_solver
-                .evaluate_into(&slot.expr_state.raw_expressions, &mut slot.rig_output);
-            slot.dirty.expression_dirty = false;
+            match slot
+                .dna_v28
+                .as_ref()
+                .map(|rig| rig.evaluate_for_tier(&slot.expr_state, slot.lod))
+            {
+                Some(Ok(output)) => {
+                    slot.rig_output = output;
+                    slot.dirty.expression_dirty = false;
+                }
+                Some(Err(_)) => {
+                    // Canonical ECS failure convention: keep the previous
+                    // output and leave the dirty flag set for retry.
+                }
+                None => {
+                    slot.pack
+                        .rig_solver
+                        .evaluate_into(&slot.expr_state.raw_expressions, &mut slot.rig_output);
+                    slot.dirty.expression_dirty = false;
+                }
+            }
         }
 
         // 4. Fixed-step XPBD cloth simulation scaled by LOD tier.
@@ -1287,5 +1361,203 @@ mod tests {
         assert!(!mgr.residents["2858"].dirty.expression_dirty);
         assert_ne!(mgr.residents["2858"].rig_output, initial_rig);
         assert_ne!(mgr.residents["2858"].cloth.solver.particles, initial_cloth);
+    }
+
+    fn reference_v28_dna(file: &str) -> Option<std::path::PathBuf> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../port_mounts/persona-mc-tina-dna")
+            .join(file);
+        if path.is_file() {
+            Some(path)
+        } else {
+            eprintln!(
+                "skipping canonical v2.8 Player runtime test: {} is absent",
+                path.display()
+            );
+            None
+        }
+    }
+
+    #[test]
+    fn dna_v28_opt_in_route_matches_canonical_rig_and_keeps_legacy_default() {
+        // Existing Player fixture without DNA keeps the legacy solver path.
+        let pack = build_synthetic_resident_pack("actor_male");
+        let mut legacy = PersonaResidentSlot::from_pack("actor_male", pack.clone());
+        assert!(legacy.dna_v28.is_none());
+        legacy.expr_state.raw_expressions[FacsControl::JawOpen.index()] = 0.7;
+        legacy.dirty.expression_dirty = true;
+        let mut legacy_mgr = PersonaPlayerManager {
+            residents: std::collections::BTreeMap::from([("actor_male".to_string(), legacy)]),
+        };
+        legacy_mgr
+            .update_resident("actor_male", 3.0, None, 0.0, 1.0 / 60.0)
+            .unwrap();
+        let legacy_slot = &legacy_mgr.residents["actor_male"];
+        let mut expected_legacy = PersonaRigOutput::preallocated_for(&legacy_slot.pack.rig_solver);
+        legacy_slot.pack.rig_solver.evaluate_into(
+            &legacy_slot.expr_state.raw_expressions,
+            &mut expected_legacy,
+        );
+        assert_eq!(legacy_slot.rig_output, expected_legacy);
+        assert!(legacy_slot.dna_v28.is_none());
+
+        let Some(path) = reference_v28_dna("SKM_Face_DNA.dna") else {
+            return;
+        };
+        let dna = std::fs::read(&path).unwrap();
+        let mut slot = PersonaResidentSlot::from_pack("actor_male", pack);
+        let legacy_before = slot.rig_output.clone();
+        assert!(slot.attach_dna_v28(b"not a dna stream").is_err());
+        assert_eq!(slot.rig_output, legacy_before);
+        assert!(slot.dna_v28.is_none());
+
+        slot.attach_dna_v28(&dna).unwrap();
+        assert!(slot.dna_v28.is_some());
+        let character = DnaV28Character::from_bytes(&dna).unwrap();
+        let raw_count = character.document.definition.raw_control_names.len();
+        assert_eq!(raw_count, RAW_EXPRESSION_COUNT);
+        let direct0 = character
+            .evaluate_persona_output(&slot.expr_state.raw_expressions[..raw_count], 0)
+            .unwrap();
+        assert_eq!(slot.rig_output, direct0);
+        let rig = DnaV28Rig::new(DnaV28Character::from_bytes(&dna).unwrap());
+        assert_eq!(
+            slot.rig_output,
+            rig.evaluate_for_tier(&slot.expr_state, slot.lod).unwrap()
+        );
+
+        for (index, value) in slot
+            .expr_state
+            .raw_expressions
+            .iter_mut()
+            .take(raw_count)
+            .enumerate()
+        {
+            *value = ((index * 37) % 101) as f32 / 100.0;
+        }
+        slot.dirty.expression_dirty = true;
+        let mut manager = PersonaPlayerManager {
+            residents: std::collections::BTreeMap::from([("actor_male".to_string(), slot)]),
+        };
+        manager
+            .update_resident("actor_male", 3.0, None, 0.0, 1.0 / 60.0)
+            .unwrap();
+        let updated = &manager.residents["actor_male"];
+        assert!(!updated.dirty.expression_dirty);
+        assert_eq!(
+            updated.rig_output,
+            rig.evaluate_for_tier(&updated.expr_state, updated.lod)
+                .unwrap()
+        );
+        assert_eq!(
+            updated.rig_output,
+            character
+                .evaluate_persona_output(&updated.expr_state.raw_expressions[..raw_count], 0)
+                .unwrap()
+        );
+
+        // Speech marks dirty; NearLod1 maps to canonical DNA LOD 1.
+        manager
+            .update_resident("actor_male", 10.0, Some(10), 0.9, 1.0 / 60.0)
+            .unwrap();
+        let near = &manager.residents["actor_male"];
+        assert_eq!(near.lod, PersonaLodTier::NearLod1);
+        assert!(!near.dirty.expression_dirty);
+        assert_eq!(
+            near.rig_output,
+            rig.evaluate_for_tier(&near.expr_state, near.lod).unwrap()
+        );
+        assert_eq!(
+            near.rig_output,
+            character
+                .evaluate_persona_output(&near.expr_state.raw_expressions[..raw_count], 1)
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn dna_v28_body_reference_uses_leading_controls_and_lod_tier() {
+        let Some(path) = reference_v28_dna("SKM_NewMetaHumanCharacter_BodyMesh_DNA.dna") else {
+            return;
+        };
+        let dna = std::fs::read(&path).unwrap();
+        let character = DnaV28Character::from_bytes(&dna).unwrap();
+        let raw_count = character.document.definition.raw_control_names.len();
+        assert!(raw_count < RAW_EXPRESSION_COUNT);
+        assert!(character.document.descriptor.lod_count > 1);
+
+        let mut slot = PersonaResidentSlot::from_pack(
+            "actor_female",
+            build_synthetic_resident_pack("actor_female"),
+        );
+        slot.attach_dna_v28(&dna).unwrap();
+        for value in &mut slot.expr_state.raw_expressions[..raw_count] {
+            *value = 0.35;
+        }
+        slot.dirty.expression_dirty = true;
+        let mut manager = PersonaPlayerManager {
+            residents: std::collections::BTreeMap::from([("actor_female".to_string(), slot)]),
+        };
+        manager
+            .update_resident("actor_female", 10.0, None, 0.0, 1.0 / 60.0)
+            .unwrap();
+        let body = &manager.residents["actor_female"];
+        assert_eq!(body.lod, PersonaLodTier::NearLod1);
+        assert!(!body.dirty.expression_dirty);
+        let rig = DnaV28Rig::new(DnaV28Character::from_bytes(&dna).unwrap());
+        assert_eq!(
+            body.rig_output,
+            rig.evaluate_for_tier(&body.expr_state, body.lod).unwrap()
+        );
+        assert_eq!(
+            body.rig_output,
+            character
+                .evaluate_persona_output(&body.expr_state.raw_expressions[..raw_count], 1)
+                .unwrap()
+        );
+        assert_eq!(
+            body.rig_output.joint_deltas.len(),
+            character.document.definition.joint_names.len()
+        );
+    }
+
+    #[test]
+    fn dna_v28_evaluation_failure_keeps_previous_output_and_dirty_flag() {
+        let Some(path) = reference_v28_dna("SKM_Face_DNA.dna") else {
+            return;
+        };
+        let dna = std::fs::read(&path).unwrap();
+        let mut slot = PersonaResidentSlot::from_pack(
+            "actor_male",
+            build_synthetic_resident_pack("actor_male"),
+        );
+        slot.attach_dna_v28(&dna).unwrap();
+        let before = slot.rig_output.clone();
+        slot.expr_state.raw_expressions[FacsControl::JawOpen.index()] = 0.8;
+
+        // Restrict the attached document to one LOD so NearLod1 evaluation fails.
+        let mut character = DnaV28Character::from_bytes(&dna).unwrap();
+        character.document.descriptor.lod_count = 1;
+        slot.dna_v28 = Some(DnaV28Rig::new(character));
+        slot.dirty.expression_dirty = true;
+        let mut manager = PersonaPlayerManager {
+            residents: std::collections::BTreeMap::from([("actor_male".to_string(), slot)]),
+        };
+        manager
+            .update_resident("actor_male", 10.0, None, 0.0, 1.0 / 60.0)
+            .unwrap();
+        let failed = &manager.residents["actor_male"];
+        assert_eq!(failed.lod, PersonaLodTier::NearLod1);
+        assert!(failed.dirty.expression_dirty);
+        assert_eq!(failed.rig_output, before);
+
+        // Back at a valid tier the dirty state retries and succeeds.
+        manager
+            .update_resident("actor_male", 3.0, None, 0.0, 1.0 / 60.0)
+            .unwrap();
+        let recovered = &manager.residents["actor_male"];
+        assert_eq!(recovered.lod, PersonaLodTier::HeroLod0);
+        assert!(!recovered.dirty.expression_dirty);
+        assert_ne!(recovered.rig_output, before);
     }
 }

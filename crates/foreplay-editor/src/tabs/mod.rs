@@ -27,6 +27,7 @@ pub(crate) mod hornbeam;
 pub mod mandala_graph;
 pub mod spreadsheet;
 pub mod causal_strip;
+pub mod neptune_builder;
 pub(crate) mod rock_forge;
 pub(crate) mod rock_terrain;
 pub(crate) mod rock_cave;
@@ -65,6 +66,7 @@ pub enum EditorTab {
     WorldForge,
     MandalaGraph,
     GeometrySpreadsheet,
+    NeptuneBuilder,
 }
 
 impl EditorTab {
@@ -96,6 +98,7 @@ impl EditorTab {
             Self::WorldForge => "WorldForge (Nanite/City/Fluids)",
             Self::MandalaGraph => "MandalaEffect (SOP / COP)",
             Self::GeometrySpreadsheet => "Geometry Spreadsheet",
+            Self::NeptuneBuilder => "Neptune Shore Builder",
         }
     }
 }
@@ -114,6 +117,7 @@ pub fn build_default_dock_state() -> DockState<EditorTab> {
         EditorTab::PolyamourModel,
         EditorTab::MandalaGraph,
         EditorTab::PersonaStudio,
+        EditorTab::NeptuneBuilder,
         EditorTab::ScriptView,
         EditorTab::ThreeJsStudio,
         EditorTab::AtlasGraph,
@@ -235,6 +239,9 @@ impl TabViewer for EditorTabViewer<'_> {
             EditorTab::GeometrySpreadsheet => {
                 spreadsheet::show(self.app, ui);
             }
+            EditorTab::NeptuneBuilder => {
+                neptune_builder::show(self.app, ui);
+            }
         }
     }
 }
@@ -283,5 +290,20 @@ mod tests {
             assert!(!out.shapes.is_empty(), "{tab:?} should render shapes");
             out.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn neptune_builder_tab_is_registered_and_renders_headlessly() {
+        let mut app = ForeplayEditorApp::new("NeptuneBuilderTabTest");
+        let mut tab = EditorTab::NeptuneBuilder;
+        assert_eq!(tab.title(), "Neptune Shore Builder");
+        assert!(build_default_dock_state().find_tab(&tab).is_some());
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut viewer = EditorTabViewer::new(&mut app);
+            viewer.ui(ui, &mut tab);
+        });
+        assert!(!out.shapes.is_empty());
+        out.textures_delta.clear();
     }
 }

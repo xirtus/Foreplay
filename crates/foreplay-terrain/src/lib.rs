@@ -42,6 +42,7 @@ pub mod poly_cop;
 pub mod roads;
 pub mod roadside;
 pub mod rockforge;
+pub mod shore_contact;
 pub mod terrain_brush;
 pub mod terrain_recipe;
 pub mod vector;

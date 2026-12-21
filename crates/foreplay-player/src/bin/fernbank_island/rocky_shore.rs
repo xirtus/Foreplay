@@ -496,7 +496,11 @@ impl Study {
 
         for vertex in &mut self.solid[..self.beach_end] {
             let p = Vec3::from_array(vertex.position) - SURF_COVE_POS;
-            vertex.wetness = self.sim.wetness_at(p.x, p.z);
+            let contact = self.sim.contact_at(p.x, p.z);
+            // Persistent pore rides in `wetness` (matte darkening); the fast
+            // film goes through its own vertex attribute (gloss + sheen).
+            vertex.wetness = contact.pore;
+            vertex.film = contact.film;
         }
         for (id, range) in &self.rock_ranges {
             for v in &mut self.solid[range.clone()] {

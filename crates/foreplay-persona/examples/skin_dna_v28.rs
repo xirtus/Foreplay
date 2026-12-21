@@ -10,8 +10,11 @@
 //! ```
 //!
 //! Pose presets mirror `scripts/persona_riglogic_mesh.cpp`: neutral, blink,
-//! smile and jaw-open. `--write-obj <path>` writes the skinned LOD vertices in
-//! the mesh exporter's preview basis (x flipped, metres) for comparison.
+//! smile and jaw-open. `--pose deterministic` fills raw controls with the
+//! deterministic values used by the body evaluator oracle test so a derived
+//! OpenRigLogic body probe can be compared on the same input.
+//! `--write-obj <path>` writes the skinned LOD vertices in the mesh exporter's
+//! preview basis (x flipped, metres) for comparison.
 
 use std::env;
 use std::fs::File;
@@ -125,11 +128,16 @@ fn main() -> ExitCode {
     };
     let mut raw = vec![0.0_f32; document.definition.raw_control_names.len()];
     for (index, name) in document.definition.raw_control_names.iter().enumerate() {
-        raw[index] = match pose_value(&pose, name) {
-            Ok(value) => value,
-            Err(error) => {
-                eprintln!("{error}");
-                return ExitCode::from(2);
+        raw[index] = if pose == "deterministic" {
+            let value = ((index as u64).wrapping_mul(2_654_435_761) >> 16) & 0xFFFF;
+            value as f32 / 65_535.0
+        } else {
+            match pose_value(&pose, name) {
+                Ok(value) => value,
+                Err(error) => {
+                    eprintln!("{error}");
+                    return ExitCode::from(2);
+                }
             }
         };
     }
