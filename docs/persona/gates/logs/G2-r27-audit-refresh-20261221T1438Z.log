@@ -1,0 +1,41 @@
+RUN G2-r27-audit-refresh-20261221T1438Z
+START 2026-12-21T14:38:08Z
+Traceback (most recent call last):
+  File "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/scripts/audit_super_persona_dependency_licenses.py", line 684, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/scripts/audit_super_persona_dependency_licenses.py", line 646, in main
+    outputs = expected_outputs(root)
+  File "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/scripts/audit_super_persona_dependency_licenses.py", line 631, in expected_outputs
+    audit, sbom, markdown = build_data(root)
+                            ~~~~~~~~~~^^^^^^
+  File "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/scripts/audit_super_persona_dependency_licenses.py", line 253, in build_data
+    metadata, metadata_bytes = load_metadata(root)
+                               ~~~~~~~~~~~~~^^^^^^
+  File "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/scripts/audit_super_persona_dependency_licenses.py", line 224, in load_metadata
+    result = subprocess.run(METADATA_COMMAND, cwd=root, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+  File "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/subprocess.py", line 692, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command ['cargo', 'metadata', '--locked', '--offline', '--all-features', '--format-version', '1'] returned non-zero exit status 101.
+WRITE_EXIT 1
+Traceback (most recent call last):
+  File "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/scripts/audit_super_persona_dependency_licenses.py", line 684, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/scripts/audit_super_persona_dependency_licenses.py", line 646, in main
+    outputs = expected_outputs(root)
+  File "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/scripts/audit_super_persona_dependency_licenses.py", line 631, in expected_outputs
+    audit, sbom, markdown = build_data(root)
+                            ~~~~~~~~~~^^^^^^
+  File "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/scripts/audit_super_persona_dependency_licenses.py", line 253, in build_data
+    metadata, metadata_bytes = load_metadata(root)
+                               ~~~~~~~~~~~~~^^^^^^
+  File "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/scripts/audit_super_persona_dependency_licenses.py", line 224, in load_metadata
+    result = subprocess.run(METADATA_COMMAND, cwd=root, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+  File "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/subprocess.py", line 692, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command ['cargo', 'metadata', '--locked', '--offline', '--all-features', '--format-version', '1'] returned non-zero exit status 101.
+CHECK_EXIT 1
+END 2026-12-21T14:38:09Z

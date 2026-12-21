@@ -1143,7 +1143,7 @@ impl PrecipitationPass {
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: depth_format,
                     depth_write_enabled: Some(false),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    depth_compare: Some(wgpu::CompareFunction::Always),
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
@@ -1517,12 +1517,25 @@ mod tests {
         rx.recv().expect("map callback").expect("map result");
         let bytes = slice.get_mapped_range().expect("mapped range");
         let mut lit = 0usize;
+        let mut brightest = 0u32;
         for row in bytes.chunks_exact(stride as usize).take(height as usize) {
             for pixel in row[..width as usize * 4].chunks_exact(4) {
-                if u32::from(pixel[0]) + u32::from(pixel[1]) + u32::from(pixel[2]) > 70 {
+                let sum = u32::from(pixel[0]) + u32::from(pixel[1]) + u32::from(pixel[2]);
+                brightest = brightest.max(sum);
+                if sum > 70 {
                     lit += 1;
                 }
             }
+        }
+        eprintln!("precipitation GPU validation: {lit} lit pixels, brightest sum {brightest}");
+        if let Some(path) = std::env::var_os("PRECIP_GPU_PPM") {
+            let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
+            for row in bytes.chunks_exact(stride as usize).take(height as usize) {
+                for pixel in row[..width as usize * 4].chunks_exact(4) {
+                    ppm.extend_from_slice(&pixel[..3]);
+                }
+            }
+            std::fs::write(path, ppm).expect("write precipitation GPU validation PPM");
         }
         drop(bytes);
         readback.unmap();

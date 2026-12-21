@@ -26,6 +26,7 @@ pub mod semantic_tags;
 pub mod sop_dag;
 pub mod sparse_sdf;
 pub mod terrain_pick;
+pub mod uv_atlas;
 pub mod wrangle_vm;
 
 pub use arbor_geometry::*;
@@ -50,6 +51,7 @@ pub use selectors::*;
 pub use semantic_tags::*;
 pub use sop_dag::*;
 pub use sparse_sdf::*;
+pub use uv_atlas::*;
 pub use wrangle_vm::*;
 
 /// Version of the `polyops` text command protocol.

@@ -388,7 +388,12 @@ impl PanoramaCacheSchedule {
     }
 }
 
-/// Stateless GPU vertex-shader precipitation parameters (zero CPU per-frame particle loop).
+/// Legacy atmosphere-state precipitation validation parameters.
+///
+/// The live shared renderer is [`crate::precipitation::PrecipitationPass`].
+/// This older single-kind schema and its `vs_stateless_precip` WGSL remain
+/// only for [`AtmosphereState`] serialization and the atmosphere pipeline
+/// validation test; new scene code should not call them as a weather pass.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PrecipitationParams {
     /// Particle kind (`None`, `Rain`, `Snow`, `Dust`).
@@ -946,8 +951,8 @@ pub struct GpuAtmosphereUniforms {
 /// Unified WGSL shader module for Convergence Phase 3 Atmosphere & Weather:
 /// - `cs_atmosphere_panorama`: `@compute` Hillaire sky transmittance + Perlin-Worley volumetric
 ///   cloud raymarcher writing amortized panorama slices.
-/// - `vs_stateless_precip` / `fs_stateless_precip`: stateless vertex-shader `mod()` precipitation
-///   wrapping supporting 100k rain/snow/dust particles in 1 draw call (zero CPU per-frame loop).
+/// - Legacy validation-only `vs_stateless_precip` / `fs_stateless_precip`: the old stateless
+///   ribbon precipitation. The live renderer is [`crate::precipitation::PrecipitationPass`].
 pub const ATMOSPHERE_WEATHER_WGSL: &str = r#"
 struct AtmosphereUniforms {
     view_proj: mat4x4<f32>,

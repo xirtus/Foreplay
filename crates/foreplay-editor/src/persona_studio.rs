@@ -19,7 +19,7 @@ use foreplay_persona::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, mpsc};
-use super_persona::{CharacterFacePose, CommitReceipt, RightsLedger};
+use super_persona::{CharacterFacePose, CharacterGroomReceipt, CommitReceipt, RightsLedger};
 
 use crate::super_persona_preview::{
     self, PreviewLook, SuperPersonaMacroPreview, SuperPersonaPreview, locate_local_mhr_starter,
@@ -79,6 +79,23 @@ fn humanoit_macro_summary(state: &HumanoitMacroState) -> String {
         parts.push(format!("+{} more", count - parts.len()));
     }
     format!("Humanoit macro — {count} override(s): {}", parts.join(", "))
+}
+
+/// Concise Studio summary of the attached CharacterDocument authored-groom
+/// receipt: curve packet, byte counts and SHA-256 hashes.
+fn character_authored_groom_summary(groom: Option<&CharacterGroomReceipt>) -> String {
+    let Some(groom) = groom else {
+        return "No authored groom attached.".to_string();
+    };
+    format!(
+        "Authored groom — curves {} ({} B, sha256 {}); binding {} ({} B, sha256 {})",
+        groom.curves_relative_path(),
+        groom.curves_bytes(),
+        groom.curves_sha256(),
+        groom.binding_relative_path(),
+        groom.binding_bytes(),
+        groom.binding_sha256(),
+    )
 }
 
 /// Concise Studio summary of the attached CharacterDocument rights ledger.
@@ -489,6 +506,12 @@ pub struct PersonaStudioPanel {
     /// Path to a CharacterDocument rights ledger JSON file, or an inline JSON
     /// object, for `SetCharacterRightsLedger`.
     pub super_persona_rights_ledger_input: String,
+    /// `.pgbind` authored-groom binding path relative to the CharacterDocument
+    /// folder, for `SetCharacterAuthoredGroom`.
+    pub super_persona_groom_binding_input: String,
+    /// `.pgdraw` authored-groom curve packet path relative to the
+    /// CharacterDocument folder, for `SetCharacterAuthoredGroom`.
+    pub super_persona_groom_curves_input: String,
     /// Text contents of the Studio's local MHR preview-base GLB path field.
     pub super_persona_base_input: String,
     /// Whether the Studio renders the procedural skin look (albedo + normal +
@@ -1356,6 +1379,8 @@ impl PersonaStudioPanel {
             super_persona_humanoit_macro_input: String::new(),
             super_persona_place_pending: false,
             super_persona_rights_ledger_input: String::new(),
+            super_persona_groom_binding_input: String::new(),
+            super_persona_groom_curves_input: String::new(),
             super_persona_base_input: String::new(),
             super_persona_preview_skin: false,
             super_persona_preview_ui: SuperPersonaPreviewUi::default(),
@@ -1526,6 +1551,29 @@ impl PersonaStudioPanel {
         &mut self,
     ) -> Result<CommitReceipt, String> {
         let result = self.super_persona.clear_character_rights_ledger();
+        self.finish_super_persona_command(result)
+    }
+
+    /// Validates the `.pgbind` / `.pgdraw` paths (relative to the attached
+    /// CharacterDocument folder) through
+    /// `CharacterDocument::validated_authored_groom`, dispatches
+    /// `SetCharacterAuthoredGroom` with the validated receipt, then saves.
+    pub fn set_super_persona_character_authored_groom(
+        &mut self,
+        binding_relative_path: &str,
+        curves_relative_path: &str,
+    ) -> Result<CommitReceipt, String> {
+        let result = self
+            .super_persona
+            .set_character_authored_groom(binding_relative_path, curves_relative_path);
+        self.finish_super_persona_command(result)
+    }
+
+    /// Dispatches `SuperPersonaCommand::ClearCharacterAuthoredGroom`.
+    pub fn clear_super_persona_character_authored_groom(
+        &mut self,
+    ) -> Result<CommitReceipt, String> {
+        let result = self.super_persona.clear_character_authored_groom();
         self.finish_super_persona_command(result)
     }
 
@@ -2159,6 +2207,46 @@ impl PersonaStudioPanel {
         ui.label(
             RichText::new(character_rights_ledger_summary(
                 self.super_persona.character_rights_ledger(),
+            ))
+            .small()
+            .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+        );
+
+        ui.separator();
+        ui.label(
+            RichText::new("Character authored groom (.pgbind / .pgdraw)")
+                .strong()
+                .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+        );
+        ui.horizontal(|ui| {
+            ui.label("Binding .pgbind");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.super_persona_groom_binding_input)
+                    .hint_text("Hair.pgbind (relative to the CharacterDocument file)"),
+            );
+            ui.label("Curves .pgdraw");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.super_persona_groom_curves_input)
+                    .hint_text("Hair.pgdraw (relative to the CharacterDocument file)"),
+            );
+        });
+        let has_groom = self.super_persona.character_authored_groom().is_some();
+        ui.horizontal(|ui| {
+            if ui.button("Set validated groom").clicked() {
+                let binding = self.super_persona_groom_binding_input.trim().to_owned();
+                let curves = self.super_persona_groom_curves_input.trim().to_owned();
+                let _ = self.set_super_persona_character_authored_groom(&binding, &curves);
+            }
+            if ui
+                .add_enabled(has_groom, egui::Button::new("Clear groom"))
+                .clicked()
+            {
+                let _ = self.clear_super_persona_character_authored_groom();
+            }
+        });
+        ui.label(
+            RichText::new(character_authored_groom_summary(
+                self.super_persona.character_authored_groom(),
             ))
             .small()
             .color(STUDIO_OBSIDIAN_TEXT_MUTED),
@@ -4464,6 +4552,175 @@ mod tests {
         assert_eq!(document.face_pose(), None);
         assert!(document.rights_ledger().is_none());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    /// The same fixed GLB digest as the Studio CharacterDocument fixture
+    /// (`studio_character_document_fixture`).
+    const STUDIO_GROOM_GLB_SHA256: &str =
+        "d52ea15ab28b6a8dbc5a7623dd23c044eaa0f6460322c22030cc6b976e365637";
+
+    fn studio_groom_packet_bytes() -> (Vec<u8>, Vec<u8>) {
+        let digest: Vec<u8> = STUDIO_GROOM_GLB_SHA256
+            .as_bytes()
+            .chunks(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect();
+        let mut binding = b"PGBIND01".to_vec();
+        binding.extend_from_slice(&digest);
+        for value in [3_u32, 1, 0, 1, 2] {
+            binding.extend(value.to_le_bytes());
+        }
+        for value in [0.5_f32, 0.25, 0.25, 0.0, 0.0, 0.0] {
+            binding.extend(value.to_le_bytes());
+        }
+        let mut curves = b"PGDRAW01".to_vec();
+        curves.extend_from_slice(&digest);
+        for value in [1_u32, 3, 0, 2, 0, 1, 2] {
+            curves.extend(value.to_le_bytes());
+        }
+        for value in [
+            0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.2, 0.3, 0.4, 0.0, 0.0, 0.0,
+            0.00003, 0.0, 0.0, 0.08, 0.00002,
+        ] {
+            curves.extend(value.to_le_bytes());
+        }
+        (binding, curves)
+    }
+
+    fn write_studio_groom_fixture(dir: &Path) {
+        let (binding, curves) = studio_groom_packet_bytes();
+        std::fs::write(dir.join("Hair.pgbind"), binding).unwrap();
+        std::fs::write(dir.join("Hair.pgdraw"), curves).unwrap();
+    }
+
+    #[test]
+    fn studio_super_persona_authored_groom_ui_roundtrips_headlessly() {
+        use super_persona::SuperPersonaProgram;
+
+        let dir = std::env::temp_dir().join(format!(
+            "foreplay-editor-studio-groom-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = SuperPersonaProgram::new_project("Studio Groom Project")
+            .unwrap()
+            .save(&dir)
+            .unwrap();
+        let document_path = studio_character_document_fixture(&dir);
+
+        let mut panel = PersonaStudioPanel::new("GroomHero");
+        let live_height = panel.session.archetype.body.measurements.height_cm;
+        panel.open_super_persona_project(&file).unwrap();
+        panel
+            .attach_super_persona_character_document(&document_path)
+            .unwrap();
+        assert_eq!(panel.super_persona.revision(), Some(1));
+        assert!(panel.super_persona.character_authored_groom().is_none());
+        assert_eq!(
+            character_authored_groom_summary(panel.super_persona.character_authored_groom()),
+            "No authored groom attached."
+        );
+
+        // Missing sidecars: error status, no revision, no file change.
+        let error = panel
+            .set_super_persona_character_authored_groom("Hair.pgbind", "Hair.pgdraw")
+            .unwrap_err();
+        assert!(error.contains("could not validate authored groom"), "{error}");
+        assert_eq!(panel.super_persona.revision(), Some(1));
+        assert!(
+            panel
+                .last_status
+                .as_deref()
+                .unwrap_or_default()
+                .contains("could not validate authored groom"),
+            "{:?}",
+            panel.last_status
+        );
+
+        write_studio_groom_fixture(&dir);
+        panel.super_persona_groom_binding_input = "Hair.pgbind".to_string();
+        panel.super_persona_groom_curves_input = "Hair.pgdraw".to_string();
+        let binding = panel.super_persona_groom_binding_input.clone();
+        let curves = panel.super_persona_groom_curves_input.clone();
+        let receipt = panel
+            .set_super_persona_character_authored_groom(&binding, &curves)
+            .unwrap();
+        assert_eq!(receipt.new_revision, 2);
+        assert_eq!(receipt.changed_components, vec!["character".to_string()]);
+        let groom = panel.super_persona.character_authored_groom().unwrap().clone();
+        assert_eq!(groom.binding_relative_path(), "Hair.pgbind");
+        assert_eq!(groom.curves_relative_path(), "Hair.pgdraw");
+        let summary =
+            character_authored_groom_summary(panel.super_persona.character_authored_groom());
+        assert!(summary.contains("Hair.pgdraw"), "{summary}");
+        assert!(summary.contains("148 B"), "{summary}");
+        assert!(summary.contains(groom.curves_sha256()), "{summary}");
+        assert!(summary.contains(groom.binding_sha256()), "{summary}");
+
+        // Auto-save committed the revision and the receipt to disk.
+        let autosaved = SuperPersonaProgram::open(&file).unwrap();
+        assert_eq!(autosaved.revision(), 2);
+        assert_eq!(
+            autosaved
+                .character_document()
+                .unwrap()
+                .authored_groom()
+                .unwrap()
+                .curves_relative_path(),
+            "Hair.pgdraw"
+        );
+
+        // Headless draw with the groom fields and summary populated.
+        panel.select_tab(PersonaStudioTab::Body);
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| panel.draw(ui));
+        assert!(!out.shapes.is_empty());
+        out.textures_delta.clear();
+
+        // Invalid outside-folder path is rejected atomically.
+        let outside = dir.parent().unwrap().join(format!(
+            "outside-studio-groom-{}-{}.pgbind",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let (binding_bytes, _curves_bytes) = studio_groom_packet_bytes();
+        std::fs::write(&outside, binding_bytes).unwrap();
+        let escaped = format!("../{}", outside.file_name().unwrap().to_string_lossy());
+        let error = panel
+            .set_super_persona_character_authored_groom(&escaped, "Hair.pgdraw")
+            .unwrap_err();
+        assert!(error.contains("under the document folder"), "{error}");
+        assert_eq!(panel.super_persona.revision(), Some(2));
+        assert!(
+            panel
+                .super_persona
+                .character_authored_groom()
+                .is_some()
+        );
+        let _ = std::fs::remove_file(&outside);
+
+        let cleared = panel
+            .clear_super_persona_character_authored_groom()
+            .unwrap();
+        assert_eq!(cleared.new_revision, 3);
+        assert!(panel.super_persona.character_authored_groom().is_none());
+        assert_eq!(
+            SuperPersonaProgram::open(&file).unwrap().revision(),
+            3,
+            "clear is auto-saved as well"
+        );
+
+        assert!(!panel.session.can_undo());
+        assert_eq!(panel.session.archetype.body.measurements.height_cm, live_height);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

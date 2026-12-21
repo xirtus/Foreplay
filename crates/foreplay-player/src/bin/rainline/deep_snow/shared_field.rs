@@ -4,9 +4,9 @@
 use super::{
     BERM_DENSITY, CELL, COLS, Field, OFFSET, PACKED_DENSITY, POWDER_DENSITY, ROWS, mud_k10, road,
 };
-use bevy_math::Vec2;
 use crate::foot_surface::{BOOT_HALF_LENGTH_M, BOOT_HALF_WIDTH_M};
 use crate::walk::PLAYER_WEIGHT_N;
+use bevy_math::Vec2;
 use foreplay_physics::xtricky_snow::seasonal::SeasonalContactResponse;
 use serde::Serialize;
 
@@ -353,8 +353,7 @@ impl Field {
             let pushed_kg = displaced_kg * collar_share;
             let packed_kg = displaced_kg - pushed_kg;
             collar_kg += pushed_kg;
-            self.cells[i].packed_m +=
-                (packed_kg / (f64::from(PACKED_DENSITY) * AREA_M2)) as f32;
+            self.cells[i].packed_m += (packed_kg / (f64::from(PACKED_DENSITY) * AREA_M2)) as f32;
             let cell = &mut self.cells[i];
             let compacted_m = cell.placed_kg / (f64::from(PACKED_DENSITY) * AREA_M2);
             let compression = (cell.placed_m - compacted_m).max(0.0) * fraction;
@@ -447,15 +446,22 @@ mod tests {
         }
         assert!((single.surface_at(point) - split.surface_at(point)).abs() < 2.0e-5);
         let split_mass_delta = (single.mass_kg() - split.mass_kg()).abs();
-        assert!(split_mass_delta < 1.0e-6, "split mass delta {split_mass_delta}");
+        assert!(
+            split_mass_delta < 1.0e-6,
+            "split mass delta {split_mass_delta}"
+        );
 
         let (_, _, mut light) = field();
         assert!(light.pack_boot(point, lane.forward, load * 0.5, time));
         assert!(single.surface_at(point) < light.surface_at(point));
         let nominal_contact = light.boot_contact(point).unwrap();
         assert!((nominal_contact.pressure_pa - NOMINAL_BOOT_PRESSURE_PA).abs() < 1.0);
-        let light_contact = light.boot_contact_loaded(point, PLAYER_WEIGHT_N * 0.45).unwrap();
-        let heavy_contact = light.boot_contact_loaded(point, PLAYER_WEIGHT_N * 1.2).unwrap();
+        let light_contact = light
+            .boot_contact_loaded(point, PLAYER_WEIGHT_N * 0.45)
+            .unwrap();
+        let heavy_contact = light
+            .boot_contact_loaded(point, PLAYER_WEIGHT_N * 1.2)
+            .unwrap();
         assert!(light_contact.penetration_m < nominal_contact.penetration_m);
         assert!(nominal_contact.penetration_m < heavy_contact.penetration_m);
     }
@@ -477,7 +483,10 @@ mod tests {
         let first_packed = first.packed_kg - initial.packed_kg;
         let second_packed = second.packed_kg - first.packed_kg;
         assert!(first_packed > 0.0 && second_packed > 0.0);
-        assert!(second_packed < first_packed, "repeated packing must harden, not keep the same bite");
+        assert!(
+            second_packed < first_packed,
+            "repeated packing must harden, not keep the same bite"
+        );
         assert!(penetration0 > penetration1 && penetration1 > penetration2);
 
         let before = serde_json::to_value(&snow).unwrap();
@@ -505,7 +514,10 @@ mod tests {
         assert!(mass_delta < 1.0e-6, "boot mass delta {mass_delta}");
         assert!(after.powder_kg < before.powder_kg);
         assert!(after.packed_kg > before.packed_kg);
-        assert!(after.berm_kg > before.berm_kg, "the displaced sole snow must build a collar");
+        assert!(
+            after.berm_kg > before.berm_kg,
+            "the displaced sole snow must build a collar"
+        );
         let ledger_delta = (after.total() - before.total()).abs();
         assert!(ledger_delta < 1.0e-6, "collar ledger delta {ledger_delta}");
 

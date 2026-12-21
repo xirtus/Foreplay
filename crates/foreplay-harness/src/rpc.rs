@@ -3465,6 +3465,8 @@ mod tests {
             "super_persona_clear_character_face_pose",
             "super_persona_set_character_rights_ledger",
             "super_persona_clear_character_rights_ledger",
+            "super_persona_set_character_authored_groom",
+            "super_persona_clear_character_authored_groom",
             "super_persona_undo",
             "super_persona_save",
         ] {
@@ -3475,7 +3477,7 @@ mod tests {
                 .iter()
                 .filter(|name| name.starts_with("super_persona_"))
                 .count(),
-            22
+            24
         );
 
         // Attach through MCP tools/call, then mutate via direct JSON-RPC.
@@ -4057,6 +4059,203 @@ mod tests {
                 .expect("reloaded rights ledger")
                 .len(),
             1
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rpc_super_persona_authored_groom_tools() {
+        fn glb(json: &[u8]) -> Vec<u8> {
+            let json_len = json.len().next_multiple_of(4);
+            let mut bytes = b"glTF".to_vec();
+            bytes.extend(2_u32.to_le_bytes());
+            bytes.extend((20 + json_len as u32).to_le_bytes());
+            bytes.extend((json_len as u32).to_le_bytes());
+            bytes.extend(b"JSON");
+            bytes.extend(json);
+            bytes.resize(20 + json_len, b' ');
+            bytes
+        }
+        fn decode_hex_digest(hex: &str) -> Vec<u8> {
+            assert!(hex.len() % 2 == 0, "even-length hex digest");
+            (0..hex.len())
+                .step_by(2)
+                .map(|index| {
+                    u8::from_str_radix(&hex[index..index + 2], 16).expect("hex digest digit")
+                })
+                .collect()
+        }
+        fn write_valid_groom(document_path: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+            let document = super_persona::CharacterDocument::open(document_path)
+                .expect("open document for groom");
+            let digest = decode_hex_digest(&document.source().sha256);
+            let mut binding = b"PGBIND01".to_vec();
+            binding.extend_from_slice(&digest);
+            for word in [3_u32, 1, 0, 1, 2] {
+                binding.extend_from_slice(&word.to_le_bytes());
+            }
+            for value in [0.5_f32, 0.25, 0.25, 0.0, 0.0, 0.0] {
+                binding.extend_from_slice(&value.to_le_bytes());
+            }
+            let mut curves = b"PGDRAW01".to_vec();
+            curves.extend_from_slice(&digest);
+            for word in [1_u32, 3, 0, 2, 0, 1, 2] {
+                curves.extend_from_slice(&word.to_le_bytes());
+            }
+            for value in [
+                0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.2, 0.3, 0.4, 0.0, 0.0,
+                0.0, 0.00003, 0.0, 0.0, 0.08, 0.00002,
+            ] {
+                curves.extend_from_slice(&value.to_le_bytes());
+            }
+            let directory = document_path.parent().expect("document parent");
+            let binding_file = directory.join("Hair.pgbind");
+            let curves_file = directory.join("Hair.pgdraw");
+            std::fs::write(&binding_file, binding).expect("write binding");
+            std::fs::write(&curves_file, curves).expect("write curves");
+            (binding_file, curves_file)
+        }
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "foreplay_harness_super_persona_groom_rpc_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let project_dir = root.join("project");
+        std::fs::create_dir_all(&project_dir).expect("create project directory");
+        super_persona::SuperPersonaProgram::new_project("Authored groom harness")
+            .expect("seed project")
+            .save(&project_dir)
+            .expect("save seed project");
+        let source = root.join("fixture/Assets/Hero GLB.glb");
+        std::fs::create_dir_all(source.parent().expect("source parent")).expect("asset dir");
+        std::fs::write(
+            &source,
+            glb(br#"{"asset":{"version":"2.0"},"extras":{"tone":"a"}}"#),
+        )
+        .expect("write GLB");
+        let document_path = root.join("fixture/Hero.persona.json");
+        let document = super_persona::CharacterDocument::create(
+            &document_path,
+            &source,
+            super_persona::CharacterSourceProvenance {
+                origin: super_persona::CharacterSourceOrigin::Humanoit,
+                label: "Harness groom RPC fixture".into(),
+            },
+        )
+        .expect("create character document");
+        let (binding_file, curves_file) = write_valid_groom(&document_path);
+        let receipt = document
+            .validated_authored_groom(&document_path, &binding_file, &curves_file)
+            .expect("validated authored groom");
+        let groom_json = serde_json::to_value(&receipt).expect("serialize groom receipt");
+        let expected_source_sha256 = document.source().sha256.clone();
+
+        let mut session = HarnessSession::new(IrScene::new("SuperPersona groom tools"));
+        session
+            .super_persona
+            .add_allowed_root(&root)
+            .expect("allowed root");
+        let path = project_dir.display().to_string();
+        let document = document_path.display().to_string();
+
+        let attached = rpc_call(
+            &mut session,
+            700,
+            "super_persona_attach_character_document",
+            json!({
+                "path": path,
+                "expected_revision": 0,
+                "character_document_path": document
+            }),
+        );
+        assert_eq!(attached["result"]["receipt"]["new_revision"], 1);
+
+        let set = rpc_call(
+            &mut session,
+            701,
+            "tools/call",
+            json!({
+                "name": "super_persona_set_character_authored_groom",
+                "arguments": {
+                    "path": path,
+                    "expected_revision": 1,
+                    "groom": groom_json,
+                    "request_id": "rpc-groom-1"
+                }
+            }),
+        );
+        let set = &set["result"]["structuredContent"];
+        assert_eq!(set["success"], true);
+        assert_eq!(set["receipt"]["new_revision"], 2);
+        assert_eq!(
+            set["program"]["character_document"]["authored_groom"]["binding"]
+                ["relative_path"],
+            "Hair.pgbind"
+        );
+        assert_eq!(
+            set["program"]["character_document"]["authored_groom"]["source_sha256"],
+            expected_source_sha256.as_str()
+        );
+
+        let mut invalid_groom = serde_json::to_value(&receipt).expect("serialize groom receipt");
+        invalid_groom["bogus"] = json!(true);
+        let invalid = rpc_call(
+            &mut session,
+            702,
+            "super_persona_set_character_authored_groom",
+            json!({
+                "path": path,
+                "expected_revision": 2,
+                "groom": invalid_groom
+            }),
+        );
+        assert!(
+            invalid["error"]["message"]
+                .as_str()
+                .expect("invalid groom error")
+                .contains("invalid CharacterGroomReceipt JSON"),
+            "unexpected invalid groom response: {invalid}"
+        );
+
+        let cleared = rpc_call(
+            &mut session,
+            703,
+            "super_persona_clear_character_authored_groom",
+            json!({"path": path, "expected_revision": 2}),
+        );
+        assert_eq!(cleared["result"]["receipt"]["new_revision"], 3);
+        assert!(cleared["result"]["program"]["character_document"]["authored_groom"].is_null());
+
+        let undo = rpc_call(
+            &mut session,
+            704,
+            "super_persona_undo",
+            json!({"path": path, "expected_revision": 3}),
+        );
+        assert_eq!(undo["result"]["receipt"]["new_revision"], 4);
+        assert_eq!(
+            undo["result"]["program"]["character_document"]["authored_groom"]["binding"]
+                ["relative_path"],
+            "Hair.pgbind"
+        );
+
+        let reloaded = super_persona::SuperPersonaProgram::open(&project_dir).expect("reload");
+        assert_eq!(reloaded.revision(), 4);
+        assert_eq!(reloaded.history().len(), 4);
+        assert_eq!(
+            reloaded
+                .character_document()
+                .expect("reloaded document")
+                .authored_groom()
+                .expect("reloaded authored groom")
+                .binding_relative_path(),
+            "Hair.pgbind"
         );
 
         let _ = std::fs::remove_dir_all(&root);

@@ -2708,6 +2708,12 @@ pub(super) fn capture_precipitation(
         (
             Season::Winter,
             vista,
+            "winter-snow-control.png",
+            PrecipitationWeather::default(),
+        ),
+        (
+            Season::Winter,
+            vista,
             "winter-snow.png",
             PrecipitationWeather {
                 snow_intensity: 0.95,
@@ -2735,6 +2741,12 @@ pub(super) fn capture_precipitation(
                 wind_mps: [4.2, 0.0, 2.05],
                 ..PrecipitationWeather::default()
             },
+        ),
+        (
+            Season::Summer,
+            vista,
+            "summer-rain-control.png",
+            PrecipitationWeather::default(),
         ),
         (
             Season::Summer,

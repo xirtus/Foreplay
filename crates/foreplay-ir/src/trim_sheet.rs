@@ -1020,7 +1020,6 @@ pub fn triangle_texel_density_px_per_m(
     ];
     let aa = a[0] * a[0] + a[1] * a[1] + a[2] * a[2];
     let bb = b[0] * b[0] + b[1] * b[1] + b[2] * b[2];
-    let ab = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let axis_u_px_per_m = 1.0 / aa.sqrt();
     let axis_v_px_per_m = 1.0 / bb.sqrt();
 

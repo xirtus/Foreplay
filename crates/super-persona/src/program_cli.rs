@@ -20,7 +20,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    CharacterDocument, CommitReceipt, SuperPersonaChange, SuperPersonaCommand, SuperPersonaProgram,
+    CharacterDocument, CharacterFacePose, CharacterGroomReceipt, CommitReceipt, RightsLedger,
+    SuperPersonaChange, SuperPersonaCommand, SuperPersonaProgram,
 };
 
 /// The editing options accepted by the `program-*` commands.
@@ -130,6 +131,39 @@ pub enum ProgramCliCommand {
         expected: u64,
         options: MutationOptions,
     },
+    SetCharacterFacePose {
+        path: PathBuf,
+        expected: u64,
+        pose: CharacterFacePose,
+        options: MutationOptions,
+    },
+    ClearCharacterFacePose {
+        path: PathBuf,
+        expected: u64,
+        options: MutationOptions,
+    },
+    SetCharacterRightsLedger {
+        path: PathBuf,
+        expected: u64,
+        ledger: RightsLedger,
+        options: MutationOptions,
+    },
+    ClearCharacterRightsLedger {
+        path: PathBuf,
+        expected: u64,
+        options: MutationOptions,
+    },
+    SetCharacterAuthoredGroom {
+        path: PathBuf,
+        expected: u64,
+        groom: CharacterGroomReceipt,
+        options: MutationOptions,
+    },
+    ClearCharacterAuthoredGroom {
+        path: PathBuf,
+        expected: u64,
+        options: MutationOptions,
+    },
     Undo {
         path: PathBuf,
         expected: u64,
@@ -210,6 +244,12 @@ pub fn is_program_command(command: &str) -> bool {
             | "program-reset-humanoit-macro"
             | "program-clear-humanoit-macro"
             | "program-publish-humanoit-macro-to-character-document"
+            | "program-set-character-face-pose"
+            | "program-clear-character-face-pose"
+            | "program-set-character-rights-ledger"
+            | "program-clear-character-rights-ledger"
+            | "program-set-character-authored-groom"
+            | "program-clear-character-authored-groom"
             | "program-undo"
     )
 }
@@ -385,6 +425,75 @@ pub fn parse_humanoit_macro_json(text: &str) -> Result<HumanoitMacroState, Strin
         .validate()
         .map_err(|error| format!("invalid humanoit macro: {error}"))?;
     Ok(state)
+}
+
+/// Parses a snake_case `CharacterFacePose` label (`neutral`, `blink`, `smile`,
+/// `jaw_open`) through the typed serde representation.
+pub fn parse_character_face_pose(text: &str) -> Result<CharacterFacePose, String> {
+    serde_json::from_value(Value::String(text.to_string()))
+        .map_err(|error| format!("invalid character face pose '{text}': {error}"))
+}
+
+/// Parses a typed `CharacterGroomReceipt` JSON object. Both the receipt and
+/// its nested payload structs deny unknown fields; the program additionally
+/// validates paths, byte bounds and the source binding before commit.
+pub fn parse_character_groom_json(text: &str) -> Result<CharacterGroomReceipt, String> {
+    let value: Value = serde_json::from_str(text)
+        .map_err(|error| format!("invalid character groom JSON: {error}"))?;
+    serde_json::from_value(value)
+        .map_err(|error| format!("invalid CharacterGroomReceipt JSON: {error}"))
+}
+
+/// Strict parser for a canonical serialized [`RightsLedger`]:
+/// `{"entries": {<asset_id>: {asset_id, license_id?, redistribution?,
+/// notice_id?, consent_id?}}}`. Unlike the plain derived serde form, unknown
+/// top-level and record fields are rejected. Key/record identity and asset-id
+/// integrity are checked by `RightsLedger::validate`. The same parser is used
+/// by the harness MCP surface.
+pub fn parse_rights_ledger_json(text: &str) -> Result<RightsLedger, String> {
+    let value: Value = serde_json::from_str(text)
+        .map_err(|error| format!("invalid rights ledger JSON: {error}"))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| "rights ledger must be a JSON object".to_string())?;
+    if let Some(key) = object.keys().find(|key| key.as_str() != "entries") {
+        return Err(format!("unknown rights ledger field '{key}'"));
+    }
+    let entries = object
+        .get("entries")
+        .ok_or_else(|| "rights ledger must contain an 'entries' object".to_string())?
+        .as_object()
+        .ok_or_else(|| "rights ledger 'entries' must be an object".to_string())?;
+    for (key, record) in entries {
+        let record = record
+            .as_object()
+            .ok_or_else(|| format!("rights ledger record '{key}' must be a JSON object"))?;
+        if let Some(field) = record.keys().find(|field| {
+            !matches!(
+                field.as_str(),
+                "asset_id" | "license_id" | "redistribution" | "notice_id" | "consent_id"
+            )
+        }) {
+            return Err(format!(
+                "unknown rights ledger record field '{field}' for asset '{key}'"
+            ));
+        }
+        let asset_id = record
+            .get("asset_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("rights ledger record '{key}' needs a string asset_id"))?;
+        if asset_id != key {
+            return Err(format!(
+                "rights ledger key '{key}' does not match record asset_id '{asset_id}'"
+            ));
+        }
+    }
+    let ledger: RightsLedger = serde_json::from_value(value)
+        .map_err(|error| format!("invalid rights ledger JSON: {error}"))?;
+    ledger
+        .validate()
+        .map_err(|error| format!("invalid rights ledger: {error}"))?;
+    Ok(ledger)
 }
 
 /// Parses one complete `program-*` argument vector (including the subcommand).
@@ -583,6 +692,81 @@ pub fn parse_program_cli_args(args: &[String]) -> Result<ProgramCliCommand, Stri
             &args[1..],
             "usage: super-persona program-publish-humanoit-macro-to-character-document <project.json> <expected-revision> [--json] [--actor <name>] [--request-id <id>]",
             |path, expected, options| ProgramCliCommand::PublishHumanoitMacroToCharacterDocument {
+                path,
+                expected,
+                options,
+            },
+        ),
+        "program-set-character-face-pose" => {
+            let (positional, options) = parse_options(&args[1..], true, command)?;
+            let [path, expected, pose] = positional.as_slice() else {
+                return Err(
+                    "usage: super-persona program-set-character-face-pose <project.json> <expected-revision> <pose> [--json] [--actor <name>] [--request-id <id>]"
+                        .to_string(),
+                );
+            };
+            Ok(ProgramCliCommand::SetCharacterFacePose {
+                path: PathBuf::from(path),
+                expected: parse_expected(expected)?,
+                pose: parse_character_face_pose(pose)?,
+                options,
+            })
+        }
+        "program-clear-character-face-pose" => parse_expected_only(
+            command,
+            &args[1..],
+            "usage: super-persona program-clear-character-face-pose <project.json> <expected-revision> [--json] [--actor <name>] [--request-id <id>]",
+            |path, expected, options| ProgramCliCommand::ClearCharacterFacePose {
+                path,
+                expected,
+                options,
+            },
+        ),
+        "program-set-character-rights-ledger" => {
+            let (positional, options) = parse_options(&args[1..], true, command)?;
+            let [path, expected, ledger] = positional.as_slice() else {
+                return Err(
+                    "usage: super-persona program-set-character-rights-ledger <project.json> <expected-revision> '<ledger-json>' [--json] [--actor <name>] [--request-id <id>]"
+                        .to_string(),
+                );
+            };
+            Ok(ProgramCliCommand::SetCharacterRightsLedger {
+                path: PathBuf::from(path),
+                expected: parse_expected(expected)?,
+                ledger: parse_rights_ledger_json(ledger)?,
+                options,
+            })
+        }
+        "program-clear-character-rights-ledger" => parse_expected_only(
+            command,
+            &args[1..],
+            "usage: super-persona program-clear-character-rights-ledger <project.json> <expected-revision> [--json] [--actor <name>] [--request-id <id>]",
+            |path, expected, options| ProgramCliCommand::ClearCharacterRightsLedger {
+                path,
+                expected,
+                options,
+            },
+        ),
+        "program-set-character-authored-groom" => {
+            let (positional, options) = parse_options(&args[1..], true, command)?;
+            let [path, expected, groom] = positional.as_slice() else {
+                return Err(
+                    "usage: super-persona program-set-character-authored-groom <project.json> <expected-revision> '<groom-json>' [--json] [--actor <name>] [--request-id <id>]"
+                        .to_string(),
+                );
+            };
+            Ok(ProgramCliCommand::SetCharacterAuthoredGroom {
+                path: PathBuf::from(path),
+                expected: parse_expected(expected)?,
+                groom: parse_character_groom_json(groom)?,
+                options,
+            })
+        }
+        "program-clear-character-authored-groom" => parse_expected_only(
+            command,
+            &args[1..],
+            "usage: super-persona program-clear-character-authored-groom <project.json> <expected-revision> [--json] [--actor <name>] [--request-id <id>]",
+            |path, expected, options| ProgramCliCommand::ClearCharacterAuthoredGroom {
                 path,
                 expected,
                 options,
@@ -962,6 +1146,75 @@ pub fn execute_program_cli_command(command: ProgramCliCommand) -> Result<String,
             expected,
             SuperPersonaCommand::PublishHumanoitMacroToCharacterDocument,
             "program-publish-humanoit-macro-to-character-document",
+            &options,
+        ),
+        ProgramCliCommand::SetCharacterFacePose {
+            path,
+            expected,
+            pose,
+            options,
+        } => open_and_commit(
+            &path,
+            expected,
+            SuperPersonaCommand::SetCharacterFacePose { pose },
+            "program-set-character-face-pose",
+            &options,
+        ),
+        ProgramCliCommand::ClearCharacterFacePose {
+            path,
+            expected,
+            options,
+        } => open_and_commit(
+            &path,
+            expected,
+            SuperPersonaCommand::ClearCharacterFacePose,
+            "program-clear-character-face-pose",
+            &options,
+        ),
+        ProgramCliCommand::SetCharacterRightsLedger {
+            path,
+            expected,
+            ledger,
+            options,
+        } => open_and_commit(
+            &path,
+            expected,
+            SuperPersonaCommand::SetCharacterRightsLedger { ledger },
+            "program-set-character-rights-ledger",
+            &options,
+        ),
+        ProgramCliCommand::ClearCharacterRightsLedger {
+            path,
+            expected,
+            options,
+        } => open_and_commit(
+            &path,
+            expected,
+            SuperPersonaCommand::ClearCharacterRightsLedger,
+            "program-clear-character-rights-ledger",
+            &options,
+        ),
+        ProgramCliCommand::SetCharacterAuthoredGroom {
+            path,
+            expected,
+            groom,
+            options,
+        } => open_and_commit(
+            &path,
+            expected,
+            SuperPersonaCommand::SetCharacterAuthoredGroom { groom },
+            "program-set-character-authored-groom",
+            &options,
+        ),
+        ProgramCliCommand::ClearCharacterAuthoredGroom {
+            path,
+            expected,
+            options,
+        } => open_and_commit(
+            &path,
+            expected,
+            SuperPersonaCommand::ClearCharacterAuthoredGroom,
+            "program-clear-character-authored-groom",
             &options,
         ),
         ProgramCliCommand::Undo {

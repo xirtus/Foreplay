@@ -473,12 +473,7 @@ impl Walking {
             return Ok(false);
         }
         if let Some(field) = shared.as_deref_mut().filter(|field| field.contains(center)) {
-            return Ok(field.pack_boot(
-                center,
-                to - from,
-                PLAYER_WEIGHT_N * 0.89,
-                SLIDE_CONTACT_S,
-            ));
+            return Ok(field.pack_boot(center, to - from, PLAYER_WEIGHT_N * 0.89, SLIDE_CONTACT_S));
         }
         let stamp = ContactStamp {
             support_id,

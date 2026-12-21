@@ -1,4 +1,4 @@
-# Studio ↔ Super Persona adoption (round 26)
+# Studio ↔ Super Persona adoption (round 27)
 
 **Snapshot:** 2026-12-21 (round 22). Scope: the Persona Studio Body tab's
 `SuperPersonaProgram` authoring path exposes **all 13 program commands**: the 9
@@ -18,8 +18,11 @@ undo/redo** (title, look, CharacterDocument, character controls, body controls,
 Humanoit macro) committed through the program ledger. Round 26 adds the other
 4 service commands (17 total): **CharacterFacePose** set (four named presets
 dropdown) / clear and **CharacterDocument rights-ledger** set (JSON path or
-inline JSON) / clear. This is component evidence, not a G0–G8 gate receipt. No
-harness or renderer consumption is added by this slice.
+inline JSON) / clear. Round 27 adds the last 2: validated **authored groom**
+(`.pgbind`/`.pgdraw` relative paths, set/clear) — **all 19**
+`SuperPersonaCommand` variants are now reachable from Studio. This is component
+evidence, not a G0–G8 gate receipt. No harness or renderer consumption is added
+by this slice.
 
 ## What is actually hooked
 
@@ -127,6 +130,30 @@ display.
        unknown/missing licences are stored as authored and left to the export
        gate. Setting an identical pose/ledger is an accepted revision with no
        changed components and no document-revision bump.
+   - **Character authored groom (.pgbind / .pgdraw)** subsection:
+     - `Binding .pgbind` TextEdit (`super_persona_groom_binding_input`) and
+       `Curves .pgdraw` TextEdit (`super_persona_groom_curves_input`): the
+       two sidecar paths **relative to the attached CharacterDocument file's
+       folder**. **Set validated groom** → `set_super_persona_character_authored_groom`
+       → `SuperPersonaSession::set_character_authored_groom` resolves both
+       against the recorded document file and calls
+       `CharacterDocument::validated_authored_groom(document_file, binding, curves)`
+       (reads the actual bytes, requires both canonical paths inside the
+       document folder, checks the document's source GLB digest/bytes, decodes
+       the full authored groom) → `SuperPersonaCommand::SetCharacterAuthoredGroom
+       { groom: CharacterGroomReceipt }`. **Clear groom** (enabled when a
+       receipt is attached) → `ClearCharacterAuthoredGroom` (sidecar files are
+       not deleted). Summary line from `character_authored_groom_summary`:
+       `Authored groom — curves {path} ({n} B, sha256 {hex}); binding {path}
+       ({n} B, sha256 {hex})`, or `No authored groom attached.`
+     - Requires an attached CharacterDocument and a document file recorded by
+       `attach_character_document` (else error, no revision). Absolute paths
+       are rejected up front; relative escapes and paths outside the document
+       folder fail inside `validated_authored_groom`. A path error, missing
+       file, tampered packet or source digest mismatch leaves the program
+       revision, document and ledger unchanged. An identical receipt is an
+       accepted revision with no changed components/document bump; a new
+       receipt advances the document's own revision.
    - **Humanoit macro** subsection (`Humanoit macro
      (foreplay.persona.humanoit-body-macro/1)`):
      - `Humanoit macro JSON` path TextEdit (`super_persona_humanoit_macro_input`)
@@ -209,8 +236,10 @@ display.
 | `ClearCharacterFacePose` | **Clear face pose** |
 | `SetCharacterRightsLedger` | `Rights ledger JSON` field (path or inline) + **Set rights ledger** |
 | `ClearCharacterRightsLedger` | **Clear rights ledger** |
+| `SetCharacterAuthoredGroom` | `Binding .pgbind` + `Curves .pgdraw` relative fields + **Set validated groom** |
+| `ClearCharacterAuthoredGroom` | **Clear groom** |
 
-All 17 `SuperPersonaCommand` variants now have a Studio UI path.
+All 19 `SuperPersonaCommand` variants now have a Studio UI path.
 
 ### Undo/redo (revision-ledger based, whole editable state — round 23)
 
@@ -255,8 +284,9 @@ SetCharacterControls, ClearCharacterDocument, PublishBodyControlsToCharacterDocu
 SetBodyControls, ResetBodyControls, ClearBodyControls, SetHumanoitMacro,
 ResetHumanoitMacro, ClearHumanoitMacro, PublishHumanoitMacroToCharacterDocument,
 SetCharacterFacePose, ClearCharacterFacePose, SetCharacterRightsLedger,
-ClearCharacterRightsLedger}` plus `SuperPersonaProgram::{open, save, apply}`.
-All 17 commands are reachable from Studio; `SuperPersonaProgram::undo` is not
+ClearCharacterRightsLedger, SetCharacterAuthoredGroom,
+ClearCharacterAuthoredGroom}` plus `SuperPersonaProgram::{open, save, apply}`.
+All 19 commands are reachable from Studio; `SuperPersonaProgram::undo` is not
 called by Studio.
 
 ### G2-4 scene placement — EditorCommand source of truth (round 22)
@@ -348,10 +378,10 @@ called by Studio.
   published externally or the document is re-attached at the on-disk revision.
   Placement is InsertNode only; node removal/movement is the editor's normal
   undo/journal or other EditorCommands, not a Super Persona command.
-- **Undo scope (round 23, applies to round 26):** Studio undo/redo restores the
+- **Undo scope (round 23, applies to round 27):** Studio undo/redo restores the
   **whole editable state** (title, look, CharacterDocument + character controls
-  + face pose + rights ledger, body controls, Humanoit macro) as new ledger
-  revisions. Residual: full `canonical_digest()` still advances with
+  + face pose + rights ledger + authored groom, body controls, Humanoit macro)
+  as new ledger revisions. Residual: full `canonical_digest()` still advances with
   revision/parent/edit_log metadata; no content digest exists. The editor
   `EditorCommand` scene journal is a separate undo stack (scene placement undo
   is not part of Super Persona undo).
@@ -361,6 +391,12 @@ called by Studio.
   redistributable-export action; the gate remains a program API. Face pose is
   the four-preset slice only (not a full skeletal pose or skinned evaluation),
   and Studio's derived MHR preview does not render the face pose.
+- **Authored-groom depth (round 27):** Studio validates and pins the receipt
+  only; it does not render the groom, generate/edit `.pgbind`/`.pgdraw`, or
+  delete sidecars on clear. Validation needs the document file path recorded by
+  `attach_character_document` (not persisted in the project). Editing a
+  sidecar after a successful set leaves the pinned receipt until re-set (and
+  scene verification will fail); Studio does not watch files.
 - **No request-id idempotency from UI:** the UI passes `None` for request ids, so
   a retried click becomes a new revision; only the CLI/harness paths use
   request ids.
@@ -382,22 +418,19 @@ called by Studio.
 
 ## Evidence
 
-Commands run (repository root, 2026-12-21 ~07:38–07:55 CST):
+Commands run (repository root, 2026-12-21 ~08:08–08:30 CST):
 
 ```text
 cargo test -p foreplay-editor --lib super_persona_session
-    test result: ok. 16 passed; 0 failed; 0 ignored   (206 filtered out)
+    test result: ok. 17 passed; 0 failed; 0 ignored   (207 filtered out)
 cargo test -p foreplay-editor --lib persona_studio
-    test result: ok. 37 passed; 0 failed; 3 ignored   (182 filtered out)
+    test result: ok. 38 passed; 0 failed; 3 ignored   (183 filtered out)
 cargo test -p foreplay-editor --lib persona
-    test result: ok. 70 passed; 0 failed; 7 ignored   (145 filtered out)
-cargo test -p super-persona
-    NOT COMPLETED at wrap time — the long metahuman_examples test was still
-    running with no failure observed (job stopped at the lead's wrap request).
-    No super-persona crate change was made in round 26; these are editor-side
-    consumption tests. The last full recorded super-persona run (round 25 doc,
-    different tree) was 83 passed, 0 failed, 1 ignored.
+    test result: ok. 72 passed; 0 failed; 7 ignored   (145 filtered out)
 ```
+
+No super-persona crate change was made in round 27; the super-persona suite was
+not rerun this round (editor-side consumption tests only).
 
 `BodyControlRegistry::len()` was 128 at that run (the 115 base controls plus the
 concurrently added `Measurements` group); the coverage test compares against the
@@ -405,7 +438,30 @@ registry length, not a hard-coded count. The 1 ignored `super-persona` test is
 the fixture-gated `humanoit_handoff` case. These are component results, not a
 G0–G8 gate receipt.
 
-Round-26 tests:
+Round-27 tests:
+
+- `super_persona_session::tests::character_authored_groom_commands_round_trip_with_validation`
+  — no document rejected; attach → missing sidecars/empty field rejected at rev
+  1; valid `.pgbind`/`.pgdraw` set → rev 2, changed `character`, receipt relative
+  paths, 84 B binding / 148 B curve packet and exact SHA-256 hashes, document
+  revision 0→1; identical set with trimmed paths → rev 3, no changed
+  components/document bump; sibling `../` path rejected ("under the document
+  folder"), absolute path rejected ("must be relative"), rev stays 3; tampered
+  curve packet rejected atomically with the old receipt retained; clear → rev
+  4 / no-op clear → rev 5; rewrite sidecars, set → rev 6, save/reopen (reload
+  rev 6 has receipt paths/bytes/hash); whole-state undo → rev 7 groom absent,
+  redo → rev 8 present.
+- `persona_studio::tests::studio_super_persona_authored_groom_ui_roundtrips_headlessly`
+  — missing sidecars → error status text and no revision; populate both fields
+  → Set validated groom rev 2 with summary containing `Hair.pgdraw`, `148 B`
+  and both SHA-256 values; auto-saved file reopened shows rev 2 + receipt;
+  headless Body-tab draw with fields/summary populated; `../` outside path
+  rejected atomically at rev 2; Clear groom rev 3 auto-saved; legacy
+  PersonaMcpSession untouched.
+- All prior 13-command, face-pose/rights (round 26), placement (round 22) and
+  whole-state undo (round 23) tests remain unchanged and pass.
+
+Round-26 tests (preserved):
 
 - `super_persona_session::tests::character_face_pose_and_rights_ledger_commands_round_trip_with_validation`
   — both commands error without an attached document; attach → SetCharacterFacePose
@@ -532,6 +588,24 @@ Round-5 tests (preserved):
   multi-control session undo/redo/reload, symmetry policy, single-control
   receipt/idempotency, stale rejection, reset-is-a-new-revision, and the
   MHR-preview tests added by the preview slice.
+
+## Files changed (round 27)
+
+- `crates/foreplay-editor/src/super_persona_session.rs`:
+  `character_authored_groom()`, `set_character_authored_groom(binding, curves)`
+  (relative paths resolved against the recorded document file, validated via
+  `CharacterDocument::validated_authored_groom`, program
+  `SetCharacterAuthoredGroom`), `clear_character_authored_groom`, plus the
+  session test and groom packet fixture.
+- `crates/foreplay-editor/src/persona_studio.rs`:
+  `super_persona_groom_binding_input` / `super_persona_groom_curves_input`
+  fields, `set_super_persona_character_authored_groom` /
+  `clear_super_persona_character_authored_groom` panel methods,
+  `character_authored_groom_summary`, the "Character authored groom
+  (.pgbind / .pgdraw)" UI block (two fields, Set validated groom / Clear groom,
+  hash/byte summary), and the headless panel test.
+- `docs/persona/studio-super-persona-adoption.md` (this file).
+- No harness/super-persona core edits.
 
 ## Files changed (round 26)
 

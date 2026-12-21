@@ -30,7 +30,7 @@ use foreplay_persona::body_controls::{BodyControlId, BodyControlState, BodyContr
 use foreplay_persona::humanoit_macro::HumanoitMacroState;
 use foreplay_persona::mhpkg_look::MhpkgLookSpec;
 use super_persona::{
-    CharacterDocument, CharacterFacePose, CommitReceipt, RightsLedger,
+    CharacterDocument, CharacterFacePose, CharacterGroomReceipt, CommitReceipt, RightsLedger,
     SUPER_PERSONA_PROJECT_FILE, SuperPersonaChange, SuperPersonaCommand,
     SuperPersonaEditableState, SuperPersonaProgram, SuperPersonaProject,
     SuperPersonaRevisionRecord,
@@ -807,6 +807,95 @@ impl SuperPersonaSession {
     /// Dispatches `SuperPersonaCommand::ClearCharacterRightsLedger`.
     pub fn clear_character_rights_ledger(&mut self) -> Result<CommitReceipt, String> {
         self.apply(SuperPersonaCommand::ClearCharacterRightsLedger, None)
+    }
+
+    /// The validated authored-groom receipt attached to the CharacterDocument,
+    /// if any.
+    #[must_use]
+    pub fn character_authored_groom(&self) -> Option<&CharacterGroomReceipt> {
+        self.program
+            .as_ref()
+            .and_then(|program| program.character_document())
+            .and_then(|document| document.authored_groom())
+    }
+
+    /// Validates the two authored-groom sidecar files through
+    /// [`CharacterDocument::validated_authored_groom`] and dispatches
+    /// `SuperPersonaCommand::SetCharacterAuthoredGroom` with the resulting
+    /// receipt.
+    ///
+    /// The paths are **relative to the attached CharacterDocument's folder**
+    /// (the document file must have been attached through
+    /// `attach_character_document`). Validation reads the actual `pgbind` and
+    /// `pgdraw` bytes, requires both to resolve inside the document folder,
+    /// checks the document's source GLB digest and decodes the authored groom
+    /// packet. Any failure returns an error and leaves the program revision,
+    /// document and ledger unchanged. No files are written.
+    pub fn set_character_authored_groom(
+        &mut self,
+        binding_relative_path: &str,
+        curves_relative_path: &str,
+    ) -> Result<CommitReceipt, String> {
+        let Some(program) = self.program.as_ref() else {
+            let message = "no Super Persona project is open".to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        };
+        let Some(document) = program.character_document().cloned() else {
+            let message = "no CharacterDocument is attached".to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        };
+        let Some(document_file) = self.character_document_path.clone() else {
+            let message =
+                "attach the CharacterDocument from its file before setting an authored groom"
+                    .to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        };
+        let binding_relative_path = binding_relative_path.trim();
+        let curves_relative_path = curves_relative_path.trim();
+        if binding_relative_path.is_empty() || curves_relative_path.is_empty() {
+            let message = "enter a .pgbind and a .pgdraw path relative to the CharacterDocument folder"
+                .to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        }
+        let binding = Path::new(binding_relative_path);
+        let curves = Path::new(curves_relative_path);
+        if binding.is_absolute() || curves.is_absolute() {
+            let message =
+                "authored groom paths must be relative to the CharacterDocument folder".to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        }
+        let Some(base) = document_file.parent() else {
+            let message = "the CharacterDocument path has no folder for authored groom sidecars"
+                .to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        };
+        let receipt = match document.validated_authored_groom(
+            &document_file,
+            &base.join(binding),
+            &base.join(curves),
+        ) {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                let message = format!("could not validate authored groom: {error}");
+                self.last_error = Some(message.clone());
+                return Err(message);
+            }
+        };
+        self.apply(
+            SuperPersonaCommand::SetCharacterAuthoredGroom { groom: receipt },
+            None,
+        )
+    }
+
+    /// Dispatches `SuperPersonaCommand::ClearCharacterAuthoredGroom`.
+    pub fn clear_character_authored_groom(&mut self) -> Result<CommitReceipt, String> {
+        self.apply(SuperPersonaCommand::ClearCharacterAuthoredGroom, None)
     }
 
     /// The on-disk CharacterDocument file last attached through
@@ -1872,6 +1961,51 @@ mod tests {
         document
     }
 
+    /// SHA-256 of the three-line GLB both Studio test fixtures write
+    /// (`{"asset":{"version":"2.0"}}`, padded to a 4-byte boundary).
+    const STUDIO_GLB_SHA256: &str =
+        "d52ea15ab28b6a8dbc5a7623dd23c044eaa0f6460322c22030cc6b976e365637";
+
+    /// The minimal valid one-curve PGBIND01/PGDRAW01 packet pair bound to the
+    /// Studio fixture GLB digest (same packet shape as the super-persona
+    /// authored-groom test). Returns (binding bytes, curve packet bytes).
+    fn studio_groom_bytes() -> (Vec<u8>, Vec<u8>) {
+        let digest: Vec<u8> = STUDIO_GLB_SHA256
+            .as_bytes()
+            .chunks(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect();
+        let mut binding = b"PGBIND01".to_vec();
+        binding.extend_from_slice(&digest);
+        for value in [3_u32, 1, 0, 1, 2] {
+            binding.extend(value.to_le_bytes());
+        }
+        for value in [0.5_f32, 0.25, 0.25, 0.0, 0.0, 0.0] {
+            binding.extend(value.to_le_bytes());
+        }
+        let mut curves = b"PGDRAW01".to_vec();
+        curves.extend_from_slice(&digest);
+        for value in [1_u32, 3, 0, 2, 0, 1, 2] {
+            curves.extend(value.to_le_bytes());
+        }
+        for value in [
+            0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.2, 0.3, 0.4, 0.0, 0.0, 0.0,
+            0.00003, 0.0, 0.0, 0.08, 0.00002,
+        ] {
+            curves.extend(value.to_le_bytes());
+        }
+        (binding, curves)
+    }
+
+    fn write_studio_groom(dir: &Path) -> (PathBuf, PathBuf, Vec<u8>, Vec<u8>) {
+        let (binding, curves) = studio_groom_bytes();
+        let binding_path = dir.join("Hair.pgbind");
+        let curves_path = dir.join("Hair.pgdraw");
+        fs::write(&binding_path, &binding).unwrap();
+        fs::write(&curves_path, &curves).unwrap();
+        (binding_path, curves_path, binding, curves)
+    }
+
     #[test]
     fn program_commands_cover_title_character_document_controls_and_publish() {
         let (dir, file) = saved_project("commands");
@@ -2862,5 +2996,163 @@ mod tests {
                 .as_deref(),
             Some("LicenseRef-Foreplay-Original")
         );
+    }
+
+
+    #[test]
+    fn character_authored_groom_commands_round_trip_with_validation() {
+        let (dir, file) = saved_project("authored-groom");
+        let document_path = studio_character_document(&dir.path);
+        let mut session = SuperPersonaSession::open(&file).unwrap();
+
+        let error = session
+            .set_character_authored_groom("Hair.pgbind", "Hair.pgdraw")
+            .unwrap_err();
+        assert!(
+            error.contains("no CharacterDocument is attached"),
+            "{error}"
+        );
+        assert_eq!(session.revision(), Some(0));
+
+        session.attach_character_document(&document_path).unwrap();
+        assert_eq!(session.revision(), Some(1));
+        assert!(session.character_authored_groom().is_none());
+
+        // Missing sidecars / empty fields fail before any revision is created.
+        let error = session
+            .set_character_authored_groom("Hair.pgbind", "Hair.pgdraw")
+            .unwrap_err();
+        assert!(error.contains("could not validate authored groom"), "{error}");
+        let error = session
+            .set_character_authored_groom("", "Hair.pgdraw")
+            .unwrap_err();
+        assert!(error.contains("enter a .pgbind"), "{error}");
+        assert_eq!(session.revision(), Some(1));
+
+        let (_binding_path, _curves_path, binding_bytes, curve_bytes) =
+            write_studio_groom(&dir.path);
+        let receipt = session
+            .set_character_authored_groom("Hair.pgbind", "Hair.pgdraw")
+            .unwrap();
+        assert_eq!(receipt.new_revision, 2);
+        assert_eq!(receipt.changed_components, vec!["character".to_string()]);
+        let groom = session.character_authored_groom().unwrap().clone();
+        assert_eq!(groom.binding_relative_path(), "Hair.pgbind");
+        assert_eq!(groom.curves_relative_path(), "Hair.pgdraw");
+        assert_eq!(groom.binding_bytes(), binding_bytes.len() as u64);
+        assert_eq!(groom.curves_bytes(), curve_bytes.len() as u64);
+        assert_eq!(
+            groom.binding_sha256(),
+            "abc289582696c2b1283279b148d19294377e0b65284b05cac66b088b7a65087b"
+        );
+        assert_eq!(
+            groom.curves_sha256(),
+            "2bce795e62c58edbd2ef929ee2b86d131676f709d6b9934d8495db186efecf10"
+        );
+        assert_eq!(
+            session
+                .program()
+                .unwrap()
+                .character_document()
+                .unwrap()
+                .revision(),
+            1
+        );
+
+        // Identical set (with surrounding whitespace trimmed) is a new program
+        // revision with no changed components and no document bump.
+        let same = session
+            .set_character_authored_groom(" Hair.pgbind ", " Hair.pgdraw ")
+            .unwrap();
+        assert_eq!(same.new_revision, 3);
+        assert!(same.changed_components.is_empty());
+        assert_eq!(
+            session
+                .program()
+                .unwrap()
+                .character_document()
+                .unwrap()
+                .revision(),
+            1
+        );
+
+        // A sibling file outside the document folder is rejected atomically:
+        // relative escape and an absolute path both fail with no revision.
+        let outside = dir.path.parent().unwrap().join(format!(
+            "outside-groom-{}-{}.pgbind",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::write(&outside, &binding_bytes).unwrap();
+        let escaped = format!("../{}", outside.file_name().unwrap().to_string_lossy());
+        let error = session
+            .set_character_authored_groom(&escaped, "Hair.pgdraw")
+            .unwrap_err();
+        assert!(error.contains("under the document folder"), "{error}");
+        assert_eq!(session.revision(), Some(3));
+        let error = session
+            .set_character_authored_groom(outside.to_string_lossy().as_ref(), "Hair.pgdraw")
+            .unwrap_err();
+        assert!(error.contains("must be relative"), "{error}");
+        assert_eq!(session.revision(), Some(3));
+
+        // A tampered curve packet is rejected atomically and the attached
+        // groom receipt stays at the previously validated value.
+        let curves_path = dir.path.join("Hair.pgdraw");
+        let mut tampered = fs::read(&curves_path).unwrap();
+        tampered.extend_from_slice(b"x");
+        fs::write(&curves_path, tampered).unwrap();
+        let error = session
+            .set_character_authored_groom("Hair.pgbind", "Hair.pgdraw")
+            .unwrap_err();
+        assert!(error.contains("could not validate authored groom"), "{error}");
+        assert_eq!(session.revision(), Some(3));
+        assert_eq!(
+            session.character_authored_groom().unwrap().curves_relative_path(),
+            "Hair.pgdraw"
+        );
+        let _ = fs::remove_file(&outside);
+
+        let cleared = session.clear_character_authored_groom().unwrap();
+        assert_eq!(cleared.new_revision, 4);
+        assert!(session.character_authored_groom().is_none());
+        let noop = session.clear_character_authored_groom().unwrap();
+        assert!(noop.changed_components.is_empty());
+        assert_eq!(session.revision(), Some(5));
+
+        // Rewrite the valid sidecars, set again, save and reopen: the receipt
+        // is persisted with its relative paths, byte counts and hashes.
+        write_studio_groom(&dir.path);
+        let set_again = session
+            .set_character_authored_groom("Hair.pgbind", "Hair.pgdraw")
+            .unwrap();
+        assert_eq!(set_again.new_revision, 6);
+        assert_eq!(set_again.changed_components, vec!["character".to_string()]);
+        session.save().unwrap();
+        let reloaded = SuperPersonaProgram::open(&file).unwrap();
+        assert_eq!(reloaded.revision(), 6);
+        let groom = reloaded
+            .character_document()
+            .unwrap()
+            .authored_groom()
+            .unwrap();
+        assert_eq!(groom.binding_relative_path(), "Hair.pgbind");
+        assert_eq!(groom.curves_relative_path(), "Hair.pgdraw");
+        assert_eq!(groom.curves_bytes(), curve_bytes.len() as u64);
+        assert_eq!(
+            groom.curves_sha256(),
+            "2bce795e62c58edbd2ef929ee2b86d131676f709d6b9934d8495db186efecf10"
+        );
+
+        // Whole-state undo restores the state before the set (groom absent).
+        let undo = session.undo().unwrap();
+        assert_eq!(undo.new_revision, 7);
+        assert!(session.character_authored_groom().is_none());
+        let redo = session.redo().unwrap();
+        assert_eq!(redo.new_revision, 8);
+        assert!(session.character_authored_groom().is_some());
     }
 }

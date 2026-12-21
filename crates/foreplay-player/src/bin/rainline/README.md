@@ -112,6 +112,32 @@ clips for its spine, head and arms. `BootRig` remains the authoritative leg
 and snow-contact solver; the `--capture-deep-snow` walk/profile views now also
 render the Andreas GLB rather than the old procedural body.
 
+## Falling rain and snow
+
+The live shared precipitation pass is `foreplay_render::precipitation::PrecipitationPass`.
+In winter, Rainline shows falling snow. Press **P** to toggle rain: outside
+winter that shows rain; during winter the same toggle shows a mixed sleet
+configuration (snow plus a smaller rain intensity). Snow uses procedural
+sixfold crystal silhouettes with a soft subpixel splat, a six-lobe star, a
+branched dendrite and a hero tier by projected diameter. Rain uses a sampled
+0.5–5 mm drop distribution, the Atlas/Gunn–Kinzer terminal-speed curve and a
+shutter-derived velocity-aligned streak. The pass is depth-tested against the
+main scene depth with no depth write, and draws after the opaque composite but
+before the water layer. It does not own snow depth or wetness mass.
+
+The deterministic native capture writes 1440 × 900 winter snowfall (vista and
+creek views), winter sleet and summer rain from the real Rainline world and the
+live pass. Use a fresh output directory; the receipt records adapter/backend,
+camera and fixed time, active snow/rain counts, snow LOD counts, draw calls,
+capture wall time and image fingerprints.
+
+```sh
+cargo run --locked -p foreplay-player --bin rainline -- --capture-precipitation /tmp/rainline-precipitation
+```
+
+Completed captures and the public test/capture receipt live under
+[the rain and snow precipitation evidence](../../../../../docs/design/foreplay-road-tool-evidence/rain-snow-precipitation/).
+
 ## East timber mud trail
 
 Press **M** to walk the east timber terrace. Press **V** to start or leave

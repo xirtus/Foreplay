@@ -25,11 +25,12 @@ use foreplay_persona::body_controls::{BodyControlRegistry, BodyControlState};
 use foreplay_persona::mhpkg_look::MhpkgLookSpec;
 use serde_json::{Map, Value, json};
 use super_persona::program_cli::{
-    ProgramSummary, parse_body_controls_json, parse_humanoit_macro_json,
+    ProgramSummary, parse_body_controls_json, parse_character_face_pose,
+    parse_character_groom_json, parse_humanoit_macro_json, parse_rights_ledger_json,
 };
 use super_persona::{
-    CharacterDocument, CharacterFacePose, CommitReceipt, RightsLedger, SUPER_PERSONA_PROJECT_FILE,
-    SuperPersonaChange, SuperPersonaCommand, SuperPersonaError, SuperPersonaProgram,
+    CharacterDocument, CommitReceipt, SUPER_PERSONA_PROJECT_FILE, SuperPersonaChange,
+    SuperPersonaCommand, SuperPersonaError, SuperPersonaProgram,
 };
 
 /// Default actor recorded in revision receipts when a request omits `actor`.
@@ -43,7 +44,7 @@ fn default_allowed_root() -> PathBuf {
     std::env::temp_dir().join("foreplay_harness_super_persona")
 }
 
-const METHODS: [&str; 22] = [
+const METHODS: [&str; 24] = [
     "super_persona_show",
     "super_persona_set_title",
     "super_persona_replace_look",
@@ -64,6 +65,8 @@ const METHODS: [&str; 22] = [
     "super_persona_clear_character_face_pose",
     "super_persona_set_character_rights_ledger",
     "super_persona_clear_character_rights_ledger",
+    "super_persona_set_character_authored_groom",
+    "super_persona_clear_character_authored_groom",
     "super_persona_undo",
     "super_persona_save",
 ];
@@ -429,6 +432,41 @@ pub fn schemas() -> Vec<Value> {
         }),
         &["ledger"],
     );
+    let character_groom_schema = mutation(
+        json!({
+            "groom": {
+                "type": "object",
+                "description": "Typed CharacterGroomReceipt JSON. Receipt and nested binding/curves payloads deny unknown fields; the program validates portable relative paths, digests, byte bounds and source_sha256/source_bytes against the attached document's source before commit.",
+                "properties": {
+                    "binding": {
+                        "type": "object",
+                        "properties": {
+                            "relative_path": {"type": "string"},
+                            "sha256": {"type": "string"},
+                            "bytes": {"type": "integer", "minimum": 0}
+                        },
+                        "required": ["relative_path", "sha256", "bytes"],
+                        "additionalProperties": false
+                    },
+                    "curves": {
+                        "type": "object",
+                        "properties": {
+                            "relative_path": {"type": "string"},
+                            "sha256": {"type": "string"},
+                            "bytes": {"type": "integer", "minimum": 0}
+                        },
+                        "required": ["relative_path", "sha256", "bytes"],
+                        "additionalProperties": false
+                    },
+                    "source_sha256": {"type": "string"},
+                    "source_bytes": {"type": "integer", "minimum": 1}
+                },
+                "required": ["binding", "curves"],
+                "additionalProperties": false
+            }
+        }),
+        &["groom"],
+    );
     let simple_schema = || mutation(json!({}), &[]);
     vec![
         json!({
@@ -538,6 +576,16 @@ pub fn schemas() -> Vec<Value> {
             "inputSchema": simple_schema()
         }),
         json!({
+            "name": "super_persona_set_character_authored_groom",
+            "description": "Apply one revision-checked SetCharacterAuthoredGroom command attaching a typed, source-validated CharacterGroomReceipt to the attached CharacterDocument and persist the project.",
+            "inputSchema": character_groom_schema
+        }),
+        json!({
+            "name": "super_persona_clear_character_authored_groom",
+            "description": "Apply one revision-checked ClearCharacterAuthoredGroom command removing the attached CharacterDocument's authored-groom receipt, and persist the project.",
+            "inputSchema": simple_schema()
+        }),
+        json!({
             "name": "super_persona_undo",
             "description": "Create the next revision whose content equals the state before the most recent committed revision, persist it and return the receipt and summary. Undo has no request id and records actor 'undo'.",
             "inputSchema": {
@@ -614,57 +662,6 @@ fn optional_request_id(
         Some(Value::String(_)) => Err(format!("{method}: 'request_id' must not be empty")),
         Some(_) => Err(format!("{method}: 'request_id' must be a string")),
     }
-}
-
-/// Strict parser for a canonical serialized [`RightsLedger`]:
-/// `{"entries": {<asset_id>: {asset_id, license_id?, redistribution?,
-/// notice_id?, consent_id?}}}`. Unlike the plain derived serde form, unknown
-/// top-level and record fields are rejected. Key/record identity and asset-id
-/// integrity are checked by `RightsLedger::validate`.
-pub fn parse_rights_ledger_json(text: &str) -> Result<RightsLedger, String> {
-    let value: Value = serde_json::from_str(text)
-        .map_err(|error| format!("invalid rights ledger JSON: {error}"))?;
-    let object = value
-        .as_object()
-        .ok_or_else(|| "rights ledger must be a JSON object".to_string())?;
-    if let Some(key) = object.keys().find(|key| key.as_str() != "entries") {
-        return Err(format!("unknown rights ledger field '{key}'"));
-    }
-    let entries = object
-        .get("entries")
-        .ok_or_else(|| "rights ledger must contain an 'entries' object".to_string())?
-        .as_object()
-        .ok_or_else(|| "rights ledger 'entries' must be an object".to_string())?;
-    for (key, record) in entries {
-        let record = record
-            .as_object()
-            .ok_or_else(|| format!("rights ledger record '{key}' must be a JSON object"))?;
-        if let Some(field) = record.keys().find(|field| {
-            !matches!(
-                field.as_str(),
-                "asset_id" | "license_id" | "redistribution" | "notice_id" | "consent_id"
-            )
-        }) {
-            return Err(format!(
-                "unknown rights ledger record field '{field}' for asset '{key}'"
-            ));
-        }
-        let asset_id = record
-            .get("asset_id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("rights ledger record '{key}' needs a string asset_id"))?;
-        if asset_id != key {
-            return Err(format!(
-                "rights ledger key '{key}' does not match record asset_id '{asset_id}'"
-            ));
-        }
-    }
-    let ledger: RightsLedger = serde_json::from_value(value)
-        .map_err(|error| format!("invalid rights ledger JSON: {error}"))?;
-    ledger
-        .validate()
-        .map_err(|error| format!("invalid rights ledger: {error}"))?;
-    Ok(ledger)
 }
 
 fn show_value(path: &Path, program: &SuperPersonaProgram) -> Value {
@@ -1235,8 +1232,11 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
             let pose_value = object
                 .get("pose")
                 .ok_or_else(|| format!("{method}: missing 'pose'"))?;
-            let pose: CharacterFacePose = serde_json::from_value(pose_value.clone())
-                .map_err(|error| format!("{method}: invalid character face pose: {error}"))?;
+            let pose_text = pose_value
+                .as_str()
+                .ok_or_else(|| format!("{method}: 'pose' must be a string"))?;
+            let pose = parse_character_face_pose(pose_text)
+                .map_err(|error| format!("{method}: {error}"))?;
             let actor = optional_actor(method, object)?;
             let request_id = optional_request_id(method, object)?;
             let path = state.resolve_project_file(method, &raw_path)?;
@@ -1326,6 +1326,57 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 request_id.as_deref(),
             )
         }
+        "super_persona_set_character_authored_groom" => {
+            allow_keys(
+                method,
+                object,
+                &["path", "expected_revision", "groom", "actor", "request_id"],
+            )?;
+            let raw_path = required_string(method, object, "path")?;
+            let expected = required_revision(method, object)?;
+            let groom_value = object
+                .get("groom")
+                .ok_or_else(|| format!("{method}: missing 'groom'"))?;
+            let groom = parse_character_groom_json(&groom_value.to_string())
+                .map_err(|error| format!("{method}: {error}"))?;
+            let actor = optional_actor(method, object)?;
+            let request_id = optional_request_id(method, object)?;
+            let path = state.resolve_project_file(method, &raw_path)?;
+            let mut program =
+                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+            apply_and_save(
+                method,
+                &path,
+                &mut program,
+                expected,
+                SuperPersonaCommand::SetCharacterAuthoredGroom { groom },
+                &actor,
+                request_id.as_deref(),
+            )
+        }
+        "super_persona_clear_character_authored_groom" => {
+            allow_keys(
+                method,
+                object,
+                &["path", "expected_revision", "actor", "request_id"],
+            )?;
+            let raw_path = required_string(method, object, "path")?;
+            let expected = required_revision(method, object)?;
+            let actor = optional_actor(method, object)?;
+            let request_id = optional_request_id(method, object)?;
+            let path = state.resolve_project_file(method, &raw_path)?;
+            let mut program =
+                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+            apply_and_save(
+                method,
+                &path,
+                &mut program,
+                expected,
+                SuperPersonaCommand::ClearCharacterAuthoredGroom,
+                &actor,
+                request_id.as_deref(),
+            )
+        }
         "super_persona_undo" => {
             allow_keys(method, object, &["path", "expected_revision"])?;
             let raw_path = required_string(method, object, "path")?;
@@ -1380,7 +1431,8 @@ mod tests {
     use foreplay_persona::humanoit_macro::{HumanoitMacroId, HumanoitMacroState};
     use std::time::{SystemTime, UNIX_EPOCH};
     use super_persona::{
-        CharacterSourceOrigin, CharacterSourceProvenance, RedistributionClass, RightsRecord,
+        CharacterSourceOrigin, CharacterSourceProvenance, RedistributionClass, RightsLedger,
+        RightsRecord,
     };
 
     fn glb_bytes(json: &[u8]) -> Vec<u8> {
@@ -1424,6 +1476,46 @@ mod tests {
         )
         .expect("create character document");
         document
+    }
+
+    fn decode_hex_digest(hex: &str) -> Vec<u8> {
+        assert!(hex.len() % 2 == 0, "even-length hex digest");
+        (0..hex.len())
+            .step_by(2)
+            .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).expect("hex digest digit"))
+            .collect()
+    }
+
+    /// Writes the minimal valid PGBIND01/PGDRAW01 sidecar pair under the
+    /// document folder and returns their paths.
+    fn write_valid_authored_groom(document_path: &Path) -> (PathBuf, PathBuf) {
+        let document = CharacterDocument::open(document_path).expect("open document for groom");
+        let digest = decode_hex_digest(&document.source().sha256);
+        let mut binding = b"PGBIND01".to_vec();
+        binding.extend_from_slice(&digest);
+        for word in [3_u32, 1, 0, 1, 2] {
+            binding.extend_from_slice(&word.to_le_bytes());
+        }
+        for value in [0.5_f32, 0.25, 0.25, 0.0, 0.0, 0.0] {
+            binding.extend_from_slice(&value.to_le_bytes());
+        }
+        let mut curves = b"PGDRAW01".to_vec();
+        curves.extend_from_slice(&digest);
+        for word in [1_u32, 3, 0, 2, 0, 1, 2] {
+            curves.extend_from_slice(&word.to_le_bytes());
+        }
+        for value in [
+            0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.2, 0.3, 0.4, 0.0, 0.0, 0.0, 0.00003,
+            0.0, 0.0, 0.08, 0.00002,
+        ] {
+            curves.extend_from_slice(&value.to_le_bytes());
+        }
+        let directory = document_path.parent().expect("document parent");
+        let binding_file = directory.join("Hair.pgbind");
+        let curves_file = directory.join("Hair.pgdraw");
+        fs::write(&binding_file, binding).expect("write binding sidecar");
+        fs::write(&curves_file, curves).expect("write curves sidecar");
+        (binding_file, curves_file)
     }
 
     fn temp_dir(label: &str) -> PathBuf {
@@ -2051,6 +2143,168 @@ mod tests {
         let after_failures = dispatch(&state, "super_persona_show", &json!({"path": path}))
             .expect("show after failures");
         assert_eq!(after_failures["program"]["revision"], 8);
+    }
+
+    #[test]
+    fn character_authored_groom_commands_roundtrip() {
+        let allowed = temp_dir("authored_groom");
+        let project_dir = allowed.join("project");
+        fs::create_dir_all(&project_dir).expect("project dir");
+        SuperPersonaProgram::new_project("Authored groom")
+            .expect("new project")
+            .save(&project_dir)
+            .expect("save project");
+        let document_path = character_fixture(&allowed);
+        let (binding_file, curves_file) = write_valid_authored_groom(&document_path);
+        let document = CharacterDocument::open(&document_path).expect("open document");
+        let receipt = document
+            .validated_authored_groom(&document_path, &binding_file, &curves_file)
+            .expect("validated authored groom");
+        let groom_json = serde_json::to_value(&receipt).expect("serialize groom receipt");
+        let state = SuperPersonaMcp::with_allowed_roots(vec![allowed.clone()]);
+        let path = project_dir.display().to_string();
+        let document_string = document_path.display().to_string();
+
+        let no_document = dispatch(
+            &state,
+            "super_persona_set_character_authored_groom",
+            &json!({
+                "path": path,
+                "expected_revision": 0,
+                "groom": groom_json
+            }),
+        )
+        .expect_err("authored groom needs an attached character document");
+        assert!(
+            no_document.contains("no character document is attached"),
+            "{no_document}"
+        );
+
+        let attached = dispatch(
+            &state,
+            "super_persona_attach_character_document",
+            &json!({
+                "path": path,
+                "expected_revision": 0,
+                "character_document_path": document_string
+            }),
+        )
+        .expect("attach character document");
+        assert_eq!(attached["receipt"]["new_revision"], 1);
+
+        let set = dispatch(
+            &state,
+            "super_persona_set_character_authored_groom",
+            &json!({
+                "path": path,
+                "expected_revision": 1,
+                "groom": groom_json,
+                "actor": "groom-test",
+                "request_id": "groom-set-1"
+            }),
+        )
+        .expect("set authored groom");
+        assert_eq!(set["receipt"]["new_revision"], 2);
+        assert_eq!(set["receipt"]["changed_components"], json!(["character"]));
+        assert_eq!(
+            set["program"]["character_document"]["authored_groom"]["binding"]["relative_path"],
+            "Hair.pgbind"
+        );
+        assert_eq!(
+            set["program"]["character_document"]["authored_groom"]["curves"]["relative_path"],
+            "Hair.pgdraw"
+        );
+        assert_eq!(
+            set["program"]["character_document"]["authored_groom"]["source_sha256"],
+            document.source().sha256.as_str()
+        );
+        assert_eq!(set["program"]["character_document"]["revision"], 1);
+
+        let replay = dispatch(
+            &state,
+            "super_persona_set_character_authored_groom",
+            &json!({
+                "path": path,
+                "expected_revision": 1,
+                "groom": serde_json::to_value(&receipt).expect("serialize groom receipt"),
+                "actor": "groom-test",
+                "request_id": "groom-set-1"
+            }),
+        )
+        .expect("replay authored groom");
+        assert_eq!(replay["receipt"], set["receipt"]);
+        assert_eq!(replay["program"]["revision"], 2);
+
+        let mut unknown_field = serde_json::to_value(&receipt).expect("serialize groom receipt");
+        unknown_field["bogus"] = json!(true);
+        let invalid = dispatch(
+            &state,
+            "super_persona_set_character_authored_groom",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "groom": unknown_field
+            }),
+        )
+        .expect_err("unknown groom receipt field must be rejected");
+        assert!(
+            invalid.contains("invalid CharacterGroomReceipt JSON"),
+            "{invalid}"
+        );
+
+        let mut forged_source = serde_json::to_value(&receipt).expect("serialize groom receipt");
+        forged_source["source_sha256"] = json!("f".repeat(64));
+        let source_mismatch = dispatch(
+            &state,
+            "super_persona_set_character_authored_groom",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "groom": forged_source
+            }),
+        )
+        .expect_err("source mismatch must be rejected");
+        assert!(
+            source_mismatch.to_lowercase().contains("source"),
+            "{source_mismatch}"
+        );
+        let after_failures = dispatch(&state, "super_persona_show", &json!({"path": path}))
+            .expect("show after rejected grooms");
+        assert_eq!(after_failures["program"]["revision"], 2);
+
+        let cleared = dispatch(
+            &state,
+            "super_persona_clear_character_authored_groom",
+            &json!({"path": path, "expected_revision": 2}),
+        )
+        .expect("clear authored groom");
+        assert_eq!(cleared["receipt"]["new_revision"], 3);
+        assert!(cleared["program"]["character_document"]["authored_groom"].is_null());
+
+        let undo = dispatch(
+            &state,
+            "super_persona_undo",
+            &json!({"path": path, "expected_revision": 3}),
+        )
+        .expect("undo authored groom clear");
+        assert_eq!(undo["receipt"]["new_revision"], 4);
+        assert_eq!(
+            undo["program"]["character_document"]["authored_groom"]["binding"]["relative_path"],
+            "Hair.pgbind"
+        );
+
+        let reloaded = SuperPersonaProgram::open(&project_dir).expect("reload project");
+        assert_eq!(reloaded.revision(), 4);
+        assert_eq!(reloaded.history().len(), 4);
+        assert_eq!(
+            reloaded
+                .character_document()
+                .expect("reloaded document")
+                .authored_groom()
+                .expect("reloaded authored groom")
+                .binding_relative_path(),
+            "Hair.pgbind"
+        );
     }
 
     #[test]

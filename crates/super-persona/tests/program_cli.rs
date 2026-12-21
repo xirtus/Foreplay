@@ -84,6 +84,41 @@ fn glb(json: &[u8]) -> Vec<u8> {
     bytes
 }
 
+fn decode_hex_digest(hex: &str) -> Vec<u8> {
+    assert!(hex.len() % 2 == 0, "even-length hex digest");
+    (0..hex.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).expect("hex digest digit"))
+        .collect()
+}
+
+fn write_valid_authored_groom(document_path: &Path) {
+    let document = CharacterDocument::open(document_path).expect("open document for groom");
+    let digest = decode_hex_digest(&document.source().sha256);
+    let mut binding = b"PGBIND01".to_vec();
+    binding.extend_from_slice(&digest);
+    for word in [3_u32, 1, 0, 1, 2] {
+        binding.extend_from_slice(&word.to_le_bytes());
+    }
+    for value in [0.5_f32, 0.25, 0.25, 0.0, 0.0, 0.0] {
+        binding.extend_from_slice(&value.to_le_bytes());
+    }
+    let mut curves = b"PGDRAW01".to_vec();
+    curves.extend_from_slice(&digest);
+    for word in [1_u32, 3, 0, 2, 0, 1, 2] {
+        curves.extend_from_slice(&word.to_le_bytes());
+    }
+    for value in [
+        0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.2, 0.3, 0.4, 0.0, 0.0, 0.0,
+        0.00003, 0.0, 0.0, 0.08, 0.00002,
+    ] {
+        curves.extend_from_slice(&value.to_le_bytes());
+    }
+    let directory = document_path.parent().expect("document parent");
+    fs::write(directory.join("Hair.pgbind"), binding).expect("write binding");
+    fs::write(directory.join("Hair.pgdraw"), curves).expect("write curves");
+}
+
 #[test]
 fn program_show_set_title_json_receipt_and_cli_errors() {
     let temp = TempDir::new("title");
@@ -720,7 +755,7 @@ fn program_replace_look_cli_accepts_typed_file_and_replays() {
 }
 
 #[test]
-fn program_cli_help_lists_all_sixteen_program_subcommands_and_parses_usage() {
+fn program_cli_help_lists_all_program_subcommands_and_parses_usage() {
     let temp = TempDir::new("help");
     let path = save_new_program(&temp.path, "Help CLI");
     let path_str = path.to_str().unwrap();
@@ -744,6 +779,12 @@ fn program_cli_help_lists_all_sixteen_program_subcommands_and_parses_usage() {
         "program-reset-humanoit-macro",
         "program-clear-humanoit-macro",
         "program-publish-humanoit-macro-to-character-document",
+        "program-set-character-face-pose",
+        "program-clear-character-face-pose",
+        "program-set-character-rights-ledger",
+        "program-clear-character-rights-ledger",
+        "program-set-character-authored-groom",
+        "program-clear-character-authored-groom",
         "program-undo",
     ] {
         assert!(help.contains(command), "--help missing {command}");
@@ -778,4 +819,219 @@ fn program_cli_help_lists_all_sixteen_program_subcommands_and_parses_usage() {
         String::from_utf8_lossy(&bad_macro.stderr).contains("unknown humanoit macro")
     );
     assert_eq!(SuperPersonaProgram::open(&path).unwrap().revision(), 0);
+}
+
+#[test]
+fn program_round24_to_26_character_commands_cli_roundtrip() {
+    let temp = TempDir::new("round24-26");
+    let character_dir = temp.path.join("character");
+    fs::create_dir_all(&character_dir).unwrap();
+    let glb_path = character_dir.join("Hero.glb");
+    fs::write(
+        &glb_path,
+        glb(br#"{"asset":{"version":"2.0"},"extras":{"tone":"cli-round26"}}"#),
+    )
+    .unwrap();
+    let document_path = character_dir.join("Hero.persona.json");
+    let document = CharacterDocument::create(
+        &document_path,
+        &glb_path,
+        CharacterSourceProvenance {
+            origin: CharacterSourceOrigin::Humanoit,
+            label: "CLI round 24-26 character".into(),
+        },
+    )
+    .unwrap();
+    write_valid_authored_groom(&document_path);
+    let binding_file = character_dir.join("Hair.pgbind");
+    let curves_file = character_dir.join("Hair.pgdraw");
+    let groom_receipt = document
+        .validated_authored_groom(&document_path, &binding_file, &curves_file)
+        .expect("validated groom receipt");
+    let groom_json = serde_json::to_string(&groom_receipt).expect("serialize groom receipt");
+
+    let mut ledger = super_persona::RightsLedger::new();
+    ledger.insert(super_persona::RightsRecord::new(
+        "assets/hero.glb",
+        "LicenseRef-Foreplay-Original",
+        super_persona::RedistributionClass::Redistributable,
+    ));
+    let ledger_json = serde_json::to_string(&ledger).expect("serialize rights ledger");
+
+    let path = save_new_program(&temp.path, "Round 24-26 CLI");
+    let path_str = path.to_str().unwrap();
+    let document_str = document_path.to_str().unwrap();
+
+    let attached = succeed_json(&strings(&[
+        "program-attach-character",
+        path_str,
+        "0",
+        document_str,
+        "--json",
+    ]));
+    assert_eq!(attached["receipt"]["new_revision"].as_u64(), Some(1));
+
+    let pose = succeed_json(&strings(&[
+        "program-set-character-face-pose",
+        path_str,
+        "1",
+        "smile",
+        "--json",
+        "--actor",
+        "pose-cli",
+        "--request-id",
+        "pose-cli-1",
+    ]));
+    assert_eq!(pose["command"], "program-set-character-face-pose");
+    assert_eq!(pose["receipt"]["new_revision"].as_u64(), Some(2));
+    assert_eq!(
+        pose["program"]["character_document"]["face_pose"],
+        "smile"
+    );
+
+    let pose_replay = succeed_json(&strings(&[
+        "program-set-character-face-pose",
+        path_str,
+        "1",
+        "smile",
+        "--json",
+        "--actor",
+        "pose-cli",
+        "--request-id",
+        "pose-cli-1",
+    ]));
+    assert_eq!(pose_replay["receipt"], pose["receipt"]);
+    assert_eq!(pose_replay["program"]["revision"].as_u64(), Some(2));
+
+    let cleared_pose = succeed_json(&strings(&[
+        "program-clear-character-face-pose",
+        path_str,
+        "2",
+        "--json",
+    ]));
+    assert_eq!(cleared_pose["receipt"]["new_revision"].as_u64(), Some(3));
+    assert!(cleared_pose["program"]["character_document"]["face_pose"].is_null());
+
+    let rights = succeed_json(&strings(&[
+        "program-set-character-rights-ledger",
+        path_str,
+        "3",
+        &ledger_json,
+        "--json",
+        "--request-id",
+        "rights-cli-1",
+    ]));
+    assert_eq!(rights["command"], "program-set-character-rights-ledger");
+    assert_eq!(rights["receipt"]["new_revision"].as_u64(), Some(4));
+    assert_eq!(
+        rights["program"]["character_document"]["rights_ledger"]["entries"]
+            ["assets/hero.glb"]["asset_id"],
+        "assets/hero.glb"
+    );
+
+    let cleared_rights = succeed_json(&strings(&[
+        "program-clear-character-rights-ledger",
+        path_str,
+        "4",
+        "--json",
+    ]));
+    assert_eq!(cleared_rights["receipt"]["new_revision"].as_u64(), Some(5));
+    assert!(cleared_rights["program"]["character_document"]["rights_ledger"].is_null());
+
+    let groom = succeed_json(&strings(&[
+        "program-set-character-authored-groom",
+        path_str,
+        "5",
+        &groom_json,
+        "--json",
+        "--request-id",
+        "groom-cli-1",
+    ]));
+    assert_eq!(groom["command"], "program-set-character-authored-groom");
+    assert_eq!(groom["receipt"]["new_revision"].as_u64(), Some(6));
+    assert_eq!(
+        groom["program"]["character_document"]["authored_groom"]["binding"]
+            ["relative_path"],
+        "Hair.pgbind"
+    );
+    assert_eq!(
+        groom["program"]["character_document"]["authored_groom"]["source_sha256"],
+        document.source().sha256.as_str()
+    );
+
+    let before_invalid = fs::read(&path).unwrap();
+    let mut invalid_groom: Value = serde_json::from_str(&groom_json).unwrap();
+    invalid_groom["bogus"] = serde_json::json!(true);
+    let invalid_groom = cli(&strings(&[
+        "program-set-character-authored-groom",
+        path_str,
+        "6",
+        &serde_json::to_string(&invalid_groom).unwrap(),
+        "--json",
+    ]));
+    assert!(!invalid_groom.status.success());
+    assert!(
+        String::from_utf8_lossy(&invalid_groom.stderr)
+            .contains("invalid CharacterGroomReceipt JSON")
+    );
+    assert_eq!(fs::read(&path).unwrap(), before_invalid);
+
+    let invalid_ledger = cli(&strings(&[
+        "program-set-character-rights-ledger",
+        path_str,
+        "6",
+        r#"{"entries":{},"extra":true}"#,
+        "--json",
+    ]));
+    assert!(!invalid_ledger.status.success());
+    assert!(
+        String::from_utf8_lossy(&invalid_ledger.stderr)
+            .contains("unknown rights ledger field 'extra'")
+    );
+    assert_eq!(fs::read(&path).unwrap(), before_invalid);
+
+    let invalid_pose = cli(&strings(&[
+        "program-set-character-face-pose",
+        path_str,
+        "6",
+        "wink",
+        "--json",
+    ]));
+    assert!(!invalid_pose.status.success());
+    assert!(
+        String::from_utf8_lossy(&invalid_pose.stderr)
+            .contains("invalid character face pose")
+    );
+    assert_eq!(fs::read(&path).unwrap(), before_invalid);
+
+    let cleared_groom = succeed_json(&strings(&[
+        "program-clear-character-authored-groom",
+        path_str,
+        "6",
+        "--json",
+    ]));
+    assert_eq!(cleared_groom["receipt"]["new_revision"].as_u64(), Some(7));
+    assert!(cleared_groom["program"]["character_document"]["authored_groom"].is_null());
+
+    let undo = succeed_json(&strings(&["program-undo", path_str, "7", "--json"]));
+    assert_eq!(undo["receipt"]["new_revision"].as_u64(), Some(8));
+    assert_eq!(
+        undo["program"]["character_document"]["authored_groom"]["binding"]
+            ["relative_path"],
+        "Hair.pgbind"
+    );
+
+    let reopened = SuperPersonaProgram::open(&path).unwrap();
+    assert_eq!(reopened.revision(), 8);
+    assert_eq!(reopened.history().len(), 8);
+    let reopened_document = reopened.character_document().expect("reopened document");
+    assert!(reopened_document.face_pose().is_none());
+    assert!(reopened_document.rights_ledger().is_none());
+    assert_eq!(
+        reopened_document
+            .authored_groom()
+            .expect("reopened authored groom")
+            .binding_relative_path(),
+        "Hair.pgbind"
+    );
 }
