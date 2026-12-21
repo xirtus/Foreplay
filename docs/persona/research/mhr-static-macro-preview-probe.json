@@ -1,0 +1,190 @@
+{
+  "schema": "foreplay.persona.mhr-static-macro-preview-probe/1",
+  "captured": "2026-12-21",
+  "read_only": true,
+  "assets_committed": false,
+  "note": "Derived numbers and local evidence hashes only; the official MHR v1.2.2 NPZ files and the starter GLB stay local and are not committed.",
+  "project": {
+    "revision": 1,
+    "macro_state": {
+      "schema": "foreplay.persona.humanoit-body-macro/1",
+      "values": {
+        "frame": 50.0,
+        "muscle": 30.0,
+        "shoulders": -20.0,
+        "hips": 15.0,
+        "legLength": 20.0
+      }
+    },
+    "override_count": 5,
+    "body_controls": "absent (null); macro state is independent",
+    "file": {
+      "bytes": 1985,
+      "sha256": "7e52c347ba91a8b6b6b395bb7d9fa29ce1ce66fd29a4942b68d6c043c4b2ab42"
+    }
+  },
+  "evaluator": {
+    "implementation": "foreplay_persona::mhr_static::MhrStaticModel::evaluate_mapping (same as CharacterDocument::evaluate_humanoit_macro)",
+    "lod1_vertices": 18439,
+    "uv_split_vertices": 19455,
+    "triangles": 36874,
+    "glb_order_map": "GLB vertex order -> official LOD1 order by rest positions: quantised 1e-5 m key hash, 26-neighbour cell fallback, full nearest scan last; validated against MhrStaticModel::triangle_indices (all 36874 triangles, in order, fail-closed)",
+    "glb_order_map_max_position_error_m": 8.5665476e-07,
+    "glb_order_map_neighbor_fallbacks": 580,
+    "official_uv_split_source_map": {
+      "sources": 18439,
+      "extra_copies": 1016,
+      "duplicated_sources": 1003,
+      "max_copies_per_source": 4,
+      "note": "official NPZ texcoord/UV-split order is NOT the local starter GLB vertex order; GLB TEXCOORD_0 multiset equals the NPZ texcoord set exactly but at a different permutation"
+    },
+    "rest_pose_only": true,
+    "pose_correctives": false
+  },
+  "geometry": {
+    "macropreview": {
+      "bounds_max_m": [
+        0.65849584,
+        1.728099,
+        0.25757813
+      ],
+      "bounds_min_m": [
+        -0.6584957,
+        -0.023303857,
+        -0.13277741
+      ],
+      "lod1_vertex_count": 18439,
+      "mapping_max_error_m": 8.5665476e-07,
+      "max_displacement_m": 0.024222713,
+      "max_displacement_mm": 24.222713,
+      "moved_fraction": 1.0,
+      "moved_vertices": 19455,
+      "override_count": 5,
+      "triangles": 36874,
+      "uv_split_extra_vertices": 1016,
+      "vertices": 19455
+    },
+    "neutral": {
+      "max_displacement_m": 0.003277624,
+      "moved_vertices": 19447,
+      "state": "HumanoitMacroState::default()"
+    },
+    "neutral_note": "HumanoitMacroState::default() with no overrides",
+    "bounds_min_m": [
+      -0.6584957,
+      -0.023303857,
+      -0.13277741
+    ],
+    "bounds_max_m": [
+      0.65849584,
+      1.728099,
+      0.25757813
+    ]
+  },
+  "render": {
+    "clay": {
+      "size_px": 768,
+      "changed_pixels_vs_neutral": 82734,
+      "preview_png": {
+        "bytes": 218913,
+        "sha256": "94dc4af55ed701cbfcb0a87d57bc20e869dcec916c59f49f106da5ca4286d3b3"
+      },
+      "neutral_png": {
+        "bytes": 220613,
+        "sha256": "7149fd5a778306b904e7e35c156b3a42da6c091da33710758f746bd0306d6a3b"
+      },
+      "obj": {
+        "bytes": 1359250,
+        "sha256": "52a72fa37a070060f55aa4ec6068400b462367ddba9d4f4ad3c858c31dc427a3"
+      }
+    },
+    "skin": {
+      "size_px": 768,
+      "changed_pixels_vs_neutral": 82186,
+      "preview_png": {
+        "bytes": 211388,
+        "sha256": "beeed6c7e926b0e259ecbc20a40a088444e6a8196cc589662ad45c8a7c2ad0ef"
+      },
+      "neutral_png": {
+        "bytes": 213027,
+        "sha256": "b324cb7cf2da35adeaeb03a728d340c60e31763e86086c8a8a9b60095722ddd7"
+      },
+      "skin_maps": {
+        "skin-albedo.png": {
+          "bytes": 147691,
+          "sha256": "fe8d4c4e71c724ba4291ccb5f860c033e6cf9aa943d3b1b6f6d73d01072676d6"
+        },
+        "skin-normal.png": {
+          "bytes": 231764,
+          "sha256": "836b10ecf0e865aaa61ad824d874245bd0556b713fcdb2718b7889ae64d951a8"
+        },
+        "skin-srmf.png": {
+          "bytes": 320716,
+          "sha256": "3ae20bcece8c8da6e7e86176a7d29aa95a76acf9fe3071519523962e5bca0b7e"
+        }
+      }
+    },
+    "clay_vs_skin_changed_pixels": 83784,
+    "readback": "written PNG decoded via image crate in the test equals the rendered RGBA byte-for-byte (384x384 test capture)"
+  },
+  "artifacts": {
+    "clay/preview.png": {
+      "bytes": 218913,
+      "sha256": "94dc4af55ed701cbfcb0a87d57bc20e869dcec916c59f49f106da5ca4286d3b3"
+    },
+    "clay/preview-neutral.png": {
+      "bytes": 220613,
+      "sha256": "7149fd5a778306b904e7e35c156b3a42da6c091da33710758f746bd0306d6a3b"
+    },
+    "clay/preview.obj": {
+      "bytes": 1359250,
+      "sha256": "52a72fa37a070060f55aa4ec6068400b462367ddba9d4f4ad3c858c31dc427a3"
+    },
+    "clay/preview.json": {
+      "bytes": 2273,
+      "sha256": "8ccd2bd102af12b1d25fe5964190f5d7914d3af31fc565d8e36089c00b12cf47"
+    },
+    "skin/preview.png": {
+      "bytes": 211388,
+      "sha256": "beeed6c7e926b0e259ecbc20a40a088444e6a8196cc589662ad45c8a7c2ad0ef"
+    },
+    "skin/preview-neutral.png": {
+      "bytes": 213027,
+      "sha256": "b324cb7cf2da35adeaeb03a728d340c60e31763e86086c8a8a9b60095722ddd7"
+    },
+    "skin/preview.obj": {
+      "bytes": 1359250,
+      "sha256": "52a72fa37a070060f55aa4ec6068400b462367ddba9d4f4ad3c858c31dc427a3"
+    },
+    "skin/preview.json": {
+      "bytes": 3267,
+      "sha256": "fa744427b1c314498cb97013d5d421ebe09c51f104a0d3bae617109200dc481e"
+    },
+    "skin/skin-albedo.png": {
+      "bytes": 147691,
+      "sha256": "fe8d4c4e71c724ba4291ccb5f860c033e6cf9aa943d3b1b6f6d73d01072676d6"
+    },
+    "skin/skin-normal.png": {
+      "bytes": 231764,
+      "sha256": "836b10ecf0e865aaa61ad824d874245bd0556b713fcdb2718b7889ae64d951a8"
+    },
+    "skin/skin-srmf.png": {
+      "bytes": 320716,
+      "sha256": "3ae20bcece8c8da6e7e86176a7d29aa95a76acf9fe3071519523962e5bca0b7e"
+    },
+    "project/super-persona.project.json": {
+      "bytes": 1985,
+      "sha256": "7e52c347ba91a8b6b6b395bb7d9fa29ce1ce66fd29a4942b68d6c043c4b2ab42"
+    }
+  },
+  "tests": {
+    "command": "FOREPLAY_MHR_RIG_NPZ=/tmp/mhr-common/rig.npz FOREPLAY_MHR_LOD1_NPZ=/tmp/mhr-lod1/lod1.npz cargo test -p foreplay-editor --lib super_persona",
+    "passed_with_env": 33,
+    "passed_without_env": 33,
+    "new_tests": [
+      "super_persona_preview::tests::humanoit_macro_preview_maps_lod1_into_glb_order_and_renders",
+      "super_persona_session::tests::humanoit_macro_preview_source_follows_macro_state_revisions",
+      "persona_studio::tests::studio_humanoit_macro_preview_renders_and_follows_the_committed_revision"
+    ]
+  }
+}

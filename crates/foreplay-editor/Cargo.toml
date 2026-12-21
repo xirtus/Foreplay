@@ -9,6 +9,7 @@ description = "Godot-parity dockable game editor (egui + egui_dock over hardware
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
 foreplay-core = { path = "../foreplay-core" }
+foreplay-flora = { path = "../foreplay-flora" }
 foreplay-platform = { path = "../foreplay-platform" }
 foreplay-render = { path = "../foreplay-render" }
 foreplay-physics = { path = "../foreplay-physics" }
@@ -23,6 +24,10 @@ foreplay-porthost = { path = "../foreplay-porthost" }
 foreplay-export = { path = "../foreplay-export" }
 foreplay-player = { path = "../foreplay-player" }
 foreplay-polyamour = { path = "../foreplay-polyamour" }
+foreplay-persona = { path = "../foreplay-persona" }
+super-persona = { path = "../super-persona" }
+foreplay-assets = { path = "../foreplay-assets" }
+foreplay-terrain = { path = "../foreplay-terrain" }
 foreplay-threejs = { path = "../foreplay-threejs" }
 egui = { workspace = true }
 eframe = { workspace = true }
@@ -30,6 +35,14 @@ egui_dock = { workspace = true }
 bevy_math = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+image = { workspace = true }
+gltf = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+super-persona = { path = "../super-persona", features = ["provider-http"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+super-persona = { path = "../super-persona", features = ["provider-http-test-support"] }
 
 [lints]
 workspace = true

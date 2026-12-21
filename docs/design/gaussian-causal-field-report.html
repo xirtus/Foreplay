@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <link rel="icon" href="data:,">
+  <title>Gaussian Causal Field | Foreplay Project Review</title>
+  <style>
+    :root { color-scheme: dark; --bg:#111922; --panel:#17232f; --line:#344857; --ink:#edf4fa; --muted:#b4c6d4; --sea:#8bd3bf; --gold:#f0c387; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.6 system-ui,sans-serif; }
+    main { width:min(1120px,100%); margin:auto; padding:clamp(1rem,4vw,3rem); }
+    header { border-bottom:1px solid var(--line); padding:clamp(1rem,4vw,3rem) 0 2rem; }
+    h1 { max-width:850px; margin:.25em 0 .32em; font-size:clamp(2.1rem,6vw,4.8rem); line-height:1.02; letter-spacing:-.055em; }
+    h2 { font-size:clamp(1.35rem,3vw,2rem); line-height:1.2; margin:0 0 1rem; }
+    h3 { margin:0 0 .4rem; font-size:1.03rem; }
+    p { margin:.6rem 0; }
+    code, pre { font-family:ui-monospace,monospace; }
+    a { color:var(--sea); text-underline-offset:.18em; }
+    a:focus-visible { outline:2px solid var(--gold); outline-offset:4px; }
+    .eyebrow { letter-spacing:.16em; text-transform:uppercase; color:var(--sea); font-size:.77rem; font-weight:700; }
+    .lead { max-width:720px; color:var(--muted); font-size:clamp(1rem,2.5vw,1.2rem); }
+    nav { display:flex; gap:1rem; flex-wrap:wrap; margin-top:1.3rem; }
+    section { margin-top:2rem; }
+    .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:.75rem; margin-top:1.8rem; }
+    .stat { background:var(--panel); padding:1rem; border-top:2px solid var(--sea); }
+    .stat strong { display:block; font-size:1.64rem; line-height:1.15; margin-bottom:.25rem; }
+    .stat span, figcaption, .muted { color:var(--muted); }
+    figure { margin:1rem 0; padding:.75rem; background:var(--panel); border:1px solid var(--line); }
+    figure img { display:block; width:100%; height:auto; }
+    figcaption { padding:.6rem .35rem .15rem; font-size:.95rem; }
+    .table-wrap { overflow-x:auto; border:1px solid var(--line); }
+    table { width:100%; min-width:570px; border-collapse:collapse; }
+    th, td { padding:.7rem .9rem; text-align:left; vertical-align:top; border-bottom:1px solid var(--line); }
+    th { background:var(--panel); }
+    caption { text-align:left; padding:.65rem .9rem; color:var(--muted); }
+    tr:last-child td { border-bottom:0; }
+    .tested { color:var(--sea); font-weight:700; }
+    .open { color:var(--gold); font-weight:700; }
+    .steps { padding-left:1.4rem; }
+    .steps li { padding:.15rem 0; }
+    pre { overflow:auto; white-space:pre; padding:1rem; background:var(--panel); border-left:3px solid var(--sea); }
+    footer { border-top:1px solid var(--line); margin-top:2.5rem; padding-top:1rem; color:var(--muted); }
+    @media print { :root { color-scheme:light; --bg:#fff; --panel:#eef2f5; --line:#bcc5cd; --ink:#10212d; --muted:#385260; --sea:#17644e; --gold:#795213; } figure, tr { break-inside:avoid; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="eyebrow">Foreplay · Project review</div>
+    <h1>Gaussian Causal Field</h1>
+    <p class="lead">Engineering evidence for terrain that looks, sounds, and reacts according to the same recorded state. The initial fixture drives a tire across the edge of a narrow ice stripe as the road thaws and refreezes.</p>
+    <p><strong class="open">Release status</strong> The local inlet watershed, actor-driven tire pages, and Gaussian shared-depth resolve are verified. Cooked collision-owned page bindings, connected catchment simulation, held-out physical calibration, and target-device playtests remain open.</p>
+    <nav aria-label="Report sections"><a href="#automatic-sandbox-wiring">Sandbox defaults</a><a href="#a-tire-straddling-thawing-ice">Contact experiment</a><a href="#water-with-an-explicit-volume-budget">Watershed</a><a href="#metric-relief-from-matsynth-tiles">MatSynth</a><a href="#relight-fixed-geometry-without-retracing">Lighting</a><a href="#guidance-and-local-gravity">Guidance and gravity</a><a href="#native-material-authoring-experiments">Authoring</a><a href="#build-waves-and-acceptance">Build waves</a><a href="#research-register">Research register</a><a href="#rainline-seasons">Rainline seasons</a><a href="#reproduce-the-evidence">Reproduce</a></nav>
+    <div class="stats">
+      <div class="stat"><strong>72</strong><span>fixed-tick braking trials</span></div>
+      <div class="stat"><strong>3</strong><span>material sampling modes</span></div>
+      <div class="stat"><strong>5.998 L</strong><span>stored from a 6 L deposit</span></div>
+    </div>
+  </header>
+
+  <section aria-labelledby="automatic-sandbox-wiring">
+    <h2 id="automatic-sandbox-wiring">Automatic sandbox wiring</h2>
+    <p>Native local Oxide starts with <strong>Automatic Sandbox Wiring</strong>. On island load it checks for mounted vehicle support, exposed road cells, fitted cascade outlets, owned bank receivers, a canopy with solar input, and deep water. Foreplay’s shared <code>sandbox_wiring</code> resolver turns those scene facts into a behavior set. Local simulation retains ownership of state and LAN uses its existing host path.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th scope="col">Scene provides</th><th scope="col">Behavior enabled</th></tr></thead>
+      <tbody>
+        <tr><td>Mounted vehicle with causal contact support</td><td>Gaussian tire response and contact-driven page requests</td></tr>
+        <tr><td>Exposed pavement and local weather</td><td>Road climate on owned pavement cells</td></tr>
+        <tr><td>Fitted cascade and owned bank receivers</td><td>A single water deposit path for bank wetting</td></tr>
+        <tr><td>Bank receivers, local weather, canopy and sun</td><td>Solar drying and bank footing through the watershed consumer</td></tr>
+        <tr><td>Fitted cascade or accessible deep water</td><td>Waterfall or impact spray, with live angle, depth, and sunlight controls</td></tr>
+      </tbody>
+    </table></div>
+    <p>The mounted test compared automatic selection against the equivalent manual setup. After 48 fixed ticks both had identical field digests and film projections. The measured bank film was 8.201 L, including one spray deposit path despite both bank and watershed consumers being active. Switching to the manual baseline stopped the weather schedule and preserved committed wetness.</p>
+    <p>The Settings panel lists the active automatic behaviors. Turning automation off starts manual tuning from the active selections. Launch with <code>--oxide-manual-sandbox</code> to start with the reference settings. Controller rumble remains a separate setting.</p>
+  </section>
+
+  <section aria-labelledby="rainline-seasons">
+    <h2 id="rainline-seasons">Rainline seasonal snow and ice</h2>
+    <p>Rainline uses a layered snowpack for terrain cover, boot penetration and wheel response. The player’s fine contact tiles survive beside the bulk pack in the save. In winter, Neptune’s standing basins freeze while the creek carries floating ice downstream.</p>
+    <p><a href="foreplay-road-tool-review.html#rainline-seasons">Native four-season capture gallery</a> · <a href="rainline-seasons.md">Design, research and experiments</a></p>
+    <p>Rainline now also tests a bonded snow slab with finite density kernels for the render surface, alongside persistent boot and slide contact. <a href="foreplay-road-tool-review.html#snow-realism">Snow realism review</a> · <a href="snow-realism-research.md">SideFX research and benchmark</a></p>
+  </section>
+
+  <section aria-labelledby="a-tire-straddling-thawing-ice">
+    <h2 id="a-tire-straddling-thawing-ice">A tire straddling thawing ice</h2>
+    <p>Each query uses the same car, support geometry and input tape. The center control reads one causal cell. Uniform and Gaussian-weighted queries reuse the same loaded support samples. Each trial forks the same field for its weather phase. The Gaussian case here is discrete footprint quadrature.</p>
+    <figure>
+      <img src="gaussian-causal-field-evidence/freeze-thaw-comparison.png" width="2160" height="828" alt="Measured stopping distance and yaw at 0.2 seconds for each material sampling mode and weather phase">
+      <figcaption>Each point is one run. Each line spans six runs across the three lateral alignments and two mirrored ice sides. The width of a line shows sensitivity to the tire position. The 72 trials stopped under the fixture’s speed criterion. Two independent runs produced byte-identical data. <a href="gaussian-causal-field-evidence/freeze-thaw-compare.csv">Trial CSV</a></figcaption>
+    </figure>
+    <div class="table-wrap"><table>
+      <caption>Aligned left-side thaw. Grip is the first loaded front-left tire response.</caption>
+      <thead><tr><th scope="col">Sampling</th><th scope="col">Grip</th><th scope="col">Yaw at 0.2 s</th><th scope="col">Stopping distance</th></tr></thead>
+      <tbody>
+        <tr><td>Center cell</td><td>0.181688</td><td>−0.009033 rad</td><td>7.146 m</td></tr>
+        <tr><td>Uniform samples</td><td>0.682885</td><td>−0.003566 rad</td><td>6.421 m</td></tr>
+        <tr><td>Gaussian-weighted samples</td><td>0.341831</td><td>−0.007215 rad</td><td>6.962 m</td></tr>
+      </tbody>
+    </table></div>
+    <p>In local Oxide, <strong>Settings → Tire Contact</strong> selects the same modes. At speed, the suspension retains its longitudinal support geometry and the opt-in modes check lateral material probes on the same surface. The mounted Timber Camp replay at 18 m/s gave center, Gaussian and uniform film estimates of 0, 3.73 and 11.67 mm with identical contact geometry. Gaussian refrozen contact reported zero film. A repeated thaw run reproduced its receipt and digest exactly. The existing center path remains the default.</p>
+    <p>A second Timber Camp test ran the same 40-tick brake, coast and brake input from 6 m/s in each sampling mode and each of three phases. The fixture advanced actual field weather at 30 Hz. All 360 ticks returned seeded contact and each run recorded positive load on 37 to 39 ticks. Gaussian front-left grip was 0.844036 in snow, 0.827766 at thaw and 0.834617 after refreezing. Duplicate runs matched each tick. The fixture covers a short section of the authored road. <a href="gaussian-causal-field-evidence/timber-camp-mounted-freeze-thaw.csv">Mounted replay CSV</a></p>
+    <p>Local <strong>Settings → Timber Camp Road Climate</strong> also applies native survival weather at 30 Hz on exposed pavement within 5 m of the garage. After 3 seconds, the clear-weather control gave front-left grip of 0.9294 and the rain case gave 0.8457. Road moisture was 0 and 0.2113, respectively. The roofed surface, deck, lower layer and preexisting foreign cells stayed unchanged. Disabling the schedule preserves existing road conditions. Rain uses normalized weather intensity, and wind and humidity use the engine’s fallback parameters. Physical precipitation, snow accumulation and the larger route remain open. <a href="gaussian-causal-field-evidence/timber-camp-road-climate.csv">Road climate CSV</a></p>
+    <p>Oxide’s four procedural tire scrape voices receive the sampled wheel material and solved slip work. The native mixer test distinguished wet and dry output and produced exact silence on unload. Local <strong>Settings → Controller Tire Rumble</strong> can send a separate dual-band signal to controllers supported by Gilrs. Dispatch uses finite effects at up to 20 Hz. The mounted test verifies output signals and silence on pause and unload. Physical playback and blinded listening remain open. The current macOS backend reports force feedback as unsupported.</p>
+    <p>LAN authority currently uses center sampling with local road climate and waterfall bank wetting disabled. The existing two-client Timber Camp replay agreed on the heavy-impact tick and nine detached parts.</p>
+    <p>The fixture now integrates the chosen continuous Gaussian pressure envelope exactly over the straight, flat grid cells. Across first-contact tires in 24 trials per mode, mean absolute grip difference from this reference was <strong>0.0870</strong> for center cell, <strong>0.0698</strong> for uniform samples, and <strong>0.0369</strong> for Gaussian-weighted samples. The reference for the aligned front-left thaw tire was <strong>0.396191</strong>. This measures sparse sampling error for an authored pressure envelope. A measured tire footprint and solver-force reference would test physical accuracy.</p>
+    <p>The identical-input replay found the first material, force and state divergence at tick 1. Opt-in spatial feedback partitions solved work over the sampled, owner-checked cells. The two-pass regression observes local melt and a changed material response on the next pass. <a href="gaussian-causal-field-evidence/freeze-thaw-divergence.csv">First divergence CSV</a></p>
+    <p>The timing harness measures the whole 120 Hz vehicle step, including geometry, material, the solver and feedback. The Apple M5 release build collected 648 timed ticks per mode after warmup and reproduced each mode’s final digests across nine blocks. Median timing was <strong>3.96 µs</strong> center, <strong>9.33 µs</strong> uniform and <strong>8.08 µs</strong> Gaussian. The Gaussian p95 was 13.13 µs. These measurements cover one flat braking case. Isolated query timing and matched-budget multi-vehicle results are open. <a href="gaussian-causal-field-evidence/freeze-thaw-profile-release.csv">Release profiling CSV</a> · <a href="gaussian-causal-field-evidence/freeze-thaw-profile.csv">Debug profiling CSV</a></p>
+  </section>
+
+  <section aria-labelledby="water-with-an-explicit-volume-budget">
+    <h2 id="water-with-an-explicit-volume-budget">Water with an explicit volume budget</h2>
+    <ol class="steps">
+      <li>Resolve the receiving surface and pass its cell coordinates to <code>WorldField</code>.</li>
+      <li>Weight receivers by oriented Gaussian distance. Apply capacity and account for the volume actually stored in the existing half-float depth field.</li>
+      <li>Return residual water to the source for subsequent handling, and expose the committed surface state to contact, MatSynth, and the local Continuum snapshot.</li>
+    </ol>
+    <p>The thaw-film trial stored <strong>0.005998205 m³</strong> and returned <strong>0.000001795 m³</strong>. Tests cover duplicate and shuffled receivers, a stacked deck, missing cells, depth capacity, and rounding. The Continuum snapshot test selects local cells in the shared authoritative field and checks both world fields after the step.</p>
+    <p><strong>Oxide Settings → Waterfall Bank Wetting</strong> enables local 30 Hz deposits from Neptune’s fitted chutes. The mounted 120-tick run retained <strong>77.65 L</strong> across 66 cells and reported <strong>4.95 L</strong> at the open outlet. Replays matched and kept elevated and buried cells unchanged. The 0.1% spray fraction is an authored experimental value. The field transfer currently accounts for that fraction of the chutes’ sheet discharge.</p>
+    <figure>
+      <img src="gaussian-causal-field-evidence/waterfall-bank-film.png" width="996" height="322" alt="Matched Oxide renders of the waterfall bank with committed film disabled and enabled">
+      <figcaption>Mounted Oxide Metal terrain pass with a fixed camera. The uploaded 1 KiB tile darkened 5,230 pixels across the frame. A second camera produced the same field digest and the same uploaded bytes. The surface projection is terrain-only.</figcaption>
+    </figure>
+    <p><strong>Oxide Settings → Watershed Response</strong> couples the inlet’s 30 Hz spray to terrain film, solar evaporation, and grounded walking. With the option active, the standard F5 cycle adds <strong>Waterfall Bank</strong> after <strong>Waterfall Lookout</strong>. The native test verifies recovery of the ordinary cycle when disabled and arrival on the bank above the water.</p>
+    <p>The mounted inlet measured 28 optical receivers. With the same stored film and 12 input ticks, the dry-response control reached 2.475 m/s and the film-aware response reached 2.382 m/s. The isolated no-spray control returned 0.610 mL to evaporation. The separate authored pine transect transmitted 46.6% of its reference light. In this sun orientation the sampled bank receivers lay outside those crown shadows. <a href="gaussian-causal-field-evidence/oxide-inlet-watershed.csv">Mounted inlet CSV</a></p>
+    <h3>Sunlit spray and rainbow mist</h3>
+    <p><strong>Oxide Settings → Waterfall Rainbow Mist</strong> strengthens the bow in Neptune’s depth-clipped Gaussian spray and uses the scene’s directional shadow map. The primary bow is centered opposite the light, with violet inside and red outside. The GPU evaluates the angle along each view ray, so an arc appears only where rays intersect illuminated droplets at the required angle. Spray outside the bow can remain visible as ordinary mist. The model uses authored optical coefficients. <a href="https://cloudatlas.wmo.int/en/primary-rainbow.html">WMO primary rainbow reference</a></p>
+    <figure>
+      <img src="gaussian-causal-field-evidence/waterfall-rainbow-mist.png" width="1320" height="840" alt="Four in-engine waterfall captures comparing a faint rainbow by the central boulder, increased color, cliff shadow, and an off-angle camera">
+      <figcaption>Mounted Metal render at 640 × 360 per panel. The stronger bow is visible just left of the golden boulder. Against its matched control, 5,621 pixels changed by at least four channel steps in the aligned view. One isolated pixel crossed that threshold in the off-angle control. In the matched cliff-shadow pair the spray darkened. After restoring the original setting, zero pixels exceeded the threshold. The bank field digest matched throughout.</figcaption>
+    </figure>
+    <p>The same pass accepts Neptune packets from a dense impact or sparse wake. It composites the spray volume using the camera depth and directional shadow depth. The controlled wake uses Neptune’s surf-roller emitter. <a href="gaussian-causal-field-evidence/gaussian-spray-controls.csv">Metal and Vulkan optical controls</a></p>
+    <figure>
+      <img src="gaussian-causal-field-evidence/gaussian-spray-burst-wake.png" width="856" height="696" alt="Controlled in-engine burst and wake comparisons with and without spectral mist response, all at matched exposure">
+      <figcaption>Peak linear RGB change on Metal was 0.580 for a 360-packet impact and 0.00464 for a 36-packet wake. Opaque depth blocked the effect exactly. Moving away from the bow, occluding the sun, or removing direct sun reduced the excess to at most 0.00831. The focused GPU test also passed on Vulkan through MoltenVK on the same Mac.</figcaption>
+    </figure>
+    <p><strong>Oxide Settings → Impact Spray Rainbow</strong> uses the same pass for hard entries into deep water. The native avatar event supplies impact speed and Neptune supplies the surface and flow. Entries of at least 5 m/s into at least 1.35 m of water can emit up to 72 packets for 1.15 seconds. The physics test drops the avatar through the normal swim transition and checks slow entry, dry landing, disabling, and expiry during continued swimming.</p>
+    <figure>
+      <img src="gaussian-causal-field-evidence/oxide-impact-spray.png" width="1024" height="286" alt="Matched Tidewater Pier renders after a five-meter drop, with pale spray above the swimmer and a map of the localized RGB difference">
+      <figcaption>A mounted five-meter drop at Tidewater Pier exercised the same physics and rendering paths. The saved 480 × 270 pair had 8,934 pixels change by at least five channel steps. The live view shows a pale impact cloud. The right panel maps the absolute RGB difference on a false-color scale. The controlled dense impact above isolates the spectral response.</figcaption>
+    </figure>
+    <figure>
+      <img src="gaussian-causal-field-evidence/canopy-drying.png" width="1136" height="542" alt="Measured surface water thickness over 250 seconds in open light and underneath a generated Flora canopy">
+      <figcaption>Fixed-tick exposure experiment over 72 generated crowns. Initially equal basalt films measured 180.01 µm. After 250 simulated seconds the shaded film retained 177.03 µm and the exposed film 141.26 µm. Strict delta packets reproduced both stored cells at every changed tick. The experiment uses a calibrated solar coefficient and a seeded stand.</figcaption>
+    </figure>
+    <figure>
+      <img src="gaussian-causal-field-evidence/weather-transport.png" width="1248" height="405" alt="Measured optical footprint of a Gaussian mist packet at four times as wind moves it and diffusion spreads it">
+      <figcaption>Unbounded atmosphere transport fixture. A 14 kg packet moved 16.5 m downwind and 6.6 m crosswind over 3 s. Numerical integration recovered 14.000001 kg. Independent segment quadrature agreed with analytic column mass to 2.1 × 10⁻⁸ kg/m². Terrain and obstacle exchange are separate integration work.</figcaption>
+    </figure>
+    <p>The combined headless watershed withdraws <strong>360 mL</strong> from a simulated Neptune reach, stages equal deposits on two basalt receivers, then advances Flora-filtered exposure. Stored depth finishes at 141.14 µm in the open and 179.89 µm in shade. The measured transfer accounts for 0.226 mL of outlet remainder and 38.743 mL of evaporation. The replica agrees after each update. <a href="gaussian-causal-field-evidence/causal-watershed.csv">Watershed CSV</a></p>
+  </section>
+
+  <section aria-labelledby="metric-relief-from-matsynth-tiles">
+    <h2 id="metric-relief-from-matsynth-tiles">Metric relief from MatSynth tiles</h2>
+    <p>The CPU comparison fits signed anisotropic Gaussian lobes to a MatSynth height tile. It evaluates metric height, gradients, footprint filtering, and bounded intersections.</p>
+    <figure>
+      <img src="gaussian-causal-field-evidence/relief-comparison.png" width="1136" height="696" alt="Synthetic reference heights and signed errors for bilinear, HoloPrism, and Gaussian relief, using shared millimeter scales">
+      <figcaption>Source and reconstructed relief with shared height and error scales. The image was generated from the same metric coupon sampled for the table.</figcaption>
+    </figure>
+    <div class="table-wrap"><table>
+      <caption>24 lobes on a synthetic 2 × 2 m tile, evaluated at 1,024 held-out points.</caption>
+      <thead><tr><th scope="col">Reconstruction</th><th scope="col">RMS height error</th><th scope="col">Largest height error</th></tr></thead>
+      <tbody>
+        <tr><td>Gaussian</td><td>0.795 mm</td><td>1.433 mm</td></tr>
+        <tr><td>Bilinear</td><td>0.705 mm</td><td>3.666 mm</td></tr>
+        <tr><td>HoloPrism</td><td>4.413 mm</td><td>19.145 mm</td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted">The fitted Gaussians reduced the worst error on this coupon. Bilinear had the lower RMS error. Held-out materials and live lighting, depth consistency, stability and frame cost are separate comparison gates.</p>
+    <figure>
+      <img src="gaussian-causal-field-evidence/relief-metal-preview.png" width="1136" height="525" alt="Matched native Metal render views and the signed Gaussian relief ray-distance correction">
+      <figcaption>Initial Apple M5 Metal preview. The Rays House pass accepted 2,795 relief intersections and measured an HDR shading change at 2,737 pixels. Corrected diagnostic ray distance agreed with the CPU reference within 1.1 µm. This initial preview published the corrections to diagnostics only.</figcaption>
+    </figure>
+    <figure>
+      <img src="gaussian-causal-field-evidence/fernbank-gaussian-relief.png" width="1016" height="324" alt="Fernbank basalt under HoloPrism and Gaussian relief with the corresponding signed ray-distance difference">
+      <figcaption>Earlier opt-in Fernbank capture on seeded basalt with diagnostic-only depth. Rays House accepted 43,467 Gaussian intersections and recorded an HDR difference greater than 0.002 at 10,944 of those pixels. Independent runs reproduced the PNG, HDR, range and JSON files byte-for-byte.</figcaption>
+    </figure>
+    <figure>
+      <img src="gaussian-causal-field-evidence/fernbank-gaussian-shared-depth.png" width="1024" height="364" alt="Matched Fernbank HoloPrism and Gaussian renders with signed range computed from the resolved shared depth">
+      <figcaption>The follow-up registered all 43,467 accepted Gaussian intersections in the shared depth attachment and buffers. Misses retained their exact macro depth. The largest discrepancy against independent NDC reprojection was 1.19 × 10⁻⁷. The resolve runs after Rays House at native trace resolution. Earlier raster effects, reduced trace resolutions, the interactive Fernbank raster path, and collision geometry retain macro depth.</figcaption>
+    </figure>
+  </section>
+
+  <section aria-labelledby="relight-fixed-geometry-without-retracing">
+    <h2 id="relight-fixed-geometry-without-retracing">Relight fixed geometry without retracing</h2>
+    <p>The reference baker keeps transport from the fixed sky and ungrouped emitters in one base. It stores separate directional lightmap and probe coefficients for authored lamp and emissive triangle groups. Composition applies RGB scales to the group bases, sums them with the base, then runs the ordinary denoiser once.</p>
+    <p>Across five lighting states in a Cornell-style fixture, the largest coefficient error against separate conventional rebakes was <strong>4.77 × 10⁻⁷</strong> for both SH1 lightmaps and SH9 probes. The test covers both groups off, each group on separately, both on, and tinted lighting. Composing a fixed bake uses no additional ray traversal.</p>
+    <figure>
+      <img src="gaussian-causal-field-evidence/relightable-raster-comparison.png" width="1092" height="360" alt="Native raster gallery lit by the warm and cool states of the same loaded probe asset">
+      <figcaption>A loaded 111,184-byte SH9 probe asset drives two states of the existing Metal raster renderer with zero live direct lights and no live SDF GI. The switch produced a peak HDR delta of 0.904. Two separate cook-and-load runs reproduced the asset and PNG exactly.</figcaption>
+    </figure>
+    <p>The standalone player also accepts an explicit <code>--baked-probes</code> asset for a matching scene. Apple Metal presented both baked states with zero direct lights, live ray tracing disabled, and zero CPU pixel readback in the presentation path. The native draw and final sRGB blit test also distinguished the two states. A missing asset and an invalid group selection each presented the ordinary raster fallback.</p>
+    <p class="muted">The reference implementation fixes geometry and sky. The cooked format covers diffuse SH9 probes. A moving watershed preset, SH1 atlas persistence, and comparison against dynamic outdoor shadows remain open.</p>
+    <figure>
+      <img src="gaussian-causal-field-evidence/gaussian-lens-glare.png" width="1248" height="462" alt="Foreplay cinema post output comparing Gaussian glare disabled, enabled, and a blocked lamp">
+      <figcaption>Opt-in software cinema post-processing on resolved synthetic HDR buffers. The centered point-spread impulse retained all 15 red-channel units. At the sensor corner, 9.651456 remained in the image and 5.348544 left the sensor. The occluded-lamp output matched the no-glare reference exactly.</figcaption>
+    </figure>
+    <figure>
+      <img src="gaussian-causal-field-evidence/gaussian-water-caustics.png" width="1136" height="468" alt="Simulated refracted irradiance on the same receiver for flat water, animated waves, and a scene occluder">
+      <figcaption>Opt-in water caustic receiver. Independent Snell-law reference predicted a 0.335189 m lateral hit shift at 2 m depth. The sampled receiver corner captured one quarter of the incoming red power. The fixed caster blocked 113.769 W of red power in the wave case. These measurements come from a horizontal receiver prototype with explicit occlusion.</figcaption>
+    </figure>
+    <figure>
+      <img src="gaussian-causal-field-evidence/canopy-coverage-proxy.png" width="1136" height="527" alt="Direct projected leaf area and conservative proxy bounds over held-out view directions for generated oak and spruce crowns">
+      <figcaption>Anisotropic leaf-area certificates enclosed all 288 measured directions. At an 8% bound, the proxy used 121 of 144 oak directions and 107 of 144 spruce directions. Maximum accepted errors were 5.323% and 6.195%. The remaining directions fall back to fine projected leaf areas. Occlusion overlap and scattering use separate models.</figcaption>
+    </figure>
+  </section>
+
+  <section aria-labelledby="guidance-and-local-gravity">
+    <h2 id="guidance-and-local-gravity">Guidance and local gravity</h2>
+    <p>Both steering methods completed both CampRoad bends and preserved all 15 manual inputs. Gaussian guidance used less peak steering on both, improved RMS lane offset on the climb from <strong>0.572 m to 0.505 m</strong>, and increased it on the reverse from <strong>0.827 m to 1.020 m</strong>. Repeat runs agreed byte-for-byte. Keep the Gaussian controller experimental until held-out routes establish where it helps. <a href="gaussian-causal-field-evidence/guidance-comparison.csv">Guidance CSV</a></p>
+    <p>The gravity kernel exposes an analytic gradient and finite segment integral. Tests compare them with finite differences and dense quadrature. A potential drives box torque through the AVBD solver and is available through the fixed ECS step. A two-second stationary-potential test measured maximum specific energy error of <strong>0.001123 J/kg at 30 Hz</strong> and <strong>0.000341 J/kg at 120 Hz</strong>.</p>
+    <p>The ice support experiment held an 800 N load, opened the selected lid cell under a 4,000 N load and propagated bounded local damage. A repeated light load fell outside the failed lid’s support capacity. The intact upper layer stayed independent.</p>
+  </section>
+
+  <section aria-labelledby="native-material-authoring-experiments">
+    <h2 id="native-material-authoring-experiments">Native material authoring experiments</h2>
+    <p>The bounded FeelSpec optimizer recovered three native response-card coefficients from five synthetic wetting observations. On four held-out states, grip RMSE fell from 0.09860 to 0.0000043 for basalt and from 0.06797 to 0.0000229 for loam. The targets were generated by the engine model. Independent instrumented captures are the next test of predictive accuracy. <a href="gaussian-causal-field-evidence/causal-material-calibration.csv">Calibration CSV</a></p>
+    <p>A named observation file can also export a candidate native <code>ResponsePalette</code>. The exporter verifies the staged reload and recomputes held-out scores from the loaded card. Two controlled WetBasalt runs produced identical 7,933 B files with all nine card IDs preserved and exactly three coefficients changed. Held-out grip RMSE fell from 0.1137764 to 0.0000079 in this synthetic test. The exporter preserves existing files and leaves adoption explicit.</p>
+    <p>The UV print tool applies a chart-aligned albedo candidate inside an explicit author mask, blends in linear light, and rejects seam errors before editing the MatSynth tile. It preserves metric height, the named response card and other material channels. A candidate from an image model can enter at the same file boundary as hand-painted art.</p>
+    <figure>
+      <img src="gaussian-causal-field-evidence/uv-print-material.png" width="956" height="276" alt="Synthetic base chart, proposed color print, author mask, and MatSynth's accepted albedo result">
+      <figcaption>Native UV-print CLI test with generated synthetic art. Ninety-six texels changed. Opening the mask over the anomalous red corner failed the seam check and produced no output file.</figcaption>
+    </figure>
+  </section>
+
+  <section aria-labelledby="build-waves-and-acceptance">
+    <h2 id="build-waves-and-acceptance">Build waves and acceptance</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th scope="col">Wave</th><th scope="col">Evidence</th><th scope="col">Open work</th></tr></thead>
+      <tbody>
+        <tr><td>Baseline and interfaces</td><td class="tested">Core deposit, footprint modes, reproducible freeze–thaw data, flat analytic grip reference and release vehicle-step timings</td><td>Physically measured pressure and force reference, isolated query timing, equal-budget comparison and an Atlas query inspector</td></tr>
+        <tr><td>Freeze–thaw corner</td><td class="tested">Local Oxide climate and causal tire audio, high-speed and multi-tick mounted tests, and shared Metal depth in the Fernbank capture</td><td>Authored creek and deck route, full weather and snow inputs, earlier depth effects and interactive Fernbank integration, and measured force oracle</td></tr>
+        <tr><td>Persistent terrain and streaming</td><td class="tested">Continuum snapshots, staged water, bank wetness, Flora drying, mounted actor-driven cache, and hot/cold Tessera replay on disk</td><td>Cooked scene and physical support bindings, persistent cross-device replay, and traversal working-set and latency receipts</td></tr>
+        <tr><td>Gameplay and release</td><td class="tested">CampRoad guidance, AVBD gravity, ice failure, live local inlet watershed, and standalone SH9 loading and native draw verification</td><td>Continuous catchment and creek-to-road traversal, authored outdoor lighting preset, connected gameplay systems, target-device runtime validation and blinded preference comparisons</td></tr>
+      </tbody>
+    </table></div>
+    <p>Large-scale watershed, relightable baking, and the other moonshots have separate promotion gates. The <a href="gaussian-causal-field-overhaul.md">overhaul roadmap</a> specifies their controls and evidence.</p>
+    <p>Foreplay Core, Gameplay, and Render passed cross-target checks for Linux x86-64, Windows GNU x86-64, and wasm32. The desktop player compiled for Linux and Windows and the player library compiled for wasm32. A Node-executed WebAssembly smoke test checked the typed unsupported result for native dynamic loading while native scripting passed its real plugin reload. Browser graphics and input, target-device runtime profiling, and physical gamepad validation remain open.</p>
+    <p>During the final sweep, the legacy Metal deformation contrast test missed its 15% highlight threshold once. Its unchanged assertion passed on an isolated retry, the full MatSynth rerun, and 30 further filter runs. The cause of the intermittent result remains open. The opt-in Gaussian relief tests passed on the initial run.</p>
+  </section>
+
+  <section aria-labelledby="research-register">
+    <h2 id="research-register">Research register</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th scope="col">Experiment</th><th scope="col">Current evidence</th><th scope="col">Promotion gate</th></tr></thead>
+      <tbody>
+        <tr><td>Semantic landing affordances</td><td>Gaussian point coverage plus material tests propose the landing. Native 120 Hz avatar lands at tick 80 in the reachable case. Stale, obstructed, slippery and unreachable cases are rejected by separate checks. <a href="gaussian-causal-field-evidence/landing-affordance.csv">Fixture CSV</a></td><td>In-level candidate discovery and multiple takeoff styles</td></tr>
+        <tr><td>Uncertain search and crowd routing</td><td>Search weights respect uncertain sensory memory and completed searches. A two-path cohort experiment lowered assignment cost from 144 to 48, then evaluated the assigned directions through ORCA. <a href="gaussian-causal-field-evidence/crowd-transport.csv">Fixture CSV</a></td><td>Agent behavior benchmarks, navmesh-derived route costs and traffic scale</td></tr>
+        <tr><td>Gaussian constraint solver</td><td>A cyclic three-node spring block matched a dense solution with a 7.908 × 10⁻⁹ N residual in 25 iterations. A short run correctly returned an unconverged result.</td><td>Conditioning, throughput and fallback on real suspension and cloth blocks</td></tr>
+        <tr><td>Mixture history and spatial warps</td><td>Native moment-matching and bounded invertible transforms provide reference math.</td><td>Gameplay-sensitive error after reducing saved history, and a camera comparison on a held-out scene</td></tr>
+        <tr><td>Material and atmosphere acoustics</td><td>The existing mixer can consume a finite Gaussian direct path. An independent segment integral matched measured pressure gains of 0.615740 at DC and 0.143744 at Nyquist. An empty path produces the exact original output. Contact-powered chirplets are tested separately.</td><td>Measure real media coefficients, compare audible bands and route shared weather through source-to-listener paths in a scene. Diffraction and moving reflections need separate validation.</td></tr>
+        <tr><td>Visual prediction</td><td>Optional anisotropic presentation limits bound render corrections independently of authoritative replay.</td><td>Paired network traces and live presentation comparisons</td></tr>
+        <tr><td>Adaptive challenges</td><td>Native avatar trials drove a bounded authored-tier recommendation up after clean landings and down after misses. Explicit player choice won the same comparison. <a href="gaussian-causal-field-evidence/challenge-director.csv">Fixture CSV</a></td><td>Host activation at safe boundaries and held-out player preferences</td></tr>
+        <tr><td>Anisotropic lighting proxies and coherent waves</td><td>Relightable probe, canopy projection, water caustic, and glare experiments have separate control cases.</td><td>Compare visibility, coherent wake packets, and candidate lighting estimators against equal-budget baselines</td></tr>
+      </tbody>
+    </table></div>
+    <p>The Tessera fixture enables actor-driven requests through the actual LRU. Its encoded wetness diff is 73 B. Cold, hot and evicted-page cases all resolve to µ 0.408421 against the same field digest. An undersized cache waits for fine data. The disk replay cooks six 2,317 B snapshot pages and reads them on demand. Its six CSV rows match the in-memory run byte-for-byte. This is a synchronous fixture with an authored request tape. <a href="gaussian-causal-field-evidence/causal-streaming-replay.csv">Streaming CSV</a></p>
+    <p>Local Oxide’s Gaussian tire setting also drives real Tessera page requests. Grounded wheel footprints demand pages, current contacts get priority, and stale or missing copies fall through to <code>WorldField</code> in the same tick. The mounted snow, thaw and refreeze replays matched the uncached path in every contact sample and digest across 40 ticks per phase. The cache held at most 65,536 B of staged cell payload plus bookkeeping, and copied at most two pages per tick. The disk fixture still has its own authored source. A production cook needs a manifest that binds collision support IDs, scene revision, and response palette to the stored pages. <a href="gaussian-causal-field-evidence/timber-camp-actor-pages.csv">Mounted actor-page CSV</a></p>
+    <h3>Long-horizon experiments</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th scope="col">Proposal</th><th scope="col">Demonstrated starting point</th><th scope="col">Missing experiment</th></tr></thead>
+      <tbody>
+        <tr><td>Material formation history</td><td>Moment-preserving history reduction and repeatable local ice damage</td><td>Generate a material cross-section whose strata predict fresh fracture and wetting measurements</td></tr>
+        <tr><td>Design matter by behavior</td><td>Bounded inverse fit of wet grip and optics to synthetic targets</td><td>Design passive directional grip and validate the fitted material under independent loading and steering tests</td></tr>
+        <tr><td>Bake the effect of a world edit</td><td>Fixed-geometry lamp group recomposition; measurable wet film projection</td><td>Fit and validate spatially local response to changed wetness, shadows and moving occluders</td></tr>
+        <tr><td>Compile constraints into routes</td><td>CampRoad guidance and a separately validated landing affordance</td><td>Search terrain edits for a fair alternate route and test player discovery in wet and dry conditions</td></tr>
+        <tr><td>Portable material experiment</td><td>Validated calibration CSV, response cards and guarded UV print importer</td><td>Package fit, recipe and acceptance fixtures and retest in a different map</td></tr>
+        <tr><td>Place detail where decisions change</td><td>Grip intervals and cache fallback in Tessera, with separate canopy area bounds</td><td>Compare memory and gameplay outcome against visual-only LOD at identical budgets</td></tr>
+        <tr><td>Make invisible conditions legible</td><td>The same solved tire response controls sound and rumble; stored wetness darkens the bank</td><td>Test whether players can read and use those signals under blinded controls</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section aria-labelledby="reproduce-the-evidence">
+    <h2 id="reproduce-the-evidence">Reproduce the evidence</h2>
+    <p>With the local Oxide scene mounted, <code>cargo run -p foreplay-player --locked -- --oxide --island</code> opens the normal scene and selects supported behaviors. Use <strong>Automatic Sandbox Wiring</strong> in Settings to switch to individual controls. The repeatable experiments can also run without a window.</p>
+    <pre><code>cargo test -p foreplay-core --lib causal_field --locked
+cargo test -p foreplay-player --lib sandbox_wiring --locked
+cargo test -p foreplay-player --bin foreplay-player mounted_oxide_sandbox --locked -- --nocapture
+cargo test -p foreplay-gameplay --lib --locked
+cargo test -p foreplay-gameplay --example mrsdaisy --locked
+cargo run -p foreplay-gameplay --example mrsdaisy --locked -- freeze-thaw-compare
+cargo run -p foreplay-gameplay --example mrsdaisy --locked -- freeze-thaw-divergence
+cargo run -p foreplay-gameplay --example mrsdaisy --locked -- freeze-thaw-profile
+cargo run -p foreplay-gameplay --release --example mrsdaisy --locked -- freeze-thaw-profile
+cargo run -p foreplay-gameplay --example mrsdaisy --locked -- guidance-compare
+cargo test -p foreplay-player --bin foreplay-player oxide_mrsdaisy_local_tire_contact_setting_reaches_the_vehicle --locked
+cargo test -p foreplay-player --bin foreplay-player mounted_timber_camp_freeze_thaw --locked -- --nocapture
+cargo test -p foreplay-player --bin foreplay-player mounted_timber_camp_road_climate --locked -- --nocapture
+cargo test -p foreplay-player --bin foreplay-player mounted_inlet_watershed --locked -- --nocapture
+cargo test -p foreplay-player --bin foreplay-player oxide_mst_waterfall --locked -- --nocapture
+cargo test -p foreplay-player --bin foreplay-player oxide_impact_spray --locked -- --nocapture
+cargo test -p foreplay-player --lib gaussian_spray --locked -- --nocapture
+cargo test -p foreplay-platform --lib gamepad_gilrs --locked
+cargo test -p foreplay-player --bin foreplay-player solved_causal_tire_sound_is_repeatable_and_silent_when_unloaded --locked
+cargo test -p foreplay-audio --lib acoustic_raytrace --locked -- --nocapture
+cargo run -p foreplay-player --example causal_watershed --locked
+cargo run -p foreplay-player --example causal_streaming_replay --locked
+cargo test -p foreplay-player --bin foreplay-player actor_response_pages --locked -- --nocapture
+pages=$(mktemp -d /tmp/fp-causal-pages.XXXXXX)
+cargo run -p foreplay-player --example causal_streaming_replay --locked -- --page-store "$pages"
+cargo run -p foreplay-player --example landing_affordance --locked
+cargo run -p foreplay-player --example challenge_director --locked
+cargo run -p foreplay-ai --example crowd_transport --locked
+cargo test -p foreplay-render --lib gaussian_relief_coupon_csv --locked -- --ignored --nocapture
+cargo run -p foreplay-player --bin fernbank_island --locked -- --rt-gaussian-relief /tmp/foreplay-fernbank-gaussian-relief
+cargo test -p foreplay-render --lib continuum_snapshot_uses_local_receivers_and_preserves_field_authority --locked
+cargo test -p foreplay-render --lib lightmapper_bake --locked -- --nocapture
+cargo run -p foreplay-harness --example causal_material_calibration --locked
+cargo test -p foreplay-harness --example causal_material_calibration --locked
+cargo run -p foreplay-render --example matsynth_uv_print --locked -- --help
+cargo run -p foreplay-player --example relightable_raster --locked -- cook /tmp/gallery.fpsh9 7
+cargo run -p foreplay-player --example relightable_raster --locked -- compare /tmp/gallery.fpsh9 /tmp/gallery.png
+cargo run -p foreplay-player --example relightable_raster --locked -- scene /tmp/gallery.fscn
+cargo test -p foreplay-player --bin foreplay-player baked_probe_view --locked -- --nocapture
+cargo run -p foreplay-player --locked -- --windowed --scene /tmp/gallery.fscn --baked-probes /tmp/gallery.fpsh9 --baked-probe-groups 01</code></pre>
+  </section>
+  <footer><a href="megawave_plan_report.html">Megawave project review</a> · <a href="gaussian-causal-field-overhaul.md">Research and implementation plan</a></footer>
+</main>
+</body>
+</html>

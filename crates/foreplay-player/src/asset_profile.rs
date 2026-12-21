@@ -238,7 +238,9 @@ fn validate_relative_path(raw: &str) -> Result<&Path, String> {
         match component {
             Component::Normal(_) | Component::CurDir => {}
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(format!("Override path must not traverse or escape root: {raw}"));
+                return Err(format!(
+                    "Override path must not traverse or escape root: {raw}"
+                ));
             }
         }
     }

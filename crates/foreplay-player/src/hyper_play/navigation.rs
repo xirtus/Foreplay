@@ -651,7 +651,9 @@ pub fn progression_tour(
     press(c, &mut record, INTERACT, 0)?;
     if c.play.player_level_clock() {
         for _ in 0..240 {
-            if c.play.character_level() >= 2 { break; }
+            if c.play.character_level() >= 2 {
+                break;
+            }
             tick(c, &mut record, Command::default())?;
         }
     }
@@ -680,7 +682,9 @@ pub fn progression_tour(
     }
     if c.play.player_level_clock() {
         for _ in 0..240 {
-            if c.play.hero.levels.values().filter(|&&v| v >= 2).count() >= 2 { break; }
+            if c.play.hero.levels.values().filter(|&&v| v >= 2).count() >= 2 {
+                break;
+            }
             tick(c, &mut record, Command::default())?;
         }
     }
@@ -743,17 +747,17 @@ mod quests;
 pub use quests::{expedition_tour, key_tour, quest_tour};
 
 mod bays;
-pub use bays::{larder_tour,salvage_tour,yard_tour};
+pub use bays::{larder_tour, salvage_tour, yard_tour};
 mod workshop;
 pub use workshop::{barter_tour, scholar_tour, storage_tour, workshop_tour};
 
 mod conversation;
 pub use conversation::voice_tour;
 mod stations;
-pub use stations::{memory_tour,counters_tour,readout_tour,doe_tour};
+pub use stations::{counters_tour, doe_tour, memory_tour, readout_tour};
 mod appearance;
-mod manager;
 mod exhibits;
+mod manager;
 pub use exhibits::{clock_tour, network_tour};
 mod replication;
 pub use replication::replication_tour;
@@ -763,20 +767,20 @@ mod village;
 pub use village::village_tour;
 mod loading;
 pub use loading::loading_tour;
-mod social;
 mod boards;
-pub use boards::{bubbles_tour,relay_tour,world_tour};
+mod social;
+pub use boards::{bubbles_tour, relay_tour, world_tour};
 pub use social::{affiliation_tour, residents_tour};
 mod escort;
 pub use escort::escort_tour;
 mod focus;
 mod palette;
+pub use focus::{chime_tour, focus_tour, guard_tour};
 pub use palette::palette_tour;
-pub use focus::{chime_tour,focus_tour,guard_tour};
 mod precache;
 pub use precache::precache_tour;
-mod perspective;
 mod footsteps;
+mod perspective;
 pub use footsteps::footsteps_tour;
 pub use perspective::first_person_tour;
 mod survey;
@@ -799,22 +803,22 @@ pub use queue::queue_tour;
 mod production;
 pub use production::production_tour;
 mod infirmary;
-pub use infirmary::infirmary_tour;
-pub use cinema::cinema_tour;
-pub use manager::roster_tour;
 pub use appearance::appearance_tour;
+pub use cinema::cinema_tour;
+pub use infirmary::infirmary_tour;
+pub use manager::roster_tour;
 
 mod field;
 mod homestead;
 pub use homestead::homestead_tour;
 mod pack;
-pub use pack::pack_tour;
 pub use field::{field_tour, outfitter_tour};
+pub use pack::pack_tour;
 mod loadout;
 pub use loadout::loadout_tour;
 
 mod library;
-pub use library::{input_hint_tour,landmark_tour, library_tour, marker_tour, prompt_tour};
+pub use library::{input_hint_tour, landmark_tour, library_tour, marker_tour, prompt_tour};
 
 mod respawn;
 pub use respawn::respawn_tour;
@@ -840,14 +844,14 @@ fn verify_stops(
         .join("../../port_mounts/port-archives/hyper-gamedev-suite");
     let p = Project::mount(&dir)?;
     let open = || {
-        if let Some(key)=arrival.strip_prefix("wayfarer-"){
-            let mut game=Campaign::open(&dir,&p,p.showcase,Some(key))?;
+        if let Some(key) = arrival.strip_prefix("wayfarer-") {
+            let mut game = Campaign::open(&dir, &p, p.showcase, Some(key))?;
             game.enable_wayfarer(&p)?;
             return Ok(game);
         }
         match arrival.strip_prefix("map-") {
-        Some(name) => Campaign::open(&dir, &p, p.resolve(name)?, None),
-        None => Campaign::open(&dir, &p, p.showcase, Some(arrival)),
+            Some(name) => Campaign::open(&dir, &p, p.resolve(name)?, None),
+            None => Campaign::open(&dir, &p, p.showcase, Some(arrival)),
         }
     };
     let mut c = open()?;
@@ -884,9 +888,18 @@ fn verify_stops(
             assert_eq!(loaded.focus_view(), replay.focus_view());
             assert_eq!(loaded.leader_hint(), replay.leader_hint());
             assert_eq!(loaded.play.narrative_line(), replay.play.narrative_line());
-            assert!(loaded.play.information_prompts().eq(replay.play.information_prompts()));
-            assert!(loaded.play.information_beacons(loaded.player.position)
-                .eq(replay.play.information_beacons(replay.player.position)));
+            assert!(
+                loaded
+                    .play
+                    .information_prompts()
+                    .eq(replay.play.information_prompts())
+            );
+            assert!(
+                loaded
+                    .play
+                    .information_beacons(loaded.player.position)
+                    .eq(replay.play.information_beacons(replay.player.position))
+            );
             social::verify_social(arrival, &loaded, &replay)?;
             assert_eq!(loaded.cube_label(), replay.cube_label());
             assert_eq!(loaded.session_label(), replay.session_label());
@@ -895,7 +908,10 @@ fn verify_stops(
             assert_eq!(loaded.play.loading_request(), replay.play.loading_request());
             assert!(loaded.outline_controls().eq(replay.outline_controls()));
             assert!(loaded.symbol_motion().eq(replay.symbol_motion()));
-            assert_eq!(loaded.play.footing(loaded.player.position), replay.play.footing(replay.player.position));
+            assert_eq!(
+                loaded.play.footing(loaded.player.position),
+                replay.play.footing(replay.player.position)
+            );
             replay = loaded;
         }
     }
@@ -981,7 +997,9 @@ pub use crate::hyper::session::sliding_tour;
 fn sliding_tour_restores() -> Result<(), String> {
     verify_stops(
         "5434",
-        &["approach", "sprint", "boost", "slide", "crouch", "recover", "finish"],
+        &[
+            "approach", "sprint", "boost", "slide", "crouch", "recover", "finish",
+        ],
         |c, inspect| sliding_tour(c, inspect),
     )
 }

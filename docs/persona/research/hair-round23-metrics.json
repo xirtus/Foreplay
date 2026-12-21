@@ -1,0 +1,281 @@
+{
+  "schema": "foreplay.hair-metrics.round23/1",
+  "date": "2026-12-21",
+  "decision": "H06 self-shadow stays OPT-IN (not default)",
+  "decision_reason": "spec improves on all 6 and chroma on 5/6, but buns brighten (Studio High +13.7 %, Low +6.4 %; Player +5.7/+3.1 %), moving away from UE L~19.4; plus volume build/time and RSS cost. Not clearly better.",
+  "pairs": {
+    "studio": {
+      "wavy": {
+        "no_shadow": {
+          "spec_ratio": 8.25164,
+          "mean_lab_l": 22.9615,
+          "mean_lab_a": 11.6998,
+          "mean_lab_b": 14.3273,
+          "mean_chroma_ab": 20.194,
+          "hair_mask_px": 35362,
+          "hairline_arc_covered": 63,
+          "luma_p50": 0.026741,
+          "luma_p95": 0.220661,
+          "hf_luma_energy": 0.002372525
+        },
+        "h06": {
+          "spec_ratio": 7.583078,
+          "mean_lab_l": 23.4211,
+          "mean_lab_a": 13.8146,
+          "mean_lab_b": 17.1365,
+          "mean_chroma_ab": 23.6917,
+          "hair_mask_px": 35459,
+          "hairline_arc_covered": 63,
+          "luma_p50": 0.02899,
+          "luma_p95": 0.21983,
+          "hf_luma_energy": 0.002426898
+        },
+        "delta_pct": {
+          "spec_ratio": -8.1,
+          "mean_lab_l": 2.0,
+          "mean_lab_a": 18.08,
+          "mean_lab_b": 19.61,
+          "mean_chroma_ab": 17.32,
+          "hair_mask_px": 0.27,
+          "hairline_arc_covered": 0.0,
+          "luma_p50": 8.41,
+          "luma_p95": -0.38,
+          "hf_luma_energy": 2.29
+        }
+      },
+      "high": {
+        "no_shadow": {
+          "spec_ratio": 4.759349,
+          "mean_lab_l": 20.3782,
+          "mean_lab_a": 14.7453,
+          "mean_lab_b": 12.3977,
+          "mean_chroma_ab": 19.6802,
+          "hair_mask_px": 29098,
+          "hairline_arc_covered": 0,
+          "luma_p50": 0.030126,
+          "luma_p95": 0.143381,
+          "hf_luma_energy": 0.001382994
+        },
+        "h06": {
+          "spec_ratio": 3.933741,
+          "mean_lab_l": 23.166,
+          "mean_lab_a": 15.2961,
+          "mean_lab_b": 13.4498,
+          "mean_chroma_ab": 20.7253,
+          "hair_mask_px": 29091,
+          "hairline_arc_covered": 0,
+          "luma_p50": 0.036437,
+          "luma_p95": 0.143334,
+          "hf_luma_energy": 0.001348714
+        },
+        "delta_pct": {
+          "spec_ratio": -17.35,
+          "mean_lab_l": 13.68,
+          "mean_lab_a": 3.74,
+          "mean_lab_b": 8.49,
+          "mean_chroma_ab": 5.31,
+          "hair_mask_px": -0.02,
+          "luma_p50": 20.95,
+          "luma_p95": -0.03,
+          "hf_luma_energy": -2.48
+        }
+      },
+      "low": {
+        "no_shadow": {
+          "spec_ratio": 6.012565,
+          "mean_lab_l": 22.2083,
+          "mean_lab_a": 15.1533,
+          "mean_lab_b": 13.2598,
+          "mean_chroma_ab": 20.7138,
+          "hair_mask_px": 17650,
+          "hairline_arc_covered": 0,
+          "luma_p50": 0.029336,
+          "luma_p95": 0.176383,
+          "hf_luma_energy": 0.002103884
+        },
+        "h06": {
+          "spec_ratio": 5.20978,
+          "mean_lab_l": 23.626,
+          "mean_lab_a": 15.0588,
+          "mean_lab_b": 13.5771,
+          "mean_chroma_ab": 20.8042,
+          "hair_mask_px": 17651,
+          "hairline_arc_covered": 0,
+          "luma_p50": 0.033856,
+          "luma_p95": 0.176383,
+          "hf_luma_energy": 0.002074184
+        },
+        "delta_pct": {
+          "spec_ratio": -13.35,
+          "mean_lab_l": 6.38,
+          "mean_lab_a": -0.62,
+          "mean_lab_b": 2.39,
+          "mean_chroma_ab": 0.44,
+          "hair_mask_px": 0.01,
+          "luma_p50": 15.41,
+          "luma_p95": 0.0,
+          "hf_luma_energy": -1.41
+        }
+      }
+    },
+    "player": {
+      "wavy": {
+        "no_shadow": {
+          "spec_ratio": 1.525443,
+          "mean_lab_l": 44.107,
+          "mean_lab_a": 7.7804,
+          "mean_lab_b": 8.0502,
+          "mean_chroma_ab": 13.9441,
+          "hair_mask_px": 27663,
+          "hairline_arc_covered": 0,
+          "luma_p50": 0.148073,
+          "luma_p95": 0.225876,
+          "hf_luma_energy": 0.005013647
+        },
+        "h06": {
+          "spec_ratio": 1.42435,
+          "mean_lab_l": 44.3301,
+          "mean_lab_a": 8.4845,
+          "mean_lab_b": 10.7011,
+          "mean_chroma_ab": 16.5028,
+          "hair_mask_px": 27640,
+          "hairline_arc_covered": 0,
+          "luma_p50": 0.149133,
+          "luma_p95": 0.212417,
+          "hf_luma_energy": 0.005039221
+        },
+        "delta_pct": {
+          "spec_ratio": -6.63,
+          "mean_lab_l": 0.51,
+          "mean_lab_a": 9.05,
+          "mean_lab_b": 32.93,
+          "mean_chroma_ab": 18.35,
+          "hair_mask_px": -0.08,
+          "luma_p50": 0.72,
+          "luma_p95": -5.96,
+          "hf_luma_energy": 0.51
+        }
+      },
+      "high": {
+        "no_shadow": {
+          "spec_ratio": 1.445931,
+          "mean_lab_l": 43.9001,
+          "mean_lab_a": 11.7398,
+          "mean_lab_b": 7.876,
+          "mean_chroma_ab": 14.6015,
+          "hair_mask_px": 14127,
+          "hairline_arc_covered": 0,
+          "luma_p50": 0.146198,
+          "luma_p95": 0.211392,
+          "hf_luma_energy": 0.002037401
+        },
+        "h06": {
+          "spec_ratio": 1.269927,
+          "mean_lab_l": 46.406,
+          "mean_lab_a": 13.0731,
+          "mean_lab_b": 9.6784,
+          "mean_chroma_ab": 16.7188,
+          "hair_mask_px": 14124,
+          "hairline_arc_covered": 0,
+          "luma_p50": 0.160442,
+          "luma_p95": 0.20375,
+          "hf_luma_energy": 0.001912143
+        },
+        "delta_pct": {
+          "spec_ratio": -12.17,
+          "mean_lab_l": 5.71,
+          "mean_lab_a": 11.36,
+          "mean_lab_b": 22.88,
+          "mean_chroma_ab": 14.5,
+          "hair_mask_px": -0.02,
+          "luma_p50": 9.74,
+          "luma_p95": -3.62,
+          "hf_luma_energy": -6.15
+        }
+      },
+      "low": {
+        "no_shadow": {
+          "spec_ratio": 1.49937,
+          "mean_lab_l": 42.7697,
+          "mean_lab_a": 11.6619,
+          "mean_lab_b": 7.6452,
+          "mean_chroma_ab": 14.6117,
+          "hair_mask_px": 8531,
+          "hairline_arc_covered": 0,
+          "luma_p50": 0.139793,
+          "luma_p95": 0.209601,
+          "hf_luma_energy": 0.00358955
+        },
+        "h06": {
+          "spec_ratio": 1.427855,
+          "mean_lab_l": 44.0951,
+          "mean_lab_a": 12.2205,
+          "mean_lab_b": 8.3063,
+          "mean_chroma_ab": 15.3967,
+          "hair_mask_px": 8529,
+          "hairline_arc_covered": 0,
+          "luma_p50": 0.143393,
+          "luma_p95": 0.204744,
+          "hf_luma_energy": 0.003246418
+        },
+        "delta_pct": {
+          "spec_ratio": -4.77,
+          "mean_lab_l": 3.1,
+          "mean_lab_a": 4.79,
+          "mean_lab_b": 8.65,
+          "mean_chroma_ab": 5.37,
+          "hair_mask_px": -0.02,
+          "luma_p50": 2.58,
+          "luma_p95": -2.32,
+          "hf_luma_energy": -9.56
+        }
+      }
+    }
+  },
+  "hashes": {
+    "studio": {
+      "wavy": [
+        "d21635aad7a084a12ad2979f8205e03c2f7e4457514bfcb00e9016501a2a9923",
+        "2a9c25546bb33af456d6ae48129448b32cc792e4a4bf60bf427b2e8fde36fecc"
+      ],
+      "high": [
+        "9db3545e35dfaa702116961b63c538153e08e9f7d6a503e999be1c1b06be4508",
+        "5a94bd8b4439f4ac77cba46837a3ced267c7cb7b2332d91df8c1047ff389f061"
+      ],
+      "low": [
+        "1729653938b3b8ba61aea28e6447c7ca15729630d9a1ca6f0478b980023517e7",
+        "bd084e8d9d89633c23e5f19c118b9f5b60db57b946f7245a62bc45578a58324b"
+      ]
+    },
+    "player": {
+      "wavy": [
+        "e957b1465e9f1179fc2263fbfe08d73c7e2e5df37a411c361e015b216740963b",
+        "9caaa4f20fc380436ad33555eb005ca56aa0d4753ee197eee1723d3f86ac7542"
+      ],
+      "high": [
+        "c4ff2011910210739e7bd27eef8416bd465a47be51482245a87440390a2a4def",
+        "07136283ddeac8938c24ca5a736a62ae003f1453007bd5dbb7ba829cdc98f4a0"
+      ],
+      "low": [
+        "0545b215456d988135a48dc14100515f6db944ba7979c6e1ec17194d097a3b61",
+        "68dcac5a8c38ad3ee24d1c200c175e62d5963549ff519208be7e8bc4f3b0ffed"
+      ]
+    }
+  },
+  "cost": {
+    "studio_volume_build_ms": {
+      "wavy": "2336.8-3945.7",
+      "high": "1196.4-1753.2",
+      "low": "1201.7-1265.8"
+    },
+    "player_wavy_wall_s": {
+      "no_shadow": 14.43,
+      "h06": 19.83
+    },
+    "player_wavy_max_rss_bytes": {
+      "no_shadow": 1089650688,
+      "h06": 1719566336
+    }
+  },
+  "board_sha256": "365f6e2a2280e0fd18ad202d17dcd5409dd033f16b443e908c24de077c95cf79"
+}

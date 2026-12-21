@@ -8,23 +8,23 @@ pub use backpack::{BackpackCell, BackpackPanel};
 mod arena;
 mod food;
 mod fuel;
-mod market;
-mod loadout;
 pub mod guild;
-use wayfarer::classes;
+mod loadout;
+mod market;
 pub use classes::ClassPanel;
+use wayfarer::classes;
 mod rarity;
 pub use loadout::{LoadoutPanel, LoadoutRow};
 pub use rarity::Rarity;
 mod footsteps;
 pub use footsteps::{Footing, StepSurface};
-mod markers;
 mod guides;
+mod markers;
 pub use guides::GuidePrompt;
 mod orders;
-mod queue;
-mod production;
 mod pickup_cycle;
+mod production;
+mod queue;
 pub use markers::QuestMarker;
 mod places;
 pub mod wayfarer;
@@ -33,8 +33,8 @@ mod prompts;
 pub use prompts::InformationPrompt;
 mod avatar;
 mod construction;
-mod field_tools;
 mod field;
+mod field_tools;
 pub use field::{FieldHint, FieldKind, FieldSite};
 pub use field_tools::FieldTool;
 mod fixtures;
@@ -53,11 +53,11 @@ pub use progress::LevelTransition;
 mod routes;
 mod shared_quests;
 pub use shared_quests::{ROOM_QUEST_LIMIT, RoomQuestAction, RoomQuestJournal};
-mod snapshot;
 mod cinema;
+mod snapshot;
 pub use cinema::Cinematic;
-mod perspective;
 mod loading;
+mod perspective;
 mod roster;
 pub(crate) mod social;
 mod supplies;
@@ -165,7 +165,9 @@ struct Work {
     retry: u8,
 }
 
-fn is_zero_retry(value: &u8) -> bool { *value == 0 }
+fn is_zero_retry(value: &u8) -> bool {
+    *value == 0
+}
 
 #[derive(Debug)]
 pub struct PlayState {
@@ -406,17 +408,25 @@ impl PlayState {
         let mut supplies =
             supplies::Supplies::load(archive, scene, &mut objects, &book, circuit.properties())?;
         let mut cycle = pickup_cycle::Cycle::load(archive, scene, &objects, circuit.properties())?;
-        cycle.gather(archive, scene, &mut objects, &book, &bindings, circuit.properties())?;
+        cycle.gather(
+            archive,
+            scene,
+            &mut objects,
+            &book,
+            &bindings,
+            circuit.properties(),
+        )?;
         supplies.inventory_bays(scene, &mut objects)?;
         let accessories = accessories::load(archive, &book, &play)?;
         if scene.nodes.contains_key(&backpack::OWNER) {
             return Err("Reserved portable container clock key".into());
         }
         let pack = backpack::Pack::load(archive, circuit.properties(), &accessories, &book)?;
-        let story=narrative::Story::load(archive,scene)?;
-        let guides=guides::Guides::load(archive,scene,circuit.properties(),&story)?;
+        let story = narrative::Story::load(archive, scene)?;
+        let guides = guides::Guides::load(archive, scene, circuit.properties(), &story)?;
         Ok(Self {
-            story, guides,
+            story,
+            guides,
             supplies,
             wayfarer: None,
             cycle,
@@ -439,7 +449,8 @@ impl PlayState {
             fitting_pads,
             in_room: false,
             field_tools: field_tools::load(archive, &book, &play)?,
-            accessories, pack,
+            accessories,
+            pack,
             book,
             play,
             room_quests: None,
@@ -709,15 +720,23 @@ impl PlayState {
             Menu::Walk | Menu::Reclaim(..) => return Vec::new(),
             Menu::Queue(_) => return self.work_slots().map(|w| w.recipe.clone()).collect(),
             Menu::Order(o) => return (1..=o.len()).map(|n| n.to_string()).collect(),
-            Menu::Classes => return (1..=3).map(|i|i.to_string()).collect(),
-            Menu::Loadouts => return (1..=4).map(|i|i.to_string()).collect(),
+            Menu::Classes => return (1..=3).map(|i| i.to_string()).collect(),
+            Menu::Loadouts => return (1..=4).map(|i| i.to_string()).collect(),
             Menu::Profile(skills) => return self.profile_choices(skills),
             Menu::Quests => return self.play.quests.keys().cloned().collect(),
             Menu::Build => return self.build_choices(),
             Menu::Pack(deposit) => {
-                let source = if deposit { &self.hero.bag } else { &self.pack.stock };
-                source.slots.iter().filter(|s| self.pack.allows(&s.item_id))
-                    .map(|s| s.item_id.clone()).collect()
+                let source = if deposit {
+                    &self.hero.bag
+                } else {
+                    &self.pack.stock
+                };
+                source
+                    .slots
+                    .iter()
+                    .filter(|s| self.pack.allows(&s.item_id))
+                    .map(|s| s.item_id.clone())
+                    .collect()
             }
             Menu::Bag => self
                 .hero
@@ -862,9 +881,12 @@ impl PlayState {
     }
     /// The number available for use in the linked stack. A pinned item
     /// can remain usable from the worn slots even when the bag is empty.
-    pub fn shortcut_stock(&self,slot:u8)->Option<(u32,bool)>{
-        let id=self.shortcuts.get(&slot)?;
-        Some((self.hero.bag.count(id),self.hero.equipped().values().any(|w|w==id)))
+    pub fn shortcut_stock(&self, slot: u8) -> Option<(u32, bool)> {
+        let id = self.shortcuts.get(&slot)?;
+        Some((
+            self.hero.bag.count(id),
+            self.hero.equipped().values().any(|w| w == id),
+        ))
     }
     fn confirm(&mut self, id: &str, alternate: bool) -> Result<(), String> {
         self.confirm_quantity(id, alternate, false)
@@ -1070,7 +1092,10 @@ impl PlayState {
         self.advance_action();
         self.age = self.age.saturating_sub(1);
         let input = if self.tick_queue(feet) {
-            PlayInput { guest: input.guest, ..Default::default() }
+            PlayInput {
+                guest: input.guest,
+                ..Default::default()
+            }
         } else {
             input
         };
@@ -1096,7 +1121,8 @@ impl PlayState {
                 radius = d;
             }
             if matches!(obj.kind, Kind::Area(_) | Kind::Discover(_))
-                && self.inside.insert(i) && !self.guest_quests
+                && self.inside.insert(i)
+                && !self.guest_quests
             {
                 let prev = (self.menu, self.cursor);
                 if let Err(e) = self.interact(i) {
@@ -1109,10 +1135,14 @@ impl PlayState {
             Kind::Pad(Pad::Consume(t)) => Some(t.as_str()),
             _ => None,
         });
-        let exposure = self
-            .wayfarer
-            .as_ref()
-            .map_or_else(||self.base_class.as_ref().map_or(1., classes::Selection::exposure), wayfarer::Wayfarer::exposure);
+        let exposure = self.wayfarer.as_ref().map_or_else(
+            || {
+                self.base_class
+                    .as_ref()
+                    .map_or(1., classes::Selection::exposure)
+            },
+            wayfarer::Wayfarer::exposure,
+        );
         // AC_CH_Swimming::In And Underwater Binds sets ConsumeOxygen
         // on the underwater transition, independently of entering water.
         self.survival.tick(
@@ -1122,13 +1152,15 @@ impl PlayState {
         );
         if let Some(mode) = &mut self.wayfarer {
             mode.tick(&mut self.survival);
-        } else if let Some(c)=&mut self.base_class {
+        } else if let Some(c) = &mut self.base_class {
             c.tick(&mut self.survival);
         }
         self.circuit.tick(feet, peer, mirror);
         self.cycle_focus(old, input);
-        let walking=self.walking();
-        if self.guides.step(feet,walking,input,&mut self.story){return;}
+        let walking = self.walking();
+        if self.guides.step(feet, walking, input, &mut self.story) {
+            return;
+        }
         if self.narrative_input(feet, input) {
             return;
         }
@@ -1144,7 +1176,9 @@ impl PlayState {
             self.menu(Menu::Walk);
             return;
         }
-        if self.class_input(input) { return; }
+        if self.class_input(input) {
+            return;
+        }
         if self.menu == Menu::Loadouts {
             if input.inventory {
                 self.menu(Menu::Walk);
@@ -1203,7 +1237,9 @@ impl PlayState {
             });
             return;
         }
-        if input.craft && input.single && self.stock_enabled()
+        if input.craft
+            && input.single
+            && self.stock_enabled()
             && let Menu::Craft(Some(i)) = self.menu
         {
             self.toggle_stock(i);
@@ -1256,7 +1292,11 @@ impl PlayState {
             if (input.use_object || input.confirm)
                 && let Some(i) = self.near
                 && !(mirror && matches!(self.objects[i].kind, Kind::Fixture(_)))
-                && !(self.guest_quests && matches!(self.objects[i].kind, Kind::Area(_) | Kind::Objective | Kind::Discover(_)))
+                && !(self.guest_quests
+                    && matches!(
+                        self.objects[i].kind,
+                        Kind::Area(_) | Kind::Objective | Kind::Discover(_)
+                    ))
                 && !(input.guest
                     && matches!(
                         self.objects[i].kind,
@@ -1268,7 +1308,9 @@ impl PlayState {
             }
             return;
         }
-        if input.alternate && let Menu::Pack(deposit) = self.menu {
+        if input.alternate
+            && let Menu::Pack(deposit) = self.menu
+        {
             self.menu(Menu::Pack(!deposit));
             return;
         }
@@ -1315,7 +1357,9 @@ impl PlayState {
             }
             self.cursor = next;
         }
-        if self.menu == Menu::Bag && input.single && input.alternate
+        if self.menu == Menu::Bag
+            && input.single
+            && input.alternate
             && self.pack_item(&choices[self.cursor])
         {
             if self.pack.worn(self.hero.equipped()) {
@@ -1393,9 +1437,15 @@ impl PlayState {
     pub fn status(&self) -> String {
         let bag = &self.hero.bag;
         let suffix = if let Some(w) = &self.work {
-            let state = if self.unlit(w.bench) { "Fuel paused" } else { "Craft" };
+            let state = if self.unlit(w.bench) {
+                "Fuel paused"
+            } else {
+                "Craft"
+            };
             let mut text = format!("  {state} {:.1}s", w.ticks as f32 / 120.);
-            if self.age > 180 && matches!(self.menu, Menu::Craft(_) | Menu::Queue(_) | Menu::Order(_)) {
+            if self.age > 180
+                && matches!(self.menu, Menu::Craft(_) | Menu::Queue(_) | Menu::Order(_))
+            {
                 text.push_str("  ");
                 text.extend(self.feedback_text().chars().take(30));
             }
@@ -1419,7 +1469,9 @@ impl PlayState {
         )
     }
     pub fn action(&self) -> String {
-        if self.walking() && self.near_treasure(){return "Check chest   /   R  Inspect animation".into()}
+        if self.walking() && self.near_treasure() {
+            return "Check chest   /   R  Inspect animation".into();
+        }
         if let Some(cue) = self.arena_prompt() {
             return cue;
         }
@@ -1432,7 +1484,10 @@ impl PlayState {
             if self.near.is_none() {
                 return prompt.into();
             }
-            if self.near.is_some_and(|j| matches!(self.objects[j].kind, Kind::Bench(_))) {
+            if self
+                .near
+                .is_some_and(|j| matches!(self.objects[j].kind, Kind::Bench(_)))
+            {
                 return format!("Craft / E {prompt} / Shift+E supplies");
             }
             if prompt == "Talk" {
@@ -1451,16 +1506,24 @@ impl PlayState {
                 Menu::Build => "Confirm build / Alt rotate / Interact reclaim",
                 Menu::Reclaim(..) => "Interact again to reclaim / Back to cancel",
                 Menu::Pack(_) => "Enter stack / Shift+Enter one / E switch",
-                Menu::Bag if self.choices().get(self.cursor).is_some_and(|k|self.pack_item(k)) =>
-                    "Enter equip / Shift+E open worn backpack / E pin",
+                Menu::Bag
+                    if self
+                        .choices()
+                        .get(self.cursor)
+                        .is_some_and(|k| self.pack_item(k)) =>
+                {
+                    "Enter equip / Shift+E open worn backpack / E pin"
+                }
                 Menu::Bag => "Confirm use / Alternate pin or unpin 1-9",
                 Menu::Profile(false) => "Confirm spend one / Alternate view skills",
                 Menu::Profile(true) => "Next or previous / Alternate attributes",
                 Menu::Quests => "Confirm start / Alternate abandon",
-                Menu::Craft(Some(i)) if self.requires_fuel(i) =>
-                    "K on/off / Shift+K stock / Shift+Enter qty / Shift+E queue",
-                Menu::Craft(Some(_)) if self.stock_enabled() =>
-                    "Shift+K bag/store / Enter craft / Shift+Enter qty / Shift+E queue",
+                Menu::Craft(Some(i)) if self.requires_fuel(i) => {
+                    "K on/off / Shift+K stock / Shift+Enter qty / Shift+E queue"
+                }
+                Menu::Craft(Some(_)) if self.stock_enabled() => {
+                    "Shift+K bag/store / Enter craft / Shift+Enter qty / Shift+E queue"
+                }
                 _ => "Enter one / Shift+Enter quantity / E all / Shift+E queue",
             }
             .into();
@@ -1505,8 +1568,10 @@ impl PlayState {
             Kind::Bench(_) => "Open crafting station / E supplies".into(),
             Kind::Objective => "Quest interaction".into(),
             Kind::Fixture(k) => self.fixture_prompt(*k),
-            Kind::Chest => self.supplies.title(self.objects[i].node)
-                .map_or_else(||"Open chest".into(), |name| format!("Open {name}")),
+            Kind::Chest => self
+                .supplies
+                .title(self.objects[i].node)
+                .map_or_else(|| "Open chest".into(), |name| format!("Open {name}")),
             Kind::Pad(p) => p.title(),
             Kind::Shop => "Trade with vendor".into(),
             Kind::Area(_) => "Inspect quest".into(),
@@ -1555,14 +1620,22 @@ impl PlayState {
                 self.available_points()[2]
             ),
             Menu::Craft(Some(i)) if self.stock_enabled() => {
-                let owner = if self.station_stock(Some(i)) { "Store" } else { "Bag" };
+                let owner = if self.station_stock(Some(i)) {
+                    "Store"
+                } else {
+                    "Bag"
+                };
                 if self.requires_fuel(i) {
                     format!("{owner} · {}", self.burner_label(i))
                 } else {
                     format!("{owner} · Shift+K switch")
                 }
             }
-            Menu::Pack(_) => format!("{} / 16 slots · {:.1} wt", self.pack.stock.slots.len(), self.pack.stock.current_weight(&self.book.catalog)),
+            Menu::Pack(_) => format!(
+                "{} / 16 slots · {:.1} wt",
+                self.pack.stock.slots.len(),
+                self.pack.stock.current_weight(&self.book.catalog)
+            ),
             Menu::Storage(i, _) => format!("{} · {}", choices.len(), self.capacity(i)),
             Menu::Bag => format!(
                 "{} · {:.1}/{:.0} wt",
@@ -1590,7 +1663,11 @@ impl PlayState {
                     (self.label(id), format!("x{} · Shift+Enter", bag.count(id)))
                 }
                 Menu::Pack(deposit) => {
-                    let from = if deposit { &self.hero.bag } else { &self.pack.stock };
+                    let from = if deposit {
+                        &self.hero.bag
+                    } else {
+                        &self.pack.stock
+                    };
                     (self.label(id), format!("x{} · Shift+Enter", from.count(id)))
                 }
                 Menu::Build => self.build_row(id),
@@ -1640,13 +1717,28 @@ impl PlayState {
                 }
                 Menu::Craft(bench) => {
                     let r = &self.book.recipes[id];
-                    let bag = projection.as_ref().and_then(|p| p.as_ref().ok())
+                    let bag = projection
+                        .as_ref()
+                        .and_then(|p| p.as_ref().ok())
                         .map_or(self.craft_bag(bench), |h| &h.bag);
-                    let missing = r.inputs.iter().find(|v| {
-                        v.id.as_ref().is_some_and(|k| bag.count(k) < v.quantity)
-                    });
+                    let missing = r
+                        .inputs
+                        .iter()
+                        .find(|v| v.id.as_ref().is_some_and(|k| bag.count(k) < v.quantity));
                     let cost = missing.map_or_else(
-                        || format!("{} {:.1}s", if self.unlit(bench) { "Off" } else if projection.is_some() { "Next" } else { "Ready" }, r.seconds),
+                        || {
+                            format!(
+                                "{} {:.1}s",
+                                if self.unlit(bench) {
+                                    "Off"
+                                } else if projection.is_some() {
+                                    "Next"
+                                } else {
+                                    "Ready"
+                                },
+                                r.seconds
+                            )
+                        },
                         |v| {
                             format!(
                                 "Need {} {}",
@@ -1655,7 +1747,11 @@ impl PlayState {
                             )
                         },
                     );
-                    let cost = if let Some(Err(reason)) = &projection { reason.clone() } else { cost };
+                    let cost = if let Some(Err(reason)) = &projection {
+                        reason.clone()
+                    } else {
+                        cost
+                    };
                     (self.label(r.output.id.as_deref().unwrap_or("")), cost)
                 }
                 Menu::Queue(armed) => return self.queue_rows(armed),
@@ -1678,7 +1774,9 @@ impl PlayState {
             };
             let freshness = match self.menu {
                 Menu::Pack(false) => self.food.freshness(Some(backpack::OWNER), id),
-                Menu::Bag | Menu::Pack(true) | Menu::Storage(_, true) => self.food.freshness(None, id),
+                Menu::Bag | Menu::Pack(true) | Menu::Storage(_, true) => {
+                    self.food.freshness(None, id)
+                }
                 Menu::Storage(i, false) => self.food.freshness(Some(self.objects[i].node), id),
                 _ => None,
             };
@@ -1768,7 +1866,9 @@ impl PlayState {
         let h = self.wayfarer.as_ref().map_or(h, |mode| mode.digest(h));
         let h = self.pack.digest(self.fuel.digest(self.queue_digest(h)));
         let h = self.cinema.digest(self.roster.digest(self.food.digest(h)));
-        let h = self.guides.digest(self.markers.digest(self.places.digest(h)));
+        let h = self
+            .guides
+            .digest(self.markers.digest(self.places.digest(h)));
         self.cycle.digest(
             self.supplies.digest(
                 self.prompts

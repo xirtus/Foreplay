@@ -632,6 +632,107 @@ Foreplay/Wayfarer demos as Hyper parity:
 
 ---
 
+### 12. HyperDemo Adventure Loop (CaveMenu, Pond & Deer Ecosystem, Monster Boss, Gathering & Crafting) (`crates/foreplay-sim/src/hyper_demo.rs`)
+
+- **Inputs:**
+  - Menu / session control: `start_demo(hero: HeroKind)` (`Quinn` default female adventure hero | `Manny`), `select_menu_hero(hero: HeroKind)`, `restart_demo(hero: HeroKind)`.
+  - Fixed-step 120 Hz `DemoInput` / imperative commands: planar movement (`move_dir`), `sprint`, `aim_dir`, `melee_strike: Option<MeleeStrikeKind>` (`Light` | `Heavy`), `bow_shot`, `guard_held`, `dodge_roll`, `draw_or_sheath: Option<bool>`, `gather_nearest`, `collect_loot`, `use_healing_tonic`, `place_campfire`.
+  - Crafting commands routed to `foreplay_sim::crafting`: `craft_personal(recipe, batches)` and `craft_at_station(station_id, recipe, batches)`.
+- **Events / messages:**
+  - Typed per-tick `SimEventQueue<DemoEvent>` cleared at the start of each tick (`HyperDemoPhase::Clock`):
+    - `DemoStarted { hero }`, `HeroSwitched { hero }`, `WeaponDrawChanged { drawn, state }`
+    - `DeerBehaviorChanged { deer_id, previous, current }`, `DeerStartedDrinking { deer_id }`
+    - `PlayerMeleeAttack { strike, hit_boss, damage, is_crit, boss_remaining_hp }`, `BowShotFired { projectile_id, arrows_remaining }`, `ArrowHitBoss { projectile_id, damage, is_crit, boss_remaining_hp }`
+    - `DodgeRollStarted { direction, iframe_ticks }`, `PlayerDodgedAttack { boss_id, attack_kind }`
+    - `BossStateChanged { boss_id, previous, current }`, `BossTelegraphStarted { boss_id, attack_kind, telegraph_ticks }`, `BossAttackResolved { boss_id, attack_kind, damage, defense_outcome, player_remaining_hp }`, `PerfectParry { boss_id, reflected_damage, stagger_ticks }`
+    - `BossDefeated { boss_id, loot_drop_id, trophy_item, materials }`, `LootCollected { loot_drop_id, items }`, `DemoVictory { hero, elapsed_ticks }`
+    - `ResourceGathered { spot_id, kind, item, quantity, remaining_charges }`, `ResourceRespawned { spot_id, kind }`
+    - `StationSpawned { station_id, kind, position }`, `ConsumableUsed { item, health_restored, stamina_restored }`, `CommandRejected { error }`
+- **State / components (`bevy_ecs 0.20.1`):**
+  - Resources: `DemoSession` (`DemoPhase::{CaveMenu, Playing, Victory}`, `selected_hero: HeroKind`, `quest_stage: DemoQuestStage`, counters), `HyperDemoConfig`, `HyperDemoCatalogIds`, `SimClock` (120 Hz), `SimRng`, `StringInterner`, `StableIdAllocator`, `StableEntityIndex`, `SimItemCatalog`, `RecipeCatalog`, `SurvivalSchema`, `DemoInput`, `SimEventQueue<DemoEvent>`, `SimEventQueue<InventoryCmd>`, `SimEventQueue<CraftCmd>`, `SimEventQueue<VitalsCmd>`, `SimEventQueue<SimOutcome>`.
+  - Components: `SpatialTransform`, `PlayerHeroTag`, `PlayerCombatState` (reusing `WeaponCombatState`, `DefenseState`, `DefenseAttributes`, `WeaponDrawState`, dodge i-frames, bow state), `PondSite` (`[18.0, 0.0, 14.0]`, radius `7.5 m`), `DeerActor` (`DeerBehavior::{Grazing, WalkingToPond, DrinkingAtPond, Alert, Fleeing}`), `MonsterBoss` (`MonsterState::{Patrol, Chasing, Windup, MeleeSlam, Charge, Staggered, Defeated}` at `[42.0, 0.0, 28.0]`), `ArrowProjectile`, `GatherSpot` (`Wood`, `Stone`, `Herbs`, `IronOre`), `CraftingStation` (`Workbench`, `Campfire` paired with `CraftingQueue`), `BossLootDrop`, plus `SimInventory`, `SurvivalMeters`, `ActiveStateEffects`, `CraftingQueue`, `StableSimId`.
+- **State transitions:**
+  - `CaveMenu -> Playing`: `start_demo(hero)` validates `DemoPhase::CaveMenu`, records `selected_hero`, and spawns player hero, `PondSite`, deer herd, `MonsterBoss`, `GatherSpot`s, and `CraftingStation::Workbench`.
+  - **Deer ecosystem (120 Hz smooth steering):** deer graze and lose hydration, walk to pond shoreline slot when thirsty (`WalkingToPond`), drink (`DrinkingAtPond`, restoring hydration), and return to meadow (`Grazing`); slow player approach within perception radius enters `Alert`; player sprinting, attacking, or crowding within scare radius triggers `Fleeing` with pond-avoidance steering.
+  - **Boss combat:** `Patrol -> Chasing -> Windup (telegraph) -> MeleeSlam | Charge -> Chasing`; player `DodgeRoll` grants i-frames avoiding active hits; `PerfectParry` inside the 18-tick parry window reflects damage and adds perfect-parry stagger bonus forcing `MonsterState::Staggered`; `health <= 0.0` transitions boss to `Defeated`, spawns boss trophy & materials (`BossLootDrop`), updates quest stage, and transitions `DemoPhase::Playing -> DemoPhase::Victory`.
+  - **Gathering & crafting:** `GatherSpot` consumes stamina and yields `wood`, `stone`, `herbs`, or `iron_ore` into `SimInventory` with timed respawns; personal `CraftingQueue::portable()` crafts `Campfire`, `Healing Tonic`, and `Arrows`, while `CraftingStation::Workbench` crafts `Iron Blade` (`Changed<SimInventory>` updates player combat weapon stats).
+- **Edge cases:**
+  - Starting demo outside `CaveMenu` rejects cleanly with `HyperDemoError::InvalidPhase`.
+  - Bow shots without arrows or melee/dodge without sufficient stamina reject cleanly without partial state mutation.
+  - Player i-frames (`iframe_ticks_remaining > 0`) prevent double-hitting or stamina drain during dodge roll.
+  - Canonical `SimHasher` world digest sorts all ECS entities by `StableSimId` so simulation is bit-exact across runs and exceeds `10,000` ticks/sec headless.
+- **Track H parity notes (tests, walks, oracle evidence):**
+  - Headless ECS tests: `foreplay_sim::hyper_demo::tests::*` (CaveMenu -> Quinn start, deer pond drinking & fleeing, boss parry/stagger/defeat + loot + victory, gathering + Healing Tonic + Iron Blade crafting, 10,000-tick determinism & throughput benchmark).
+  - Oracle evidence: **none** (0 Windows UE 5.8 runs captured).
+
+---
+
+## Wave 3 Advanced System Sheets (33 Hyper Advanced `+` Systems)
+
+All 33 `+` systems from the Hyper GameDev Suite *Advanced* matrix are implemented in headless, deterministic 120 Hz `bevy_ecs` 0.20.1 (`foreplay-sim`, `MPL-2.0`) plus `foreplay-core::radial_menu` (`MPL-2.0`), wired into `SimWorld::with_advanced_systems`, and gated by `foreplay-verifier::wave27_hyper_advanced_suites`:
+
+### 13. Security, Ownership & Lockpicking (`crates/foreplay-sim/src/security.rs`)
+- **Systems:** **Permission System**, **Lock System & lockpicking**.
+- **Inputs / Commands:** `SecurityCmd::{Authorize, GrantScope, RevokeScope, TransferOwner, UnlockWithKey, LockWithKey, StartPick, StepPick, RotatePick, InsertNextPick, CancelPick}`.
+- **State / Components:** `ActorCredentials` (`PrincipalId`, `PartyId`, `GuildId`, `guild_rank`, `FactionId`, `is_admin`, `held_keys`), `PermissionSet` (`PermissionAction` bitflags across `Owner | Party | GuildMinRank | Whitelist | Faction | Public`), `LockState` wrapping `foreplay_core::minigames::LockpickMinigame`, `alarm_noise_radius`, `relock_after_ticks`.
+- **Transitions & Edge Cases:** `authorize` checks admin/owner/whitelist/party/guild/faction/public without privilege escalation; failed lockpicks emit `AlarmTriggered` on pick breakage; unlocked doors/chests auto-relock deterministically at 120 Hz.
+
+### 14. World Calendar, Day/Night, Weather & Regions (`crates/foreplay-sim/src/world_env.rs`)
+- **Systems:** **Time Manager**, **Day Night Cycle**, **Weather System**, **Region Manager**.
+- **State / Resources:** `WorldCalendar` (rational `TimeScale`, year/month/day/second-of-day, `Season`, `DayPhase`, solar elevation, moon phase, ambient lux, `CalendarAlarm`), `BiomeWeatherCatalog` + `WeatherState` (seeded Markov transitions + smooth gameplay modifiers `wetness_rate`, `visibility_mult`, `hearing_noise_floor`, `wind_speed`, `ambient_temp_c`), `RegionRegistry` + `RegionMembership` (priority-ordered `Sphere`/`Aabb` volumes).
+- **Transitions & Edge Cases:** Higher-priority nested regions override active biome/weather cleanly on enter/exit and restore outer region state on exit without drift.
+
+### 15. Character Selection, Previewer, Classes, Abilities & Skill Trees (`crates/foreplay-sim/src/progression.rs`)
+- **Systems:** **Ability System**, **Ability effects**, **Unlock System**, **RPG Skill Tree example**, **Class Selection**, **Character Selection**, **Character Previewer**.
+- **State / Components:** `AbilityCatalog` + `AbilityCasterState` + `AbilityResourcePool` bridged to `foreplay_abilities::AbilitySystemComponent`, `UnlockCatalog` + `UnlockState` (fixed-point transitive `UnlockPredicate` evaluation), `SkillTreeDef` (3-color DFS DAG cycle validation) + `SkillTreeProgress` + `ExampleRpgSkillTree`, `ClassCatalog` (Track H empty default; Track F/X populated) + `SelectedClass`, `CharacterRoster` + `CharacterPreviewState`.
+- **Transitions & Edge Cases:** Cyclic skill trees fail validation; `respec_all` atomically refunds points and strips skill-tree `StatModifierStack` modifiers, abilities, and node unlocks; `select_class` scratch-validates bag capacity before mutating inventory.
+
+### 16. World Interaction, Corpses, Trees, Mounts & Routes (`crates/foreplay-sim/src/world_interaction.rs`)
+- **Systems:** **Lootable Corpse**, **Choppable Trees**, **Mount System & vehicle seats**, **Surface Mover example**, **Waypoint Routes**.
+- **State / Components:** `CorpseState` (transfers `slots` + `equipped` from `SimInventory` with zero duplication, killer loot-lock window, expiry despawn), `HarvestableTree` (`Standing | Falling | Stump`, tool-tier gating, log yield, regrowth), `MountSeats` + `RiderState` (multi-seat role switching + obstacle-checked dismount fallback), `KinematicSurfaceMover` + `SurfaceRider` (`f64` segment-parametric delta carry), `WaypointRouteCatalog` + `RouteFollower` (`Once | Loop | PingPong` + dwell timers).
+
+### 17. NPC Society, Perception, Theft, Routines & Companions (`crates/foreplay-sim/src/npc_society.rs`)
+- **Systems:** **Reputation**, **NPC perception**, **Stealing & theft reactions**, **Routine-driven NPC Framework**, **Companion System**.
+- **State / Components:** `ReputationLedger` (`Hated..Exalted` tiers, vendor price bps, cooldown + neutral decay), `EnhancedPerceptionAgent` + `StealthProfile` (8 Hz / 15-tick cadence, foveal/peripheral FOV, light/weather/crouch/weapon-drawn attenuation, squad alert sharing), `evaluate_theft_attempt` + `StolenInventoryTags` + `resolve_theft_surrender`, `NpcRoutineAgent` (wrapping `foreplay_ai::living_routines` with interrupt stack & smart-object lease expiry), `CompanionRoster` + `CompanionController` (wrapping `foreplay_ai::companion` + 24-slot pack + downed-leader revive).
+
+### 18. Exploration, Codex, Visual Novel, Music & Radial UI (`crates/foreplay-sim/src/exploration_media.rs`, `crates/foreplay-core/src/radial_menu.rs`)
+- **Systems:** **Inspection**, **Databank & Codex**, **Visual Novel**, **Background Music**, **Radial Menu**.
+- **State / Components:** `InspectionSession` (spherical orbit/zoom + idempotent hotspot discovery), `CodexCatalog` + `CodexJournal` (dense `u64` unread bitset, category/keyword search, `DynamicBookState` paging), `VnSceneState` (portraits, expressions, 120 Hz typewriter, unread skip gate, choice backlog), `MusicDirectorState` (120 Hz hysteresis anti-thrash + stem ramping for `foreplay-audio::imuse`), `RadialMenuController` (deadzone, `0..2π` seam hysteresis, nested sub-wheels, cooldown/locked rejection).
+
+### 19. Multiplayer Social, Console Commands, Emotes, Guilds & Waves (`crates/foreplay-sim/src/multiplayer_ops.rs`)
+- **Systems:** **Chat System**, **Console Command Manager**, **Emote System**, **Guild & Clan System**, **Wave System**.
+- **State / Resources:** `ChatRouter` (6 channels, 120 Hz token-bucket throttle, mute/block, proximity filter, bidi/control sanitization), `ConsoleCommandRegistry` (typed arg parser, prefix autocomplete, privilege gate, cheat audit log), `EmoteCatalog` + `EmoteState` (movement-cancel + NPC reaction hooks), `GuildRegistry` (N-player rank ACLs, atomic `SimInventory`-backed guild bank + audit log, diplomacy), `WaveDirector` + `ScoreTracker` (player-scaled budget, concurrent alive cap, boss cadence, intermission shop, objective HP fail gate).
+
+- **Track H / Verifier Notes:**
+  - Headless unit tests: `foreplay_core::radial_menu::tests` (7/7), `foreplay_sim::{security,world_env,progression,world_interaction,npc_society,exploration_media,multiplayer_ops}::tests`, `foreplay_sim::tests::unified_advanced_sim_world_steps_all_33_systems_deterministically`.
+  - Adversarial verifier: `foreplay_verifier::wave27_hyper_advanced_suites::*`.
+  - Track H (`--hyper`) keeps empty Core tables (`ClassCatalog`, `DT_Companions`, `DT_NPC_Config_Routine_Base`, `GuildManager`) schema-only; Track F/X populates them freely.
+
+---
+
+### 20. MST traveler locomotion (mounted `M_Relaxed_*` animation sequences)
+
+- The player controller supplies horizontal speed, vertical velocity, ground contact, and elapsed time. Remote travelers use the same presentation inputs from replicated movement.
+- The idle loop blends into phase-matched forward walk, run and sprint loops as speed rises. The gait clock uses traveled distance and the source root's stride length. Takeoff blends into the fall pose as vertical velocity drops, then ground contact starts landing recovery.
+- The local MST archive supplies cooked joint rotation and translation tracks with the source reference skeleton. Oxide maps matching joints to the SupraSurfer rig, aligns the arm and leg segments to the source reference, and samples component-space rotations. The controller owns displacement and jump height.
+- If the relaxed clip set is unavailable, Oxide uses its mounted Fernbank walk and run or its procedural poses. These are render-only changes to the Oxide asset-swap track.
+- The Track F/X showcase advances one `foreplay-gameplay::Avatar` at 120 Hz from camera-relative movement, run, jump, crouch, wingsuit, and jetpack intent. Oxide supplies world queries for authored support, walls, committed builds and water. Position, facing, velocity, ground contact and movement mode feed presentation and the existing LAN pose relay. Existing hosted combat retains its action rules, inventory and stamina costs. Map travel and recovery rebase the local body at the accepted pose.
+
+### MST live building and fishing (multiplayer template)
+
+- The wood wheel resolves each choice to a `DT_Buildables` catalog row. The client sends aim and quarter turns. The host traces scene support, evaluates compatible native snap sockets and commits the build with the catalog costs. Replicate the stable build ID, type, final transform and interaction binding. Both clients draw and collide with the committed replacement piece.
+- Anglers start at a mapped fishing station. The host advances the existing `CastState` and tension model at fixed ticks. Clients send charge, release, reel press/release and cancel. The host checks the bobber's landing against the mounted shoreline and awards the linked item, quality, discovery and XP when the native fish event completes.
+- Observer poses and caught-fish presentation travel with the host state. Inventory, cost deductions and catch rewards come from the host's container. Leaving the pier or disconnecting cancels the active line. A catch that exceeds available bag space remains pending for its angler.
+- Verify against the MST catalog, two live native UDP clients, and both rendered angles. Track F replacement meshes use the same committed anchors as the gameplay state.
+
+### MST hosted island combat
+
+- The island has one creature roster per host with stable scene IDs. Clients send swing, guard, dodge, fire, reload and aim intent. The host advances equipment, projectile travel, creature targeting, attack windup, defense outcomes, vitals and kill rewards. Replicas consume shared transforms, health, timing and sequenced effects. Clients use their local movement controller and mounted rig for presentation.
+- A swing requires a living player, an owned tool, recovery time, range and line of sight. The Hunting Blade uses the pinned `Basic_Iron_Dagger` inventory row. A ranged selection requires ownership of the corresponding weapon. Firearm reload completion transfers matching ammo from the character's Jigsaw bag to its weapon magazine. A bow consumes an arrow when its shot commits. The host runs cadence, reload, projectile damage and critical hits. Missing control updates expire held actions.
+- A hostile creature targets an eligible nearby player, telegraphs the attack, then checks reach and line of sight again at impact. The targeted player's host-side block, parry or dodge state determines the result. Zero enemy health commits defeat once, stops attack state and grants the kill reward once.
+- A defeated traveler cannot act. The host authorizes recovery to the camp spawn and mirrors the new pose. A connected late viewer should read current creature health and defeat state. A returning traveler presents the same opaque resume credential and keeps the native player ID, persisted bag, vitals and last accepted position. A dedicated host can atomically replace a versioned world checkpoint, including durable ownership and world changes. Transient input and effects expire. Movement authority remains a separate release check.
+- Verify with two UDP clients, the replacement giant and traveler rigs, a missed or blocked attack, both attackers contributing to the same health pool, defense, death and a single reward. Track F uses its own giant appearance and mounted locomotion.
+
 ## Migration & Plan Tracking
 
 Add or update the sheet for any subsequent system in the same change that

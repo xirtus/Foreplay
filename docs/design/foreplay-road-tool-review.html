@@ -1,0 +1,732 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Causeway road tool review</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #232720;
+      --muted: #526052;
+      --paper: #f5f4eb;
+      --line: #c9cec0;
+      --accent: #274f3e;
+      --measure: 72ch;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      font: 1rem/1.6 system-ui, sans-serif;
+    }
+    main { width: min(1120px, calc(100% - 2rem)); margin: 0 auto; padding: 3rem 0 4rem; }
+    h1, h2 { line-height: 1.04; letter-spacing: -.038em; }
+    h1 { margin: 0 0 1.25rem; font: 500 clamp(2.5rem, 7vw, 5rem)/1 Georgia, serif; }
+    h2 { font: 500 clamp(1.65rem, 4vw, 2.5rem)/1.13 Georgia, serif; margin: 2.2rem 0 .8rem; }
+    p, ul, table, pre { max-width: var(--measure); }
+    a { color: var(--accent); text-underline-offset: .19em; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    header p { font-size: 1.12rem; }
+    figure { margin: 0; }
+    figure img, figure video { width: 100%; height: auto; display: block; }
+    .films video { background: #161f23; aspect-ratio: 16 / 10; }
+    figcaption { color: var(--muted); font-size: .93rem; margin: .55rem 0 0; }
+    .hero { margin-top: 1.85rem; }
+    .comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.35rem; }
+    .comparison + .comparison { margin-top: 1.35rem; }
+    .tread-comparison { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .comparison a img { aspect-ratio: 16 / 10; object-fit: cover; }
+    .benchmark-plot { max-width: 860px; margin: 1.25rem 0; }
+    section { border-top: 1px solid var(--line); margin-top: 2.5rem; }
+    table { border-collapse: collapse; width: 100%; text-align: left; font-variant-numeric: tabular-nums; }
+    th, td { padding: .55rem .55rem .55rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #e6e9dd; padding: 1rem; }
+    .files { display: flex; flex-wrap: wrap; gap: .3rem 1.25rem; margin-top: .9rem; }
+    @media (max-width: 660px) { main { padding-top: 2rem; } .comparison { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Causeway road tool review</h1>
+    <p>Compare the mounted Oxide dirt road with a freeway merge in Rainline. The native replays cover highway and freeway ramps, a physical shoulder crossover, and a RockForge tunnel. The Fernbank and BMX fixtures are below.</p>
+    <p class="files">
+      <a href="foreplay-road-corridors.md">Road corridor design</a>
+      <a href="foreplay-terrain-trail-system.md">Terrain and trail system</a>
+      <a href="fernbank-terrainforge-review.html">Fernbank live terrain brush</a>
+      <a href="https://github.com/xirtus/causeway">Causeway repository</a>
+      <a href="https://github.com/xirtus/causeway/blob/main/docs/paved-road-plan.md">Paved road plan</a>
+      <a href="#rainline-seasons">Rainline seasons and winter water</a>
+      <a href="#snow-realism">Snow realism and clump breakup</a>
+      <a href="#rainline-snow-play">Plowing, boots, and playable snowman</a>
+      <a href="#rainline-shared-snow">Drive, dig, throw, and build in one drift</a>
+      <a href="#rainline-footprints">Playable footprints and slides</a>
+      <a href="#rainline-player-restart">Rainline player save and restart</a>
+      <a href="#rainline-contact-trails">Persistent Rainline contact trails</a>
+      <a href="#interchange-drive">Highway and freeway interchange drives</a>
+      <a href="#rainline-paved">Rainline paved visual review</a>
+      <a href="#paved-causeway">Fernbank paved drive</a>
+      <a href="#coastal-weathering">Coastal weathering</a>
+      <a href="#bmx-singletrack">BMX singletrack</a>
+      <a href="#fernbank-polish">Fernbank terrain comparison</a>
+      <a href="#terrain-benchmark">Terrain benchmark</a>
+      <a href="#oxide-visual-target">Mounted Oxide visual target</a>
+      <a href="#island-assembly">Island Assembly</a>
+      <a href="foreplay-road-tool-evidence/gravel-bend.fscn">Saved scene</a>
+      <a href="foreplay-road-tool-evidence/capture-verification.txt">Native capture receipt</a>
+    </p>
+    <div class="comparison hero">
+      <figure>
+        <img src="foreplay-road-tool-evidence/oxide-visual-reference/oxide_timber_camp_road_detail.png" alt="Mounted Oxide dirt road at Timber Camp with visible tire relief and angular gravel">
+        <figcaption>Mounted Oxide Timber Camp. The benchmark for tread relief, grounded verges and visible surface structure.</figcaption>
+      </figure>
+      <figure>
+        <a href="foreplay-road-tool-evidence/interchange-drive/freeway-merge.png"><img src="foreplay-road-tool-evidence/interchange-drive/freeway-merge.png" alt="The RainGame 601 entering a three-lane freeway from an acceleration lane in Rainline"></a>
+        <figcaption>Causeway freeway merge in Rainline. The camera follows the 601 at the recorded merge gate.</figcaption>
+      </figure>
+    </div>
+  </header>
+
+  <section aria-labelledby="snow-realism">
+    <h2 id="snow-realism">Snow realism and clump breakup</h2>
+    <p>The same winter contact now produces a depth-dependent tread, a downslope berm and a locally refined terrain surface. Compacted snow uses a darker, more directional light response. Wind-aligned rolls and filtered grains carry detail outside the contact patch.</p>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-snow-realism/packed-print-coarse.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-realism/packed-print-coarse.png" alt="Boot prints drawn with the original coarse terrace geometry"></a><figcaption>Coarse terrain control. The saved field, material, camera and light match the refined frame.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-snow-realism/packed-print.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-realism/packed-print.png" alt="Boot prints with a finely cut outsole and packed snow walls"></a><figcaption>Sparse terrain refinement. The lugs and walls resolve through the depth and shadow passes.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-snow-realism/ravine-winter.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-realism/ravine-winter.png" alt="Winter rocks and snow banks along the still-flowing Rainline creek"></a><figcaption>Winter ravine. Exposed stone and underlying terrain drive the deposit and shading.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-snow-realism/snow-rake.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-realism/snow-rake.png" alt="The upgraded snow surface and tread viewed just above ground level"></a><figcaption>Ground-height inspection of tread relief in the active patch.</figcaption></figure>
+    </div>
+    <h3>Falling snow slab</h3>
+    <p>A small bonded slab falls onto the actual terrace heightfield, fractures through its weak seams and settles under gravity. The native renderer reconstructs the surface from the simulated positions using finite density kernels. This experiment exercises a local volumetric event separately from the saved terrain contact field.</p>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-snow-realism/snow-impact-airborne.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-realism/snow-impact-airborne.png" alt="A coherent snow slab before it strikes the terrace"></a><figcaption>Airborne slab before contact.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-snow-realism/snow-impact-contact.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-realism/snow-impact-contact.png" alt="The slab makes first contact with the snowy terrace"></a><figcaption>First contact in the fixed-step replay.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-snow-realism/snow-impact-fragments.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-realism/snow-impact-fragments.png" alt="Snow chunks separating immediately after impact"></a><figcaption>Separated chunks after impact.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-snow-realism/snow-impact-settled.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-realism/snow-impact-settled.png" alt="Snow fragments resting across the slope after impact"></a><figcaption>The late deposit on the same terrain.</figcaption></figure>
+    </div>
+    <p>The native Metal replay used 11,136 fine contact triangles and recorded a 25.35 mm cut at the sampled boot. The boot frames matched byte for byte after reopening the save. The 20.328 kg slab formed three connected fragments and settled without losing measured mass.</p>
+    <h3 id="rainline-winter-waves">Rainline winter contact, breakup, and shedding</h3>
+    <p><a href="#rainline-snow-play">See the follow-up with bumper plowing, boot extraction and a playable snowman.</a></p>
+    <p>The 601’s tire load opens curved seams in the wind-sculpted ledge. The thin plates rotate, slide and settle, and shed grains form smaller irregular clumps. On the same terrace the K10 in low range and the walking controller cross a separate authored drift that reaches 1 m.</p>
+    <div class="comparison films">
+      <figure><video controls playsinline preload="metadata" poster="foreplay-road-tool-evidence/rainline-winter-waves/ledge-intact.jpg" src="foreplay-road-tool-evidence/rainline-winter-waves/ledge.mp4"></video><figcaption>Same Rainline ledge camera for the split, movement, settled state and cold reopen.</figcaption></figure>
+      <figure><video controls playsinline preload="metadata" poster="foreplay-road-tool-evidence/rainline-winter-waves/tree-cap.jpg" src="foreplay-road-tool-evidence/rainline-winter-waves/shedding.mp4"></video><figcaption>The hornbeam gust drops airborne clumps. On the low rock shelf the snow sloughs directly into the surrounding pack.</figcaption></figure>
+      <figure><video controls playsinline preload="metadata" poster="foreplay-road-tool-evidence/rainline-winter-waves/truck.jpg" src="foreplay-road-tool-evidence/rainline-winter-waves/truck.mp4"></video><figcaption>K10 entry, buried passage, powered exit, and the cut left in the drift.</figcaption></figure>
+      <figure><video controls playsinline preload="metadata" poster="foreplay-road-tool-evidence/rainline-winter-waves/walk.jpg" src="foreplay-road-tool-evidence/rainline-winter-waves/walk.mp4"></video><figcaption>First-person steps as the boot sinks and the walking controller slows. The resulting prints remain behind each step.</figcaption></figure>
+    </div>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-winter-waves/ledge-old.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-winter-waves/ledge-old.jpg" alt="The early Rainline ledge with tall angular snow chunks at first fracture"></a><figcaption>Prior voxel ledge at first fracture. Its outline followed upright columns.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-winter-waves/ledge-new.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-winter-waves/ledge-new.jpg" alt="The revised Rainline ledge with curved slab edges at first fracture"></a><figcaption>Revised ledge from the same camera. Broken crust leaves lower, rounder edges and darker space below the slabs.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-winter-waves/truck-exit.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-winter-waves/truck-exit.jpg" alt="The K10 coming out of a deep Rainline drift"></a><figcaption>K10 exits in 4L. The force replay measures tread speed, wheel slip and the volume displaced into side berms.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-winter-waves/walk-tracks.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-winter-waves/walk-tracks.jpg" alt="A line of recessed walking impressions in deep snow above the Rainline creek"></a><figcaption>Walking route after passage. The cut depth is measured against the untracked drift.</figcaption></figure>
+    </div>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-winter-waves/rock-control.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-winter-waves/rock-control.jpg" alt="Rainline rock at the fixed inspection camera with only surface coloration"></a><figcaption>Rainline control with the cap mesh hidden.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-winter-waves/rock-cap.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-winter-waves/rock-cap.jpg" alt="The same Rainline rock and camera with a raised snow shelf"></a><figcaption>Welded rock cap with a rounded edge, closed volume and seating against the rock.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-winter-waves/tree-cap.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-winter-waves/tree-cap.jpg" alt="Accumulated snow on a Rainline hornbeam branch"></a><figcaption>Hornbeam deposits share the host branch’s wind skinning.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-winter-waves/snowman.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-winter-waves/snowman.jpg" alt="A snowman with three joined voxel volumes seated on the Rainline terrace"></a><figcaption>The voxel surface closes across the snowman’s three packed volumes. This authored proof used 16,940 cells at 3.5 cm pitch. Rolling, packing and assembly are proposed gameplay work.</figcaption></figure>
+    </div>
+    <p>The 601 split the ledge at tick 244. All 15 slabs and five crumbs settled, accounting for 32.99 kg. Peak ledge geometry fell from 8,076 to 5,956 triangles. The 601 reached 7.30 m, short of the 9.75 m course end. The <a href="foreplay-road-tool-evidence/rainline-winter-waves/ledge-reopened.jpg">reopened frame</a> matched the saved frame byte for byte.</p>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-winter-waves/chip-old.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-winter-waves/chip-old.jpg" alt="Winter trail chips with dark seams separating their flat-shaded faces"></a><figcaption>Previous shader uplift pulled apart adjacent faces on trail stones.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-winter-waves/chip-fixed.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-winter-waves/chip-fixed.jpg" alt="Trail stones with fewer face gaps at the same spot and light"></a><figcaption>Same intact-ledge shot with chip geometry seated at the ground. The chips retain snow shading.</figcaption></figure>
+    </div>
+    <p>Two caps released 16.13 kg. The snowpack took up 10.32 kg and 5.81 kg stayed in settled clumps. The cap state and the reopened rock image matched exactly, and all 144 protected Causeway stations retained their support. The K10 reached 9.28 m in 1.00 m snow at 2.74 m/s through the deepest section. The walker reached 9.01 m, slowing to 1.10 m/s and leaving cuts up to 0.30 m deep.</p>
+    <p>Run <code>cargo run -p foreplay-player --bin rainline -- --play-deep-snow</code> to try the deep drift. Use WASD to walk, V to enter or exit the K10, and Space to brake while driving. The fixture opens its own temporary scene state.</p>
+    <p>The deep-snow clips show the first native geometry pass. Later refinements to the walking footprint mesh have separate contact tests. The truck clip was sampled at six native frames per second and the walk at eight, both played in real time. The view shows the player’s path and freshly formed prints.</p>
+    <p>The next visual work is a true bumper-driven bow wave, articulated boots, and narrower winter tint on bark so the deposited volume reads clearly at a glance. Larger rock shelves also need partial erosion, since the particle pool has a bounded transfer capacity.</p>
+    <h4>Matched renderer comparison</h4>
+    <p>The static rock fixture exports the same camera and 22,395 triangles of rock and cap geometry for an independent renderer. The renderers use separate neutral lighting and material approximations. Judge seating and silhouette in this fixture. Compare physical breakup and drift contacts in the native motion clips above.</p>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-winter-waves/rock-cap.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-winter-waves/rock-cap.jpg" alt="Foreplay view of the snow cap in the full winter Rainline scene"></a><figcaption>Foreplay native Metal capture. The raised donor is the central mound in a fully lit winter scene.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-winter-waves/unreal-rock-cap.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-winter-waves/unreal-rock-cap.jpg" alt="Unreal render of the matched cap and rock geometry under a neutral directional light"></a><figcaption>Unreal Engine 5.9 Metal capture. The same geometry and camera isolate the exposed cap against independently lit rock.</figcaption></figure>
+    </div>
+    <p>Houdini fixture validation passed. The matched Mantra render is blocked on a licensed Houdini installation with <code>hython</code>. The SideFX references below document the Snow Buildup and MPM workflows used as technical baselines.</p>
+    <p class="files">
+      <a href="foreplay-road-tool-evidence/rainline-winter-waves/ledge-receipt.json">Ledge receipt</a>
+      <a href="foreplay-road-tool-evidence/rainline-winter-waves/shedding-receipt.json">Cap shedding receipt</a>
+      <a href="foreplay-road-tool-evidence/rainline-winter-waves/truck.json">K10 contact measurements</a>
+      <a href="foreplay-road-tool-evidence/rainline-winter-waves/walk.json">Walking measurements</a>
+      <a href="foreplay-road-tool-evidence/rainline-winter-waves/comparison-fixture.json">Shared triangle and camera fixture</a>
+      <a href="foreplay-road-tool-evidence/rainline-winter-waves/unreal-receipt.json">Unreal capture receipt</a>
+      <a href="foreplay-road-tool-evidence/rainline-winter-waves/houdini-receipt.json">Houdini run status</a>
+      <a href="../../scripts/review/rainline_snow_houdini.py">Houdini render adapter</a>
+      <a href="../../scripts/review/rainline_snow_unreal.py">Unreal render adapter</a>
+      <a href="https://www.sidefx.com/docs/houdini/nodes/sop/labs--snow_buildup-2.0.html">SideFX Labs Snow Buildup</a>
+      <a href="https://www.sidefx.com/tutorials/mpm-snowplow/">SideFX MPM snowplow</a>
+      <a href="rainline-winter-next-waves.md">Twelve next experiments and their gates</a>
+    </p>
+    <p class="files"><a href="rainline-cinematic-snow-and-dirt.md">Cinematic snow and dirt research</a><a href="foreplay-road-tool-evidence/rainline-snow-realism/contact-and-compaction-audit.png">Boot geometry and compaction audit</a><a href="snow-realism-research.md">Baseline SideFX research and results</a><a href="foreplay-road-tool-evidence/rainline-snow-realism/receipt.json">Native measurements</a><a href="foreplay-road-tool-evidence/rainline-snow-realism/contact-profile.csv">Boot cut and rim cross sections</a><a href="foreplay-road-tool-evidence/rainline-snow-realism/impact-terrain.json">Impact collision heightfield</a></p>
+  </section>
+
+  <section aria-labelledby="rainline-snow-play">
+    <h2 id="rainline-snow-play">Plowing, boot extraction, and snowman play</h2>
+    <p><a href="#rainline-shared-snow">See all four actions working on the shared field.</a></p>
+    <p>The K10’s bumper pushes a moving snow bank through the meter-deep drift. The new front-quarter angle shows the banks spilling to either side. The walking replay uses the same route as before, with a side view to show the foot planting, sinking and pulling out of the pack.</p>
+    <div class="comparison films">
+      <figure><video controls playsinline preload="metadata" poster="foreplay-road-tool-evidence/rainline-snow-play/bow.jpg" src="foreplay-road-tool-evidence/rainline-snow-play/bow.mp4"></video><figcaption>The original K10 camera and a front-quarter view of the moving crest and side berms.</figcaption></figure>
+      <figure><video controls playsinline preload="metadata" poster="foreplay-road-tool-evidence/rainline-snow-play/boots.jpg" src="foreplay-road-tool-evidence/rainline-snow-play/boots.mp4"></video><figcaption>Walk-through from the previous camera, followed by the side view of boot penetration and extraction.</figcaption></figure>
+      <figure><video controls playsinline preload="metadata" poster="foreplay-road-tool-evidence/rainline-snow-play/snowman.jpg" src="foreplay-road-tool-evidence/rainline-snow-play/snowman.mp4"></video><figcaption>Three snowballs are rolled and packed using the drift as the donor, then joined into a single voxel surface.</figcaption></figure>
+      <figure><video controls playsinline preload="metadata" poster="foreplay-road-tool-evidence/rainline-snow-play/fracture.jpg" src="foreplay-road-tool-evidence/rainline-snow-play/fracture.mp4"></video><figcaption>Fixed ledge camera with a center load, an angled scrape, and an edge load. Each controlled load starts from the same intact shelf. The sequence plays at half speed.</figcaption></figure>
+    </div>
+    <p>The K10 crossed 1.00 m of undisturbed snow under power. Its bumper transferred 430.19 kg to the left and 200.52 kg to the right. Wheel cuts and bumper discharge left 704.16 kg in both shoulders and 179.82 kg in the packed ruts. The crest rose 0.40 m and additional plow resistance reached 750 N.</p>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-snow-play/bow.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-play/bow.jpg" alt="K10 grille with a rounded snow crest deflecting chunks outwards"></a><figcaption>Snow rises against the bumper and breaks toward both shoulders.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-snow-play/bow-ruts.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-play/bow-ruts.jpg" alt="K10 ruts and displaced snow banks on the meter-deep lane"></a><figcaption>The displaced snow remains in the shoulder banks after the truck passes.</figcaption></figure>
+    </div>
+    <p>The visible boot rig matches nine measured plants and clears six deep contacts. The deepest anchored sole sank 0.62 m in the replay. The rig kept its hip-to-ankle span under 0.94 m and used up to 29° of toe rotation during extraction. The snowman rolled 7.90 m and transferred 127.27 kg from the winter pack into the finished figure.</p>
+    <p>With the same 53° ledge camera, the centered load released 13.32 kg in eleven plates and nine crumbs. The angled rake released 5.32 kg, mostly as crumbs, and the edge contact released 3.43 kg. All three variants passed exact cold reconstruction of their mesh and state and preserved every one of the 144 protected road samples.</p>
+    <p>The separate 601 replay struck the thin leading lip and released one plate and three crumbs. The body stopped on the remaining shelf. The ledge, ruts, car position and all 144 protected road samples reopened exactly.</p>
+    <p>Open <code>cargo run -p foreplay-player --bin rainline -- --play-deep-snow</code>. On foot, face the drift and press <kbd>E</kbd> to start or grab a ball. Push with WASD, use <kbd>F</kbd> to set down the first ball or stack the next one, and use <kbd>E</kbd> to release it. <kbd>V</kbd> boards the K10. The sandbox is temporary. Stack placement welds the snowballs on the action tick.</p>
+    <p>The bow crest and settled berms track snow mass. Airborne spray uses visual tracers. The boot study uses a procedural lower-body rig so its contact motion is easy to see.</p>
+    <h3>Where the next realism gains are</h3>
+    <ul>
+      <li>Give the player a shared dig, pack, throw and stack loop. A scoop removes material from the local pack and carries it. A packed ball can fly, break on impact and return its snow to the ground, or become part of a snowman. Check mass and persistent shape after the whole sequence.</li>
+      <li>Carry density, pore water and bond strength on each snow layer. A dry wind crust over weak powder can break across a broad face. A wet sticky layer should deform and roll first. Fit the three current rules to measurements of crack initiation and propagation. <a href="https://agupubs.onlinelibrary.wiley.com/doi/full/10.1029/2018GL080637">Snow Failure Modes Under Mixed Loading</a></li>
+      <li>Track the crack as it runs. The ledge currently commits one new topology when the local contact crosses its threshold. A timed weak-layer front could show the surface flex before release and let a crack stop short or split a settled slab on a later pass. <a href="https://tc.copernicus.org/articles/14/131/2020/tc-14-131-2020.html">Weak-layer failure criterion and observations</a></li>
+      <li>Share a density-aware snow field across boots, tires, snowball packing and melt. This would let the next walker follow a real truck rut or roll the deposited berm into a snowball. Calibrate bumper loads, spray height, and pile shape with repeated passes through measured snow depths. <a href="https://www.sidefx.com/tutorials/mpm-snowplow/">SideFX MPM snowplow reference</a></li>
+      <li>Tie snow bulge, ankle motion and sound to the same pull-out force. Add sole edge rollover and wait for knee extension before releasing suction. Verify against side-on high-speed reference in powder, crust and slush.</li>
+    </ul>
+    <p class="files">
+      <a href="foreplay-road-tool-evidence/rainline-snow-play/bow.json">K10 pack and bow-wave ledger</a>
+      <a href="foreplay-road-tool-evidence/rainline-snow-play/boots.json">Boot contact and extraction measurements</a>
+      <a href="foreplay-road-tool-evidence/rainline-snow-play/snowman.json">Snowman material receipt</a>
+      <a href="foreplay-road-tool-evidence/rainline-snow-play/fracture.json">Ledge loading cases</a>
+      <a href="foreplay-road-tool-evidence/rainline-snow-play/601-ledge.json">601 edge-strike and cold-reopen receipt</a>
+    </p>
+  </section>
+
+  <section aria-labelledby="rainline-shared-snow">
+    <h2 id="rainline-shared-snow">Drive, dig, throw, and build in one drift</h2>
+    <p>Drive the K10 through the drift, leave the truck, and follow the cuts it left. Andreas Xirtus scoops from its berm, packs the snow, throws a ball, adds courses to a wall, and builds a snowman from the same local field. His third-person walk samples the existing Oxide HyperMotion clip set while the measured snow contacts remain authoritative.</p>
+    <figure><video controls playsinline preload="metadata" poster="foreplay-road-tool-evidence/rainline-shared-snow/rut.jpg" src="foreplay-road-tool-evidence/rainline-shared-snow/shared-snow.mp4"></video><figcaption>One native Rainline replay. The K10 and player share the same surface and material state throughout.</figcaption></figure>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-shared-snow/rut.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-shared-snow/rut.jpg" alt="The Oxide Andreas Xirtus player standing in the K10's rut"></a><figcaption>The player follows the K10’s cut. Boot support and compaction read the same field the tires changed.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-shared-snow/wall.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-shared-snow/wall.jpg" alt="Snow placed in a low wall beside the truck rut in Rainline"></a><figcaption>Repeated placements add mass to the same low wall. Its height is part of the shared terrain.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-shared-snow/throw.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-shared-snow/throw.jpg" alt="The shared drift from the direction of the player's throw"></a><figcaption>A thrown ball returns its mass where it lands. The film shows the flight and return to the field.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-shared-snow/snowman.jpg"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-shared-snow/snowman.jpg" alt="Finished voxel snowman built from dug snow beside the Rainline drift"></a><figcaption>The player’s packed snow becomes three welded volumes.</figcaption></figure>
+    </div>
+    <p>The K10 cut a rut averaging 0.67 m through the measured section. The first four scoops took 12.00 kg directly from its berm. The thrown ball returned 0.45 kg, the 30 kg wall rose 0.55 m, and the snowman took 111.29 kg. The wall stopped the walker on the tested approach. All 144 protected road samples retained their support. The total mass residual was 0.022 g.</p>
+    <p>Launch <code>cargo run -p foreplay-player --bin rainline -- --play-deep-snow</code>. Use WASD to walk or drive, <kbd>V</kbd> to switch between walking and the truck, and <kbd>C</kbd> to switch between first-person and the mounted Oxide player view. Aim at the snow with the mouse or arrow keys.</p>
+    <table>
+      <thead><tr><th scope="col">Key</th><th scope="col">Action</th></tr></thead>
+      <tbody>
+        <tr><td><kbd>G</kbd></td><td>Dig into the snow you’re aiming at. A scoop takes up to 3 kg and carry capacity is 12 kg.</td></tr>
+        <tr><td><kbd>P</kbd></td><td>Pack the loose snow you’re carrying.</td></tr>
+        <tr><td><kbd>R</kbd></td><td>Throw a packed snowball. Its mass goes back into the field on impact.</td></tr>
+        <tr><td><kbd>Q</kbd></td><td>Place a course of the wall in your aim direction. Repeat at the same crest to add height or move along it to extend the wall.</td></tr>
+        <tr><td><kbd>E</kbd>, <kbd>F</kbd></td><td>Grab or roll a ball with E. Use F to add packed carry to the ball and stack it when it reaches the required size.</td></tr>
+      </tbody>
+    </table>
+    <p><kbd>F5</kbd> saves the shared snow field, K10, carried snow, wall, snowman and camera; closing the sandbox saves the same slot, and the next launch resumes them. The save test round-trips the state mid-drive and with a snowball in flight, then checks identical continued simulation. The field has a bounded footprint around the drift. The replay uses the existing Oxide Andreas Xirtus avatar as the single player.</p>
+    <p class="files"><a href="foreplay-road-tool-evidence/rainline-shared-snow/receipt.json">Native interaction and mass receipt</a><a href="foreplay-road-tool-evidence/rainline-shared-snow/video-verification.json">Video verification</a><a href="foreplay-road-tool-evidence/rainline-shared-snow/save-verification.json">Shared-snow save verification</a></p>
+  </section>
+
+  <section aria-labelledby="rainline-seasons">
+    <h2 id="rainline-seasons">Four seasons in Rainline Ravine</h2>
+    <p>The native player builds snow cover from the terrain’s slope, shelter and exposure. The same snowpack changes boot penetration and tire grip. RockForge ledges and Flora crowns pick up snow, deciduous crowns thin, and the open Neptune creek carries floes past the falls.</p>
+    <p><kbd>F7</kbd> cycles spring, summer, autumn and winter. <kbd>F8</kbd> enables the automatic cycle. <kbd>F9</kbd> switches directly between winter and summer. <kbd>F5</kbd> saves the season, pack, tracks and standing ice with the player.</p>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-seasons/ravine-summer.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-seasons/ravine-summer.png" alt="The Rainline falls framed by summer woodland and green riverbanks"></a><figcaption>Summer. Full canopy and exposed rocks along the flowing creek.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-seasons/ravine-autumn.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-seasons/ravine-autumn.png" alt="The same waterfall and riverbanks with gold and copper autumn leaves"></a><figcaption>Autumn. Leaf color varies across the same Flora canopy and understory.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-seasons/ravine-winter.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-seasons/ravine-winter.png" alt="Snow on riverbanks and rocks with small ice floes in the open creek"></a><figcaption>Winter. Snow gathers on ledges, banks and branches while running water stays open.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-seasons/ravine-spring.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-seasons/ravine-spring.png" alt="The same creek in spring with residual patches of snow behind leafy trees"></a><figcaption>Spring. Sheltered patches persist as melt makes the lower ground damp.</figcaption></figure>
+    </div>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-seasons/standing-ice.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-seasons/standing-ice.png" alt="Standing ice across the Rainline bog with snow-covered banks"></a><figcaption>The standing bog develops a continuous, load-bearing ice surface.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-seasons/open-winter-creek.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-seasons/open-winter-creek.png" alt="The Rainline waterfall continues flowing during winter"></a><figcaption>The creek keeps its current and waterfall through winter.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-seasons/packed-print-reopened.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-seasons/packed-print-reopened.png" alt="Snow on the timber terrace after the winter trail is restored from the player save"></a><figcaption>Boot contact restored from the player journal.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-seasons/snow-slide.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-seasons/snow-slide.png" alt="A view along the slide path in natural snow on the timber terrace"></a><figcaption>The sprint and slide use Rainline’s normal fixed-step walking controller.</figcaption></figure>
+    </div>
+    <p>On Apple M5 Metal, the native replay recorded five boot plants and nine slide stamps. Snow reached 54.4 cm in the deepest sampled drift. The sampled boot sank about 9 cm and left a 2.5 cm cut. The standing bog carried the walker, and the spring preset handed 30 kg of meltwater to Neptune. The saved and reopened boot captures matched byte for byte.</p>
+    <p class="files"><a href="rainline-seasons.md">Implementation, research and experiments</a><a href="foreplay-road-tool-evidence/rainline-seasons/receipt.json">Native capture and save receipt</a><a href="foreplay-road-tool-evidence/rainline-seasons/packed-print.png">Boot contact before saving</a></p>
+  </section>
+
+  <section aria-labelledby="rainline-footprints">
+    <h2 id="rainline-footprints">Rainline footsteps, slides, and water</h2>
+    <p>The player traversed the mud, sand, and snow sections of the timber terrace using the normal walking and slide simulation. The prints have raised rims and sole detail that survive in the terrain. The slide cuts a continuous mark as the player moves. The review accelerates the local storm so the walk records the change in water as well as the shape of the tracks.</p>
+    <p>The white strip is the controlled snow contact fixture. The <a href="#rainline-seasons">four-season Rainline build</a> uses the terrain-shaped approach documented in the XTricky study. <a href="xtricky-snow-system-study.md">XTricky snow study</a></p>
+    <div class="comparison tread-comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-foot-restart/snow-tread.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-foot-restart/snow-tread.png" alt="Close view of a boot tread pressed into blue-white snow"></a><figcaption>Packed snow retains the sole lugs and the raised edge of the print.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-foot-restart/sand-tread.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-foot-restart/sand-tread.png" alt="Close view of a boot tread and displaced grains in sand"></a><figcaption>Loose sand is pushed into a low rim around the boot print.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-foot-restart/mud-tread.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-foot-restart/mud-tread.png" alt="Close view of a boot imprint on the playable mud terrace"></a><figcaption>The boot compresses the wet loam and leaves an imprint across its sole.</figcaption></figure>
+    </div>
+    <h3>Before quit and after reload</h3>
+    <p>The player left the marked sections, saved on quit, and reopened the same slot in another process. All 196,608 projected samples matched. The before-and-after PNGs matched exactly for 2 of the three surfaces.</p>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-foot-restart/snow-before-quit.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-foot-restart/snow-before-quit.png" alt="Snow trail in the Rainline scene before the player quits"></a><figcaption>Snow before quit. The wide view shows both the walking line and the longer slide.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-foot-restart/snow-after-reload.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-foot-restart/snow-after-reload.png" alt="The same snow trail in the restarted Rainline process"></a><figcaption>Snow immediately after reopening the player slot, before the next simulation tick.</figcaption></figure>
+    </div>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-foot-restart/sand-before-quit.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-foot-restart/sand-before-quit.png" alt="Sand trail in the Rainline scene before the player quits"></a><figcaption>Sand before quit. The wide view shows both the walking line and the longer slide.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-foot-restart/sand-after-reload.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-foot-restart/sand-after-reload.png" alt="The same sand trail in the restarted Rainline process"></a><figcaption>Sand immediately after reopening the player slot, before the next simulation tick.</figcaption></figure>
+    </div>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-foot-restart/mud-before-quit.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-foot-restart/mud-before-quit.png" alt="Mud trail in the Rainline scene before the player quits"></a><figcaption>Mud before quit. The wide view shows both the walking line and the longer slide.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-foot-restart/mud-after-reload.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-foot-restart/mud-after-reload.png" alt="The same mud trail in the restarted Rainline process"></a><figcaption>Mud immediately after reopening the player slot, before the next simulation tick.</figcaption></figure>
+    </div>
+    <h3>Measured relief and water</h3>
+    <table>
+      <thead><tr><th scope="col">Surface</th><th scope="col">Steps / slide stamps</th><th scope="col">Print depth (mm)</th><th scope="col">Rim rise (mm)</th><th scope="col">Measured tread detail (mm)</th><th scope="col">Slide depth (mm)</th><th scope="col">Retained water (L)</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Snow</th><td>5 / 14</td><td>29.50</td><td>6.10</td><td>14.53</td><td>11.40</td><td>17.28</td></tr>
+        <tr><th scope="row">Sand</th><td>5 / 13</td><td>9.60</td><td>4.00</td><td>5.78</td><td>6.08</td><td>6.25</td></tr>
+        <tr><th scope="row">Mud</th><td>4 / 14</td><td>7.10</td><td>2.60</td><td>4.02</td><td>3.80</td><td>5.27</td></tr>
+      </tbody>
+    </table>
+    <p>The terrace’s Neptune pools received 0.908 L from the foot surfaces and supplied 0.140 L back into depressions. The saved state keeps the remaining snowmelt supply, retained water, and receiver levels. Sand allows greater infiltration. The local grade and water level determine which hollows fill.</p>
+    <p class="files">
+      <a href="persistent-contact-trails.md">Player controls and test command</a>
+      <a href="foreplay-road-tool-evidence/rainline-foot-restart/foot-quit.json">Surface measurements and water ledger</a>
+      <a href="foreplay-road-tool-evidence/rainline-foot-restart/foot-resume.json">Process restart receipt</a>
+      <a href="foreplay-road-tool-evidence/rainline-foot-restart/foot-capture-check.json">Capture and save journal checks</a>
+    </p>
+  </section>
+
+  <section aria-labelledby="rainline-player-restart">
+    <h2 id="rainline-player-restart">Rainline 601 player save and restart</h2>
+    <p>The 601 cut tracks in the playable Rainline scene, waited for rain, backed away past its 20&nbsp;m focus area, and quit through the same player save used by the game window. A second Rainline process reopened the same slot and drove back across the wet marks. The automated drive accelerates the local storm so the puddle and drainage changes fit into the review.</p>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-player-restart/clean-terrace.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-player-restart/clean-terrace.png" alt="The Rainline terrace before the 601 drives over it"></a><figcaption>The existing terrace before the 601 added tracks.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-player-restart/601-cuts-ruts.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-player-restart/601-cuts-ruts.png" alt="The RainGame 601 after the playable marking pass"></a><figcaption>The 601 reached the upper terrace using the game’s tire solver.</figcaption></figure>
+    </div>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-player-restart/rain-in-ruts.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-player-restart/rain-in-ruts.png" alt="Rainwater pooled in the new wheel ruts"></a><figcaption>During the local storm, the ruts retained water while excess reached Neptune’s existing terrace pools.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-player-restart/601-leaves-terrace.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-player-restart/601-leaves-terrace.png" alt="The 601 after it has backed away from the marked terrace"></a><figcaption>The 601 left the focus window and parked 0.76 m beyond its edge before quitting.</figcaption></figure>
+    </div>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-player-restart/before-quit-ruts.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-player-restart/before-quit-ruts.png" alt="Wet wheel ruts just before Rainline saved and quit"></a><figcaption>Wet tracks at the save boundary, with the 601 parked away from the patch.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-player-restart/after-reload-ruts.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-player-restart/after-reload-ruts.png" alt="The same wet wheel ruts immediately after a fresh Rainline process opened the save"></a><figcaption>A fresh process restored the trail before advancing the simulation. The two fixed views matched pixel for pixel.</figcaption></figure>
+    </div>
+    <div class="hero">
+      <figure><a href="foreplay-road-tool-evidence/rainline-player-restart/601-back-over-ruts.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-player-restart/601-back-over-ruts.png" alt="The resumed 601 driving back into its wet tracks"></a><figcaption>The 601 drove back from its saved position and loaded the tyres in the wet tracks again. When the terrain is wet, the contact field reduces tyre grip.</figcaption></figure>
+    </div>
+    <table>
+      <thead><tr><th scope="col">Measure</th><th scope="col">Result</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Saved rut and water at the marked sample</th><td>62.6 mm rut, 50.8 mm water</td></tr>
+        <tr><th scope="row">Runoff accepted by Neptune before quit</th><td>1.608 L</td></tr>
+        <tr><th scope="row">Player save and surface restore</th><td>Journal revisions 1 and 2; 4,456 saved cells and 65,536 matching projection texels</td></tr>
+        <tr><th scope="row">Resumed 601 position error</th><td>0.000 mm</td></tr>
+        <tr><th scope="row">Loaded wet tyre contacts after return</th><td>1,258; lowest longitudinal dynamic friction coefficient 0.190</td></tr>
+        <tr><th scope="row">Local trail grip scale at the returning witness</th><td>0.417× the unmarked material response</td></tr>
+      </tbody>
+    </table>
+    <p>Rain enters the marked terrain cells. The native bed slope, rut shape, and downstream water level determine what spills into the four local Neptune grids. The wheel solver samples both the restored terrain and the live water. In the game window, press <strong>T</strong> to drive the 601, <strong>P</strong> for the local storm, and <strong>F5</strong> to save. Closing the game uses the same save path.</p>
+    <p class="files">
+      <a href="persistent-contact-trails.md">Controls and restart command</a>
+      <a href="foreplay-road-tool-evidence/rainline-player-restart/quit.json">Quit and Neptune ledger</a>
+      <a href="foreplay-road-tool-evidence/rainline-player-restart/resume.json">Resume receipt</a>
+      <a href="foreplay-road-tool-evidence/rainline-player-restart/return.json">Return-drive receipt</a>
+      <a href="foreplay-road-tool-evidence/rainline-player-restart/journal-verification.json">Save journal verification</a>
+      <a href="foreplay-road-tool-evidence/rainline-player-restart/capture-check.json">Capture checks</a>
+      <a href="foreplay-road-tool-evidence/rainline-player-restart/record-wheel-telemetry.csv">Outbound telemetry</a>
+      <a href="foreplay-road-tool-evidence/rainline-player-restart/return-wheel-telemetry.csv">Return telemetry</a>
+    </p>
+  </section>
+
+  <section aria-labelledby="rainline-contact-trails">
+    <h2 id="rainline-contact-trails">Persistent ruts and skidmarks in Rainline</h2>
+    <p>The RainGame 601 braked and turned on the existing Rainline mud trail. Four wheel paths stamped the shared surface with measured load and tire slip. The 601 backed out of the 20 m focus area, the trail was loaded from its checkpoint, and the car returned through the surviving wet ruts. The 601 fixture blends the lower entrance grade into the existing terrace before the marked section.</p>
+    <figure><a href="foreplay-road-tool-evidence/rainline-contact-trail/fresh-ruts-601.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-contact-trail/fresh-ruts-601.png" alt="The RainGame 601 during the marking pass on the wooded Rainline mud trail"></a><figcaption>RainGame 601 during the marking pass. The capture uses a recorded pose and the resulting dry rut field.</figcaption></figure>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-contact-trail/before.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-contact-trail/before.png" alt="The Rainline mud surface before the 601 adds new contact marks"></a><figcaption>Before the 601 pass. The underlying Rainline terrain is the control.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-contact-trail/fresh-ruts.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-contact-trail/fresh-ruts.png" alt="The same patch showing new rut edges and the darker region of tire slip"></a><figcaption>Fresh wheel ruts and skidmarks. The dents, raised rims and dark sheared areas come from tire contacts.</figcaption></figure>
+    </div>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rainline-contact-trail/pooled.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-contact-trail/pooled.png" alt="Rainwater settling into the marked mud at the same camera and lighting"></a><figcaption>After rain. New water follows the narrow wheel grooves in the foreground. The larger pool at the bend is part of the original scene.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rainline-contact-trail/returned.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-contact-trail/returned.png" alt="The same puddled ruts after leaving the camera window and restoring the saved trail"></a><figcaption>After departure and reload. The regenerated contact map matched all 65,536 texels, and both wet captures matched pixel for pixel.</figcaption></figure>
+    </div>
+    <h3>Measured return pass</h3>
+    <table>
+      <thead><tr><th scope="col">Measure</th><th scope="col">Result</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Rut and retained water at the same marked sample</th><td>42.5 mm rut, 22.5 mm water</td></tr>
+        <tr><th scope="row">Longitudinal dynamic friction at one matched tire contact</th><td>0.511 pristine, 0.208 restored wet rut</td></tr>
+        <tr><th scope="row">Native braking force divided by wheel load across 14 matched contacts</th><td>0.428 baseline grip, 0.316 restored wet grip (26.3% lower)</td></tr>
+        <tr><th scope="row">Loaded contacts on restored wet ruts</th><td>806</td></tr>
+        <tr><th scope="row">Water ledger over marked cells</th><td>64.80 L rain, 22.76 L retained, 37.99 L runoff</td></tr>
+      </tbody>
+    </table>
+    <p>Rim geometry and the water ledger use the same depth field. The brake control holds the rut geometry and wheel load constant. The fixture accounts for infiltration, evaporation and short transfers between neighboring rut cells. The local render mesh samples the surface every 2 cm near the skid.</p>
+    <h3>Snow, sand and mud controls</h3>
+    <table>
+      <thead><tr><th scope="col">Preset</th><th scope="col">Loaded boot</th><th scope="col">Swept tire</th><th scope="col">Slide</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Snow</th><td>25.9 mm</td><td>47.0 mm</td><td>17.7 mm</td></tr>
+        <tr><th scope="row">Sand</th><td>7.2 mm</td><td>18.6 mm</td><td>6.2 mm</td></tr>
+        <tr><th scope="row">Mud</th><td>4.8 mm</td><td>13.0 mm</td><td>4.3 mm</td></tr>
+      </tbody>
+    </table>
+    <p>The test rebuilt the same prints after leaving the window, dried and refilled the same ruts, and recovered the unsigned axis of a six-metre skid from the persisted shear field. The matched-load results describe the current material presets.</p>
+    <p class="files">
+      <a href="persistent-contact-trails.md">Implementation and replay commands</a>
+      <a href="foreplay-road-tool-evidence/rainline-contact-trail/drive-receipt.json">Drive and water measurements</a>
+      <a href="foreplay-road-tool-evidence/rainline-contact-trail/capture-receipt.json">Native renderer receipt</a>
+      <a href="foreplay-road-tool-evidence/rainline-contact-trail/material-coupons.json">Material experiment results</a>
+      <a href="foreplay-road-tool-evidence/rainline-contact-trail/trail-checkpoint.json">Saved contact trail</a>
+      <a href="foreplay-road-tool-evidence/rainline-contact-trail/wheel-telemetry.csv">Wheel telemetry</a>
+    </p>
+  </section>
+
+  <section aria-labelledby="interchange-drive">
+    <h2 id="interchange-drive">Highway and freeway interchanges in Rainline</h2>
+    <p>The diamond has four directed ramps, separate acceleration and deceleration lanes, painted exit gores and a collector above the mainline. The divided highway uses two through lanes per direction. The freeway uses three. Both are fitted into the expanded Rainline valley with its scanned woodland, Flora, rock assets and Neptune creek.</p>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/interchange-drive/highway-overview.png"><img loading="lazy" src="foreplay-road-tool-evidence/interchange-drive/highway-overview.png" alt="Oblique overview of the divided highway diamond interchange in Rainline"></a><figcaption>Divided highway diamond. Two through lanes in each direction.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/interchange-drive/freeway-overview.png"><img loading="lazy" src="foreplay-road-tool-evidence/interchange-drive/freeway-overview.png" alt="Oblique overview of the freeway diamond interchange in Rainline"></a><figcaption>Freeway diamond. Three through lanes in each direction.</figcaption></figure>
+    </div>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/interchange-drive/highway-merge.png"><img loading="lazy" src="foreplay-road-tool-evidence/interchange-drive/highway-merge.png" alt="A native highway drive as the 601 enters from the acceleration lane"></a><figcaption>The 601 at the highway merge.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/interchange-drive/freeway-exit.png"><img loading="lazy" src="foreplay-road-tool-evidence/interchange-drive/freeway-exit.png" alt="The RainGame 601 on the curving freeway exit ramp in Rainline"></a><figcaption>The 601 after leaving the freeway for the collector.</figcaption></figure>
+    </div>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/interchange-drive/freeway-underpass.png"><img loading="lazy" src="foreplay-road-tool-evidence/interchange-drive/freeway-underpass.png" alt="The 601 on freeway pavement below the crossing deck"></a><figcaption>Mainline under the bridge.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/interchange-drive/freeway-overpass.png"><img loading="lazy" src="foreplay-road-tool-evidence/interchange-drive/freeway-overpass.png" alt="The same vehicle following the collector above the freeway"></a><figcaption>Collector drive on the separate upper deck.</figcaption></figure>
+    </div>
+    <h3>Measured speed at the replay gates</h3>
+    <table>
+      <thead><tr><th scope="col">Road family</th><th scope="col">Mainline</th><th scope="col">Entry ramp</th><th scope="col">Merge</th><th scope="col">Exit ramp</th><th scope="col">Upper deck</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Divided highway</th><td>105.1–105.2 km/h</td><td>80.5–80.6 km/h</td><td>91.3 km/h</td><td>82.6–82.7 km/h</td><td>61.2 km/h</td></tr>
+        <tr><th scope="row">Freeway</th><td>119.8–119.9 km/h</td><td>80.5 km/h</td><td>94.1 km/h</td><td>82.7 km/h</td><td>61.1 km/h</td></tr>
+      </tbody>
+    </table>
+    <p>Foreplay replayed steering, throttle and brake at 120 Hz through the native wheel solver. In each direction the highway sustained at least 100 km/h for about 40 seconds, and the freeway sustained at least 115 km/h for about 34 seconds. All 16 runs reproduced their input and contact traces, covering 11.52 km and recording 264,556 loaded wheel contacts. At the same horizontal sample, lower and upper pavement were 6.69 m apart on the highway and 6.80 m apart on the freeway.</p>
+    <h3>Shoulder crossover</h3>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/interchange-drive/highway-shoulder.png"><img loading="lazy" src="foreplay-road-tool-evidence/interchange-drive/highway-shoulder.png" alt="Low view of the 601 with its outside tire crossing milled highway shoulder grooves"></a><figcaption>Highway crossover. The tire is on the milled shelf beyond the white edge line.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/interchange-drive/freeway-shoulder.png"><img loading="lazy" src="foreplay-road-tool-evidence/interchange-drive/freeway-shoulder.png" alt="Low view of the freeway rumble strip and gravel verge during a 601 crossover"></a><figcaption>Freeway shoulder. The pavement lip leads to loose aggregate and the graded verge.</figcaption></figure>
+    </div>
+    <p>Causeway mills the grooves directly into the pavement mesh at a nominal depth of 17 mm and a 0.75 m pitch. The same triangles drive wheel contact. Each 601 run crossed onto the strip at about 65 km/h and returned to the lane. The loaded outside tire measured 13.7 mm of vertical excursion on the highway and 13.8 mm on the freeway after removing the road crossfall. MatSynth aggregate, small scanned rocks, Flora weeds, sparse reused litter, swales and downhill ramp rails mark the transition beyond the paved shelf.</p>
+    <h3>RockForge tunnel on the collector</h3>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/interchange-drive/freeway-tunnel-portal.png"><img loading="lazy" src="foreplay-road-tool-evidence/interchange-drive/freeway-tunnel-portal.png" alt="The Causeway collector entering a RockForge portal cut into the Rainline hillside"></a><figcaption>The northbound collector enters the RockForge cut.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/interchange-drive/freeway-tunnel-interior.png"><img loading="lazy" src="foreplay-road-tool-evidence/interchange-drive/freeway-tunnel-interior.png" alt="The 601 driving below the RockForge tunnel roof on the same continuous Causeway collector"></a><figcaption>The 601 is under the rock roof at 61.5 km/h.</figcaption></figure>
+    </div>
+    <p>The 601 passed the south approach, interior and north exit in both road families with four wheels loaded. The same carved rock triangles used for rendering measured 5.96 m of minimum headroom across the checked pavement. <a href="foreplay-road-tool-evidence/interchange-drive/freeway-tunnel-exit.png">See the north exit during the replay</a>.</p>
+    <p class="files">
+      <a href="causeway-interchange.md">Geometry, authoring API and replay command</a>
+      <a href="https://github.com/xirtus/causeway/tree/c80c625058bd0dc9a9bfb993293d008b5255885e">Pinned Causeway cooker</a>
+      <a href="foreplay-road-tool-evidence/interchange-drive/highway-receipt.txt">Highway route and capture receipt</a>
+      <a href="foreplay-road-tool-evidence/interchange-drive/freeway-receipt.txt">Freeway route and capture receipt</a>
+    </p>
+  </section>
+
+  <section aria-labelledby="rainline-paved">
+    <h2 id="rainline-paved">Rainline paved visual review</h2>
+    <div class="comparison">
+      <figure><img src="foreplay-road-tool-evidence/rainline-paved/gravel-causeway.png" alt="The original gravel approach to the Rainline crossing, with surrounding woodland"><figcaption>Rainline gravel control at the same crossing, camera and lighting.</figcaption></figure>
+      <figure><img src="foreplay-road-tool-evidence/rainline-paved/paved-causeway.png" alt="The same Rainline causeway with seeded asphalt and weathered edge paint"><figcaption>Paved Causeway. The new surface keeps the stone crossing and surrounding woodland.</figcaption></figure>
+    </div>
+    <p>Rainline cooks the woodland connector as asphalt on the existing survey. At 3.74 m across the bridge tread, this connector has edge paint and a shared travel band. The two-lane driving fixture is the wider native Fernbank coast. The visual work reuses Rainline’s trees, rock, creek and terrain materials, with boulders seated clear of the paved tread.</p>
+    <p>On Apple M5 Metal, 15,097 render-triangle probes reported a maximum support error of 3.305 mm. Across ten pairs of abutment probes 4 cm apart, the largest measured step was 0.260 mm. The deck and water-covered creek bed remained independently queryable.</p>
+    <pre><code>cargo run --offline --locked -p foreplay-player --bin rainline -- --capture-paved &lt;output-dir&gt;</code></pre>
+    <p class="files">
+      <a href="foreplay-road-tool-evidence/rainline-paved/paved-causeway-support.fscn">Road and crossing support scene</a>
+      <a href="foreplay-road-tool-evidence/rainline-paved/paved-receipt.txt">Native Rainline capture receipt</a>
+      <a href="foreplay-road-tool-evidence/rainline-paved/gravel-road-look.png">Matched gravel road-height capture</a>
+    </p>
+  </section>
+
+  <section aria-labelledby="geometry">
+    <h2 id="geometry">Reading the grade</h2>
+    <div class="comparison">
+      <figure>
+        <img src="foreplay-road-tool-evidence/gravel-bend-overview.png" alt="Elevated native render showing the road alignment, both verges, and the undisturbed terrain beyond">
+        <figcaption>Foreplay’s elevated view follows the curve across the fitted bed and the adjoining terrain.</figcaption>
+      </figure>
+      <figure>
+        <img src="foreplay-road-corridor-references/goal-grayscale-study.png" alt="Grayscale Timber Camp concept showing a broken gravel center and uneven tire tracks">
+        <figcaption>The Timber Camp study guides the shallow saddles, packed wheel tracks and gravel buildup through the center.</figcaption>
+      </figure>
+    </div>
+    <p>The fixture stores its base terrain on a one-meter grid. The authoring cook locally refines the road and uses the same triangles for native rendering and support. MatSynth supplies the tread albedo from a linear-color bake filtered at the local mesh spacing. The cross-section export samples the fitted surface in 5 cm steps across five stations. Those values describe the geometry a vehicle or character queries.</p>
+    <table aria-label="Support elevation at the center relative to the mean of the two nominal wheel paths">
+      <thead><tr><th scope="col">Station along road</th><th scope="col">Center above mean wheel-path height</th></tr></thead>
+      <tbody>
+        <tr><td>5.04 m</td><td>9.0 cm</td></tr>
+        <tr><td>10.04 m</td><td>4.9 cm</td></tr>
+        <tr><td>15.27 m</td><td>14.1 cm</td></tr>
+        <tr><td>19.80 m</td><td>10.8 cm</td></tr>
+        <tr><td>24.87 m</td><td>13.1 cm</td></tr>
+      </tbody>
+    </table>
+    <p><a href="foreplay-road-tool-evidence/gravel-bend-profiles.csv">Measured support cross-sections</a></p>
+  </section>
+
+  <section aria-labelledby="timber-camp">
+    <h2 id="timber-camp">Timber Camp 601</h2>
+    <div class="comparison">
+      <figure>
+        <img src="foreplay-road-tool-evidence/timber-camp-601/timber-camp-601-crest.png" alt="The mounted Timber Camp 601 recording a diagonal wheel climb over the gravel crest">
+        <figcaption>Mounted 601 at the loaded gravel-crest witness.</figcaption>
+      </figure>
+      <figure>
+        <img src="foreplay-road-tool-evidence/timber-camp-601/timber-camp-601-saddle.png" alt="The mounted Timber Camp 601 crossing the low oblique saddle between the tracks">
+        <figcaption>Mounted 601 at the loaded saddle witness.</figcaption>
+      </figure>
+    </div>
+    <p>The two input-driven passes logged 643 loaded contacts at the crest and 889 at the saddle. The right-front wheel rose 19.9 cm relative to the nominal ruts on the crest pass and 0.64 cm on the saddle pass. Oxide and the authored roads use the same refined-triangle sampling convention. The mounted road retains its surveyed route, asymmetric shoulders and turnout.</p>
+    <p class="files"><a href="foreplay-road-tool-evidence/timber-camp-601/601-diagonal-receipt.csv">Replay receipt</a><a href="foreplay-road-tool-evidence/timber-camp-601/diagonal-wheels.csv">Wheel load, compression and slip work</a><a href="foreplay-road-tool-evidence/timber-camp-601/center-sections.csv">Measured cross-sections</a></p>
+    <p>The clean garage-start replay passed the turnout and drove 100 m, from station 3 to 103. All 11,181 loaded contacts matched the fitted surface within 1 mm, including 1,381 loose-gravel contacts. A repeat produced byte-identical traces across 3,194 ticks. A separate full-survey attempt reached station 103.70 of 176.67 m before the stock cliff collider obstructed the car.</p>
+    <p>The native detour search tested chassis clearance and grading between fixed stakes at 84 and 126 m, with offsets up to 14 m on either side. It found no connected approach past station 110 m in that envelope. A new route outside the local fit or an engineered crossing at the outcrop is needed for the complete drive. The audited route and stock landmark collision are preserved.</p>
+    <p class="files"><a href="foreplay-road-tool-evidence/timber-camp-601/601-garage-to-cliff-receipt.txt">Verified 100 m drive</a><a href="foreplay-road-tool-evidence/timber-camp-601/601-garage-to-cliff-wheels.csv">Long-drive wheel trace</a><a href="foreplay-road-tool-evidence/timber-camp-601/601-full-exit-attempt-receipt.txt">Full-survey obstruction</a><a href="foreplay-road-tool-evidence/timber-camp-601/601-detour-receipt.txt">Detour search receipt</a><a href="foreplay-road-tool-evidence/timber-camp-601/601-detour-probe.csv">Detour clearance grid</a></p>
+  </section>
+
+  <section aria-labelledby="fernbank-polish">
+    <h2 id="fernbank-polish">Fernbank cliffs and waterfall</h2>
+    <div class="comparison">
+      <figure>
+        <img src="foreplay-road-tool-evidence/fernbank-polish/waterfall-before.png" alt="Fernbank's original cliff with repeated bands and a continuous white waterfall sheet">
+        <figcaption>Before. Repeating bands dominate the cliff and the three streams overlap into one sheet.</figcaption>
+      </figure>
+      <figure>
+        <img src="foreplay-road-tool-evidence/fernbank-polish/waterfall-after.png" alt="The same Fernbank camera with irregular rock ledges and three separated waterfall streams">
+        <figcaption>After. Jointed cliff faces, broken moss lines and three cascade profiles reveal more of the rock.</figcaption>
+      </figure>
+    </div>
+    <p>Oxide’s shoreline outcrops and waterfall guided this pass. Fernbank now shapes dry basalt faces and broken escarpment ledges in the terrain query, with locally tighter mesh sampling. Shared RockForge supplies indexed rock shapes and the surface shader uses staggered mineral beds and seams. Cliff grass, groundcover and boulder tints vary with exposure and moisture. Protected terrain samples across the roads, water, and bunker match the original heights bit for bit. The measured dry relief changed by −9.02 m to +13.71 m.</p>
+    <p>The native waterfall uses three shared ribbon profiles with lower opacity along their outer edges and whitewater concentrated at impact. The Rays House capture uses the same ribbon geometry and samples the wet area from gameplay. Its caustics use the surveyed bed and the gameplay water surface height. The two captures use the default 1920 × 1080 camera set.</p>
+    <p class="files"><a href="foreplay-road-tool-evidence/fernbank-polish/oxide-rock-reference.png">Oxide rock reference</a><a href="foreplay-road-tool-evidence/fernbank-polish/oxide-waterfall-reference.png">Oxide waterfall reference</a><a href="foreplay-road-tool-evidence/fernbank-polish/switchback-before.png">Switchback before</a><a href="foreplay-road-tool-evidence/fernbank-polish/switchback-after.png">Switchback after</a><a href="foreplay-road-tool-evidence/fernbank-polish/verification.txt">Native verification</a></p>
+    <div class="comparison">
+      <figure>
+        <img src="foreplay-road-tool-evidence/fernbank-polish/rt-pool-before.png" alt="The Rays House pool before the change, with a square material tile covering the center of the water">
+        <figcaption>Rays House before. An opaque material preview overlaps the water.</figcaption>
+      </figure>
+      <figure>
+        <img src="foreplay-road-tool-evidence/fernbank-polish/rt-pool-after.png" alt="The Rays House pool with an unobstructed water surface beneath three visible cascade ribbons">
+        <figcaption>Rays House after. Exposed pool surface, rock between ribbons and spray near the falls.</figcaption>
+      </figure>
+    </div>
+    <p>The 1080p proving ground ran hardware ray queries on Apple M5 Metal and checked a separately selected compute backend. The pool station rendered 589 Neptune water vertices and 216 advected Gaussian splats with zero non-finite color values. The RT ribbons still have opaque edges in that renderer’s deferred pass. Interactive Fernbank uses its own translucent waterfall shader.</p>
+    <p><a href="foreplay-road-tool-evidence/fernbank-polish/rt-scorecard.json">Rays House scorecard</a></p>
+  </section>
+
+  <section aria-labelledby="crossings">
+    <h2 id="crossings">Fernbank crossings</h2>
+    <figure>
+      <img src="foreplay-road-tool-evidence/fernbank-polish/bridge-after.png" alt="Fernbank’s coastal road across the river-mouth bridge with the revised rock faces and three falls behind it">
+      <figcaption>The existing coastal road and river-mouth bridge in the revised Fernbank landscape.</figcaption>
+    </figure>
+    <p>The native car test logged 355 wheel contacts on the bridge and cleared its center. The river beneath held 2.39 m of depth and 2.40 m/s current before and after. Generic authored bridges install a distinct deck collider above the base tile. Authored fords retain the existing bed and query the scene's water authority for depth and current. The cook rejects a graded approach that changes a ford's bed.</p>
+    <p><a href="foreplay-road-tool-evidence/fernbank-polish/bridge-before.png">Matched view before the terrain pass</a></p>
+    <figure class="hero">
+      <img src="foreplay-road-tool-evidence/fernbank-polish/ford-after.png" alt="Native gameplay capture of the car crossing the north shoal at Fernbank's Alpine Lake">
+      <figcaption>The Alpine Lake ford during the wet part of the drive.</figcaption>
+    </figure>
+    <p>The Alpine ford uses a natural shoal on the active map and keeps the surveyed bed. The car entered dry, reached 0.39 m depth and 0.85 m/s current, recorded 340 wet bed contacts, then exited dry. The lake mesh and the vehicle sample the same Neptune stage. The capture uses the existing car topology and an origin aligned with its suspension.</p>
+  </section>
+
+  <section aria-labelledby="paved-causeway">
+    <h2 id="paved-causeway">Fernbank paved Causeway drive</h2>
+    <p>The two-lane proving route follows the native south coast through a banked bend, both bridge abutments, and the far approach. The survey pins hold the crossings in place. The new pavement carries a rounded crown, a 32 mm settlement profile, grooved shoulder and shallow deck joint. Foreplay draws and casts the vehicle rays against the same Causeway triangles. The deck, both approaches and the Alpine ford bed have stable support IDs.</p>
+    <div class="comparison">
+      <figure><img src="foreplay-road-tool-evidence/fernbank-paved/approach-before.png" alt="The legacy Fernbank coastal road ribbon from the low roadside camera"><figcaption>Baseline native ribbon, from the same camera and sun.</figcaption></figure>
+      <figure><img src="foreplay-road-tool-evidence/fernbank-paved/approach-after.png" alt="The new paved road from the same camera, with thin lane markings and a graded shoulder"><figcaption>Causeway pavement with an aggregate material, worn markings and an independently graded verge.</figcaption></figure>
+      <figure><img src="foreplay-road-tool-evidence/fernbank-paved/drive-dry.png" alt="Live chase capture of the vehicle approaching the south bridge in daylight"><figcaption>Daylight drive approaching the west abutment.</figcaption></figure>
+      <figure><img src="foreplay-road-tool-evidence/fernbank-paved/drive-wet.png" alt="Live chase capture from the slower rain replay at the same station"><figcaption>Slower wet replay from the same approach station. Wheel contacts record local water depth on the deck.</figcaption></figure>
+    </div>
+    <figure class="hero"><img src="foreplay-road-tool-evidence/fernbank-paved/bridge-outfall.png" alt="South river-mouth bridge carrying the paved road above the original river channel"><figcaption>The river-mouth deck and existing piers above the retained channel. The east abutment scupper transfers water to Neptune cell [2, 2] at world XZ (−18, −200) m.</figcaption></figure>
+    <p id="paved-measurements">The car drove 145.9 m in each replay. The dry run logged 3,273 wheel contacts and the wet run logged 4,353. The largest wheel-to-mesh height difference in the native replay was 0.0029 mm. A second dry cook produced an identical wheel trace. The Alpine ford retained its own bed ID and all 340 wet contacts.</p>
+    <p id="paved-water-receipt">The rain pulse added 3,692.0 L to the deck. The scupper transferred 180.0 L to the bounded Neptune receiver. The remaining water stayed on the deck or in the outlet queue. The measured ledger closed to within 0.01 L, and the river bed and baseline current matched the control.</p>
+    <p>The Apple M5 Metal captures use the existing 61,548-triangle RainGame 601 assembly in the native Fernbank proving map. Mounted Oxide remains the art target for rock, vegetation and water polish. <a href="#oxide-visual-target">See the mounted Oxide references.</a></p>
+    <pre><code>cargo run --offline --locked -p foreplay-player --bin fernbank_island -- --paved-causeway
+cargo run --offline --locked -p foreplay-player --bin fernbank_island -- --paved-replay &lt;output-dir&gt;</code></pre>
+    <p class="files">
+      <a href="foreplay-road-tool-evidence/fernbank-paved/fixture.json">Survey, support IDs and receipt</a>
+      <a href="foreplay-road-tool-evidence/fernbank-paved/capture-source.json">Renderer and 601 asset source</a>
+      <a href="foreplay-road-tool-evidence/fernbank-paved/cross-sections.csv">Cooked station profiles</a>
+      <a href="foreplay-road-tool-evidence/fernbank-paved/dry-wheel-support.csv">Dry wheel trace</a>
+      <a href="foreplay-road-tool-evidence/fernbank-paved/wet-wheel-support.csv">Wet wheel trace</a>
+      <a href="foreplay-road-tool-evidence/fernbank-paved/ford-wheel-support.csv">Ford wheel trace</a>
+      <a href="foreplay-road-tool-evidence/fernbank-paved/neptune-ledger.csv">Neptune mass ledger</a>
+      <a href="https://github.com/xirtus/causeway/tree/codex/fernbank-paved-fixture/fixtures/fernbank-paved">Published fixture and verifier</a>
+    </p>
+  </section>
+
+  <section aria-labelledby="coastal-weathering">
+    <h2 id="coastal-weathering">Coastal weathering and planting</h2>
+    <p>The accepted Fernbank recipe changed 9,163 surveyed samples, with a peak change of 0.57 m on a 1.5 m source grid. Runoff-connected gullies, elevation-based benches and exposed-rock detail change the terrain. The local guard keeps existing downhill links open. Protected corridors keep the river, road and bridge approaches in place. The weathered terrain produced the same dry wheel trace as the unweathered road control.</p>
+    <div class="comparison">
+      <figure><img src="foreplay-road-tool-evidence/fernbank-paved/bank-before.png" alt="Native Fernbank hillside before the coast weathering recipe"><figcaption>Original ground from the fixed golden-hour camera.</figcaption></figure>
+      <figure><img src="foreplay-road-tool-evidence/fernbank-paved/bank-after.png" alt="The same hillside with the surveyed weathering recipe applied"><figcaption>Accepted terrain. The watercourse and road ties remain at their surveyed levels.</figcaption></figure>
+    </div>
+    <figure class="benchmark-plot"><img src="foreplay-road-tool-evidence/fernbank-paved/coastal-height-delta.png" alt="Plan view of the measured height change, with blue cuts, ochre deposits and muted protected corridors"><figcaption>Accepted metric height difference. Blue marks cuts, ochre marks raised ground, and dark gaps show the protected corridors and untouched areas.</figcaption></figure>
+    <p>In the paved reach, existing Pachira assets and current Flora fern geometry take the place of stock close palms where suitable dry seats exist. The native Fernbank renderer still supplies the wider island art. <a href="../ports/fernbank/assets.md#causeway-coastal-planting">Planting and asset provenance.</a></p>
+    <p class="files"><a href="foreplay-road-tool-evidence/fernbank-paved/coastal-weathering.fscn">Saved coastal recipe and source</a><a href="causeway-hillside-weathering.md">Terrain recipe controls</a></p>
+  </section>
+
+  <section aria-labelledby="surface-state">
+    <h2 id="surface-state">Drainage and persistent wear</h2>
+    <div class="comparison">
+      <figure>
+        <img src="foreplay-road-tool-evidence/road-state/dry-before.png" alt="Native Foreplay render of the dry gravel road before a controlled rain and wear test">
+        <figcaption>Dry road from the saved baseline, Apple Metal.</figcaption>
+      </figure>
+      <figure>
+        <img src="foreplay-road-tool-evidence/road-state/wet-worn-after.png" alt="Same native camera showing darker wet gravel and worn depressions restored from the road checkpoint">
+        <figcaption>Same camera after rain, controlled slip work and saved-scene reload.</figcaption>
+      </figure>
+    </div>
+    <p>Rainfall follows cooked road elevations to an explicitly configured outlet. A capacity-limited transfer delivered 0.010 m³ to an owned Neptune cell. The remaining 0.02718 m³ stayed queued on the road outlet. Both owners can be restored from the same saved scene edit. A second transfer into the full cell accepts zero.</p>
+    <p>The road cooker reapplies saved rut and sediment state to the render and contact mesh. In the paired capture fixture, controlled slip work and rainfall produced a 69.98 mm depression at the selected probe. Across 81 probes the maximum cooked-to-Rapier height difference was 0.005 mm after reload at the recorded precision. The private receiver restored 6 mm of water after reload. The 601 wheel-contact file records actual mounted slip work for independent route calibration.</p>
+    <p class="files"><a href="foreplay-road-tool-evidence/road-state/neptune-transfer.csv">Capacity test ledger</a><a href="foreplay-road-tool-evidence/road-state/neptune-outlet.csv">Native capture water ledger</a><a href="foreplay-road-tool-evidence/road-state/support-profiles.csv">Cooked and Rapier profiles</a><a href="foreplay-road-tool-evidence/road-state/capture-verification.txt">Native capture receipt</a><a href="foreplay-road-tool-evidence/road-state/after.fscn">Saved wet and worn scene</a></p>
+  </section>
+
+  <section aria-labelledby="tool">
+    <h2 id="tool">Using the tool</h2>
+    <p>Save the road spline, material, edge profiles and terrain binding in the scene. The editor owns preview and undo. Harness and MCP add <code>foreplay/road_crossing_create</code> and <code>foreplay/road_crossing_probe</code> for authored crossings and <code>foreplay/road_evolve</code> for rain, explicit outlet transfers and solved slip-work events. Evolution can preview or commit both the road and its Neptune receiver checkpoint.</p>
+    <pre><code>cargo run --offline --locked -p foreplay-player --example authored_road_capture -- docs/design/foreplay-road-tool-evidence</code></pre>
+    <p>The example applies the Foreplay IR road command, saves the fixture as FSCN, reopens it for each camera and captures via <code>PlayerRuntime::render_offscreen_unified_hdr</code>.</p>
+  </section>
+
+  <section aria-labelledby="bmx-singletrack">
+    <h2 id="bmx-singletrack">Procedural BMX singletrack</h2>
+    <figure class="hero"><img src="foreplay-road-tool-evidence/bmx-singletrack/singletrack.png" alt="An authored Causeway dirt trail with left and right berms across a sloping tile"><figcaption>The saved singletrack reopened in the native Foreplay renderer on Apple Metal.</figcaption></figure>
+    <p>Causeway fits a trail to a surveyed slope and applies signed rollers, dips and outer berms in metres. The optional route search can reserve cells around water, rock and existing paths. Accept the route through the ordinary editor or MCP road command. That saves one mesh for both rendering and contact.</p>
+    <p>The Threadline bicycle rode 65.35 m to the end gate on the 67.03 m course. It recorded 3,322 wheel contacts with a maximum 0.0013 mm difference from installed Rapier triangles. Maximum centerline departure was 0.319 m and peak suspension travel was 0.132 m.</p>
+    <p class="files">
+      <a href="causeway-bmx-singletrack.md">BMX authoring and MCP workflow</a>
+      <a href="foreplay-road-tool-evidence/bmx-singletrack/singletrack.fscn">Saved trail</a>
+      <a href="foreplay-road-tool-evidence/bmx-singletrack/wheel-trace.csv">Wheel trace</a>
+      <a href="foreplay-road-tool-evidence/bmx-singletrack/verification.txt">Native replay receipt</a>
+      <a href="https://github.com/xirtus/causeway/pull/2">Causeway implementation</a>
+    </p>
+  </section>
+
+  <section aria-labelledby="road-types">
+    <h2 id="road-types">Procedural road families</h2>
+    <p>Causeway starts with a surveyed centerline and gives each family its own lane bands, directions, shoulders and paint rules. Divided roads fit two independent carriageways and leave the median on the original terrain. The player draws metric paint on the accepted triangles. The authoring tool previews both carriageways and can commit them in one undoable scene edit with their stable support IDs.</p>
+    <table aria-label="Verified terrain-bound family layouts">
+      <thead><tr><th scope="col">Family</th><th scope="col">Lanes</th><th scope="col">Clear median</th><th scope="col">Support layout</th></tr></thead>
+      <tbody>
+        <tr><td>Rural two-lane</td><td>One each way</td><td>Shared grade</td><td>Crowned asphalt, shoulder and ditch</td></tr>
+        <tr><td>Town street</td><td>One each way</td><td>Shared grade</td><td>Narrower asphalt with town paint rules</td></tr>
+        <tr><td>Divided highway</td><td>Two each way</td><td>8 m</td><td>Two independent asphalt carriageways</td></tr>
+        <tr><td>Freeway</td><td>Three each way</td><td>12 m</td><td>Two independent asphalt carriageways</td></tr>
+        <tr><td>Concrete service road</td><td>One each way</td><td>Shared grade</td><td>Slab joints and differential crown</td></tr>
+        <tr><td>Cobbled access</td><td>One shared lane</td><td>Shared grade</td><td>Staggered setts with tire-scale relief</td></tr>
+      </tbody>
+    </table>
+    <h3>Measured pavement surfaces</h3>
+    <div class="comparison">
+      <figure><img src="foreplay-road-tool-evidence/paved-materials/asphalt.png" alt="Native asphalt fixture isolating shallow settlement in the wheel path"><figcaption>Asphalt. A settled patch measured 31.00 mm between its center and surrounding pavement.</figcaption></figure>
+      <figure><img src="foreplay-road-tool-evidence/paved-materials/concrete.png" alt="Native concrete fixture isolating the joints between adjoining slabs"><figcaption>Concrete. The slab crown stood at least 25.99 mm above the sampled joint.</figcaption></figure>
+      <figure><img src="foreplay-road-tool-evidence/paved-materials/cobble.png" alt="Native cobble fixture showing staggered setts on the same flat terrain"><figcaption>Cobble. Alternating sett crowns rose at least 16.67 mm from their beds.</figcaption></figure>
+    </div>
+    <p>These matched flat controls isolate geometry. Across 3,617 samples on the saved and reopened scenes, cooked support and the installed Rapier triangles agreed within 0.00038 mm. <a href="foreplay-road-tool-evidence/paved-materials/profiles.csv">Measured profiles</a> · <a href="foreplay-road-tool-evidence/paved-materials/verification.txt">Native receipt</a></p>
+    <p>The <a href="#paved-causeway">Fernbank drive</a> covers the undivided two-lane road. The <a href="#interchange-drive">Rainline interchange drives</a> cover highway and freeway ramps, merges, both travel directions and separate crossing supports.</p>
+    <p class="files"><a href="foreplay-road-corridors.md#paved-roads-highways-and-freeways">Detailed family plan</a><a href="https://github.com/xirtus/causeway/pull/3">Causeway family implementation</a><a href="causeway-paved-materials.md">Pavement support details</a></p>
+  </section>
+
+  <section aria-labelledby="island-assembly">
+    <h2 id="island-assembly">Island Assembly</h2>
+    <p>The assembled project starts with the native SupraSurfer Island level, its existing environment assets, the Oxide survival bindings and the Triton gameplay plugin. The project is generated from the Foreplay sandbox template and records its engine revision and lockfile. The authored paved corridor and native Rays House integration still need adapters to the showcase scene host.</p>
+    <div class="comparison">
+      <figure>
+        <img src="foreplay-road-tool-evidence/fernbank-polish/assembly-jetpack.png" alt="Island Assembly gameplay showing the jetpack above the existing coastal town">
+        <figcaption>The generated project replayed run, jetpack and first-person actions with the existing town.</figcaption>
+      </figure>
+      <figure>
+        <img src="foreplay-road-tool-evidence/fernbank-polish/assembly-triton.png" alt="Triton watercraft driving out onto clear coastal water in Island Assembly">
+        <figcaption>The Triton replay exited the cave into the bay, then dismounted and remounted.</figcaption>
+      </figure>
+    </div>
+    <p>Both replays ran on Apple M5 and submitted the showcase’s ray-traced water pass. This build pins Neptune’s v0.4.2 tag. The separate newer whitecaps, authored road state, MatSynth and Rays House paths remain integration work.</p>
+    <p>XVerse adds a useful way to author arrivals, reuse asset IDs, pin lots and connect destinations. Its Contour Island recipe validates without any embedded model assets. The first import experiment will use the existing harbor, dock and garage and keep Foreplay’s terrain, road and water queries authoritative.</p>
+    <p class="files"><a href="foreplay-road-corridors.md#combined-sandbox-project">Project sources and integration gates</a><a href="foreplay-road-corridors.md#xverse-authoring-and-travel">XVerse findings</a><a href="foreplay-road-corridors.md#terrain-realism-benchmark">Terrain realism benchmark plan</a><a href="foreplay-road-tool-evidence/fernbank-polish/assembly-smoke.log">Sandbox replay</a><a href="foreplay-road-tool-evidence/fernbank-polish/assembly-triton.log">Triton replay</a></p>
+  </section>
+
+  <section aria-labelledby="terrain-benchmark">
+    <h2 id="terrain-benchmark">Terrain realism benchmark</h2>
+    <p>Fernbank’s east escarpment changed by −0.207 m to +0.972 m across 468 editable samples. All 3,326 protected probes and 2,460 other grid samples retained their original heights. The saved terrain recipe reopens in the native island. A separate nine-request harness session reproduced the preview and commit measurements, restored the source on undo and replayed the commit on redo.</p>
+    <div class="comparison">
+      <figure>
+        <img src="foreplay-road-tool-evidence/terrain-benchmark/escarpment-baseline.png" alt="Original eastern Fernbank cliff overlooking the meadow">
+        <figcaption>Escarpment baseline in coastal sun.</figcaption>
+      </figure>
+      <figure>
+        <img src="foreplay-road-tool-evidence/terrain-benchmark/escarpment-variant.png" alt="Same escarpment camera after the bounded terrain edit">
+        <figcaption>Constrained terrain cook. Relief changes along the ledge above the meadow.</figcaption>
+      </figure>
+      <figure>
+        <img src="foreplay-road-tool-evidence/terrain-benchmark/switchback-roadside-baseline.png" alt="Original roadside view past the switchback toward the falls">
+        <figcaption>Switchback baseline from a roadside-height camera.</figcaption>
+      </figure>
+      <figure>
+        <img src="foreplay-road-tool-evidence/terrain-benchmark/switchback-roadside-variant.png" alt="Same roadside view with the revised slope below the switchback">
+        <figcaption>Constrained terrain cook. Both runs use a shared cross-section where adjacent switchback segments meet.</figcaption>
+      </figure>
+    </div>
+    <figure class="benchmark-plot">
+      <img src="foreplay-road-tool-evidence/terrain-benchmark/height-delta.png" alt="Map from the measured height grid showing raised and cut terrain west of the protected road probes">
+      <figcaption>Cooked minus original height at 2 m spacing. Orange marks raised terrain, blue marks cuts, and green dots show protected probes inside the sampled tile.</figcaption>
+    </figure>
+    <table>
+      <thead><tr><th scope="col">Native island check</th><th scope="col">Measured result</th></tr></thead>
+      <tbody>
+        <tr><td>Downhill connectivity</td><td>The sampled source reaches the south escarpment meadow in both cooks.</td></tr>
+        <tr><td>Closed Neptune rain pulse</td><td>Both 288 L pulses closed their volume ledgers within 0.009 mL.</td></tr>
+        <tr><td>Bridge and Alpine ford replay</td><td>695 grounded samples per run, including 667 under load. The largest support height error was below 0.001 mm.</td></tr>
+        <tr><td>Matched captures</td><td>Both stations rendered at 1920 × 1080 on Apple M5 Metal. The two captures per run took 1.32 s baseline and 1.33 s variant in total, including PNG readback and recording.</td></tr>
+        <tr><td>Terrain work and geometry</td><td>Source tile sampling took 27.83 ms. The constrained recipe cook took 8.34 ms. Each run submitted 232,582 static solid and 50,807 static translucent triangles.</td></tr>
+      </tbody>
+    </table>
+    <p>The deterministic cook combines vector reshaping, hydraulic erosion and bedding relief. It caps added grade and feathers displacement at the footprint boundary. Wheel evidence covers the protected bridge deck and ford bed. The native island adds the sampled displacement to its analytic terrain query. Generic authored roads use shared triangles for their rendered surface and contact support.</p>
+    <p>The final terrain suite passed 101 tests and the native island suite passed 30, including a regression for adjacent road segments through a bend. The baseline and the reopened terrain recipe reproduced the same six-mode gameplay digest, <code>0xfb5a4b0bfb49c6c1</code>.</p>
+    <p class="files"><a href="foreplay-road-tool-evidence/terrain-benchmark/escarpment.fscn">Saved terrain recipe</a><a href="foreplay-road-tool-evidence/terrain-benchmark/terrain-request.json">Harness terrain request</a><a href="foreplay-road-tool-evidence/terrain-benchmark/harness-evidence.json">Live harness receipt</a><a href="foreplay-road-tool-evidence/terrain-benchmark/verification.json">Paired measurements</a><a href="foreplay-road-tool-evidence/terrain-benchmark/wheel-support.csv">Wheel heights and loads</a><a href="foreplay-road-tool-evidence/terrain-benchmark/captures.csv">Matched camera conditions</a></p>
+    <table>
+      <thead><tr><th scope="col">Independent control</th><th scope="col">Measured result</th></tr></thead>
+      <tbody>
+        <tr><td>Gravel support before and after rain and wear</td><td>81 probes. The largest cook-to-Rapier height difference was 0.005 mm. Cooked height changed by −70.0 to +8.3 mm.</td></tr>
+        <tr><td>Neptune outlet transfer</td><td>The gravel fixture sent 4.00 L to the named cell, closed its transfer ledger and reopened at the recorded depth. The two captures are 1280 × 720.</td></tr>
+        <tr><td>Timber Camp 601 diagonal replay</td><td>1,532 loaded contacts. The support-query error was 0 mm at the CSV&rsquo;s recorded precision.</td></tr>
+      </tbody>
+    </table>
+    <pre><code>cargo run --offline --locked -p foreplay-player --bin fernbank_island -- --terrain-benchmark docs/design/foreplay-road-tool-evidence/terrain-benchmark
+python3 scripts/verify_terrain_benchmark.py</code></pre>
+    <p>Unreal Editor 5.9.0, changelist 61469031, is installed on this Mac. The paired OBJ files carry 2,928 terrain vertices and 5,640 triangles each, in metres with Y up. They provide a common terrain patch for a comparison with matching scene assets and capture conditions. Frame-time percentiles, peak residency, the matched Unreal run and a learned residual trial are pending. Electric Dreams remains the visual reference.</p>
+    <p class="files"><a href="foreplay-road-tool-evidence/terrain-benchmark/heightfield-baseline.obj">Baseline heightfield mesh</a><a href="foreplay-road-tool-evidence/terrain-benchmark/heightfield-variant.obj">Cooked heightfield mesh</a><a href="foreplay-road-tool-evidence/terrain-benchmark/heightfield-variant.json">Cooked mesh metadata</a><a href="foreplay-road-corridors.md#terrain-realism-benchmark">Benchmark design</a><a href="../../scripts/verify_terrain_benchmark.py">Evidence verifier and plot command</a><a href="../trajectories/notes/2026-12-19T20-27-32Z_foreplay_terrain_benchmark_local_edit.md">Earlier local terrain cook receipt</a></p>
+  </section>
+
+  <section aria-labelledby="oxide-visual-target">
+    <h2 id="oxide-visual-target">Mounted Oxide visual target</h2>
+    <p>The current Oxide island provides the visual setting for the next terrain comparison. Timber Camp shows gravel, ruts and rocky shoulders at walking height. The waterfall station shows wet rock, the spill edge and impact spray from the pool. The fixed cameras give subsequent cooks the same views. The terrain benchmark above retains the paired native Fernbank geometry and gameplay measurements.</p>
+    <div class="comparison">
+      <figure>
+        <img src="foreplay-road-tool-evidence/oxide-visual-reference/oxide_timber_camp_road_detail.png" alt="The Timber Camp gravel approach from first person, with worn wheel paths, stones and the cabin">
+        <figcaption>Timber Camp. First-person view along the surveyed road from the garage approach.</figcaption>
+      </figure>
+      <figure>
+        <img src="foreplay-road-tool-evidence/oxide-visual-reference/oxide_waterfall_active.png" alt="A low view from the Oxide inlet showing whitewater and spray against layered dark rock">
+        <figcaption>Oxide inlet. Shore-height inspection of the active waterfall, rock ledge and spray.</figcaption>
+      </figure>
+    </div>
+    <p>The current mounted capture test passed on Apple Metal and produced these reference frames at 1792 × 1008.</p>
+    <p class="files"><a href="foreplay-road-tool-evidence/oxide-visual-reference/oxide_mst_pro_island_camp.png">Wide Timber Camp view</a><a href="foreplay-road-tool-evidence/oxide-visual-reference/verification.txt">Mounted capture command and camera positions</a></p>
+    <p>The Foreplay CLI exported the mounted Timber Camp ground as a 465 × 465 tile at 0.125 m spacing, with a smaller exact meadow crop for the authoring tool. The eight-request live MCP run cooked 4,084 meadow samples with a peak displacement of 0.114 m. The approved pad and outside control retained their heights, the commit matched the preview, and undo and redo succeeded. The stock player reopened the accepted tile with one collision body.</p>
+    <p>Across 9,384 refined road witnesses the export matched native terrain support within 0.031 mm. The coarse native terrain outside the refined road still uses different render and support interpolation. The largest visible terrain difference in the sampled reach was about 0.125 m. The paired Oxide views are the mounted baseline. Applying the accepted edit to that level requires the local render and collision meshes to use the same cooked support.</p>
+    <p class="files"><a href="foreplay-road-tool-evidence/oxide-visual-reference/terrain-source-report.json">Mounted terrain source measurements</a><a href="foreplay-road-tool-evidence/oxide-visual-reference/mounted-source-terrain-tool.json">Meadow cook receipt</a><a href="foreplay-road-tool-evidence/oxide-visual-reference/mounted-meadow-recipe.json">Meadow feature recipe</a></p>
+  </section>
+
+  <section aria-labelledby="verification">
+    <h2 id="verification">Verification</h2>
+    <ul>
+      <li><code>cargo test --offline --locked -p foreplay-terrain --lib</code> passed 91 tests. The suite covers the varied center, wheel ruts, stitched seams, branch-and-through support, deterministic roadside scatter and footprint clearance.</li>
+      <li><code>cargo test --offline --locked -p foreplay-editor --test road_authoring</code> passed both integration tests. The editor draws a road, reopens its scene and undoes the edit. Its branch tool stores an explicit connection to a saved through road.</li>
+      <li>The focused road gate below passed 2 IR, 2 harness and 14 player tests. Harness coverage includes a saved T-junction with shared support and the rain-equilibrium query. The player suite checks scene support installation, the MatSynth footprint filter and native roadside meshes.</li>
+    </ul>
+    <pre><code>CARGO_BUILD_JOBS=4 CARGO_INCREMENTAL=0 cargo test --offline --locked -p foreplay-ir -p foreplay-harness -p foreplay-player --lib road -- --nocapture</code></pre>
+    <p>A generic Rapier sedan crossed the loaded road diagonally. The replay recorded <strong>1,440 wheel contacts</strong> within 1 mm of cooked support, with suspension compression of 0.073–0.230 m. Contact points spanned Z −2.83 m to Z 2.79 m. The native capture receipt records the render adapter, geometry and depth coverage of each view.</p>
+    <p>A live harness stdio session passed nine requests, including tool discovery, creating an explicit T-junction, inspecting its 0.090 m pin and rain wetness, exporting the scene, and undoing branch removal.</p>
+    <p>The mounted Timber Camp support-and-clearance test also passed against the current Oxide prototype. It measured center offsets of +0.9 cm at the hardpack, +11.8 cm at the gravel crest and −1.8 cm at the oblique saddle, relative to its fitted reference. The prototype retained its route clearances.</p>
+    <p>The follow-up road gate passed 32 terrain, 16 native player, four harness and two IR tests. A live 11-request MCP run checked independent crossing layers, rejected a mismatched Neptune receiver without modifying the scene, and verified joint road and water checkpoint export and undo.</p>
+    <h2>Integration boundaries</h2>
+    <p>The rain-and-wear fixture uses an explicit owned Neptune receiver. The mounted rivers retain their own live water queries. Automatic road evolution from every gameplay wheel tick, target-device frame budgets and generalized freeway lane authoring remain separate acceptance work.</p>
+  </section>
+</main>
+</body>
+</html>

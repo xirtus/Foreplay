@@ -1,7 +1,19 @@
-//! Type system and type coercion for GDScript 2.0.
+//! Type system, type inference, and runtime type enforcement for GDScript 2.0.
+//!
+//! Mirrors `GDScriptParser::DataType` (`modules/gdscript/gdscript_parser.h`).
 
 use foreplay_ir::IrValue;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Zero-allocation lookup of the internal `"__type__"` tag inside an [`IrValue::Map`].
+#[inline]
+pub(crate) fn map_type_tag(map: &BTreeMap<String, IrValue>) -> Option<&str> {
+    match map.get("__type__") {
+        Some(IrValue::String(s)) => Some(s.as_str()),
+        _ => None,
+    }
+}
 
 /// GDScript 2.0 static type representation.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -23,7 +35,8 @@ pub enum GdType {
 }
 
 impl GdType {
-    /// Parses a GDScript type annotation string into a `GdType`.
+    /// Parses a GDScript type annotation string into a `GdType`, supporting nested
+    /// `Array[T]` and `Dictionary[K, V]` generics.
     pub fn parse(s: &str) -> Self {
         let clean = s.trim();
         if clean.is_empty() || clean == "Variant" {
@@ -38,7 +51,7 @@ impl GdType {
         if clean == "float" {
             return Self::Float;
         }
-        if clean == "String" || clean == "StringName" {
+        if clean == "String" || clean == "StringName" || clean == "NodePath" {
             return Self::String;
         }
         if clean == "bool" {
@@ -50,7 +63,7 @@ impl GdType {
         if clean == "Vector3" {
             return Self::Vector3;
         }
-        if clean == "Vector4" {
+        if clean == "Vector4" || clean == "Quaternion" {
             return Self::Vector4;
         }
         if clean == "Color" {
@@ -60,7 +73,7 @@ impl GdType {
             return Self::Callable;
         }
 
-        // Typed array: Array[int], Array[float], Array[String], etc.
+        // Typed array: Array[int], Array[Array[float]], etc.
         if let Some(inner) = clean.strip_prefix("Array[")
             && let Some(end) = inner.rfind(']')
         {
@@ -72,11 +85,11 @@ impl GdType {
             return Self::Array(Box::new(Self::Any));
         }
 
-        // Typed dictionary: Dictionary[String, int], Dictionary[Variant, Variant]
+        // Typed dictionary: Dictionary[String, int], Dictionary[String, Array[int]]
         if let Some(inner) = clean.strip_prefix("Dictionary[")
             && let Some(end) = inner.rfind(']')
         {
-            let parts: Vec<&str> = inner[..end].split(',').map(|p| p.trim()).collect();
+            let parts = split_top_level_comma(&inner[..end]);
             if parts.len() == 2 {
                 return Self::Dictionary(
                     Box::new(Self::parse(parts[0])),
@@ -90,6 +103,159 @@ impl GdType {
         }
 
         Self::Custom(clean.to_string())
+    }
+
+    /// Infers a static `GdType` from a concrete `IrValue` (for `const` and `:=` type inference).
+    #[must_use]
+    pub fn infer_from_value(val: &IrValue) -> Self {
+        match val {
+            IrValue::Nil => Self::Any,
+            IrValue::Bool(_) => Self::Bool,
+            IrValue::I64(_) => Self::Int,
+            IrValue::F64(_) => Self::Float,
+            IrValue::String(_) | IrValue::NodePath(_) | IrValue::ResourcePath(_) => Self::String,
+            IrValue::Vec2(_) => Self::Vector2,
+            IrValue::Vec3(_) => Self::Vector3,
+            IrValue::Quat(_) => Self::Vector4,
+            IrValue::Color(_) => Self::Color,
+            IrValue::Array(items) => {
+                if items.is_empty() {
+                    Self::Array(Box::new(Self::Any))
+                } else {
+                    let first = Self::infer_from_value(&items[0]);
+                    if items.iter().skip(1).all(|it| Self::infer_from_value(it) == first) {
+                        Self::Array(Box::new(first))
+                    } else {
+                        Self::Array(Box::new(Self::Any))
+                    }
+                }
+            }
+            IrValue::Map(map) => {
+                if let Some(ty) = map_type_tag(map) {
+                    return if ty == "Callable" {
+                        Self::Callable
+                    } else {
+                        Self::Custom(ty.to_owned())
+                    };
+                }
+                if map.is_empty() {
+                    Self::Dictionary(Box::new(Self::String), Box::new(Self::Any))
+                } else {
+                    let mut iter = map.values();
+                    let first = iter
+                        .next()
+                        .map(Self::infer_from_value)
+                        .unwrap_or(Self::Any);
+                    if iter.all(|v| Self::infer_from_value(v) == first) {
+                        Self::Dictionary(Box::new(Self::String), Box::new(first))
+                    } else {
+                        Self::Dictionary(Box::new(Self::String), Box::new(Self::Any))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Human-readable GDScript type name.
+    #[must_use]
+    pub fn display_name(&self) -> String {
+        match self {
+            Self::Any => "Variant".into(),
+            Self::Void => "void".into(),
+            Self::Int => "int".into(),
+            Self::Float => "float".into(),
+            Self::String => "String".into(),
+            Self::Bool => "bool".into(),
+            Self::Vector2 => "Vector2".into(),
+            Self::Vector3 => "Vector3".into(),
+            Self::Vector4 => "Vector4".into(),
+            Self::Color => "Color".into(),
+            Self::Callable => "Callable".into(),
+            Self::Array(inner) => {
+                if matches!(inner.as_ref(), Self::Any) {
+                    "Array".into()
+                } else {
+                    format!("Array[{}]", inner.display_name())
+                }
+            }
+            Self::Dictionary(k, v) => {
+                if matches!(k.as_ref(), Self::Any) && matches!(v.as_ref(), Self::Any) {
+                    "Dictionary".into()
+                } else {
+                    format!("Dictionary[{}, {}]", k.display_name(), v.display_name())
+                }
+            }
+            Self::Custom(name) => name.clone(),
+        }
+    }
+
+    /// Checks whether `val` is compatible with this type without cloning or mutating it.
+    #[must_use]
+    pub fn is_compatible(&self, val: &IrValue) -> bool {
+        match self {
+            Self::Any | Self::Void | Self::Bool | Self::Custom(_) => true,
+            Self::Int => match val {
+                IrValue::I64(_) | IrValue::F64(_) | IrValue::Bool(_) => true,
+                IrValue::String(s) => s.trim().parse::<i64>().is_ok(),
+                _ => false,
+            },
+            Self::Float => match val {
+                IrValue::F64(_) | IrValue::I64(_) | IrValue::Bool(_) => true,
+                IrValue::String(s) => s.trim().parse::<f64>().is_ok(),
+                _ => false,
+            },
+            Self::String => matches!(
+                val,
+                IrValue::String(_)
+                    | IrValue::NodePath(_)
+                    | IrValue::ResourcePath(_)
+                    | IrValue::I64(_)
+                    | IrValue::F64(_)
+                    | IrValue::Bool(_)
+                    | IrValue::Nil
+            ),
+            Self::Vector2 => matches!(val, IrValue::Vec2(_)),
+            Self::Vector3 => matches!(val, IrValue::Vec3(_)),
+            Self::Vector4 => matches!(val, IrValue::Quat(_)),
+            Self::Color => matches!(val, IrValue::Color(_)),
+            Self::Callable => matches!(val, IrValue::Map(m) if map_type_tag(m) == Some("Callable")),
+            Self::Array(elem_ty) => match val {
+                IrValue::Array(items) => items.iter().all(|it| elem_ty.is_compatible(it)),
+                _ => false,
+            },
+            Self::Dictionary(key_ty, val_ty) => match val {
+                IrValue::Map(map) => map.iter().all(|(k, v)| {
+                    let key_ok = match key_ty.as_ref() {
+                        Self::Any | Self::String | Self::Bool | Self::Void | Self::Custom(_) => true,
+                        Self::Int => k.trim().parse::<i64>().is_ok(),
+                        Self::Float => k.trim().parse::<f64>().is_ok(),
+                        _ => false,
+                    };
+                    key_ok && val_ty.is_compatible(v)
+                }),
+                _ => false,
+            },
+        }
+    }
+
+    /// Enforces element type on a typed `Array[T]` mutation (such as `append`, `insert`, or `arr[i] = v`).
+    pub fn coerce_array_element(&self, elem: IrValue) -> Result<IrValue, String> {
+        match self {
+            Self::Array(elem_ty) => elem_ty.coerce_value(elem),
+            _ => Ok(elem),
+        }
+    }
+
+    /// Enforces key and value types on a typed `Dictionary[K, V]` mutation (such as `dict[k] = v` or `merge`).
+    pub fn coerce_dict_entry(&self, key: IrValue, val: IrValue) -> Result<(String, IrValue), String> {
+        match self {
+            Self::Dictionary(key_ty, val_ty) => {
+                let coerced_key = coerce_dict_key(key_ty, key)?;
+                let coerced_val = val_ty.coerce_value(val)?;
+                Ok((coerced_key, coerced_val))
+            }
+            _ => Ok((key_to_string(&key), val)),
+        }
     }
 
     /// Enforces or coerces an `IrValue` to conform to this type annotation.
@@ -121,11 +287,12 @@ impl GdType {
             },
             Self::String => match val {
                 IrValue::String(s) => Ok(IrValue::String(s)),
+                IrValue::NodePath(s) | IrValue::ResourcePath(s) => Ok(IrValue::String(s)),
                 IrValue::I64(i) => Ok(IrValue::String(i.to_string())),
                 IrValue::F64(f) => Ok(IrValue::String(f.to_string())),
                 IrValue::Bool(b) => Ok(IrValue::String(b.to_string())),
                 IrValue::Nil => Ok(IrValue::String("null".into())),
-                other => Ok(IrValue::String(format!("{other:?}"))),
+                other => Err(format!("expected String, got {other:?}")),
             },
             Self::Bool => match val {
                 IrValue::Bool(b) => Ok(IrValue::Bool(b)),
@@ -152,9 +319,7 @@ impl GdType {
                 other => Err(format!("expected Color, got {other:?}")),
             },
             Self::Callable => match val {
-                IrValue::Map(ref m) if m.get("__type__") == Some(&IrValue::String("Callable".into())) => {
-                    Ok(val)
-                }
+                IrValue::Map(ref m) if map_type_tag(m) == Some("Callable") => Ok(val),
                 other => Err(format!("expected Callable, got {other:?}")),
             },
             Self::Array(elem_type) => match val {
@@ -171,10 +336,7 @@ impl GdType {
                 IrValue::Map(map) => {
                     let mut coerced = std::collections::BTreeMap::new();
                     for (k, v) in map {
-                        let coerced_k = match key_type.coerce_value(IrValue::String(k.clone()))? {
-                            IrValue::String(s) => s,
-                            other => format!("{other:?}"),
-                        };
+                        let coerced_k = coerce_dict_key(key_type, IrValue::String(k))?;
                         let coerced_v = val_type.coerce_value(v)?;
                         coerced.insert(coerced_k, coerced_v);
                     }
@@ -187,27 +349,62 @@ impl GdType {
     }
 }
 
+fn coerce_dict_key(key_type: &GdType, key: IrValue) -> Result<String, String> {
+    let coerced = key_type.coerce_value(key)?;
+    Ok(key_to_string(&coerced))
+}
+
+fn key_to_string(val: &IrValue) -> String {
+    match val {
+        IrValue::String(s) | IrValue::NodePath(s) | IrValue::ResourcePath(s) => s.clone(),
+        IrValue::I64(i) => i.to_string(),
+        IrValue::F64(f) => f.to_string(),
+        IrValue::Bool(b) => b.to_string(),
+        IrValue::Nil => "null".into(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn split_top_level_comma(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (idx, ch) in s.char_indices() {
+        match ch {
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                out.push(s[start..idx].trim());
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    if start <= s.len() {
+        out.push(s[start..].trim());
+    }
+    out
+}
+
 /// Godot 4 `typeof(...)` integer type code.
 pub fn typeof_code(val: &IrValue) -> i64 {
     match val {
-        IrValue::Nil => 0, // TYPE_NIL
-        IrValue::Bool(_) => 1, // TYPE_BOOL
-        IrValue::I64(_) => 2, // TYPE_INT
-        IrValue::F64(_) => 3, // TYPE_FLOAT
-        IrValue::String(_) => 4, // TYPE_STRING
-        IrValue::Vec2(_) => 5, // TYPE_VECTOR2
-        IrValue::Vec3(_) => 9, // TYPE_VECTOR3
-        IrValue::Quat(_) => 15, // TYPE_QUATERNION
-        IrValue::Color(_) => 20, // TYPE_COLOR
-        IrValue::NodePath(_) => 22, // TYPE_NODE_PATH
+        IrValue::Nil => 0,             // TYPE_NIL
+        IrValue::Bool(_) => 1,         // TYPE_BOOL
+        IrValue::I64(_) => 2,          // TYPE_INT
+        IrValue::F64(_) => 3,          // TYPE_FLOAT
+        IrValue::String(_) => 4,       // TYPE_STRING
+        IrValue::Vec2(_) => 5,         // TYPE_VECTOR2
+        IrValue::Vec3(_) => 9,         // TYPE_VECTOR3
+        IrValue::Quat(_) => 15,        // TYPE_QUATERNION
+        IrValue::Color(_) => 20,       // TYPE_COLOR
+        IrValue::NodePath(_) => 22,    // TYPE_NODE_PATH
         IrValue::ResourcePath(_) => 21, // TYPE_STRING_NAME
-        IrValue::Map(m) => {
-            if m.get("__type__") == Some(&IrValue::String("Callable".into())) {
-                25 // TYPE_CALLABLE
-            } else {
-                27 // TYPE_DICTIONARY
-            }
-        }
+        IrValue::Map(m) => match map_type_tag(m) {
+            Some("Callable") => 25, // TYPE_CALLABLE
+            Some("Signal") => 26,   // TYPE_SIGNAL
+            _ => 27,                // TYPE_DICTIONARY
+        },
         IrValue::Array(_) => 28, // TYPE_ARRAY
     }
 }

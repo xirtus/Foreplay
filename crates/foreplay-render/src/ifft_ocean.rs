@@ -445,11 +445,7 @@ pub fn jonswap_spectrum(
 
     let omega5 = omega * omega * omega * omega * omega;
     let s = (alpha * g * g / omega5) * pm_exp * gamma.powf(peak_exp);
-    if s.is_finite() && s > 0.0 {
-        s
-    } else {
-        0.0
-    }
+    if s.is_finite() && s > 0.0 { s } else { 0.0 }
 }
 
 /// TMA shallow-water attenuation factor `Phi(omega, depth)` in `[0.0, 1.0]`.
@@ -503,7 +499,10 @@ pub fn hasselmann_directional_spread(
 #[must_use]
 pub fn stockham_ifft_1d_cpu(input: &[[f32; 2]]) -> Vec<[f32; 2]> {
     let n = input.len();
-    assert!(n.is_power_of_two() && n >= 2, "FFT length must be a power of 2 >= 2");
+    assert!(
+        n.is_power_of_two() && n >= 2,
+        "FFT length must be a power of 2 >= 2"
+    );
     let log2_n = n.trailing_zeros();
     let half_n = n >> 1;
 
@@ -541,11 +540,7 @@ pub fn stockham_ifft_1d_cpu(input: &[[f32; 2]]) -> Vec<[f32; 2]> {
         }
     }
 
-    if log2_n.is_multiple_of(2) {
-        ping
-    } else {
-        pong
-    }
+    if log2_n.is_multiple_of(2) { ping } else { pong }
 }
 
 /// Exact `O(N^2)` 1D inverse DFT (`sum_k X[k] * exp(+i 2pi k n / N)`) for verification.
@@ -557,8 +552,7 @@ pub fn exact_dft_1d_inverse_cpu(input: &[[f32; 2]]) -> Vec<[f32; 2]> {
         let mut re = 0.0_f64;
         let mut im = 0.0_f64;
         for (idx_k, &[x_re, x_im]) in input.iter().enumerate() {
-            let angle =
-                (std::f64::consts::TAU * (idx_k as f64) * (idx_n as f64)) / (n as f64);
+            let angle = (std::f64::consts::TAU * (idx_k as f64) * (idx_n as f64)) / (n as f64);
             let (sin_a, cos_a) = angle.sin_cos();
             re += (x_re as f64) * cos_a - (x_im as f64) * sin_a;
             im += (x_re as f64) * sin_a + (x_im as f64) * cos_a;
@@ -698,11 +692,10 @@ pub fn eval_toksvig_ocean_roughness(
     let normal = [-slope_x * inv_len, inv_len, -slope_z * inv_len];
 
     let foot_term = (foot * IFFT_ROUGH_FOOT_SCALE).clamp(0.0, 1.0) * IFFT_ROUGH_FROM_FOOT;
-    let roughness = (IFFT_ROUGH_FLOOR * IFFT_ROUGH_FLOOR
-        + lost_var * IFFT_ROUGH_FROM_VAR
-        + foot_term)
-        .sqrt()
-        .min(IFFT_ROUGH_MAX);
+    let roughness =
+        (IFFT_ROUGH_FLOOR * IFFT_ROUGH_FLOOR + lost_var * IFFT_ROUGH_FROM_VAR + foot_term)
+            .sqrt()
+            .min(IFFT_ROUGH_MAX);
 
     let dist_spread =
         (view_dist_m.max(0.0) / IFFT_SPEC_SPREAD_RANGE_M).clamp(0.0, 1.0) * IFFT_SPEC_SPREAD;
@@ -760,8 +753,8 @@ pub fn eval_jerlov_1c_2tap_crest_sss(
         .clamp(0.0, 1.0);
     let eta2 = eta_aw * eta_aw;
     let cos_t = (1.0 - eta2 * (1.0 - nov * nov)).max(0.0).sqrt();
-    let lip_d =
-        (IFFT_SSS_LIP_BASE_M + (IFFT_SSS_LIP_TIP_M - IFFT_SSS_LIP_BASE_M) * thin_p) / cos_t.max(0.1);
+    let lip_d = (IFFT_SSS_LIP_BASE_M + (IFFT_SSS_LIP_TIP_M - IFFT_SSS_LIP_BASE_M) * thin_p)
+        / cos_t.max(0.1);
 
     let mu = solonenko_mobley_jerlov_1c_mu();
     let sss = fwd * cos_in * t_in * thin * sss_strength.max(0.0) * IFFT_SSS_GAIN;
@@ -2045,57 +2038,66 @@ impl IfftOceanGpu {
             compilation_options: Default::default(),
             cache: None,
         });
-        let make_merge_bg = |label: &str, hist_src: &wgpu::TextureView, hist_dst: &wgpu::TextureView| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout: &bgl_merge,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: uniform_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 6,
-                        resource: spectrum_packed_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 7,
-                        resource: foam_state_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 8,
-                        resource: displacement_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 9,
-                        resource: normal_foam_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 10,
-                        resource: wgpu::BindingResource::TextureView(&disp_mip_views[0]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 11,
-                        resource: wgpu::BindingResource::TextureView(&nf_mip_views[0]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 16,
-                        resource: wgpu::BindingResource::TextureView(hist_src),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 17,
-                        resource: wgpu::BindingResource::TextureView(hist_dst),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 18,
-                        resource: wgpu::BindingResource::Sampler(&foam_hist_sampler),
-                    },
-                ],
-            })
-        };
+        let make_merge_bg =
+            |label: &str, hist_src: &wgpu::TextureView, hist_dst: &wgpu::TextureView| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(label),
+                    layout: &bgl_merge,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: uniform_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: spectrum_packed_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 7,
+                            resource: foam_state_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 8,
+                            resource: displacement_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 9,
+                            resource: normal_foam_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 10,
+                            resource: wgpu::BindingResource::TextureView(&disp_mip_views[0]),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 11,
+                            resource: wgpu::BindingResource::TextureView(&nf_mip_views[0]),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 16,
+                            resource: wgpu::BindingResource::TextureView(hist_src),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 17,
+                            resource: wgpu::BindingResource::TextureView(hist_dst),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 18,
+                            resource: wgpu::BindingResource::Sampler(&foam_hist_sampler),
+                        },
+                    ],
+                })
+            };
         let bg_merge = [
-            make_merge_bg("ifft_ocean_bg_merge_0", &foam_hist_views[0], &foam_hist_views[1]),
-            make_merge_bg("ifft_ocean_bg_merge_1", &foam_hist_views[1], &foam_hist_views[0]),
+            make_merge_bg(
+                "ifft_ocean_bg_merge_0",
+                &foam_hist_views[0],
+                &foam_hist_views[1],
+            ),
+            make_merge_bg(
+                "ifft_ocean_bg_merge_1",
+                &foam_hist_views[1],
+                &foam_hist_views[0],
+            ),
         ];
 
         // Pass 5: cs_downsample_ocean_mip (bindings 12, 13, 14, 15)
@@ -2305,13 +2307,7 @@ impl IfftOceanGpu {
     }
 
     /// Execute one full 3-cascade IFFT ocean frame on the GPU with zero steady-state allocations.
-    pub fn step_gpu(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        time_secs: f32,
-        dt: f32,
-    ) {
+    pub fn step_gpu(&self, device: &wgpu::Device, queue: &wgpu::Queue, time_secs: f32, dt: f32) {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("ifft_ocean_step_encoder"),
         });
@@ -2943,7 +2939,10 @@ mod tests {
                 "normal_foam_tex must have > 1 mip level"
             );
             assert_eq!(ocean.normal_foam_texture().mip_level_count(), expected_mips);
-            assert_eq!(ocean.displacement_texture().mip_level_count(), expected_mips);
+            assert_eq!(
+                ocean.displacement_texture().mip_level_count(),
+                expected_mips
+            );
             assert_eq!(ocean.mip_level_count(), expected_mips);
 
             // Verify full-mip-chain D2Array views bind cleanly with a trilinear sampler.
@@ -3009,7 +3008,12 @@ mod tests {
             });
 
             for step in 0..3 {
-                ocean.step_gpu(device, queue, 0.5 + (step as f32) * (1.0 / 60.0), 1.0 / 60.0);
+                ocean.step_gpu(
+                    device,
+                    queue,
+                    0.5 + (step as f32) * (1.0 / 60.0),
+                    1.0 / 60.0,
+                );
             }
             device
                 .poll(wgpu::PollType::wait_indefinitely())
@@ -3051,7 +3055,8 @@ mod tests {
                     let mut max_nx = f32::NEG_INFINITY;
                     let mut sum_h2 = 0.0_f64;
 
-                    for (idx, (&nf, &disp)) in nf_texels.iter().zip(disp_texels.iter()).enumerate() {
+                    for (idx, (&nf, &disp)) in nf_texels.iter().zip(disp_texels.iter()).enumerate()
+                    {
                         for v in nf.iter().chain(disp.iter()) {
                             assert!(
                                 v.is_finite(),
@@ -3358,27 +3363,54 @@ mod tests {
             label: None,
             layout: &bgl_te,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: h0_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: spec_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: u_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: h0_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: spec_buf.as_entire_binding(),
+                },
             ],
         });
         let bg_h = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &bgl_ifft,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: spec_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: temp_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: u_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: spec_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: temp_buf.as_entire_binding(),
+                },
             ],
         });
         let bg_v = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &bgl_ifft,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: temp_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: spec_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: u_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: temp_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: spec_buf.as_entire_binding(),
+                },
             ],
         });
         let disp_v = disp_tex.create_view(&view_desc);
@@ -3389,21 +3421,55 @@ mod tests {
             label: None,
             layout: &bgl_merge,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 6, resource: spec_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 7, resource: foam_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 8, resource: disp_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 9, resource: nf_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&disp_v) },
-                wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&nf_v) },
-                wgpu::BindGroupEntry { binding: 16, resource: wgpu::BindingResource::TextureView(&hs_v) },
-                wgpu::BindGroupEntry { binding: 17, resource: wgpu::BindingResource::TextureView(&hd_v) },
-                wgpu::BindGroupEntry { binding: 18, resource: wgpu::BindingResource::Sampler(&hist_samp) },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: u_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: spec_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: foam_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: disp_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: nf_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: wgpu::BindingResource::TextureView(&disp_v),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: wgpu::BindingResource::TextureView(&nf_v),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 16,
+                    resource: wgpu::BindingResource::TextureView(&hs_v),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 17,
+                    resource: wgpu::BindingResource::TextureView(&hd_v),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 18,
+                    resource: wgpu::BindingResource::Sampler(&hist_samp),
+                },
             ],
         });
 
         let run_at_time = |time_s: f32| -> Vec<[f32; 4]> {
-            queue.write_buffer(&u_buf, 0, bytemuck::bytes_of(&config.to_gpu_uniforms(time_s, 1.0 / 60.0)));
+            queue.write_buffer(
+                &u_buf,
+                0,
+                bytemuck::bytes_of(&config.to_gpu_uniforms(time_s, 1.0 / 60.0)),
+            );
             let staging = device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
                 size: (n * n) as u64 * vec4_bytes,
@@ -3537,7 +3603,10 @@ mod tests {
                 best_c = c;
             }
         }
-        assert!(best_sum > 0.5, "Expected initial foam to track drift/blur: sum={best_sum}");
+        assert!(
+            best_sum > 0.5,
+            "Expected initial foam to track drift/blur: sum={best_sum}"
+        );
 
         let circular_phase_x = |nf: &[[f32; 4]]| -> (f64, f64, f64, f64) {
             let mut sum_f = 0.0_f64;
@@ -3583,8 +3652,9 @@ mod tests {
             d_phase -= std::f64::consts::TAU;
         }
         let patch_l = config.cascades[best_c].patch_length_m as f64;
-        let expected_drift_m =
-            (IFFT_FOAM_DRIFT_FRACTION as f64) * (config.wind_speed_mps as f64) * ((num_steps as f64) * (step_dt as f64));
+        let expected_drift_m = (IFFT_FOAM_DRIFT_FRACTION as f64)
+            * (config.wind_speed_mps as f64)
+            * ((num_steps as f64) * (step_dt as f64));
         let measured_drift_m = d_phase * patch_l / std::f64::consts::TAU;
         println!(
             "Foam tent blur + wind drift (cascade={best_c}, L={patch_l}m): expected_drift={expected_drift_m:.3}m, measured_drift={measured_drift_m:.3}m, peak/mean: {:.3} -> {:.3}",
@@ -3593,7 +3663,8 @@ mod tests {
         );
 
         assert!(
-            measured_drift_m > 0.0 && (measured_drift_m - expected_drift_m).abs() < 0.35 * expected_drift_m.max(0.5),
+            measured_drift_m > 0.0
+                && (measured_drift_m - expected_drift_m).abs() < 0.35 * expected_drift_m.max(0.5),
             "Foam must drift downwind by ~0.03*U10*t: expected={expected_drift_m:.3}m, measured={measured_drift_m:.3}m"
         );
         assert!(
@@ -3609,7 +3680,10 @@ mod tests {
         assert!((mu[0] - 0.428933).abs() < 1e-4, "Jerlov 1C R mu={}", mu[0]);
         assert!((mu[1] - 0.153794).abs() < 1e-4, "Jerlov 1C G mu={}", mu[1]);
         assert!((mu[2] - 0.213026).abs() < 1e-4, "Jerlov 1C B mu={}", mu[2]);
-        assert!(mu[1] < mu[2] && mu[2] < mu[0], "1C must transmit green/blue far better than red");
+        assert!(
+            mu[1] < mu[2] && mu[2] < mu[0],
+            "1C must transmit green/blue far better than red"
+        );
 
         let sss_backlit = eval_jerlov_1c_2tap_crest_sss(
             0.9,
@@ -3642,8 +3716,10 @@ mod tests {
             [-0.22, 0.965, 0.14],
             [0.30, 0.92, -0.25],
         ];
-        let near_cpu = eval_toksvig_ocean_roughness(&sloped_normals, &patch_lengths, 0.03, 8.0, 0.0);
-        let far_cpu = eval_toksvig_ocean_roughness(&sloped_normals, &patch_lengths, 8.0, 2500.0, 0.0);
+        let near_cpu =
+            eval_toksvig_ocean_roughness(&sloped_normals, &patch_lengths, 0.03, 8.0, 0.0);
+        let far_cpu =
+            eval_toksvig_ocean_roughness(&sloped_normals, &patch_lengths, 8.0, 2500.0, 0.0);
         assert!(
             far_cpu.lost_var > near_cpu.lost_var
                 && far_cpu.roughness > near_cpu.roughness
@@ -3721,7 +3797,9 @@ mod tests {
         }
         let world_x = best_xz[0];
         let world_z = best_xz[1];
-        let horiz_len = (best_n[0] * best_n[0] + best_n[2] * best_n[2]).sqrt().max(1e-4);
+        let horiz_len = (best_n[0] * best_n[0] + best_n[2] * best_n[2])
+            .sqrt()
+            .max(1e-4);
         let hx = best_n[0] / horiz_len;
         let hz = best_n[2] / horiz_len;
 
@@ -3897,7 +3975,10 @@ fn cs_test_ocean_shading_probe(@builtin(global_invocation_id) gid: vec3<u32>) {{
         enc.copy_buffer_to_buffer(&out_buf, 0, &staging, 0, out_bytes);
         queue.submit(Some(enc.finish()));
         let err = pollster::block_on(scope.pop());
-        assert!(err.is_none(), "IFFT_OCEAN_SHADING_WGSL Metal validation error: {err:?}");
+        assert!(
+            err.is_none(),
+            "IFFT_OCEAN_SHADING_WGSL Metal validation error: {err:?}"
+        );
 
         let raw = read_mapped_bytes(device, &staging, out_bytes as usize).expect("probe readback");
         let gpu_out: &[ShadeProbeOut] = bytemuck::cast_slice(&raw);

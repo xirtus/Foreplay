@@ -1,0 +1,781 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! End-to-end `super-persona program-*` CLI checks against saved project JSON.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde_json::Value;
+use super_persona::{
+    CharacterDocument, CharacterSourceOrigin, CharacterSourceProvenance, SuperPersonaProgram,
+};
+
+static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "super-persona-cli-test-{}-{label}-{}",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        Self { path }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn strings(args: &[&str]) -> Vec<String> {
+    args.iter()
+        .map(|argument| (*argument).to_string())
+        .collect()
+}
+
+fn cli(args: &[String]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_super-persona"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn succeed_json(args: &[String]) -> Value {
+    let output = cli(args);
+    assert!(
+        output.status.success(),
+        "CLI failed: {}\nstdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn save_new_program(directory: &Path, title: &str) -> PathBuf {
+    let path = directory.join("super-persona.project.json");
+    SuperPersonaProgram::new_project(title)
+        .unwrap()
+        .save(&path)
+        .unwrap();
+    path
+}
+
+fn glb(json: &[u8]) -> Vec<u8> {
+    let json_len = json.len().next_multiple_of(4);
+    let mut bytes = b"glTF".to_vec();
+    bytes.extend(2_u32.to_le_bytes());
+    bytes.extend((20 + json_len as u32).to_le_bytes());
+    bytes.extend((json_len as u32).to_le_bytes());
+    bytes.extend(b"JSON");
+    bytes.extend(json);
+    bytes.resize(20 + json_len, b' ');
+    bytes
+}
+
+#[test]
+fn program_show_set_title_json_receipt_and_cli_errors() {
+    let temp = TempDir::new("title");
+    let path = save_new_program(&temp.path, "Draft");
+    let path_str = path.to_str().unwrap();
+
+    let shown = succeed_json(&strings(&["program-show", path_str, "--json"]));
+    assert_eq!(shown["revision"].as_u64(), Some(0));
+    assert_eq!(shown["title"], "Draft");
+    assert!(shown["look"].is_null());
+    assert!(shown["body_controls"].is_null());
+    assert_eq!(shown["body_control_override_count"].as_u64(), Some(0));
+    assert!(shown["character_document"].is_null());
+    assert_eq!(shown["history_len"].as_u64(), Some(0));
+
+    let output = cli(&strings(&["program-show", path_str]));
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("revision: 0\n"));
+    assert!(text.contains("title: Draft\n"));
+    assert!(text.contains("body_controls: null\n"));
+
+    let set = succeed_json(&strings(&[
+        "program-set-title",
+        path_str,
+        "0",
+        "Renamed by CLI",
+        "--json",
+        "--actor",
+        "tester",
+        "--request-id",
+        "title-edit-1",
+    ]));
+    assert_eq!(set["command"], "program-set-title");
+    assert_eq!(set["receipt"]["new_revision"].as_u64(), Some(1));
+    assert_eq!(set["receipt"]["actor"], "tester");
+    assert_eq!(set["receipt"]["request_id"], "title-edit-1");
+    assert_eq!(set["receipt"]["changed_components"][0], "title");
+    assert_eq!(set["program"]["revision"].as_u64(), Some(1));
+    assert_eq!(set["program"]["title"], "Renamed by CLI");
+    assert_eq!(set["program"]["history_len"].as_u64(), Some(1));
+
+    let reopened = SuperPersonaProgram::open(&path).unwrap();
+    assert_eq!(reopened.revision(), 1);
+    assert_eq!(reopened.title(), "Renamed by CLI");
+
+    // Same command + same request id returns the original receipt and does not
+    // create another revision, even though expected=0 is now stale.
+    let replay = succeed_json(&strings(&[
+        "program-set-title",
+        path_str,
+        "0",
+        "Renamed by CLI",
+        "--json",
+        "--actor",
+        "tester",
+        "--request-id",
+        "title-edit-1",
+    ]));
+    assert_eq!(replay["receipt"], set["receipt"]);
+    assert_eq!(replay["program"]["revision"].as_u64(), Some(1));
+    assert_eq!(SuperPersonaProgram::open(&path).unwrap().revision(), 1);
+
+    let bytes_before = fs::read(&path).unwrap();
+    let stale = cli(&strings(&[
+        "program-set-title",
+        path_str,
+        "0",
+        "Must not apply",
+        "--json",
+        "--request-id",
+        "title-edit-2",
+    ]));
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("stale revision"));
+    assert_eq!(fs::read(&path).unwrap(), bytes_before);
+    assert_eq!(
+        SuperPersonaProgram::open(&path).unwrap().title(),
+        "Renamed by CLI"
+    );
+}
+
+#[test]
+fn program_body_control_cli_roundtrip_map_state_and_undo() {
+    let temp = TempDir::new("body");
+    let path = save_new_program(&temp.path, "Body CLI");
+    let path_str = path.to_str().unwrap();
+
+    let first = succeed_json(&strings(&[
+        "program-set-body-control",
+        path_str,
+        "0",
+        "proportions.height",
+        "7.5",
+        "--json",
+    ]));
+    assert_eq!(first["command"], "program-set-body-control");
+    assert_eq!(first["receipt"]["new_revision"].as_u64(), Some(1));
+    assert_eq!(
+        first["program"]["body_controls"]["values"]["proportions.height"].as_f64(),
+        Some(7.5)
+    );
+    assert_eq!(
+        first["program"]["body_control_override_count"].as_u64(),
+        Some(1)
+    );
+
+    let map_state = succeed_json(&strings(&[
+        "program-set-body-controls",
+        path_str,
+        "1",
+        r#"{"proportions.height":3.0,"breast.left.projection":4.5}"#,
+        "--json",
+    ]));
+    assert_eq!(map_state["receipt"]["new_revision"].as_u64(), Some(2));
+    let values = &map_state["program"]["body_controls"]["values"];
+    assert_eq!(values["proportions.height"].as_f64(), Some(3.0));
+    assert_eq!(values["breast.left.projection"].as_f64(), Some(4.5));
+    assert_eq!(
+        values["breast.right.projection"].as_f64(),
+        Some(4.5),
+        "default linked symmetry mirrors the bilateral edit"
+    );
+
+    // The serialized BodyControlState form is accepted too.
+    let mut serialized = map_state["program"]["body_controls"].clone();
+    serialized["values"]["proportions.height"] = serde_json::json!(1.0);
+    let serialized_text = serde_json::to_string(&serialized).unwrap();
+    let state_update = succeed_json(&strings(&[
+        "program-set-body-controls",
+        path_str,
+        "2",
+        &serialized_text,
+        "--json",
+    ]));
+    assert_eq!(state_update["receipt"]["new_revision"].as_u64(), Some(3));
+    assert_eq!(
+        state_update["program"]["body_controls"]["values"]["proportions.height"].as_f64(),
+        Some(1.0)
+    );
+
+    let undo = succeed_json(&strings(&["program-undo", path_str, "3", "--json"]));
+    assert_eq!(undo["command"], "program-undo");
+    assert_eq!(undo["receipt"]["new_revision"].as_u64(), Some(4));
+    assert_eq!(
+        undo["program"]["body_controls"]["values"]["proportions.height"].as_f64(),
+        Some(3.0)
+    );
+    assert_eq!(
+        undo["program"]["body_controls"]["values"]["breast.left.projection"].as_f64(),
+        Some(4.5)
+    );
+
+    let before_invalid = fs::read(&path).unwrap();
+    let invalid = cli(&strings(&[
+        "program-set-body-control",
+        path_str,
+        "4",
+        "proportions.height",
+        "99",
+        "--json",
+    ]));
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid body control"));
+    assert_eq!(fs::read(&path).unwrap(), before_invalid);
+    assert_eq!(SuperPersonaProgram::open(&path).unwrap().revision(), 4);
+}
+
+#[test]
+fn program_character_cli_attach_set_controls_and_undo() {
+    let temp = TempDir::new("character");
+    let character_dir = temp.path.join("character");
+    fs::create_dir_all(&character_dir).unwrap();
+    let glb_path = character_dir.join("Hero.glb");
+    fs::write(
+        &glb_path,
+        glb(br#"{"asset":{"version":"2.0"},"extras":{"tone":"cli"}}"#),
+    )
+    .unwrap();
+    let document_path = character_dir.join("Hero.persona.json");
+    CharacterDocument::create(
+        &document_path,
+        &glb_path,
+        CharacterSourceProvenance {
+            origin: CharacterSourceOrigin::Humanoit,
+            label: "CLI character".into(),
+        },
+    )
+    .unwrap();
+
+    let path = save_new_program(&temp.path, "Character CLI");
+    let path_str = path.to_str().unwrap();
+    let document_path_str = document_path.to_str().unwrap();
+
+    let attached = succeed_json(&strings(&[
+        "program-attach-character",
+        path_str,
+        "0",
+        document_path_str,
+        "--json",
+    ]));
+    assert_eq!(attached["receipt"]["new_revision"].as_u64(), Some(1));
+    assert_eq!(
+        attached["program"]["character_document"]["revision"].as_u64(),
+        Some(0)
+    );
+    assert_eq!(
+        attached["program"]["character_document"]["controls"]
+            .as_object()
+            .unwrap()
+            .len(),
+        0
+    );
+
+    let set = succeed_json(&strings(&[
+        "program-set-character-controls",
+        path_str,
+        "1",
+        r#"{"face/blink_both":0.5}"#,
+        "--json",
+    ]));
+    assert_eq!(set["receipt"]["new_revision"].as_u64(), Some(2));
+    assert_eq!(
+        set["program"]["character_document"]["controls"]["face/blink_both"].as_f64(),
+        Some(0.5)
+    );
+    assert_eq!(
+        set["program"]["character_document"]["revision"].as_u64(),
+        Some(1)
+    );
+
+    let undo = succeed_json(&strings(&["program-undo", path_str, "2", "--json"]));
+    assert_eq!(undo["receipt"]["new_revision"].as_u64(), Some(3));
+    assert_eq!(
+        undo["program"]["character_document"]["controls"]
+            .as_object()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        undo["program"]["character_document"]["revision"].as_u64(),
+        Some(0)
+    );
+}
+
+#[test]
+fn program_full_command_family_cli_roundtrip() {
+    let temp = TempDir::new("full-family");
+    let character_dir = temp.path.join("character");
+    fs::create_dir_all(&character_dir).unwrap();
+    let glb_path = character_dir.join("Hero.glb");
+    fs::write(
+        &glb_path,
+        glb(br#"{"asset":{"version":"2.0"},"extras":{"tone":"cli"}}"#),
+    )
+    .unwrap();
+    let document_path = character_dir.join("Hero.persona.json");
+    CharacterDocument::create(
+        &document_path,
+        &glb_path,
+        CharacterSourceProvenance {
+            origin: CharacterSourceOrigin::Humanoit,
+            label: "CLI full family character".into(),
+        },
+    )
+    .unwrap();
+
+    let path = save_new_program(&temp.path, "Full CLI family");
+    let path_str = path.to_str().unwrap();
+    let document_str = document_path.to_str().unwrap();
+
+    let attached = succeed_json(&strings(&[
+        "program-attach-character",
+        path_str,
+        "0",
+        document_str,
+        "--json",
+    ]));
+    assert_eq!(attached["receipt"]["new_revision"].as_u64(), Some(1));
+
+    let controls = succeed_json(&strings(&[
+        "program-set-character-controls",
+        path_str,
+        "1",
+        r#"{"face/blink_both":0.5}"#,
+        "--json",
+    ]));
+    assert_eq!(controls["receipt"]["new_revision"].as_u64(), Some(2));
+
+    let cleared_character = succeed_json(&strings(&[
+        "program-clear-character-document",
+        path_str,
+        "2",
+        "--json",
+    ]));
+    assert_eq!(cleared_character["command"], "program-clear-character-document");
+    assert_eq!(cleared_character["receipt"]["new_revision"].as_u64(), Some(3));
+    assert!(cleared_character["program"]["character_document"].is_null());
+
+    let reattached = succeed_json(&strings(&[
+        "program-attach-character",
+        path_str,
+        "3",
+        document_str,
+        "--json",
+    ]));
+    assert_eq!(reattached["receipt"]["new_revision"].as_u64(), Some(4));
+
+    let body = succeed_json(&strings(&[
+        "program-set-body-control",
+        path_str,
+        "4",
+        "proportions.height",
+        "7.5",
+        "--json",
+        "--actor",
+        "cli-body",
+        "--request-id",
+        "body-single-1",
+    ]));
+    assert_eq!(body["receipt"]["new_revision"].as_u64(), Some(5));
+    assert_eq!(
+        body["program"]["body_controls"]["values"]["proportions.height"].as_f64(),
+        Some(7.5)
+    );
+
+    let published_body = succeed_json(&strings(&[
+        "program-publish-body-controls-to-character-document",
+        path_str,
+        "5",
+        "--json",
+    ]));
+    assert_eq!(
+        published_body["command"],
+        "program-publish-body-controls-to-character-document"
+    );
+    assert_eq!(published_body["receipt"]["new_revision"].as_u64(), Some(6));
+    assert_eq!(
+        published_body["receipt"]["changed_components"][0],
+        "character"
+    );
+    assert_eq!(
+        published_body["program"]["character_document"]["body_controls"]["values"]
+            ["proportions.height"]
+            .as_f64(),
+        Some(7.5)
+    );
+    assert_eq!(
+        published_body["program"]["character_document"]["revision"].as_u64(),
+        Some(1)
+    );
+    assert_eq!(
+        published_body["program"]["body_controls"]["values"]["proportions.height"].as_f64(),
+        Some(7.5)
+    );
+
+    let reset_body = succeed_json(&strings(&[
+        "program-reset-body-controls",
+        path_str,
+        "6",
+        "--json",
+    ]));
+    assert_eq!(reset_body["command"], "program-reset-body-controls");
+    assert_eq!(reset_body["receipt"]["new_revision"].as_u64(), Some(7));
+    assert_eq!(reset_body["program"]["body_control_override_count"].as_u64(), Some(0));
+    assert!(reset_body["program"]["body_controls"].is_object());
+    assert_eq!(
+        reset_body["program"]["character_document"]["body_controls"]["values"]
+            ["proportions.height"]
+            .as_f64(),
+        Some(7.5)
+    );
+
+    let cleared_body = succeed_json(&strings(&[
+        "program-clear-body-controls",
+        path_str,
+        "7",
+        "--json",
+    ]));
+    assert_eq!(cleared_body["command"], "program-clear-body-controls");
+    assert_eq!(cleared_body["receipt"]["new_revision"].as_u64(), Some(8));
+    assert!(cleared_body["program"]["body_controls"].is_null());
+
+    let before_failed_publish = fs::read(&path).unwrap();
+    let failed_body_publish = cli(&strings(&[
+        "program-publish-body-controls-to-character-document",
+        path_str,
+        "8",
+        "--json",
+    ]));
+    assert!(!failed_body_publish.status.success());
+    assert!(
+        String::from_utf8_lossy(&failed_body_publish.stderr)
+            .contains("no body controls are attached")
+    );
+    assert_eq!(fs::read(&path).unwrap(), before_failed_publish);
+
+    let macro_set = succeed_json(&strings(&[
+        "program-set-humanoit-macro",
+        path_str,
+        "8",
+        r#"{"frame":40.0}"#,
+        "--json",
+        "--actor",
+        "macro-cli",
+        "--request-id",
+        "macro-set-1",
+    ]));
+    assert_eq!(macro_set["command"], "program-set-humanoit-macro");
+    assert_eq!(macro_set["receipt"]["new_revision"].as_u64(), Some(9));
+    assert_eq!(
+        macro_set["program"]["humanoit_macro_override_count"].as_u64(),
+        Some(1)
+    );
+    assert_eq!(
+        macro_set["program"]["humanoit_macro"]["values"]["frame"].as_f64(),
+        Some(40.0)
+    );
+
+    let reset_macro = succeed_json(&strings(&[
+        "program-reset-humanoit-macro",
+        path_str,
+        "9",
+        "--json",
+    ]));
+    assert_eq!(reset_macro["command"], "program-reset-humanoit-macro");
+    assert_eq!(reset_macro["receipt"]["new_revision"].as_u64(), Some(10));
+    assert_eq!(
+        reset_macro["program"]["humanoit_macro_override_count"].as_u64(),
+        Some(0)
+    );
+    assert!(reset_macro["program"]["humanoit_macro"].is_object());
+
+    let clear_macro = succeed_json(&strings(&[
+        "program-clear-humanoit-macro",
+        path_str,
+        "10",
+        "--json",
+    ]));
+    assert_eq!(clear_macro["command"], "program-clear-humanoit-macro");
+    assert_eq!(clear_macro["receipt"]["new_revision"].as_u64(), Some(11));
+    assert!(clear_macro["program"]["humanoit_macro"].is_null());
+
+    let before_failed_macro_publish = fs::read(&path).unwrap();
+    let failed_macro_publish = cli(&strings(&[
+        "program-publish-humanoit-macro-to-character-document",
+        path_str,
+        "11",
+        "--json",
+    ]));
+    assert!(!failed_macro_publish.status.success());
+    assert!(
+        String::from_utf8_lossy(&failed_macro_publish.stderr)
+            .contains("no humanoit macro state is attached")
+    );
+    assert_eq!(fs::read(&path).unwrap(), before_failed_macro_publish);
+
+    // A serialized HumanoitMacroState object is accepted as well.
+    let macro_set_serialized = succeed_json(&strings(&[
+        "program-set-humanoit-macro",
+        path_str,
+        "11",
+        r#"{"schema":"foreplay.persona.humanoit-body-macro/1","values":{"frame":30.0}}"#,
+        "--json",
+    ]));
+    assert_eq!(macro_set_serialized["receipt"]["new_revision"].as_u64(), Some(12));
+
+    let published_macro = succeed_json(&strings(&[
+        "program-publish-humanoit-macro-to-character-document",
+        path_str,
+        "12",
+        "--json",
+    ]));
+    assert_eq!(
+        published_macro["command"],
+        "program-publish-humanoit-macro-to-character-document"
+    );
+    assert_eq!(published_macro["receipt"]["new_revision"].as_u64(), Some(13));
+    assert_eq!(published_macro["receipt"]["changed_components"][0], "character");
+    assert_eq!(
+        published_macro["program"]["character_document"]["humanoit_macro"]["values"]
+            ["frame"]
+            .as_f64(),
+        Some(30.0)
+    );
+    assert!(published_macro["program"]["body_controls"].is_null());
+
+    // Replay the early single-body request id after later revisions: the
+    // complete SetBodyControls command is rebuilt from ledger pre-state and
+    // returns the original receipt without a new revision.
+    let body_replay = succeed_json(&strings(&[
+        "program-set-body-control",
+        path_str,
+        "4",
+        "proportions.height",
+        "7.5",
+        "--json",
+        "--actor",
+        "cli-body",
+        "--request-id",
+        "body-single-1",
+    ]));
+    assert_eq!(body_replay["receipt"]["new_revision"].as_u64(), Some(5));
+    assert_eq!(body_replay["program"]["revision"].as_u64(), Some(13));
+
+    let macro_replay = succeed_json(&strings(&[
+        "program-set-humanoit-macro",
+        path_str,
+        "8",
+        r#"{"frame":40.0}"#,
+        "--json",
+        "--actor",
+        "macro-cli",
+        "--request-id",
+        "macro-set-1",
+    ]));
+    assert_eq!(macro_replay["receipt"]["new_revision"].as_u64(), Some(9));
+    assert_eq!(macro_replay["program"]["revision"].as_u64(), Some(13));
+
+    // Stale new commands fail closed without changing the saved bytes.
+    let bytes_before_stale = fs::read(&path).unwrap();
+    let stale = cli(&strings(&[
+        "program-clear-humanoit-macro",
+        path_str,
+        "11",
+        "--json",
+    ]));
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("stale revision"));
+    assert_eq!(fs::read(&path).unwrap(), bytes_before_stale);
+
+    // Typed macro validation rejects out-of-range bare-map values.
+    let invalid_macro = cli(&strings(&[
+        "program-set-humanoit-macro",
+        path_str,
+        "13",
+        r#"{"frame":500.0}"#,
+        "--json",
+    ]));
+    assert!(!invalid_macro.status.success());
+    assert!(
+        String::from_utf8_lossy(&invalid_macro.stderr).contains("invalid humanoit macro")
+    );
+    assert_eq!(fs::read(&path).unwrap(), bytes_before_stale);
+
+    let reopened = SuperPersonaProgram::open(&path).unwrap();
+    assert_eq!(reopened.revision(), 13);
+    assert_eq!(reopened.history().len(), 13);
+    assert!(reopened.body_controls().is_none());
+    assert!(reopened.humanoit_macro().is_some());
+    assert!(
+        reopened
+            .character_document()
+            .and_then(CharacterDocument::humanoit_macro)
+            .is_some()
+    );
+}
+
+#[test]
+fn program_replace_look_cli_accepts_typed_file_and_replays() {
+    let look_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../port_mounts/persona-mc-tina-look.json");
+    let Ok(_look_json) = fs::read_to_string(&look_path) else {
+        eprintln!(
+            "skipping CLI ReplaceLook test: {} is absent",
+            look_path.display()
+        );
+        return;
+    };
+    let look_str = look_path.to_str().unwrap();
+    let temp = TempDir::new("look-cli");
+    let path = save_new_program(&temp.path, "Look CLI");
+    let path_str = path.to_str().unwrap();
+
+    let replaced = succeed_json(&strings(&[
+        "program-replace-look",
+        path_str,
+        "0",
+        look_str,
+        "--json",
+        "--actor",
+        "look-cli",
+        "--request-id",
+        "look-1",
+    ]));
+    assert_eq!(replaced["command"], "program-replace-look");
+    assert_eq!(replaced["receipt"]["new_revision"].as_u64(), Some(1));
+    assert_eq!(replaced["receipt"]["changed_components"][0], "look");
+    assert_eq!(replaced["program"]["look"]["schema"], "foreplay.mhpkg-look/1");
+
+    let replay = succeed_json(&strings(&[
+        "program-replace-look",
+        path_str,
+        "0",
+        look_str,
+        "--json",
+        "--actor",
+        "look-cli",
+        "--request-id",
+        "look-1",
+    ]));
+    assert_eq!(replay["receipt"], replaced["receipt"]);
+    assert_eq!(replay["program"]["revision"].as_u64(), Some(1));
+
+    let before_stale = fs::read(&path).unwrap();
+    let stale = cli(&strings(&[
+        "program-replace-look",
+        path_str,
+        "0",
+        look_str,
+        "--json",
+    ]));
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("stale revision"));
+    assert_eq!(fs::read(&path).unwrap(), before_stale);
+
+    let bad_look = temp.path.join("bad-look.json");
+    fs::write(&bad_look, "{}").unwrap();
+    let invalid = cli(&strings(&[
+        "program-replace-look",
+        path_str,
+        "1",
+        bad_look.to_str().unwrap(),
+        "--json",
+    ]));
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid look JSON"));
+    assert_eq!(fs::read(&path).unwrap(), before_stale);
+
+    let reopened = SuperPersonaProgram::open(&path).unwrap();
+    assert_eq!(reopened.revision(), 1);
+    assert!(reopened.look().is_some());
+}
+
+#[test]
+fn program_cli_help_lists_all_sixteen_program_subcommands_and_parses_usage() {
+    let temp = TempDir::new("help");
+    let path = save_new_program(&temp.path, "Help CLI");
+    let path_str = path.to_str().unwrap();
+
+    let help = cli(&strings(&["--help"]));
+    assert!(help.status.success());
+    let help = String::from_utf8_lossy(&help.stdout);
+    for command in [
+        "program-show",
+        "program-set-title",
+        "program-replace-look",
+        "program-set-body-controls",
+        "program-set-body-control",
+        "program-reset-body-controls",
+        "program-clear-body-controls",
+        "program-publish-body-controls-to-character-document",
+        "program-set-character-controls",
+        "program-clear-character-document",
+        "program-attach-character",
+        "program-set-humanoit-macro",
+        "program-reset-humanoit-macro",
+        "program-clear-humanoit-macro",
+        "program-publish-humanoit-macro-to-character-document",
+        "program-undo",
+    ] {
+        assert!(help.contains(command), "--help missing {command}");
+    }
+
+    let missing = cli(&strings(&["program-reset-body-controls", path_str]));
+    assert!(!missing.status.success());
+    assert!(
+        String::from_utf8_lossy(&missing.stderr)
+            .contains("usage: super-persona program-reset-body-controls")
+    );
+
+    let bad_revision = cli(&strings(&[
+        "program-clear-body-controls",
+        path_str,
+        "not-a-revision",
+    ]));
+    assert!(!bad_revision.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad_revision.stderr)
+            .contains("expected revision must be an unsigned integer")
+    );
+
+    let bad_macro = cli(&strings(&[
+        "program-set-humanoit-macro",
+        path_str,
+        "0",
+        r#"{"notARealMacro":1.0}"#,
+    ]));
+    assert!(!bad_macro.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad_macro.stderr).contains("unknown humanoit macro")
+    );
+    assert_eq!(SuperPersonaProgram::open(&path).unwrap().revision(), 0);
+}

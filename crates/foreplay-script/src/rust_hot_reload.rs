@@ -7,7 +7,9 @@
 
 use foreplay_ir::{IrValue, NodeId};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+#[cfg(any(unix, windows))]
+use std::collections::BTreeSet;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -286,8 +288,12 @@ pub struct MigrationReport {
 pub enum RustHotReloadError {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    #[cfg(any(unix, windows))]
     #[error("dynamic library loading error: {0}")]
     LibLoading(#[from] libloading::Error),
+    #[cfg(not(any(unix, windows)))]
+    #[error("native dynamic library compilation and loading are unsupported on this target")]
+    UnsupportedPlatform,
     #[error("ABI mismatch: expected {expected}, found {actual}")]
     AbiMismatch { expected: u32, actual: u32 },
     #[error("entry symbol '{name}' not found: {details}")]
@@ -320,9 +326,11 @@ pub struct PluginInstance {
 #[derive(Debug)]
 pub struct RustHotReloadHost {
     plugin_name: String,
+    #[cfg(any(unix, windows))]
     temp_dir: PathBuf,
     generation: u64,
     active_shadow_path: Option<PathBuf>,
+    #[cfg(any(unix, windows))]
     library: Option<libloading::Library>,
     vtable: Option<ForeplayRustPluginVTable>,
     schemas: Vec<ParsedPropertySchema>,
@@ -334,12 +342,15 @@ impl RustHotReloadHost {
     /// Creates a new hot-reload host for the given plugin name.
     pub fn new(plugin_name: impl Into<String>, temp_dir: Option<PathBuf>) -> Self {
         let name = plugin_name.into();
-        let dir = temp_dir.unwrap_or_else(std::env::temp_dir);
+        #[cfg(not(any(unix, windows)))]
+        drop(temp_dir);
         Self {
             plugin_name: name,
-            temp_dir: dir,
+            #[cfg(any(unix, windows))]
+            temp_dir: temp_dir.unwrap_or_else(std::env::temp_dir),
             generation: 0,
             active_shadow_path: None,
+            #[cfg(any(unix, windows))]
             library: None,
             vtable: None,
             schemas: Vec::new(),
@@ -446,6 +457,7 @@ impl RustHotReloadHost {
     /// Copies the artifact to a unique generation-stamped shadow file, snapshots
     /// active instance properties, unloads generation N, loads generation N + 1,
     /// performs state-preserving schema migration, and re-initializes instances.
+    #[cfg(any(unix, windows))]
     pub fn load_from_path(
         &mut self,
         source_dylib_path: &Path,
@@ -587,6 +599,15 @@ impl RustHotReloadHost {
         Ok(report)
     }
 
+    /// Reports that native dynamic library loading is unsupported on this target.
+    #[cfg(not(any(unix, windows)))]
+    pub fn load_from_path(
+        &mut self,
+        _source_dylib_path: &Path,
+    ) -> Result<MigrationReport, RustHotReloadError> {
+        Err(RustHotReloadError::UnsupportedPlatform)
+    }
+
     /// Queries the current value of an exported property.
     pub fn get_property(&self, node_id: NodeId, key: &str) -> Option<IrValue> {
         let instance = self.instances.get(&node_id)?;
@@ -697,6 +718,7 @@ impl RustHotReloadHost {
         Ok(())
     }
 
+    #[cfg(any(unix, windows))]
     fn snapshot_instances_from_vtable(&mut self) {
         let Some(vtable) = self.vtable else {
             return;
@@ -733,6 +755,7 @@ impl RustHotReloadHost {
         }
     }
 
+    #[cfg(any(unix, windows))]
     fn unload_active_plugin(&mut self) {
         if let Some(vtable) = self.vtable
             && let Some(on_unload) = vtable.on_unload
@@ -755,6 +778,7 @@ impl RustHotReloadHost {
     }
 }
 
+#[cfg(any(unix, windows))]
 impl Drop for RustHotReloadHost {
     fn drop(&mut self) {
         self.unload_active_plugin();
@@ -762,6 +786,7 @@ impl Drop for RustHotReloadHost {
 }
 
 /// Helper to parse schemas from a C-ABI descriptor.
+#[cfg(any(unix, windows))]
 fn parse_descriptor_schemas(
     desc: &RustPluginDescriptor,
 ) -> Result<Vec<ParsedPropertySchema>, RustHotReloadError> {
@@ -885,6 +910,7 @@ unsafe impl Sync for ForeplayRustPluginVTable {}
 /// Compiles standalone Rust plugin source code into a native dynamic library (`.dylib`/`.so`/`.dll`).
 ///
 /// Invokes `rustc --edition 2024 --crate-type cdylib -O` to produce an optimized native binary.
+#[cfg(any(unix, windows))]
 pub fn compile_rust_plugin_source_to_cdylib(
     rust_src: &str,
     out_dir: &Path,
@@ -925,4 +951,14 @@ pub fn compile_rust_plugin_source_to_cdylib(
     }
 
     Ok(dylib_path)
+}
+
+/// Reports that compiling a native dynamic library is unsupported on this target.
+#[cfg(not(any(unix, windows)))]
+pub fn compile_rust_plugin_source_to_cdylib(
+    _rust_src: &str,
+    _out_dir: &Path,
+    _crate_name: &str,
+) -> Result<PathBuf, RustHotReloadError> {
+    Err(RustHotReloadError::UnsupportedPlatform)
 }

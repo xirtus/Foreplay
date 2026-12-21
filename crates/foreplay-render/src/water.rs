@@ -26,6 +26,12 @@ use bytemuck::{Pod, Zeroable};
 use foreplay_ir::FeelSpecKnob;
 use serde::{Deserialize, Serialize};
 
+mod gaussian_caustics;
+
+pub use gaussian_caustics::{
+    GaussianCausticHit, GaussianCausticReceipt, GaussianCausticReceiver, GaussianCausticSample,
+};
+
 /// Number of directional wave cascades in [`OceanWaveField`].
 pub const NUM_WATER_CASCADES: usize = 3;
 
@@ -301,7 +307,8 @@ impl OceanWaveField {
         let k = c.wave_number();
         let omega = c.angular_frequency(self.gravity);
         let wind_factor = (self.wind_speed.max(0.0) / 12.0).clamp(0.25, 2.5).sqrt();
-        let amp = (c.amplitude * self.swell_scale * c.jonswap_energy_scale() * wind_factor).max(0.0);
+        let amp =
+            (c.amplitude * self.swell_scale * c.jonswap_energy_scale() * wind_factor).max(0.0);
         let q_eff = (c.steepness * self.choppiness).clamp(0.0, 0.95);
         let max_h = MAX_CASCADE_KH / k;
         let h_amp = (amp * q_eff).min(max_h);
@@ -370,7 +377,8 @@ impl OceanWaveField {
         };
 
         let jacobian = tangent.x * bitangent.z - tangent.z * bitangent.x;
-        let foam = ((self.foam_threshold - jacobian) / self.foam_threshold.max(0.05)).clamp(0.0, 1.0);
+        let foam =
+            ((self.foam_threshold - jacobian) / self.foam_threshold.max(0.05)).clamp(0.0, 1.0);
 
         WaterSample {
             displacement: disp,
@@ -554,7 +562,8 @@ impl WaterImpactField {
             let ring_dist = dist - slot.radius;
             let ring_width = 1.2 + slot.radius * 0.18;
             let env = (-((ring_dist / ring_width).powi(2))).exp();
-            let decay = (-slot.damping * slot.age).exp() * (1.0 - slot.age / slot.lifetime).clamp(0.0, 1.0);
+            let decay =
+                (-slot.damping * slot.age).exp() * (1.0 - slot.age / slot.lifetime).clamp(0.0, 1.0);
             let ripple = (ring_dist * 2.4).cos();
 
             total_height += slot.amplitude * env * decay * ripple;
@@ -667,7 +676,9 @@ impl ShallowWaterGrid {
         if needs_new {
             self.obstacle_mask = Some(FluxObstacleMask::new(w, h));
         }
-        self.obstacle_mask.as_mut().expect("obstacle_mask initialized")
+        self.obstacle_mask
+            .as_mut()
+            .expect("obstacle_mask initialized")
     }
 
     /// Attach or detach a [`FluxObstacleMask`] (resized if dimensions differ).
@@ -727,7 +738,13 @@ impl ShallowWaterGrid {
     }
 
     /// Add a smooth radial water-depth splat (e.g., raindrop, wave surge, or splash).
-    pub fn add_water_splat(&mut self, center_x: usize, center_z: usize, radius_cells: f32, peak_depth: f32) {
+    pub fn add_water_splat(
+        &mut self,
+        center_x: usize,
+        center_z: usize,
+        radius_cells: f32,
+        peak_depth: f32,
+    ) {
         let r = radius_cells.max(0.5);
         let r_ceil = r.ceil() as isize;
         for dz in -r_ceil..=r_ceil {
@@ -789,11 +806,7 @@ impl ShallowWaterGrid {
             return 0;
         }
 
-        let max_depth = self
-            .water_depth
-            .iter()
-            .copied()
-            .fold(0.0_f32, f32::max);
+        let max_depth = self.water_depth.iter().copied().fold(0.0_f32, f32::max);
         let c_max = (self.gravity * max_depth.max(0.01)).sqrt();
         let dt_cfl = (0.40 * self.cell_size / c_max.max(1e-3)).max(1e-4);
 
@@ -931,9 +944,21 @@ impl ShallowWaterGrid {
             self.displace_solid_cell_water();
         }
 
-        let mut obs_foam_boost = if has_obs { vec![0.0_f32; w * h] } else { Vec::new() };
-        let mut deflect_x = if has_obs { vec![0.0_f32; w * h] } else { Vec::new() };
-        let mut deflect_z = if has_obs { vec![0.0_f32; w * h] } else { Vec::new() };
+        let mut obs_foam_boost = if has_obs {
+            vec![0.0_f32; w * h]
+        } else {
+            Vec::new()
+        };
+        let mut deflect_x = if has_obs {
+            vec![0.0_f32; w * h]
+        } else {
+            Vec::new()
+        };
+        let mut deflect_z = if has_obs {
+            vec![0.0_f32; w * h]
+        } else {
+            Vec::new()
+        };
 
         // 1. Update internal X-face fluxes between (x, z) and (x + 1, z)
         for z in 0..h {
@@ -954,8 +979,19 @@ impl ShallowWaterGrid {
                                 + obs.obstacle_velocity[l].x.max(0.0) * hr)
                                 .max(0.0);
                             Self::deflect_solid_face(
-                                obs, w, h, true, x + 1, z, r, hr, iq,
-                                &mut deflect_x, &mut deflect_z, &mut obs_foam_boost, 1.0,
+                                obs,
+                                w,
+                                h,
+                                true,
+                                x + 1,
+                                z,
+                                r,
+                                hr,
+                                iq,
+                                &mut deflect_x,
+                                &mut deflect_z,
+                                &mut obs_foam_boost,
+                                1.0,
                             );
                         } else if sr && !sl {
                             let hl = self.water_depth[l];
@@ -963,8 +999,19 @@ impl ShallowWaterGrid {
                                 + (-obs.obstacle_velocity[r].x).max(0.0) * hl)
                                 .max(0.0);
                             Self::deflect_solid_face(
-                                obs, w, h, true, x, z, l, hl, iq,
-                                &mut deflect_x, &mut deflect_z, &mut obs_foam_boost, -1.0,
+                                obs,
+                                w,
+                                h,
+                                true,
+                                x,
+                                z,
+                                l,
+                                hl,
+                                iq,
+                                &mut deflect_x,
+                                &mut deflect_z,
+                                &mut obs_foam_boost,
+                                -1.0,
                             );
                         }
                         continue;
@@ -977,7 +1024,8 @@ impl ShallowWaterGrid {
                 let eta_r = self.effective_bed_idx(r) + hr;
                 let h_face = 0.5 * (hl + hr);
 
-                let mut q = self.flux_x[l] * damp - dt * self.gravity * h_face * (eta_r - eta_l) * inv_dx;
+                let mut q =
+                    self.flux_x[l] * damp - dt * self.gravity * h_face * (eta_r - eta_l) * inv_dx;
                 if has_obs {
                     let obs = self.obstacle_mask.as_ref().expect("checked");
                     let bed_vel_x = 0.5 * (obs.obstacle_velocity[l].x + obs.obstacle_velocity[r].x);
@@ -1014,8 +1062,19 @@ impl ShallowWaterGrid {
                                 + obs.obstacle_velocity[t].y.max(0.0) * hb)
                                 .max(0.0);
                             Self::deflect_solid_face(
-                                obs, w, h, false, x, z + 1, b, hb, iq,
-                                &mut deflect_z, &mut deflect_x, &mut obs_foam_boost, 1.0,
+                                obs,
+                                w,
+                                h,
+                                false,
+                                x,
+                                z + 1,
+                                b,
+                                hb,
+                                iq,
+                                &mut deflect_z,
+                                &mut deflect_x,
+                                &mut obs_foam_boost,
+                                1.0,
                             );
                         } else if sb && !st {
                             let ht = self.water_depth[t];
@@ -1023,8 +1082,19 @@ impl ShallowWaterGrid {
                                 + (-obs.obstacle_velocity[b].y).max(0.0) * ht)
                                 .max(0.0);
                             Self::deflect_solid_face(
-                                obs, w, h, false, x, z, t, ht, iq,
-                                &mut deflect_z, &mut deflect_x, &mut obs_foam_boost, -1.0,
+                                obs,
+                                w,
+                                h,
+                                false,
+                                x,
+                                z,
+                                t,
+                                ht,
+                                iq,
+                                &mut deflect_z,
+                                &mut deflect_x,
+                                &mut obs_foam_boost,
+                                -1.0,
                             );
                         }
                         continue;
@@ -1037,7 +1107,8 @@ impl ShallowWaterGrid {
                 let eta_b = self.effective_bed_idx(b) + hb;
                 let h_face = 0.5 * (ht + hb);
 
-                let mut q = self.flux_z[t] * damp - dt * self.gravity * h_face * (eta_b - eta_t) * inv_dx;
+                let mut q =
+                    self.flux_z[t] * damp - dt * self.gravity * h_face * (eta_b - eta_t) * inv_dx;
                 if has_obs {
                     let obs = self.obstacle_mask.as_ref().expect("checked");
                     let bed_vel_z = 0.5 * (obs.obstacle_velocity[t].y + obs.obstacle_velocity[b].y);
@@ -1163,7 +1234,8 @@ impl ShallowWaterGrid {
                 };
                 let convergence = (-div * inv_dx).max(0.0);
                 let obs_boost = if has_obs { obs_foam_boost[i] } else { 0.0 };
-                let foam_add = (shallow_factor * (0.6 + flux_mag * 2.0) + convergence * 0.4 + obs_boost) * dt;
+                let foam_add =
+                    (shallow_factor * (0.6 + flux_mag * 2.0) + convergence * 0.4 + obs_boost) * dt;
                 self.foam[i] = (self.foam[i] * foam_decay_mul + foam_add).clamp(0.0, 1.0);
             }
         }
@@ -1251,7 +1323,10 @@ pub enum FluxEmitterShape {
     /// Circular/radial emitter footprint with `radius` in meters.
     Circle { radius: f32 },
     /// Oriented rectangular emitter footprint with `half_extents` (m) and XZ yaw `rotation_rad`.
-    Rect { half_extents: Vec2, rotation_rad: f32 },
+    Rect {
+        half_extents: Vec2,
+        rotation_rad: f32,
+    },
     /// Domain-wide uniform fill/drain modifier.
     Fill,
 }
@@ -1581,7 +1656,11 @@ impl RiverSplineEmitter {
             let d_sq = (world_xz - proj).length_squared();
             if d_sq < best_dist_sq {
                 best_dist_sq = d_sq;
-                best_tangent = if seg_len > 1e-5 { ab / seg_len } else { Vec2::X };
+                best_tangent = if seg_len > 1e-5 {
+                    ab / seg_len
+                } else {
+                    Vec2::X
+                };
                 best_y = seg[0].y + (seg[1].y - seg[0].y) * t;
                 best_s = ((accum_len + seg_len * t) * inv_total).clamp(0.0, 1.0);
             }
@@ -1631,7 +1710,8 @@ impl RiverSplineEmitter {
                 // Headwater inflow (`s <= 0.25`)
                 if s <= 0.25 && self.inflow_rate > 0.0 {
                     let head_w = (1.0 - s / 0.25).clamp(0.0, 1.0);
-                    let alpha = (1.0 - (-self.inflow_rate * bank_w * head_w * dt).exp()).clamp(0.0, 1.0);
+                    let alpha =
+                        (1.0 - (-self.inflow_rate * bank_w * head_w * dt).exp()).clamp(0.0, 1.0);
                     new_d += (self.target_depth.max(0.0) - new_d) * alpha;
                 }
 
@@ -1647,7 +1727,8 @@ impl RiverSplineEmitter {
 
                 // Downstream tangent momentum injection along full spline channel
                 if new_d > 1e-4 && self.momentum_gain > 0.0 {
-                    let mom_alpha = (1.0 - (-self.momentum_gain * bank_w * dt).exp()).clamp(0.0, 1.0);
+                    let mom_alpha =
+                        (1.0 - (-self.momentum_gain * bank_w * dt).exp()).clamp(0.0, 1.0);
                     let target_qx = tangent.x * self.flow_speed * new_d;
                     let target_qz = tangent.y * self.flow_speed * new_d;
 
@@ -1658,7 +1739,8 @@ impl RiverSplineEmitter {
                         grid.flux_z[i] += (target_qz - grid.flux_z[i]) * mom_alpha;
                     }
                     if self.flow_speed.abs() > 1.5 {
-                        let rapids = ((self.flow_speed.abs() - 1.5) * 0.08 * bank_w * dt).clamp(0.0, 0.25);
+                        let rapids =
+                            ((self.flow_speed.abs() - 1.5) * 0.08 * bank_w * dt).clamp(0.0, 0.25);
                         grid.foam[i] = (grid.foam[i] + rapids).clamp(0.0, 1.0);
                     }
                 }
@@ -1913,7 +1995,8 @@ impl MultiDomainFluxBorder {
                     (fine.water_depth[i] + (target_depth - fine.water_depth[i]) * alpha).max(0.0);
                 fine.flux_x[i] += (coarse_flux.x - fine.flux_x[i]) * alpha;
                 fine.flux_z[i] += (coarse_flux.y - fine.flux_z[i]) * alpha;
-                fine.foam[i] = (fine.foam[i] + (coarse_foam - fine.foam[i]) * alpha).clamp(0.0, 1.0);
+                fine.foam[i] =
+                    (fine.foam[i] + (coarse_foam - fine.foam[i]) * alpha).clamp(0.0, 1.0);
                 coupled += 1;
             }
         }
@@ -1995,7 +2078,8 @@ impl MultiDomainFluxBorder {
                 (coarse.water_depth[ci] + (target_d - coarse.water_depth[ci]) * blend).max(0.0);
             coarse.flux_x[ci] += (avg_qx - coarse.flux_x[ci]) * blend;
             coarse.flux_z[ci] += (avg_qz - coarse.flux_z[ci]) * blend;
-            coarse.foam[ci] = (coarse.foam[ci] + (avg_foam - coarse.foam[ci]) * blend).clamp(0.0, 1.0);
+            coarse.foam[ci] =
+                (coarse.foam[ci] + (avg_foam - coarse.foam[ci]) * blend).clamp(0.0, 1.0);
             updated += 1;
         }
         updated
@@ -2037,7 +2121,11 @@ impl MultiDomainFluxBorder {
                 let w_coarse = t * t * (3.0 - 2.0 * t);
                 let elev = fe + (ce - fe) * w_coarse;
                 let norm = fnm.lerp(cnm, w_coarse).normalize_or_zero();
-                let norm = if norm.length_squared() > 1e-6 { norm } else { Vec3::Y };
+                let norm = if norm.length_squared() > 1e-6 {
+                    norm
+                } else {
+                    Vec3::Y
+                };
                 let foam = (ff + (cf - ff) * w_coarse).clamp(0.0, 1.0);
                 Some((elev, norm, foam))
             }
@@ -2237,8 +2325,18 @@ impl JerlovWaterOptics {
     #[must_use]
     pub fn to_gpu_uniforms(&self) -> GpuWaterOpticsUniforms {
         GpuWaterOpticsUniforms {
-            absorption_g: [self.absorption.x, self.absorption.y, self.absorption.z, self.petzold_g],
-            scattering_f0: [self.scattering.x, self.scattering.y, self.scattering.z, self.fresnel_f0],
+            absorption_g: [
+                self.absorption.x,
+                self.absorption.y,
+                self.absorption.z,
+                self.petzold_g,
+            ],
+            scattering_f0: [
+                self.scattering.x,
+                self.scattering.y,
+                self.scattering.z,
+                self.fresnel_f0,
+            ],
             deep_color_foam: [
                 self.deep_scatter_color.x,
                 self.deep_scatter_color.y,
@@ -2405,8 +2503,7 @@ impl UnderwaterMeniscusAndCaustics {
             -u * meniscus_band * refract_scale,
         );
 
-        let aber =
-            self.config.chromatic_aberration * (underwater_mask * 0.6 + meniscus_band * 0.8);
+        let aber = self.config.chromatic_aberration * (underwater_mask * 0.6 + meniscus_band * 0.8);
         let aberration_rgb_uv_scale = Vec3::new(1.0 + aber, 1.0, (1.0 - aber).max(0.0));
         let transmittance_rgb = self
             .optics
@@ -2448,9 +2545,17 @@ impl UnderwaterMeniscusAndCaustics {
         }
 
         let n = water_normal.normalize_or_zero();
-        let n = if n.length_squared() > 1e-6 { n } else { Vec3::Y };
+        let n = if n.length_squared() > 1e-6 {
+            n
+        } else {
+            Vec3::Y
+        };
         let l = sun_dir.normalize_or_zero();
-        let l = if l.length_squared() > 1e-6 { l } else { Vec3::Y };
+        let l = if l.length_squared() > 1e-6 {
+            l
+        } else {
+            Vec3::Y
+        };
 
         let incident = -l;
         let eta = 1.0 / WATER_IOR;
@@ -2484,14 +2589,12 @@ impl UnderwaterMeniscusAndCaustics {
 
         let wet_fade = (depth / 0.08).clamp(0.0, 1.0);
         let depth_falloff = (-self.config.caustics_depth_falloff.max(0.0) * depth).exp();
-        let foam_attenuation =
-            (1.0 - foam.clamp(0.0, 1.0) * self.config.foam_shadow_strength.clamp(0.0, 1.0))
-                .clamp(0.0, 1.0);
+        let foam_attenuation = (1.0
+            - foam.clamp(0.0, 1.0) * self.config.foam_shadow_strength.clamp(0.0, 1.0))
+        .clamp(0.0, 1.0);
         let trans = self.optics.transmittance(depth);
-        let gain = self.config.caustics_intensity.max(0.0)
-            * wet_fade
-            * depth_falloff
-            * foam_attenuation;
+        let gain =
+            self.config.caustics_intensity.max(0.0) * wet_fade * depth_falloff * foam_attenuation;
         let rgb = Vec3::new(r, g, b) * trans * gain;
         let intensity = (rgb.x + rgb.y + rgb.z) / 3.0;
 
@@ -2677,10 +2780,26 @@ impl BuoyancySolver {
             linear_drag: 2.8,
             angular_drag: 1.6,
             probes: vec![
-                BuoyancyProbe { local_offset: Vec3::new(0.0, 0.0, 0.95), volume: 0.045, radius: 0.12 },
-                BuoyancyProbe { local_offset: Vec3::new(0.0, 0.0, -0.95), volume: 0.045, radius: 0.12 },
-                BuoyancyProbe { local_offset: Vec3::new(-0.28, 0.0, 0.0), volume: 0.045, radius: 0.12 },
-                BuoyancyProbe { local_offset: Vec3::new(0.28, 0.0, 0.0), volume: 0.045, radius: 0.12 },
+                BuoyancyProbe {
+                    local_offset: Vec3::new(0.0, 0.0, 0.95),
+                    volume: 0.045,
+                    radius: 0.12,
+                },
+                BuoyancyProbe {
+                    local_offset: Vec3::new(0.0, 0.0, -0.95),
+                    volume: 0.045,
+                    radius: 0.12,
+                },
+                BuoyancyProbe {
+                    local_offset: Vec3::new(-0.28, 0.0, 0.0),
+                    volume: 0.045,
+                    radius: 0.12,
+                },
+                BuoyancyProbe {
+                    local_offset: Vec3::new(0.28, 0.0, 0.0),
+                    volume: 0.045,
+                    radius: 0.12,
+                },
             ],
         }
     }
@@ -2698,12 +2817,36 @@ impl BuoyancySolver {
             linear_drag: 3.2,
             angular_drag: 2.2,
             probes: vec![
-                BuoyancyProbe { local_offset: Vec3::new(0.0, 0.0, hl), volume: probe_vol, radius },
-                BuoyancyProbe { local_offset: Vec3::new(0.0, 0.0, -hl), volume: probe_vol, radius },
-                BuoyancyProbe { local_offset: Vec3::new(-hb, 0.0, hl * 0.35), volume: probe_vol, radius },
-                BuoyancyProbe { local_offset: Vec3::new(hb, 0.0, hl * 0.35), volume: probe_vol, radius },
-                BuoyancyProbe { local_offset: Vec3::new(-hb, 0.0, -hl * 0.35), volume: probe_vol, radius },
-                BuoyancyProbe { local_offset: Vec3::new(hb, 0.0, -hl * 0.35), volume: probe_vol, radius },
+                BuoyancyProbe {
+                    local_offset: Vec3::new(0.0, 0.0, hl),
+                    volume: probe_vol,
+                    radius,
+                },
+                BuoyancyProbe {
+                    local_offset: Vec3::new(0.0, 0.0, -hl),
+                    volume: probe_vol,
+                    radius,
+                },
+                BuoyancyProbe {
+                    local_offset: Vec3::new(-hb, 0.0, hl * 0.35),
+                    volume: probe_vol,
+                    radius,
+                },
+                BuoyancyProbe {
+                    local_offset: Vec3::new(hb, 0.0, hl * 0.35),
+                    volume: probe_vol,
+                    radius,
+                },
+                BuoyancyProbe {
+                    local_offset: Vec3::new(-hb, 0.0, -hl * 0.35),
+                    volume: probe_vol,
+                    radius,
+                },
+                BuoyancyProbe {
+                    local_offset: Vec3::new(hb, 0.0, -hl * 0.35),
+                    volume: probe_vol,
+                    radius,
+                },
             ],
         }
     }
@@ -2737,10 +2880,14 @@ impl BuoyancySolver {
                 None => ocean.sample_surface(world_pos.x, world_pos.z, time),
             };
 
-            let (surface_height, surface_vel) = match shallow.and_then(|g| g.sample_world(world_pos.x, world_pos.z)) {
-                Some((shallow_h, _, _)) => (ocean_sample.height.max(shallow_h), ocean_sample.orbital_velocity),
-                None => (ocean_sample.height, ocean_sample.orbital_velocity),
-            };
+            let (surface_height, surface_vel) =
+                match shallow.and_then(|g| g.sample_world(world_pos.x, world_pos.z)) {
+                    Some((shallow_h, _, _)) => (
+                        ocean_sample.height.max(shallow_h),
+                        ocean_sample.orbital_velocity,
+                    ),
+                    None => (ocean_sample.height, ocean_sample.orbital_velocity),
+                };
 
             let r = probe.radius.max(0.01);
             let depth = surface_height - world_pos.y;
@@ -2774,7 +2921,8 @@ impl BuoyancySolver {
 
         let submerged_fraction = submerged_sum / self.probes.len() as f32;
         if submerged_fraction > 0.0 {
-            total_torque -= body.angular_velocity * (self.angular_drag * submerged_fraction * body.mass);
+            total_torque -=
+                body.angular_velocity * (self.angular_drag * submerged_fraction * body.mass);
         }
 
         BuoyancyResult {
@@ -2820,7 +2968,8 @@ impl BuoyancySolver {
         let omega_len = body.angular_velocity.length();
         if omega_len > 1e-6 {
             let axis = body.angular_velocity / omega_len;
-            body.rotation = (Quat::from_axis_angle(axis, omega_len * dt) * body.rotation).normalize();
+            body.rotation =
+                (Quat::from_axis_angle(axis, omega_len * dt) * body.rotation).normalize();
         }
 
         res
@@ -2847,7 +2996,8 @@ impl BuoyancySolver {
         for probe in &self.probes {
             let world_offset = body.rotation * probe.local_offset;
             let world_pos = body.position + world_offset;
-            let sample = surface.sample_fluid_surface([world_pos.x, world_pos.y, world_pos.z], time);
+            let sample =
+                surface.sample_fluid_surface([world_pos.x, world_pos.y, world_pos.z], time);
 
             let r = probe.radius.max(0.01);
             let h_sub = (sample.height - (world_pos.y - r)).clamp(0.0, 2.0 * r);
@@ -2880,7 +3030,8 @@ impl BuoyancySolver {
 
         let submerged_fraction = submerged_sum / self.probes.len() as f32;
         if submerged_fraction > 0.0 {
-            total_torque -= body.angular_velocity * (self.angular_drag * submerged_fraction * body.mass);
+            total_torque -=
+                body.angular_velocity * (self.angular_drag * submerged_fraction * body.mass);
         }
 
         BuoyancyResult {
@@ -2923,7 +3074,8 @@ impl BuoyancySolver {
         let omega_len = body.angular_velocity.length();
         if omega_len > 1e-6 {
             let axis = body.angular_velocity / omega_len;
-            body.rotation = (Quat::from_axis_angle(axis, omega_len * dt) * body.rotation).normalize();
+            body.rotation =
+                (Quat::from_axis_angle(axis, omega_len * dt) * body.rotation).normalize();
         }
 
         res
@@ -2979,7 +3131,8 @@ impl WaterFeelSpec {
             },
             FeelSpecKnob {
                 key: "water.swell_height".to_owned(),
-                intent: "Global vertical swell amplitude multiplier across all 3 wave cascades".to_owned(),
+                intent: "Global vertical swell amplitude multiplier across all 3 wave cascades"
+                    .to_owned(),
                 unit: "x".to_owned(),
                 min: 0.0,
                 max: 4.0,
@@ -2995,7 +3148,8 @@ impl WaterFeelSpec {
             },
             FeelSpecKnob {
                 key: "water.jerlov_turbidity".to_owned(),
-                intent: "Jerlov water optical clarity (0.0=Oceanic I, 0.33=1C, 0.66=3C, 1.0=5C)".to_owned(),
+                intent: "Jerlov water optical clarity (0.0=Oceanic I, 0.33=1C, 0.66=3C, 1.0=5C)"
+                    .to_owned(),
                 unit: "ratio".to_owned(),
                 min: 0.0,
                 max: 1.0,
@@ -3003,7 +3157,8 @@ impl WaterFeelSpec {
             },
             FeelSpecKnob {
                 key: "water.foam_threshold".to_owned(),
-                intent: "Wave crest Jacobian threshold triggering whitecap and shoreline foam".to_owned(),
+                intent: "Wave crest Jacobian threshold triggering whitecap and shoreline foam"
+                    .to_owned(),
                 unit: "ratio".to_owned(),
                 min: 0.3,
                 max: 1.0,
@@ -3011,7 +3166,8 @@ impl WaterFeelSpec {
             },
             FeelSpecKnob {
                 key: "water.buoyancy_damping".to_owned(),
-                intent: "Hydrodynamic linear damping for floating boards, boats, and rigid bodies".to_owned(),
+                intent: "Hydrodynamic linear damping for floating boards, boats, and rigid bodies"
+                    .to_owned(),
                 unit: "1/s".to_owned(),
                 min: 0.1,
                 max: 10.0,
@@ -3523,11 +3679,23 @@ mod tests {
             (105.3, 18.9, 25.0),
         ] {
             let s = ocean.sample_surface(x, z, t);
-            assert!((s.normal.length() - 1.0).abs() < 1e-5, "normal must be unit length");
+            assert!(
+                (s.normal.length() - 1.0).abs() < 1e-5,
+                "normal must be unit length"
+            );
             assert!(s.normal.y > 0.0, "ocean normal must face upward");
-            assert!(s.normal.dot(s.tangent).abs() < 1e-4, "normal must be orthogonal to tangent");
-            assert!(s.normal.dot(s.bitangent).abs() < 1e-4, "normal must be orthogonal to bitangent");
-            assert!(s.jacobian > 0.0, "3-cascade steepness clamp must prevent folding (J > 0)");
+            assert!(
+                s.normal.dot(s.tangent).abs() < 1e-4,
+                "normal must be orthogonal to tangent"
+            );
+            assert!(
+                s.normal.dot(s.bitangent).abs() < 1e-4,
+                "normal must be orthogonal to bitangent"
+            );
+            assert!(
+                s.jacobian > 0.0,
+                "3-cascade steepness clamp must prevent folding (J > 0)"
+            );
         }
     }
 
@@ -3538,13 +3706,7 @@ mod tests {
 
         // Push 8 impacts into a 6-slot ring buffer; oldest 2 wrap around cleanly
         for i in 0..8 {
-            let slot = field.push_impact(
-                Vec2::new(i as f32 * 5.0, 0.0),
-                0.6,
-                4.0,
-                2.0,
-                1.2,
-            );
+            let slot = field.push_impact(Vec2::new(i as f32 * 5.0, 0.0), 0.6, 4.0, 2.0, 1.2);
             assert_eq!(slot, i % MAX_WATER_IMPACTS);
         }
         assert_eq!(field.active_count(), MAX_WATER_IMPACTS);
@@ -3557,11 +3719,18 @@ mod tests {
         // Advance time: impact decays and eventually retires
         field.step(0.8);
         let (h_mid, foam_mid) = field.sample_height_and_foam(35.0 + 4.0 * 0.8, 0.0);
-        assert!(h_mid.abs() < h0.abs(), "damped impact ring must decay over time");
+        assert!(
+            h_mid.abs() < h0.abs(),
+            "damped impact ring must decay over time"
+        );
         assert!(foam_mid < foam0, "impact foam must decay over time");
 
         field.step(1.5);
-        assert_eq!(field.active_count(), 0, "all impacts must retire past lifetime");
+        assert_eq!(
+            field.active_count(),
+            0,
+            "all impacts must retire past lifetime"
+        );
         let (h_end, foam_end) = field.sample_height_and_foam(35.0, 0.0);
         assert_eq!(h_end, 0.0);
         assert_eq!(foam_end, 0.0);
@@ -3607,7 +3776,10 @@ mod tests {
 
         // Shoreline zone must accumulate foam
         let max_foam = grid.foam.iter().copied().fold(0.0_f32, f32::max);
-        assert!(max_foam > 0.01, "shallow shoreline cells must accumulate foam");
+        assert!(
+            max_foam > 0.01,
+            "shallow shoreline cells must accumulate foam"
+        );
 
         // Bilinear world sampling works inside grid and returns None outside
         let sample = grid.sample_world(4.2, 6.1).expect("inside grid");
@@ -3681,7 +3853,11 @@ mod tests {
             body.linear_velocity.y
         );
         let up = body.rotation * Vec3::Y;
-        assert!(up.y > 0.99, "buoyancy torque must right the tilted board (got up.y={})", up.y);
+        assert!(
+            up.y > 0.99,
+            "buoyancy torque must right the tilted board (got up.y={})",
+            up.y
+        );
     }
 
     #[test]
@@ -3778,17 +3954,16 @@ mod tests {
     fn flux_source_and_river_spline_emitters_inject_volume_and_momentum() {
         // 1. Circle source, rect waterfall, fill vessel, and circular sink
         let mut grid = ShallowWaterGrid::new(24, 24, 1.0, Vec2::ZERO, 0.0);
-        let mut source = FluxSourceEmitter::circle_source(
-            Vec2::new(6.0, 12.0),
-            3.0,
-            1.2,
-            Vec2::new(2.5, 0.0),
-        );
+        let mut source =
+            FluxSourceEmitter::circle_source(Vec2::new(6.0, 12.0), 3.0, 1.2, Vec2::new(2.5, 0.0));
         let added = source.apply(&mut grid, 0.5);
         assert!(added > 1.0, "circle source must add positive water volume");
         let center_idx = grid.idx(6, 12);
         assert!(grid.water_depth[center_idx] > 0.4);
-        assert!(grid.flux_x[center_idx] > 0.1, "source must impart downstream X momentum");
+        assert!(
+            grid.flux_x[center_idx] > 0.1,
+            "source must impart downstream X momentum"
+        );
 
         // Timed emitter expires cleanly after active_time elapses
         let mut timed = FluxSourceEmitter::rect_source(
@@ -3836,9 +4011,16 @@ mod tests {
 
         // Water must arrive downstream along the bent spline channel with aligned flux
         let (elev_mid, _, _) = river_grid.sample_world(18.0, 13.5).expect("mid spline");
-        assert!(elev_mid > 0.05, "river flow must travel downstream along spline (elev={elev_mid})");
+        assert!(
+            elev_mid > 0.05,
+            "river flow must travel downstream along spline (elev={elev_mid})"
+        );
         let mid_flux = river_grid.sample_flux_world(12.0, 12.0).expect("mid flux");
-        assert!(mid_flux.x > 0.1, "downstream spline segment must maintain +X flux (qx={})", mid_flux.x);
+        assert!(
+            mid_flux.x > 0.1,
+            "downstream spline segment must maintain +X flux (qx={})",
+            mid_flux.x
+        );
     }
 
     #[test]
@@ -3927,14 +4109,27 @@ mod tests {
         assert!(m_air.underwater_mask < 0.01);
         assert!((m_line.underwater_mask - 0.5).abs() < 1e-4);
         assert!(m_sub.underwater_mask > 0.99);
-        assert!(m_line.meniscus_band > m_air.meniscus_band && m_line.meniscus_band > m_sub.meniscus_band);
+        assert!(
+            m_line.meniscus_band > m_air.meniscus_band
+                && m_line.meniscus_band > m_sub.meniscus_band
+        );
         assert!(m_line.edge_tint.x < 1.0 && m_sub.transmittance_rgb.x < m_sub.transmittance_rgb.z);
 
         let post_sub = eval.apply_underwater_post_rgb(Vec3::ONE, &m_sub, 0.8, Vec3::ONE);
-        assert!(post_sub.z > post_sub.x, "Jerlov 1C underwater post must absorb red faster than blue");
+        assert!(
+            post_sub.z > post_sub.x,
+            "Jerlov 1C underwater post must absorb red faster than blue"
+        );
 
         // Chromatic caustics: zero on dry ground, non-zero underwater with RGB dispersion & foam shadow
-        let dry = eval.evaluate_caustics(Vec3::new(2.0, 0.2, 2.0), 0.0, Vec3::Y, Vec3::new(0.3, 0.9, 0.2), 0.0, 1.2);
+        let dry = eval.evaluate_caustics(
+            Vec3::new(2.0, 0.2, 2.0),
+            0.0,
+            Vec3::Y,
+            Vec3::new(0.3, 0.9, 0.2),
+            0.0,
+            1.2,
+        );
         assert_eq!(dry.intensity, 0.0);
 
         let wet_clear = eval.evaluate_caustics(
@@ -3953,7 +4148,10 @@ mod tests {
             0.9,
             1.2,
         );
-        assert!(wet_clear.intensity > 0.01, "submerged seabed must receive caustic irradiance");
+        assert!(
+            wet_clear.intensity > 0.01,
+            "submerged seabed must receive caustic irradiance"
+        );
         assert!(
             (wet_clear.rgb.x - wet_clear.rgb.z).abs() > 1e-4,
             "refracted caustics must exhibit RGB chromatic dispersion"

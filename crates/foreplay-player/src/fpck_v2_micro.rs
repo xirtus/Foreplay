@@ -29,17 +29,15 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use foreplay_audio::{
-    ModalResonatorBank, WaveguideStringVoice,
-};
 pub use foreplay_audio::SurfaceMaterialModalPreset;
+use foreplay_audio::{ModalResonatorBank, WaveguideStringVoice};
 use foreplay_ir::{IrNode, IrScene, IrValue, NodeId};
 use foreplay_render::AnalyticMaterialPreset;
 use serde::{Deserialize, Serialize};
 
 /// Serde adapter for [`SurfaceMaterialModalPreset`] without modifying `foreplay-audio`.
 pub mod modal_preset_serde {
-    use super::{decode_modal_preset, encode_modal_preset, SurfaceMaterialModalPreset};
+    use super::{SurfaceMaterialModalPreset, decode_modal_preset, encode_modal_preset};
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(
@@ -149,7 +147,9 @@ pub enum FpckV2Error {
     #[error("TOC FNV-1a checksum mismatch: expected {expected:#018x}, computed {computed:#018x}")]
     TocChecksumMismatch { expected: u64, computed: u64 },
 
-    #[error("archive length mismatch: header declares {declared} bytes, mounted slice has {actual}")]
+    #[error(
+        "archive length mismatch: header declares {declared} bytes, mounted slice has {actual}"
+    )]
     ArchiveLengthMismatch { declared: u64, actual: usize },
 
     #[error("TOC bounds invalid or overflowed")]
@@ -158,7 +158,9 @@ pub enum FpckV2Error {
     #[error("unknown slab kind discriminant: {0}")]
     UnknownSlabKind(u16),
 
-    #[error("slab alignment invalid for slab {slab_id}: offset={offset} alignment={alignment} (must be multiple of 64)")]
+    #[error(
+        "slab alignment invalid for slab {slab_id}: offset={offset} alignment={alignment} (must be multiple of 64)"
+    )]
     MisalignedSlab {
         slab_id: u32,
         offset: u64,
@@ -173,7 +175,9 @@ pub enum FpckV2Error {
         limit: u64,
     },
 
-    #[error("slab {slab_id} integrity check failed ({algorithm}): expected {expected:#018x}, computed {computed:#018x}")]
+    #[error(
+        "slab {slab_id} integrity check failed ({algorithm}): expected {expected:#018x}, computed {computed:#018x}"
+    )]
     SlabIntegrityMismatch {
         slab_id: u32,
         algorithm: &'static str,
@@ -197,7 +201,10 @@ pub enum FpckV2Error {
     },
 
     #[error("pinned pages ({needed_bytes} B) exceed physical budget ({budget_bytes} B)")]
-    PinnedBudgetExceeded { needed_bytes: u64, budget_bytes: u64 },
+    PinnedBudgetExceeded {
+        needed_bytes: u64,
+        budget_bytes: u64,
+    },
 }
 
 /// Deterministic CRC64-ECMA-182 checksum (polynomial `0xC96C_5795_D787_0F42` reflected).
@@ -261,8 +268,8 @@ impl FpckV2TocEntry {
             return Err(FpckV2Error::InvalidTocBounds);
         }
         let raw_kind = read_u16_le(bytes, 0);
-        let kind = FpckV2SlabKind::from_u16(raw_kind)
-            .ok_or(FpckV2Error::UnknownSlabKind(raw_kind))?;
+        let kind =
+            FpckV2SlabKind::from_u16(raw_kind).ok_or(FpckV2Error::UnknownSlabKind(raw_kind))?;
         Ok(Self {
             kind,
             flags: read_u16_le(bytes, 2),
@@ -538,7 +545,8 @@ impl<'a> FpckV2ZeroCopyView<'a> {
             });
         }
 
-        let toc_offset = usize::try_from(toc_offset_u64).map_err(|_| FpckV2Error::InvalidTocBounds)?;
+        let toc_offset =
+            usize::try_from(toc_offset_u64).map_err(|_| FpckV2Error::InvalidTocBounds)?;
         if !toc_offset.is_multiple_of(FPCK_V2_ALIGNMENT) {
             return Err(FpckV2Error::InvalidTocBounds);
         }
@@ -661,7 +669,11 @@ impl<'a> FpckV2ZeroCopyView<'a> {
 
     /// Find the first [`FpckV2TocEntry`] matching `(kind, slab_id)`.
     #[must_use]
-    pub fn find_entry(&self, kind: FpckV2SlabKind, slab_id: u32) -> Option<(usize, FpckV2TocEntry)> {
+    pub fn find_entry(
+        &self,
+        kind: FpckV2SlabKind,
+        slab_id: u32,
+    ) -> Option<(usize, FpckV2TocEntry)> {
         for idx in 0..self.toc_count {
             if let Some(entry) = self.toc_entry(idx)
                 && entry.kind == kind
@@ -675,22 +687,26 @@ impl<'a> FpckV2ZeroCopyView<'a> {
 
     /// Return a direct zero-copy `&'a [u8]` slice for TOC index `index`.
     pub fn slab_bytes_by_index(&self, index: usize) -> Result<&'a [u8], FpckV2Error> {
-        let entry = self
-            .toc_entry(index)
-            .ok_or(FpckV2Error::InvalidTocBounds)?;
+        let entry = self.toc_entry(index).ok_or(FpckV2Error::InvalidTocBounds)?;
         let start = usize::try_from(entry.offset).map_err(|_| FpckV2Error::OffsetOverflow)?;
         let len = usize::try_from(entry.length).map_err(|_| FpckV2Error::OffsetOverflow)?;
         let end = start.checked_add(len).ok_or(FpckV2Error::OffsetOverflow)?;
-        self.bytes.get(start..end).ok_or(FpckV2Error::SlabOutOfBounds {
-            slab_id: entry.slab_id,
-            offset: entry.offset,
-            length: entry.length,
-            limit: self.bytes.len() as u64,
-        })
+        self.bytes
+            .get(start..end)
+            .ok_or(FpckV2Error::SlabOutOfBounds {
+                slab_id: entry.slab_id,
+                offset: entry.offset,
+                length: entry.length,
+                limit: self.bytes.len() as u64,
+            })
     }
 
     /// Return a direct zero-copy `&'a [u8]` slice after verifying FNV-1a-64 and CRC64-ECMA.
-    pub fn slab_bytes_verified(&self, kind: FpckV2SlabKind, slab_id: u32) -> Result<&'a [u8], FpckV2Error> {
+    pub fn slab_bytes_verified(
+        &self,
+        kind: FpckV2SlabKind,
+        slab_id: u32,
+    ) -> Result<&'a [u8], FpckV2Error> {
         let (idx, entry) = self
             .find_entry(kind, slab_id)
             .ok_or(FpckV2Error::MissingMicroSlab(kind))?;
@@ -1289,24 +1305,22 @@ impl Micro64KiBCartridge {
             self.audio_patches.iter().map(|a| (a.patch_id, a)).collect();
 
         for node in &self.nodes {
-            let id = NodeId::new(u32::from(node.node_index), 1)
-                .ok_or_else(|| FpckV2Error::CorruptMicroPayload("invalid node generation".into()))?;
-            let parent = match node.parent_index {
-                Some(p_idx) => Some(
-                    NodeId::new(u32::from(p_idx), 1)
-                        .ok_or_else(|| FpckV2Error::CorruptMicroPayload("invalid parent id".into()))?,
-                ),
-                None => None,
-            };
+            let id = NodeId::new(u32::from(node.node_index), 1).ok_or_else(|| {
+                FpckV2Error::CorruptMicroPayload("invalid node generation".into())
+            })?;
+            let parent =
+                match node.parent_index {
+                    Some(p_idx) => Some(NodeId::new(u32::from(p_idx), 1).ok_or_else(|| {
+                        FpckV2Error::CorruptMicroPayload("invalid parent id".into())
+                    })?),
+                    None => None,
+                };
 
             let mut props = BTreeMap::new();
             props.insert("position".to_string(), IrValue::Vec3(node.position));
             props.insert("rotation".to_string(), IrValue::Quat(node.rotation_quat));
             props.insert("scale".to_string(), IrValue::Vec3(node.scale));
-            props.insert(
-                "micro_cartridge".to_string(),
-                IrValue::Bool(true),
-            );
+            props.insert("micro_cartridge".to_string(), IrValue::Bool(true));
 
             if let Some(recipe) = recipe_map.get(&node.recipe_id) {
                 props.insert(
@@ -1573,7 +1587,7 @@ impl Micro64KiBCartridge {
                 _ => {
                     return Err(FpckV2Error::CorruptMicroPayload(format!(
                         "unknown audio patch kind {kind_raw}"
-                    )))
+                    )));
                 }
             };
             let modal_raw = read_cursor_u8(bytes, &mut cursor)?;
@@ -1927,13 +1941,8 @@ impl OutOfCore200GbDirector {
                 .saturating_add(u64::from(desc.byte_size));
             self.virtual_high_water_offset = self.virtual_high_water_offset.max(end_off);
 
-            let score = score_page_priority(
-                &desc,
-                camera_pos,
-                predicted_camera_pos,
-                fwd,
-                cos_half_fov,
-            );
+            let score =
+                score_page_priority(&desc, camera_pos, predicted_camera_pos, fwd, cos_half_fov);
             scored.push((score, desc));
         }
 
@@ -2413,7 +2422,11 @@ mod tests {
     fn fpck_v2_detects_header_toc_and_payload_bitflip_corruption() {
         let payload = vec![0xA5u8; 512];
         let encoded = encode_fpck_v2_aligned(
-            &[FpckV2SlabInput::new(FpckV2SlabKind::MeshletPage, 4, &payload)],
+            &[FpckV2SlabInput::new(
+                FpckV2SlabKind::MeshletPage,
+                4,
+                &payload,
+            )],
             0,
         )
         .expect("encode");
@@ -2524,14 +2537,18 @@ mod tests {
             .copied()
             .expect("skate.pop_impulse override");
         assert!((pop_impulse - 6.8).abs() < 1e-6);
-        assert!(scene
-            .nodes
-            .values()
-            .any(|n| n.name == "MicroSurfer" && n.class_name == "CharacterBody3D"));
-        assert!(scene
-            .nodes
-            .values()
-            .any(|n| n.properties.contains_key("analytic_pbr_preset")));
+        assert!(
+            scene
+                .nodes
+                .values()
+                .any(|n| n.name == "MicroSurfer" && n.class_name == "CharacterBody3D")
+        );
+        assert!(
+            scene
+                .nodes
+                .values()
+                .any(|n| n.properties.contains_key("analytic_pbr_preset"))
+        );
     }
 
     #[test]

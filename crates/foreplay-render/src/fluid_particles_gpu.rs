@@ -36,6 +36,10 @@ use wgpu::util::DeviceExt;
 
 use crate::wgpu_backend::RenderHardwareError;
 
+pub use crate::continuum::{
+    ContinuumFluidBridge, ContinuumStatelessPass, fluid_particle_to_continuum,
+};
+
 /// Default particle count simulated per dispatch (`24,576`).
 pub const DEFAULT_FLUID_PARTICLE_COUNT: u32 = 24_576;
 
@@ -727,7 +731,12 @@ impl FluidRockLedgeCollider {
     fn to_gpu_pair(self) -> ([f32; 4], [f32; 4]) {
         let normal = normalize_or(self.outward_normal, [0.0, 0.45, 0.89]);
         (
-            [self.center[0], self.center[1], self.center[2], self.radius_m.max(0.0)],
+            [
+                self.center[0],
+                self.center[1],
+                self.center[2],
+                self.radius_m.max(0.0),
+            ],
             [normal[0], normal[1], normal[2], self.half_width_m.max(0.0)],
         )
     }
@@ -759,7 +768,11 @@ pub fn derive_rock_ledges_from_emitters(
             [0.0, 0.45, 0.89],
         );
         out[count] = FluidRockLedgeCollider::new(
-            [em.origin_radius[0], em.origin_radius[1], em.origin_radius[2]],
+            [
+                em.origin_radius[0],
+                em.origin_radius[1],
+                em.origin_radius[2],
+            ],
             radius,
             normal,
             half_w,
@@ -845,7 +858,12 @@ impl FluidParticlesConfig {
             ledge_normals_half_w[i] = nh;
         }
         GpuFluidParticlesUniforms {
-            counts: [count, emitter_count.min(MAX_FLUID_EMITTERS as u32), step_counter, flags],
+            counts: [
+                count,
+                emitter_count.min(MAX_FLUID_EMITTERS as u32),
+                step_counter,
+                flags,
+            ],
             sim_params: [
                 dt.clamp(1e-5, 0.1),
                 elapsed_time_s.max(0.0),
@@ -1147,12 +1165,7 @@ pub fn default_waterfall_and_surf_emitters(water_level_y: f32) -> Vec<FluidParti
             6.0,
             0.78,
         ),
-        FluidParticleEmitter::plunge_pool_boil(
-            [-5.2, water_level_y + 0.12, -8.0],
-            2.8,
-            4.2,
-            0.72,
-        ),
+        FluidParticleEmitter::plunge_pool_boil([-5.2, water_level_y + 0.12, -8.0], 2.8, 4.2, 0.72),
         FluidParticleEmitter::surf_roller(
             [18.0, water_level_y + 0.45, 6.0],
             [0.0, 0.0, 12.0],
@@ -1160,12 +1173,7 @@ pub fn default_waterfall_and_surf_emitters(water_level_y: f32) -> Vec<FluidParti
             4.4,
             0.85,
         ),
-        FluidParticleEmitter::wade_splash(
-            [6.5, water_level_y + 0.08, 2.0],
-            [1.8, -0.6],
-            3.4,
-            0.42,
-        ),
+        FluidParticleEmitter::wade_splash([6.5, water_level_y + 0.08, 2.0], [1.8, -0.6], 3.4, 0.42),
     ]
 }
 
@@ -1283,7 +1291,8 @@ fn spawn_particle_at_emitter_cpu(
             // FloodRapids: directional channel bore surge with upward spray boil
             [
                 emitter.dir_speed[0] * base_speed + cos_a * emitter.extent_spread[3] * 0.45,
-                (emitter.dir_speed[1] * base_speed).max(0.35) + u2 * emitter.extent_spread[3] * 0.55,
+                (emitter.dir_speed[1] * base_speed).max(0.35)
+                    + u2 * emitter.extent_spread[3] * 0.55,
                 emitter.dir_speed[2] * base_speed + sin_a * emitter.extent_spread[3] * 0.45,
             ]
         }
@@ -1340,7 +1349,16 @@ fn spawn_particle_at_emitter_cpu(
         ),
     };
 
-    FluidParticle::new(pos, vel, base_size, color_alpha, kind, emitter_idx, s4, life)
+    FluidParticle::new(
+        pos,
+        vel,
+        base_size,
+        color_alpha,
+        kind,
+        emitter_idx,
+        s4,
+        life,
+    )
 }
 
 /// Build an initial deterministic particle pool distributed across enabled emitters by spawn weight.
@@ -4273,14 +4291,15 @@ impl FluidParticlesGpu {
             compilation_options: Default::default(),
             cache: None,
         });
-        let compute_pipeline_fast = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("cs_step_fluid_particles_fast"),
-            layout: Some(&pipeline_layout),
-            module: &shader,
-            entry_point: Some("cs_step_fluid_particles_fast"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let compute_pipeline_fast =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("cs_step_fluid_particles_fast"),
+                layout: Some(&pipeline_layout),
+                module: &shader,
+                entry_point: Some("cs_step_fluid_particles_fast"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
 
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("fluid_particles_bg"),
@@ -4842,7 +4861,9 @@ impl FluidParticlesGpu {
         queue.submit(Some(encoder.finish()));
 
         let raw = read_mapped_bytes(device, &staging, byte_len as usize)?;
-        Ok(*bytemuck::from_bytes(&raw[..std::mem::size_of::<GpuFluidIndirectArgs>()]))
+        Ok(*bytemuck::from_bytes(
+            &raw[..std::mem::size_of::<GpuFluidIndirectArgs>()],
+        ))
     }
 
     /// Read back particles and compute aggregate [`FluidParticlesStats`].
@@ -5038,7 +5059,9 @@ mod tests {
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
             if cfg!(target_os = "macos") {
-                panic!("macOS Metal adapter must execute 24,576 fluid particles Metal compute test");
+                panic!(
+                    "macOS Metal adapter must execute 24,576 fluid particles Metal compute test"
+                );
             }
             return;
         };
@@ -5145,7 +5168,9 @@ mod tests {
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
             if cfg!(target_os = "macos") {
-                panic!("macOS Metal adapter must execute rock-ledge collision & plunge eruption test");
+                panic!(
+                    "macOS Metal adapter must execute rock-ledge collision & plunge eruption test"
+                );
             }
             return;
         };
@@ -5168,7 +5193,8 @@ mod tests {
             FluidRockLedgeCollider::new([0.0, 5.2, 5.8], 1.8, [0.0, 0.42, 0.90], 3.8),
         ];
 
-        let mut solver = FluidParticlesGpu::new(device, config, &emitters).with_rock_ledges(&ledges);
+        let mut solver =
+            FluidParticlesGpu::new(device, config, &emitters).with_rock_ledges(&ledges);
         let init_stats = solver
             .readback_stats(device, queue)
             .expect("initial readback must succeed");
@@ -5269,7 +5295,9 @@ mod tests {
             "identical GPU inputs and emitters must produce bit-identical deterministic respawns"
         );
         assert!(
-            particles_a.iter().all(|p| p.is_finite() && p.is_alive() && p.pos_age[1] >= 0.0),
+            particles_a
+                .iter()
+                .all(|p| p.is_finite() && p.is_alive() && p.pos_age[1] >= 0.0),
             "respawned particles must stay alive, finite, and clamped at/above plunge-pool water level"
         );
     }
@@ -5329,11 +5357,8 @@ mod tests {
         });
         let depth_view = depth_tex.create_view(&Default::default());
 
-        let mut cam = crate::PerspectiveCamera3D::new(
-            bevy_math::Vec3::new(9.0, 7.5, 19.0),
-            60.0,
-            1.0,
-        );
+        let mut cam =
+            crate::PerspectiveCamera3D::new(bevy_math::Vec3::new(9.0, 7.5, 19.0), 60.0, 1.0);
         cam.look_at(bevy_math::Vec3::new(-7.0, 4.0, -7.0), bevy_math::Vec3::Y);
         let view_proj = cam.view_projection_matrix().to_cols_array_2d();
         let cam_right = (cam.rotation * bevy_math::Vec3::X).to_array();
@@ -5486,7 +5511,12 @@ mod tests {
             mist_updraft: 0.22,
             ..FluidParticlesConfig::default()
         };
-        let boil_emitters = [FluidParticleEmitter::plunge_pool_boil([0.0, 0.15, -6.0], 2.7, 2.5, 1.0)];
+        let boil_emitters = [FluidParticleEmitter::plunge_pool_boil(
+            [0.0, 0.15, -6.0],
+            2.7,
+            2.5,
+            1.0,
+        )];
         let mut mist_solver = FluidParticlesGpu::new(device, boil_cfg, &boil_emitters)
             .with_niagara_params(FluidParticlesNiagaraParams {
                 mist_max_radius_m: 0.90,
@@ -5591,8 +5621,16 @@ mod tests {
                     max_a = max_a.max(px[3]);
                 }
             }
-            let mean_lum = if count > 0 { (lum_sum / count as f64) as f32 } else { 0.0 };
-            let mean_a = if count > 0 { (alpha_sum / count as f64) as f32 } else { 0.0 };
+            let mean_lum = if count > 0 {
+                (lum_sum / count as f64) as f32
+            } else {
+                0.0
+            };
+            let mean_a = if count > 0 {
+                (alpha_sum / count as f64) as f32
+            } else {
+                0.0
+            };
             (count, mean_lum, max_c, mean_a, max_a)
         };
 
@@ -5646,11 +5684,12 @@ mod tests {
                 );
             }
         }
-        let (spray_lit_px, spray_mean_lum, spray_max_c, spray_mean_a, spray_max_a) = render_isolated_hdr(
-            &mut spray_solver,
-            bevy_math::Vec3::new(0.0, 6.0, 10.0),
-            bevy_math::Vec3::new(0.0, 6.0, -4.0),
-        );
+        let (spray_lit_px, spray_mean_lum, spray_max_c, spray_mean_a, spray_max_a) =
+            render_isolated_hdr(
+                &mut spray_solver,
+                bevy_math::Vec3::new(0.0, 6.0, 10.0),
+                bevy_math::Vec3::new(0.0, 6.0, -4.0),
+            );
         assert!(
             spray_lit_px > 200
                 && (0.02..=0.75).contains(&spray_mean_lum)
@@ -5783,7 +5822,10 @@ mod tests {
         let mut on_dry_cells = 0_usize;
         let mut vx_sum = 0.0_f64;
         for p in &spawned {
-            assert!(p.is_finite(), "SWE-respawned particle must stay strictly finite: {p:?}");
+            assert!(
+                p.is_finite(),
+                "SWE-respawned particle must stay strictly finite: {p:?}"
+            );
             if !p.is_alive() {
                 continue;
             }
@@ -5796,7 +5838,9 @@ mod tests {
             );
             vx_sum += f64::from(vx);
             // Wet cliff drop spans ix 24..32 -> x in [-4.0, 0.0], iy 10..22 -> z in [-3.0, +3.0], y in [4.0, 20.5].
-            if (-4.05..=0.05).contains(&x) && (-3.05..=3.05).contains(&z) && (3.8..=21.0).contains(&y)
+            if (-4.05..=0.05).contains(&x)
+                && (-3.05..=3.05).contains(&z)
+                && (3.8..=21.0).contains(&y)
             {
                 on_cliff_band += 1;
             } else {
@@ -5871,7 +5915,9 @@ mod tests {
             let [_, _, vz] = p.velocity();
             vz_sum += f64::from(vz);
             assert!(
-                (1.95..=8.05).contains(&x) && (9.95..=14.05).contains(&z) && (3.8..=21.0).contains(&y),
+                (1.95..=8.05).contains(&x)
+                    && (9.95..=14.05).contains(&z)
+                    && (3.8..=21.0).contains(&y),
                 "u_along_neg_z=true particle must map to fp_x in [2,8], fp_z in [10,14], got [{x:.2}, {y:.2}, {z:.2}]"
             );
         }
@@ -5880,7 +5926,10 @@ mod tests {
         } else {
             0.0
         };
-        assert!(ue_alive > 750, "u_along_neg_z=true must respawn >750 particles, got {ue_alive}");
+        assert!(
+            ue_alive > 750,
+            "u_along_neg_z=true must respawn >750 particles, got {ue_alive}"
+        );
         assert!(
             mean_vz < -2.5,
             "u_along_neg_z=true +u flow must launch along -Z, got mean_vz={mean_vz:.3}"
@@ -5929,8 +5978,11 @@ mod tests {
                 0.35,
             ),
         ];
-        let mut solver = FluidParticlesGpu::new(device, cfg, &emitters)
-            .with_render_pipeline(device, color_format, depth_format);
+        let mut solver = FluidParticlesGpu::new(device, cfg, &emitters).with_render_pipeline(
+            device,
+            color_format,
+            depth_format,
+        );
         solver.step_substeps(device, queue, 1.0 / 60.0, 35);
         device
             .poll(wgpu::PollType::wait_indefinitely())
@@ -6017,17 +6069,20 @@ mod tests {
         ]);
         let light_view_proj = (light_proj * light_view).to_cols_array_2d();
 
-        let mut cam = crate::PerspectiveCamera3D::new(
-            bevy_math::Vec3::new(0.0, 4.5, 9.0),
-            60.0,
-            1.0,
-        );
+        let mut cam =
+            crate::PerspectiveCamera3D::new(bevy_math::Vec3::new(0.0, 4.5, 9.0), 60.0, 1.0);
         cam.look_at(bevy_math::Vec3::new(0.0, 3.8, -5.0), bevy_math::Vec3::Y);
         let view_proj = cam.view_projection_matrix().to_cols_array_2d();
         let cam_right = (cam.rotation * bevy_math::Vec3::X).to_array();
         let cam_up = (cam.rotation * bevy_math::Vec3::Y).to_array();
 
-        solver.set_shadow_map(device, queue, &shadow_view, &shadow_sampler, light_view_proj);
+        solver.set_shadow_map(
+            device,
+            queue,
+            &shadow_view,
+            &shadow_sampler,
+            light_view_proj,
+        );
 
         let render_with_shadow_depth = |solver: &mut FluidParticlesGpu, shadow_clear: f32| {
             solver.update_shadow_matrix(queue, light_view_proj);
@@ -6099,7 +6154,12 @@ mod tests {
                 }
             }
             let n = (count.max(1)) as f64;
-            ((r_sum / n) as f32, (g_sum / n) as f32, (b_sum / n) as f32, count)
+            (
+                (r_sum / n) as f32,
+                (g_sum / n) as f32,
+                (b_sum / n) as f32,
+                count,
+            )
         };
 
         // Pass A: sunlit (shadow map depth = 1.0 -> fully unoccluded)
@@ -6241,14 +6301,17 @@ mod tests {
             }
         }
 
-        let mut cam = crate::PerspectiveCamera3D::new(bevy_math::Vec3::new(0.0, 2.0, 10.0), 60.0, 1.0);
+        let mut cam =
+            crate::PerspectiveCamera3D::new(bevy_math::Vec3::new(0.0, 2.0, 10.0), 60.0, 1.0);
         cam.look_at(bevy_math::Vec3::new(0.0, 2.0, 0.0), bevy_math::Vec3::Y);
         let view_proj = cam.view_projection_matrix().to_cols_array_2d();
         let cam_right = (cam.rotation * bevy_math::Vec3::X).to_array();
         let cam_up = (cam.rotation * bevy_math::Vec3::Y).to_array();
         let sun_dir = [0.45, 0.72, -0.52];
 
-        let draw_particles = |solver: &mut FluidParticlesGpu, scene_depth_clear: f32| -> (usize, u32, u32, u32, u32, f32, f32) {
+        let draw_particles = |solver: &mut FluidParticlesGpu,
+                              scene_depth_clear: f32|
+         -> (usize, u32, u32, u32, u32, f32, f32) {
             solver.upload_uniforms(queue, 1.0 / 1000.0);
             let mut enc = device.create_command_encoder(&Default::default());
             solver.encode_step(&mut enc);
@@ -6602,7 +6665,9 @@ mod tests {
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
             if cfg!(target_os = "macos") {
-                panic!("macOS Metal adapter must execute silky waterfall plumes & zero-stipple test");
+                panic!(
+                    "macOS Metal adapter must execute silky waterfall plumes & zero-stipple test"
+                );
             }
             return;
         };
@@ -6759,7 +6824,8 @@ mod tests {
         )
         .with_render_pipeline(device, color_format, depth_format);
 
-        let mut cam = crate::PerspectiveCamera3D::new(bevy_math::Vec3::new(0.0, 2.0, 8.0), 60.0, 1.0);
+        let mut cam =
+            crate::PerspectiveCamera3D::new(bevy_math::Vec3::new(0.0, 2.0, 8.0), 60.0, 1.0);
         cam.look_at(bevy_math::Vec3::new(0.0, 2.0, 0.0), bevy_math::Vec3::Y);
         let vp = cam.view_projection_matrix().to_cols_array_2d();
         let cr = (cam.rotation * bevy_math::Vec3::X).to_array();
@@ -6803,7 +6869,16 @@ mod tests {
                     }),
                     ..Default::default()
                 });
-                rs.encode_draw(&mut rp, queue, vp, cr, cu, sun_dir, color_format, depth_format);
+                rs.encode_draw(
+                    &mut rp,
+                    queue,
+                    vp,
+                    cr,
+                    cu,
+                    sun_dir,
+                    color_format,
+                    depth_format,
+                );
             }
             queue.submit(Some(enc.finish()));
             readback_rgba16f_pixels(device, queue, &hdr_tex, width, height)
@@ -6918,7 +6993,9 @@ mod tests {
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
             if cfg!(target_os = "macos") {
-                panic!("macOS Metal adapter must execute M_WaterSplash WPO + SpraySheets + Stratified SWE test");
+                panic!(
+                    "macOS Metal adapter must execute M_WaterSplash WPO + SpraySheets + Stratified SWE test"
+                );
             }
             return;
         };
@@ -6962,7 +7039,8 @@ mod tests {
         // Place a WaterfallMist puff at (0, 2, 0) (distance 10.0 m, 0.25 m BEHIND the cliff!).
         // With M_WaterSplash camera-pull WPO (-0.40 * length(sprite_size) ~ -1.0 m for size=0.9m),
         // the puff pulls forward to distance ~9.0 m IN FRONT of the cliff and illuminates HDR pixels!
-        let mut cam = crate::PerspectiveCamera3D::new(bevy_math::Vec3::new(0.0, 2.0, 10.0), 60.0, 1.0);
+        let mut cam =
+            crate::PerspectiveCamera3D::new(bevy_math::Vec3::new(0.0, 2.0, 10.0), 60.0, 1.0);
         cam.look_at(bevy_math::Vec3::new(0.0, 2.0, 0.0), bevy_math::Vec3::Y);
         let vp = cam.view_projection_matrix().to_cols_array_2d();
         let cr = (cam.rotation * bevy_math::Vec3::X).to_array();
@@ -6980,51 +7058,61 @@ mod tests {
         )
         .with_render_pipeline(device, color_format, depth_format);
 
-        let draw_with_depth = |rs: &mut FluidParticlesGpu, p: FluidParticle, depth_clear: f32| -> (usize, f32) {
-            let mut pool = vec![
-                FluidParticle {
-                    pos_age: [0.0; 4],
-                    vel_size: [0.0, 0.0, 0.0, 0.1],
-                    color_alpha: [0.0; 4],
-                    kind_seed: [0, 0, 1, 0],
-                };
-                64
-            ];
-            pool[0] = p;
-            rs.upload_particles(queue, &pool);
-            rs.upload_uniforms(queue, 1.0 / 1000.0);
-            let mut enc = device.create_command_encoder(&Default::default());
-            rs.encode_step(&mut enc);
-            {
-                let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("test_wpo_pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &hdr_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(depth_clear),
-                            store: wgpu::StoreOp::Store,
+        let draw_with_depth =
+            |rs: &mut FluidParticlesGpu, p: FluidParticle, depth_clear: f32| -> (usize, f32) {
+                let mut pool = vec![
+                    FluidParticle {
+                        pos_age: [0.0; 4],
+                        vel_size: [0.0, 0.0, 0.0, 0.1],
+                        color_alpha: [0.0; 4],
+                        kind_seed: [0, 0, 1, 0],
+                    };
+                    64
+                ];
+                pool[0] = p;
+                rs.upload_particles(queue, &pool);
+                rs.upload_uniforms(queue, 1.0 / 1000.0);
+                let mut enc = device.create_command_encoder(&Default::default());
+                rs.encode_step(&mut enc);
+                {
+                    let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("test_wpo_pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &hdr_view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: &depth_view,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(depth_clear),
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
                         }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                });
-                rs.encode_draw(&mut rp, queue, vp, cr, cu, sun_dir, color_format, depth_format);
-            }
-            queue.submit(Some(enc.finish()));
-            let px = readback_rgba16f_pixels(device, queue, &hdr_tex, width, height);
-            let lit = px.iter().filter(|c| c[3] > 0.01).count();
-            let alpha_sum: f32 = px.iter().map(|c| c[3]).sum();
-            (lit, alpha_sum)
-        };
+                        ..Default::default()
+                    });
+                    rs.encode_draw(
+                        &mut rp,
+                        queue,
+                        vp,
+                        cr,
+                        cu,
+                        sun_dir,
+                        color_format,
+                        depth_format,
+                    );
+                }
+                queue.submit(Some(enc.finish()));
+                let px = readback_rgba16f_pixels(device, queue, &hdr_tex, width, height);
+                let lit = px.iter().filter(|c| c[3] > 0.01).count();
+                let alpha_sum: f32 = px.iter().map(|c| c[3]).sum();
+                (lit, alpha_sum)
+            };
 
         let mut cliff_mist = FluidParticle::new(
             [0.0, 2.0, 0.0],
@@ -7042,7 +7130,8 @@ mod tests {
         let cliff_z_975m = cliff_clip.z / cliff_clip.w;
         let (wpo_lit_px, _) = draw_with_depth(&mut render_solver, cliff_mist, cliff_z_975m);
         let front_clip = vp_mat * bevy_math::Vec4::new(0.0, 2.0, 2.0, 1.0);
-        let (occluded_px, _) = draw_with_depth(&mut render_solver, cliff_mist, front_clip.z / front_clip.w);
+        let (occluded_px, _) =
+            draw_with_depth(&mut render_solver, cliff_mist, front_clip.z / front_clip.w);
         assert!(
             wpo_lit_px > 50 && occluded_px == 0,
             "M_WaterSplash Camera-Pull WPO must pull plume in front of z=9.75m cliff rock while remaining occluded at z=8.0m: wpo_lit={wpo_lit_px}, occluded={occluded_px}"
@@ -7061,7 +7150,8 @@ mod tests {
             1.0,
         );
         early_sheet.pos_age[3] = 0.18;
-        let (early_sheet_px, early_alpha_sum) = draw_with_depth(&mut render_solver, early_sheet, 1.0);
+        let (early_sheet_px, early_alpha_sum) =
+            draw_with_depth(&mut render_solver, early_sheet, 1.0);
 
         let mut late_sheet = early_sheet;
         late_sheet.pos_age[3] = 0.88;
@@ -7142,7 +7232,9 @@ mod tests {
         device
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("Metal stratified SWE poll must succeed");
-        let swe_particles = swe_solver.readback_particles(device, queue).expect("readback");
+        let swe_particles = swe_solver
+            .readback_particles(device, queue)
+            .expect("readback");
         let alive_strat = swe_particles.iter().filter(|p| p.is_alive()).count();
         let err = pollster::block_on(scope.pop());
         assert!(err.is_none(), "Metal validation error: {err:?}");

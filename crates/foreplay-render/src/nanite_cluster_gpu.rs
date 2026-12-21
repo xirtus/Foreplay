@@ -144,9 +144,8 @@ impl GpuClusterBounds {
         lod_level: u32,
         flags: u32,
     ) -> Self {
-        let packed_meta = (index_count & 0xFFFF)
-            | ((lod_level & 0xFF) << 16)
-            | ((flags & 0xFF) << 24);
+        let packed_meta =
+            (index_count & 0xFFFF) | ((lod_level & 0xFF) << 16) | ((flags & 0xFF) << 24);
         Self {
             bounds_sphere: [
                 bounds_center[0],
@@ -602,7 +601,13 @@ impl ClusterDagBuilder {
         uvs: &[[f32; 2]],
         indices: &[u32],
     ) -> ClusteredMesh {
-        Self::build_with_config(&ClusterBuildConfig::default(), positions, normals, uvs, indices)
+        Self::build_with_config(
+            &ClusterBuildConfig::default(),
+            positions,
+            normals,
+            uvs,
+            indices,
+        )
     }
 
     /// Partition and build a cluster DAG with explicit [`ClusterBuildConfig`].
@@ -789,7 +794,8 @@ impl ClusterDagBuilder {
             }
 
             // Order current-level clusters along Morton curve and pack tight spatial groups.
-            let groups = build_spatial_cluster_groups(&current_level_indices, &clusters, group_size);
+            let groups =
+                build_spatial_cluster_groups(&current_level_indices, &clusters, group_size);
             let mut next_level_indices: Vec<usize> = Vec::new();
             let mut next_level_tris: u32 = 0;
 
@@ -849,7 +855,8 @@ impl ClusterDagBuilder {
             current_level_indices = next_level_indices;
         }
 
-        let gpu_clusters: Vec<GpuClusterBounds> = clusters.iter().map(ClusterMeta::to_gpu).collect();
+        let gpu_clusters: Vec<GpuClusterBounds> =
+            clusters.iter().map(ClusterMeta::to_gpu).collect();
         let lod_count = lod_cluster_counts.len() as u32;
 
         Ok(ClusteredMesh {
@@ -2266,7 +2273,11 @@ impl NaniteCullParams {
 
     /// Pack into 112-byte [`GpuClusterCullUniforms`].
     #[must_use]
-    pub fn to_uniforms(&self, total_draw_descs: u32, max_indirect_draws: u32) -> GpuClusterCullUniforms {
+    pub fn to_uniforms(
+        &self,
+        total_draw_descs: u32,
+        max_indirect_draws: u32,
+    ) -> GpuClusterCullUniforms {
         let vp_w = self.viewport_width.max(1) as f32;
         let vp_h = self.viewport_height.max(1) as f32;
         let proj_m11 = self.projection.y_axis.y.abs().max(1e-4);
@@ -2279,12 +2290,7 @@ impl NaniteCullParams {
                 self.camera_pos.z,
                 self.near_plane.max(1e-4),
             ],
-            proj_viewport_err: [
-                proj_scale,
-                self.pixel_error_threshold.max(1e-4),
-                vp_w,
-                vp_h,
-            ],
+            proj_viewport_err: [proj_scale, self.pixel_error_threshold.max(1e-4), vp_w, vp_h],
             counts_flags: [total_draw_descs, max_indirect_draws, self.cull_flags, 0],
         }
     }
@@ -2459,14 +2465,15 @@ impl NaniteHiZPyramid {
             bind_group_layouts: &[Some(&from_depth_bgl)],
             immediate_size: 0,
         });
-        let from_depth_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("cs_hiz_from_depth"),
-            layout: Some(&from_depth_pl),
-            module: &from_depth_sm,
-            entry_point: Some("cs_hiz_from_depth"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let from_depth_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("cs_hiz_from_depth"),
+                layout: Some(&from_depth_pl),
+                module: &from_depth_sm,
+                entry_point: Some("cs_hiz_from_depth"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
 
         let downsample_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("nanite_hiz_downsample_wgsl"),
@@ -2477,14 +2484,15 @@ impl NaniteHiZPyramid {
             bind_group_layouts: &[Some(&downsample_bgl)],
             immediate_size: 0,
         });
-        let downsample_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("cs_hiz_downsample"),
-            layout: Some(&downsample_pl),
-            module: &downsample_sm,
-            entry_point: Some("cs_hiz_downsample"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let downsample_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("cs_hiz_downsample"),
+                layout: Some(&downsample_pl),
+                module: &downsample_sm,
+                entry_point: Some("cs_hiz_downsample"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
 
         let (id, width, height, mip_count, texture, full_view, mip_views, downsample_bgs) =
             Self::allocate_pyramid_resources(device, &downsample_bgl, depth_width, depth_height);
@@ -3085,12 +3093,7 @@ impl NaniteClusterCullerGpu {
         placements: &[(usize, Mat4, [f32; 4], u32)],
     ) -> Result<(Self, CombinedClusterScene), NaniteClusterError> {
         let scene = pack_combined_cluster_scene(meshes, placements);
-        let culler = Self::new(
-            device,
-            &scene.clusters,
-            &scene.instances,
-            &scene.draw_descs,
-        )?;
+        let culler = Self::new(device, &scene.clusters, &scene.instances, &scene.draw_descs)?;
         Ok((culler, scene))
     }
 
@@ -3177,7 +3180,11 @@ impl NaniteClusterCullerGpu {
             uniforms.counts_flags[2] &= !CULL_FLAG_HIZ_OCCLUSION;
         }
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
-        queue.write_buffer(&self.hiz_uniform_buffer, 0, bytemuck::bytes_of(hiz_uniforms));
+        queue.write_buffer(
+            &self.hiz_uniform_buffer,
+            0,
+            bytemuck::bytes_of(hiz_uniforms),
+        );
 
         encoder.clear_buffer(&self.indirect_buffer, 0, None);
         encoder.clear_buffer(&self.stats_buffer, 0, None);
@@ -3652,7 +3659,9 @@ mod tests {
         ])
     }
 
-    fn request_hardware_device(require_first_instance: bool) -> Option<(wgpu::Device, wgpu::Queue)> {
+    fn request_hardware_device(
+        require_first_instance: bool,
+    ) -> Option<(wgpu::Device, wgpu::Queue)> {
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -3749,7 +3758,8 @@ mod tests {
             assert_eq!(c.lod_level, 0);
             assert!(c.index_count > 0 && c.index_count <= (MAX_MESHLET_TRIS * 3) as u32);
             assert!(c.unique_vertex_count <= MAX_MESHLET_VERTS as u32);
-            let slice = &mesh.indices[c.first_index as usize..(c.first_index + c.index_count) as usize];
+            let slice =
+                &mesh.indices[c.first_index as usize..(c.first_index + c.index_count) as usize];
             for tri in slice.chunks_exact(3) {
                 let mut t = [tri[0], tri[1], tri[2]];
                 t.sort_unstable();
@@ -3770,7 +3780,8 @@ mod tests {
             assert!((axis.length() - 1.0).abs() < 1e-4);
             assert!(c.cone_cutoff >= 0.0 && c.cone_cutoff <= 1.0);
             let center = Vec3::from_array(c.bounds_center);
-            let slice = &mesh.indices[c.first_index as usize..(c.first_index + c.index_count) as usize];
+            let slice =
+                &mesh.indices[c.first_index as usize..(c.first_index + c.index_count) as usize];
             for &vi in slice {
                 let p = Vec3::from_array(mesh.vertices[vi as usize].pos);
                 assert!(
@@ -3849,8 +3860,18 @@ mod tests {
         // Instance 0: directly in front of camera at z = -22m
         // Instance 1: strictly behind camera at z = +25m
         let placements = [
-            (0usize, Mat4::from_translation(Vec3::new(0.0, 0.0, -22.0)), [1.0; 4], 0u32),
-            (0usize, Mat4::from_translation(Vec3::new(0.0, 0.0, 25.0)), [1.0; 4], 0u32),
+            (
+                0usize,
+                Mat4::from_translation(Vec3::new(0.0, 0.0, -22.0)),
+                [1.0; 4],
+                0u32,
+            ),
+            (
+                0usize,
+                Mat4::from_translation(Vec3::new(0.0, 0.0, 25.0)),
+                [1.0; 4],
+                0u32,
+            ),
         ];
         let (culler, scene) =
             NaniteClusterCullerGpu::from_clustered_meshes(&device, &[&mesh], &placements)
@@ -3903,10 +3924,11 @@ mod tests {
             assert_eq!(draw.instance_count, 1);
             assert!(draw.index_count > 0 && draw.index_count <= (MAX_MESHLET_TRIS * 3) as u32);
             assert_eq!(draw.index_count % 3, 0);
-            assert!(
-                (draw.first_index as usize + draw.index_count as usize) <= scene.indices.len()
+            assert!((draw.first_index as usize + draw.index_count as usize) <= scene.indices.len());
+            assert_eq!(
+                vis.instance_index, 0,
+                "behind-camera instance 1 leaked through!"
             );
-            assert_eq!(vis.instance_index, 0, "behind-camera instance 1 leaked through!");
             if culler.supports_indirect_first_instance() {
                 assert_eq!(draw.first_instance, 0);
             }
@@ -4026,9 +4048,24 @@ mod tests {
         let (vb, ib) = mesh.upload_geometry_buffers(&device, "test_rock");
 
         let placements = [
-            (0usize, Mat4::from_translation(Vec3::new(-4.0, 0.0, -24.0)), [0.8, 0.7, 0.6, 1.0], 0u32),
-            (0usize, Mat4::from_translation(Vec3::new(5.0, 0.0, -28.0)), [0.6, 0.7, 0.8, 1.0], 0u32),
-            (0usize, Mat4::from_translation(Vec3::new(0.0, 0.0, 30.0)), [1.0, 1.0, 1.0, 1.0], 0u32),
+            (
+                0usize,
+                Mat4::from_translation(Vec3::new(-4.0, 0.0, -24.0)),
+                [0.8, 0.7, 0.6, 1.0],
+                0u32,
+            ),
+            (
+                0usize,
+                Mat4::from_translation(Vec3::new(5.0, 0.0, -28.0)),
+                [0.6, 0.7, 0.8, 1.0],
+                0u32,
+            ),
+            (
+                0usize,
+                Mat4::from_translation(Vec3::new(0.0, 0.0, 30.0)),
+                [1.0, 1.0, 1.0, 1.0],
+                0u32,
+            ),
         ];
         let (culler, _scene) =
             NaniteClusterCullerGpu::from_clustered_meshes(&device, &[&mesh], &placements)
@@ -4286,7 +4323,9 @@ fn fs_main(in: VOut) -> @location(0) vec4<f32> {
     }
 
     /// Parse a real FluidFlux `.fpm` (`FPUE5MSH`) static mesh if present on disk.
-    fn try_load_real_fpm(rel_path: &str) -> Option<(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>)> {
+    fn try_load_real_fpm(
+        rel_path: &str,
+    ) -> Option<(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>)> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .join(rel_path);
@@ -4294,12 +4333,10 @@ fn fs_main(in: VOut) -> @location(0) vec4<f32> {
         if bytes.len() < 20 || &bytes[0..8] != b"FPUE5MSH" {
             return None;
         }
-        let u32_at = |off: usize| -> u32 {
-            u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
-        };
-        let f32_at = |off: usize| -> f32 {
-            f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
-        };
+        let u32_at =
+            |off: usize| -> u32 { u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()) };
+        let f32_at =
+            |off: usize| -> f32 { f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()) };
         let nv = u32_at(8) as usize;
         let ni = u32_at(12) as usize;
         let np = u32_at(16) as usize;
@@ -4313,7 +4350,11 @@ fn fs_main(in: VOut) -> @location(0) vec4<f32> {
         let mut uvs = Vec::with_capacity(nv);
         for k in 0..nv {
             let base = v_off + k * 32;
-            positions.push([f32_at(base + 4) * 0.01, f32_at(base + 8) * 0.01, -f32_at(base) * 0.01]);
+            positions.push([
+                f32_at(base + 4) * 0.01,
+                f32_at(base + 8) * 0.01,
+                -f32_at(base) * 0.01,
+            ]);
             normals.push([f32_at(base + 16), f32_at(base + 20), -f32_at(base + 12)]);
             uvs.push([f32_at(base + 24), f32_at(base + 28)]);
         }
@@ -4359,15 +4400,18 @@ fn fs_main(in: VOut) -> @location(0) vec4<f32> {
 
         // Use real FluidFlux 132.fpm + 454.fpm if present on disk, otherwise 20.4k rock mesh.
         let t_build = std::time::Instant::now();
-        let (pos, nrm, uv, idx, source_name) =
-            if let Some((p, n, u, i)) = try_load_real_fpm("port_mounts/port-archives/fluid-flux/scene/meshes/454.fpm") {
-                (p, n, u, i, "real 454.fpm cliff")
-            } else if let Some((p, n, u, i)) = try_load_real_fpm("port_mounts/port-archives/fluid-flux/scene/meshes/132.fpm") {
-                (p, n, u, i, "real 132.fpm GroundRevealRock001")
-            } else {
-                let (p, n, u, i) = make_rock_mesh_20k(5.0);
-                (p, n, u, i, "synthetic 20.4k rock")
-            };
+        let (pos, nrm, uv, idx, source_name) = if let Some((p, n, u, i)) =
+            try_load_real_fpm("port_mounts/port-archives/fluid-flux/scene/meshes/454.fpm")
+        {
+            (p, n, u, i, "real 454.fpm cliff")
+        } else if let Some((p, n, u, i)) =
+            try_load_real_fpm("port_mounts/port-archives/fluid-flux/scene/meshes/132.fpm")
+        {
+            (p, n, u, i, "real 132.fpm GroundRevealRock001")
+        } else {
+            let (p, n, u, i) = make_rock_mesh_20k(5.0);
+            (p, n, u, i, "synthetic 20.4k rock")
+        };
         let mesh = ClusterDagBuilder::build(&pos, &nrm, &uv, &idx);
         let build_ms = t_build.elapsed().as_secs_f64() * 1_000.0;
 
@@ -4891,7 +4935,9 @@ fn vs_wall(@location(0) p: vec3<f32>) -> @builtin(position) vec4<f32> {
         }
 
         // 3. Verify Hi-Z mip chain contents
-        let (m0_w, m0_h, m0) = hiz.readback_mip(&device, &queue, 0).expect("readback mip 0");
+        let (m0_w, m0_h, m0) = hiz
+            .readback_mip(&device, &queue, 0)
+            .expect("readback mip 0");
         assert_eq!((m0_w, m0_h), (256, 256));
         let center_z = m0[(128 * 256 + 112) as usize];
         let corner_sky_z = m0[0];
@@ -4930,8 +4976,14 @@ fn vs_wall(@location(0) p: vec3<f32>) -> @builtin(position) vec4<f32> {
         let base_inst0 = count_inst(&base_vis, 0);
         let base_inst1 = count_inst(&base_vis, 1);
         let base_inst2 = count_inst(&base_vis, 2);
-        assert!(base_inst0 > 0, "baseline foreground instance 0 must be visible");
-        assert!(base_inst1 > 0, "baseline behind-wall instance 1 must be visible before Hi-Z");
+        assert!(
+            base_inst0 > 0,
+            "baseline foreground instance 0 must be visible"
+        );
+        assert!(
+            base_inst1 > 0,
+            "baseline behind-wall instance 1 must be visible before Hi-Z"
+        );
         assert!(base_inst2 > 0, "baseline side instance 2 must be visible");
 
         // 5. Cull WITH Hi-Z (`encode_cull_with_hiz`): instance 1 must be 100% culled while 0 & 2 pass!
@@ -5043,7 +5095,10 @@ fn vs_wall(@location(0) p: vec3<f32>) -> @builtin(position) vec4<f32> {
         assert!((npot_top[0] - 1.0).abs() < 1e-5);
 
         let val_err = pollster::block_on(scope.pop());
-        assert!(val_err.is_none(), "Metal Hi-Z validation error: {val_err:?}");
+        assert!(
+            val_err.is_none(),
+            "Metal Hi-Z validation error: {val_err:?}"
+        );
 
         let hiz_cull_pct =
             100.0 * (hiz_only_stats.culled_hiz as f64) / (hiz_only_stats.tested_hiz.max(1) as f64);

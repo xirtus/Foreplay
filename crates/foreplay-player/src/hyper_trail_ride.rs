@@ -99,12 +99,36 @@ pub(super) fn rider(
 }
 
 fn gait(s: Steed, bind: &[Mat4; N], ground: [f32; 4]) -> [Mat4; N] {
-    let mut skin = [Mat4::IDENTITY; N];
     let world = frame(s) * Mat4::from_scale(SCALE);
     let bounce = (world.w_axis.y - s.feet.y) / SCALE.y;
+    let neck_rot = Quat::from_rotation_z(0.065 * strength(s) * (TAU * s.phase).cos());
+    let tail_rot = Quat::from_rotation_y(0.44 * strength(s) * (TAU * s.phase).sin());
+    pose_deer_limbs(
+        bind,
+        world,
+        bounce,
+        strength(s),
+        s.phase,
+        ground.map(|g| g / SCALE.y),
+        neck_rot,
+        tail_rot,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn pose_deer_limbs(
+    bind: &[Mat4; N],
+    world: Mat4,
+    bounce: f32,
+    walk_strength: f32,
+    step_phase: f32,
+    ground_local: [f32; 4],
+    neck_rot: Quat,
+    tail_rot: Quat,
+) -> [Mat4; N] {
+    let mut skin = [Mat4::IDENTITY; N];
     let point = |i: usize| bind[i].w_axis.truncate();
-    // The phase is accumulated from actual travel. Diagonal pairs alternate
-    // while each hoof follows a support stroke then a lifted return.
+    // Diagonal pairs alternate while each hoof follows a support stroke then a lifted return.
     for (i, (a, b, c, end, toe, twist)) in [
         (16, 17, 18, 19, 20, 22),
         (23, 24, 25, 26, 27, 29),
@@ -114,7 +138,7 @@ fn gait(s: Steed, bind: &[Mat4; N], ground: [f32; 4]) -> [Mat4; N] {
     .into_iter()
     .enumerate()
     {
-        let phase = (s.phase + if i == 0 || i == 3 { 0. } else { 0.5 }).fract();
+        let phase = (step_phase + if i == 0 || i == 3 { 0. } else { 0.5 }).fract();
         let (stride, lift) = if phase < 0.31 {
             (0.5 - phase / 0.31, 0.)
         } else {
@@ -124,8 +148,8 @@ fn gait(s: Steed, bind: &[Mat4; N], ground: [f32; 4]) -> [Mat4; N] {
                 (u * std::f32::consts::PI).sin().powi(2),
             )
         };
-        let swing_x = strength(s) * stride * (3.6 * 0.31 / SCALE.x);
-        let height = ground[i] / SCALE.y - bounce + strength(s) * lift * 0.21;
+        let swing_x = walk_strength * stride * (3.6 * 0.31 / SCALE.x);
+        let height = ground_local[i] - bounce + walk_strength * lift * 0.21;
         let hip = point(a);
         let knee = point(b);
         let ankle = point(c);
@@ -153,14 +177,9 @@ fn gait(s: Steed, bind: &[Mat4; N], ground: [f32; 4]) -> [Mat4; N] {
         }
     }
     let neck = point(6);
-    let bob = 0.065 * strength(s) * (TAU * s.phase).cos();
-    skin[6..12].fill(move_joint(neck, neck, Quat::from_rotation_z(bob)));
+    skin[6..12].fill(move_joint(neck, neck, neck_rot));
     let tail = point(31);
-    skin[31] = move_joint(
-        tail,
-        tail,
-        Quat::from_rotation_y(0.44 * strength(s) * (TAU * s.phase).sin()),
-    );
+    skin[31] = move_joint(tail, tail, tail_rot);
     skin.map(|m| world * m)
 }
 
@@ -260,7 +279,9 @@ impl Hart {
             d.parts.len(),
         );
         pass.set_vertex_buffer(0, self.adornment.slice(..));
-        pass.set_bind_group(1, d.surface.get(0), &[]);
+        if !shadow {
+            pass.set_bind_group(1, d.surface.get(0), &[]);
+        }
         pass.draw(0..self.count, 1..2);
     }
 }

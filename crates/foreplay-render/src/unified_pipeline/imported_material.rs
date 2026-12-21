@@ -1,0 +1,398 @@
+//! Source-textured draw materials for the unified raster viewport.
+
+use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
+
+use wgpu::util::DeviceExt;
+
+use crate::gpu_scratch::{
+    bgl_buffer, bgl_sampler, bgl_texture, create_texture_2d, write_texture_2d,
+};
+
+#[derive(Debug)]
+struct ImportedAnisotropy {
+    strength: f32,
+    rotation: [f32; 2],
+    direction: Option<ImportedImage>,
+}
+
+/// An immutable and tightly packed RGBA8 texture.
+#[derive(Debug)]
+pub struct ImportedImage {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+    packed_metallic_roughness: bool,
+    blended_albedo: Option<bool>,
+    anisotropy: Option<Box<ImportedAnisotropy>>,
+    source_uv_sampler: Option<wgpu::SamplerDescriptor<'static>>,
+}
+
+impl ImportedImage {
+    /// Accept a complete texture payload with valid dimensions.
+    pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Option<Self> {
+        (width > 0
+            && height > 0
+            && u64::from(width) * u64::from(height) == rgba.len() as u64 / 4
+            && rgba.len() % 4 == 0)
+            .then_some(Self {
+                width,
+                height,
+                rgba,
+                packed_metallic_roughness: false,
+                blended_albedo: None,
+                anisotropy: None,
+                source_uv_sampler: None,
+            })
+    }
+
+    /// Read glTF roughness from G and metalness from B with linear sampling.
+    pub fn with_packed_metallic_roughness(mut self) -> Self {
+        self.packed_metallic_roughness = true;
+        self
+    }
+
+    /// Attach the original clamping and filtering for a direction texture.
+    pub fn with_uv_sampler(mut self, sampler: wgpu::SamplerDescriptor<'static>) -> Self {
+        self.source_uv_sampler = Some(sampler);
+        self
+    }
+}
+
+/// Optional glTF material maps sampled using a draw's primary UV coordinates.
+#[derive(Debug, Default)]
+pub struct ImportedPbrTextures {
+    /// sRGB color and linear alpha.
+    pub albedo: Option<ImportedImage>,
+    /// Linear tangent-space normals.
+    pub normal: Option<ImportedImage>,
+    /// Linear roughness in G and, for a packed glTF image, metalness in B.
+    /// Each channel multiplies its draw factor. Roughness-only maps retain the metalness factor.
+    pub roughness: Option<ImportedImage>,
+}
+
+impl ImportedPbrTextures {
+    /// Use straight-alpha source blending, retaining the source's culling mode.
+    /// A draw with only factor or vertex alpha samples a neutral albedo texture.
+    pub fn with_alpha_blend(mut self, double_sided: bool) -> Self {
+        let albedo = self.albedo.get_or_insert_with(|| ImportedImage {
+            width: 1,
+            height: 1,
+            rgba: vec![255; 4],
+            packed_metallic_roughness: false,
+            blended_albedo: None,
+            anisotropy: None,
+            source_uv_sampler: None,
+        });
+        albedo.blended_albedo = Some(double_sided);
+        self
+    }
+
+    /// Add glTF anisotropy to a blended raster surface. The optional linear
+    /// texture supplies a tangent-space direction in RG and strength in B.
+    pub fn with_blended_anisotropy(
+        mut self,
+        strength: f32,
+        rotation_radians: f32,
+        direction: Option<ImportedImage>,
+    ) -> Self {
+        if let Some(albedo) = &mut self.albedo
+            && albedo.blended_albedo.is_some()
+            && strength.is_finite()
+            && strength > 0.0
+            && rotation_radians.is_finite()
+        {
+            let (sin, cos) = rotation_radians.sin_cos();
+            albedo.anisotropy = Some(Box::new(ImportedAnisotropy {
+                strength: strength.min(1.0),
+                rotation: [cos, sin],
+                direction,
+            }));
+        }
+        self
+    }
+
+    /// Return the culling mode for a source-alpha blended draw.
+    pub(crate) fn alpha_blend_double_sided(&self) -> Option<bool> {
+        self.albedo.as_ref()?.blended_albedo
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct ImportedMaterialLayout {
+    pub(super) layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    white: wgpu::TextureView,
+    flat: wgpu::TextureView,
+    neutral_anisotropy: wgpu::Buffer,
+    pub(super) neutral: wgpu::BindGroup,
+}
+
+impl ImportedMaterialLayout {
+    pub(super) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let fs = wgpu::ShaderStages::FRAGMENT;
+        let texture = |binding| {
+            bgl_texture(
+                binding,
+                fs,
+                wgpu::TextureSampleType::Float { filterable: true },
+                wgpu::TextureViewDimension::D2,
+            )
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("unified_imported_material_bgl"),
+            entries: &[
+                bgl_sampler(0, fs, wgpu::SamplerBindingType::Filtering),
+                texture(1),
+                texture(2),
+                texture(3),
+                texture(4),
+                bgl_buffer(5, fs, wgpu::BufferBindingType::Uniform),
+                bgl_sampler(6, fs, wgpu::SamplerBindingType::Filtering),
+            ],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("unified_imported_material_sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let white = upload(
+            device,
+            queue,
+            1,
+            1,
+            &[255; 4],
+            wgpu::TextureFormat::Rgba8Unorm,
+        );
+        let flat = upload(
+            device,
+            queue,
+            1,
+            1,
+            &[128, 128, 255, 255],
+            wgpu::TextureFormat::Rgba8Unorm,
+        );
+        let neutral_anisotropy = anisotropy_uniform(device, [0.0; 4]);
+        let neutral = bind(
+            device,
+            &layout,
+            &sampler,
+            &sampler,
+            [&white, &flat, &white, &white],
+            &neutral_anisotropy,
+        );
+        Self {
+            layout,
+            sampler,
+            white,
+            flat,
+            neutral_anisotropy,
+            neutral,
+        }
+    }
+
+    fn material(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        maps: &ImportedPbrTextures,
+    ) -> wgpu::BindGroup {
+        let make = |image: &ImportedImage, format| {
+            (image.width.max(image.height) <= device.limits().max_texture_dimension_2d).then(|| {
+                upload(
+                    device,
+                    queue,
+                    image.width,
+                    image.height,
+                    &image.rgba,
+                    format,
+                )
+            })
+        };
+        let albedo = maps
+            .albedo
+            .as_ref()
+            .and_then(|map| make(map, wgpu::TextureFormat::Rgba8UnormSrgb));
+        let normal = maps
+            .normal
+            .as_ref()
+            .and_then(|map| make(map, wgpu::TextureFormat::Rgba8Unorm));
+        let roughness = maps
+            .roughness
+            .as_ref()
+            .filter(|map| map.width.max(map.height) <= device.limits().max_texture_dimension_2d)
+            .map(|map| {
+                // Legacy roughness-only maps had no defined metalness channel.
+                let rgba = if map.packed_metallic_roughness
+                    || map.rgba.iter().skip(2).step_by(4).all(|&blue| blue == 255)
+                {
+                    Cow::Borrowed(map.rgba.as_slice())
+                } else {
+                    let mut rgba = map.rgba.clone();
+                    rgba.iter_mut().skip(2).step_by(4).for_each(|blue| *blue = 255);
+                    Cow::Owned(rgba)
+                };
+                upload(
+                    device,
+                    queue,
+                    map.width,
+                    map.height,
+                    &rgba,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                )
+            });
+        let anisotropy = maps
+            .albedo
+            .as_ref()
+            .and_then(|map| map.anisotropy.as_deref());
+        let direction = anisotropy
+            .and_then(|aniso| aniso.direction.as_ref())
+            .and_then(|map| make(map, wgpu::TextureFormat::Rgba8Unorm));
+        let direction_sampler = anisotropy
+            .and_then(|aniso| aniso.direction.as_ref()?.source_uv_sampler.as_ref())
+            .map(|sampler| device.create_sampler(sampler));
+        let anisotropy_params = anisotropy
+            .filter(|aniso| aniso.direction.is_none() || direction.is_some())
+            .map(|aniso| {
+                anisotropy_uniform(
+                    device,
+                    [
+                        aniso.rotation[0],
+                        aniso.rotation[1],
+                        aniso.strength,
+                        if direction.is_some() { 1.0 } else { 0.0 },
+                    ],
+                )
+            });
+        bind(
+            device,
+            &self.layout,
+            &self.sampler,
+            direction_sampler.as_ref().unwrap_or(&self.sampler),
+            [
+                albedo.as_ref().unwrap_or(&self.white),
+                normal.as_ref().unwrap_or(&self.flat),
+                roughness.as_ref().unwrap_or(&self.white),
+                direction.as_ref().unwrap_or(&self.white),
+            ],
+            anisotropy_params
+                .as_ref()
+                .unwrap_or(&self.neutral_anisotropy),
+        )
+    }
+}
+
+/// Keep only the textures used by the current frame. Holding their Arc also
+/// prevents a freed material address from matching an unrelated GPU allocation.
+#[derive(Debug, Default)]
+pub(super) struct ImportedMaterialCache(
+    BTreeMap<usize, (Arc<ImportedPbrTextures>, wgpu::BindGroup)>,
+);
+
+impl ImportedMaterialCache {
+    pub(super) fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &ImportedMaterialLayout,
+        materials: impl Iterator<Item = Arc<ImportedPbrTextures>>,
+    ) {
+        let mut current = BTreeMap::new();
+        for maps in materials {
+            let key = Arc::as_ptr(&maps) as usize;
+            current.entry(key).or_insert_with(|| {
+                self.0.remove(&key).unwrap_or_else(|| {
+                    let bind = layout.material(device, queue, &maps);
+                    (maps, bind)
+                })
+            });
+        }
+        self.0 = current;
+    }
+
+    pub(super) fn get<'a>(
+        &'a self,
+        layout: &'a ImportedMaterialLayout,
+        material: Option<&Arc<ImportedPbrTextures>>,
+    ) -> &'a wgpu::BindGroup {
+        material
+            .and_then(|maps| self.0.get(&(Arc::as_ptr(maps) as usize)))
+            .map_or(&layout.neutral, |(_, group)| group)
+    }
+}
+
+fn upload(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
+    let texture = create_texture_2d(
+        device,
+        "unified_imported_material",
+        width,
+        height,
+        1,
+        1,
+        format,
+        wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+    );
+    write_texture_2d(queue, &texture, 0, 0, width, height, width * 4, rgba);
+    texture.create_view(&Default::default())
+}
+
+fn anisotropy_uniform(device: &wgpu::Device, params: [f32; 4]) -> wgpu::Buffer {
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("imported_anisotropy"),
+        contents: bytemuck::bytes_of(&params),
+        usage: wgpu::BufferUsages::UNIFORM,
+    })
+}
+
+fn bind(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    direction_sampler: &wgpu::Sampler,
+    maps: [&wgpu::TextureView; 4],
+    anisotropy: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("unified_imported_material_bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(maps[0]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(maps[1]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(maps[2]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(maps[3]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: anisotropy.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::Sampler(direction_sampler),
+            },
+        ],
+    })
+}

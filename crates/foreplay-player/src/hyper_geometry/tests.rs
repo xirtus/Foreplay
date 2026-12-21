@@ -303,3 +303,100 @@ fn mounted_mesh_gpu() {
     world.move_pickup(7303, base).unwrap();
     assert_eq!(render(&device, &queue, &world, eye), pixels);
 }
+
+#[test]
+fn shadow_casters_opaque_and_cutout_validate_with_identical_depth() {
+    let gpu = foreplay_render::WgpuRenderDevice::new_or_fallback();
+    let Some(device) = gpu.device() else {
+        return;
+    };
+    let Some(queue) = gpu.queue() else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("fp_shadow_test_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("materials.json"),
+        r#"{"1":{"masked":false},"2":{"masked":true}}"#,
+    )
+    .unwrap();
+    let scale = Mat4::from_scale(Vec3::splat(0.02));
+    let mut mixed = HyperGeometry::new(
+        device,
+        queue,
+        FORMAT,
+        1,
+        &dir,
+        &[
+            (1_000_001, scale, vec![1]),
+            (
+                1_000_001,
+                Mat4::from_translation(Vec3::X * 2.5) * scale,
+                vec![2],
+            ),
+        ],
+    )
+    .unwrap();
+    let mut opaque_only =
+        HyperGeometry::new(device, queue, FORMAT, 1, &dir, &[(1_000_001, scale, vec![1])]).unwrap();
+    let mut cutout_only =
+        HyperGeometry::new(device, queue, FORMAT, 1, &dir, &[(1_000_001, scale, vec![2])]).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!mixed.surfaces.entry(1).1);
+    assert!(mixed.surfaces.entry(2).1);
+
+    let eye = Vec3::new(0.0, 2.0, 6.0);
+    let clip = bevy_math::proj::perspective(0.84, 1., 0.1, 50.)
+        * crate::showcase_draw::look_at(eye, Vec3::ZERO);
+
+    let render_depth = |scene: &mut HyperGeometry| -> Vec<u8> {
+        scene.prepare_shadow(queue, clip);
+        let depth_tex = device.create_texture(&TextureDescriptor {
+            label: Some("Shadow caster test depth"),
+            size: SIZE,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Depth32Float,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let depth_view = depth_tex.create_view(&Default::default());
+        let guard = device.push_error_scope(ErrorFilter::Validation);
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                label: Some("Shadow caster test pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(Operations {
+                        load: LoadOp::Clear(1.),
+                        store: StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            scene.draw_shadow(&mut pass);
+        }
+        queue.submit([enc.finish()]);
+        assert!(
+            pollster::block_on(guard.pop()).is_none(),
+            "draw_shadow with opaque and cutout pipelines must pass wgpu validation cleanly"
+        );
+        crate::hyper_draw::pixels(device, queue, &depth_tex).unwrap()
+    };
+
+    let mixed_depth = render_depth(&mut mixed);
+    let opaque_depth = render_depth(&mut opaque_only);
+    let cutout_depth = render_depth(&mut cutout_only);
+    assert!(
+        opaque_depth
+            .chunks_exact(4)
+            .any(|b| f32::from_le_bytes(b.try_into().unwrap()) < 1.0),
+        "shadow pass must write covered depth texels"
+    );
+    assert_ne!(mixed_depth, opaque_depth);
+    assert_eq!(opaque_depth, cutout_depth);
+}

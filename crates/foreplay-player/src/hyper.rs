@@ -10,16 +10,16 @@
 //! [UE.Y, UE.Z, -UE.X] in Foreplay metres. Native matrices are stored row-major
 //! and therefore the serialized words already form columns after transposition.
 
-pub mod ground;
 mod batching;
-pub mod loading;
-pub mod session;
+pub mod ground;
 pub mod identity;
+pub mod loading;
+pub mod provider;
+pub mod session;
 mod signs;
 pub mod tags;
 pub mod travel;
 pub mod workbench;
-pub mod provider;
 use bevy_math::{Mat4, Quat, Vec3, Vec4};
 use foreplay_ir::{IrNode, IrScene, IrValue, NodeId};
 use serde::Deserialize;
@@ -372,7 +372,7 @@ impl Project {
         let mut project = Self::decode(&bounded(&archive.join("scene/world.json"), 128 << 20)?)?;
         project.tags = tags::load(archive, &project)?;
         project.version = identity::mount(archive, &project.data.property_sha256)?;
-        signs::apply(archive,&mut project)?;
+        signs::apply(archive, &mut project)?;
         loading::apply(archive, &mut project)?;
         Ok(project)
     }
@@ -485,7 +485,10 @@ impl Project {
             ("mode", string(&map.mode)),
             ("world_cm", matrix(placement.matrix())),
         ]);
-        if let Some((alias, _)) = self.tags().and_then(|t| t.map_aliases().find(|(_, id)| *id == k)) {
+        if let Some((alias, _)) = self
+            .tags()
+            .and_then(|t| t.map_aliases().find(|(_, id)| *id == k))
+        {
             props.insert("playable_map".into(), string(alias));
         }
         if let Some(class) = self.data.classes.get(&map.mode) {

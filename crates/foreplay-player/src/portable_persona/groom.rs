@@ -1,0 +1,277 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+use std::sync::Mutex;
+
+use bevy_math::{Mat4, Vec3};
+use foreplay_persona::authored_groom::{
+    AUTHORED_GROOM_ALL_CURVES, AuthoredGroom, AuthoredGroomLook,
+};
+use foreplay_persona::HairVolumeVoxelGrid;
+use foreplay_render::{HardwareDrawItem3D, unified_pipeline::UnifiedAuthoredGroomDraw};
+
+use super::glb::Scalp;
+
+/// Round 9/10 Player capture budget (8000 of 68,005). Only used when
+/// `FOREPLAY_PLAYER_AUTHORED_GROOM_LEGACY` is set; the default is the shared
+/// `AUTHORED_GROOM_ALL_CURVES` budget.
+const PLAYER_LEGACY_GROOM_CURVES: usize = 8_000;
+
+/// True when `FOREPLAY_PLAYER_AUTHORED_GROOM_LEGACY` asks for the old Player
+/// capture: 8,000 curves and the Round 9/10 look (`AuthoredGroomLook::LEGACY`).
+fn player_env_flag(name: &str) -> bool {
+    std::env::var_os(name)
+        .is_some_and(|value| !matches!(value.to_str(), Some("0") | Some("false") | Some("")))
+}
+
+fn player_authored_groom_legacy() -> bool {
+    player_env_flag("FOREPLAY_PLAYER_AUTHORED_GROOM_LEGACY")
+}
+
+fn player_authored_groom_round12() -> bool {
+    player_env_flag("FOREPLAY_PLAYER_AUTHORED_GROOM_ROUND12")
+}
+
+fn player_authored_groom_round14() -> bool {
+    player_env_flag("FOREPLAY_PLAYER_AUTHORED_GROOM_ROUND14")
+}
+
+/// Round-19 opt-in H06: `FOREPLAY_PLAYER_AUTHORED_GROOM_SELF_SHADOW=1` builds
+/// the 32³ volume and enables the calibrated MessyWavy fill (3.0, chroma 1.0).
+fn player_authored_groom_self_shadow() -> bool {
+    player_env_flag("FOREPLAY_PLAYER_AUTHORED_GROOM_SELF_SHADOW")
+}
+
+/// Shared authored-groom defaults for the Player: every curve and the shared
+/// `AuthoredGroomLook::default()` (Round 15). `round14 = true` reproduces the
+/// Round-14 default look; `round12 = true` the Round-12 default;
+/// `legacy = true` the old Player capture (8,000 curves +
+/// `AuthoredGroomLook::PLAYER_LEGACY`).
+fn player_groom_defaults(
+    legacy: bool,
+    round12: bool,
+    round14: bool,
+    curve_count: usize,
+) -> (usize, AuthoredGroomLook) {
+    if legacy {
+        (
+            PLAYER_LEGACY_GROOM_CURVES.min(curve_count),
+            AuthoredGroomLook::PLAYER_LEGACY,
+        )
+    } else if round12 {
+        (
+            curve_count.min(AUTHORED_GROOM_ALL_CURVES),
+            AuthoredGroomLook::ROUND12,
+        )
+    } else if round14 {
+        (
+            curve_count.min(AUTHORED_GROOM_ALL_CURVES),
+            AuthoredGroomLook::ROUND14,
+        )
+    } else {
+        (
+            curve_count.min(AUTHORED_GROOM_ALL_CURVES),
+            AuthoredGroomLook::default(),
+        )
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct PortableGroom {
+    source: AuthoredGroom,
+    pub(super) scalp: Scalp,
+    cached: Mutex<Option<PreparedGroom>>,
+    /// Effective authored-groom curve budget for this groom (68,005 for Tina by
+    /// default; 8,000 under the legacy env flag).
+    strand_budget: usize,
+    /// Shared authored-groom look fed into the unified hero-strand pass.
+    look: AuthoredGroomLook,
+    /// Round-19 opt-in H06: build/upload the 32³ self-shadow voxel grid.
+    self_shadow: bool,
+}
+
+#[derive(Debug)]
+struct PreparedGroom {
+    scalp: Vec<Vec3>,
+    transform: Mat4,
+    draw: UnifiedAuthoredGroomDraw,
+}
+
+impl PortableGroom {
+    pub(super) fn new(
+        source: AuthoredGroom,
+        scalp: Scalp,
+        head: &HardwareDrawItem3D,
+    ) -> Result<Self, String> {
+        let positions = source_positions(head, scalp);
+        source
+            .strands_at_pose(&positions, 1)
+            .map_err(|error| error.to_string())?;
+        let (strand_budget, look) = player_groom_defaults(
+            player_authored_groom_legacy(),
+            player_authored_groom_round12(),
+            player_authored_groom_round14(),
+            source.curve_count(),
+        );
+        Ok(Self {
+            source,
+            scalp,
+            cached: Mutex::new(None),
+            strand_budget,
+            look,
+            self_shadow: player_authored_groom_self_shadow(),
+        })
+    }
+
+    pub(super) fn counts(&self) -> (usize, usize) {
+        (self.source.curve_count(), self.source.root_count())
+    }
+
+    /// Effective number of authored curves sent to the hero-strand pass.
+    pub(super) fn rendered_curve_budget(&self) -> usize {
+        self.strand_budget
+    }
+
+    pub(super) fn draw(
+        &self,
+        head: &HardwareDrawItem3D,
+    ) -> Result<UnifiedAuthoredGroomDraw, String> {
+        let positions = source_positions(head, self.scalp);
+        let transform = head.model_matrix;
+        let mut cached = self
+            .cached
+            .lock()
+            .map_err(|_| "Authored groom cache unavailable")?;
+        if let Some(previous) = cached.as_ref()
+            && previous.transform == transform
+            && previous.scalp == positions
+        {
+            return Ok(previous.draw.clone());
+        }
+
+        let radial_scale = transform.determinant().abs().cbrt() / self.scalp.height;
+        if !radial_scale.is_finite() || radial_scale <= 0.0 {
+            return Err("Authored groom needs a finite, nonzero world scale".into());
+        }
+        let mut strands = self
+            .source
+            .strands_at_pose(&positions, self.strand_budget)
+            .map_err(|error| error.to_string())?;
+        let world = |point: Vec3| {
+            transform.transform_point3((point - self.scalp.center) / self.scalp.height)
+        };
+        for strand in &mut strands {
+            strand.root_pos = world(strand.root_pos);
+            strand.root_normal = transform
+                .transform_vector3(strand.root_normal)
+                .normalize_or_zero();
+            for point in &mut strand.control_points {
+                *point = world(*point);
+            }
+            for radius in &mut strand.widths {
+                *radius *= radial_scale;
+            }
+        }
+        self.look.tint_strands(&mut strands);
+        let mut draw = UnifiedAuthoredGroomDraw::from_world_strands_with_look(
+            &strands,
+            radial_scale,
+            self.look,
+        );
+        if self.self_shadow {
+            // Round 19/20: same 32³ density grid the Studio hero pass builds;
+            // fill/chroma come from the source-tint saturation rule.
+            let grid = HairVolumeVoxelGrid::from_strands(
+                &strands,
+                [32, 32, 32],
+                0.016,
+                2.0,
+                0.0,
+            );
+            let mean_tint = strands
+                .iter()
+                .fold(Vec3::ZERO, |acc, strand| acc + strand.tint)
+                / strands.len().max(1) as f32;
+            let (mut fill, mut chroma) =
+                foreplay_persona::authored_groom::h06_shadow_normalization(mean_tint);
+            // Round-21 Player calibration: the Studio rule's chroma retention
+            // (1/r) made Player bun chroma regress (flatter Player lighting).
+            // Player uses sqrt(1/r) instead (wavy chroma=1 is unaffected);
+            // fill stays 3*r^0.75. High/Low Bun → c≈0.565.
+            chroma = chroma.sqrt();
+            // Round-21 sweep/debug overrides (Player-only).
+            if let Ok(v) = std::env::var("FOREPLAY_PLAYER_AUTHORED_GROOM_SELF_SHADOW_FILL")
+                && let Ok(v) = v.parse::<f32>()
+                && v.is_finite()
+            {
+                fill = v.max(0.0);
+            }
+            if let Ok(v) = std::env::var("FOREPLAY_PLAYER_AUTHORED_GROOM_SELF_SHADOW_CHROMA")
+                && let Ok(v) = v.parse::<f32>()
+                && v.is_finite()
+            {
+                chroma = v.clamp(0.0, 1.0);
+            }
+            draw = draw.with_self_shadow(grid, fill, chroma);
+        }
+        *cached = Some(PreparedGroom {
+            scalp: positions,
+            transform,
+            draw: draw.clone(),
+        });
+        Ok(draw)
+    }
+}
+
+fn source_positions(head: &HardwareDrawItem3D, scalp: Scalp) -> Vec<Vec3> {
+    head.vertices
+        .iter()
+        .map(|vertex| Vec3::from_array(vertex.position) * scalp.height + scalp.center)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn player_defaults_use_all_curves_and_the_shared_round15_look() {
+        let (budget, look) = player_groom_defaults(false, false, false, 68_005);
+        assert_eq!(budget, 68_005);
+        assert_eq!(look, AuthoredGroomLook::ROUND15);
+        assert!((look.roughness_longitudinal - 0.55).abs() < 1e-6);
+        assert!((look.roughness_azimuthal - 0.75).abs() < 1e-6);
+        assert!((look.pheomelanin_redness - 0.60).abs() < 1e-6);
+        assert_eq!(look.tint_rgb, [1.0, 0.85, 0.72]);
+        assert!((look.dual_scatter_scale - 2.25).abs() < 1e-6);
+        assert!((look.melanin - 0.93).abs() < 1e-6);
+    }
+
+    #[test]
+    fn player_round14_reproduces_previous_default_look_at_all_curves() {
+        let (budget, look) = player_groom_defaults(false, false, true, 68_005);
+        assert_eq!(budget, 68_005);
+        assert_eq!(look, AuthoredGroomLook::ROUND14);
+        assert!((look.melanin - 0.83).abs() < 1e-6);
+        assert!((look.dual_scatter_scale - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn player_round12_reproduces_previous_default_look_at_all_curves() {
+        let (budget, look) = player_groom_defaults(false, true, false, 68_005);
+        assert_eq!(budget, 68_005);
+        assert_eq!(look, AuthoredGroomLook::ROUND12);
+        assert_eq!(look.tint_rgb, [1.0, 1.0, 1.0]);
+        assert!((look.pheomelanin_redness - 0.24).abs() < 1e-6);
+    }
+
+    #[test]
+    fn player_legacy_reproduces_8000_curves_and_the_old_unified_look() {
+        let (budget, look) = player_groom_defaults(true, false, false, 68_005);
+        assert_eq!(budget, 8_000);
+        assert_eq!(look, AuthoredGroomLook::PLAYER_LEGACY);
+        assert!((look.roughness_longitudinal - 0.18).abs() < 1e-6);
+        assert!((look.roughness_azimuthal - 0.24).abs() < 1e-6);
+    }
+}

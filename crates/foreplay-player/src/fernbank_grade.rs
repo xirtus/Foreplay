@@ -373,6 +373,7 @@ pub struct FernbankGradePass {
     bind_group_layout: BindGroupLayout,
     uniform: Buffer,
     sampler: Sampler,
+    cached_bind_group: std::sync::Mutex<Option<(TextureView, BindGroup)>>,
 }
 
 impl FernbankGradePass {
@@ -480,6 +481,7 @@ impl FernbankGradePass {
             bind_group_layout,
             uniform,
             sampler,
+            cached_bind_group: std::sync::Mutex::new(None),
         })
     }
 
@@ -515,24 +517,35 @@ impl FernbankGradePass {
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform_data));
 
-        let bind_group = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("Fernbank grade frame inputs"),
-            layout: &self.bind_group_layout,
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: self.uniform.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: BindingResource::TextureView(src_view),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        });
+        let mut cache = self
+            .cached_bind_group
+            .lock()
+            .expect("Fernbank grade bind group cache lock poisoned");
+        if cache
+            .as_ref()
+            .is_none_or(|(cached_view, _)| cached_view != src_view)
+        {
+            let bind_group = device.create_bind_group(&BindGroupDescriptor {
+                label: Some("Fernbank grade frame inputs"),
+                layout: &self.bind_group_layout,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: self.uniform.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::TextureView(src_view),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            });
+            *cache = Some((src_view.clone(), bind_group));
+        }
+        let bind_group = &cache.as_ref().unwrap().1;
 
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("Fernbank HDR & lens grade"),
@@ -548,7 +561,7 @@ impl FernbankGradePass {
             ..Default::default()
         });
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &bind_group, &[]);
+        pass.set_bind_group(0, bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
 }
@@ -1096,5 +1109,76 @@ mod tests {
         }
         assert!(active_hits > 0, "expected outer-rim lens droplets at wetness=0.85");
         assert!(max_shimmer > 0.01, "expected sunlight rim shimmer on droplets");
+    }
+
+    #[test]
+    fn bind_group_cache_reuses_same_view_and_updates_on_swap() {
+        let instance = Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+            power_preference: PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .expect("Metal/wgpu adapter should be available");
+        let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+            label: Some("Fernbank grade cache test device"),
+            ..Default::default()
+        }))
+        .expect("wgpu device should initialize");
+
+        let pass = FernbankGradePass::new(&device, TextureFormat::Rgba8Unorm)
+            .expect("FernbankGradePass should initialize");
+        let desc = TextureDescriptor {
+            label: Some("Grade cache test target"),
+            size: Extent3d {
+                width: 32,
+                height: 32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        };
+        let src_a = device.create_texture(&desc).create_view(&Default::default());
+        let src_b = device.create_texture(&desc).create_view(&Default::default());
+        let dst = device.create_texture(&desc).create_view(&Default::default());
+
+        let guard = device.push_error_scope(ErrorFilter::Validation);
+        let run_once = |src: &TextureView| {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            pass.render(
+                &device,
+                &queue,
+                &mut encoder,
+                src,
+                &dst,
+                FernbankGradeParams::for_view(false, 0.2),
+            );
+            queue.submit([encoder.finish()]);
+            pass.cached_bind_group
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .1
+                .clone()
+        };
+        let bg_a1 = run_once(&src_a);
+        let bg_a2 = run_once(&src_a);
+        assert_eq!(bg_a1, bg_a2, "same TextureView must reuse cached BindGroup");
+        let bg_b = run_once(&src_b);
+        assert_ne!(bg_a1, bg_b, "new TextureView must rebuild cached BindGroup");
+        let _ = device.poll(PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(5)),
+        });
+        assert!(
+            pollster::block_on(guard.pop()).is_none(),
+            "BindGroup cache hit and swap must produce zero wgpu validation errors"
+        );
     }
 }

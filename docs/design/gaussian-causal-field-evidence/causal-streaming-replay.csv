@@ -1,0 +1,7 @@
+stage,min_mu_at_24_mps,decision,wait_frames,stream_ins,evictions,world_digest
+dry-coarse,0.933484,at-or-above-threshold,0,0,0,a7adc759f271225e
+wet-refresh,0.408421,below-threshold,2,0,0,916a8816d351c113
+wet-hot,0.408421,below-threshold,0,0,0,916a8816d351c113
+wet-cold,0.408421,below-threshold,2,2,1,916a8816d351c113
+wet-revisit,0.408421,below-threshold,1,1,1,916a8816d351c113
+wet-underbudget,,pending-fine-pages,0,0,0,916a8816d351c113

@@ -1,0 +1,20 @@
+G0 gap evidence (grep over crates/foreplay-persona crates/super-persona --include=*.rs)
+PATTERN: migrat
+       0
+PATTERN: golden
+       3
+crates/foreplay-persona/src/hair_groom.rs:759:/// using golden-angle phyllotaxis disk sampling transported along parallel-transported
+crates/foreplay-persona/src/hair_groom.rs:881:        let golden_angle = std::f32::consts::PI * (3.0 - 5.0_f32.sqrt());
+crates/foreplay-persona/src/hair_groom.rs:888:            let base_angle = i as f32 * golden_angle + jitter_ang;
+PATTERN: rights_policy|rights-policy|rights policy
+       0
+PATTERN: license_id|redistribut
+       3
+crates/foreplay-persona/examples/inspect_mhpkg.rs:14://! source license permits redistribution.
+crates/foreplay-persona/src/rea_ingest.rs:113:    /// Rejected due to EULA-encumbered source code or disallowed asset redistribution.
+crates/foreplay-persona/src/secondary_motion/tetrahedral.rs:776:    // Summing the volume gradients cancels internal faces. Pressure can redistribute
+PATTERN: producer_digest|input_digest|inputs_digest|producer_version
+       0
+existing schema roundtrip tests:
+crates/foreplay-persona/src/mhpkg_look.rs:1186:    fn fixture_round_trips_through_serde() {
+crates/foreplay-persona/src/mhpkg_look.rs:1385:    fn wrong_schema_is_rejected() {

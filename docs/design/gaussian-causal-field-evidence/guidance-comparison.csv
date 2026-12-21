@@ -1,0 +1,5 @@
+trial,mode,ticks,finish_station_m,rms_offset_m,peak_offset_m,peak_steer,steer_change_total,manual_override_ticks,outside_lane_ticks,vehicle_digest
+climbing-bend,proportional,657,71.069481,0.571928,1.021434,0.350000,1.361435,15,0,2f3b4417a110e754
+climbing-bend,gaussian,668,71.024933,0.504633,1.032776,0.304487,1.695688,15,0,facf820c721da7d3
+reverse-bend,proportional,625,124.005669,0.827028,1.458335,0.350000,2.326830,15,0,5f40cc50dec28f93
+reverse-bend,gaussian,636,124.032135,1.020251,1.680221,0.325028,2.431147,15,0,e4f56b536ff79878

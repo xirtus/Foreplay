@@ -22,12 +22,13 @@ mod encounter;
 mod locomotion;
 mod ravine;
 mod temple;
-pub use temple::TempleWalk;
 pub use crossing::{HarborCorridor, TrafficCrossing};
 pub use locomotion::{Locomotion, Mannequin};
 pub use ravine::Ravine;
+pub use temple::TempleWalk;
 
 use foreplay_ir::{FscnParseError, IrNode, IrScene, IrValue, NodeId};
+use foreplay_physics::PhysicsWorldState;
 use foreplay_physics::skate::{
     GrindSpline, SkateInput, SkateTuning, SkateWorld, Stance, SurfaceMaterial,
 };
@@ -35,12 +36,11 @@ use foreplay_physics::spinner_drone_ecb::{
     KiteDroneController, KiteDroneFeelSpec, KiteDroneInput, SableSpinnerFeelSpec,
     SableSpinnerInput, SableSpinnerRig,
 };
-use foreplay_physics::PhysicsWorldState;
 use foreplay_render::{
-    eval_noir_height_fog, eval_searchlight_rain_beam, eval_wet_puddle_ripple, evaluate_sky_palette,
-    CelestialClock, CelestialFeelSpec, NoirAtmosphereConfig, NoirDetailKind,
-    NoirDetailRangeCuller, NoirFeelSpec, NoirQualityTier, NoirSearchlight, OceanWaveField,
-    SkyAtmosphereConfig, WaterFeelSpec,
+    CelestialClock, CelestialFeelSpec, NoirAtmosphereConfig, NoirDetailKind, NoirDetailRangeCuller,
+    NoirFeelSpec, NoirQualityTier, NoirSearchlight, OceanWaveField, SkyAtmosphereConfig,
+    WaterFeelSpec, eval_noir_height_fog, eval_searchlight_rain_beam, eval_wet_puddle_ripple,
+    evaluate_sky_palette,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -143,7 +143,8 @@ impl HydratedGameSession {
     pub fn try_from_ir_scene(scene: IrScene) -> Result<Self, HydrationError> {
         let corridor = HarborCorridor::matches(&scene)
             .then(|| HarborCorridor::from_scene(&scene))
-            .transpose().map_err(HydrationError::Corridor)?;
+            .transpose()
+            .map_err(HydrationError::Corridor)?;
         Ok(Self::hydrate_scene(scene, corridor))
     }
 
@@ -192,10 +193,11 @@ impl HydratedGameSession {
             sable_spinner.as_ref(),
             &combatants,
         );
-        let (camera_rig, lock_on_targets) = match hydrate_camera_rig(&scene, initial_focal, &physics_world) {
-            Some((rig, targets)) => (Some(rig), targets),
-            None => (None, Vec::new()),
-        };
+        let (camera_rig, lock_on_targets) =
+            match hydrate_camera_rig(&scene, initial_focal, &physics_world) {
+                Some((rig, targets)) => (Some(rig), targets),
+                None => (None, Vec::new()),
+            };
 
         let last_water_height_at_origin = ocean_wave_field
             .as_ref()
@@ -394,7 +396,14 @@ impl HydratedGameSession {
             names.extend(["HarborCorridor", "ZoneGraphTopology"].map(String::from));
         }
         if self.crossing.is_some() {
-            names.extend(["TrafficIntersectionController", "TrafficVehicleFollower", "VatCrowdBatcher"].map(String::from));
+            names.extend(
+                [
+                    "TrafficIntersectionController",
+                    "TrafficVehicleFollower",
+                    "VatCrowdBatcher",
+                ]
+                .map(String::from),
+            );
         }
         if self.skate_world.is_some() {
             names.push("SkateWorld".to_string());
@@ -626,10 +635,7 @@ fn hydrate_skate_world(scene: &IrScene) -> Option<SkateWorld> {
             || has_group(n, "skaters")
             || n.name.to_ascii_lowercase().contains("skater")
     });
-    let has_skate_district = scene
-        .nodes
-        .values()
-        .any(|n| has_group(n, "skate_district"));
+    let has_skate_district = scene.nodes.values().any(|n| has_group(n, "skate_district"));
 
     if !has_skate_knobs && skater_node.is_none() && !has_skate_district {
         return None;
@@ -686,7 +692,13 @@ fn hydrate_skate_world(scene: &IrScene) -> Option<SkateWorld> {
         let surface = prop_str(node, "surface_material")
             .map_or(SurfaceMaterial::MetalRail, parse_surface_material);
         for seg in pts.windows(2) {
-            world.add_rail(GrindSpline::new(next_rail_id, seg[0], seg[1], radius, surface));
+            world.add_rail(GrindSpline::new(
+                next_rail_id,
+                seg[0],
+                seg[1],
+                radius,
+                surface,
+            ));
             next_rail_id = next_rail_id.saturating_add(1);
         }
     }
@@ -735,9 +747,7 @@ fn is_dystopia_context(scene: &IrScene) -> bool {
         || scene.nodes.values().any(|n| {
             let name_l = n.name.to_ascii_lowercase();
             let class_l = n.class_name.to_ascii_lowercase();
-            name_l.contains("dystopia")
-                || class_l.contains("dystopia")
-                || has_group(n, "dystopia")
+            name_l.contains("dystopia") || class_l.contains("dystopia") || has_group(n, "dystopia")
         })
 }
 
@@ -798,7 +808,8 @@ fn hydrate_sable_and_kite(
 
     let mut kite_feel = KiteDroneFeelSpec::default();
     if let Some(node) = kite_node {
-        if let Some(v) = prop_f32(node, "boost_speed_mps").or_else(|| prop_f32(node, "cruise_speed_mps"))
+        if let Some(v) =
+            prop_f32(node, "boost_speed_mps").or_else(|| prop_f32(node, "cruise_speed_mps"))
         {
             let _ = kite_feel.apply_knob("kite.max_speed_mps", f64::from(v));
         }
@@ -814,7 +825,9 @@ fn hydrate_sable_and_kite(
     if !has_sable_knobs && sable_node.is_none() && !dystopia {
         // A standalone drone owns its spawn. A camera named for it cannot
         // supply the spawn or introduce an invisible parent vehicle.
-        let anchor = kite_node.and_then(|n| prop_vec3(n, "position")).unwrap_or_default();
+        let anchor = kite_node
+            .and_then(|n| prop_vec3(n, "position"))
+            .unwrap_or_default();
         kite_feel.dock_offset_local = Vec3::ZERO;
         return (None, Some(KiteDroneController::new(anchor, kite_feel)));
     }
@@ -980,7 +993,9 @@ fn hydrate_noir(scene: &IrScene) -> Option<HydratedNoirTuple> {
             searchlight.cone_tan = angle_deg.clamp(1.0, 80.0).to_radians().tan();
         }
         if let Some(energy) = prop_f32(light_node, "light_energy")
-            && !scene.feel_overrides.contains_key("noir.searchlight_intensity")
+            && !scene
+                .feel_overrides
+                .contains_key("noir.searchlight_intensity")
         {
             searchlight.intensity = energy.clamp(0.0, 5.0);
         }
@@ -1029,8 +1044,13 @@ fn apply_noir_knob(spec: &mut NoirFeelSpec, key: &str, value: f64) {
     }
 }
 
-fn hydrate_celestial(scene: &IrScene) -> Option<(CelestialClock, SkyAtmosphereConfig, CelestialFeelSpec)> {
-    let has_celestial_knobs = scene.feel_overrides.keys().any(|k| k.starts_with("celestial."));
+fn hydrate_celestial(
+    scene: &IrScene,
+) -> Option<(CelestialClock, SkyAtmosphereConfig, CelestialFeelSpec)> {
+    let has_celestial_knobs = scene
+        .feel_overrides
+        .keys()
+        .any(|k| k.starts_with("celestial."));
     let env_node = scene
         .nodes
         .values()
@@ -1044,7 +1064,9 @@ fn hydrate_celestial(scene: &IrScene) -> Option<(CelestialClock, SkyAtmosphereCo
     if let Some(node) = env_node {
         if node.name.to_ascii_lowercase().contains("noir")
             && prop_f32(node, "solar_time_hours").is_none()
-            && !scene.feel_overrides.contains_key("celestial.solar_time_hours")
+            && !scene
+                .feel_overrides
+                .contains_key("celestial.solar_time_hours")
         {
             spec.solar_time_hours = 23.5;
         }
@@ -1474,8 +1496,7 @@ fn hydrate_combatants(scene: &IrScene) -> BTreeMap<NodeId, HydratedCombatant> {
         let stagger_bonus = if prop_bool(part_node, "stagger_on_break").unwrap_or(false) {
             0.5
         } else {
-            prop_f64(part_node, "weakpoint_mult")
-                .map_or(0.25, |m| (m - 1.0).max(0.0))
+            prop_f64(part_node, "weakpoint_mult").map_or(0.25, |m| (m - 1.0).max(0.0))
         };
         let mut part = BossPart::new(part_id, part_max_hp, stagger_bonus);
         part.hp = part_hp;
@@ -1490,7 +1511,8 @@ fn hydrate_combatants(scene: &IrScene) -> BTreeMap<NodeId, HydratedCombatant> {
             attrs.define("Health", part_hp, 0.0, 100_000.0);
             attrs.bind_max_attribute("Health", "MaxHealth");
             let asc = AbilitySystemComponent::new(attrs);
-            let mut duel = DuelState::new(part_max_hp, AtbGauge::default(), PostureState::default());
+            let mut duel =
+                DuelState::new(part_max_hp, AtbGauge::default(), PostureState::default());
             duel.add_boss_part(part);
             let pos = prop_vec3(part_node, "position")
                 .unwrap_or(Vec3::ZERO)
@@ -1573,7 +1595,10 @@ fn hydrate_camera_rig(
         .values()
         .find(|n| n.class_name == "Camera3D" && prop_bool(n, "current") == Some(true))
         .or_else(|| scene.nodes.values().find(|n| n.class_name == "Camera3D"));
-    let has_cam_knobs = scene.feel_overrides.keys().any(|k| k.starts_with("camera."));
+    let has_cam_knobs = scene
+        .feel_overrides
+        .keys()
+        .any(|k| k.starts_with("camera."));
 
     if spring_node.is_none() && cam_node.is_none() && !has_cam_knobs {
         return None;
@@ -1623,7 +1648,9 @@ fn hydrate_camera_rig(
 
     let mut targets = Vec::new();
     for (&node_id, node) in &scene.nodes {
-        if (has_group(node, "ztarget_target") || has_group(node, "boss") || has_group(node, "enemies"))
+        if (has_group(node, "ztarget_target")
+            || has_group(node, "boss")
+            || has_group(node, "enemies"))
             && let Some(pos) = prop_vec3(node, "position")
         {
             let mut target = LockOnTarget::new(pack_node_id(node_id), pos);
@@ -1736,9 +1763,7 @@ fn prop_quat(node: &IrNode, key: &str) -> Option<Quat> {
 
 fn prop_color_rgb(node: &IrNode, key: &str) -> Option<Vec3> {
     match node.properties.get(key) {
-        Some(IrValue::Color([r, g, b, _]))
-            if r.is_finite() && g.is_finite() && b.is_finite() =>
-        {
+        Some(IrValue::Color([r, g, b, _])) if r.is_finite() && g.is_finite() && b.is_finite() => {
             Some(Vec3::new(*r, *g, *b))
         }
         _ => None,
@@ -1834,8 +1859,7 @@ mod tests {
         include_str!("../../../templates/skate-sandbox/atlantis_egypt_saucers.fscn");
     const ATHENS_FSCN: &str =
         include_str!("../../../templates/skate-sandbox/ancient_athens_hills.fscn");
-    const COMBAT_ARENA_FSCN: &str =
-        include_str!("../../../templates/hyper-rpg/combat_arena.fscn");
+    const COMBAT_ARENA_FSCN: &str = include_str!("../../../templates/hyper-rpg/combat_arena.fscn");
     const ORBITAL_COMBAT_FSCN: &str =
         include_str!("../../../templates/tekkajem-orbital-mecha/orbital_combat.fscn");
     const CODE_NULL_FSCN: &str =
@@ -1848,7 +1872,10 @@ mod tests {
             receipt.camera_pos
         );
         if let Some(wh) = receipt.water_height_at_origin {
-            assert!(wh.is_finite(), "water_height_at_origin must be finite: {wh}");
+            assert!(
+                wh.is_finite(),
+                "water_height_at_origin must be finite: {wh}"
+            );
         }
         if let Some(df) = receipt.sky_daylight_factor {
             assert!(
@@ -1860,7 +1887,9 @@ mod tests {
         assert_ne!(receipt.state_hash_u64, 0);
     }
 
-    fn assert_template_deterministic_120hz(fscn: &str) -> (HydratedGameSession, SessionTelemetryReceipt) {
+    fn assert_template_deterministic_120hz(
+        fscn: &str,
+    ) -> (HydratedGameSession, SessionTelemetryReceipt) {
         let mut session_a = HydratedGameSession::from_fscn_str(fscn).expect("valid .fscn");
         let mut session_b = HydratedGameSession::from_fscn_str(fscn).expect("valid .fscn");
 
@@ -1868,7 +1897,10 @@ mod tests {
         let receipt_b = session_b.run_headless_ticks(120);
 
         assert_eq!(receipt_a.frame_count, 120);
-        assert_eq!(receipt_a, receipt_b, "120 Hz simulation must be bit-deterministic");
+        assert_eq!(
+            receipt_a, receipt_b,
+            "120 Hz simulation must be bit-deterministic"
+        );
         assert_receipt_finite(&receipt_a);
         (session_a, receipt_a)
     }
@@ -1897,7 +1929,11 @@ mod tests {
         assert!((skate.tuning.max_speed - 11.5).abs() < 1e-5);
         assert!((skate.tuning.pop_impulse - 5.4).abs() < 1e-5);
         assert_eq!(skate.board.stance, Stance::Regular);
-        assert_eq!(skate.rails.len(), 2, "MaleconSeawallLedge has 2 spline segments");
+        assert_eq!(
+            skate.rails.len(),
+            2,
+            "MaleconSeawallLedge has 2 spline segments"
+        );
 
         let ocean = session.ocean_wave_field.as_ref().unwrap();
         assert!((ocean.base_level - (-1.2)).abs() < 1e-5);
@@ -2001,7 +2037,9 @@ mod tests {
         assert_eq!(director.tick(), 120);
         assert_eq!(director.actor_count(), 5, "GiantBoss + 4 crowd enemies");
         assert!(
-            !director.actors_in_tier(DirectorTier::Tier0FullActive).is_empty(),
+            !director
+                .actors_in_tier(DirectorTier::Tier0FullActive)
+                .is_empty(),
             "Nearby arena enemies must promote into Tier0"
         );
 
@@ -2125,7 +2163,17 @@ stagger_on_break = true
         assert!(session.skate_world.is_some());
         assert!((session.skate_world.as_ref().unwrap().tuning.pop_impulse - 6.8).abs() < 1e-5);
         assert!(session.sable_spinner.is_some());
-        assert!((session.sable_spinner.as_ref().unwrap().feel.cruise_speed_mps - 55.0).abs() < 1e-4);
+        assert!(
+            (session
+                .sable_spinner
+                .as_ref()
+                .unwrap()
+                .feel
+                .cruise_speed_mps
+                - 55.0)
+                .abs()
+                < 1e-4
+        );
         assert!(session.kite_drone.is_some());
         assert!(session.ocean_wave_field.is_some());
         assert!(session.noir_atmosphere.is_some());

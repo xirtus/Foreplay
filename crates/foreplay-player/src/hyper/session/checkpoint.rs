@@ -71,8 +71,8 @@ struct State {
     residents: Option<roam::Snapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     outline: Option<u8>,
-    #[serde(default,skip_serializing_if="Option::is_none")]
-    distance:Option<distance::Snapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    distance: Option<distance::Snapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     village: Option<(u64, u8)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -142,7 +142,10 @@ impl Campaign {
             let compatible =
                 v.source == self.source && v.map == self.map && matches!(v.version, 2 | VERSION);
             let info = SaveInfo {
-                preview_key: (candidate.revision, super::super::fingerprint(0xcbf29ce484222325, &candidate.payload)),
+                preview_key: (
+                    candidate.revision,
+                    super::super::fingerprint(0xcbf29ce484222325, &candidate.payload),
+                ),
                 revision: head.revision,
                 version: v.version,
                 map: v.map,
@@ -194,9 +197,13 @@ impl Campaign {
         slot: &SaveSlot,
         expected_revision: Option<u64>,
     ) -> Result<u64, String> {
-        if self.visiting() { return Err("Return through the gate before saving".into()); }
+        if self.visiting() {
+            return Err("Return through the gate before saving".into());
+        }
         self.validate_player()?;
-        if !self.steed_valid() { return Err("Invalid trail steed".into()); }
+        if !self.steed_valid() {
+            return Err("Invalid trail steed".into());
+        }
         let play = self.play.snapshot();
         let mut snapshot = Checkpoint {
             version: VERSION,
@@ -228,7 +235,7 @@ impl Campaign {
                 command: self.last_command,
                 residents: Some(self.residents.snapshot()),
                 outline: self.outliner.as_ref().map(|o| o.state),
-                distance:self.distance_snapshot(),
+                distance: self.distance_snapshot(),
                 village: self.village_snapshot(),
                 exhibits: self.exhibit_snapshot(),
                 paint: self.paint_snapshot(),
@@ -317,7 +324,8 @@ impl Campaign {
         game.play.social_focus(game.player.position);
         game.play.camera_focus(game.player.position);
         game.floor.sync(&game.play);
-        game.districts.advance(game.player.position, game.tick, true);
+        game.districts
+            .advance(game.player.position, game.tick, true);
         game.restore_steed(s.steed)?;
         game.restore_wheel(s.wheel)?;
         game.restore_gate(s.gate)?;
@@ -325,7 +333,8 @@ impl Campaign {
         game.validate_leader()?;
         game.play
             .build_focus(game.player.position, game.player.forward(), &game.floor);
-        if !game.valid_roll() || save.scene != game.arrival().title
+        if !game.valid_roll()
+            || save.scene != game.arrival().title
             || save.level != game.play.character_level()
             || save.xp != game.play.hero().xp.values().sum::<f64>()
             || game.digest() != save.digest
@@ -370,8 +379,14 @@ impl Campaign {
         let replay = Snapshot {
             level_clock_v1: self.play.player_level_clock(),
             version: 2,
-            pooling_v1: self.pooling.as_ref().map(|v| (v.revision, self.pooling_from)),
-            replication_v1: self.replication.as_ref().map(|v| (v.revision, self.replication_from)),
+            pooling_v1: self
+                .pooling
+                .as_ref()
+                .map(|v| (v.revision, self.pooling_from)),
+            replication_v1: self
+                .replication
+                .as_ref()
+                .map(|v| (v.revision, self.replication_from)),
             paint_v1: self.paint_revision().map(|id| (id, self.paint_from)),
             exhibits_v1: self.exhibit_snapshot().map(|s| (s.0, self.exhibits_from)),
             village_v1: self.village_snapshot().map(|s| (s.0, self.village_from)),
@@ -389,7 +404,8 @@ impl Campaign {
             pack_v1: Some((self.play.pack_source(), self.pack_from)),
             roll_v1: (self.roll.signature != 0).then_some((self.roll.signature, self.roll.from)),
             catch_v1: self.catch.as_ref().map(|p| (p.signature, p.from)),
-            sliding_v1: (self.slide.signature != 0).then_some((self.slide.signature, self.slide.from)),
+            sliding_v1: (self.slide.signature != 0)
+                .then_some((self.slide.signature, self.slide.from)),
             source: self.source.clone(),
             map: self.map,
             start: self.first as u32,
@@ -432,7 +448,9 @@ impl Campaign {
             return Err("Mounted project changed".into());
         }
         run.arrive(save.start as usize)?;
-        if save.level_clock_v1 { run.enable_player_level_clock()?; }
+        if save.level_clock_v1 {
+            run.enable_player_level_clock()?;
+        }
         run.first = save.start as usize;
         // V2 recordings made before food aging verify under their original
         // rules. Preserve the activation tick if the player continues the tape.
@@ -446,7 +464,9 @@ impl Campaign {
         // Preserve historical prices, including an old base-price archive
         // upgraded after recording. New play adopts the mounted quote policy.
         match (&mut run.catch, save.catch_v1) {
-            (Some(p), Some((source, tick))) if p.signature == source && tick <= save.tick => p.from = tick,
+            (Some(p), Some((source, tick))) if p.signature == source && tick <= save.tick => {
+                p.from = tick
+            }
             (Some(p), None) => p.from = save.tick,
             (None, None) => (),
             _ => return Err("Incompatible catch revision".into()),
@@ -462,19 +482,25 @@ impl Campaign {
             _ => return Err("Incompatible replay slide revision".into()),
         };
         run.fuel_from = match save.fuel_v1 {
-            Some((source, first)) if source == run.play.fuel_source() && first <= save.tick => first,
+            Some((source, first)) if source == run.play.fuel_source() && first <= save.tick => {
+                first
+            }
             None => save.tick,
             Some((0, first)) if first <= save.tick => save.tick,
             _ => return Err("Incompatible replay fuel revision".into()),
         };
         run.recovery_from = match save.recovery_v1 {
-            Some((source, first)) if source == run.play.recovery_source() && first <= save.tick => first,
+            Some((source, first)) if source == run.play.recovery_source() && first <= save.tick => {
+                first
+            }
             None => save.tick,
             Some((0, first)) if first <= save.tick => save.tick,
             _ => return Err("Incompatible replay recovery revision".into()),
         };
         run.pack_from = match save.pack_v1 {
-            Some((source, first)) if source == run.play.pack_source() && first <= save.tick => first,
+            Some((source, first)) if source == run.play.pack_source() && first <= save.tick => {
+                first
+            }
             None => save.tick,
             Some((0, first)) if first <= save.tick => save.tick,
             _ => return Err("Incompatible replay pack revision".into()),
@@ -502,12 +528,21 @@ impl Campaign {
             _ => return Err("Incompatible replay camera revision".into()),
         };
         run.pooling_from = match save.pooling_v1 {
-            Some((id, tick)) if tick <= save.tick && run.pooling.as_ref().is_some_and(|v| v.revision == id) => tick,
+            Some((id, tick))
+                if tick <= save.tick && run.pooling.as_ref().is_some_and(|v| v.revision == id) =>
+            {
+                tick
+            }
             None => save.tick,
             _ => return Err("Incompatible object pools".into()),
         };
         run.replication_from = match save.replication_v1 {
-            Some((id, tick)) if tick <= save.tick && run.replication.as_ref().is_some_and(|v| v.revision == id) => tick,
+            Some((id, tick))
+                if tick <= save.tick
+                    && run.replication.as_ref().is_some_and(|v| v.revision == id) =>
+            {
+                tick
+            }
             None => save.tick,
             _ => return Err("Incompatible replication triggers".into()),
         };
@@ -517,17 +552,25 @@ impl Campaign {
             _ => return Err("Incompatible color controls".into()),
         };
         run.exhibits_from = match save.exhibits_v1 {
-            Some((id, tick)) if tick <= save.tick && run.exhibit_snapshot().is_some_and(|s| s.0 == id) => tick,
+            Some((id, tick))
+                if tick <= save.tick && run.exhibit_snapshot().is_some_and(|s| s.0 == id) =>
+            {
+                tick
+            }
             None => save.tick,
             _ => return Err("Incompatible preview controls".into()),
         };
         run.village_from = match save.village_v1 {
-            Some((id, tick)) if tick <= save.tick && run.village_snapshot() == Some((id, 0)) => tick,
+            Some((id, tick)) if tick <= save.tick && run.village_snapshot() == Some((id, 0)) => {
+                tick
+            }
             None => save.tick,
             _ => return Err("Incompatible instance controls".into()),
         };
         run.palette.from = save.palette_v1.unwrap_or(save.tick);
-        if run.palette.from > save.tick || (save.palette_v1.is_some() && !run.play.wayfarer_enabled()) {
+        if run.palette.from > save.tick
+            || (save.palette_v1.is_some() && !run.play.wayfarer_enabled())
+        {
             return Err("Invalid light-paint replay boundary".into());
         }
         run.world_line_from = save.world_line_v1.unwrap_or(save.tick);
@@ -609,7 +652,12 @@ mod tests {
         for &cmd in &commands[..stop as usize] {
             old.step(cmd)?;
         }
-        let row = |c: &Campaign| c.play.conditions().into_iter().find(|v| v.label == "Bleeding");
+        let row = |c: &Campaign| {
+            c.play
+                .conditions()
+                .into_iter()
+                .find(|v| v.label == "Bleeding")
+        };
         assert_eq!(row(&old).unwrap().remaining, None);
         let mut tape: Snapshot = serde_json::from_slice(&old.export_replay()?).unwrap();
         tape.recovery_v1 = None;
@@ -621,8 +669,14 @@ mod tests {
         assert_eq!(next.digest(), restored.digest());
         assert_eq!(row(&next).unwrap().remaining, None);
         tape.recovery_v1 = Some((old.play.recovery_source(), stop + 1));
-        assert!(old.verify_replay(&serde_json::to_vec(&tape).unwrap()).is_err());
-        assert_eq!(run.verify_replay(&run.export_replay()?)?.digest(), run.digest());
+        assert!(
+            old.verify_replay(&serde_json::to_vec(&tape).unwrap())
+                .is_err()
+        );
+        assert_eq!(
+            run.verify_replay(&run.export_replay()?)?.digest(),
+            run.digest()
+        );
         Ok(())
     }
 
@@ -643,9 +697,15 @@ mod tests {
         assert_eq!(old.digest(), c.digest());
         assert_eq!(old.fuel_from, c.tick);
         old.step(Command::default())?;
-        assert_eq!(old.verify_replay(&old.export_replay()?)?.digest(), old.digest());
+        assert_eq!(
+            old.verify_replay(&old.export_replay()?)?.digest(),
+            old.digest()
+        );
         tape.fuel_v1 = Some((c.play.fuel_source(), c.tick + 1));
-        assert!(c.verify_replay(&serde_json::to_vec(&tape).unwrap()).is_err());
+        assert!(
+            c.verify_replay(&serde_json::to_vec(&tape).unwrap())
+                .is_err()
+        );
         let mut current = open()?;
         let mut smelt = None;
         workshop_tour(&mut current, |game, label| {
@@ -655,7 +715,10 @@ mod tests {
         })?;
         assert!(matches!(smelt, Some((true, fraction, _)) if fraction > 0. && fraction < 1.));
         assert_eq!(current.play.lit_stations().count(), 0);
-        assert_eq!(current.verify_replay(&current.export_replay()?)?.digest(), current.digest());
+        assert_eq!(
+            current.verify_replay(&current.export_replay()?)?.digest(),
+            current.digest()
+        );
         println!("Workshop {} ticks, {:016x}", current.tick, current.digest());
         Ok(())
     }
@@ -682,13 +745,22 @@ mod tests {
         assert_eq!(resumed.digest(), upgraded.digest());
         assert_eq!(resumed.market_from, c.tick);
         tape.market_v1 = Some((c.play.market_source(), c.tick + 1));
-        assert!(c.verify_replay(&serde_json::to_vec(&tape).unwrap()).is_err());
+        assert!(
+            c.verify_replay(&serde_json::to_vec(&tape).unwrap())
+                .is_err()
+        );
         tape.market_v1 = Some((c.play.market_source() ^ 1, 0));
-        assert!(c.verify_replay(&serde_json::to_vec(&tape).unwrap()).is_err());
+        assert!(
+            c.verify_replay(&serde_json::to_vec(&tape).unwrap())
+                .is_err()
+        );
         let mut current = open()?;
         barter_tour(&mut current, |_, _| {})?;
         assert_ne!(current.play.hero().bag, c.play.hero().bag);
-        assert_eq!(current.verify_replay(&current.export_replay()?)?.digest(), current.digest());
+        assert_eq!(
+            current.verify_replay(&current.export_replay()?)?.digest(),
+            current.digest()
+        );
         Ok(())
     }
 
@@ -821,15 +893,22 @@ mod tests {
         let project = Project::mount(&root)?;
         let open = || Campaign::open(&root, &project, project.showcase, Some("1867"));
         let mut stop = 0;
-        let mut tape = crate::hyper_play::navigation::production_tour(&mut open()?, |game, label| {
-            if label == "workshop" {
-                stop = game.tick;
-            }
-        })?;
+        let mut tape =
+            crate::hyper_play::navigation::production_tour(&mut open()?, |game, label| {
+                if label == "workshop" {
+                    stop = game.tick;
+                }
+            })?;
         assert_ne!(stop, 0);
         tape.truncate(stop as usize);
-        tape.push(Command { buttons: SPRINT | CONFIRM, ..Default::default() });
-        tape.push(Command { slot: 4, ..Default::default() });
+        tape.push(Command {
+            buttons: SPRINT | CONFIRM,
+            ..Default::default()
+        });
+        tape.push(Command {
+            slot: 4,
+            ..Default::default()
+        });
         let mut old = open()?;
         let mut now = open()?;
         old.batch_delivery_from = u32::MAX;
@@ -858,7 +937,10 @@ mod tests {
         legacy.step(Command::default())?;
         now.step(Command::default())?;
         assert_eq!(legacy.play.hero().xp, now.play.hero().xp);
-        assert_eq!(legacy.verify_replay(&legacy.export_replay()?)?.digest(),legacy.digest());
+        assert_eq!(
+            legacy.verify_replay(&legacy.export_replay()?)?.digest(),
+            legacy.digest()
+        );
         Ok(())
     }
 
@@ -885,7 +967,10 @@ mod tests {
         snap.queue_v1 = None;
         let mut resumed = old.verify_replay(&serde_json::to_vec(&snap).unwrap())?;
         assert_eq!(resumed.queue_from, stop);
-        resumed.step(Command { buttons: SPRINT | ALTERNATE, ..Default::default() })?;
+        resumed.step(Command {
+            buttons: SPRINT | ALTERNATE,
+            ..Default::default()
+        })?;
         let rows = resumed.play.rows();
         assert_eq!(rows[0].0, "Crafting queue");
         assert_eq!(rows.len(), 2);
@@ -1071,7 +1156,10 @@ fn mounted_world_line_preserves_legacy_stream() -> Result<(), String> {
             stops.push(c.tick as usize);
         }
     })?;
-    assert_eq!(fresh.verify_replay(&fresh.export_replay()?)?.digest(), fresh.digest());
+    assert_eq!(
+        fresh.verify_replay(&fresh.export_replay()?)?.digest(),
+        fresh.digest()
+    );
     let mut old = open()?;
     old.world_line_from = u32::MAX;
     for &cmd in &tape[..stops[0]] {
@@ -1079,7 +1167,10 @@ fn mounted_world_line_preserves_legacy_stream() -> Result<(), String> {
     }
     assert!(old.play.walking());
     let mut bytes: Snapshot = serde_json::from_slice(&old.export_replay()?).unwrap();
-    assert!(old.verify_replay(&serde_json::to_vec(&bytes).unwrap()).is_err());
+    assert!(
+        old.verify_replay(&serde_json::to_vec(&bytes).unwrap())
+            .is_err()
+    );
     bytes.world_line_v1 = None;
     let mut migrated = old.verify_replay(&serde_json::to_vec(&bytes).unwrap())?;
     assert_eq!(migrated.world_line_from, old.tick);

@@ -1,0 +1,239 @@
+{
+ "base_samples": [
+  {
+   "bones": 171,
+   "bounds_cm": {
+    "extent": [
+     30.5,
+     30.5,
+     80.0
+    ],
+    "origin": [
+     0.5,
+     0.5,
+     80.0
+    ]
+   },
+   "lod0_vertices": 3,
+   "lod_count": 4,
+   "path": "/Game/CitySampleCrowd/Character/Male/NormalWeight/Meshes/m_tal_nrw_base",
+   "skeleton": "SK_Base"
+  }
+ ],
+ "bodies": [
+  {
+   "bones": 150,
+   "bounds_cm": {
+    "extent": [
+     55.385948181152344,
+     8.14102554321289,
+     9.362937927246094
+    ],
+    "origin": [
+     0.0,
+     19.874469757080078,
+     98.75232696533203
+    ]
+   },
+   "lod0_sections": 1,
+   "lod0_vertices": 10648,
+   "lod_count": 4,
+   "materials": 1,
+   "morph_targets": [],
+   "path": "/Game/CitySampleCrowd/Character/Male/NormalWeight/Meshes/m_tal_nrw_body",
+   "skeleton": "metahuman_base_skel"
+  },
+  {
+   "bones": 150,
+   "bounds_cm": {
+    "extent": [
+     56.49299621582031,
+     8.198293685913086,
+     9.370174407958984
+    ],
+    "origin": [
+     3.814697265625e-06,
+     19.92664337158203,
+     97.72215270996094
+    ]
+   },
+   "lod0_sections": 1,
+   "lod0_vertices": 10648,
+   "lod_count": 4,
+   "materials": 1,
+   "morph_targets": [],
+   "path": "/Game/CitySampleCrowd/Character/Male/OverWeight/Meshes/m_tal_ovw_body",
+   "skeleton": "metahuman_base_skel"
+  },
+  {
+   "bones": 150,
+   "bounds_cm": {
+    "extent": [
+     52.97714614868164,
+     8.144241333007812,
+     9.349224090576172
+    ],
+    "origin": [
+     0.0,
+     20.59576416015625,
+     97.86735534667969
+    ]
+   },
+   "lod0_sections": 1,
+   "lod0_vertices": 10648,
+   "lod_count": 4,
+   "materials": 1,
+   "morph_targets": [],
+   "path": "/Game/CitySampleCrowd/Character/Male/UnderWeight/Meshes/m_tal_unw_body",
+   "skeleton": "metahuman_base_skel"
+  },
+  {
+   "bones": 150,
+   "bounds_cm": {
+    "extent": [
+     47.918617248535156,
+     7.115703582763672,
+     9.103607177734375
+    ],
+    "origin": [
+     0.0,
+     16.24356460571289,
+     93.07389831542969
+    ]
+   },
+   "lod0_sections": 1,
+   "lod0_vertices": 10942,
+   "lod_count": 4,
+   "materials": 1,
+   "morph_targets": [],
+   "path": "/Game/CitySampleCrowd/Character/Female/NormalWeight/Meshes/f_tal_nrw_body",
+   "skeleton": "metahuman_base_skel"
+  },
+  {
+   "bones": 150,
+   "bounds_cm": {
+    "extent": [
+     48.10947799682617,
+     6.538562774658203,
+     8.60284423828125
+    ],
+    "origin": [
+     0.0,
+     17.24825668334961,
+     92.04611206054688
+    ]
+   },
+   "lod0_sections": 1,
+   "lod0_vertices": 10647,
+   "lod_count": 4,
+   "materials": 1,
+   "morph_targets": [],
+   "path": "/Game/CitySampleCrowd/Character/Female/OverWeight/Meshes/f_tal_ovw_body",
+   "skeleton": "metahuman_base_skel"
+  },
+  {
+   "bones": 150,
+   "bounds_cm": {
+    "extent": [
+     47.54274368286133,
+     6.536417007446289,
+     8.60226821899414
+    ],
+    "origin": [
+     0.0,
+     17.229454040527344,
+     91.62730407714844
+    ]
+   },
+   "lod0_sections": 1,
+   "lod0_vertices": 10658,
+   "lod_count": 4,
+   "materials": 1,
+   "morph_targets": [],
+   "path": "/Game/CitySampleCrowd/Character/Female/UnderWeight/Meshes/f_tal_unw_body",
+   "skeleton": "metahuman_base_skel"
+  }
+ ],
+ "engine": "5.9.0-61469031+++UE5+Release-5.9",
+ "faces": {
+  "all_12_have_same_bounds": true,
+  "all_12_loaded": true,
+  "bounds": {
+   "extent": [
+    14.939729690551758,
+    10.479615211486816,
+    17.665809631347656
+   ],
+   "origin": [
+    -9.5367431640625e-07,
+    2.1563119888305664,
+    141.92276000976562
+   ],
+   "sphere_radius": 25.3987930449184
+  },
+  "material_slots_each": 15,
+  "morph_target_count_each": 2,
+  "sampled_lod_counts": [
+   {
+    "bones": 892,
+    "lod0_sections": 9,
+    "lod0_vertices": 34944,
+    "lod_count": 8,
+    "materials": 15,
+    "morph_targets": [
+     "Frosty_ovw",
+     "Frosty_unw"
+    ],
+    "path": "/Game/CitySampleCrowd/Character/Female/f_001/Face/f_001_nrw_FaceMesh"
+   },
+   {
+    "bones": 892,
+    "lod0_sections": 9,
+    "lod0_vertices": 34937,
+    "lod_count": 8,
+    "materials": 15,
+    "morph_targets": [
+     "Frosty_ovw",
+     "Frosty_unw"
+    ],
+    "path": "/Game/CitySampleCrowd/Character/Male/m_001/Face/m_001_nrw_FaceMesh"
+   }
+  ],
+  "sampled_note": "LOD0 sections/vertices/bones were measured only for these two sampled faces; all 12 loaded with the same 2 morph targets, 15 material slots and bounds."
+ },
+ "groom_group_counts_sample": {
+  "hair_groups_cards": 8,
+  "hair_groups_lod": 1,
+  "hair_groups_materials": 3,
+  "hair_groups_meshes": 3,
+  "hair_groups_rendering": 1,
+  "note": "lengths of editor properties read with get_editor_property; not decoded geometry counts",
+  "path": "/Game/CitySampleCrowd/Character/Female/f_001/Hair/Hair/Hair_S_Coil"
+ },
+ "limitations": [
+  "No rendering was done; all probes used -nullrhi.",
+  "Joint/bone counts are list_bones entries from the reference skeleton of the mesh, not a claim about every runtime LOD.",
+  "Bounds are UE BoxSphereBounds (cm); they are AABBs, not height or anthropometric measurements.",
+  "The full 12-face LOD count was not re-measured; only the two sampled faces report LOD counts.",
+  "The typo path f_tal_nrw_buttonDown_tie_vest_blazer does not exist (that variant is male-only) and was not loaded."
+ ],
+ "note": "UE loads were read-only through a throwaway project with Content/CitySampleCrowd symlinked to the local reference root. The package header inventory is the primary evidence; this file records optional editor measurements.",
+ "probe": "UnrealEditor-Cmd /tmp/citycrowd_probe/CityCrowdProbe.uproject -run=pythonscript -script=... -unattended -nullrhi",
+ "schema": "city-crowd-reference-ue59-load/v1",
+ "static_card_samples": [
+  {
+   "lod0_sections": 1,
+   "lod0_triangles": 31948,
+   "lod0_vertices": 29798,
+   "lod_count": 1,
+   "path": "/Game/CitySampleCrowd/Character/Female/f_001/Hair/Hair/Hair_S_Coil_CardsMesh_Group0_LOD0"
+  },
+  {
+   "lod0_sections": 1,
+   "lod0_triangles": 848,
+   "lod0_vertices": 530,
+   "lod_count": 1,
+   "path": "/Game/CitySampleCrowd/Character/Female/f_001/Hair/Helmets/Hair_S_Coil_Helmet_LOD5"
+  }
+ ]
+}

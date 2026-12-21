@@ -1,0 +1,21 @@
+input,unit,reference,causeway_lifted,basis
+wheelbase,mm,2984.5,2984.5,GM p18
+roof,mm,1864.36,2094.51,GM and nominal game offset
+tyre_radius,mm,366.75,444.5,unloaded nominal
+suspension_lift,mm,0,152.4,virtual
+track,mm,1616,1742,inferred
+wheel_size,in,15x6,17x9,factory and custom proxy
+axle_ratio,both,3.08,3.73,factory and game gearing to offset taller tires
+drive,dry,2H,2H,game choice
+drive,loose,4H,4H,game choice
+steer_limit,deg,30,30,study lock
+corner_wheel_rate_F,kN/m,42,46,tuning proposal
+corner_wheel_rate_R,kN/m,31,34,tuning proposal before helper
+helper_engagement,mm,65,75,tuning proposal
+extra_rear_rate,kN/m,16,20,tuning proposal
+damper_compression_F,Ns/m,2400,2850,tuning proposal
+damper_rebound_F,Ns/m,3900,4350,tuning proposal
+damper_compression_R,Ns/m,1750,2000,tuning proposal
+damper_rebound_R,Ns/m,2600,3050,tuning proposal
+damper_eye_limits,mm,unknown,405-710,virtual design
+curb_mass,lb,4502,pending,GM p18 standard equipment only

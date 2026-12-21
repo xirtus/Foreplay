@@ -1,0 +1,1 @@
+{"FileVersion":3,"EngineAssociation":"5.9","Modules":[{"Name":"WardrobeProbe","Type":"Editor","LoadingPhase":"PostDefault"}],"Plugins":[{"Name":"MetaHumanCharacter","Enabled":true},{"Name":"ChaosClothAsset","Enabled":true},{"Name":"ChaosOutfitAsset","Enabled":true}]}

@@ -1,0 +1,14 @@
+{
+  "process_id": 85502,
+  "prior_process_id": 83391,
+  "parked_position_error_m": 0.0,
+  "parked_rotation_error_rad": 0.0,
+  "matching_projection_texels": 65536,
+  "restored_cells": 4456,
+  "surface": {
+    "rut_m": 0.0626,
+    "shear": 0.86198217,
+    "pigment": 0.6302281,
+    "retained_water_m": 0.050836
+  }
+}

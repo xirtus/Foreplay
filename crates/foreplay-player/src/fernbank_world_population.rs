@@ -242,9 +242,9 @@ impl PopulationZone {
         match self {
             Self::CoastalBay => "Coastal Bay",
             Self::WaterfallCliff => "Waterfall Cliff",
-            Self::VoyagerArena => "Voyager Tactical Arena",
-            Self::CitySampleHighway => "CitySample Highway",
-            Self::XTrickyPeak => "X-Tricky Alpine Peak",
+            Self::VoyagerArena => "Sisko Tactical Arena",
+            Self::CitySampleHighway => "Coastal Highway",
+            Self::XTrickyPeak => "Alpine Peak",
             Self::SkatePlaza => "Coastal Skate Plaza",
         }
     }
@@ -1040,7 +1040,7 @@ pub fn is_road_or_track_corridor(x: f32, z: f32) -> bool {
         return true;
     }
 
-    // 8. X-Tricky Alpine Peak downhill ski run & kicker chute.
+    // 8. Alpine Peak downhill ski run & kicker chute.
     let xtr_dx = x - XTRICKY_PEAK_ORIGIN[0];
     let xtr_dz = z - XTRICKY_PEAK_ORIGIN[2];
     let dn_len = (0.24_f32 * 0.24 + 0.97 * 0.97).sqrt();

@@ -5,10 +5,12 @@
 //! Basis, Quaternion, Plane, AABB, and Node/SceneTree/Object methods.
 
 use crate::callable::GdCallable;
-use crate::types::{typeof_code, type_string};
+use crate::types::{map_type_tag, type_string, typeof_code};
 use foreplay_ir::{IrNode, IrValue};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
 use std::sync::LazyLock;
 
 /// Complete documentation model for a GDScript built-in function or type method.
@@ -41,6 +43,8 @@ pub static CATALOG: LazyLock<Vec<GdBuiltinDoc>> = LazyLock::new(|| {
     // 1. Global & @GlobalScope Math / Utility Functions (~85 entries)
     // =========================================================================
     v.push(doc!("sin", None, "sin(angle_rad: float) -> float", "float", "Returns the sine of angle in radians."));
+    v.push(doc!("preload", None, "preload(path: String) -> Resource", "Resource", "Preloads a resource at script parse time and caches it."));
+    v.push(doc!("load", None, "load(path: String) -> Resource", "Resource", "Loads a resource dynamically at runtime via the active resource resolver."));
     v.push(doc!("cos", None, "cos(angle_rad: float) -> float", "float", "Returns the cosine of angle in radians."));
     v.push(doc!("tan", None, "tan(angle_rad: float) -> float", "float", "Returns the tangent of angle in radians."));
     v.push(doc!("asin", None, "asin(x: float) -> float", "float", "Returns the arc sine in radians."));
@@ -544,162 +548,107 @@ pub fn builtin_catalog() -> &'static [GdBuiltinDoc] {
     &CATALOG
 }
 
+static BUILTIN_NAME_SET: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+    CATALOG.iter().map(|b| b.name.as_str()).collect()
+});
+
+static BUILTIN_BY_NAME: LazyLock<HashMap<&'static str, Vec<&'static GdBuiltinDoc>>> =
+    LazyLock::new(|| {
+        let mut map: HashMap<&'static str, Vec<&'static GdBuiltinDoc>> =
+            HashMap::with_capacity(CATALOG.len());
+        for b in CATALOG.iter() {
+            map.entry(b.name.as_str()).or_default().push(b);
+        }
+        map
+    });
+
+/// O(1) check whether `name` matches any built-in function or method in [`CATALOG`].
+#[inline]
+#[must_use]
+pub fn is_known_builtin(name: &str) -> bool {
+    BUILTIN_NAME_SET.contains(name)
+}
+
+/// O(1) lookup for the primary [`GdBuiltinDoc`] entry matching `name`.
+#[inline]
+#[must_use]
+pub fn find_builtin_doc(name: &str) -> Option<&'static GdBuiltinDoc> {
+    BUILTIN_BY_NAME
+        .get(name)
+        .and_then(|entries| entries.first().copied())
+}
+
+/// O(1) lookup returning all [`GdBuiltinDoc`] overloads/receivers matching `name`.
+#[inline]
+#[must_use]
+pub fn builtin_docs_for_name(name: &str) -> &'static [&'static GdBuiltinDoc] {
+    BUILTIN_BY_NAME.get(name).map_or(&[], Vec::as_slice)
+}
+
 /// Evaluates a global built-in function by name.
 pub fn eval_global_builtin(
     name: &str,
     args: &[IrValue],
     logs: &mut Vec<String>,
 ) -> Option<Result<IrValue, String>> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let f = |i| to_f64_arg(args, i);
+    let i = |idx| to_i64_arg(args, idx);
     match name {
-        "sin" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(v.sin())))
-        }
-        "cos" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(v.cos())))
-        }
-        "tan" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(v.tan())))
-        }
-        "asin" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(v.asin())))
-        }
-        "acos" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(v.acos())))
-        }
-        "atan" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(v.atan())))
-        }
-        "atan2" => {
-            let y = to_f64_arg(args, 0);
-            let x = to_f64_arg(args, 1);
-            Some(Ok(IrValue::F64(y.atan2(x))))
-        }
-        "sinh" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(v.sinh())))
-        }
-        "cosh" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(v.cosh())))
-        }
-        "tanh" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(v.tanh())))
-        }
-        "sqrt" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(v.sqrt())))
-        }
-        "pow" => {
-            let b = to_f64_arg(args, 0);
-            let e = to_f64_arg(args, 1);
-            Some(Ok(IrValue::F64(b.powf(e))))
-        }
-        "exp" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(v.exp())))
-        }
-        "log" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(v.ln())))
-        }
-        "abs" | "absf" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(v.abs())))
-        }
-        "absi" => {
-            let i = to_i64_arg(args, 0);
-            Some(Ok(IrValue::I64(i.abs())))
-        }
+        "sin" => Some(Ok(IrValue::F64(f(0).sin()))),
+        "cos" => Some(Ok(IrValue::F64(f(0).cos()))),
+        "tan" => Some(Ok(IrValue::F64(f(0).tan()))),
+        "asin" => Some(Ok(IrValue::F64(f(0).asin()))),
+        "acos" => Some(Ok(IrValue::F64(f(0).acos()))),
+        "atan" => Some(Ok(IrValue::F64(f(0).atan()))),
+        "atan2" => Some(Ok(IrValue::F64(f(0).atan2(f(1))))),
+        "sinh" => Some(Ok(IrValue::F64(f(0).sinh()))),
+        "cosh" => Some(Ok(IrValue::F64(f(0).cosh()))),
+        "tanh" => Some(Ok(IrValue::F64(f(0).tanh()))),
+        "sqrt" => Some(Ok(IrValue::F64(f(0).sqrt()))),
+        "pow" => Some(Ok(IrValue::F64(f(0).powf(f(1))))),
+        "exp" => Some(Ok(IrValue::F64(f(0).exp()))),
+        "log" => Some(Ok(IrValue::F64(f(0).ln()))),
+        "abs" | "absf" => Some(Ok(IrValue::F64(f(0).abs()))),
+        "absi" => Some(Ok(IrValue::I64(i(0).abs()))),
         "sign" | "signf" => {
-            let v = to_f64_arg(args, 0);
-            let res = if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 };
-            Some(Ok(IrValue::F64(res)))
+            let v = f(0);
+            Some(Ok(IrValue::F64(if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 })))
         }
-        "signi" => {
-            let i = to_i64_arg(args, 0);
-            let res = if i > 0 { 1 } else if i < 0 { -1 } else { 0 };
-            Some(Ok(IrValue::I64(res)))
-        }
-        "floor" | "floorf" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(v.floor())))
-        }
-        "floori" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::I64(v.floor() as i64)))
-        }
-        "ceil" | "ceilf" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(v.ceil())))
-        }
-        "ceili" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::I64(v.ceil() as i64)))
-        }
-        "round" | "roundf" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(v.round())))
-        }
-        "roundi" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::I64(v.round() as i64)))
-        }
-        "clamp" | "clampf" => {
-            let v = to_f64_arg(args, 0);
-            let min = to_f64_arg(args, 1);
-            let max = to_f64_arg(args, 2);
-            Some(Ok(IrValue::F64(v.clamp(min, max))))
-        }
-        "clampi" => {
-            let v = to_i64_arg(args, 0);
-            let min = to_i64_arg(args, 1);
-            let max = to_i64_arg(args, 2);
-            Some(Ok(IrValue::I64(v.clamp(min, max))))
-        }
+        "signi" => Some(Ok(IrValue::I64(i(0).signum()))),
+        "floor" | "floorf" => Some(Ok(IrValue::F64(f(0).floor()))),
+        "floori" => Some(Ok(IrValue::I64(f(0).floor() as i64))),
+        "ceil" | "ceilf" => Some(Ok(IrValue::F64(f(0).ceil()))),
+        "ceili" => Some(Ok(IrValue::I64(f(0).ceil() as i64))),
+        "round" | "roundf" => Some(Ok(IrValue::F64(f(0).round()))),
+        "roundi" => Some(Ok(IrValue::I64(f(0).round() as i64))),
+        "clamp" | "clampf" => Some(Ok(IrValue::F64(f(0).clamp(f(1), f(2))))),
+        "clampi" => Some(Ok(IrValue::I64(i(0).clamp(i(1), i(2))))),
         "lerp" | "lerpf" => {
-            let a = to_f64_arg(args, 0);
-            let b = to_f64_arg(args, 1);
-            let t = to_f64_arg(args, 2);
+            let (a, b, t) = (f(0), f(1), f(2));
             Some(Ok(IrValue::F64(a + (b - a) * t)))
         }
         "lerp_angle" => {
-            let a = to_f64_arg(args, 0);
-            let b = to_f64_arg(args, 1);
-            let t = to_f64_arg(args, 2);
+            let (a, b, t) = (f(0), f(1), f(2));
             let diff = (b - a).rem_euclid(std::f64::consts::TAU);
             let shortest = (2.0 * diff).rem_euclid(std::f64::consts::TAU) - diff;
             Some(Ok(IrValue::F64(a + shortest * t)))
         }
         "inverse_lerp" => {
-            let from = to_f64_arg(args, 0);
-            let to = to_f64_arg(args, 1);
-            let weight = to_f64_arg(args, 2);
-            if (to - from).abs() < 1e-15 {
-                Some(Ok(IrValue::F64(0.0)))
+            let (from, to, weight) = (f(0), f(1), f(2));
+            Some(Ok(IrValue::F64(if (to - from).abs() < 1e-15 {
+                0.0
             } else {
-                Some(Ok(IrValue::F64((weight - from) / (to - from))))
-            }
+                (weight - from) / (to - from)
+            })))
         }
         "remap" => {
-            let val = to_f64_arg(args, 0);
-            let istart = to_f64_arg(args, 1);
-            let istop = to_f64_arg(args, 2);
-            let ostart = to_f64_arg(args, 3);
-            let ostop = to_f64_arg(args, 4);
+            let (val, istart, istop, ostart, ostop) = (f(0), f(1), f(2), f(3), f(4));
             let t = if (istop - istart).abs() < 1e-15 { 0.0 } else { (val - istart) / (istop - istart) };
             Some(Ok(IrValue::F64(ostart + (ostop - ostart) * t)))
         }
         "smoothstep" => {
-            let from = to_f64_arg(args, 0);
-            let to = to_f64_arg(args, 1);
-            let x = to_f64_arg(args, 2);
+            let (from, to, x) = (f(0), f(1), f(2));
             let t = if (to - from).abs() < 1e-15 {
                 0.0
             } else {
@@ -708,208 +657,88 @@ pub fn eval_global_builtin(
             Some(Ok(IrValue::F64(t * t * (3.0 - 2.0 * t))))
         }
         "move_toward" => {
-            let from = to_f64_arg(args, 0);
-            let to = to_f64_arg(args, 1);
-            let delta = to_f64_arg(args, 2);
-            if (to - from).abs() <= delta {
-                Some(Ok(IrValue::F64(to)))
+            let (from, to, delta) = (f(0), f(1), f(2));
+            Some(Ok(IrValue::F64(if (to - from).abs() <= delta {
+                to
             } else {
-                Some(Ok(IrValue::F64(from + (to - from).signum() * delta)))
-            }
+                from + (to - from).signum() * delta
+            })))
         }
         "rotate_toward" => {
-            let from = to_f64_arg(args, 0);
-            let to = to_f64_arg(args, 1);
-            let delta = to_f64_arg(args, 2);
-            let diff = (b_angle_diff(from, to)).abs();
-            if diff <= delta {
-                Some(Ok(IrValue::F64(to)))
+            let (from, to, delta) = (f(0), f(1), f(2));
+            let diff = b_angle_diff(from, to);
+            Some(Ok(IrValue::F64(if diff.abs() <= delta {
+                to
             } else {
-                let step = (b_angle_diff(from, to)).signum() * delta;
-                Some(Ok(IrValue::F64(from + step)))
-            }
+                from + diff.signum() * delta
+            })))
         }
         "snapped" | "snappedf" => {
-            let val = to_f64_arg(args, 0);
-            let step = to_f64_arg(args, 1);
-            if step != 0.0 {
-                Some(Ok(IrValue::F64((val / step).round() * step)))
-            } else {
-                Some(Ok(IrValue::F64(val)))
-            }
+            let (val, step) = (f(0), f(1));
+            Some(Ok(IrValue::F64(if step != 0.0 { (val / step).round() * step } else { val })))
         }
         "snappedi" => {
-            let val = to_i64_arg(args, 0);
-            let step = to_i64_arg(args, 1);
-            if step != 0 {
-                Some(Ok(IrValue::I64(((val as f64 / step as f64).round() as i64) * step)))
+            let (val, step) = (i(0), i(1));
+            Some(Ok(IrValue::I64(if step != 0 {
+                ((val as f64 / step as f64).round() as i64) * step
             } else {
-                Some(Ok(IrValue::I64(val)))
-            }
+                val
+            })))
         }
         "wrap" | "wrapf" => {
-            let val = to_f64_arg(args, 0);
-            let min = to_f64_arg(args, 1);
-            let max = to_f64_arg(args, 2);
+            let (val, min, max) = (f(0), f(1), f(2));
             let range = max - min;
-            let res = if range != 0.0 {
-                min + (val - min).rem_euclid(range)
-            } else {
-                min
-            };
-            Some(Ok(IrValue::F64(res)))
+            Some(Ok(IrValue::F64(if range != 0.0 { min + (val - min).rem_euclid(range) } else { min })))
         }
         "wrapi" => {
-            let val = to_i64_arg(args, 0);
-            let min = to_i64_arg(args, 1);
-            let max = to_i64_arg(args, 2);
+            let (val, min, max) = (i(0), i(1), i(2));
             let range = max - min;
-            let res = if range != 0 {
-                min + (val - min).rem_euclid(range)
-            } else {
-                min
-            };
-            Some(Ok(IrValue::I64(res)))
+            Some(Ok(IrValue::I64(if range != 0 { min + (val - min).rem_euclid(range) } else { min })))
         }
         "pingpong" => {
-            let val = to_f64_arg(args, 0);
-            let len = to_f64_arg(args, 1);
-            if len != 0.0 {
+            let (val, len) = (f(0), f(1));
+            Some(Ok(IrValue::F64(if len != 0.0 {
                 let cycle = 2.0 * len;
                 let m = val.rem_euclid(cycle);
-                let res = if m < len { m } else { cycle - m };
-                Some(Ok(IrValue::F64(res)))
+                if m < len { m } else { cycle - m }
             } else {
-                Some(Ok(IrValue::F64(0.0)))
-            }
+                0.0
+            })))
         }
-        "fmod" => {
-            let a = to_f64_arg(args, 0);
-            let b = to_f64_arg(args, 1);
-            Some(Ok(IrValue::F64(a % b)))
-        }
-        "fposmod" => {
-            let a = to_f64_arg(args, 0);
-            let b = to_f64_arg(args, 1);
-            Some(Ok(IrValue::F64(a.rem_euclid(b))))
-        }
-        "posmod" => {
-            let a = to_i64_arg(args, 0);
-            let b = to_i64_arg(args, 1);
-            Some(Ok(IrValue::I64(a.rem_euclid(b))))
-        }
-        "deg_to_rad" => {
-            let deg = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(deg.to_radians())))
-        }
-        "rad_to_deg" => {
-            let rad = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(rad.to_degrees())))
-        }
-        "linear_to_db" => {
-            let lin = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(lin.log10() * 20.0)))
-        }
-        "db_to_linear" => {
-            let db = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(10.0_f64.powf(db / 20.0))))
-        }
-        "is_nan" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::Bool(v.is_nan())))
-        }
-        "is_inf" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::Bool(v.is_infinite())))
-        }
-        "is_finite" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::Bool(v.is_finite())))
-        }
-        "is_zero_approx" => {
-            let v = to_f64_arg(args, 0);
-            Some(Ok(IrValue::Bool(v.abs() < 1e-6)))
-        }
-        "is_equal_approx" => {
-            let a = to_f64_arg(args, 0);
-            let b = to_f64_arg(args, 1);
-            Some(Ok(IrValue::Bool((a - b).abs() < 1e-6)))
-        }
-        "min" | "minf" => {
-            let a = to_f64_arg(args, 0);
-            let b = to_f64_arg(args, 1);
-            Some(Ok(IrValue::F64(a.min(b))))
-        }
-        "max" | "maxf" => {
-            let a = to_f64_arg(args, 0);
-            let b = to_f64_arg(args, 1);
-            Some(Ok(IrValue::F64(a.max(b))))
-        }
-        "mini" => {
-            let a = to_i64_arg(args, 0);
-            let b = to_i64_arg(args, 1);
-            Some(Ok(IrValue::I64(a.min(b))))
-        }
-        "maxi" => {
-            let a = to_i64_arg(args, 0);
-            let b = to_i64_arg(args, 1);
-            Some(Ok(IrValue::I64(a.max(b))))
-        }
+        "fmod" => Some(Ok(IrValue::F64(f(0) % f(1)))),
+        "fposmod" => Some(Ok(IrValue::F64(f(0).rem_euclid(f(1))))),
+        "posmod" => Some(Ok(IrValue::I64(i(0).rem_euclid(i(1))))),
+        "deg_to_rad" => Some(Ok(IrValue::F64(f(0).to_radians()))),
+        "rad_to_deg" => Some(Ok(IrValue::F64(f(0).to_degrees()))),
+        "linear_to_db" => Some(Ok(IrValue::F64(f(0).log10() * 20.0))),
+        "db_to_linear" => Some(Ok(IrValue::F64(10.0_f64.powf(f(0) / 20.0)))),
+        "is_nan" => Some(Ok(IrValue::Bool(f(0).is_nan()))),
+        "is_inf" => Some(Ok(IrValue::Bool(f(0).is_infinite()))),
+        "is_finite" => Some(Ok(IrValue::Bool(f(0).is_finite()))),
+        "is_zero_approx" => Some(Ok(IrValue::Bool(f(0).abs() < 1e-6))),
+        "is_equal_approx" => Some(Ok(IrValue::Bool((f(0) - f(1)).abs() < 1e-6))),
+        "min" | "minf" => Some(Ok(IrValue::F64(f(0).min(f(1))))),
+        "max" | "maxf" => Some(Ok(IrValue::F64(f(0).max(f(1))))),
+        "mini" => Some(Ok(IrValue::I64(i(0).min(i(1))))),
+        "maxi" => Some(Ok(IrValue::I64(i(0).max(i(1))))),
         "randi" => {
-            static SEED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1234567);
-            let s = SEED.fetch_update(std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed, |v| {
-                Some(v.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407))
-            }).unwrap_or(0);
-            let val = (s >> 32) as i64;
-            Some(Ok(IrValue::I64(val.abs())))
+            static SEED: AtomicU64 = AtomicU64::new(1234567);
+            let s = SEED.fetch_update(Ordering::Relaxed, Ordering::Relaxed, lcg_next).unwrap_or(0);
+            Some(Ok(IrValue::I64(((s >> 32) as i64).abs())))
         }
         "randf" => {
-            static SEED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(7654321);
-            let s = SEED.fetch_update(std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed, |v| {
-                Some(v.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407))
-            }).unwrap_or(0);
-            let val = ((s >> 32) as f64) / (u32::MAX as f64);
-            Some(Ok(IrValue::F64(val)))
+            static SEED: AtomicU64 = AtomicU64::new(7654321);
+            let s = SEED.fetch_update(Ordering::Relaxed, Ordering::Relaxed, lcg_next).unwrap_or(0);
+            Some(Ok(IrValue::F64(((s >> 32) as f64) / (u32::MAX as f64))))
         }
-        "randf_range" => {
-            let from = to_f64_arg(args, 0);
-            let to = to_f64_arg(args, 1);
-            let mid = from + (to - from) * 0.5;
-            Some(Ok(IrValue::F64(mid)))
-        }
-        "randi_range" => {
-            let from = to_i64_arg(args, 0);
-            let to = to_i64_arg(args, 1);
-            Some(Ok(IrValue::I64((from + to) / 2)))
-        }
-        "typeof" => {
-            let val = args.first().unwrap_or(&IrValue::Nil);
-            Some(Ok(IrValue::I64(typeof_code(val))))
-        }
-        "type_string" => {
-            let code = to_i64_arg(args, 0);
-            Some(Ok(IrValue::String(type_string(code).to_string())))
-        }
-        "str" => {
-            let s = args
-                .iter()
-                .map(ir_to_string)
-                .collect::<Vec<_>>()
-                .join("");
-            Some(Ok(IrValue::String(s)))
-        }
-        "int" => {
-            let i = to_i64_arg(args, 0);
-            Some(Ok(IrValue::I64(i)))
-        }
-        "float" => {
-            let f = to_f64_arg(args, 0);
-            Some(Ok(IrValue::F64(f)))
-        }
-        "bool" => {
-            let b = to_bool_arg(args, 0);
-            Some(Ok(IrValue::Bool(b)))
-        }
+        "randf_range" => Some(Ok(IrValue::F64(f(0) + (f(1) - f(0)) * 0.5))),
+        "randi_range" => Some(Ok(IrValue::I64((i(0) + i(1)) / 2))),
+        "typeof" => Some(Ok(IrValue::I64(typeof_code(args.first().unwrap_or(&IrValue::Nil))))),
+        "type_string" => Some(Ok(IrValue::String(type_string(i(0)).to_string()))),
+        "str" => Some(Ok(IrValue::String(join_ir_args(args, "")))),
+        "int" => Some(Ok(IrValue::I64(i(0)))),
+        "float" => Some(Ok(IrValue::F64(f(0)))),
+        "bool" => Some(Ok(IrValue::Bool(to_bool_arg(args, 0)))),
         "len" => match args.first() {
             Some(IrValue::String(s)) => Some(Ok(IrValue::I64(s.len() as i64))),
             Some(IrValue::Array(a)) => Some(Ok(IrValue::I64(a.len() as i64))),
@@ -917,16 +746,14 @@ pub fn eval_global_builtin(
             _ => Some(Ok(IrValue::I64(0))),
         },
         "range" => {
-            let (start, end, step) = if args.len() == 1 {
-                (0, to_i64_arg(args, 0), 1)
-            } else if args.len() == 2 {
-                (to_i64_arg(args, 0), to_i64_arg(args, 1), 1)
-            } else if args.len() >= 3 {
-                (to_i64_arg(args, 0), to_i64_arg(args, 1), to_i64_arg(args, 2).max(1))
-            } else {
-                (0, 0, 1)
+            let (start, end, step) = match args.len() {
+                0 => (0, 0, 1),
+                1 => (0, i(0), 1),
+                2 => (i(0), i(1), 1),
+                _ => (i(0), i(1), i(2).max(1)),
             };
-            let mut arr = Vec::new();
+            let count = if end > start { ((end - start + step - 1) / step) as usize } else { 0 };
+            let mut arr = Vec::with_capacity(count);
             let mut cur = start;
             while cur < end {
                 arr.push(IrValue::I64(cur));
@@ -935,7 +762,7 @@ pub fn eval_global_builtin(
             Some(Ok(IrValue::Array(arr)))
         }
         "hash" => {
-            let s = ir_to_string(args.first().unwrap_or(&IrValue::Nil));
+            let s = ir_as_cow_str(args.first().unwrap_or(&IrValue::Nil));
             let mut h: u64 = 5381;
             for b in s.bytes() {
                 h = ((h << 5).wrapping_add(h)).wrapping_add(b as u64);
@@ -943,40 +770,162 @@ pub fn eval_global_builtin(
             Some(Ok(IrValue::I64((h & 0x7FFFFFFF) as i64)))
         }
         "prints" => {
-            let msg = args.iter().map(ir_to_string).collect::<Vec<_>>().join(" ");
-            logs.push(msg);
+            logs.push(join_ir_args(args, " "));
             Some(Ok(IrValue::Nil))
         }
         "printt" => {
-            let msg = args.iter().map(ir_to_string).collect::<Vec<_>>().join("\t");
-            logs.push(msg);
+            logs.push(join_ir_args(args, "\t"));
             Some(Ok(IrValue::Nil))
         }
         "printerr" | "push_warning" | "push_error" => {
-            let msg = args.iter().map(ir_to_string).collect::<Vec<_>>().join(" ");
-            logs.push(format!("[{name}] {msg}"));
+            let mut out = String::with_capacity(name.len() + 3 + args.len() * 8);
+            let _ = write!(out, "[{name}] ");
+            append_joined_ir_args(&mut out, args, " ");
+            logs.push(out);
             Some(Ok(IrValue::Nil))
         }
         "assert" => {
-            let cond = to_bool_arg(args, 0);
-            if !cond {
-                let msg = if args.len() > 1 {
-                    ir_to_string(&args[1])
-                } else {
-                    "Assertion failed".to_string()
-                };
-                Some(Err(format!("Assertion failed: {msg}")))
-            } else {
+            if to_bool_arg(args, 0) {
                 Some(Ok(IrValue::Nil))
+            } else {
+                let msg = args.get(1).map_or_else(|| "Assertion failed".to_string(), ir_to_string);
+                Some(Err(format!("Assertion failed: {msg}")))
             }
         }
         _ => None,
     }
 }
 
-/// Evaluates a method invocation on an `IrValue` receiver.
+/// Evaluates a method invocation on an `IrValue` receiver, handling in-place
+/// mutating `Array`/`Map` methods before delegating read-only methods to
+/// [`eval_method_ref`].
 pub fn eval_method(
     receiver: &mut IrValue,
+    method: &str,
+    args: &[IrValue],
+) -> Option<Result<IrValue, String>> {
+    match receiver {
+        IrValue::Array(arr) => match method {
+            "push_back" | "append" => {
+                if let Some(v) = args.first() {
+                    arr.push(v.clone());
+                }
+                return Some(Ok(IrValue::Nil));
+            }
+            "push_front" => {
+                if let Some(v) = args.first() {
+                    arr.insert(0, v.clone());
+                }
+                return Some(Ok(IrValue::Nil));
+            }
+            "append_array" => {
+                if let Some(IrValue::Array(other)) = args.first() {
+                    arr.extend(other.iter().cloned());
+                }
+                return Some(Ok(IrValue::Nil));
+            }
+            "pop_back" => return Some(Ok(arr.pop().unwrap_or(IrValue::Nil))),
+            "pop_front" => {
+                return Some(Ok(if arr.is_empty() {
+                    IrValue::Nil
+                } else {
+                    arr.remove(0)
+                }));
+            }
+            "pop_at" => {
+                let idx = to_i64_arg(args, 0);
+                return Some(Ok(if idx >= 0 && (idx as usize) < arr.len() {
+                    arr.remove(idx as usize)
+                } else {
+                    IrValue::Nil
+                }));
+            }
+            "insert" => {
+                let idx = to_i64_arg(args, 0).max(0) as usize;
+                let val = args.get(1).cloned().unwrap_or(IrValue::Nil);
+                if idx <= arr.len() {
+                    arr.insert(idx, val);
+                } else {
+                    arr.push(val);
+                }
+                return Some(Ok(IrValue::I64(0)));
+            }
+            "remove_at" => {
+                let idx = to_i64_arg(args, 0);
+                if idx >= 0 && (idx as usize) < arr.len() {
+                    arr.remove(idx as usize);
+                }
+                return Some(Ok(IrValue::Nil));
+            }
+            "erase" => {
+                if let Some(target) = args.first()
+                    && let Some(pos) = arr.iter().position(|x| x == target)
+                {
+                    arr.remove(pos);
+                }
+                return Some(Ok(IrValue::Nil));
+            }
+            "clear" => {
+                arr.clear();
+                return Some(Ok(IrValue::Nil));
+            }
+            "reverse" => {
+                arr.reverse();
+                return Some(Ok(IrValue::Nil));
+            }
+            "sort" => {
+                arr.sort_by(|a, b| {
+                    val_to_f64(a)
+                        .partial_cmp(&val_to_f64(b))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+                return Some(Ok(IrValue::Nil));
+            }
+            "fill" => {
+                let val = args.first().cloned().unwrap_or(IrValue::Nil);
+                for it in arr.iter_mut() {
+                    *it = val.clone();
+                }
+                return Some(Ok(IrValue::Nil));
+            }
+            "resize" => {
+                let new_size = to_i64_arg(args, 0).max(0) as usize;
+                arr.resize(new_size, IrValue::Nil);
+                return Some(Ok(IrValue::I64(0)));
+            }
+            _ => {}
+        },
+        IrValue::Map(m) if map_type_tag(m) != Some("Callable") => match method {
+            "erase" => {
+                let k = ir_as_cow_str(args.first().unwrap_or(&IrValue::Nil));
+                return Some(Ok(IrValue::Bool(m.remove(k.as_ref()).is_some())));
+            }
+            "clear" => {
+                m.clear();
+                return Some(Ok(IrValue::Nil));
+            }
+            "merge" => {
+                if let Some(IrValue::Map(other)) = args.first() {
+                    let overwrite = to_bool_arg(args, 1);
+                    for (k, v) in other {
+                        if overwrite || !m.contains_key(k) {
+                            m.insert(k.clone(), v.clone());
+                        }
+                    }
+                }
+                return Some(Ok(IrValue::Nil));
+            }
+            _ => {}
+        },
+        _ => {}
+    }
+    eval_method_ref(receiver, method, args)
+}
+
+/// Evaluates a non-mutating built-in method on a borrowed `IrValue` receiver
+/// without cloning the receiver container.
+pub fn eval_method_ref(
+    receiver: &IrValue,
     method: &str,
     args: &[IrValue],
 ) -> Option<Result<IrValue, String>> {
@@ -987,18 +936,28 @@ pub fn eval_method(
             "to_upper" => Some(Ok(IrValue::String(s.to_uppercase()))),
             "to_lower" => Some(Ok(IrValue::String(s.to_lowercase()))),
             "capitalize" => {
-                let words: Vec<String> = s
-                    .replace('_', " ")
-                    .split_whitespace()
-                    .map(|w| {
-                        let mut c = w.chars();
-                        match c.next() {
-                            None => String::new(),
-                            Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                let mut out = String::with_capacity(s.len());
+                let mut new_word = true;
+                let mut wrote_any = false;
+                for ch in s.chars() {
+                    if ch == '_' || ch.is_whitespace() {
+                        new_word = true;
+                    } else {
+                        if new_word {
+                            if wrote_any {
+                                out.push(' ');
+                            }
+                            for uc in ch.to_uppercase() {
+                                out.push(uc);
+                            }
+                            new_word = false;
+                            wrote_any = true;
+                        } else {
+                            out.push(ch);
                         }
-                    })
-                    .collect();
-                Some(Ok(IrValue::String(words.join(" "))))
+                    }
+                }
+                Some(Ok(IrValue::String(out)))
             }
             "to_snake_case" => {
                 let mut out = String::new();
@@ -1042,52 +1001,52 @@ pub fn eval_method(
             }
             "strip_edges" => Some(Ok(IrValue::String(s.trim().to_string()))),
             "lstrip" => {
-                let pat = args.first().map(ir_to_string).unwrap_or_default();
-                Some(Ok(IrValue::String(s.trim_start_matches(pat.as_str()).to_string())))
+                let pat = arg_cow_str(args, 0);
+                Some(Ok(IrValue::String(s.trim_start_matches(pat.as_ref()).to_string())))
             }
             "rstrip" => {
-                let pat = args.first().map(ir_to_string).unwrap_or_default();
-                Some(Ok(IrValue::String(s.trim_end_matches(pat.as_str()).to_string())))
+                let pat = arg_cow_str(args, 0);
+                Some(Ok(IrValue::String(s.trim_end_matches(pat.as_ref()).to_string())))
             }
             "trim_prefix" => {
-                let pat = args.first().map(ir_to_string).unwrap_or_default();
-                Some(Ok(IrValue::String(s.strip_prefix(pat.as_str()).unwrap_or(s).to_string())))
+                let pat = arg_cow_str(args, 0);
+                Some(Ok(IrValue::String(s.strip_prefix(pat.as_ref()).unwrap_or(s).to_string())))
             }
             "trim_suffix" => {
-                let pat = args.first().map(ir_to_string).unwrap_or_default();
-                Some(Ok(IrValue::String(s.strip_suffix(pat.as_str()).unwrap_or(s).to_string())))
+                let pat = arg_cow_str(args, 0);
+                Some(Ok(IrValue::String(s.strip_suffix(pat.as_ref()).unwrap_or(s).to_string())))
             }
             "begins_with" => {
-                let pat = args.first().map(ir_to_string).unwrap_or_default();
-                Some(Ok(IrValue::Bool(s.starts_with(&pat))))
+                let pat = arg_cow_str(args, 0);
+                Some(Ok(IrValue::Bool(s.starts_with(pat.as_ref()))))
             }
             "ends_with" => {
-                let pat = args.first().map(ir_to_string).unwrap_or_default();
-                Some(Ok(IrValue::Bool(s.ends_with(&pat))))
+                let pat = arg_cow_str(args, 0);
+                Some(Ok(IrValue::Bool(s.ends_with(pat.as_ref()))))
             }
             "contains" => {
-                let pat = args.first().map(ir_to_string).unwrap_or_default();
-                Some(Ok(IrValue::Bool(s.contains(&pat))))
+                let pat = arg_cow_str(args, 0);
+                Some(Ok(IrValue::Bool(s.contains(pat.as_ref()))))
             }
             "find" => {
-                let pat = args.first().map(ir_to_string).unwrap_or_default();
-                let idx = s.find(&pat).map(|i| i as i64).unwrap_or(-1);
+                let pat = arg_cow_str(args, 0);
+                let idx = s.find(pat.as_ref()).map(|i| i as i64).unwrap_or(-1);
                 Some(Ok(IrValue::I64(idx)))
             }
             "rfind" => {
-                let pat = args.first().map(ir_to_string).unwrap_or_default();
-                let idx = s.rfind(&pat).map(|i| i as i64).unwrap_or(-1);
+                let pat = arg_cow_str(args, 0);
+                let idx = s.rfind(pat.as_ref()).map(|i| i as i64).unwrap_or(-1);
                 Some(Ok(IrValue::I64(idx)))
             }
             "count" => {
-                let pat = args.first().map(ir_to_string).unwrap_or_default();
-                let c = if pat.is_empty() { 0 } else { s.matches(&pat).count() as i64 };
+                let pat = arg_cow_str(args, 0);
+                let c = if pat.is_empty() { 0 } else { s.matches(pat.as_ref()).count() as i64 };
                 Some(Ok(IrValue::I64(c)))
             }
             "replace" => {
-                let what = args.first().map(ir_to_string).unwrap_or_default();
-                let forwhat = args.get(1).map(ir_to_string).unwrap_or_default();
-                Some(Ok(IrValue::String(s.replace(&what, &forwhat))))
+                let what = arg_cow_str(args, 0);
+                let forwhat = arg_cow_str(args, 1);
+                Some(Ok(IrValue::String(s.replace(what.as_ref(), forwhat.as_ref()))))
             }
             "substr" => {
                 let from = to_i64_arg(args, 0).max(0) as usize;
@@ -1116,21 +1075,19 @@ pub fn eval_method(
                 Some(Ok(IrValue::String(s[start..].to_string())))
             }
             "split" => {
-                let delim = args.first().map(ir_to_string).unwrap_or_default();
+                let delim = arg_cow_str(args, 0);
                 let parts: Vec<IrValue> = if delim.is_empty() {
                     s.chars().map(|c| IrValue::String(c.to_string())).collect()
                 } else {
-                    s.split(&delim).map(|p| IrValue::String(p.to_string())).collect()
+                    s.split(delim.as_ref())
+                        .map(|p| IrValue::String(p.to_string()))
+                        .collect()
                 };
                 Some(Ok(IrValue::Array(parts)))
             }
             "join" => {
                 let parts = match args.first() {
-                    Some(IrValue::Array(arr)) => arr
-                        .iter()
-                        .map(ir_to_string)
-                        .collect::<Vec<_>>()
-                        .join(s),
+                    Some(IrValue::Array(arr)) => join_ir_args(arr, s),
                     _ => String::new(),
                 };
                 Some(Ok(IrValue::String(parts)))
@@ -1161,7 +1118,7 @@ pub fn eval_method(
                 Some(Ok(IrValue::String(base.to_string())))
             }
             "path_join" => {
-                let file = args.first().map(ir_to_string).unwrap_or_default();
+                let file = arg_cow_str(args, 0);
                 let joined = format!("{}/{}", s.trim_end_matches('/'), file.trim_start_matches('/'));
                 Some(Ok(IrValue::String(joined)))
             }
@@ -1170,69 +1127,6 @@ pub fn eval_method(
         IrValue::Array(arr) => match method {
             "size" => Some(Ok(IrValue::I64(arr.len() as i64))),
             "is_empty" => Some(Ok(IrValue::Bool(arr.is_empty()))),
-            "push_back" | "append" => {
-                if let Some(v) = args.first() {
-                    arr.push(v.clone());
-                }
-                Some(Ok(IrValue::Nil))
-            }
-            "push_front" => {
-                if let Some(v) = args.first() {
-                    arr.insert(0, v.clone());
-                }
-                Some(Ok(IrValue::Nil))
-            }
-            "append_array" => {
-                if let Some(IrValue::Array(other)) = args.first() {
-                    arr.extend(other.clone());
-                }
-                Some(Ok(IrValue::Nil))
-            }
-            "pop_back" => Some(Ok(arr.pop().unwrap_or(IrValue::Nil))),
-            "pop_front" => {
-                if arr.is_empty() {
-                    Some(Ok(IrValue::Nil))
-                } else {
-                    Some(Ok(arr.remove(0)))
-                }
-            }
-            "pop_at" => {
-                let idx = to_i64_arg(args, 0);
-                if idx >= 0 && (idx as usize) < arr.len() {
-                    Some(Ok(arr.remove(idx as usize)))
-                } else {
-                    Some(Ok(IrValue::Nil))
-                }
-            }
-            "insert" => {
-                let idx = to_i64_arg(args, 0).max(0) as usize;
-                let val = args.get(1).cloned().unwrap_or(IrValue::Nil);
-                if idx <= arr.len() {
-                    arr.insert(idx, val);
-                } else {
-                    arr.push(val);
-                }
-                Some(Ok(IrValue::I64(0)))
-            }
-            "remove_at" => {
-                let idx = to_i64_arg(args, 0);
-                if idx >= 0 && (idx as usize) < arr.len() {
-                    arr.remove(idx as usize);
-                }
-                Some(Ok(IrValue::Nil))
-            }
-            "erase" => {
-                if let Some(target) = args.first()
-                    && let Some(pos) = arr.iter().position(|x| x == target)
-                {
-                    arr.remove(pos);
-                }
-                Some(Ok(IrValue::Nil))
-            }
-            "clear" => {
-                arr.clear();
-                Some(Ok(IrValue::Nil))
-            }
             "has" => {
                 let target = args.first().unwrap_or(&IrValue::Nil);
                 Some(Ok(IrValue::Bool(arr.contains(target))))
@@ -1266,35 +1160,33 @@ pub fn eval_method(
                 }
             }
             "duplicate" => Some(Ok(IrValue::Array(arr.clone()))),
-            "reverse" => {
-                arr.reverse();
-                Some(Ok(IrValue::Nil))
-            }
-            "sort" => {
-                arr.sort_by(|a, b| {
-                    let fa = to_f64_arg(std::slice::from_ref(a), 0);
-                    let fb = to_f64_arg(std::slice::from_ref(b), 0);
-                    fa.partial_cmp(&fb).unwrap_or(std::cmp::Ordering::Equal)
-                });
-                Some(Ok(IrValue::Nil))
-            }
             "min" => {
-                let mut min_val = arr.first().cloned().unwrap_or(IrValue::Nil);
-                for it in arr.iter().skip(1) {
-                    if to_f64_arg(std::slice::from_ref(it), 0) < to_f64_arg(std::slice::from_ref(&min_val), 0) {
-                        min_val = it.clone();
+                let Some(mut best) = arr.first() else {
+                    return Some(Ok(IrValue::Nil));
+                };
+                let mut best_f = val_to_f64(best);
+                for it in &arr[1..] {
+                    let f = val_to_f64(it);
+                    if f < best_f {
+                        best = it;
+                        best_f = f;
                     }
                 }
-                Some(Ok(min_val))
+                Some(Ok(best.clone()))
             }
             "max" => {
-                let mut max_val = arr.first().cloned().unwrap_or(IrValue::Nil);
-                for it in arr.iter().skip(1) {
-                    if to_f64_arg(std::slice::from_ref(it), 0) > to_f64_arg(std::slice::from_ref(&max_val), 0) {
-                        max_val = it.clone();
+                let Some(mut best) = arr.first() else {
+                    return Some(Ok(IrValue::Nil));
+                };
+                let mut best_f = val_to_f64(best);
+                for it in &arr[1..] {
+                    let f = val_to_f64(it);
+                    if f > best_f {
+                        best = it;
+                        best_f = f;
                     }
                 }
-                Some(Ok(max_val))
+                Some(Ok(best.clone()))
             }
             "front" => Some(Ok(arr.first().cloned().unwrap_or(IrValue::Nil))),
             "back" => Some(Ok(arr.last().cloned().unwrap_or(IrValue::Nil))),
@@ -1304,18 +1196,6 @@ pub fn eval_method(
                 } else {
                     Some(Ok(arr[arr.len() / 2].clone()))
                 }
-            }
-            "fill" => {
-                let val = args.first().cloned().unwrap_or(IrValue::Nil);
-                for it in arr.iter_mut() {
-                    *it = val.clone();
-                }
-                Some(Ok(IrValue::Nil))
-            }
-            "resize" => {
-                let new_size = to_i64_arg(args, 0).max(0) as usize;
-                arr.resize(new_size, IrValue::Nil);
-                Some(Ok(IrValue::I64(0)))
             }
             "has_all" => {
                 if let Some(IrValue::Array(req)) = args.first() {
@@ -1329,7 +1209,7 @@ pub fn eval_method(
         },
         IrValue::Map(m) => {
             // Check if it's a Callable
-            if m.get("__type__") == Some(&IrValue::String("Callable".into())) {
+            if map_type_tag(m) == Some("Callable") {
                 match method {
                     "is_valid" => Some(Ok(IrValue::Bool(true))),
                     "bind" => {
@@ -1347,21 +1227,25 @@ pub fn eval_method(
                     "size" => Some(Ok(IrValue::I64(m.len() as i64))),
                     "is_empty" => Some(Ok(IrValue::Bool(m.is_empty()))),
                     "has" => {
-                        let k = ir_to_string(args.first().unwrap_or(&IrValue::Nil));
-                        Some(Ok(IrValue::Bool(m.contains_key(&k))))
+                        let k = ir_as_cow_str(args.first().unwrap_or(&IrValue::Nil));
+                        Some(Ok(IrValue::Bool(m.contains_key(k.as_ref()))))
                     }
                     "has_all" => {
                         if let Some(IrValue::Array(keys)) = args.first() {
-                            let all_p = keys.iter().all(|k| m.contains_key(&ir_to_string(k)));
+                            let all_p = keys
+                                .iter()
+                                .all(|k| m.contains_key(ir_as_cow_str(k).as_ref()));
                             Some(Ok(IrValue::Bool(all_p)))
                         } else {
                             Some(Ok(IrValue::Bool(false)))
                         }
                     }
                     "get" => {
-                        let k = ir_to_string(args.first().unwrap_or(&IrValue::Nil));
-                        let def = args.get(1).cloned().unwrap_or(IrValue::Nil);
-                        Some(Ok(m.get(&k).cloned().unwrap_or(def)))
+                        let k = ir_as_cow_str(args.first().unwrap_or(&IrValue::Nil));
+                        let found = m.get(k.as_ref()).cloned();
+                        Some(Ok(found
+                            .or_else(|| args.get(1).cloned())
+                            .unwrap_or(IrValue::Nil)))
                     }
                     "keys" => {
                         let ks: Vec<IrValue> = m.keys().map(|k| IrValue::String(k.clone())).collect();
@@ -1370,26 +1254,6 @@ pub fn eval_method(
                     "values" => {
                         let vs: Vec<IrValue> = m.values().cloned().collect();
                         Some(Ok(IrValue::Array(vs)))
-                    }
-                    "erase" => {
-                        let k = ir_to_string(args.first().unwrap_or(&IrValue::Nil));
-                        let existed = m.remove(&k).is_some();
-                        Some(Ok(IrValue::Bool(existed)))
-                    }
-                    "clear" => {
-                        m.clear();
-                        Some(Ok(IrValue::Nil))
-                    }
-                    "merge" => {
-                        if let Some(IrValue::Map(other)) = args.first() {
-                            let overwrite = to_bool_arg(args, 1);
-                            for (k, v) in other {
-                                if overwrite || !m.contains_key(k) {
-                                    m.insert(k.clone(), v.clone());
-                                }
-                            }
-                        }
-                        Some(Ok(IrValue::Nil))
                     }
                     "merged" => {
                         let mut copy = m.clone();
@@ -1413,158 +1277,30 @@ pub fn eval_method(
                 }
             }
         }
-        IrValue::Vec2([x, y]) => match method {
-            "length" => Some(Ok(IrValue::F64(((*x as f64).powi(2) + (*y as f64).powi(2)).sqrt()))),
-            "length_squared" => Some(Ok(IrValue::F64((*x as f64).powi(2) + (*y as f64).powi(2)))),
-            "normalized" => {
-                let l = ((*x as f64).powi(2) + (*y as f64).powi(2)).sqrt() as f32;
-                if l > 0.0 {
-                    Some(Ok(IrValue::Vec2([*x / l, *y / l])))
-                } else {
-                    Some(Ok(IrValue::Vec2([0.0, 0.0])))
-                }
-            }
-            "distance_to" => {
-                let other = to_vec2_arg(args, 0);
-                let dx = (*x - other[0]) as f64;
-                let dy = (*y - other[1]) as f64;
-                Some(Ok(IrValue::F64((dx * dx + dy * dy).sqrt())))
-            }
-            "direction_to" => {
-                let other = to_vec2_arg(args, 0);
-                let dx = other[0] - *x;
-                let dy = other[1] - *y;
-                let l = (dx * dx + dy * dy).sqrt();
-                if l > 0.0 {
-                    Some(Ok(IrValue::Vec2([dx / l, dy / l])))
-                } else {
-                    Some(Ok(IrValue::Vec2([0.0, 0.0])))
-                }
-            }
-            "dot" => {
-                let other = to_vec2_arg(args, 0);
-                Some(Ok(IrValue::F64((*x * other[0] + *y * other[1]) as f64)))
-            }
+        IrValue::Vec2(v) => match method {
             "cross" => {
-                let other = to_vec2_arg(args, 0);
-                Some(Ok(IrValue::F64((*x * other[1] - *y * other[0]) as f64)))
+                let o = to_vec2_arg(args, 0);
+                Some(Ok(IrValue::F64((v[0] * o[1] - v[1] * o[0]) as f64)))
             }
-            "angle" => Some(Ok(IrValue::F64((*y as f64).atan2(*x as f64)))),
+            "angle" => Some(Ok(IrValue::F64((v[1] as f64).atan2(v[0] as f64)))),
             "rotated" => {
-                let phi = to_f64_arg(args, 0) as f32;
-                let (sin, cos) = phi.sin_cos();
-                Some(Ok(IrValue::Vec2([*x * cos - *y * sin, *x * sin + *y * cos])))
+                let (sin, cos) = (to_f64_arg(args, 0) as f32).sin_cos();
+                Some(Ok(IrValue::Vec2([v[0] * cos - v[1] * sin, v[0] * sin + v[1] * cos])))
             }
-            "orthogonal" => Some(Ok(IrValue::Vec2([-*y, *x]))),
-            "lerp" => {
-                let other = to_vec2_arg(args, 0);
-                let w = to_f64_arg(args, 1) as f32;
-                Some(Ok(IrValue::Vec2([*x + (other[0] - *x) * w, *y + (other[1] - *y) * w])))
-            }
-            "move_toward" => {
-                let other = to_vec2_arg(args, 0);
-                let delta = to_f64_arg(args, 1) as f32;
-                let dx = other[0] - *x;
-                let dy = other[1] - *y;
-                let dist = (dx * dx + dy * dy).sqrt();
-                if dist <= delta || dist == 0.0 {
-                    Some(Ok(IrValue::Vec2(other)))
-                } else {
-                    Some(Ok(IrValue::Vec2([*x + dx / dist * delta, *y + dy / dist * delta])))
-                }
-            }
-            "abs" => Some(Ok(IrValue::Vec2([x.abs(), y.abs()]))),
-            "floor" => Some(Ok(IrValue::Vec2([x.floor(), y.floor()]))),
-            "ceil" => Some(Ok(IrValue::Vec2([x.ceil(), y.ceil()]))),
-            "round" => Some(Ok(IrValue::Vec2([x.round(), y.round()]))),
-            "aspect" => {
-                if *y != 0.0 {
-                    Some(Ok(IrValue::F64((*x / *y) as f64)))
-                } else {
-                    Some(Ok(IrValue::F64(0.0)))
-                }
-            }
-            _ => None,
+            "orthogonal" => Some(Ok(IrValue::Vec2([-v[1], v[0]]))),
+            "aspect" => Some(Ok(IrValue::F64(if v[1] != 0.0 { (v[0] / v[1]) as f64 } else { 0.0 }))),
+            _ => eval_vec_method(*v, method, args, to_vec2_arg, IrValue::Vec2),
         },
-        IrValue::Vec3([x, y, z]) => match method {
-            "length" => {
-                let sq = (*x as f64).powi(2) + (*y as f64).powi(2) + (*z as f64).powi(2);
-                Some(Ok(IrValue::F64(sq.sqrt())))
-            }
-            "length_squared" => {
-                let sq = (*x as f64).powi(2) + (*y as f64).powi(2) + (*z as f64).powi(2);
-                Some(Ok(IrValue::F64(sq)))
-            }
-            "normalized" => {
-                let l = ((*x as f64).powi(2) + (*y as f64).powi(2) + (*z as f64).powi(2)).sqrt() as f32;
-                if l > 0.0 {
-                    Some(Ok(IrValue::Vec3([*x / l, *y / l, *z / l])))
-                } else {
-                    Some(Ok(IrValue::Vec3([0.0, 0.0, 0.0])))
-                }
-            }
-            "distance_to" => {
-                let o = to_vec3_arg(args, 0);
-                let dx = (*x - o[0]) as f64;
-                let dy = (*y - o[1]) as f64;
-                let dz = (*z - o[2]) as f64;
-                Some(Ok(IrValue::F64((dx * dx + dy * dy + dz * dz).sqrt())))
-            }
-            "direction_to" => {
-                let o = to_vec3_arg(args, 0);
-                let dx = o[0] - *x;
-                let dy = o[1] - *y;
-                let dz = o[2] - *z;
-                let l = (dx * dx + dy * dy + dz * dz).sqrt();
-                if l > 0.0 {
-                    Some(Ok(IrValue::Vec3([dx / l, dy / l, dz / l])))
-                } else {
-                    Some(Ok(IrValue::Vec3([0.0, 0.0, 0.0])))
-                }
-            }
-            "dot" => {
-                let o = to_vec3_arg(args, 0);
-                Some(Ok(IrValue::F64((*x * o[0] + *y * o[1] + *z * o[2]) as f64)))
-            }
+        IrValue::Vec3(v) => match method {
             "cross" => {
                 let o = to_vec3_arg(args, 0);
                 Some(Ok(IrValue::Vec3([
-                    *y * o[2] - *z * o[1],
-                    *z * o[0] - *x * o[2],
-                    *x * o[1] - *y * o[0],
+                    v[1] * o[2] - v[2] * o[1],
+                    v[2] * o[0] - v[0] * o[2],
+                    v[0] * o[1] - v[1] * o[0],
                 ])))
             }
-            "lerp" => {
-                let o = to_vec3_arg(args, 0);
-                let w = to_f64_arg(args, 1) as f32;
-                Some(Ok(IrValue::Vec3([
-                    *x + (o[0] - *x) * w,
-                    *y + (o[1] - *y) * w,
-                    *z + (o[2] - *z) * w,
-                ])))
-            }
-            "move_toward" => {
-                let o = to_vec3_arg(args, 0);
-                let delta = to_f64_arg(args, 1) as f32;
-                let dx = o[0] - *x;
-                let dy = o[1] - *y;
-                let dz = o[2] - *z;
-                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-                if dist <= delta || dist == 0.0 {
-                    Some(Ok(IrValue::Vec3(o)))
-                } else {
-                    Some(Ok(IrValue::Vec3([
-                        *x + dx / dist * delta,
-                        *y + dy / dist * delta,
-                        *z + dz / dist * delta,
-                    ])))
-                }
-            }
-            "abs" => Some(Ok(IrValue::Vec3([x.abs(), y.abs(), z.abs()]))),
-            "floor" => Some(Ok(IrValue::Vec3([x.floor(), y.floor(), z.floor()]))),
-            "ceil" => Some(Ok(IrValue::Vec3([x.ceil(), y.ceil(), z.ceil()]))),
-            "round" => Some(Ok(IrValue::Vec3([x.round(), y.round(), z.round()]))),
-            _ => None,
+            _ => eval_vec_method(*v, method, args, to_vec3_arg, IrValue::Vec3),
         },
         IrValue::Color([r, g, b, a]) => match method {
             "lightened" => {
@@ -1620,24 +1356,26 @@ pub fn eval_node_builtin(
         "get_path" => Some(Ok(IrValue::NodePath(format!("/root/{}", node.name)))),
         "get_class" => Some(Ok(IrValue::String(node.class_name.clone()))),
         "is_class" => {
-            let cls = args.first().map(ir_to_string).unwrap_or_default();
-            Some(Ok(IrValue::Bool(node.class_name == cls || cls == "Node" || cls == "Object")))
+            let cls = arg_cow_str(args, 0);
+            Some(Ok(IrValue::Bool(
+                node.class_name == cls.as_ref() || cls == "Node" || cls == "Object",
+            )))
         }
         "add_to_group" => {
-            let grp = args.first().map(ir_to_string).unwrap_or_default();
-            if !node.groups.contains(&grp) {
-                node.groups.push(grp);
+            let grp = arg_cow_str(args, 0);
+            if !node.groups.iter().any(|g| g == grp.as_ref()) {
+                node.groups.push(grp.into_owned());
             }
             Some(Ok(IrValue::Nil))
         }
         "remove_from_group" => {
-            let grp = args.first().map(ir_to_string).unwrap_or_default();
-            node.groups.retain(|g| g != &grp);
+            let grp = arg_cow_str(args, 0);
+            node.groups.retain(|g| g != grp.as_ref());
             Some(Ok(IrValue::Nil))
         }
         "is_in_group" => {
-            let grp = args.first().map(ir_to_string).unwrap_or_default();
-            Some(Ok(IrValue::Bool(node.groups.contains(&grp))))
+            let grp = arg_cow_str(args, 0);
+            Some(Ok(IrValue::Bool(node.groups.iter().any(|g| g == grp.as_ref()))))
         }
         "get_groups" => {
             let gs: Vec<IrValue> = node.groups.iter().map(|g| IrValue::String(g.clone())).collect();
@@ -1648,6 +1386,15 @@ pub fn eval_node_builtin(
             let sig_args = if args.len() > 1 { args[1..].to_vec() } else { Vec::new() };
             signals.push((sig_name, sig_args));
             Some(Ok(IrValue::Nil))
+        }
+        "get_node" | "get_node_or_null" => {
+            let path = args.first().map(ir_to_string).unwrap_or_default();
+            let node_name = path.rsplit('/').next().unwrap_or(&path).to_string();
+            let mut map = BTreeMap::new();
+            map.insert("__type__".to_string(), IrValue::String("Node".into()));
+            map.insert("name".to_string(), IrValue::String(node_name));
+            map.insert("path".to_string(), IrValue::String(path));
+            Some(Ok(IrValue::Map(map)))
         }
         "get_tree" => {
             let mut map = BTreeMap::new();
@@ -1666,15 +1413,22 @@ pub fn eval_node_builtin(
 }
 
 // Helpers
-fn to_f64_arg(args: &[IrValue], idx: usize) -> f64 {
-    match args.get(idx) {
-        Some(IrValue::F64(f)) => *f,
-        Some(IrValue::I64(i)) => *i as f64,
-        Some(IrValue::String(s)) => s.trim().parse::<f64>().unwrap_or(0.0),
+#[inline]
+fn val_to_f64(val: &IrValue) -> f64 {
+    match val {
+        IrValue::F64(f) => *f,
+        IrValue::I64(i) => *i as f64,
+        IrValue::String(s) => s.trim().parse::<f64>().unwrap_or(0.0),
         _ => 0.0,
     }
 }
 
+#[inline]
+fn to_f64_arg(args: &[IrValue], idx: usize) -> f64 {
+    args.get(idx).map_or(0.0, val_to_f64)
+}
+
+#[inline]
 fn to_i64_arg(args: &[IrValue], idx: usize) -> i64 {
     match args.get(idx) {
         Some(IrValue::I64(i)) => *i,
@@ -1684,6 +1438,7 @@ fn to_i64_arg(args: &[IrValue], idx: usize) -> i64 {
     }
 }
 
+#[inline]
 fn to_bool_arg(args: &[IrValue], idx: usize) -> bool {
     match args.get(idx) {
         Some(IrValue::Bool(b)) => *b,
@@ -1694,6 +1449,7 @@ fn to_bool_arg(args: &[IrValue], idx: usize) -> bool {
     }
 }
 
+#[inline]
 fn to_vec2_arg(args: &[IrValue], idx: usize) -> [f32; 2] {
     match args.get(idx) {
         Some(IrValue::Vec2(v)) => *v,
@@ -1701,6 +1457,7 @@ fn to_vec2_arg(args: &[IrValue], idx: usize) -> [f32; 2] {
     }
 }
 
+#[inline]
 fn to_vec3_arg(args: &[IrValue], idx: usize) -> [f32; 3] {
     match args.get(idx) {
         Some(IrValue::Vec3(v)) => *v,
@@ -1708,29 +1465,179 @@ fn to_vec3_arg(args: &[IrValue], idx: usize) -> [f32; 3] {
     }
 }
 
+#[inline]
+fn arg_cow_str(args: &[IrValue], idx: usize) -> Cow<'_, str> {
+    match args.get(idx) {
+        Some(v) => ir_as_cow_str(v),
+        None => Cow::Borrowed(""),
+    }
+}
+
+/// Borrows string-typed `IrValue` variants without allocation, formatting others on demand.
+#[inline]
+pub(crate) fn ir_as_cow_str(val: &IrValue) -> Cow<'_, str> {
+    match val {
+        IrValue::String(s) => Cow::Borrowed(s.as_str()),
+        IrValue::Nil => Cow::Borrowed("null"),
+        IrValue::Bool(true) => Cow::Borrowed("true"),
+        IrValue::Bool(false) => Cow::Borrowed("false"),
+        other => Cow::Owned(ir_to_string(other)),
+    }
+}
+
+/// Appends the string form of `val` directly into `out` without intermediate `Vec`/`String` allocations.
+pub(crate) fn write_ir_string(out: &mut String, val: &IrValue) {
+    match val {
+        IrValue::String(s) => out.push_str(s),
+        IrValue::I64(i) => {
+            let _ = write!(out, "{i}");
+        }
+        IrValue::F64(f) => {
+            let _ = write!(out, "{f}");
+        }
+        IrValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        IrValue::Nil => out.push_str("null"),
+        IrValue::Vec2([x, y]) => {
+            let _ = write!(out, "Vector2({x}, {y})");
+        }
+        IrValue::Vec3([x, y, z]) => {
+            let _ = write!(out, "Vector3({x}, {y}, {z})");
+        }
+        IrValue::Color([r, g, b, a]) => {
+            let _ = write!(out, "Color({r}, {g}, {b}, {a})");
+        }
+        IrValue::Array(arr) => {
+            out.push('[');
+            append_joined_ir_args(out, arr, ", ");
+            out.push(']');
+        }
+        IrValue::Map(m) => {
+            if map_type_tag(m) == Some("Callable") {
+                out.push_str("Callable(");
+                if let Some(method) = m.get("method") {
+                    write_ir_string(out, method);
+                }
+                out.push(')');
+            } else {
+                out.push('{');
+                for (i, (k, v)) in m.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    let _ = write!(out, "\"{k}\": ");
+                    write_ir_string(out, v);
+                }
+                out.push('}');
+            }
+        }
+        other => {
+            let _ = write!(out, "{other:?}");
+        }
+    }
+}
+
+pub(crate) fn append_joined_ir_args(out: &mut String, args: &[IrValue], sep: &str) {
+    for (i, arg) in args.iter().enumerate() {
+        if i > 0 {
+            out.push_str(sep);
+        }
+        write_ir_string(out, arg);
+    }
+}
+
+pub(crate) fn join_ir_args(args: &[IrValue], sep: &str) -> String {
+    let mut out = String::with_capacity(args.len() * 8);
+    append_joined_ir_args(&mut out, args, sep);
+    out
+}
+
 pub fn ir_to_string(val: &IrValue) -> String {
     match val {
         IrValue::String(s) => s.clone(),
-        IrValue::I64(i) => i.to_string(),
-        IrValue::F64(f) => f.to_string(),
-        IrValue::Bool(b) => b.to_string(),
-        IrValue::Nil => "null".into(),
-        IrValue::Vec2([x, y]) => format!("Vector2({x}, {y})"),
-        IrValue::Vec3([x, y, z]) => format!("Vector3({x}, {y}, {z})"),
-        IrValue::Color([r, g, b, a]) => format!("Color({r}, {g}, {b}, {a})"),
-        IrValue::Array(arr) => {
-            let items: Vec<String> = arr.iter().map(ir_to_string).collect();
-            format!("[{}]", items.join(", "))
+        IrValue::Nil => "null".to_owned(),
+        IrValue::Bool(b) => (if *b { "true" } else { "false" }).to_owned(),
+        _ => {
+            let mut out = String::new();
+            write_ir_string(&mut out, val);
+            out
         }
-        IrValue::Map(m) => {
-            if m.get("__type__") == Some(&IrValue::String("Callable".into())) {
-                format!("Callable({})", m.get("method").map(ir_to_string).unwrap_or_default())
+    }
+}
+
+#[inline]
+fn lcg_next(v: u64) -> Option<u64> {
+    Some(v.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407))
+}
+
+fn eval_vec_method<const N: usize>(
+    v: [f32; N],
+    method: &str,
+    args: &[IrValue],
+    get_other: fn(&[IrValue], usize) -> [f32; N],
+    wrap: fn([f32; N]) -> IrValue,
+) -> Option<Result<IrValue, String>> {
+    match method {
+        "length" => {
+            let sq: f64 = v.iter().map(|&c| (c as f64) * (c as f64)).sum();
+            Some(Ok(IrValue::F64(sq.sqrt())))
+        }
+        "length_squared" => {
+            let sq: f64 = v.iter().map(|&c| (c as f64) * (c as f64)).sum();
+            Some(Ok(IrValue::F64(sq)))
+        }
+        "normalized" => {
+            let sq: f64 = v.iter().map(|&c| (c as f64) * (c as f64)).sum();
+            let l = sq.sqrt() as f32;
+            let out = if l > 0.0 {
+                std::array::from_fn(|i| v[i] / l)
             } else {
-                let items: Vec<String> = m.iter().map(|(k, v)| format!("\"{k}\": {}", ir_to_string(v))).collect();
-                format!("{{{}}}", items.join(", "))
-            }
+                [0.0; N]
+            };
+            Some(Ok(wrap(out)))
         }
-        other => format!("{other:?}"),
+        "distance_to" => {
+            let o = get_other(args, 0);
+            let sq: f64 = (0..N).map(|i| { let d = (v[i] - o[i]) as f64; d * d }).sum();
+            Some(Ok(IrValue::F64(sq.sqrt())))
+        }
+        "direction_to" => {
+            let o = get_other(args, 0);
+            let diff: [f32; N] = std::array::from_fn(|i| o[i] - v[i]);
+            let l = diff.iter().map(|&d| d * d).sum::<f32>().sqrt();
+            let out = if l > 0.0 {
+                std::array::from_fn(|i| diff[i] / l)
+            } else {
+                [0.0; N]
+            };
+            Some(Ok(wrap(out)))
+        }
+        "dot" => {
+            let o = get_other(args, 0);
+            let sum: f32 = (0..N).map(|i| v[i] * o[i]).sum();
+            Some(Ok(IrValue::F64(sum as f64)))
+        }
+        "lerp" => {
+            let o = get_other(args, 0);
+            let w = to_f64_arg(args, 1) as f32;
+            Some(Ok(wrap(std::array::from_fn(|i| v[i] + (o[i] - v[i]) * w))))
+        }
+        "move_toward" => {
+            let o = get_other(args, 0);
+            let delta = to_f64_arg(args, 1) as f32;
+            let diff: [f32; N] = std::array::from_fn(|i| o[i] - v[i]);
+            let dist = diff.iter().map(|&d| d * d).sum::<f32>().sqrt();
+            let out = if dist <= delta || dist == 0.0 {
+                o
+            } else {
+                std::array::from_fn(|i| v[i] + diff[i] / dist * delta)
+            };
+            Some(Ok(wrap(out)))
+        }
+        "abs" => Some(Ok(wrap(v.map(f32::abs)))),
+        "floor" => Some(Ok(wrap(v.map(f32::floor)))),
+        "ceil" => Some(Ok(wrap(v.map(f32::ceil)))),
+        "round" => Some(Ok(wrap(v.map(f32::round)))),
+        _ => None,
     }
 }
 

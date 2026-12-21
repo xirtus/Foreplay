@@ -1,0 +1,551 @@
+# Studio ↔ Super Persona adoption (round 23)
+
+**Snapshot:** 2026-12-21 (round 22). Scope: the Persona Studio Body tab's
+`SuperPersonaProgram` authoring path exposes **all 13 program commands**: the 9
+from round 11 (`SetTitle`, `ReplaceLook`, `AttachCharacterDocument`,
+`SetCharacterControls`, `ClearCharacterDocument`, `SetBodyControls`,
+`ResetBodyControls`, `ClearBodyControls`,
+`PublishBodyControlsToCharacterDocument`) plus the 4 persisted **Humanoit
+29-control body macro** commands (`SetHumanoitMacro`, `ResetHumanoitMacro`,
+`ClearHumanoitMacro`, `PublishHumanoitMacroToCharacterDocument`). The 128-control
+`BodyControlRegistry` surface is unchanged: grouped, side-aware, searchable
+sliders with ledger-based undo/redo. Round 22 adds the G2-4 **scene placement**
+path: Studio places a character by emitting an `EditorCommand::InsertNode` that
+pins the attached `CharacterDocument` revision (`persona_document` +
+`persona_document_revision`), undoable through the normal EditorCommand journal.
+Round 23 replaces Studio's body-only history with **whole editable-state
+undo/redo** (title, look, CharacterDocument, character controls, body controls,
+Humanoit macro) committed through the program ledger. This is component
+evidence, not a G0–G8 gate receipt. No harness or renderer consumption is added
+by this slice.
+
+## What is actually hooked
+
+The hook is **Persona Studio → Body tab → "Super Persona project (revisioned
+authoring)"**, rendered at the bottom of `draw_body_tab` by
+`PersonaStudioPanel::draw_super_persona_body_section`
+(`crates/foreplay-editor/src/persona_studio.rs`).
+
+The legacy live body sliders above it (`Height (cm)`, `Waist (cm)` →
+`PersonaToolCommand::SetBodyMeasurement`, backed by `PersonaMcpSession`) are
+unchanged and remain a **separate path**. The Super Persona section's own
+Undo/Redo buttons and labels say "Super Persona"; the panel-header Undo/Redo
+buttons still drive the live `PersonaMcpSession` only.
+
+Editor-owned module:
+[`crates/foreplay-editor/src/super_persona_session.rs`](../../crates/foreplay-editor/src/super_persona_session.rs)
+(exported as `pub mod super_persona_session` in `lib.rs`). `SuperPersonaSession`
+owns one `SuperPersonaProgram` plus the path it was opened from. The program is
+only exposed immutably; every state change goes through
+`SuperPersonaProgram::apply` and the returned `CommitReceipt` is retained for
+display.
+
+### UI structure (exact, top to bottom)
+
+1. **Path field** (`PersonaStudioPanel::super_persona_path_input`) + **Open
+   project** button → `PersonaStudioPanel::open_super_persona_project` →
+   `SuperPersonaSession::open` → `SuperPersonaProgram::open`. Accepts a project
+   directory (default `super-persona.project.json`) or an explicit JSON file.
+   Opening also fills the Title field.
+2. **Header** `"{title} — revision {N}"`.
+3. **Undo (Super Persona)** / **Redo (Super Persona)** buttons
+   (`SuperPersonaSession::can_undo` / `can_redo`) →
+   `PersonaStudioPanel::undo_super_persona` / `redo_super_persona` →
+   `SuperPersonaSession::undo` / `redo` (see below).
+4. **Project commands (SuperPersonaProgram)** block
+   (`PersonaStudioPanel::draw_super_persona_project_commands`):
+   - `Title` TextEdit (`super_persona_title_input`) + **Set title** →
+     `set_super_persona_title` → `SuperPersonaCommand::SetTitle`. The field is
+     refreshed from the committed title on success; empty/whitespace-only (or
+     >200 scalar) titles are rejected by the program with no revision.
+   - `Look JSON` path TextEdit (`super_persona_look_input`) + **Replace look** →
+     `replace_super_persona_look` → `SuperPersonaSession::replace_look_from_path`:
+     reads the file, parses the typed `foreplay_persona::mhpkg_look::MhpkgLookSpec`
+     through `MhpkgLookSpec::from_json_str` (missing/wrong fields and any schema
+     other than `foreplay.mhpkg-look/1` are rejected; raw JSON is never accepted
+     silently), then dispatches `SuperPersonaCommand::ReplaceLook` through
+     `SuperPersonaProgram::apply`. A concise summary line shows
+     `Look attached — {asset.name} ({asset.class}) · preview {preview_material_type} · schema {schema}`
+     (or `No look attached.`).
+   - `CharacterDocument` path TextEdit (`super_persona_character_document_input`)
+     + **Attach CharacterDocument** → `attach_super_persona_character_document` →
+     `CharacterDocument::open(path)` (source GLB receipt is verified) →
+     `SuperPersonaCommand::AttachCharacterDocument`.
+   - Attached summary line: `Attached CharacterDocument — revision {doc rev} ·
+     {n} control(s) · body controls: attached|none · source {relative_path}`,
+     or `No CharacterDocument attached.`
+   - **Publish body controls to CharacterDocument** (enabled with an attached
+     document) → `publish_super_persona_body_controls_to_document` →
+     `SuperPersonaCommand::PublishBodyControlsToCharacterDocument` (the program
+     validates both an attached CharacterDocument and program body controls and
+     copies body controls through `CharacterDocument::with_revised_body_controls`).
+   - **Clear CharacterDocument** (enabled with an attached document) →
+     `SuperPersonaCommand::ClearCharacterDocument`.
+   - **Place pinned CharacterDocument in scene** (enabled when a
+     CharacterDocument is attached and its file path was recorded on attach) →
+     sets `PersonaStudioPanel::super_persona_place_pending`; the PersonaStudio
+     tab viewer then calls
+     `persona_studio::consume_super_persona_scene_placement(app)` after the
+     panel draw. That builds
+     `SuperPersonaSession::scene_placement_command(scene, scene_file)` and
+     dispatches the returned `EditorCommand::InsertNode` through
+     `ForeplayEditorApp::execute_command`. The node carries the existing
+     scene-reference properties `persona_document` (scene-relative document
+     path) and `persona_document_revision` (attached CharacterDocument
+     revision), class `MeshInstance3D`, group `persona`; the exact revision is
+     validated with `CharacterDocument::resolve_scene_reference` before the
+     command is emitted.
+   - **Clear body controls** → `SuperPersonaCommand::ClearBodyControls`
+     (removes the body-control snapshot; **Reset Super Persona body controls**
+     is the separate all-neutral linked snapshot).
+   - `Character controls JSON` TextEdit (`super_persona_character_controls_json`,
+     e.g. `{"body/preset/build": 0.5}`) + **Set character controls** →
+     parses a JSON object of `control/name -> number` into
+     `BTreeMap<String, f32>` → `SuperPersonaCommand::SetCharacterControls`
+     (requires an attached CharacterDocument; program/document validation
+     errors are shown and produce no revision).
+   - **Humanoit macro** subsection (`Humanoit macro
+     (foreplay.persona.humanoit-body-macro/1)`):
+     - `Humanoit macro JSON` path TextEdit (`super_persona_humanoit_macro_input`)
+       + **Set Humanoit macro** → `set_super_persona_humanoit_macro` →
+       `SuperPersonaSession::set_humanoit_macro_from_path`: read the file,
+       parse into the typed `foreplay_persona::humanoit_macro::HumanoitMacroState`
+       with `serde_json` (schema `foreplay.persona.humanoit-body-macro/1`,
+       sparse `values` overrides; wrong/unknown schema, unknown control and
+       out-of-range values are rejected by its deserializer) →
+       `SuperPersonaCommand::SetHumanoitMacro`.
+     - Summary line from `humanoit_macro_summary`: `Humanoit macro — {n}
+       override(s): frame=50, height=180, …` (first 6 overrides then `+N more`)
+       or `Humanoit macro — 0 override(s); upstream defaults (height=173, others
+       0)`; `No Humanoit macro attached.` when absent.
+     - **Reset Humanoit macro** → `ResetHumanoitMacro` (attaches the upstream
+       defaults, height=173 others 0); **Clear Humanoit macro** →
+       `ClearHumanoitMacro`; **Publish Humanoit macro to CharacterDocument**
+       (enabled when both a CharacterDocument and a macro snapshot are attached)
+       → `PublishHumanoitMacroToCharacterDocument`.
+     - This 29-control macro state is a separate type/field from the 128-control
+       `body_controls` state and never merges with it.
+5. **MHR body preview (derived, never saved)** — a separate slice:
+   `super_persona_base_input` + **Load MHR base + preview** / **Find local MHR
+   starter** / **Render MHR preview** / **Clear preview** evaluate the current
+   body controls read-only on a local MHR starter GLB. The derived preview is
+   editor state only: it is not written to the project JSON or revision ledger.
+6. **Reset Super Persona body controls** (`ResetBodyControls`) and **Save Super
+   Persona project** (`SuperPersonaProgram::save`).
+7. Checkbox **"Linked left/right (mirror bilateral controls)"** from
+   `BodyControlState::symmetry()` → `set_super_persona_body_symmetry` →
+   `SetBodyControls` with `set_symmetry`. `Independent` allows per-side values;
+   `Linked` mirrors bilateral edits and is rejected (error in `last_status`, no
+   revision) while a left/right pair is asymmetric.
+8. **Filter body controls** TextEdit (`super_persona_control_filter`):
+   case-insensitive substring match over canonical dotted name, registry
+   label, group label and side label; empty shows everything.
+9. **`Showing X of {BodyControlRegistry::len()} body controls`** plus one
+   `egui::CollapsingHeader` per `BodyControlGroup::ALL` in registry order
+   (`Proportions`, `Age`, `Build`, `Breast`, `Glute`, `Hip`, `Calf`, `Hand`,
+   `Foot`, `Measurements`), titled `"{group} ({n})"`. `Proportions` is
+   default-open with an empty filter; with an active filter every group that
+   has matches is force-opened. Groups with no matches are hidden while
+   filtering.
+10. **One row per registry control** (`BodyControlSpec.label` / `.side` /
+    `.min` / `.max` / `.unit` / `.summary` / `.name`): slider over
+    `spec.min..=spec.max`, text `"{label} · {side}"` for bilateral controls
+    (side = `Left` / `Right`), hover text (canonical name, summary, range,
+    unit), then a monospace line
+    `` `{canonical name}` = {value} · range [{min}, {max}] {unit} ``. On change →
+    `PersonaStudioPanel::apply_super_persona_body_control(spec.id, value)` →
+    `SuperPersonaSession::apply_body_control(spec.id, value, None)` → clone
+    `BodyControlState` → `set(spec.id, value)` → `SetBodyControls` via
+    `SuperPersonaProgram::apply(current_revision, …, "foreplay-editor.persona-studio", None)` → save.
+11. **Receipt line** `receipt revision N ← M · changed: … · actor: foreplay-editor.persona-studio`
+    and the panel `last_status` line (including `sp_…@N`), plus a
+    `Super Persona error: …` line on failure. Every new command is routed
+    through `finish_super_persona_command`, which saves the project after a
+    successful apply and reports the receipt / changed components; program
+    validation errors (empty title, missing document, missing body controls,
+    invalid JSON, stale revision) create no revision.
+
+### Program command coverage
+
+| `SuperPersonaCommand` | Studio hook |
+| --- | --- |
+| `SetTitle` | `Title` field + **Set title** |
+| `ReplaceLook` | `Look JSON` path field + **Replace look** (typed `MhpkgLookSpec` via `from_json_str`, schema checked) |
+| `AttachCharacterDocument` | CharacterDocument path + **Attach CharacterDocument** (`CharacterDocument::open`) |
+| `SetCharacterControls` | `Character controls JSON` + **Set character controls** |
+| `ClearCharacterDocument` | **Clear CharacterDocument** |
+| `SetBodyControls` | every registry slider; symmetry checkbox; undo/redo snapshot restore |
+| `ResetBodyControls` | **Reset Super Persona body controls** |
+| `ClearBodyControls` | **Clear body controls** (and undo to the absent state) |
+| `PublishBodyControlsToCharacterDocument` | **Publish body controls to CharacterDocument** |
+| `SetHumanoitMacro` | `Humanoit macro JSON` path + **Set Humanoit macro** |
+| `ResetHumanoitMacro` | **Reset Humanoit macro** |
+| `ClearHumanoitMacro` | **Clear Humanoit macro** |
+| `PublishHumanoitMacroToCharacterDocument` | **Publish Humanoit macro to CharacterDocument** |
+
+All 13 `SuperPersonaCommand` variants now have a Studio UI path.
+
+### Undo/redo (revision-ledger based, whole editable state — round 23)
+
+`SuperPersonaSession` keeps a linear history of **whole editable-state
+snapshots** (`SuperPersonaEditableState`: title, look, CharacterDocument, body
+controls, Humanoit macro) plus matching redo snapshots:
+
+- `open()` seeds the undo stack from the append-only ledger's `before` states
+  (equal consecutive snapshots skipped), so undo works after reopening a saved
+  project.
+- Any newly committed revision (any of the 13 commands) pushes the prior full
+  state when it changed and clears the redo branch.
+- `undo()` / `redo()` restore a snapshot by committing it as the next ledger
+  revision: `SuperPersonaChange::Undo { undone_revision: previous_revision }`,
+  actor `undo`, a `CommitReceipt` with the program's `changed_components`
+  vocabulary, and the same `evidence_id` form (`{project_id}@{revision}`).
+  Before committing, the session flushes the current revision through
+  `SuperPersonaProgram::save` (its freshness check rejects an external writer),
+  validates the restored project with `SuperPersonaProgram::from_project`,
+  writes it under the same `.super-persona-publication.lock` after re-checking
+  the on-disk revision, and reopens the file so the session stays file-bound.
+  A stale file or failed write leaves session state, history and file bytes
+  unchanged (the history entry is kept for retry).
+- Whole-state restore removes a look or CharacterDocument that was absent before
+  the sequence (there is no `ClearLook` command; the snapshot path avoids
+  needing one). `editable_state()` exposes the current snapshot for tests.
+- The ledger records ledger-state `Undo` revisions (actor `undo`, like the
+  program's own undo), not body-only `Command` entries.
+  `SuperPersonaProgram::undo` itself is not called: it only reverts the most
+  recent revision (calling it again restores the undone state), so it cannot
+  walk a multi-step history.
+- Legacy live `PersonaMcpSession` undo/redo is untouched.
+
+A full `canonical_digest()` still differs after undo because it includes
+revision/parent/edit_log metadata (the G2-2 content-digest design issue
+remains). Studio tests compare the complete editable state exactly.
+
+### Commands used by this slice
+
+`SuperPersonaCommand::{SetTitle, ReplaceLook, AttachCharacterDocument,
+SetCharacterControls, ClearCharacterDocument, PublishBodyControlsToCharacterDocument,
+SetBodyControls, ResetBodyControls, ClearBodyControls, SetHumanoitMacro,
+ResetHumanoitMacro, ClearHumanoitMacro, PublishHumanoitMacroToCharacterDocument}`
+plus `SuperPersonaProgram::{open, save, apply}`. All 13 commands are reachable
+from Studio; `SuperPersonaProgram::undo` is not called by Studio.
+
+### G2-4 scene placement — EditorCommand source of truth (round 22)
+
+- `SuperPersonaSession::character_document_path()` records the on-disk
+  CharacterDocument file `attach_character_document(path)` opened (cleared by
+  `clear_character_document`; session memory only, not persisted in the project).
+  `can_place_character_in_scene()` reports whether an attached document plus that
+  path is available.
+- `SuperPersonaSession::scene_placement_command(&IrScene, scene_file)` is a pure
+  builder: it never mutates the scene, the program or the document. It returns
+  `EditorCommand::InsertNode` with the existing stable scene-reference
+  properties `persona_document` (portable path relative to the scene folder) and
+  `persona_document_revision` (the attached CharacterDocument's revision).
+  Before emitting, `CharacterDocument::resolve_scene_reference(scene_file,
+  relative, revision)` must resolve that exact revision and equal the attached
+  snapshot; the document must live inside the scene folder. The node uses the
+  existing sandbox conventions (name = provenance label, class `MeshInstance3D`,
+  group `persona`, same position/scale formula).
+- `persona_studio::consume_super_persona_scene_placement(app)` (called by the
+  PersonaStudio tab viewer right after `panel.draw`) consumes the pending button
+  request, executes the command via `app.execute_command` (so it enters the
+  normal EditorCommand undo journal), selects the node and sets `last_status`.
+  `app.undo()` removes the node; `app.redo()` restores it with both properties.
+- Invariant tests:
+  `persona_studio::tests::studio_super_persona_scene_placement_is_editor_command_and_keeps_character_state`
+  and
+  `super_persona_session::tests::scene_placement_command_pins_the_attached_character_document_revision`.
+  They assert: building the command leaves the scene empty; only the pending →
+  viewer dispatch inserts it; the program snapshot, history, attached document
+  snapshot and document file bytes are identical before/after placement and
+  after undo/redo; the pinned `persona_document` + `persona_document_revision`
+  resolves back to the exact attached `CharacterDocument`; `.fscn`
+  save/reopen keeps the refs; and a later in-memory document revision that was
+  never written to disk is refused ("is not published").
+- **G2-4 status:** the round-21 G2-4 evidence gap (no Super Persona scene
+  placement through EditorCommand / no invariant test) is closed by this slice
+  for the Super Persona path. The full G2 gate is **still FAIL** because G2-1,
+  G2-2 and G2-3 remain otherwise open (see the round-21
+  [G2 receipt](gates/G2-edit-receipt.md)); round 23 only replaces Studio's
+  body-only undo/redo with whole-state undo/redo. Caveat: the legacy live Studio
+  `PersonaMcpSession` / `PersonaToolCommand` authoring path is a separate
+  non-SuperPersona state (preserved by design); if "no character mutation
+  bypasses the facade" is read to include that legacy path, it remains a
+  residual. Within the Super Persona path, only `SuperPersonaProgram::apply`
+  changes program/character snapshots and only `EditorCommand` changes the scene.
+
+## What remains disconnected / CLI or harness only
+
+- **Look editing depth:** Studio replaces the whole look from a typed
+  `MhpkgLookSpec` JSON file path and shows a concise summary; it has no
+  per-field look editor and no rich look inspection. `ReplaceLook` is the only
+  program command without a `program_cli` op (the CLI still has only `show`,
+  `set-title`, `set-body-controls`, `set-body-control`, `set-character-controls`,
+  `attach-character` and `undo`); the harness `super_persona_replace_look` tool
+  also exposes it.
+- **Harness RPC:** `foreplay-harness` has its own `super_persona_mcp` surface
+  (another slice, now including the 4 Humanoit macro operations, read/undo/save).
+  Studio does not call that RPC; the Studio hook remains direct editor API.
+  Nothing in this slice changed harness or super-persona core.
+- **Humanoit macro depth:** Studio sets the whole 29-macro state from a typed
+  JSON file path (sparse overrides) and shows a text summary; there is no
+  per-macro slider/label editor, no MHR macro evaluation (`evaluate_humanoit_macro`),
+  and the derived MHR preview still evaluates the 128 body controls only. The
+  macro state is persisted/revisioned only. No `program_cli` subcommand exposes
+  the macro commands yet (harness does).
+- **Live Studio persona is still separate:** `PersonaStudioPanel::session`
+  (`PersonaMcpSession`) is untouched. Changing Super Persona title/body/document
+  does **not** change the live archetype or preview meshes. Super Persona has
+  exactly one scene action — the `EditorCommand::InsertNode` placement that
+  pins a Document reference above; no other scene command is dispatched from
+  Super Persona.
+- **CharacterDocument is embedded, not a render/scene mutator:** `CharacterDocument::open`
+  verifies the source GLB receipt and the document is attached as a project
+  snapshot; Studio renders the derived MHR preview, not this document, and does
+  not write the document file. Publishing body controls only updates the
+  embedded document snapshot (the project's own body-control state is unchanged).
+  Clearing the document removes the embedded snapshot only. The scene can hold a
+  pinned reference to a published document revision via round 22's EditorCommand
+  placement.
+- **Scene placement limits (round 22):** placement needs a saved scene file path
+  and a recorded attach path; the document must be inside the scene folder and
+  the attached revision must already exist on disk. After reopening a project
+  the attach path is not persisted — re-attach the document from its file. The
+  Studio does not write CharacterDocument revisions to disk: after in-memory
+  document commands (`SetCharacterControls`, `PublishBodyControlsToCharacterDocument`,
+  `PublishHumanoitMacroToCharacterDocument`) the embedded revision may not be
+  on disk and placement refuses ("is not published") until that revision is
+  published externally or the document is re-attached at the on-disk revision.
+  Placement is InsertNode only; node removal/movement is the editor's normal
+  undo/journal or other EditorCommands, not a Super Persona command.
+- **Undo scope (round 23):** Studio undo/redo now restores the **whole editable
+  state** (title, look, CharacterDocument + character controls, body controls,
+  Humanoit macro) as new ledger revisions. Residual: full `canonical_digest()`
+  still advances with revision/parent/edit_log metadata; no content digest
+  exists. The editor `EditorCommand` scene journal is a separate undo stack
+  (scene placement undo is not part of Super Persona undo).
+- **No request-id idempotency from UI:** the UI passes `None` for request ids, so
+  a retried click becomes a new revision; only the CLI/harness paths use
+  request ids.
+- **Revision checking:** Studio always submits the in-memory program's current
+  revision. `SuperPersonaSession::apply_at(expected_revision, …)` still lets
+  callers submit an explicit expected revision and surfaces
+  `SuperPersonaError::StaleRevision` without mutation (covered by a test).
+  There is **no file freshness/lock check** across processes: two open copies
+  can each apply from the same revision and the last save wins.
+- **Save failure:** after a successful apply, if `save()` fails the in-memory
+  revision stays advanced and `is_dirty()` is true; the status line appends the
+  save error. There is no autosave UI beyond the after-command save and the
+  Save button.
+- **UI automation:** headless draw tests render the full section (including
+  the project-command block and filtered registry list) but do not simulate
+  pointer/keyboard events; command semantics are exercised through the panel
+  methods that the buttons call.
+
+## Evidence
+
+Commands run (repository root, 2026-12-21 ~04:27–04:40 CST):
+
+```text
+cargo test -p foreplay-editor --lib super_persona_session
+    test result: ok. 14 passed; 0 failed; 0 ignored   (203 filtered out)
+cargo test -p foreplay-editor --lib persona_studio
+    test result: ok. 35 passed; 0 failed; 3 ignored   (179 filtered out)
+cargo test -p foreplay-editor --lib persona
+    test result: ok. 65 passed; 0 failed; 7 ignored   (145 filtered out)
+cargo test -p super-persona
+    76 passed; 0 failed; 1 ignored
+```
+
+`BodyControlRegistry::len()` was 128 at that run (the 115 base controls plus the
+concurrently added `Measurements` group); the coverage test compares against the
+registry length, not a hard-coded count. The 1 ignored `super-persona` test is
+the fixture-gated `humanoit_handoff` case. These are component results, not a
+G0–G8 gate receipt.
+
+Round-23 tests:
+
+- `super_persona_session::tests::general_undo_redo_restores_every_program_field_and_survives_reopen`
+  — commands across all editable fields: SetTitle → ReplaceLook (look None →
+  Some) → AttachCharacterDocument → SetCharacterControls → SetBodyControls →
+  PublishBodyControlsToCharacterDocument → SetHumanoitMacro →
+  ResetHumanoitMacro → PublishHumanoitMacroToCharacterDocument →
+  ClearCharacterDocument. Undo 10 times (revisions 11–20) checking
+  `editable_state()` equals each prior snapshot exactly (title initial,
+  look None, no document, no body/macro); redo 10 times (revisions 21–30) back
+  to the final state; save/reopen reads revision 30 with the expected
+  title/look/body/macro and no document; a reopened session undoes to revision
+  31 and matches the state before the last command.
+- `super_persona_session::tests::general_undo_refuses_a_stale_file_and_leaves_state_and_bytes_unchanged`
+  — after another writer advances the file (rev 1→2), `undo()` returns a
+  stale-revision error, leaves session state/revision and the file bytes
+  unchanged, and keeps the history entry.
+- The older body-control undo/redo test was updated for the new ledger record:
+  undo now records `SuperPersonaChange::Undo { undone_revision: 3 }` with actor
+  `undo` (previously a SetBodyControls Command with the studio actor); its
+  revision sequence, restored values, reload and redo checks are unchanged.
+
+Round-22 tests (preserved):
+
+- `super_persona_session::tests::scene_placement_command_pins_the_attached_character_document_revision`
+  — no document → error; after attach the command is `EditorCommand::InsertNode`
+  with `persona_document = "Hero.persona.json"` and
+  `persona_document_revision = 0`; building leaves the `IrScene` unchanged and
+  the program snapshot/revision identical; a document outside the scene folder
+  is rejected; clearing the document clears the recorded path.
+- `persona_studio::tests::studio_super_persona_scene_placement_is_editor_command_and_keeps_character_state`
+  — full Studio path: pending flag set by the button, consumed by
+  `consume_super_persona_scene_placement`, inserted via `execute_command`
+  (`command_history_count` 0→1), node props/position/scale/groups and
+  `is_person`; reference resolves to the exact attached CharacterDocument;
+  `.fscn` save/reopen keeps the refs; program snapshot/history, attached
+  document snapshot and document bytes are identical before/after placement and
+  after undo/redo; undo removes the node and redo restores it; an unpublished
+  in-memory document revision is refused with "is not published".
+
+Round-15 tests (preserved):
+
+- `super_persona_session::tests::humanoit_macro_commands_cover_set_reset_clear_publish_and_validation`
+  — set from a valid `foreplay.persona.humanoit-body-macro/1` file (revision 1,
+  changed `humanoit_macro`, overrides `frame=50`, `height=180`; the 128
+  `body_controls` state stays absent); wrong schema, malformed JSON,
+  out-of-range `frame=150` and missing path are rejected with no revision;
+  reset → revision 2 (0 overrides, height 173); publish before a document is
+  attached errors; set again → rev 3, attach CharacterDocument → rev 4, body
+  control → rev 5, publish → rev 6 (document revision 1 with the macro,
+  `body_controls` document field untouched, program body control stays 4.0);
+  clear → rev 7 (program macro absent, document copy persists); publish again
+  errors; save/reload keeps the document macro and the body controls.
+- `persona_studio::tests::studio_super_persona_humanoit_macro_ui_roundtrips_and_draws_headlessly`
+  — panel path: field set, set → revision 1 and summary text (`2 override(s)`,
+  `frame=50`, `height=180`), attach → rev 2, publish → rev 3 (document macro
+  attached, document revision 1), headless Body-tab draw with the macro block
+  and filtered registry, reset → rev 4 (0 overrides summary), bad schema /
+  missing path errors leave rev 4 unchanged, clear → rev 5 (document copy
+  persists), legacy `PersonaMcpSession` untouched, reload revision 5.
+- Existing command coverage test, ReplaceLook tests, 128-control registry
+  coverage and all earlier round tests are preserved and pass.
+
+Round-11 tests (preserved):
+
+- `super_persona_session::tests::replace_look_from_path_rejects_missing_invalid_and_bad_schema_files`
+  — missing path → `could not read look JSON` error, malformed JSON →
+  `could not parse look JSON`, wrong schema tag → schema error, valid schema
+  with missing required fields → parse error; all leave revision 0 and no look.
+  A valid fixture path then commits revision 1 with `changed: ["look"]`.
+- `super_persona_session::tests::program_commands_cover_title_character_document_controls_and_publish`
+  (the existing 9-command coverage test) now ends with `ReplaceLook` via
+  `replace_look_from_path` at revision 9 and reloads the saved look.
+- `persona_studio::tests::studio_super_persona_replace_look_path_accepts_valid_and_rejects_bad_schema`
+  — panel UI path: valid typed look JSON → revision 1, summary fields
+  (`FixtureCharacter`, schema), status text `changed: look`, headless draw with
+  the Look JSON row; bad schema, incomplete JSON and missing path all fail with
+  revision still 1 and the original look intact; legacy session untouched;
+  reload sees the look. The valid fixture is
+  `crates/foreplay-editor/tests/fixtures/mhpkg_look_valid.json` (the same
+  complete `MhpkgLookSpec` fixture used by the `foreplay-persona` look tests).
+
+Round-5 tests (preserved):
+
+- `super_persona_session::tests::program_commands_cover_title_character_document_controls_and_publish`
+  — creates a real verified CharacterDocument fixture (minimal GLB), then:
+  `SetTitle` receipt rev 1 and whitespace-title rejection; missing-path
+  `CharacterDocument::open` error with no revision; attach rev 2; character
+  controls JSON rev 3 (character revision advances 0→1); malformed JSON and an
+  invalid key leave revision unchanged; body control rev 4;
+  `PublishBodyControlsToCharacterDocument` rev 5 (embedded document revision
+  1→2 and its `body_controls` holds `proportions.height = 5.0`);
+  `ClearCharacterDocument` rev 6; publish without a document errors; save +
+  reload checks title/body controls/no document; `ClearBodyControls` rev 7 and
+  the body-control undo stack restores rev 8.
+- `persona_studio::tests::studio_super_persona_project_command_ui_roundtrips_and_draws_headlessly`
+  — panel-level run of the same path: title field filled on open, SetTitle,
+  attach document path, SetCharacterControls from the JSON field, body control,
+  publish, headless draw of the whole section (project-command block + filtered
+  registry), clear document, clear body controls, legacy `PersonaMcpSession`
+  untouched, reload revision 7 with chosen title.
+- Round-4 tests preserved: registry coverage/filter
+  (`super_persona_body_surface_covers_every_registry_control_by_group`), panel
+  undo/redo isolation
+  (`studio_super_persona_panel_undo_redo_use_revision_ledger_not_live_session`),
+  multi-control session undo/redo/reload, symmetry policy, single-control
+  receipt/idempotency, stale rejection, reset-is-a-new-revision, and the
+  MHR-preview tests added by the preview slice.
+
+## Files changed (round 23)
+
+- `crates/foreplay-editor/src/super_persona_session.rs`: undo/redo stacks are
+  now `Vec<SuperPersonaEditableState>` (whole editable state); seeded from
+  ledger `before` states; `apply_at` records any changed full state;
+  `editable_state()`; `restore_editable_state()` commits a snapshot as a new
+  `Undo` ledger revision through the program's own validation, publication lock
+  and freshness re-check, then reopens the file; `undo`/`redo` use it; new
+  tests; old test record assertions updated.
+- `docs/persona/studio-super-persona-adoption.md` (this file).
+- No harness/super-persona core edits this round.
+
+## Files changed (round 22)
+
+- `crates/foreplay-editor/src/super_persona_session.rs`: recorded attached
+  CharacterDocument path (`character_document_path()`,
+  `can_place_character_in_scene()`), pure `scene_placement_command()` builder
+  returning `EditorCommand::InsertNode` with the existing
+  `persona_document` / `persona_document_revision` refs, `EditorCommand` import,
+  session placement test.
+- `crates/foreplay-editor/src/persona_studio.rs`: `super_persona_place_pending`
+  flag, "Place pinned CharacterDocument in scene" button,
+  `consume_super_persona_scene_placement(app)` dispatcher and placement
+  invariant test.
+- `crates/foreplay-editor/src/worldcraft/persona_sandbox.rs`: existing
+  `DOCUMENT` / `DOCUMENT_REVISION` property-name constants made `pub(crate)` for
+  reuse (no behaviour change).
+- `crates/foreplay-editor/src/tabs/mod.rs`: PersonaStudio tab viewer calls the
+  placement dispatcher right after the panel draw.
+- `docs/persona/studio-super-persona-adoption.md` (this file).
+
+## Files changed (round 15)
+
+- `crates/foreplay-editor/src/super_persona_session.rs`: `humanoit_macro()`
+  getter, `set_humanoit_macro_json`, `set_humanoit_macro_from_path`,
+  `reset_humanoit_macro`, `clear_humanoit_macro`,
+  `publish_humanoit_macro_to_character_document`; Humanoit macro session test.
+- `crates/foreplay-editor/src/persona_studio.rs`:
+  `super_persona_humanoit_macro_input` field, `humanoit_macro_summary` helper,
+  panel methods `set_super_persona_humanoit_macro`,
+  `reset_super_persona_humanoit_macro`, `clear_super_persona_humanoit_macro`,
+  `publish_super_persona_humanoit_macro_to_document`, the **Humanoit macro**
+  subsection in the Project commands block, and the headless panel test.
+- `docs/persona/studio-super-persona-adoption.md` (this file).
+
+## Files changed (round 11)
+
+- `crates/foreplay-editor/src/super_persona_session.rs`: `replace_look_from_path`
+  (read → `MhpkgLookSpec::from_json_str` → `ReplaceLook`), `look()` accessor,
+  ReplaceLook session tests, coverage-test extension.
+- `crates/foreplay-editor/src/persona_studio.rs`: `super_persona_look_input`
+  field, `replace_super_persona_look` panel method, `Look JSON` row + look
+  summary line in the Project commands block, ReplaceLook panel/headless test.
+- `crates/foreplay-editor/tests/fixtures/mhpkg_look_valid.json`: valid
+  `MhpkgLookSpec` test fixture extracted from the persona look tests.
+- `docs/persona/studio-super-persona-adoption.md` (this file).
+
+## Files changed (round 5)
+
+- `crates/foreplay-editor/src/super_persona_session.rs`: `set_title`,
+  `attach_character_document`, `clear_character_document`,
+  `set_character_controls_json`,
+  `publish_body_controls_to_character_document` (now dispatches
+  `PublishBodyControlsToCharacterDocument`), `clear_body_controls`; new
+  CharacterDocument fixture + session test.
+- `crates/foreplay-editor/src/persona_studio.rs`:
+  `super_persona_title_input` / `super_persona_character_document_input` /
+  `super_persona_character_controls_json` fields and init, title sync on open,
+  panel methods for the new commands,
+  `draw_super_persona_project_commands` called inside the Body-tab Super
+  Persona section, and the new headless panel test.
+- `docs/persona/studio-super-persona-adoption.md` (this file).
+
+(From earlier rounds: the `super_persona_session` module export in `lib.rs`, the
+registry-driven 128-control body section, and the symmetry checkbox. Round 23
+generalised the former body-only undo/redo to whole editable state.)

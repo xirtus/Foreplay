@@ -24,6 +24,12 @@ pub const TAG_COLLISION_TRIMESH: &str = "collision_trimesh";
 pub const TAG_COLLISION_NONE: &str = "collision_none";
 pub const TAG_WALKABLE_NAV: &str = "walkable_nav";
 
+/// Standard botanical/arbor semantic edge & face tags.
+pub const TAG_CLIMBABLE_BRANCH: &str = "climbable_branch";
+pub const TAG_CANOPY_PERCH: &str = "canopy_perch";
+pub const TAG_FRACTURE_SEAM: &str = "fracture_seam";
+pub const TAG_BUOYANT_LOG: &str = "buoyant_log";
+
 /// Semantic edge and face annotations attached to a `PolyMesh`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolyamourSemanticAttributes {
@@ -125,6 +131,30 @@ pub struct UvIsland {
     pub max_uv: [f32; 2],
 }
 
+/// Compiled perch anchor extracted from `"canopy_perch"` tagged faces.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanopyPerchPoint {
+    pub face_index: u32,
+    pub position: Vec3,
+    pub normal: Vec3,
+}
+
+/// Compiled structural cleavage/felling seam extracted from `"fracture_seam"` edge tags.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FractureSeamEdge {
+    pub edge: [u32; 2],
+    pub start: Vec3,
+    pub end: Vec3,
+}
+
+/// Compiled buoyant timber hull descriptor extracted from `"buoyant_log"` face tags.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuoyantLogHull {
+    pub face_indices: Vec<u32>,
+    pub vertices: Vec<Vec3>,
+    pub centroid: Vec3,
+}
+
 /// Compiled game assets bundle ready for game engines (Foreplay, Three.js, Rapier/PhysX).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompiledPolyamourGameBundle {
@@ -142,6 +172,14 @@ pub struct CompiledPolyamourGameBundle {
     pub uv2_by_face: Vec<Vec<[f32; 2]>>,
     /// UV2 lightmap island bounds in atlas `[0, 1]^2`.
     pub uv2_islands: Vec<UvIsland>,
+    /// Ordered 3D traversal polylines chained from `"climbable_branch"` edge tags.
+    pub climbable_branch_splines: Vec<Vec<Vec3>>,
+    /// Compiled perch points from `"canopy_perch"` face tags.
+    pub canopy_perches: Vec<CanopyPerchPoint>,
+    /// Compiled fracture/felling seams from `"fracture_seam"` edge tags.
+    pub fracture_seams: Vec<FractureSeamEdge>,
+    /// Compiled buoyant timber hulls from `"buoyant_log"` face tags.
+    pub buoyant_log_hulls: Vec<BuoyantLogHull>,
 }
 
 /// Compiles a `PolyMesh` and its `PolyamourSemanticAttributes` into game runtime bundles.
@@ -150,7 +188,7 @@ pub fn compile_polyamour_game_bundle(
     attrs: &PolyamourSemanticAttributes,
 ) -> CompiledPolyamourGameBundle {
     // 1. Chain grind edge segments into continuous 3D polylines
-    let grind_rail_splines = extract_grind_rail_splines(mesh, attrs);
+    let grind_rail_splines = extract_tagged_edge_splines(mesh, attrs, TAG_GRIND_EDGE);
 
     // 2. Partition physics collision geometry
     let convex_hull_points = extract_convex_hull_points(mesh, attrs);
@@ -162,6 +200,12 @@ pub fn compile_polyamour_game_bundle(
     // 4. Generate Smart UV2 Lightmap atlas
     let (uv2_coords, uv2_by_face, uv2_islands) = generate_smart_uv2_atlas(mesh);
 
+    // 5. Extract flora/arbor semantic descriptors
+    let climbable_branch_splines = extract_tagged_edge_splines(mesh, attrs, TAG_CLIMBABLE_BRANCH);
+    let canopy_perches = extract_canopy_perches(mesh, attrs);
+    let fracture_seams = extract_fracture_seams(mesh, attrs);
+    let buoyant_log_hulls = extract_buoyant_log_hulls(mesh, attrs);
+
     CompiledPolyamourGameBundle {
         grind_rail_splines,
         convex_hull_points,
@@ -170,15 +214,20 @@ pub fn compile_polyamour_game_bundle(
         uv2_coords,
         uv2_by_face,
         uv2_islands,
+        climbable_branch_splines,
+        canopy_perches,
+        fracture_seams,
+        buoyant_log_hulls,
     }
 }
 
-/// Chaining algorithm: collects all `"grind_edge"` segments and chains them into continuous 3D polylines.
-fn extract_grind_rail_splines(
+/// Chaining algorithm: collects all segments with `tag` and chains them into continuous 3D polylines.
+fn extract_tagged_edge_splines(
     mesh: &PolyMesh,
     attrs: &PolyamourSemanticAttributes,
+    tag: &str,
 ) -> Vec<Vec<Vec3>> {
-    let grind_edges = attrs.get_edges_with_tag(TAG_GRIND_EDGE);
+    let grind_edges = attrs.get_edges_with_tag(tag);
     if grind_edges.is_empty() {
         return Vec::new();
     }
@@ -550,4 +599,105 @@ fn generate_smart_uv2_atlas(mesh: &PolyMesh) -> SmartUv2Atlas {
     }
 
     (uv2_coords, uv2_by_face, uv2_islands)
+}
+
+fn extract_canopy_perches(
+    mesh: &PolyMesh,
+    attrs: &PolyamourSemanticAttributes,
+) -> Vec<CanopyPerchPoint> {
+    attrs
+        .get_faces_with_tag(TAG_CANOPY_PERCH)
+        .into_iter()
+        .filter_map(|f_idx| {
+            let face = mesh.faces.get(f_idx as usize)?;
+            Some(CanopyPerchPoint {
+                face_index: f_idx,
+                position: mesh.compute_face_center(face),
+                normal: mesh.compute_face_normal(face),
+            })
+        })
+        .collect()
+}
+
+fn extract_fracture_seams(
+    mesh: &PolyMesh,
+    attrs: &PolyamourSemanticAttributes,
+) -> Vec<FractureSeamEdge> {
+    attrs
+        .get_edges_with_tag(TAG_FRACTURE_SEAM)
+        .into_iter()
+        .filter_map(|edge| {
+            let start = mesh.positions.get(edge[0] as usize).copied()?;
+            let end = mesh.positions.get(edge[1] as usize).copied()?;
+            Some(FractureSeamEdge { edge, start, end })
+        })
+        .collect()
+}
+
+fn extract_buoyant_log_hulls(
+    mesh: &PolyMesh,
+    attrs: &PolyamourSemanticAttributes,
+) -> Vec<BuoyantLogHull> {
+    let faces = attrs.get_faces_with_tag(TAG_BUOYANT_LOG);
+    if faces.is_empty() {
+        return Vec::new();
+    }
+    let mut vertices = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut valid_faces = Vec::new();
+    for f_idx in faces {
+        if let Some(face) = mesh.faces.get(f_idx as usize) {
+            valid_faces.push(f_idx);
+            for &vi in &face.verts {
+                if seen.insert(vi)
+                    && let Some(&p) = mesh.positions.get(vi as usize)
+                {
+                    vertices.push(p);
+                }
+            }
+        }
+    }
+    if vertices.is_empty() {
+        return Vec::new();
+    }
+    let centroid = vertices.iter().copied().fold(Vec3::ZERO, |a, b| a + b) / (vertices.len() as f32);
+    vec![BuoyantLogHull {
+        face_indices: valid_faces,
+        vertices,
+        centroid,
+    }]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::primitives::primitive_cube;
+
+    #[test]
+    fn arbor_semantic_tags_compile_into_game_bundle() {
+        let mut mesh = primitive_cube(2.0);
+        let b0 = mesh.add_vertex(Vec3::new(0.0, 2.0, 0.0));
+        let b1 = mesh.add_vertex(Vec3::new(1.5, 2.5, 0.0));
+        let b2 = mesh.add_vertex(Vec3::new(3.0, 2.8, 0.0));
+        mesh.loose_edges.push([b0, b1]);
+        mesh.loose_edges.push([b1, b2]);
+
+        let mut attrs = PolyamourSemanticAttributes::new();
+        attrs.tag_edge([b0, b1], TAG_CLIMBABLE_BRANCH);
+        attrs.tag_edge([b1, b2], TAG_CLIMBABLE_BRANCH);
+        attrs.tag_face(2, TAG_CANOPY_PERCH);
+        attrs.tag_edge([0, 1], TAG_FRACTURE_SEAM);
+        attrs.tag_face(0, TAG_BUOYANT_LOG);
+        attrs.tag_face(1, TAG_BUOYANT_LOG);
+
+        let bundle = compile_polyamour_game_bundle(&mesh, &attrs);
+        assert_eq!(bundle.climbable_branch_splines.len(), 1);
+        assert_eq!(bundle.climbable_branch_splines[0].len(), 3);
+        assert_eq!(bundle.canopy_perches.len(), 1);
+        assert_eq!(bundle.canopy_perches[0].face_index, 2);
+        assert_eq!(bundle.fracture_seams.len(), 1);
+        assert_eq!(bundle.fracture_seams[0].edge, [0, 1]);
+        assert_eq!(bundle.buoyant_log_hulls.len(), 1);
+        assert_eq!(bundle.buoyant_log_hulls[0].face_indices, vec![0, 1]);
+    }
 }

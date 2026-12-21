@@ -1,0 +1,108 @@
+{
+ "schema": "foreplay.persona.ansur2-subject-fit-loo-pilot/1",
+ "captured": "2026-12-21",
+ "read_only": true,
+ "raw_data_committed": false,
+ "parent_pilot": {
+  "path": "docs/persona/research/ansur-ii-subject-fit-pilot.json",
+  "sha256": "2c6b0d6ca371208f841667e2f3f3424b93472a9c91211fc78215d67ec200fdc2",
+  "note": "same pilot/sample/solver; only the objective holds out one girth per subject"
+ },
+ "pilot": {
+  "n": 20,
+  "n_per_sex": 10,
+  "sex_counts": {
+   "Male": 10,
+   "Female": 10
+  },
+  "selection": "same round-18 pilot: round-16 heldout pool, per-sex stature-stratified deciles",
+  "heldout_assignment": "HELD_GIRTHS[i % 3] over the pilot index (deterministic); no subject ids written",
+  "heldout_counts": {
+   "chest_cm": 7,
+   "waist_cm": 7,
+   "hip_cm": 6
+  }
+ },
+ "fit_problem": {
+  "operator": "round-17 ANSUR landmark-matched surface loop",
+  "fit_inputs": "stature + the other two girths",
+  "heldout_measure": "withheld girth (chest/waist/hip rotating)",
+  "free_variables": 31,
+  "identity_axes": 20,
+  "skeleton_subset": [
+   "scale_spine_length",
+   "scale_neck_length",
+   "scale_shoulder_width",
+   "scale_uparms",
+   "scale_lowarms",
+   "scale_hip_width",
+   "scale_uplegs",
+   "scale_lowlegs",
+   "scale_foot_length",
+   "scale_r_hands",
+   "scale_l_hands"
+  ],
+  "prior": 0.05,
+  "max_nfev": 60,
+  "solver": "scipy least_squares trf, x_scale=jac, diff_step=1e-5"
+ },
+ "heldout_girth_results": {
+  "overall_n": 20,
+  "neutral_median_abs_error_cm": 12.745,
+  "after_median_abs_error_cm": 3.988,
+  "neutral_p90_abs_error_cm": 26.063,
+  "after_p90_abs_error_cm": 15.0,
+  "subjects_improved": 15,
+  "by_withheld_girth": {
+   "chest_cm": {
+    "n": 7,
+    "neutral_median_abs_error_cm": 9.278,
+    "after_median_abs_error_cm": 4.086,
+    "neutral_p90_abs_error_cm": 24.404,
+    "after_p90_abs_error_cm": 8.037,
+    "subjects_improved": 5
+   },
+   "waist_cm": {
+    "n": 7,
+    "neutral_median_abs_error_cm": 17.02,
+    "after_median_abs_error_cm": 7.674,
+    "neutral_p90_abs_error_cm": 19.599,
+    "after_p90_abs_error_cm": 16.373,
+    "subjects_improved": 6
+   },
+   "hip_cm": {
+    "n": 6,
+    "neutral_median_abs_error_cm": 12.682,
+    "after_median_abs_error_cm": 3.612,
+    "neutral_p90_abs_error_cm": 38.724,
+    "after_p90_abs_error_cm": 15.381,
+    "subjects_improved": 4
+   }
+  }
+ },
+ "fit_quality": {
+  "n_converged_max_train_le_0_5cm": 20,
+  "max_train_residual_cm": {
+   "median": 0.0,
+   "p90": 0.001,
+   "max": 0.002
+  },
+  "elapsed_s_total": 298.288,
+  "nfev_max": 60,
+  "bounds_hit_counts": {
+   "scale_foot_length:max": 3,
+   "scale_foot_length:min": 8,
+   "scale_hip_width:min": 1,
+   "scale_neck_length:max": 1,
+   "scale_neck_length:min": 2,
+   "scale_uplegs:min": 1
+  }
+ },
+ "limitations": [
+  "n=20 pilot; only one withheld girth per subject (7 chest, 7 waist, 6 hip roughly - see heldout_counts)",
+  "2 training girths + stature for 31 free variables is heavily under-determined; prior regularizes; the withheld girth is the only honest generalization check",
+  "no exact omphalion/chest-point/buttock-point surface landmark; only vertical height matched",
+  "breathing, posture and tape compression not modelled; MHR rest pose",
+  "width/depth held-out check is in the parent pilot; shoulder/limb lengths remain unresolved"
+ ]
+}

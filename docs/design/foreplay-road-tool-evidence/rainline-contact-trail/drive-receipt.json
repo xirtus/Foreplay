@@ -1,0 +1,70 @@
+{
+  "fixed_hz": 120,
+  "support_id": 601,
+  "cell_size_m": 0.035,
+  "loaded_contacts": 2723,
+  "stamped_wheels": [
+    true,
+    true,
+    true,
+    true
+  ],
+  "tire_stamps": 114,
+  "total_stamped_slip_j": 21543.24,
+  "maximum_stamp_slip_j": 1871.9497,
+  "peak_speed_mps": 2.1716254,
+  "mark_at_xz_m": [
+    29.3125,
+    35.9625
+  ],
+  "trail_depth_m": 0.0425,
+  "skid_shear": 0.8873579,
+  "skid_pigment": 0.6022278,
+  "puddle_depth_m": 0.0225,
+  "nearby_unworn_water_m": 0.0,
+  "water_ledger": {
+    "active_cells": 2204,
+    "previous_storage_m3": 0.0,
+    "rainfall_m3": 0.06479760055174828,
+    "infiltrated_m3": 0.0037798600321853164,
+    "evaporated_m3": 0.0002699900022989512,
+    "neighbor_transfer_m3": 0.0007675850065359473,
+    "runoff_m3": 0.0379863928234522,
+    "stored_m3": 0.022761357693811806
+  },
+  "departed_xz_m": [
+    25.894415,
+    24.95621
+  ],
+  "returned_xz_m": [
+    27.964745,
+    34.7999
+  ],
+  "maximum_focus_edge_m": 11.006292,
+  "checkpoint_bytes": 448940,
+  "checkpoint_samples": 2204,
+  "returned_matching_window_texels": 65536,
+  "newly_sampled_texels_after_departure": 41156,
+  "repeat_native_contacts_on_restored_ruts": 806,
+  "base_dyn_grip_at_contact": 0.5113954,
+  "revised_dyn_grip_at_contact": 0.20759171,
+  "dry_pass": {
+    "loaded_samples": 250,
+    "mean_tire_force_over_load": 0.4710300130546093,
+    "slip_work_j": 1663.0914646545425,
+    "distance_m": 1.4289141,
+    "wet_contacts": 0
+  },
+  "wet_pass": {
+    "loaded_samples": 206,
+    "mean_tire_force_over_load": 0.3704312240469803,
+    "slip_work_j": 1422.2699745297432,
+    "distance_m": 1.5449603,
+    "wet_contacts": 180
+  },
+  "held_geometry_brake_control": {
+    "matched_wheel_contacts": 14,
+    "baseline_mean_force_over_load": 0.4284414457423346,
+    "wet_mean_force_over_load": 0.31590715263571056
+  }
+}

@@ -1,0 +1,1291 @@
+//! Player draw data for file-backed, revision-pinned Persona characters.
+
+mod animation;
+mod cloth_playback;
+mod glb;
+mod groom;
+mod preview;
+mod regional_normals;
+mod secondary_motion;
+mod tissue_quality;
+
+#[cfg(test)]
+mod body_controls_tests;
+#[cfg(test)]
+mod take_tests;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::Arc,
+};
+
+pub use preview::{PersonaClipFrame, PersonaClipPreview};
+pub use tissue_quality::{PersonaTissueBudget, PersonaTissueQuality};
+
+use bevy_math::{EulerRot, Quat, Vec3};
+use foreplay_ir::{IrNode, IrScene, IrValue, NodeId};
+use foreplay_persona::authored_groom::AuthoredGroom;
+use foreplay_persona::body_controls::BodyControlState;
+use foreplay_persona::secondary_motion::SecondaryMotionRegionId;
+use foreplay_persona::secondary_motion::garment::GarmentContactMetrics;
+use foreplay_render::unified_pipeline::UnifiedAuthoredGroomDraw;
+use foreplay_render::{HardwareDrawItem3D, ImportedPbrTextures, PerspectiveCamera3D};
+use secondary_motion::ActorPlacement;
+use super_persona::{CharacterDocument, ControlTake};
+use tissue_quality::{Candidate, QualitySelector, TissueView};
+
+/// Diagnostic from one authored tetrahedral region on the current simulation tick.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct PersonaTissueMetrics {
+    pub region: SecondaryMotionRegionId,
+    pub cage_points: usize,
+    pub tetrahedra: usize,
+    pub max_relative_volume_error: f32,
+    pub minimum_volume_ratio: f32,
+    pub max_clearance_violation_m: f32,
+    pub inversion_rollbacks: u64,
+    pub displacement_rollbacks: u64,
+    pub failed_ticks: u64,
+    pub unsatisfied_contact_ticks: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub garment: Option<GarmentContactMetrics>,
+}
+
+#[derive(Debug)]
+pub(crate) struct PersonaDraw {
+    pub(crate) item: HardwareDrawItem3D,
+    pub(crate) maps: Option<Arc<ImportedPbrTextures>>,
+}
+
+/// Summary of a pinned document's body-control evaluation applied to the
+/// character rest positions at load time.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub struct PersonaBodyControlSummary {
+    /// Rest-pose vertices displaced by the evaluation.
+    pub moved_vertices: usize,
+    /// Largest per-vertex displacement from the rest base, in metres.
+    pub max_displacement_m: f32,
+}
+
+#[derive(Debug)]
+pub struct PersonaInstance {
+    pub revision: u64,
+    pub controls: BTreeMap<String, f32>,
+    pub source_skins: usize,
+    pub source_clips: usize,
+    /// The pinned document's attached body-control snapshot. `Some` means the
+    /// snapshot was evaluated into the character's rest positions at load
+    /// time; `None` is the document-absent (legacy) path.
+    pub body_controls: Option<BodyControlState>,
+    /// Evaluation summary for `body_controls` (absent when the document has no
+    /// attached state).
+    pub body_control_summary: Option<PersonaBodyControlSummary>,
+    /// The exact body-control-evaluated rest positions of the canonical MHR
+    /// body primitive for the pinned document's `body_controls` snapshot
+    /// (before Player staging normalization, morphs, skinning or animation).
+    /// `None` when the document has no attached body-control state.
+    body_control_rest_positions: Option<Vec<Vec3>>,
+    draws: Vec<PersonaDraw>,
+    draw_sources: Vec<(usize, usize)>,
+    playback: Option<glb::Playback>,
+    groom: Option<groom::PortableGroom>,
+    take: Option<PortableTake>,
+    height: f32,
+    waist: f32,
+    tissue_bounds: Option<(Vec3, f32)>,
+    /// Optional opt-in precomputed garment playback (scene node property
+    /// `persona_cloth_playback`). None on the default path.
+    cloth_playback: Option<cloth_playback::ClothPlayback>,
+}
+
+impl PersonaInstance {
+    /// Current simulated tier and render blend for this character's authored tissue.
+    pub fn tissue_quality(&self) -> Option<PersonaTissueQuality> {
+        self.playback
+            .as_ref()
+            .and_then(glb::Playback::tissue_quality)
+    }
+
+    fn tissue_candidate(&self, node: &IrNode, elapsed: f64, view: TissueView) -> Option<Candidate> {
+        let (center, radius) = self.tissue_bounds?;
+        let pose = placement(node, self.height_at(self.sampled_controls(elapsed)));
+        let world_center = pose.matrix().transform_point3(center);
+        Some(Candidate {
+            id: node.id,
+            projected_px: view
+                .projected_diameter(world_center, radius * pose.scale.abs().max_element())?,
+            work: self.playback.as_ref()?.close_up_work(),
+        })
+    }
+
+    fn sampled_controls(&self, elapsed: f64) -> Option<&BTreeMap<String, f32>> {
+        self.take
+            .as_ref()
+            .map(|take| take.take.sample_at(elapsed, take.looping))
+    }
+
+    fn height_at(&self, controls: Option<&BTreeMap<String, f32>>) -> f32 {
+        controls
+            .and_then(|frame| frame.get("body/height"))
+            .map_or(self.height, |value| value.clamp(-1.0, 1.0))
+    }
+
+    fn advance_secondary_motion(&mut self, node: Option<&IrNode>, elapsed: f64) {
+        if self.playback.is_none() {
+            return;
+        }
+        let placement =
+            node.map(|node| placement(node, self.height_at(self.sampled_controls(elapsed))));
+        if let Some(playback) = &mut self.playback {
+            playback.advance_secondary_motion(elapsed, placement, self.take.as_ref());
+        }
+    }
+
+    pub fn selected_clip(&self) -> Option<&str> {
+        self.playback.as_ref().and_then(glb::Playback::clip_name)
+    }
+
+    /// The evaluated rest positions of the canonical MHR body primitive for
+    /// the pinned document's `body_controls` snapshot.
+    ///
+    /// These are the raw `evaluate_body_controls` vertices Player applies at
+    /// load time, before the staging normalization / morph / skinning / pose
+    /// path. Use this to confirm a preview evaluates the exact runtime state.
+    #[must_use]
+    pub fn body_control_rest_positions(&self) -> Option<&[Vec3]> {
+        self.body_control_rest_positions.as_deref()
+    }
+
+    /// Scene-relative path of the independently sampled control take.
+    pub fn selected_take(&self) -> Option<&str> {
+        self.take.as_ref().map(|take| take.path.as_str())
+    }
+
+    /// Source curve and root counts for the optional authored groom.
+    pub fn authored_groom_counts(&self) -> Option<(usize, usize)> {
+        self.groom.as_ref().map(groom::PortableGroom::counts)
+    }
+
+    /// Effective authored-groom curve budget drawn by the unified hero-strand
+    /// pass (all 68,005 for Tina by default; 8,000 under the legacy env flag).
+    pub fn authored_groom_rendered_curves(&self) -> Option<usize> {
+        self.groom
+            .as_ref()
+            .map(groom::PortableGroom::rendered_curve_budget)
+    }
+}
+
+#[derive(Debug)]
+struct PortableTake {
+    path: String,
+    take: ControlTake,
+    looping: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct PortablePersonaScene {
+    instances: BTreeMap<NodeId, PersonaInstance>,
+    tissue_selector: QualitySelector,
+}
+
+impl PortablePersonaScene {
+    /// Stage every authored document before running the scene. The scene carries a
+    /// file-relative document path and a pinned revision; no path is rewritten.
+    pub fn load(scene_path: &Path, scene: &IrScene) -> Result<Self, String> {
+        let mut instances = BTreeMap::new();
+        for (&id, node) in &scene.nodes {
+            if !node.properties.contains_key("persona_document") {
+                continue;
+            }
+            let instance = load_instance(scene_path, node)
+                .map_err(|error| format!("Persona on '{}': {error}", node.name))?;
+            instances.insert(id, instance);
+        }
+        Ok(Self {
+            instances,
+            tissue_selector: QualitySelector::default(),
+        })
+    }
+
+    pub fn instances(&self) -> &BTreeMap<NodeId, PersonaInstance> {
+        &self.instances
+    }
+
+    /// Supply the current view for portable tissue selection on subsequent simulation ticks.
+    pub fn set_tissue_view(
+        &mut self,
+        camera: PerspectiveCamera3D,
+        viewport_height: u32,
+        camera_cut: bool,
+    ) {
+        self.tissue_selector.set_view(
+            TissueView {
+                camera,
+                viewport_height,
+            },
+            camera_cut,
+        );
+    }
+
+    /// Set deterministic admission constraints for future camera-driven ticks.
+    pub fn set_tissue_budget(&mut self, budget: PersonaTissueBudget) -> Result<(), String> {
+        if !budget.valid() {
+            return Err("Tissue screen thresholds must be finite and ordered with a positive retain threshold".into());
+        }
+        self.tissue_selector.budget = budget;
+        Ok(())
+    }
+
+    pub(crate) fn advance_secondary_motion(&mut self, scene: &IrScene, elapsed: f64) {
+        let view = self.tissue_selector.view;
+        let camera_cut = view.is_some_and(|view| {
+            let candidates = self.instances.iter().filter_map(|(id, instance)| {
+                instance.tissue_candidate(scene.nodes.get(id)?, elapsed, view)
+            });
+            self.tissue_selector.select(candidates)
+        });
+        for (id, instance) in &mut self.instances {
+            if let Some(playback) = &mut instance.playback {
+                playback.set_tissue_quality(
+                    view.map(|_| self.tissue_selector.selected(*id)),
+                    camera_cut,
+                );
+            }
+            instance.advance_secondary_motion(scene.nodes.get(id), elapsed);
+        }
+    }
+
+    fn advance_actor(&mut self, node: &IrNode, elapsed: f64) {
+        if let Some(instance) = self.instances.get_mut(&node.id) {
+            instance.advance_secondary_motion(Some(node), elapsed);
+        }
+    }
+
+    pub(crate) fn draws(
+        &self,
+        node: &IrNode,
+        elapsed: f64,
+    ) -> Option<impl Iterator<Item = PersonaDraw> + '_> {
+        let instance = self.instances.get(&node.id)?;
+        let controls = instance.sampled_controls(elapsed);
+        let height = instance.height_at(controls);
+        let waist = controls
+            .and_then(|frame| frame.get("body/waist"))
+            .map_or(instance.waist, |value| value.clamp(-1.0, 1.0));
+        let transform = placement(node, height).matrix();
+        let playback = instance
+            .playback
+            .as_ref()
+            .map(|playback| (playback, playback.sample(elapsed)));
+        let cloth_playback = instance.cloth_playback.as_ref();
+        Some(instance.draws.iter().enumerate().map(move |(index, draw)| {
+            let mut item = draw.item.clone();
+            if let Some((playback, pose)) = &playback {
+                playback.deform(index, pose.as_ref(), controls, waist, &mut item);
+            }
+            if let Some(cloth) = cloth_playback {
+                let _ = cloth.apply(index, elapsed, &transform, &mut item);
+            }
+            item.model_matrix = transform;
+            PersonaDraw {
+                item,
+                maps: draw.maps.clone(),
+            }
+        }))
+    }
+
+    pub(crate) fn groom_draw(
+        &self,
+        node: &IrNode,
+        drawn: &[HardwareDrawItem3D],
+    ) -> Result<Option<UnifiedAuthoredGroomDraw>, String> {
+        let Some(groom) = self
+            .instances
+            .get(&node.id)
+            .and_then(|instance| instance.groom.as_ref())
+        else {
+            return Ok(None);
+        };
+        let scalp = drawn
+            .get(groom.scalp.draw)
+            .ok_or("Missing animated scalp for the authored groom")?;
+        groom.draw(scalp).map(Some)
+    }
+}
+
+fn load_instance(scene_path: &Path, node: &IrNode) -> Result<PersonaInstance, String> {
+    let Some(IrValue::String(reference)) = node.properties.get("persona_document") else {
+        return Err("expected a scene-relative persona_document path".into());
+    };
+    let Some(IrValue::I64(revision)) = node.properties.get("persona_document_revision") else {
+        return Err("expected an integer persona_document_revision".into());
+    };
+    let revision =
+        u64::try_from(*revision).map_err(|_| "expected a nonnegative Persona revision")?;
+    let (document, bytes, authored_groom) =
+        CharacterDocument::read_scene_source_with_groom(scene_path, reference, revision)
+            .map_err(|error| error.to_string())?;
+    let take = load_take(scene_path, node)?;
+    let mut instance = stage_instance(
+        node,
+        revision,
+        document.controls().clone(),
+        &bytes,
+        authored_groom,
+        take,
+        document.body_controls(),
+    )?;
+    if let Some(value) = node.properties.get("persona_cloth_playback") {
+        let IrValue::String(reference) = value else {
+            return Err("persona_cloth_playback must be a scene-relative path".into());
+        };
+        if reference.is_empty() {
+            return Err("persona_cloth_playback must not be empty".into());
+        }
+        let path = scene_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(reference);
+        let playback = cloth_playback::ClothPlayback::read(&path)?;
+        let Some(source) = instance.draw_sources.get(playback.draw_index) else {
+            return Err(format!(
+                "persona_cloth_playback draw {} is not in this character",
+                playback.draw_index
+            ));
+        };
+        if *source != (playback.source_node, playback.source_primitive) {
+            return Err(format!(
+                "persona_cloth_playback draw {} source is {source:?}, header says ({}, {})",
+                playback.draw_index, playback.source_node, playback.source_primitive
+            ));
+        }
+        let Some(draw) = instance.draws.get(playback.draw_index) else {
+            return Err("persona_cloth_playback draw is missing".into());
+        };
+        if draw.item.vertices.len() != playback.vertex_count {
+            return Err(format!(
+                "persona_cloth_playback has {} vertices, draw has {}",
+                playback.vertex_count,
+                draw.item.vertices.len()
+            ));
+        }
+        instance.cloth_playback = Some(playback);
+    }
+    Ok(instance)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stage_instance(
+    node: &IrNode,
+    revision: u64,
+    mut controls: BTreeMap<String, f32>,
+    bytes: &[u8],
+    authored_groom: Option<AuthoredGroom>,
+    take: Option<PortableTake>,
+    body_controls: Option<&BodyControlState>,
+) -> Result<PersonaInstance, String> {
+    if let Some(overrides) = node.properties.get("persona_live_controls") {
+        let IrValue::Map(overrides) = overrides else {
+            return Err("persona_live_controls must be a map".into());
+        };
+        for (name, value) in overrides {
+            let weight = match value {
+                IrValue::F64(value) => *value as f32,
+                IrValue::I64(value) => *value as f32,
+                _ => return Err(format!("control '{name}' must be numeric")),
+            };
+            if !weight.is_finite() {
+                return Err(format!("control '{name}' must be finite"));
+            }
+            controls.insert(name.clone(), weight);
+        }
+    }
+
+    let mut applied = BTreeSet::new();
+    let height = body_control(&mut controls, &mut applied, "body/height");
+    let waist = body_control(&mut controls, &mut applied, "body/waist");
+    let selected_clip = match node.properties.get("persona_clip") {
+        None => None,
+        Some(IrValue::String(clip)) if !clip.is_empty() => {
+            let looping = match node.properties.get("persona_clip_loop") {
+                None => true,
+                Some(IrValue::Bool(looping)) => *looping,
+                _ => return Err("persona_clip_loop must be a boolean".into()),
+            };
+            Some((clip.as_str(), looping))
+        }
+        _ => return Err("persona_clip must name a nonempty source animation".into()),
+    };
+    let first_sample = take.as_ref().map(|take| &take.take.samples[0]);
+    let use_close_up = match node.properties.get("persona_tissue_quality") {
+        None => true,
+        Some(IrValue::String(value)) if value == "auto" => true,
+        Some(IrValue::String(value)) if value == "spring" => false,
+        _ => return Err("persona_tissue_quality must be auto or spring".into()),
+    };
+    let staged = glb::stage_with_quality(
+        bytes,
+        &mut controls,
+        &mut applied,
+        waist,
+        selected_clip,
+        first_sample,
+        authored_groom.is_some(),
+        use_close_up,
+        body_controls,
+    )?;
+    if let Some(unused) = controls.keys().find(|name| !applied.contains(*name)) {
+        return Err(format!("source GLB cannot drive control '{unused}'"));
+    }
+    if let Some(unused) = first_sample.and_then(|sample| {
+        sample.keys().find(|name| {
+            !matches!(name.as_str(), "body/height" | "body/waist")
+                && !staged.take_morphs.contains(*name)
+        })
+    }) {
+        return Err(format!("source GLB cannot drive take control '{unused}'"));
+    }
+    let groom = authored_groom
+        .zip(staged.scalp)
+        .map(|(groom, scalp)| {
+            groom::PortableGroom::new(groom, scalp, &staged.draws[scalp.draw].item)
+        })
+        .transpose()?;
+    let tissue_bounds = staged
+        .playback
+        .as_ref()
+        .filter(|playback| playback.close_up_work() > 0)
+        .and_then(|_| tissue_bounds(&staged.draws));
+    Ok(PersonaInstance {
+        revision,
+        controls,
+        source_skins: staged.source_skins,
+        source_clips: staged.source_clips,
+        body_controls: body_controls.cloned(),
+        body_control_summary: staged.body_control_summary.map(
+            |(moved_vertices, max_displacement_m)| PersonaBodyControlSummary {
+                moved_vertices,
+                max_displacement_m,
+            },
+        ),
+        body_control_rest_positions: staged.body_control_rest_positions,
+        draws: staged.draws,
+        draw_sources: staged.draw_sources,
+        playback: staged.playback,
+        groom,
+        take,
+        height,
+        waist,
+        tissue_bounds,
+        cloth_playback: None,
+    })
+}
+
+fn tissue_bounds(draws: &[PersonaDraw]) -> Option<(Vec3, f32)> {
+    let mut minimum = Vec3::splat(f32::INFINITY);
+    let mut maximum = Vec3::splat(f32::NEG_INFINITY);
+    for vertex in draws.iter().flat_map(|draw| &draw.item.vertices) {
+        let position = Vec3::from_array(vertex.position);
+        if !position.is_finite() {
+            return None;
+        }
+        minimum = minimum.min(position);
+        maximum = maximum.max(position);
+    }
+    let center = (minimum + maximum) * 0.5;
+    let radius = (maximum - minimum).length() * 0.5;
+    // Include headroom for ordinary rig and body-control motion of the staged mesh.
+    (center.is_finite() && radius.is_finite() && radius > 0.0).then_some((center, radius * 1.2))
+}
+
+fn load_take(scene_path: &Path, node: &IrNode) -> Result<Option<PortableTake>, String> {
+    let Some(reference) = node.properties.get("persona_take") else {
+        if node.properties.contains_key("persona_take_sha256")
+            || node.properties.contains_key("persona_take_loop")
+        {
+            return Err("A take digest or loop flag requires persona_take.".into());
+        }
+        return Ok(None);
+    };
+    let IrValue::String(path) = reference else {
+        return Err("persona_take must be a scene-relative path.".into());
+    };
+    let Some(IrValue::String(digest)) = node.properties.get("persona_take_sha256") else {
+        return Err("persona_take_sha256 must pin the selected take.".into());
+    };
+    let looping = match node.properties.get("persona_take_loop") {
+        None => false,
+        Some(IrValue::Bool(looping)) => *looping,
+        _ => return Err("persona_take_loop must be a boolean.".into()),
+    };
+    let (take, _) = ControlTake::resolve_scene_reference(scene_path, path, digest)?;
+    Ok(Some(PortableTake {
+        path: path.clone(),
+        take,
+        looping,
+    }))
+}
+
+fn body_control(
+    controls: &mut BTreeMap<String, f32>,
+    applied: &mut BTreeSet<String>,
+    key: &str,
+) -> f32 {
+    controls.get_mut(key).map_or(0.0, |value| {
+        *value = value.clamp(-1.0, 1.0);
+        applied.insert(key.into());
+        *value
+    })
+}
+
+fn placement(node: &IrNode, height: f32) -> ActorPlacement {
+    let vector = |property, default| match node.properties.get(property) {
+        Some(IrValue::Vec3(values)) => Vec3::from_array(*values),
+        _ => default,
+    };
+    let rotation = match node.properties.get("rotation") {
+        Some(IrValue::Quat(values)) => {
+            let quaternion = Quat::from_array(*values);
+            if quaternion.is_finite() && quaternion.length_squared() > 1e-8 {
+                quaternion.normalize()
+            } else {
+                Quat::IDENTITY
+            }
+        }
+        Some(IrValue::Vec3([x, y, z])) => Quat::from_euler(EulerRot::XYZ, *x, *y, *z),
+        _ => Quat::IDENTITY,
+    };
+    let vertical = 1.0 + height * 0.25;
+    let scale = vector("scale", Vec3::ONE);
+    ActorPlacement {
+        origin: vector("position", Vec3::ZERO)
+            + rotation * (scale * Vec3::Y * ((vertical - 1.0) * 0.5)),
+        rotation,
+        scale: scale * Vec3::new(1.0, vertical, 1.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{borrow::Cow, fs};
+    use super_persona::{CharacterSourceOrigin, CharacterSourceProvenance};
+
+    pub(super) fn triangle_source() -> Vec<u8> {
+        let positions = [-0.4_f32, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let deltas = [0.0_f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0];
+        let json = br#"{
+            "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+            "meshes":[{"extras":{"targetNames":["Gaze right"]},"primitives":[{"attributes":{"POSITION":0},"targets":[{"POSITION":1}]}]}],
+            "buffers":[{"byteLength":72}],
+            "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36}],
+            "accessors":[
+                {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-0.4,0,0],"max":[0.4,1,0]},
+                {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[0.5,0,0]}
+            ]
+        }"#;
+        gltf::binary::Glb {
+            header: gltf::binary::Header {
+                magic: *b"glTF",
+                version: 2,
+                length: 0,
+            },
+            json: Cow::Borrowed(json),
+            bin: Some(Cow::Owned(
+                positions
+                    .into_iter()
+                    .chain(deltas)
+                    .flat_map(f32::to_le_bytes)
+                    .collect(),
+            )),
+        }
+        .to_vec()
+        .unwrap()
+    }
+
+    pub(super) fn animated_triangle() -> Vec<u8> {
+        let bytes = triangle_source();
+        let source = gltf::binary::Glb::from_slice(&bytes).unwrap();
+        let mut json: serde_json::Value = serde_json::from_slice(&source.json).unwrap();
+        json["nodes"][0]["skin"] = 0.into();
+        json["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"name": "Joint"}));
+        json["scenes"][0]["nodes"] = serde_json::json!([0, 1]);
+        json["skins"] = serde_json::json!([{"joints": [1]}]);
+        let attributes = &mut json["meshes"][0]["primitives"][0]["attributes"];
+        attributes["JOINTS_0"] = 2.into();
+        attributes["WEIGHTS_0"] = 3.into();
+        let mut bin = source.bin.unwrap().into_owned();
+        bin.extend([0; 12]);
+        for values in [[1.0_f32, 0.0, 0.0, 0.0]; 3] {
+            bin.extend(values.into_iter().flat_map(f32::to_le_bytes));
+        }
+        bin.extend(
+            [0.0_f32, 1.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0]
+                .into_iter()
+                .flat_map(f32::to_le_bytes),
+        );
+        json["buffers"][0]["byteLength"] = bin.len().into();
+        for (offset, length) in [(72, 12), (84, 48), (132, 8), (140, 24)] {
+            json["bufferViews"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({
+                    "buffer": 0, "byteOffset": offset, "byteLength": length
+                }));
+        }
+        json["accessors"].as_array_mut().unwrap().extend([
+            serde_json::json!({"bufferView": 2, "componentType": 5121, "count": 3, "type": "VEC4"}),
+            serde_json::json!({"bufferView": 3, "componentType": 5126, "count": 3, "type": "VEC4"}),
+            serde_json::json!({"bufferView": 4, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0], "max": [1]}),
+            serde_json::json!({"bufferView": 5, "componentType": 5126, "count": 2, "type": "VEC3"}),
+        ]);
+        json["animations"] = serde_json::json!([{
+            "name": "Slide",
+            "channels": [{"sampler": 0, "target": {"node": 1, "path": "translation"}}],
+            "samplers": [{"input": 4, "output": 5, "interpolation": "LINEAR"}]
+        }]);
+        gltf::binary::Glb {
+            header: source.header,
+            json: Cow::Owned(serde_json::to_vec(&json).unwrap()),
+            bin: Some(Cow::Owned(bin)),
+        }
+        .to_vec()
+        .unwrap()
+    }
+
+    #[test]
+    fn portable_persona_clip_skins_the_committed_morph_and_keeps_rest_opt_in() {
+        let bytes = animated_triangle();
+        let controls = || BTreeMap::from([("face/gaze_right".into(), 0.4)]);
+        let rest = glb::stage(
+            &bytes,
+            &mut controls(),
+            &mut BTreeSet::new(),
+            0.0,
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(rest.playback.is_none());
+        assert_eq!(rest.draws[0].item.vertices[2].position[0], 0.2);
+        let posed = glb::stage(
+            &bytes,
+            &mut controls(),
+            &mut BTreeSet::new(),
+            0.0,
+            Some(("Slide", false)),
+            None,
+            false,
+        )
+        .unwrap();
+        let playback = posed.playback.as_ref().unwrap();
+        let mut item = posed.draws[0].item.clone();
+        playback.deform(0, playback.sample(0.5).as_ref(), None, 0.0, &mut item);
+        assert!((item.vertices[2].position[0] - 0.45).abs() < 1e-6);
+        assert!((item.vertices[0].position[0] - (-0.15)).abs() < 1e-6);
+        playback.deform(0, playback.sample(1.5).as_ref(), None, 0.0, &mut item);
+        assert!((item.vertices[2].position[0] - 0.7).abs() < 1e-6);
+        let looping = glb::stage(
+            &bytes,
+            &mut controls(),
+            &mut BTreeSet::new(),
+            0.0,
+            Some(("Slide", true)),
+            None,
+            false,
+        )
+        .unwrap();
+        let playback = looping.playback.as_ref().unwrap();
+        playback.deform(0, playback.sample(1.5).as_ref(), None, 0.0, &mut item);
+        assert!((item.vertices[2].position[0] - 0.45).abs() < 1e-6);
+        assert!(
+            glb::stage(
+                &bytes,
+                &mut controls(),
+                &mut BTreeSet::new(),
+                0.0,
+                Some(("Missing", true)),
+                None,
+                false,
+            )
+            .unwrap_err()
+            .contains("no clip named")
+        );
+    }
+
+    fn secondary_motion_scenes(root: &Path) -> (NodeId, IrScene, IrScene) {
+        use foreplay_persona::secondary_motion::SecondaryMotionProfile;
+        use foreplay_polyamour::persona_bridge::attach_secondary_motion;
+
+        let id = NodeId::new(1, 1).unwrap();
+        let mut actor = crate::runtime::create_ir_node(id, "Actor", "MeshInstance3D");
+        actor
+            .properties
+            .insert("persona_document_revision".into(), IrValue::I64(0));
+        actor
+            .properties
+            .insert("persona_clip".into(), IrValue::String("Slide".into()));
+        actor
+            .properties
+            .insert("persona_clip_loop".into(), IrValue::Bool(false));
+        let profile: SecondaryMotionProfile = serde_json::from_value(serde_json::json!({
+            "version": 1, "regions": [{
+                "id": "breast_left",
+                "anchor_node": 1,
+                "anchor_offset_m": [0.15, 0.0, 0.05],
+                "frequency_hz": [4.0, 5.0, 6.0],
+                "damping_ratio": [0.35, 0.5, 0.5],
+                "max_offset_m": 0.06,
+                "targets": [{"node": 0, "primitive": 0, "weights": [
+                    {"vertex": 0, "weight": 0.5}, {"vertex": 2, "weight": 1.0}
+                ]}]
+            }]
+        }))
+        .unwrap();
+        let source = animated_triangle();
+        let profiled = attach_secondary_motion(&source, &profile).unwrap();
+        let build_scene = |name: &str, bytes: &[u8]| {
+            let source_path = root.join(format!("{name}.glb"));
+            let document = format!("{name}.persona.json");
+            fs::write(&source_path, bytes).unwrap();
+            CharacterDocument::create(
+                &root.join(&document),
+                &source_path,
+                CharacterSourceProvenance {
+                    origin: CharacterSourceOrigin::Local,
+                    label: "synthetic fixture".into(),
+                },
+            )
+            .unwrap();
+            let mut actor = actor.clone();
+            actor
+                .properties
+                .insert("persona_document".into(), IrValue::String(document));
+            let mut scene = IrScene::new("Secondary motion");
+            scene.nodes.insert(id, actor);
+            scene
+        };
+        (
+            id,
+            build_scene("base", &source),
+            build_scene("tissue", &profiled),
+        )
+    }
+
+    fn secondary_motion_fixture_dir() -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "persona-motion-{}-{}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        fs::create_dir(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn camera_budget_drives_portable_handoff_without_changing_first_spring_frame() {
+        use foreplay_persona::secondary_motion::SecondaryMotionProfile;
+        use foreplay_polyamour::persona_bridge::attach_secondary_motion;
+
+        let id = NodeId::new(1, 1).unwrap();
+        let mut actor = crate::runtime::create_ir_node(id, "Actor", "MeshInstance3D");
+        actor
+            .properties
+            .insert("persona_clip".into(), IrValue::String("Slide".into()));
+        actor
+            .properties
+            .insert("persona_clip_loop".into(), IrValue::Bool(false));
+        let profile: SecondaryMotionProfile = serde_json::from_value(serde_json::json!({
+            "version": 2, "regions": [{
+                "id":"breast_left", "anchor_node":1, "anchor_offset_m":[0.1,0.0,0.05],
+                "frequency_hz":[4.0,5.0,6.0], "damping_ratio":[0.35,0.5,0.5], "max_offset_m":0.06,
+                "targets":[{"node":0,"primitive":0,"weights":[{"vertex":0,"weight":0.5},{"vertex":2,"weight":1.0}]}],
+                "close_up": {
+                    "rest_points_m":[[0,0,0],[0.1,0,0],[0,0.1,0],[0,0,0.1]],
+                    "tetrahedra":[[0,1,2,3]], "pinned_points":[0,1,2],
+                    "surfaces":[{"node":0,"primitive":0,"bindings":[{"vertex":2,"cage":{"tetrahedron":0,"weights":[0.0,0.0,0.0,1.0]}}]}]
+                }
+            }]
+        })).unwrap();
+        let glb = attach_secondary_motion(&animated_triangle(), &profile).unwrap();
+        let make_runtime = |spring| {
+            let mut node = actor.clone();
+            if spring {
+                node.properties.insert(
+                    "persona_tissue_quality".into(),
+                    IrValue::String("spring".into()),
+                );
+            }
+            let instance =
+                stage_instance(&node, 0, BTreeMap::new(), &glb, None, None, None).unwrap();
+            let mut scene = IrScene::new("Camera tissue budget");
+            scene.nodes.insert(id, node);
+            let mut runtime = crate::runtime::PlayerRuntime::new(scene);
+            runtime.set_portable_personas(PortablePersonaScene {
+                instances: BTreeMap::from([(id, instance)]),
+                ..Default::default()
+            });
+            runtime
+        };
+        let mut camera_runtime = make_runtime(false);
+        let mut spring_runtime = make_runtime(true);
+        let status = |runtime: &crate::runtime::PlayerRuntime| {
+            runtime.portable_personas().instances()[&id]
+                .tissue_quality()
+                .unwrap()
+        };
+        let draw = |runtime: &crate::runtime::PlayerRuntime, elapsed: f64| {
+            let node = &runtime.scene_tree.active_scene.nodes[&id];
+            runtime
+                .portable_personas()
+                .draws(node, elapsed)
+                .unwrap()
+                .next()
+                .unwrap()
+                .item
+                .vertices
+                .into_iter()
+                .map(|vertex| vertex.position)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(status(&camera_runtime).close_up_weight, 1.0);
+        assert_eq!(status(&spring_runtime).close_up_work_units, 0);
+        let camera = PerspectiveCamera3D::new(Vec3::Z * 3.0, 60.0, 1.0);
+        camera_runtime.set_persona_tissue_view(camera, 720, true);
+        spring_runtime.set_persona_tissue_view(camera, 720, true);
+        let dt = 1.0 / 120.0;
+        camera_runtime.step_frame(dt);
+        spring_runtime.step_frame(dt);
+        let first = status(&camera_runtime);
+        assert!(first.simulating_close_up);
+        assert_eq!(first.close_up_weight, 0.0);
+        assert_eq!(
+            draw(&camera_runtime, f64::from(dt)),
+            draw(&spring_runtime, f64::from(dt))
+        );
+        camera_runtime.run_headless_ticks(16, dt);
+        spring_runtime.run_headless_ticks(16, dt);
+        assert_eq!(status(&camera_runtime).close_up_weight, 1.0);
+        assert!(!status(&spring_runtime).simulating_close_up);
+        assert_ne!(
+            draw(&camera_runtime, f64::from(dt) * 17.0),
+            draw(&spring_runtime, f64::from(dt) * 17.0)
+        );
+        camera_runtime
+            .set_persona_tissue_budget(PersonaTissueBudget {
+                max_work_units: 0,
+                ..Default::default()
+            })
+            .unwrap();
+        camera_runtime.step_frame(dt);
+        let retired = status(&camera_runtime);
+        assert!(!retired.simulating_close_up);
+        assert!(retired.close_up_weight > 0.0 && retired.close_up_weight < 1.0);
+
+        camera_runtime
+            .set_persona_tissue_budget(PersonaTissueBudget::default())
+            .unwrap();
+        camera_runtime.step_frame(dt);
+        let reselected = status(&camera_runtime);
+        assert!(!reselected.simulating_close_up);
+        assert!(reselected.close_up_weight < retired.close_up_weight);
+        camera_runtime.run_headless_ticks(7, dt);
+        spring_runtime.run_headless_ticks(9, dt);
+        let fresh = status(&camera_runtime);
+        assert!(fresh.simulating_close_up);
+        assert_eq!(fresh.close_up_weight, 0.0);
+        let elapsed_reselect = f64::from(dt) * 26.0;
+        assert_eq!(
+            draw(&camera_runtime, elapsed_reselect),
+            draw(&spring_runtime, elapsed_reselect)
+        );
+
+        camera_runtime.set_persona_tissue_view(
+            PerspectiveCamera3D::new(Vec3::new(10.0, 0.0, 3.0), 60.0, 1.0),
+            720,
+            true,
+        );
+        camera_runtime.step_frame(dt);
+        assert_eq!(status(&camera_runtime).close_up_weight, 0.0);
+
+        let camera_id = NodeId::new(2, 1).unwrap();
+        let mut view_node = crate::runtime::create_ir_node(camera_id, "Camera", "Camera3D");
+        view_node
+            .properties
+            .insert("position".into(), IrValue::Vec3([0.0, 0.0, 1.5]));
+        camera_runtime
+            .scene_tree
+            .active_scene
+            .nodes
+            .insert(camera_id, view_node);
+        camera_runtime
+            .set_persona_tissue_budget(PersonaTissueBudget::default())
+            .unwrap();
+        let elapsed = f64::from(dt) * 27.0;
+        let before_render = draw(&camera_runtime, elapsed);
+        camera_runtime
+            .render_offscreen_unified_hdr(160, 160)
+            .unwrap();
+        assert_eq!(draw(&camera_runtime, elapsed), before_render);
+        camera_runtime.step_frame(dt);
+        let admitted_from_render = status(&camera_runtime);
+        assert!(admitted_from_render.simulating_close_up);
+        assert_eq!(admitted_from_render.close_up_weight, 0.0);
+
+        camera_runtime.run_headless_ticks(16, dt);
+        assert_eq!(status(&camera_runtime).close_up_weight, 1.0);
+        camera_runtime
+            .scene_tree
+            .active_scene
+            .nodes
+            .get_mut(&id)
+            .unwrap()
+            .properties
+            .insert("position".into(), IrValue::Vec3([0.4, 0.0, 0.0]));
+        camera_runtime.step_frame(dt);
+        assert_eq!(status(&camera_runtime).close_up_weight, 0.0);
+    }
+
+    #[test]
+    fn secondary_motion_from_polyamour_runs_on_pinned_persona_player_ticks() {
+        let root = secondary_motion_fixture_dir();
+        let scene_path = root.join("Cast.fscn");
+        let (id, base, tissue) = secondary_motion_scenes(&root);
+        let positions_at = |scene: &IrScene, hz: u32, ticks: u32, looping: bool| {
+            let mut scene = scene.clone();
+            scene
+                .nodes
+                .get_mut(&id)
+                .unwrap()
+                .properties
+                .insert("persona_clip_loop".into(), IrValue::Bool(looping));
+            let staged = PortablePersonaScene::load(&scene_path, &scene).unwrap();
+            let mut runtime = crate::runtime::PlayerRuntime::new(scene.clone());
+            runtime.set_portable_personas(staged);
+            let dt = 1.0 / hz as f32;
+            runtime.run_headless_ticks(ticks, dt);
+            let draw = || {
+                runtime
+                    .portable_personas()
+                    .draws(&scene.nodes[&id], f64::from(dt) * f64::from(ticks))
+                    .unwrap()
+                    .next()
+                    .unwrap()
+                    .item
+                    .vertices
+                    .iter()
+                    .map(|vertex| Vec3::from_array(vertex.position))
+                    .collect::<Vec<_>>()
+            };
+            let first = draw();
+            assert_eq!(first, draw(), "drawing must not advance the simulation");
+            first
+        };
+
+        assert_eq!(
+            positions_at(&base, 60, 0, false),
+            positions_at(&tissue, 60, 0, false)
+        );
+        let neutral = positions_at(&base, 60, 2, false);
+        let animated = positions_at(&tissue, 60, 2, false);
+        let displacement = animated[2] - neutral[2];
+        assert!(displacement.x < -0.005 && displacement.length() <= 0.06 + 1e-6);
+        assert_eq!(animated[1], neutral[1]);
+        assert!(((animated[0] - neutral[0]) - 0.5 * displacement).length() < 1e-6);
+        let node = &tissue.nodes[&id];
+        let source = root.join("tissue.glb");
+        let mut imported = node.clone();
+        imported.properties.remove("persona_document");
+        imported.properties.remove("persona_document_revision");
+        let mut moving = crate::runtime::PlayerRuntime::new(tissue.clone());
+        moving.set_portable_personas(PortablePersonaScene::load(&scene_path, &tissue).unwrap());
+        let dt = 1.0 / 60.0;
+        moving.run_headless_ticks(2, dt);
+        let moved_position = IrValue::Vec3([-0.025, 0.0, 0.0]);
+        moving
+            .scene_tree
+            .active_scene
+            .nodes
+            .get_mut(&id)
+            .unwrap()
+            .properties
+            .insert("position".into(), moved_position.clone());
+        moving.step_frame(dt);
+        let moved_node = &moving.scene_tree.active_scene.nodes[&id];
+        let moved = moving
+            .portable_personas()
+            .draws(moved_node, f64::from(dt) * 3.0)
+            .unwrap()
+            .next()
+            .unwrap()
+            .item;
+        assert!((moved.vertices[2].position[0] - positions_at(&tissue, 60, 3, false)[2].x) > 0.005);
+        for (path, node) in [(Some(scene_path.as_path()), node), (None, &imported)] {
+            let mut preview = PersonaClipPreview::open(path, &source, node).unwrap();
+            preview.advance(dt);
+            preview.advance(dt);
+            let frame = preview.frame(node).unwrap();
+            let sampled = frame.meshes[0]
+                .0
+                .vertices
+                .iter()
+                .map(|vertex| Vec3::from_array(vertex.position))
+                .collect::<Vec<_>>();
+            assert_eq!(sampled, animated);
+            let mut node = node.clone();
+            node.properties
+                .insert("position".into(), moved_position.clone());
+            preview.advance_for(&node, dt);
+            let frame = preview.frame(&node).unwrap();
+            let mesh = &frame.meshes[0].0;
+            assert_eq!(mesh.vertices[2].position, moved.vertices[2].position);
+            assert_eq!(mesh.model_matrix, moved.model_matrix);
+        }
+        for hz in [30, 120] {
+            let sampled = positions_at(&tissue, hz, hz / 30, false);
+            assert!(sampled[2].distance(animated[2]) < 1e-6);
+        }
+        assert_eq!(
+            positions_at(&base, 60, 60, true),
+            positions_at(&tissue, 60, 60, true)
+        );
+        let settled = positions_at(&tissue, 60, 180, false);
+        assert!(settled[2].distance(positions_at(&base, 60, 180, false)[2]) < 1e-6);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn secondary_motion_responds_to_actor_placement_without_a_clip() {
+        use foreplay_physics::rapier_backend::{BodyType, RigidBodyConfig3D};
+
+        let root = secondary_motion_fixture_dir();
+        let scene_path = root.join("Cast.fscn");
+        let (id, mut base, mut tissue) = secondary_motion_scenes(&root);
+        for scene in [&mut base, &mut tissue] {
+            let actor = scene.nodes.get_mut(&id).unwrap();
+            actor.properties.remove("persona_clip");
+            actor
+                .properties
+                .insert("scale".into(), IrValue::Vec3([1.7, 1.4, 0.9]));
+            actor.properties.insert(
+                "rotation".into(),
+                IrValue::Quat(Quat::from_rotation_y(0.6).to_array()),
+            );
+        }
+        let make_player = |scene: &IrScene| {
+            let staged = PortablePersonaScene::load(&scene_path, scene).unwrap();
+            let mut runtime = crate::runtime::PlayerRuntime::new(scene.clone());
+            runtime.set_portable_personas(staged);
+            runtime
+        };
+        let draw = |runtime: &crate::runtime::PlayerRuntime| {
+            runtime
+                .portable_personas()
+                .draws(&runtime.scene_tree.active_scene.nodes[&id], 0.0)
+                .unwrap()
+                .next()
+                .unwrap()
+                .item
+        };
+        let vertex_delta =
+            |actual: &HardwareDrawItem3D, neutral: &HardwareDrawItem3D, vertex: usize| {
+                let a = Vec3::from_array(actual.vertices[vertex].position);
+                let b = Vec3::from_array(neutral.vertices[vertex].position);
+                actual.model_matrix.transform_vector3(a - b)
+            };
+        let trace = |hz: u32, turn: bool| {
+            let mut base = make_player(&base);
+            let mut tissue = make_player(&tissue);
+            let dt = 1.0 / hz as f32;
+            assert!(
+                tissue.portable_personas().instances()[&id]
+                    .selected_clip()
+                    .is_none()
+            );
+            let mut samples = Vec::new();
+            for tick in 1..=hz * 2 {
+                let phase = (tick as f32 / hz as f32).min(0.2);
+                for runtime in [&mut base, &mut tissue] {
+                    let actor = runtime.scene_tree.active_scene.nodes.get_mut(&id).unwrap();
+                    if turn {
+                        actor.properties.insert(
+                            "rotation".into(),
+                            IrValue::Quat(Quat::from_rotation_y(0.6 + 3.0 * phase).to_array()),
+                        );
+                    } else {
+                        actor
+                            .properties
+                            .insert("position".into(), IrValue::Vec3([phase * 0.6, 0.0, 0.0]));
+                    }
+                    runtime.step_frame(dt);
+                }
+                if tick % (hz / 30) == 0 {
+                    let (actual, neutral) = (draw(&tissue), draw(&base));
+                    assert_eq!(actual.model_matrix, neutral.model_matrix);
+                    assert_eq!(actual.indices, neutral.indices);
+                    assert_eq!(actual.vertices[1].position, neutral.vertices[1].position);
+                    let displacement = vertex_delta(&actual, &neutral, 2);
+                    assert!(vertex_delta(&actual, &neutral, 0).distance(displacement * 0.5) < 1e-6);
+                    samples.push(displacement);
+                }
+            }
+            for runtime in [&mut base, &mut tissue] {
+                runtime
+                    .scene_tree
+                    .active_scene
+                    .nodes
+                    .get_mut(&id)
+                    .unwrap()
+                    .properties
+                    .insert("position".into(), IrValue::Vec3([20.0, 0.0, 0.0]));
+                runtime.step_frame(dt);
+            }
+            assert_eq!(vertex_delta(&draw(&tissue), &draw(&base), 2), Vec3::ZERO);
+            samples
+        };
+        let translation = trace(30, false);
+        let turn = trace(30, true);
+        assert!(translation[0].x < -0.005);
+        assert!(translation.iter().skip(6).any(|delta| delta.x > 0.003));
+        assert!(turn[0].length() > 0.001);
+        for samples in [&translation, &turn] {
+            assert!(samples.last().unwrap().length() < 1e-6);
+        }
+        for hz in [60, 120] {
+            for ((translated, turned), (expected_translation, expected_turn)) in trace(hz, false)
+                .iter()
+                .zip(trace(hz, true).iter())
+                .zip(translation.iter().zip(&turn))
+            {
+                assert!(translated.distance(*expected_translation) < 1e-6);
+                assert!(turned.distance(*expected_turn) < 1e-5);
+            }
+        }
+        let mut physical_base = make_player(&base);
+        let mut physical_tissue = make_player(&tissue);
+        for runtime in [&mut physical_base, &mut physical_tissue] {
+            runtime.physics_space.add_rigid_body(
+                id,
+                &RigidBodyConfig3D {
+                    body_type: BodyType::KinematicVelocityBased,
+                    linear_velocity: Vec3::X * 0.6,
+                    ..Default::default()
+                },
+            );
+            runtime.step_frame(1.0 / 60.0);
+            assert!(runtime.physics_space.get_body_position(id).unwrap().x > 0.0);
+        }
+        assert!(
+            vertex_delta(&draw(&physical_tissue), &draw(&physical_base), 2).x < -0.005,
+            "the same Player tick must use the placement produced by physics",
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn portable_persona_relocates_a_pinned_revision_and_draws_committed_geometry() {
+        let root = std::env::temp_dir().join(format!(
+            "player-persona-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let draft = root.join("draft");
+        fs::create_dir_all(draft.join("Characters")).unwrap();
+        let document_path = draft.join("Characters/Hero.persona.json");
+        let glb_path = draft.join("Characters/Hero.glb");
+        let bytes = triangle_source();
+        fs::write(&glb_path, &bytes).unwrap();
+        CharacterDocument::create(
+            &document_path,
+            &glb_path,
+            CharacterSourceProvenance {
+                origin: CharacterSourceOrigin::Local,
+                label: "fixture".into(),
+            },
+        )
+        .unwrap();
+        CharacterDocument::publish_controls(
+            &document_path,
+            0,
+            BTreeMap::from([("face/gaze_right".into(), 0.4)]),
+        )
+        .unwrap();
+        CharacterDocument::publish_controls(
+            &document_path,
+            1,
+            BTreeMap::from([("face/gaze_right".into(), 0.8)]),
+        )
+        .unwrap();
+
+        let id = NodeId::new(1, 1).unwrap();
+        let mut actor = crate::runtime::create_ir_node(id, "Actor", "MeshInstance3D");
+        actor
+            .properties
+            .insert("position".into(), IrValue::Vec3([0.0, 0.5, 0.0]));
+        actor.properties.insert(
+            "persona_document".into(),
+            IrValue::String("Characters/Hero.persona.json".into()),
+        );
+        actor
+            .properties
+            .insert("persona_document_revision".into(), IrValue::I64(1));
+        actor.properties.insert(
+            "persona_live_controls".into(),
+            IrValue::Map(BTreeMap::from([("body/height".into(), IrValue::F64(1.0))])),
+        );
+        let mut scene = IrScene::new("Playable portable character");
+        scene.nodes.insert(id, actor);
+        fs::write(draft.join("Cast.fscn"), scene.to_fscn_string()).unwrap();
+        let installed = root.join("installed");
+        fs::rename(&draft, &installed).unwrap();
+        let path = installed.join("Cast.fscn");
+        let read = IrScene::from_fscn_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let staged = PortablePersonaScene::load(&path, &read).unwrap();
+        let instance = &staged.instances()[&id];
+        assert_eq!(instance.revision, 1);
+        assert_eq!(instance.controls["face/gaze_right"], 0.4);
+        let draw = staged.draws(&read.nodes[&id], 0.0).unwrap().next().unwrap();
+        assert_eq!(draw.item.vertices.len(), 3);
+        assert_eq!(draw.item.vertices[2].position, [0.2, 0.5, 0.0]);
+        assert_eq!(
+            draw.item
+                .model_matrix
+                .transform_point3(Vec3::new(0.2, 0.5, 0.0))
+                .y,
+            1.25
+        );
+        assert_eq!(
+            fs::read(installed.join("Characters/Hero.glb")).unwrap(),
+            bytes
+        );
+
+        let mut missing_revision = read.clone();
+        missing_revision
+            .nodes
+            .get_mut(&id)
+            .unwrap()
+            .properties
+            .insert("persona_document_revision".into(), IrValue::I64(42));
+        assert!(
+            PortablePersonaScene::load(&path, &missing_revision)
+                .unwrap_err()
+                .contains("current revision is 2")
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+}

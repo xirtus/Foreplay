@@ -1,0 +1,1551 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Surf Cove rock and swash study using the native island render passes.
+
+use std::{fs, path::Path, sync::Arc, time::Instant};
+
+use bevy_math::{Quat, Vec2, Vec3};
+use foreplay_core::rock_forge::cook_rock_recipe;
+use foreplay_ir::rock_recipe::{RockRecipe, RockSilhouette};
+use foreplay_render::water::OceanWaveField;
+use winit::{
+    application::ApplicationHandler,
+    event::{ElementState, WindowEvent},
+    event_loop::{ActiveEventLoop, EventLoop},
+    keyboard::{KeyCode, PhysicalKey},
+    window::{Window, WindowId},
+};
+
+use super::{
+    pcg_flora::GrassInstance,
+    renderer::IslandRenderer,
+    rocky_shore_sim::{DT, ShoreSim, bed_height, offshore_wave},
+    shore_breakers::ShoreBreakers,
+    shore_camps::{
+        CAMP_ANCHORS, CampAnchor, CampConditions, CampId, RestOutcome, assess_rest, select_rest,
+    },
+    shore_checkpoint,
+    shore_dragon::ShoreDragon,
+    shore_hearth::ShoreHearth,
+    shore_landscape::{self, terrain_height},
+    shore_rockforge::{Rock, cook_rocks},
+    shore_tracks::TrackTrail,
+    shore_weather::{self, WeatherSample},
+    types::{CameraFrame, IslandVertex, SURF_COVE_POS, TranslucentVertex, WeatherPreset},
+};
+
+const ROCK_MATERIAL: u32 = 20;
+const BEACH_MATERIAL: u32 = 21;
+const CAMP_TIMBER: u32 = 24;
+const CHARCOAL: u32 = 25;
+const WATER: u32 = 5;
+const SPRAY: u32 = 6;
+const MAX_SPRAY: usize = 1650;
+
+#[derive(Clone, Copy)]
+struct Droplet {
+    pos: Vec3,
+    velocity: Vec3,
+    life: f32,
+    age: f32,
+    radius: f32,
+    opacity: f32,
+}
+
+struct Study {
+    sim: ShoreSim,
+    solid: Vec<IslandVertex>,
+    solid_indices: Vec<u32>,
+    beach_end: usize,
+    wet_mesh_end: usize,
+    grass: Vec<GrassInstance>,
+    tracks: TrackTrail,
+    rock_ranges: Vec<(u64, std::ops::Range<usize>)>,
+    water: Vec<TranslucentVertex>,
+    water_count: usize,
+    water_indices: Vec<u32>,
+    water_index_count: usize,
+    ocean: OceanWaveField,
+    spray: Vec<Droplet>,
+    breakers: ShoreBreakers,
+    visible_crest: Option<f32>,
+    dragon: ShoreDragon,
+    hearths: [ShoreHearth; 3],
+    weather: WeatherSample,
+    fuel: bool,
+    fuel_changes: Vec<u32>,
+    film: bool,
+    strikes: Vec<u32>,
+    furthest_wash: f32,
+    smallest_wash: f32,
+    fastest_inflow: f32,
+    fastest_return: f32,
+    peak_foam: f32,
+    peak_damp_above_water: f32,
+}
+
+impl Study {
+    fn new(include_rocks: bool) -> Result<Self, String> {
+        let rocks = if include_rocks {
+            cook_rocks()?
+        } else {
+            Vec::new()
+        };
+        let stamps: Vec<_> = rocks.iter().map(Rock::stamp).collect();
+        let sim = ShoreSim::new(&stamps)?;
+        let pitch = sim.grid.cell_size;
+        let mut xs: Vec<_> = (0..sim.grid.width)
+            .map(|x| sim.grid.cell_world_center(x, 0).x)
+            .collect();
+        let mut zs: Vec<_> = (0..sim.grid.height)
+            .map(|z| sim.grid.cell_world_center(0, z).y)
+            .collect();
+        let xmin = xs[0];
+        let zmin = zs[0];
+        let xmax = xs[xs.len() - 1];
+        xs.splice(
+            ..0,
+            [
+                xmin - 1500.0,
+                xmin - 370.0,
+                xmin - 120.0,
+                xmin - 46.0,
+                xmin - 14.0,
+                xmin - 4.0,
+            ],
+        );
+        xs.extend([
+            xmax + 4.0,
+            xmax + 14.0,
+            xmax + 46.0,
+            xmax + 120.0,
+            xmax + 370.0,
+            xmax + 1500.0,
+        ]);
+        let offshore_steps = (1..=32).rev().map(|i| zmin - 0.49 * (i as f32).powf(1.34));
+        zs.splice(
+            ..0,
+            [-1900.0, -650.0, -290.0, -170.0, -105.0]
+                .into_iter()
+                .chain(offshore_steps),
+        );
+        let mut landward = zs.last().copied().expect("shore grid has rows");
+        while landward < 32.0 {
+            landward += 0.76;
+            zs.push(landward);
+        }
+        zs.extend([40.0, 64.0, 120.0]);
+        let mut water = Vec::with_capacity(xs.len() * zs.len() + MAX_SPRAY * 4);
+        let mut solid = Vec::with_capacity(xs.len() * zs.len());
+        for &z in &zs {
+            for &x in &xs {
+                let y = terrain_height(x, z);
+                let n = Vec3::new(
+                    terrain_height(x - pitch, z) - terrain_height(x + pitch, z),
+                    pitch * 2.0,
+                    terrain_height(x, z - pitch) - terrain_height(x, z + pitch),
+                )
+                .normalize();
+                let p = Vec3::new(x, y, z) + SURF_COVE_POS;
+                let ash = CAMP_ANCHORS
+                    .iter()
+                    .map(|site| (1.0 - site.local.distance(Vec2::new(x, z)) / 1.12).max(0.0))
+                    .fold(0.0_f32, f32::max);
+                solid.push(IslandVertex::new(
+                    p,
+                    n,
+                    BEACH_MATERIAL,
+                    Vec2::new(((z - 6.9) * 0.38).clamp(0.0, 1.0), ash.sqrt()),
+                    0.0,
+                    1.0,
+                    [255; 4],
+                ));
+                water.push(TranslucentVertex {
+                    position: p.to_array(),
+                    kind: WATER,
+                    normal: [0.0, 1.0, 0.0],
+                    foam: 0.0,
+                    uv: [0.0; 2],
+                });
+            }
+        }
+        let water_count = water.len();
+        let mut indices = Vec::with_capacity((xs.len() - 1) * (zs.len() - 1) * 6);
+        for z in 0..zs.len() - 1 {
+            for x in 0..xs.len() - 1 {
+                let a = (z * xs.len() + x) as u32;
+                let b = a + xs.len() as u32;
+                indices.extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
+            }
+        }
+        let mut solid_indices = indices.clone();
+        let beach_end = solid.len();
+        let mut rock_ranges = Vec::new();
+        for rock in rocks {
+            let start = solid.len();
+            solid.extend(rock.vertices);
+            rock_ranges.push((rock.id, start..solid.len()));
+            solid_indices.extend(rock.indices.into_iter().map(|i| i + start as u32));
+        }
+        let wet_mesh_end = solid.len();
+        let hearths = CAMP_ANCHORS.map(|site| ShoreHearth::new(camp_position(site)));
+        for (site, hearth) in CAMP_ANCHORS.into_iter().zip(&hearths) {
+            build_camp(site, &mut solid, &mut solid_indices)?;
+            hearth.append_wood(&mut solid, &mut solid_indices);
+        }
+        shore_landscape::append_dressing(&mut solid, &mut solid_indices);
+        Ok(Self {
+            sim,
+            solid,
+            solid_indices,
+            beach_end,
+            wet_mesh_end,
+            grass: shore_landscape::grass(),
+            tracks: TrackTrail::default(),
+            rock_ranges,
+            water,
+            water_count,
+            water_index_count: indices.len(),
+            water_indices: indices,
+            ocean: OceanWaveField::default(),
+            spray: Vec::with_capacity(MAX_SPRAY),
+            breakers: ShoreBreakers::default(),
+            visible_crest: None,
+            dragon: ShoreDragon::new(),
+            hearths,
+            weather: shore_weather::sample(0),
+            fuel: true,
+            fuel_changes: Vec::new(),
+            film: true,
+            strikes: Vec::new(),
+            furthest_wash: 0.0,
+            smallest_wash: f32::INFINITY,
+            fastest_inflow: 0.0,
+            fastest_return: 0.0,
+            peak_foam: 0.0,
+            peak_damp_above_water: 0.0,
+        })
+    }
+
+    fn step(&mut self) {
+        self.sim.step();
+        self.tracks.wash(|x, z| {
+            self.sim
+                .grid
+                .sample_world(x, z)
+                .map_or(0.0, |(stage, _, _)| (stage - bed_height(x, z)).max(0.0))
+        });
+        self.weather = shore_weather::sample(self.sim.tick);
+        self.dragon.step(self.weather.wind);
+        let wet = CAMP_ANCHORS.map(|site| self.camp_conditions(site).water_depth_m);
+        for ((hearth, wet), site) in self.hearths.iter_mut().zip(wet).zip(CAMP_ANCHORS) {
+            let shelter = if site.id == CampId::Windbreak {
+                0.24
+            } else {
+                1.0
+            };
+            let splash = (wet * 9.0 + self.weather.rain * 0.80 * shelter).clamp(0.0, 1.0);
+            hearth.step_with_wetting(
+                self.sim.tick,
+                self.fuel,
+                self.weather.wind.x * shelter,
+                splash,
+            );
+        }
+        for p in &mut self.spray {
+            p.age += DT;
+            p.velocity += (self.weather.wind * 0.39 + Vec3::new(0.04, -9.81, 0.09)) * DT;
+            p.pos += p.velocity * DT;
+        }
+        self.spray.retain(|p| p.age < p.life && p.pos.y >= -0.22);
+        if !self.sim.impacts.is_empty() && self.strikes.len() < 2048 {
+            self.strikes.push(self.sim.tick);
+        }
+        for (emit, impact) in self.sim.impacts.iter().enumerate() {
+            let strength = impact.strength.clamp(0.25, 1.5);
+            let normal = impact.normal.normalize_or(Vec3::NEG_Z);
+            let tangent = Vec3::Y.cross(normal);
+            let rebound = impact.velocity - 1.12 * impact.velocity.dot(normal).min(0.0) * normal;
+            for i in 0..(245.0 * strength) as u32 {
+                if self.spray.len() == MAX_SPRAY {
+                    break;
+                }
+                let key = self.sim.tick.wrapping_mul(191).wrapping_add(
+                    (impact.rock_id as u32).wrapping_mul(4181) + emit as u32 * 47 + i * 17,
+                );
+                let u = unit(key);
+                let v = unit(key + 1);
+                let w = unit(key + 2);
+                let mist = i % 7 == 0;
+                let push = 0.62 + strength.sqrt() * 0.54;
+                let pos = impact.position
+                    + tangent * ((u - 0.5) * 0.70)
+                    + normal * (0.06 + 0.21 * w)
+                    + Vec3::Y * (0.06 + v * 0.10);
+                self.spray.push(Droplet {
+                    pos,
+                    velocity: rebound * 0.34
+                        + (tangent * ((2.0 * u - 1.0) * 2.72)
+                            + normal * (0.68 + w * 2.15)
+                            + Vec3::Y * (1.85 + 4.92 * v.powf(0.70)))
+                            * push,
+                    life: 0.40 + 0.67 * w,
+                    age: 0.0,
+                    radius: if mist {
+                        0.19 + 0.40 * u
+                    } else {
+                        0.018 + w * 0.057
+                    },
+                    opacity: if mist { 0.29 } else { 0.71 },
+                });
+            }
+        }
+        self.observe();
+    }
+
+    fn observe(&mut self) {
+        let g = &self.sim.grid;
+        let x = g.width / 2;
+        let mut edge = -8.0_f32;
+        for z in 0..g.height {
+            let i = z * g.width + x;
+            if g.water_depth[i] > 0.025 && !g.is_cell_solid(x, z) {
+                edge = edge.max(g.cell_world_center(x, z).y);
+            }
+            if g.cell_world_center(x, z).y > -1.3 {
+                self.fastest_inflow = self.fastest_inflow.max(g.flux_z[i]);
+                self.fastest_return = self.fastest_return.min(g.flux_z[i]);
+            }
+            self.peak_foam = self.peak_foam.max(g.foam[i]);
+        }
+        self.furthest_wash = self.furthest_wash.max(edge);
+        self.smallest_wash = self.smallest_wash.min(edge);
+        let stage = g.sample_world(-6.5, -7.4).map_or(0.0, |v| v.0);
+        self.peak_damp_above_water = self
+            .peak_damp_above_water
+            .max(self.sim.rock_wet_height(1) - stage);
+    }
+
+    fn upload(&self, renderer: &mut IslandRenderer) {
+        renderer.use_shore_light();
+        renderer.upload_static_world(&self.solid, &self.solid_indices, &[], &[]);
+        renderer.upload_grass_instances(&self.grass);
+        self.dragon.upload(renderer);
+    }
+
+    fn toggle_fuel(&mut self) {
+        let activation = self.sim.tick + 1;
+        if self.fuel_changes.last() == Some(&activation) {
+            self.fuel_changes.pop();
+        } else if self.fuel_changes.len() < shore_checkpoint::MAX_FUEL_CHANGES {
+            self.fuel_changes.push(activation);
+        } else {
+            return;
+        }
+        self.fuel = !self.fuel;
+    }
+
+    fn camp_conditions(&self, camp: CampAnchor) -> CampConditions {
+        let p = camp.local;
+        let bed = bed_height(p.x, p.y);
+        let stage = self
+            .sim
+            .grid
+            .sample_world(p.x, p.y)
+            .map_or(bed, |(y, _, _)| y);
+        let normal = Vec3::new(
+            terrain_height(p.x - 0.2, p.y) - terrain_height(p.x + 0.2, p.y),
+            0.4,
+            terrain_height(p.x, p.y - 0.2) - terrain_height(p.x, p.y + 0.2),
+        )
+        .normalize();
+        CampConditions {
+            wind_mps: self.weather.wind.length(),
+            rain: self.weather.rain,
+            wetness: self.sim.wetness_at(p.x, p.y).max(self.weather.rain * 0.92),
+            water_depth_m: (stage - bed).max(0.0),
+            clearance_m: 2.45,
+            ground_normal_y: normal.y,
+        }
+    }
+
+    fn save(&self, camp: CampAnchor) -> Result<String, String> {
+        let site = match assess_rest(camp, self.camp_conditions(camp)) {
+            RestOutcome::Ready(site) => site,
+            RestOutcome::Unsafe(reason) => return Err(reason.label().to_owned()),
+        };
+        let tick = self.sim.tick;
+        let end = self
+            .fuel_changes
+            .partition_point(|changed| *changed <= tick);
+        shore_checkpoint::save(
+            tick,
+            end % 2 == 0,
+            site.anchor.id,
+            &self.fuel_changes[..end],
+        )?;
+        Ok(format!(
+            "{} · checkpoint saved · rest comfort {:.0}%",
+            site.anchor.name,
+            site.comfort * 100.0
+        ))
+    }
+
+    fn replay_step(&mut self, changes: &[u32], cursor: &mut usize) {
+        while changes
+            .get(*cursor)
+            .is_some_and(|at| *at <= self.sim.tick + 1)
+        {
+            self.fuel = !self.fuel;
+            *cursor += 1;
+        }
+        self.step();
+    }
+
+    fn sync(&mut self, renderer: &mut IslandRenderer, camera: &CameraFrame) {
+        let grid = &self.sim.grid;
+        let pitch = grid.cell_size;
+        let time = self.sim.tick as f32 * DT;
+        let hearth = self
+            .hearths
+            .iter()
+            .min_by(|a, b| {
+                a.light(time)
+                    .0
+                    .distance_squared(camera.eye)
+                    .total_cmp(&b.light(time).0.distance_squared(camera.eye))
+            })
+            .expect("three camp sites");
+        let (light_position, intensity) = hearth.light(time);
+        renderer.set_shore_hearth(light_position, intensity);
+        renderer.set_shore_weather(self.weather.rain, self.weather.flash);
+        let first = grid.cell_world_center(0, 0);
+        let last = grid.cell_world_center(grid.width - 1, grid.height - 1);
+        self.water.truncate(self.water_count);
+        self.water_indices.truncate(self.water_index_count);
+        self.breakers.update(grid, time);
+        self.visible_crest = self.breakers.crest_z();
+
+        let downwash = self.dragon.downwash();
+        for (i, water) in self.water.iter_mut().enumerate() {
+            let p = Vec3::from_array(self.solid[i].position) - SURF_COVE_POS;
+            let outside_x = (p.x - p.x.clamp(first.x, last.x)).abs();
+            let offshore = (first.y - p.z).max(0.0);
+            let open_sea = || {
+                let blend = ((offshore - 0.35) * 0.048).clamp(0.0, 1.0);
+                let wave = self.ocean.sample_surface(p.x, p.z, time);
+                let incident = offshore_wave(p.x, p.z, time);
+                let height = incident * (1.0 - blend) + wave.height * blend * 0.85;
+                let side_shore = ((p.z + 10.0) / 10.0).clamp(0.0, 1.0);
+                // Sparse outer triangles converge to the horizon plane.
+                let far = (1.0 - (offshore - 30.0) / 95.0).clamp(0.0, 1.0);
+                let displacement = far * far * (3.0 - 2.0 * far);
+                (
+                    height * (1.0 - side_shore) * displacement,
+                    Vec3::Y.lerp(wave.normal, blend * displacement).normalize(),
+                    wave.foam * blend * displacement * 0.50,
+                    0.5,
+                )
+            };
+            let transition = (outside_x / 18.0).max(offshore / 4.0).clamp(0.0, 1.0);
+            let weight = transition * transition * (3.0 - 2.0 * transition);
+            let (y, normal, mut foam, flow) = if p.z <= last.y + 0.001 && weight < 1.0 {
+                let column = (((p.x - first.x) / pitch).round() as usize).min(grid.width - 1);
+                let row = (((p.z - first.y) / pitch).round() as usize).min(grid.height - 1);
+                let idx = row * grid.width + column;
+                let y = self.breakers.surface[idx];
+                let depth = grid.water_depth[idx];
+                let at = |x, z| self.breakers.surface[z * grid.width + x];
+                let normal = Vec3::new(
+                    at(column.saturating_sub(1), row) - at((column + 1).min(grid.width - 1), row),
+                    pitch * 2.0,
+                    at(column, row.saturating_sub(1)) - at(column, (row + 1).min(grid.height - 1)),
+                )
+                .normalize();
+                let velocity = grid.flux_z[idx] / depth.max(0.08);
+                let edge = (1.0 - depth / 0.19).clamp(0.0, 1.0);
+                let rim = edge * (0.16 + 0.44 * (velocity * 0.66).clamp(0.0, 1.0));
+                let foam = (grid.foam[idx] * 1.15 + rim).min(0.97);
+                let flow = velocity.mul_add(0.22, 0.5).clamp(0.0, 1.0);
+                if weight > 0.0 {
+                    let (open_y, open_normal, open_foam, open_flow) = open_sea();
+                    (
+                        y + (open_y - y) * weight,
+                        normal.lerp(open_normal, weight).normalize(),
+                        foam + (open_foam - foam) * weight,
+                        flow + (open_flow - flow) * weight,
+                    )
+                } else {
+                    (y, normal, foam, flow)
+                }
+            } else {
+                open_sea()
+            };
+            let depth = y - p.y;
+            if let Some((center, strength)) = downwash {
+                let spot = p + SURF_COVE_POS - center;
+                let range = Vec2::new(spot.x, spot.z).length();
+                let edge = (1.0 - (range - 1.6).abs() * 0.5).clamp(0.0, 1.0);
+                foam = (foam + 0.49 * strength * edge * edge).min(0.98);
+            }
+            water.position[1] = y + 0.002;
+            water.normal = normal.to_array();
+            water.foam = foam;
+            water.uv = [depth, flow];
+        }
+
+        for vertex in &mut self.solid[..self.beach_end] {
+            let p = Vec3::from_array(vertex.position) - SURF_COVE_POS;
+            vertex.wetness = self.sim.wetness_at(p.x, p.z);
+        }
+        for (id, range) in &self.rock_ranges {
+            for v in &mut self.solid[range.clone()] {
+                v.wetness = if self.film {
+                    self.sim.rock_wetness(
+                        *id,
+                        Vec3::from_array(v.position) - SURF_COVE_POS,
+                        Vec3::from_array(v.normal),
+                        v.uv[1],
+                    )
+                } else {
+                    0.0
+                };
+            }
+        }
+        renderer.update_solid_vertices(0, &self.solid[..self.wet_mesh_end]);
+        let first = self.water.len() as u32;
+        self.water
+            .extend(self.breakers.vertices.iter().map(|v| TranslucentVertex {
+                position: (v.position + SURF_COVE_POS).to_array(),
+                normal: v.normal.to_array(),
+                foam: v.foam,
+                kind: 11,
+                uv: v.uv,
+            }));
+        self.water_indices
+            .extend(self.breakers.indices.iter().map(|i| first + i));
+        for p in &self.spray {
+            let fade = (1.0 - p.age / p.life).max(0.0);
+            let pos = p.pos + SURF_COVE_POS;
+            let expands = 1.0 + p.age * if p.radius > 0.11 { 1.9 } else { 0.37 };
+            billboard(
+                &mut self.water,
+                &mut self.water_indices,
+                camera,
+                pos,
+                p.radius * expands,
+                p.velocity,
+                p.opacity * fade.sqrt(),
+            );
+        }
+        if light_position.distance_squared(camera.eye) < 24.0 * 24.0 {
+            hearth.append(camera, &mut self.water, &mut self.water_indices);
+        }
+        self.tracks.append(
+            self.sim.tick,
+            terrain_height,
+            &mut self.water,
+            &mut self.water_indices,
+        );
+        shore_weather::append(
+            self.weather,
+            camera,
+            &mut self.water,
+            &mut self.water_indices,
+        );
+        renderer.update_dynamic_barrel(&self.water, &self.water_indices);
+    }
+
+    fn receipt(&self) -> serde_json::Value {
+        serde_json::json!({
+            "ticks": self.sim.tick,
+            "rock_solid_cells": self.sim.solid_rock_cells,
+            "rock_overtoppable_cells": self.sim.submerged_rock_cells,
+            "rock_impacts": self.sim.impact_count,
+            "impact_ticks": self.strikes,
+            "wash_range_m": [self.smallest_wash, self.furthest_wash],
+            "shore_flux_range_m2s": [self.fastest_return, self.fastest_inflow],
+            "centerline_peak_foam": self.peak_foam,
+            "windward_damp_band_above_water_m": self.peak_damp_above_water,
+            "volume_residual_m3": self.sim.volume_error_m3(),
+            "rendered_crest_z_m": self.visible_crest,
+            "dragon_state": self.dragon.phase().label(),
+        })
+    }
+}
+
+fn camp_position(site: CampAnchor) -> Vec3 {
+    SURF_COVE_POS
+        + Vec3::new(
+            site.local.x,
+            terrain_height(site.local.x, site.local.y),
+            site.local.y,
+        )
+}
+
+fn build_camp(
+    site: CampAnchor,
+    vertices: &mut Vec<IslandVertex>,
+    indices: &mut Vec<u32>,
+) -> Result<(), String> {
+    let center = camp_position(site);
+    for id in 0..49 {
+        let heading = unit(1371 + id * 73) * std::f32::consts::TAU;
+        let distance = 0.67 * unit(1372 + id * 73).sqrt();
+        let mut base = center + Vec3::new(heading.cos(), 0.0, heading.sin()) * distance;
+        let local = base - SURF_COVE_POS;
+        base.y = terrain_height(local.x, local.z) + 0.005;
+        let radius = 0.014 + 0.045 * unit(1373 + id * 73).powi(2);
+        let point = base + Vec3::new(0.21 * radius, radius * 0.89, -0.17 * radius);
+        let corners = [
+            base + Vec3::new(-radius, 0.0, -radius * 0.61),
+            base + Vec3::new(radius * 0.77, 0.0, -radius * 0.48),
+            base + Vec3::new(radius * 0.62, 0.0, radius),
+            base + Vec3::new(-radius * 0.75, 0.0, radius * 0.76),
+        ];
+        for edge in 0..4 {
+            let a = corners[edge];
+            let b = corners[(edge + 1) % 4];
+            let normal = (point - a).cross(b - a).normalize();
+            let start = vertices.len() as u32;
+            vertices.extend([a, point, b].map(|p| {
+                IslandVertex::new(
+                    p,
+                    normal,
+                    CHARCOAL,
+                    Vec2::new(distance, unit(1374 + id * 73)),
+                    0.0,
+                    0.74,
+                    [255; 4],
+                )
+            }));
+            indices.extend([start, start + 1, start + 2]);
+        }
+    }
+    let ring_size = if site.id == CampId::TideWatch { 7 } else { 10 };
+    for i in 0..ring_size {
+        let a = i as f32 / ring_size as f32 * std::f32::consts::TAU + (unit(i + 517) - 0.5) * 0.21;
+        let radius = 0.76 + unit(i + 513) * 0.10;
+        let mut position = center + Vec3::new(a.cos(), 0.0, a.sin()) * radius;
+        let p = position - SURF_COVE_POS;
+        position.y = terrain_height(p.x, p.z) + 0.07;
+        let mut recipe = RockRecipe::silhouette_preset(
+            RockSilhouette::JointBlock,
+            2607 + u64::from(i) + site.id as u64 * 417,
+        );
+        recipe.diameter_m = 0.29 + unit(i + 271) * 0.16;
+        recipe.height_m = 0.16 + unit(i + 273) * 0.11;
+        recipe.subdivisions = 18;
+        recipe.formation = foreplay_ir::rock_recipe::RockFormation::Gneiss;
+        recipe.strata_spacing_m = Some(0.075);
+        recipe.roundness = Some(0.13 + 0.1 * unit(i + 503));
+        recipe.bedding_strike_deg = 26.0;
+        recipe.bedding_dip_deg = 19.0;
+        let turn = Quat::from_rotation_y(a + 0.7);
+        for piece in
+            cook_rock_recipe(&recipe).map_err(|e| format!("RockForge hearth ring: {e:?}"))?
+        {
+            let start = vertices.len() as u32;
+            for v in piece.mesh.vertices {
+                vertices.push(IslandVertex::new(
+                    position + turn * (v.position + piece.world_offset),
+                    turn * v.normal,
+                    ROCK_MATERIAL,
+                    Vec2::new(v.mineral, v.moisture),
+                    0.0,
+                    0.93,
+                    [209, 194, 175, 255],
+                ));
+            }
+            indices.extend(piece.mesh.indices.into_iter().map(|j| j + start));
+        }
+    }
+    match site.id {
+        CampId::HarborHearth => {
+            let angle = Quat::from_rotation_y(-0.23);
+            let mut bench = center + Vec3::new(1.65, 0.0, 0.92);
+            let local = bench - SURF_COVE_POS;
+            bench.y = terrain_height(local.x, local.z);
+            for z in [-0.13, 0.0, 0.13] {
+                camp_box(
+                    bench + angle * Vec3::new(0.0, 0.40, z),
+                    Vec3::new(0.73, 0.040, 0.060),
+                    angle,
+                    vertices,
+                    indices,
+                );
+            }
+            for x in [-0.53, 0.53] {
+                for z in [-0.14, 0.14] {
+                    camp_box(
+                        bench + angle * Vec3::new(x, 0.18, z),
+                        Vec3::new(0.06, 0.23, 0.058),
+                        angle * Quat::from_rotation_x(z * 1.5),
+                        vertices,
+                        indices,
+                    );
+                }
+            }
+        }
+        CampId::Windbreak => {
+            for z in [-1.2, 1.04] {
+                for x in [-1.35, 1.35] {
+                    let at = center + Vec3::new(x, 1.0, z + 1.9);
+                    camp_box(
+                        at,
+                        Vec3::new(0.075, 1.2, 0.075),
+                        Quat::IDENTITY,
+                        vertices,
+                        indices,
+                    );
+                }
+            }
+            for x in [-0.73_f32, 0.73] {
+                let slope = Quat::from_rotation_z(-x.signum() * 0.31);
+                camp_box(
+                    center + Vec3::new(x, 2.35, 1.85),
+                    Vec3::new(0.80, 0.08, 1.44),
+                    slope,
+                    vertices,
+                    indices,
+                );
+            }
+            for z in [0.82, 1.10, 1.39, 1.68, 1.97, 2.26, 2.55, 2.84] {
+                camp_box(
+                    center + Vec3::new(-1.33, 0.83, z),
+                    Vec3::new(0.052, 0.83, 0.135),
+                    Quat::IDENTITY,
+                    vertices,
+                    indices,
+                );
+            }
+        }
+        CampId::TideWatch => {
+            for x in [-0.17, 1.40] {
+                camp_box(
+                    center + Vec3::new(x, 0.67, 1.24),
+                    Vec3::new(0.065, 0.73, 0.065),
+                    Quat::IDENTITY,
+                    vertices,
+                    indices,
+                );
+            }
+            camp_box(
+                center + Vec3::new(0.61, 1.27, 1.24),
+                Vec3::new(0.83, 0.09, 0.065),
+                Quat::IDENTITY,
+                vertices,
+                indices,
+            );
+        }
+    }
+    Ok(())
+}
+
+fn camp_box(
+    center: Vec3,
+    half: Vec3,
+    turn: Quat,
+    vertices: &mut Vec<IslandVertex>,
+    indices: &mut Vec<u32>,
+) {
+    for (normal, u, v) in [
+        (Vec3::X, Vec3::Y, Vec3::Z),
+        (-Vec3::X, Vec3::Z, Vec3::Y),
+        (Vec3::Y, Vec3::Z, Vec3::X),
+        (-Vec3::Y, Vec3::X, Vec3::Z),
+        (Vec3::Z, Vec3::X, Vec3::Y),
+        (-Vec3::Z, Vec3::Y, Vec3::X),
+    ] {
+        let start = vertices.len() as u32;
+        for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            vertices.push(IslandVertex::new(
+                center + turn * ((normal + u * x + v * y) * half),
+                turn * normal,
+                CAMP_TIMBER,
+                Vec2::new((x + 1.0) * 0.5, (y + 1.0) * 0.5),
+                0.0,
+                0.88,
+                [189, 165, 127, 255],
+            ));
+        }
+        indices.extend_from_slice(&[start, start + 1, start + 2, start, start + 2, start + 3]);
+    }
+}
+
+fn unit(mut seed: u32) -> f32 {
+    seed ^= seed >> 16;
+    seed = seed.wrapping_mul(0x7feb352d);
+    seed ^= seed >> 15;
+    seed = seed.wrapping_mul(0x846ca68b);
+    (seed >> 8) as f32 / 16_777_216.0
+}
+
+fn billboard(
+    vertices: &mut Vec<TranslucentVertex>,
+    indices: &mut Vec<u32>,
+    camera: &CameraFrame,
+    pos: Vec3,
+    radius: f32,
+    velocity: Vec3,
+    opacity: f32,
+) {
+    let to_eye = (camera.eye - pos).normalize_or_zero();
+    let vertical = (Vec3::Y + velocity * 0.045).normalize();
+    let side = vertical.cross(to_eye).normalize_or_zero() * radius;
+    let up = to_eye.cross(side).normalize_or_zero() * radius * (1.0 + velocity.length() * 0.09);
+    let start = vertices.len() as u32;
+    for (corner, uv) in [
+        (pos - side - up, [0.0, 0.0]),
+        (pos + side - up, [1.0, 0.0]),
+        (pos + side + up, [1.0, 1.0]),
+        (pos - side + up, [0.0, 1.0]),
+    ] {
+        vertices.push(TranslucentVertex {
+            position: corner.to_array(),
+            kind: SPRAY,
+            normal: to_eye.to_array(),
+            foam: opacity,
+            uv,
+        });
+    }
+    indices.extend_from_slice(&[start, start + 1, start + 2, start, start + 2, start + 3]);
+}
+
+fn camera(view: usize) -> CameraFrame {
+    let (eye, target, fov_deg) = match view {
+        1 => (
+            Vec3::new(10.7, 3.1, -1.8),
+            Vec3::new(-3.4, 0.25, -5.4),
+            57.0,
+        ),
+        2 => return camp_camera(CAMP_ANCHORS[0]),
+        4 => (
+            Vec3::new(-1.9, 1.68, -1.0),
+            Vec3::new(1.1, -0.32, -6.4),
+            58.0,
+        ),
+        _ => (
+            Vec3::new(0.80, 1.78, 4.03),
+            Vec3::new(0.5, -0.78, -7.4),
+            54.0,
+        ),
+    };
+    CameraFrame {
+        eye: eye + SURF_COVE_POS,
+        target: target + SURF_COVE_POS,
+        up: Vec3::Y,
+        fov_deg,
+        near: 0.08,
+        far: 1180.0,
+        underwater: false,
+        inside_tunnel: false,
+        inside_bunker: false,
+    }
+}
+
+fn camp_camera(site: CampAnchor) -> CameraFrame {
+    let center = camp_position(site);
+    let offset = match site.id {
+        CampId::HarborHearth => Vec3::new(-1.68, 1.07, 2.52),
+        CampId::Windbreak => Vec3::new(2.3, 1.47, -2.55),
+        CampId::TideWatch => Vec3::new(2.9, 1.21, 2.70),
+    };
+    CameraFrame {
+        eye: center + offset,
+        target: center + Vec3::Y * 0.59,
+        up: Vec3::Y,
+        fov_deg: 48.0,
+        near: 0.08,
+        far: 1180.0,
+        underwater: false,
+        inside_tunnel: false,
+        inside_bunker: false,
+    }
+}
+
+fn inspection(sim: &Study) -> Result<(), String> {
+    if sim.sim.impact_count == 0
+        || sim.sim.solid_rock_cells == 0
+        || sim.sim.submerged_rock_cells == 0
+        || sim.fastest_inflow < 0.02
+        || sim.fastest_return > -0.02
+        || sim.furthest_wash - sim.smallest_wash < 0.65
+        || sim.peak_damp_above_water < 0.2
+        || sim.peak_foam < 0.2
+        || sim.sim.volume_error_m3().abs() > 0.2
+    {
+        return Err(format!("rocky shore acceptance failed: {}", sim.receipt()));
+    }
+    Ok(())
+}
+
+pub(super) fn verify() -> Result<(), String> {
+    let mut study = Study::new(true)?;
+    let mut clean = Study::new(false)?;
+    let mut last_crest = None::<f32>;
+    let mut crest_frames = 0;
+    let mut max_crest_travel = 0.0_f32;
+    for _ in 0..840 {
+        study.step();
+        clean.step();
+        if study.sim.tick % 2 == 0 {
+            study
+                .breakers
+                .update(&study.sim.grid, study.sim.tick as f32 * DT);
+            let crest = (!study.breakers.indices.is_empty())
+                .then(|| study.breakers.crest_z())
+                .flatten();
+            if let Some(current) = crest {
+                crest_frames += 1;
+                if let Some(previous) = last_crest {
+                    max_crest_travel = max_crest_travel.max((current - previous).abs());
+                }
+            }
+            last_crest = crest;
+        }
+    }
+    inspection(&study)?;
+    if crest_frames < 30 || max_crest_travel > 0.32 {
+        return Err(format!(
+            "breaker continuity failed: {crest_frames} visible 30 Hz frames, {max_crest_travel:.3} m maximum travel"
+        ));
+    }
+    let g = &study.sim.grid;
+    let deflection = g
+        .water_depth
+        .iter()
+        .zip(&clean.sim.grid.water_depth)
+        .map(|(a, b)| (a - b).abs())
+        .sum::<f32>()
+        * g.cell_size
+        * g.cell_size;
+    if clean.sim.impact_count != 0 || deflection < 1.0 {
+        return Err(format!(
+            "obstacle control did not isolate interactions ({deflection:.3} m³)"
+        ));
+    }
+    let mut live = Study::new(true)?;
+    for tick in 0..144 {
+        if matches!(tick, 49 | 88) {
+            live.toggle_fuel();
+        }
+        live.step();
+    }
+    let mut restored = Study::new(true)?;
+    let mut progress = 0;
+    while restored.sim.tick < live.sim.tick {
+        restored.replay_step(&live.fuel_changes, &mut progress);
+    }
+    if restored.fuel != live.fuel
+        || restored.hearths[0].light(restored.sim.tick as f32 * DT)
+            != live.hearths[0].light(live.sim.tick as f32 * DT)
+        || restored.sim.grid.foam != live.sim.grid.foam
+        || restored.sim.grid.water_depth != live.sim.grid.water_depth
+    {
+        return Err("checkpoint replay diverged from continuous fuel, foam or water state".into());
+    }
+    let mut receipt = study.receipt();
+    while study.sim.tick < 1200 {
+        study.step();
+    }
+    let windbreak = CAMP_ANCHORS[1];
+    let tidewatch = CAMP_ANCHORS[2];
+    if study.weather.rain < 0.7
+        || !matches!(
+            assess_rest(windbreak, study.camp_conditions(windbreak)),
+            RestOutcome::Ready(_)
+        )
+        || !matches!(
+            assess_rest(tidewatch, study.camp_conditions(tidewatch)),
+            RestOutcome::Unsafe(_)
+        )
+    {
+        return Err("peak squall did not separate usable shelter from the exposed camp".into());
+    }
+    receipt["crest_visible_frames_30hz"] = crest_frames.into();
+    receipt["crest_max_adjacent_travel_m"] = max_crest_travel.into();
+    receipt["squall_rain_at_tick_1200"] = study.weather.rain.into();
+    println!(
+        "ROCKY SHORE PASS (obstacle depth difference {deflection:.3} m³, exact checkpoint replay, squall shelter gate)\n{receipt}"
+    );
+    Ok(())
+}
+
+fn capture_frame(
+    out: &Path,
+    name: &str,
+    study: &mut Study,
+    renderer: &mut IslandRenderer,
+    camera: CameraFrame,
+    weather: WeatherPreset,
+) -> Result<(), String> {
+    study.sync(renderer, &camera);
+    renderer.render_to_png(
+        &out.join(name),
+        &camera,
+        weather,
+        study.sim.tick as f32 * DT,
+        &study.dragon.live_instances(),
+    )
+}
+
+pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
+    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let (width, height) = if movie { (960, 540) } else { (1600, 900) };
+    let mut renderer = IslandRenderer::new_headless(width, height)?;
+    println!(
+        "Rocky shore capture: {} ({:?})",
+        renderer.adapter_info().name,
+        renderer.adapter_info().backend
+    );
+    let mut study = Study::new(true)?;
+    study.upload(&mut renderer);
+    let weather = WeatherPreset::CoastalSun;
+    let mut best = None::<(u32, usize)>;
+    let mut beach_tick = None;
+    for tick in 1..=840 {
+        study.step();
+        if study.spray.len() > best.map_or(0, |(_, count)| count) {
+            best = Some((tick, study.spray.len()));
+        }
+        if movie && (161..=760).contains(&tick) && tick % 2 == 0 {
+            let view = if tick < 610 { 0 } else { 1 };
+            let frame = (tick - 162) / 2;
+            capture_frame(
+                out,
+                &format!("frame-{frame:04}.png"),
+                &mut study,
+                &mut renderer,
+                camera(view),
+                weather,
+            )?;
+        }
+        if beach_tick.is_none()
+            && tick > 190
+            && study.spray.len() > 215
+            && study.strikes.last().is_some_and(|last| tick - last > 10)
+        {
+            let cam = camera(0);
+            study.sync(&mut renderer, &cam);
+            renderer.render_to_png(
+                &out.join("01-breaker.png"),
+                &cam,
+                weather,
+                tick as f32 * DT,
+                &[],
+            )?;
+            beach_tick = Some(tick);
+        }
+    }
+    inspection(&study)?;
+    let peak = best.map_or(430, |(tick, _)| tick);
+    let mut study = Study::new(true)?;
+    study.upload(&mut renderer);
+    let mut recession_tick = None;
+    for tick in 1..=840 {
+        study.step();
+        if tick == peak {
+            let cam = camera(1);
+            study.sync(&mut renderer, &cam);
+            renderer.render_to_png(
+                &out.join("02-rock-impact.png"),
+                &cam,
+                weather,
+                tick as f32 * DT,
+                &[],
+            )?;
+            if !movie {
+                // Separate the receiver, primary sheet and spray at the
+                // same simulation tick so lighting seams can be isolated.
+                renderer.update_dynamic_barrel(
+                    &study.water[..study.water_count],
+                    &study.water_indices[..study.water_index_count],
+                );
+                renderer.render_to_png(
+                    &out.join("02a-water-surface.png"),
+                    &cam,
+                    weather,
+                    tick as f32 * DT,
+                    &[],
+                )?;
+                renderer.update_dynamic_barrel(&[], &[]);
+                renderer.render_to_png(
+                    &out.join("02b-opaque-receiver.png"),
+                    &cam,
+                    weather,
+                    tick as f32 * DT,
+                    &[],
+                )?;
+            }
+            if beach_tick.is_none() {
+                let cam = camera(0);
+                study.sync(&mut renderer, &cam);
+                renderer.render_to_png(
+                    &out.join("01-breaker.png"),
+                    &cam,
+                    weather,
+                    tick as f32 * DT,
+                    &[],
+                )?;
+                beach_tick = Some(tick);
+            }
+        }
+        let stage = study.sim.grid.sample_world(-6.5, -7.4).map_or(0.0, |v| v.0);
+        if recession_tick.is_none()
+            && tick > peak + 36
+            && study.sim.rock_wet_height(1) > stage + 0.36
+            && study.spray.len() < 80
+        {
+            let cam = camera(1);
+            study.sync(&mut renderer, &cam);
+            renderer.render_to_png(
+                &out.join("03-wet-rock-after-backwash.png"),
+                &cam,
+                weather,
+                tick as f32 * DT,
+                &[],
+            )?;
+            study.film = false;
+            study.sync(&mut renderer, &cam);
+            renderer.render_to_png(
+                &out.join("04-same-tick-dry-rock-control.png"),
+                &cam,
+                weather,
+                tick as f32 * DT,
+                &[],
+            )?;
+            study.film = true;
+            recession_tick = Some(tick);
+        }
+    }
+    capture_frame(
+        out,
+        "05-shore-hearth.png",
+        &mut study,
+        &mut renderer,
+        camera(2),
+        WeatherPreset::GoldenHour,
+    )?;
+    let mut receipt = study.receipt();
+    capture_frame(
+        out,
+        "07-clear-shallows.png",
+        &mut study,
+        &mut renderer,
+        camera(4),
+        weather,
+    )?;
+    let mut flight = Study::new(true)?;
+    for tick in 1..=568 {
+        flight.step();
+        if tick == 434 || (movie && tick >= 426 && tick % 2 == 0) {
+            let camera = flight.dragon.live_camera();
+            let name = if tick == 434 && !movie {
+                "06-cove-dragon.png".to_owned()
+            } else if movie {
+                format!("frame-{:04}.png", 300 + (tick - 426) / 2)
+            } else {
+                continue;
+            };
+            capture_frame(out, &name, &mut flight, &mut renderer, camera, weather)?;
+        }
+    }
+    for tick in 841..=1220 {
+        if tick == 960 {
+            study.toggle_fuel();
+        }
+        if tick == 1024 {
+            study.toggle_fuel();
+        }
+        study.step();
+        if movie && tick <= 1024 && tick % 2 == 0 {
+            let mut cam = camera(2);
+            let angle = -0.14 + (tick - 842) as f32 * 0.0018;
+            cam.eye = cam.target + Quat::from_rotation_y(angle) * (cam.eye - cam.target);
+            capture_frame(
+                out,
+                &format!("frame-{:04}.png", 372 + (tick - 842) / 2),
+                &mut study,
+                &mut renderer,
+                cam,
+                WeatherPreset::GoldenHour,
+            )?;
+        }
+        if tick == 1004 {
+            capture_frame(
+                out,
+                "09-hearth-fuel-cut.png",
+                &mut study,
+                &mut renderer,
+                camera(2),
+                WeatherPreset::GoldenHour,
+            )?;
+        }
+        if tick == 1200 || (movie && (1126..=1220).contains(&tick) && tick % 2 == 0) {
+            let cam = camp_camera(CAMP_ANCHORS[1]);
+            let name = if movie {
+                format!("frame-{:04}.png", 464 + (tick - 1126) / 2)
+            } else {
+                "08-windbreak-squall.png".to_owned()
+            };
+            capture_frame(
+                out,
+                &name,
+                &mut study,
+                &mut renderer,
+                cam,
+                WeatherPreset::CoastalSun,
+            )?;
+        }
+    }
+    receipt["capture"] = serde_json::json!({
+        "backend": format!("{:?}", renderer.adapter_info().backend),
+        "adapter": renderer.adapter_info().name,
+        "size": [width, height],
+        "beach_tick": beach_tick,
+        "rock_impact_tick": peak,
+        "wet_dry_comparison_tick": recession_tick,
+        "frame_sequence_30hz": movie,
+        "frames": if movie { 512 } else { 0 },
+        "dragon_tick": 434,
+        "hearth_tick": 840,
+        "fuel_cut_tick": 960,
+        "smolder_tick": 1004,
+        "squall_tick": 1200,
+    });
+    let receipt = serde_json::to_vec_pretty(&receipt).map_err(|e| e.to_string())?;
+    fs::write(out.join("receipt.json"), receipt).map_err(|e| e.to_string())?;
+    if recession_tick.is_none() {
+        return Err("capture found no sufficiently receded frame for the wet/dry pair".into());
+    }
+    Ok(())
+}
+
+pub(super) fn windowed(smoke: bool) -> Result<(), String> {
+    let loop_ = EventLoop::new().map_err(|e| e.to_string())?;
+    let mut app = ShoreApp {
+        study: Study::new(true)?,
+        window: None,
+        renderer: None,
+        view: 0,
+        paused: false,
+        last: Instant::now(),
+        accumulator: 0.0,
+        restore: None,
+        camp_index: 0,
+        walk: Vec2::ZERO,
+        walking: [false; 4],
+        smoke_left: smoke.then_some(5),
+        result: Ok(()),
+    };
+    loop_.run_app(&mut app).map_err(|e| e.to_string())?;
+    app.result
+}
+
+struct ShoreApp {
+    study: Study,
+    window: Option<Arc<Window>>,
+    renderer: Option<IslandRenderer>,
+    view: usize,
+    paused: bool,
+    last: Instant,
+    accumulator: f32,
+    restore: Option<Restore>,
+    camp_index: usize,
+    walk: Vec2,
+    walking: [bool; 4],
+    smoke_left: Option<u32>,
+    result: Result<(), String>,
+}
+
+struct Restore {
+    study: Study,
+    target: u32,
+    changes: Vec<u32>,
+    cursor: usize,
+    camp: CampId,
+}
+
+impl ShoreApp {
+    fn move_on_beach(&mut self, dt: f32) {
+        let [left, right, seaward, landward] = self.walking;
+        let input = Vec2::new(
+            u8::from(right) as f32 - u8::from(left) as f32,
+            u8::from(landward) as f32 - u8::from(seaward) as f32,
+        );
+        self.walk = (self.walk + input.normalize_or_zero() * (dt * 2.6))
+            .clamp(Vec2::new(-16.0, -6.5), Vec2::new(16.0, 6.5));
+        let start = camera(0).eye - SURF_COVE_POS;
+        let p = Vec2::new(start.x, start.z) + self.walk;
+        let wetness = self.study.sim.wetness_at(p.x, p.y);
+        self.study.tracks.step(p, self.study.sim.tick, wetness);
+    }
+
+    fn view_camera(&self) -> CameraFrame {
+        if self.view == 3 {
+            return self.study.dragon.live_camera();
+        }
+        if self.view == 2 {
+            return camp_camera(CAMP_ANCHORS[self.camp_index]);
+        }
+        let mut camera = camera(self.view);
+        if self.view == 0 {
+            let eye = camera.eye - SURF_COVE_POS;
+            let ground_shift = terrain_height(eye.x + self.walk.x, eye.z + self.walk.y)
+                - terrain_height(eye.x, eye.z);
+            let offset = Vec3::new(self.walk.x, ground_shift, self.walk.y);
+            camera.eye += offset;
+            camera.target += offset;
+        }
+        camera
+    }
+
+    fn restore_checkpoint(&mut self) -> Result<bool, String> {
+        let Some((target, fuel, camp, changes)) = shore_checkpoint::load()? else {
+            return Ok(false);
+        };
+        let mut study = Study::new(true)?;
+        if target == 0 {
+            study.fuel = fuel;
+        }
+        self.restore = Some(Restore {
+            study,
+            target,
+            changes,
+            cursor: 0,
+            camp,
+        });
+        Ok(true)
+    }
+
+    fn restore_slice(&mut self, budget_start: Instant) {
+        if let Some(load) = &mut self.restore {
+            while load.study.sim.tick < load.target && budget_start.elapsed().as_secs_f32() < 0.010
+            {
+                load.study.replay_step(&load.changes, &mut load.cursor);
+            }
+            if load.study.sim.tick == load.target {
+                let mut load = self.restore.take().expect("finished restore");
+                load.study.fuel_changes = load.changes;
+                self.study = load.study;
+                let wanted = CAMP_ANCHORS
+                    .iter()
+                    .position(|anchor| anchor.id == load.camp)
+                    .unwrap_or(0);
+                self.camp_index = wanted;
+                if let RestOutcome::Unsafe(_) = assess_rest(
+                    CAMP_ANCHORS[wanted],
+                    self.study.camp_conditions(CAMP_ANCHORS[wanted]),
+                ) {
+                    if let RestOutcome::Ready(new) =
+                        select_rest(CAMP_ANCHORS[wanted].local, |anchor| {
+                            self.study.camp_conditions(anchor)
+                        })
+                    {
+                        self.camp_index = CAMP_ANCHORS
+                            .iter()
+                            .position(|anchor| anchor.id == new.anchor.id)
+                            .unwrap_or(wanted);
+                    }
+                }
+                self.view = 2;
+                self.accumulator = 0.0;
+                if let Some(r) = &mut self.renderer {
+                    self.study.upload(r);
+                }
+                if let Some(w) = &self.window {
+                    w.set_title(SHORE_TITLE);
+                }
+            }
+        }
+    }
+}
+
+const SHORE_TITLE: &str = "Fernbank · 1 Beach (WASD) · 2 Breakers · 3 Camp (Tab to cycle) · 4 Dragons · 5 Shallows · C Safe camp · E Save · L Restore · F Fuel · R Replay";
+
+impl ApplicationHandler for ShoreApp {
+    fn resumed(&mut self, active: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attrs = Window::default_attributes()
+            .with_title(SHORE_TITLE)
+            .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 760.0));
+        let setup = active
+            .create_window(attrs)
+            .map(Arc::new)
+            .map_err(|e| e.to_string())
+            .and_then(|w| IslandRenderer::new_windowed(w.clone()).map(|r| (w, r)));
+        match setup {
+            Ok((window, mut renderer)) => {
+                for _ in 0..170 {
+                    self.study.step();
+                }
+                self.study.upload(&mut renderer);
+                self.renderer = Some(renderer);
+                window.request_redraw();
+                self.window = Some(window);
+                self.last = Instant::now();
+            }
+            Err(e) => {
+                self.result = Err(e);
+                active.exit();
+            }
+        }
+    }
+
+    fn window_event(&mut self, active: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => active.exit(),
+            WindowEvent::Resized(size) => {
+                if let Some(r) = &mut self.renderer {
+                    r.resize(size.width, size.height);
+                }
+            }
+            WindowEvent::Focused(false) => self.walking.fill(false),
+            WindowEvent::KeyboardInput { ref event, .. }
+                if matches!(
+                    event.physical_key,
+                    PhysicalKey::Code(
+                        KeyCode::KeyA | KeyCode::KeyD | KeyCode::KeyW | KeyCode::KeyS
+                    )
+                ) =>
+            {
+                let slot = match event.physical_key {
+                    PhysicalKey::Code(KeyCode::KeyA) => 0,
+                    PhysicalKey::Code(KeyCode::KeyD) => 1,
+                    PhysicalKey::Code(KeyCode::KeyW) => 2,
+                    _ => 3,
+                };
+                self.walking[slot] = event.state == ElementState::Pressed;
+            }
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed && !event.repeat =>
+            {
+                match event.physical_key {
+                    PhysicalKey::Code(KeyCode::Digit1) => self.view = 0,
+                    PhysicalKey::Code(KeyCode::Digit2) => self.view = 1,
+                    PhysicalKey::Code(KeyCode::Digit3) => self.view = 2,
+                    PhysicalKey::Code(KeyCode::Digit4) => self.view = 3,
+                    PhysicalKey::Code(KeyCode::Digit5) => self.view = 4,
+                    PhysicalKey::Code(KeyCode::Tab) if self.view == 2 => {
+                        self.camp_index = (self.camp_index + 1) % CAMP_ANCHORS.len();
+                        let site = CAMP_ANCHORS[self.camp_index];
+                        if let Some(w) = &self.window {
+                            w.set_title(&format!("{} — {SHORE_TITLE}", site.name));
+                        }
+                    }
+                    PhysicalKey::Code(KeyCode::KeyC) if self.restore.is_none() => {
+                        let point = self.view_camera().eye - SURF_COVE_POS;
+                        let message = match select_rest(Vec2::new(point.x, point.z), |site| {
+                            self.study.camp_conditions(site)
+                        }) {
+                            RestOutcome::Ready(site) => {
+                                self.camp_index = CAMP_ANCHORS
+                                    .iter()
+                                    .position(|anchor| anchor.id == site.anchor.id)
+                                    .unwrap_or(0);
+                                self.view = 2;
+                                format!(
+                                    "{} · shelter comfort {:.0}%",
+                                    site.anchor.name,
+                                    site.comfort * 100.0
+                                )
+                            }
+                            RestOutcome::Unsafe(reason) => reason.label().to_owned(),
+                        };
+                        if let Some(w) = &self.window {
+                            w.set_title(&format!("{message} — {SHORE_TITLE}"));
+                        }
+                    }
+                    PhysicalKey::Code(KeyCode::Space) => self.paused = !self.paused,
+                    PhysicalKey::Code(KeyCode::KeyF) if self.restore.is_none() => {
+                        self.study.toggle_fuel()
+                    }
+                    PhysicalKey::Code(KeyCode::KeyE)
+                        if self.view == 2 && self.restore.is_none() =>
+                    {
+                        let message = match self.study.save(CAMP_ANCHORS[self.camp_index]) {
+                            Ok(status) => status,
+                            Err(reason) => format!("Checkpoint unavailable · {reason}"),
+                        };
+                        if let Some(w) = &self.window {
+                            w.set_title(&format!("{message} — {SHORE_TITLE}"));
+                        }
+                    }
+                    PhysicalKey::Code(KeyCode::KeyL) => {
+                        let message = match self.restore_checkpoint() {
+                            Ok(true) => "Replaying saved hearth checkpoint".to_owned(),
+                            Ok(false) => "No hearth checkpoint saved".to_owned(),
+                            Err(reason) => format!("Checkpoint error · {reason}"),
+                        };
+                        if let Some(w) = &self.window {
+                            w.set_title(&format!("{message} — {SHORE_TITLE}"));
+                        }
+                    }
+                    PhysicalKey::Code(KeyCode::KeyR) => match Study::new(true) {
+                        Ok(study) => {
+                            self.restore = None;
+                            self.accumulator = 0.0;
+                            self.walk = Vec2::ZERO;
+                            self.study = study;
+                            if let Some(r) = &mut self.renderer {
+                                self.study.upload(r);
+                            }
+                        }
+                        Err(e) => {
+                            self.result = Err(e);
+                            active.exit();
+                        }
+                    },
+                    PhysicalKey::Code(KeyCode::Escape) => active.exit(),
+                    _ => {}
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                let now = Instant::now();
+                let display_dt = (now - self.last).as_secs_f32().min(0.1);
+                if self.restore.is_some() {
+                    self.restore_slice(now);
+                } else if !self.paused {
+                    self.accumulator += display_dt;
+                    while self.accumulator >= DT {
+                        self.study.step();
+                        if self.view == 0 {
+                            self.move_on_beach(DT);
+                        }
+                        self.accumulator -= DT;
+                    }
+                }
+                self.last = now;
+                let time = self.study.sim.tick as f32 * DT;
+                let camera = self.view_camera();
+                if let Some(r) = &mut self.renderer {
+                    let flight = self.study.dragon.live_instances();
+                    let weather = if self.view == 2 {
+                        WeatherPreset::GoldenHour
+                    } else {
+                        WeatherPreset::CoastalSun
+                    };
+                    self.study.sync(r, &camera);
+                    if let Err(e) = r.render_frame(&camera, weather, time, &flight, None) {
+                        self.result = Err(e);
+                        active.exit();
+                    }
+                }
+                if let Some(left) = &mut self.smoke_left {
+                    *left -= 1;
+                    if *left == 0 {
+                        active.exit();
+                        return;
+                    }
+                }
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+            _ => {}
+        }
+    }
+}

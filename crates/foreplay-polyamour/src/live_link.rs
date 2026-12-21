@@ -59,6 +59,37 @@ pub enum LiveLinkError {
     Io(String),
 }
 
+/// Default streaming cadence for botanical wind & branch radius updates (120 Hz).
+pub const ARBOR_LIVE_LINK_TARGET_HZ: f32 = 120.0;
+
+fn default_arbor_target_hz() -> f32 {
+    ARBOR_LIVE_LINK_TARGET_HZ
+}
+
+/// Custom per-vertex botanical wind & hierarchy attribute streamed over Live-Link at 120 Hz.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TreeWindAttr {
+    /// Local-space pivot origin of the branch segment owning this vertex.
+    pub branch_pivot: [f32; 3],
+    /// Branch hierarchy depth (`0` = trunk, `1` = primary bough, `2` = secondary, `3+` = twigs/leaves).
+    pub hierarchy_order: u8,
+    /// Normalized structural stiffness in `[0.0, 1.0]`.
+    pub stiffness: f32,
+    /// Deterministic phase offset in radians.
+    pub phase: f32,
+    /// High-frequency leaf/needle flutter amplitude weight in `[0.0, 1.0]`.
+    pub leaf_flutter: f32,
+}
+
+/// Mutable per-vertex botanical streaming state updated by [`apply_arbor_wind_delta`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ArborLiveLinkState {
+    pub wind_attrs: Vec<TreeWindAttr>,
+    pub branch_radii: Vec<f32>,
+    pub last_revision: u64,
+    pub target_hz: f32,
+}
+
 /// Serializable mesh snapshot for transmission across live-link network channels.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PolyMeshSnapshot {
@@ -66,6 +97,12 @@ pub struct PolyMeshSnapshot {
     pub faces: Vec<Vec<u32>>,
     pub uvs: Option<Vec<Vec<[f32; 2]>>>,
     pub loose_edges: Option<Vec<[u32; 2]>>,
+    /// Optional per-vertex botanical wind attributes (`#[serde(default)]` for backwards compatibility).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tree_wind_attrs: Vec<TreeWindAttr>,
+    /// Optional per-vertex branch radii (`#[serde(default)]` for backwards compatibility).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branch_radii: Vec<f32>,
 }
 
 impl PolyMeshSnapshot {
@@ -85,7 +122,21 @@ impl PolyMeshSnapshot {
             faces,
             uvs,
             loose_edges,
+            tree_wind_attrs: Vec::new(),
+            branch_radii: Vec::new(),
         }
+    }
+
+    /// Creates a snapshot from a `PolyMesh` with per-vertex botanical [`TreeWindAttr`]s and `branch_radii`.
+    pub fn from_mesh_with_arbor(
+        mesh: &PolyMesh,
+        tree_wind_attrs: Vec<TreeWindAttr>,
+        branch_radii: Vec<f32>,
+    ) -> Self {
+        let mut snap = Self::from_mesh(mesh);
+        snap.tree_wind_attrs = tree_wind_attrs;
+        snap.branch_radii = branch_radii;
+        snap
     }
 
     /// Reconstructs a full `PolyMesh` from this snapshot.
@@ -135,6 +186,20 @@ pub enum PolyLinkMessage {
         replaced_faces: Option<Vec<Vec<u32>>>,
         edge_tags: Vec<([u32; 2], String)>,
         face_tags: Vec<(u32, String)>,
+    },
+    /// 120 Hz botanical streaming delta carrying per-vertex [`TreeWindAttr`], branch radii,
+    /// and vertex position updates with `#[serde(default)]` wire backwards compatibility.
+    ArborWindDeltaSync {
+        node_id: u64,
+        revision: u64,
+        #[serde(default)]
+        updated_vertices: Vec<(u32, [f32; 3])>,
+        #[serde(default)]
+        updated_wind_attrs: Vec<(u32, TreeWindAttr)>,
+        #[serde(default)]
+        updated_branch_radii: Vec<(u32, f32)>,
+        #[serde(default = "default_arbor_target_hz")]
+        target_hz: f32,
     },
     /// Synchronizes sub-object discrete selections (vertices/edges/faces).
     SelectionSync {
@@ -269,11 +334,73 @@ pub fn apply_mesh_delta(mesh: &mut PolyMesh, delta: &PolyLinkMessage) -> bool {
 
             changed
         }
+        PolyLinkMessage::ArborWindDeltaSync {
+            updated_vertices, ..
+        } => {
+            let mut changed = false;
+            for &(idx, coords) in updated_vertices {
+                let v_idx = idx as usize;
+                let new_pos = Vec3::new(coords[0], coords[1], coords[2]);
+                if v_idx >= mesh.positions.len() {
+                    mesh.positions.resize(v_idx + 1, Vec3::ZERO);
+                }
+                mesh.positions[v_idx] = new_pos;
+                changed = true;
+            }
+            changed
+        }
         PolyLinkMessage::OpenMeshInPolyamour { mesh: snapshot, .. } => {
             *mesh = snapshot.to_mesh();
             true
         }
         _ => false,
+    }
+}
+
+/// Applies a 120 Hz botanical wind & branch radius delta to `mesh` and `arbor_state` in-place.
+pub fn apply_arbor_wind_delta(
+    mesh: &mut PolyMesh,
+    arbor_state: &mut ArborLiveLinkState,
+    delta: &PolyLinkMessage,
+) -> bool {
+    match delta {
+        PolyLinkMessage::ArborWindDeltaSync {
+            revision,
+            updated_vertices: _,
+            updated_wind_attrs,
+            updated_branch_radii,
+            target_hz,
+            ..
+        } => {
+            let mut changed = apply_mesh_delta(mesh, delta);
+            for &(idx, attr) in updated_wind_attrs {
+                let v_idx = idx as usize;
+                if v_idx >= arbor_state.wind_attrs.len() {
+                    arbor_state.wind_attrs.resize(v_idx + 1, TreeWindAttr::default());
+                }
+                arbor_state.wind_attrs[v_idx] = attr;
+                changed = true;
+            }
+            for &(idx, radius) in updated_branch_radii {
+                let v_idx = idx as usize;
+                if v_idx >= arbor_state.branch_radii.len() {
+                    arbor_state.branch_radii.resize(v_idx + 1, 0.0);
+                }
+                arbor_state.branch_radii[v_idx] = radius;
+                changed = true;
+            }
+            arbor_state.last_revision = *revision;
+            arbor_state.target_hz = (*target_hz).max(1.0);
+            changed
+        }
+        PolyLinkMessage::OpenMeshInPolyamour { mesh: snapshot, .. } => {
+            *mesh = snapshot.to_mesh();
+            arbor_state.wind_attrs = snapshot.tree_wind_attrs.clone();
+            arbor_state.branch_radii = snapshot.branch_radii.clone();
+            arbor_state.target_hz = ARBOR_LIVE_LINK_TARGET_HZ;
+            true
+        }
+        _ => apply_mesh_delta(mesh, delta),
     }
 }
 
@@ -503,5 +630,57 @@ impl PolyamourLiveLinkClient {
         self.stream
             .peer_addr()
             .map_err(|e| LiveLinkError::Io(e.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::primitives::primitive_cube;
+
+    #[test]
+    fn arbor_wind_delta_120hz_roundtrip_and_serde_backwards_compat() {
+        // Legacy snapshot JSON without tree_wind_attrs/branch_radii must deserialize via #[serde(default)].
+        let legacy_json = r#"{"positions":[[0.0,0.0,0.0]],"faces":[],"uvs":null,"loose_edges":null}"#;
+        let parsed_legacy: PolyMeshSnapshot =
+            serde_json::from_str(legacy_json).expect("deserialize legacy PolyMeshSnapshot");
+        assert!(parsed_legacy.tree_wind_attrs.is_empty());
+        assert!(parsed_legacy.branch_radii.is_empty());
+
+        // Legacy ArborWindDeltaSync JSON missing optional fields must also deserialize cleanly.
+        let legacy_arbor_msg = r#"{"ArborWindDeltaSync":{"node_id":7,"revision":3}}"#;
+        let parsed_msg: PolyLinkMessage =
+            serde_json::from_str(legacy_arbor_msg).expect("deserialize partial ArborWindDeltaSync");
+        match parsed_msg {
+            PolyLinkMessage::ArborWindDeltaSync { target_hz, .. } => {
+                assert!((target_hz - 120.0).abs() < 1e-4);
+            }
+            _ => panic!("expected ArborWindDeltaSync"),
+        }
+
+        let mut cube = primitive_cube(1.0);
+        let mut state = ArborLiveLinkState::default();
+        let attr = TreeWindAttr {
+            branch_pivot: [0.0, 2.0, 0.0],
+            hierarchy_order: 2,
+            stiffness: 0.65,
+            phase: 1.25,
+            leaf_flutter: 0.4,
+        };
+        let msg = PolyLinkMessage::ArborWindDeltaSync {
+            node_id: 99,
+            revision: 120,
+            updated_vertices: vec![(0, [0.1, 2.5, 0.2])],
+            updated_wind_attrs: vec![(0, attr)],
+            updated_branch_radii: vec![(0, 0.18)],
+            target_hz: ARBOR_LIVE_LINK_TARGET_HZ,
+        };
+        let frame = encode_frame(&msg).expect("encode arbor delta");
+        let (decoded, _) = decode_frame(&frame).expect("decode").expect("complete");
+        assert_eq!(decoded, msg);
+        assert!(apply_arbor_wind_delta(&mut cube, &mut state, &decoded));
+        assert_eq!(state.wind_attrs[0], attr);
+        assert!((state.branch_radii[0] - 0.18).abs() < 1e-6);
+        assert!((state.target_hz - 120.0).abs() < 1e-6);
     }
 }

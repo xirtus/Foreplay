@@ -1,0 +1,4 @@
+phase,cached_cell_reads,stream_ins,evictions,refreshes,resident_payload_bytes
+snow,238,10,2,70,65536
+thaw,256,14,6,66,65536
+refreeze,231,10,2,70,65536

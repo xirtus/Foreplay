@@ -22,8 +22,8 @@ use foreplay_platform::SatinDoorbellTransport;
 
 use crate::bobbin_jit::{BobbinLiveSpecializer, ShaderSpecializationKey};
 use crate::sexos_gpu::{
-    ForeplaySatinStage, SatinFrameBatch, SatinPlatformBridge, SatinRootTable, SatinStageDispatch,
-    SUBC_COMPUTE,
+    ForeplaySatinStage, SUBC_COMPUTE, SatinFrameBatch, SatinPlatformBridge, SatinRootTable,
+    SatinStageDispatch,
 };
 
 /// Number of pipelined frame stages in the triple-buffered ring:
@@ -793,7 +793,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let mut cam = LateLatchCamera::new(pre_sim_vp, Vec3::new(0.0, 2.0, 5.0));
 
         // Simulate a fresh user-mode HID mouse/headset sample arriving right before doorbell submit.
-        let hid_vp = Mat4::from_rotation_y(0.15) * Mat4::from_translation(Vec3::new(1.25, -0.5, -5.2));
+        let hid_vp =
+            Mat4::from_rotation_y(0.15) * Mat4::from_translation(Vec3::new(1.25, -0.5, -5.2));
         let hid_pos = Vec3::new(1.25, 2.5, 4.8);
         cam.apply_hid_override(hid_vp, hid_pos, 987_654_321_012, 180);
         cam.patch_root_table(&mut root);
@@ -832,7 +833,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // Record initial heap buffer capacities/pointers across all 3 slots.
         let initial_caps: [(usize, usize); PIPELINE_STAGES] = std::array::from_fn(|i| {
             let s = arena.slot(i);
-            (s.batch.dispatches.capacity(), s.batch.pushbuf_words.capacity())
+            (
+                s.batch.dispatches.capacity(),
+                s.batch.pushbuf_words.capacity(),
+            )
         });
         for (disp_cap, push_cap) in initial_caps {
             assert!(disp_cap >= FULL_FRAME_STAGE_COUNT);
@@ -955,7 +959,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         assert_eq!(total_syscalls, 0);
         assert_eq!(sexos_engine.bridge().ring().syscalls_invoked, 0);
         assert_eq!(sexos_engine.bridge().transport().total_syscalls(), 0);
-        assert_eq!(sexos_engine.bridge().transport().total_submits(), FRAMES as u64);
+        assert_eq!(
+            sexos_engine.bridge().transport().total_submits(),
+            FRAMES as u64
+        );
         assert_eq!(total_pso_hitches, 0);
         assert_eq!(sexos_engine.specializer().pso_hitches, 0);
         assert!(

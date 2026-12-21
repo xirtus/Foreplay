@@ -4,11 +4,11 @@
 //! All live 120 Hz survival vitals stepping and mutations execute authoritatively inside
 //! [`foreplay_sim::SimWorld`] via [`crate::sim_bridge::LiveSurvivalKernel`].
 mod conditions;
-pub use conditions::ConditionView;
 use super::{Inventory, NodeId, PlayState, Workshop};
 use crate::sim_bridge::{
     HyperEffectSpec, HyperMeterSpec, HyperSurvivalSpec, HyperSurvivalState, LiveSurvivalKernel,
 };
+pub use conditions::ConditionView;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -283,11 +283,7 @@ impl Survival {
         let Some(item) = self.items.get(id) else {
             return;
         };
-        let changes: Vec<(&str, f64)> = item
-            .change
-            .iter()
-            .map(|(k, &v)| (k.as_str(), v))
-            .collect();
+        let changes: Vec<(&str, f64)> = item.change.iter().map(|(k, &v)| (k.as_str(), v)).collect();
         let end: Vec<&str> = item.end.iter().map(String::as_str).collect();
         let start: Vec<&str> = item.start.iter().map(String::as_str).collect();
         let activated = self.sim.apply_consumable(&changes, &end, &start);
@@ -337,7 +333,10 @@ impl Survival {
     }
     // Preserve exact floating point accumulation across multi-level gains.
     pub fn snapshot(&self) -> (State, [f64; 3]) {
-        (self.state.clone(), self.sim.health_max_regen_stamina_drain())
+        (
+            self.state.clone(),
+            self.sim.health_max_regen_stamina_drain(),
+        )
     }
     pub fn restore(&mut self, (state, stats): (State, [f64; 3])) -> Result<(), String> {
         let refs = self.sim.health_max_regen_stamina_drain();
@@ -677,7 +676,10 @@ fn survival_export_round_trip_matches_foreplay_sim_1200_ticks() {
     assert_eq!(spec.meters.len(), 4);
     assert_eq!(spec.effects.len(), 2);
     assert!(spec.state.disabled_meters.contains("Food"));
-    assert_eq!(spec.state.active_effects.get("State Effect.Sick"), Some(&15));
+    assert_eq!(
+        spec.state.active_effects.get("State Effect.Sick"),
+        Some(&15)
+    );
     assert!(spec.state.dirty_drinks > 0);
     let sick_spec = spec
         .effects
@@ -685,7 +687,10 @@ fn survival_export_round_trip_matches_foreplay_sim_1200_ticks() {
         .find(|e| e.name == "State Effect.Sick")
         .expect("Sick effect exported");
     assert_eq!(sick_spec.speed_multiplier, 0.85);
-    assert_eq!(sick_spec.successor.as_deref(), Some("State Effect.Recovery"));
+    assert_eq!(
+        sick_spec.successor.as_deref(),
+        Some("State Effect.Recovery")
+    );
 
     // 1. Differential verification via HyperSimBridge::step_and_compare_survival over 1,200 ticks.
     let diff_report = crate::sim_bridge::HyperSimBridge::step_and_compare_survival(

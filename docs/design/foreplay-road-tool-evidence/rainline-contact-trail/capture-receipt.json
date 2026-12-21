@@ -1,0 +1,92 @@
+{
+  "adapter": "Apple M5",
+  "backend": "Metal",
+  "vehicle": "rain-601-assemblies.glb",
+  "bounds_xz_m": [
+    [
+      22.8125,
+      27.462502
+    ],
+    [
+      35.8125,
+      44.4625
+    ]
+  ],
+  "resolution_px": [
+    1440,
+    900
+  ],
+  "grid_spacing_m": [
+    0.034883723,
+    0.034946237
+  ],
+  "near_grid_spacing_m": [
+    0.02,
+    0.02
+  ],
+  "near_bounds_xz_m": [
+    [
+      27.3125,
+      33.9625
+    ],
+    [
+      31.3125,
+      37.9625
+    ]
+  ],
+  "comparison_camera": {
+    "eye_m": [
+      24.519012,
+      6.7924156,
+      32.516853
+    ],
+    "target_m": [
+      29.878817,
+      4.9771748,
+      37.020466
+    ],
+    "fov_deg": 47.0,
+    "time_s": 3.2
+  },
+  "hero_camera": {
+    "eye_m": [
+      23.281244,
+      6.84419,
+      32.59531
+    ],
+    "target_m": [
+      29.47731,
+      5.06419,
+      37.69225
+    ],
+    "fov_deg": 48.0,
+    "time_s": 3.2
+  },
+  "frames": [
+    {
+      "file": "before.png",
+      "ground_triangles": 523952,
+      "water_triangles": 0
+    },
+    {
+      "file": "fresh-ruts.png",
+      "ground_triangles": 523952,
+      "water_triangles": 0
+    },
+    {
+      "file": "pooled.png",
+      "ground_triangles": 523952,
+      "water_triangles": 12620
+    },
+    {
+      "file": "returned.png",
+      "ground_triangles": 523952,
+      "water_triangles": 12620
+    },
+    {
+      "file": "fresh-ruts-601.png",
+      "ground_triangles": 523952,
+      "water_triangles": 0
+    }
+  ]
+}

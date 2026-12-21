@@ -897,16 +897,24 @@ impl View {
     // residents and collision. Leave the old view intact until the replacement
     // has mounted and can be drawn on the same device.
     pub(super) fn swap_scene(&mut self, walk: Option<Walk>) -> Result<(), String> {
+        self.swap_scene_level(walk, "showcase")
+    }
+    pub(super) fn swap_level(&mut self, level: &str) -> Result<(), String> {
+        self.swap_scene_level(None, level)
+    }
+    fn swap_scene_level(&mut self, walk: Option<Walk>, level: &str) -> Result<(), String> {
         let mut config = self.config.clone();
         config.walk = walk;
         config.arrival = None;
-        config.level = "menu".into();
+        config.level = level.into();
         config.vistas = false;
         config.golden = Some(self.prefs.live.options.golden);
         let (d, q, fmt) = &self.scene_device;
         let mut other = Self::new(d, q, *fmt, config)?;
         other.slots.local = self.slots.local.clone();
         other.initialized = self.initialized;
+        other.prefs.live.secondary = self.prefs.live.secondary;
+        other.sync_body(true);
         if walk.is_none() {
             other.switch(Page::Home);
         }
@@ -965,11 +973,14 @@ impl View {
             .get(index)
             .ok_or("Missing walk")?
             .walk;
-        if self.game.map != self.project.showcase {
-            return Err("Open the showcase for guided walks".into());
-        }
         if walk.standalone() {
             return self.swap_scene(Some(walk));
+        }
+        if self.game.map == crate::hyper_survival_world::MAP_ID_CAVE_BLOCKOUT {
+            self.ensure_showcase()?;
+        }
+        if self.game.map != self.project.showcase {
+            return Err("Open the showcase for guided walks".into());
         }
         let name = self.project.resolve(walk.start())?.to_string();
         let fresh = || {
@@ -979,6 +990,7 @@ impl View {
                 self.project.showcase,
                 Some(&name),
             )?;
+            attach_profile_extra_floor(self.config.profile, &mut game);
             if walk.wayfarer() {
                 game.enable_wayfarer(&self.project)?;
             } else if walk == Walk::Progression {

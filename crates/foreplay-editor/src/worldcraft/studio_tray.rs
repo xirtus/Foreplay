@@ -827,7 +827,7 @@ mod tests {
             events,
             ..Default::default()
         };
-        ctx.run_ui(input, |ui| {
+        crate::worldcraft::run_test_ui(ctx, input, |ui| {
             outliner_peek::render_outliner_peek(app, ui, viewport);
             render_studio_tray(app, ui, viewport);
         })
@@ -882,7 +882,7 @@ mod tests {
     fn worldcraft_dock_and_catalog_use_embedded_glyphs() {
         let ctx = Context::default();
         install_icons(&ctx);
-        let _ = ctx.run_ui(RawInput::default(), |ui| {
+        let _ = crate::worldcraft::run_test_ui(&ctx, RawInput::default(), |ui| {
             ui.fonts_mut(|fonts| {
                 let font = egui::FontId::proportional(16.0);
                 let tabs = StudioTrayTab::ALL.into_iter().map(tab_descriptor);

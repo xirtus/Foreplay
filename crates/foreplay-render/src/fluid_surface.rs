@@ -243,7 +243,8 @@ impl OceanCascade6 {
         let k = c.wave_number();
         let omega = c.angular_frequency(self.gravity);
         let wind_factor = (self.wind_speed.max(0.0) / 12.0).clamp(0.25, 2.5).sqrt();
-        let amp = (c.amplitude * self.swell_scale * c.jonswap_energy_scale() * wind_factor).max(0.0);
+        let amp =
+            (c.amplitude * self.swell_scale * c.jonswap_energy_scale() * wind_factor).max(0.0);
         let q_eff = (c.steepness * self.choppiness).clamp(0.0, 0.95);
         let max_h = MAX_CASCADE6_KH / k;
         let h_amp = (amp * q_eff).min(max_h);
@@ -256,7 +257,11 @@ impl OceanCascade6 {
     pub fn sample_ocean(&self, x: f32, z: f32, time_secs: f32) -> FluidSurfaceSample {
         let x = if x.is_finite() { x } else { 0.0 };
         let z = if z.is_finite() { z } else { 0.0 };
-        let t = if time_secs.is_finite() { time_secs } else { 0.0 };
+        let t = if time_secs.is_finite() {
+            time_secs
+        } else {
+            0.0
+        };
 
         let mut disp_y = 0.0_f32;
         let mut tangent = Vec3::new(1.0, 0.0, 0.0);
@@ -456,14 +461,18 @@ impl RiverFlowSegment {
         let carved_bed_height = base_surface_y - self.carve_depth * channel_profile;
 
         // Advected deterministic surface ripples along downstream flow
-        let t = if time_secs.is_finite() { time_secs } else { 0.0 };
+        let t = if time_secs.is_finite() {
+            time_secs
+        } else {
+            0.0
+        };
         let phase1 = (along - self.flow_speed * t) * 1.15 + lateral_dist * 0.45;
         let phase2 = (along - self.flow_speed * 0.72 * t) * 2.4 - lateral_dist * 0.9;
-        let ripple_amp = 0.025 * (0.35 + 0.65 * self.turbulence_foam.clamp(0.0, 1.0)) * channel_profile;
+        let ripple_amp =
+            0.025 * (0.35 + 0.65 * self.turbulence_foam.clamp(0.0, 1.0)) * channel_profile;
         let ripple_y = ripple_amp * (phase1.sin() * 0.65 + phase2.sin() * 0.35);
 
-        let dripple_ds =
-            ripple_amp * (phase1.cos() * 0.65 * 1.15 + phase2.cos() * 0.35 * 2.4);
+        let dripple_ds = ripple_amp * (phase1.cos() * 0.65 * 1.15 + phase2.cos() * 0.35 * 2.4);
         let total_slope_s = slope_dy_ds + dripple_ds;
 
         // Surface normal tilted by channel slope and ripple gradient
@@ -972,15 +981,18 @@ mod tests {
         world.add_flux_basin(LocalFluxBasin::new(pool_grid, 2.0));
 
         // 1. Ocean probe submerged at y = -0.3
-        let q_ocean_1 = world.query_buoyancy_probe([10.0, -0.3, 5.0], [0.0, 0.0, 0.0], 3.0, 0.5, 1025.0, 40.0);
-        let q_ocean_2 = world.query_buoyancy_probe([10.0, -0.3, 5.0], [0.0, 0.0, 0.0], 3.0, 0.5, 1025.0, 40.0);
+        let q_ocean_1 =
+            world.query_buoyancy_probe([10.0, -0.3, 5.0], [0.0, 0.0, 0.0], 3.0, 0.5, 1025.0, 40.0);
+        let q_ocean_2 =
+            world.query_buoyancy_probe([10.0, -0.3, 5.0], [0.0, 0.0, 0.0], 3.0, 0.5, 1025.0, 40.0);
         assert_eq!(q_ocean_1, q_ocean_2);
         assert_eq!(q_ocean_1.surface.domain, FluidDomain::Ocean);
         assert!(q_ocean_1.submerged_fraction > 0.2);
         assert!(q_ocean_1.buoyancy_force[1] > 1000.0);
 
         // 2. River probe submerged at y = 4.2 -> upward buoyancy AND downstream +X drag
-        let q_river = world.query_buoyancy_probe([140.0, 4.2, 0.0], [0.0, 0.0, 0.0], 3.0, 0.5, 1000.0, 50.0);
+        let q_river =
+            world.query_buoyancy_probe([140.0, 4.2, 0.0], [0.0, 0.0, 0.0], 3.0, 0.5, 1000.0, 50.0);
         assert_eq!(q_river.surface.domain, FluidDomain::River);
         assert!(q_river.buoyancy_force[1] > 1500.0);
         assert!(
@@ -990,9 +1002,13 @@ mod tests {
         );
 
         // 3. Local FluxFluid pool probe submerged at y = 9.7 (surface is 10.0m)
-        let q_pool = world.query_buoyancy_probe([258.0, 9.7, 0.0], [0.0, -1.0, 0.0], 3.0, 0.5, 1000.0, 50.0);
+        let q_pool =
+            world.query_buoyancy_probe([258.0, 9.7, 0.0], [0.0, -1.0, 0.0], 3.0, 0.5, 1000.0, 50.0);
         assert_eq!(q_pool.surface.domain, FluidDomain::LocalFluxPool);
         assert!(q_pool.buoyancy_force[1] > 2000.0);
-        assert!(q_pool.drag_force[1] > 0.0, "downward velocity must experience upward damping drag");
+        assert!(
+            q_pool.drag_force[1] > 0.0,
+            "downward velocity must experience upward damping drag"
+        );
     }
 }

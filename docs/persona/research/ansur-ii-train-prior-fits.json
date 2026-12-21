@@ -1,0 +1,251 @@
+{
+ "schema": "foreplay.persona.ansur2-train-prior-fits/1",
+ "captured": "2026-12-21",
+ "read_only": true,
+ "raw_data_committed": false,
+ "training_cohort": {
+  "n": 40,
+  "n_per_sex": 20,
+  "source": "round-16 training split (heldout=false), never used for the round-18/19 heldout evaluations",
+  "selection": "per sex sort training subjects by (stature_cm, sha256('foreplay-ansur2-r20-train|'+sex+'|'+subjectid)); take decile-centre ranks floor((i+0.5)*n_pool/n_per_sex)",
+  "salt": "foreplay-ansur2-r20-train",
+  "stature_range_cm": [
+   150.6,
+   189.7
+  ],
+  "n_heldout_subjects": 0
+ },
+ "fit_problem": {
+  "targets": [
+   "stature_cm",
+   "chest_cm",
+   "waist_cm",
+   "hip_cm"
+  ],
+  "free_variables": 31,
+  "identity_axes": 20,
+  "skeleton_subset": [
+   "scale_spine_length",
+   "scale_neck_length",
+   "scale_shoulder_width",
+   "scale_uparms",
+   "scale_lowarms",
+   "scale_hip_width",
+   "scale_uplegs",
+   "scale_lowlegs",
+   "scale_foot_length",
+   "scale_r_hands",
+   "scale_l_hands"
+  ],
+  "prior": 0.05,
+  "max_nfev": 60,
+  "solver": "scipy least_squares trf, x_scale=jac, diff_step=1e-5, same as round 18/19"
+ },
+ "fit_quality": {
+  "n_attempted": 40,
+  "n_converged_max_train_le_0_5cm": 40,
+  "max_train_residual_cm": {
+   "median": 0.0,
+   "p90": 0.001,
+   "max": 0.015
+  },
+  "elapsed_s_total": 855.546,
+  "nfev_max": 60,
+  "bounds_hit_counts": {
+   "scale_foot_length:max": 4,
+   "scale_foot_length:min": 18,
+   "scale_neck_length:max": 4,
+   "scale_shoulder_width:max": 3,
+   "scale_uplegs:min": 1
+  }
+ },
+ "latent_summary": {
+  "identity_00": {
+   "mean": -0.692,
+   "std": 0.588,
+   "min": -2.065,
+   "max": 1.034
+  },
+  "identity_01": {
+   "mean": -0.222,
+   "std": 0.529,
+   "min": -2.03,
+   "max": 0.236
+  },
+  "identity_02": {
+   "mean": -0.145,
+   "std": 0.203,
+   "min": -1.031,
+   "max": 0.131
+  },
+  "identity_03": {
+   "mean": -0.075,
+   "std": 0.139,
+   "min": -0.593,
+   "max": 0.086
+  },
+  "identity_04": {
+   "mean": -0.061,
+   "std": 0.073,
+   "min": -0.334,
+   "max": 0.1
+  },
+  "identity_05": {
+   "mean": 0.022,
+   "std": 0.058,
+   "min": -0.071,
+   "max": 0.222
+  },
+  "identity_06": {
+   "mean": 0.041,
+   "std": 0.054,
+   "min": -0.014,
+   "max": 0.229
+  },
+  "identity_07": {
+   "mean": -0.0,
+   "std": 0.042,
+   "min": -0.182,
+   "max": 0.099
+  },
+  "identity_08": {
+   "mean": -0.017,
+   "std": 0.049,
+   "min": -0.249,
+   "max": 0.131
+  },
+  "identity_09": {
+   "mean": -0.025,
+   "std": 0.036,
+   "min": -0.165,
+   "max": 0.029
+  },
+  "identity_10": {
+   "mean": -0.007,
+   "std": 0.023,
+   "min": -0.119,
+   "max": 0.028
+  },
+  "identity_11": {
+   "mean": 0.016,
+   "std": 0.044,
+   "min": -0.089,
+   "max": 0.155
+  },
+  "identity_12": {
+   "mean": 0.004,
+   "std": 0.012,
+   "min": -0.053,
+   "max": 0.033
+  },
+  "identity_13": {
+   "mean": 0.01,
+   "std": 0.022,
+   "min": -0.092,
+   "max": 0.065
+  },
+  "identity_14": {
+   "mean": 0.018,
+   "std": 0.033,
+   "min": -0.105,
+   "max": 0.133
+  },
+  "identity_15": {
+   "mean": 0.014,
+   "std": 0.027,
+   "min": -0.008,
+   "max": 0.113
+  },
+  "identity_16": {
+   "mean": -0.008,
+   "std": 0.013,
+   "min": -0.052,
+   "max": 0.009
+  },
+  "identity_17": {
+   "mean": 0.029,
+   "std": 0.06,
+   "min": -0.05,
+   "max": 0.25
+  },
+  "identity_18": {
+   "mean": -0.012,
+   "std": 0.021,
+   "min": -0.089,
+   "max": 0.042
+  },
+  "identity_19": {
+   "mean": -0.01,
+   "std": 0.021,
+   "min": -0.071,
+   "max": 0.03
+  },
+  "scale_spine_length": {
+   "mean": 0.084,
+   "std": 0.343,
+   "min": -0.738,
+   "max": 1.1
+  },
+  "scale_neck_length": {
+   "mean": 0.118,
+   "std": 0.184,
+   "min": -0.238,
+   "max": 0.4
+  },
+  "scale_shoulder_width": {
+   "mean": 0.008,
+   "std": 0.062,
+   "min": -0.114,
+   "max": 0.2
+  },
+  "scale_uparms": {
+   "mean": -0.0,
+   "std": 0.0,
+   "min": -0.001,
+   "max": 0.0
+  },
+  "scale_lowarms": {
+   "mean": 0.0,
+   "std": 0.0,
+   "min": -0.0,
+   "max": 0.0
+  },
+  "scale_hip_width": {
+   "mean": -0.015,
+   "std": 0.178,
+   "min": -0.354,
+   "max": 0.473
+  },
+  "scale_uplegs": {
+   "mean": -0.215,
+   "std": 0.242,
+   "min": -0.5,
+   "max": 0.449
+  },
+  "scale_lowlegs": {
+   "mean": -0.281,
+   "std": 0.328,
+   "min": -0.916,
+   "max": 0.453
+  },
+  "scale_foot_length": {
+   "mean": -0.059,
+   "std": 0.069,
+   "min": -0.1,
+   "max": 0.1
+  },
+  "scale_r_hands": {
+   "mean": 0.0,
+   "std": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "scale_l_hands": {
+   "mean": 0.0,
+   "std": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  }
+ },
+ "note": "Per-subject latents saved only to a local /tmp npz for the prior-learning script, not to the repo. This receipt is aggregate-only and has no subject ids."
+}

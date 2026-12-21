@@ -37,7 +37,9 @@ use serde::{Deserialize, Serialize};
 #[path = "rate_distortion.rs"]
 mod rate_distortion;
 pub use rate_distortion::{
-    RateDistortionArchive, RateDistortionCandidate, RateDistortionError, RateDistortionPackError,
+    pack_causal_tier_bundle, CausalBundleArtifactKind, CausalBundleAssetOptions,
+    CausalRateDistortionBundle, CausalSelectedArtifact, RateDistortionArchive,
+    RateDistortionCandidate, RateDistortionError, RateDistortionPackError,
     RateDistortionSelection, RateDistortionSlab,
 };
 
@@ -554,6 +556,45 @@ pub struct ImpossiblePortPlan {
     pub micro_cartridge_bytes: Option<Vec<u8>>,
 }
 
+use crate::khr_gaussian_spz::ExtFpCausalFieldPayload;
+use foreplay_player::FpckV2SlabKind;
+use foreplay_polyamour::sop_dag::FhdaAsset;
+use foreplay_terrain::moonshots::CompactWorldSeed;
+
+/// Causal artifact bundle inputs wired into [`ImpossiblePortTranscoder::transcode_manifest_with_causal_bundle`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CausalExportBundleInput {
+    pub fhda_recipes: Vec<FhdaAsset>,
+    pub world_seed: Option<CompactWorldSeed>,
+    pub fntc_v2_materials: Vec<Vec<u8>>,
+    pub ext_fp_causal_field: Option<ExtFpCausalFieldPayload>,
+}
+
+/// Per-artifact packaging summary inside [`ImpossiblePortCausalBundle`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CausalBundleArtifactSummary {
+    pub kind: CausalBundleArtifactKind,
+    pub label: String,
+    pub slab_id: u32,
+    pub encoded_bytes: usize,
+    pub dropped_for_budget: bool,
+}
+
+/// Complete target-tier `.fpck-v2` export bundle combining `ImpossiblePortPlan` with
+/// rate-distortion-selected `.fhda`, `CompactWorldSeed`, `.fntc-v2`, and `EXT_fp_causal_field` slabs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImpossiblePortCausalBundle {
+    pub plan: ImpossiblePortPlan,
+    pub fpck_v2_bytes: Vec<u8>,
+    pub selection: RateDistortionSelection,
+    pub artifact_summaries: Vec<CausalBundleArtifactSummary>,
+    pub total_bundle_bytes: usize,
+    pub fhda_count: usize,
+    pub world_seed_bytes: usize,
+    pub fntc_v2_bytes: usize,
+    pub causal_field_bytes: usize,
+}
+
 /// Errors emitted by [`ImpossiblePortTranscoder::transcode_manifest`].
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum TranscodeBudgetError {
@@ -708,6 +749,305 @@ impl ImpossiblePortTranscoder {
             peak_vram_bytes: failed.receipt.peak_vram_bytes,
             max_vram_bytes: target_budget.max_vram_bytes,
             frame_ms_x100: (failed.receipt.estimated_frame_time_ms * 100.0).round() as u32,
+        })
+    }
+
+    /// Transcode `manifest` for `target_profile` and package `.fhda` recipes,
+    /// `CompactWorldSeed`, `.fntc-v2` materials, and `EXT_fp_causal_field` payloads via
+    /// rate-distortion optimization into a mounted `.fpck-v2` archive.
+    ///
+    /// Guarantees `MicroDemo_64KiB` stays strictly `<= 65,536` bytes (`0` texture bytes) while
+    /// retaining full `.fntc-v2`, `.fhda`, `CompactWorldSeed`, and `EXT_fp_causal_field` slabs
+    /// on `SteamDeck_2GB` and `BrowserWebGpu_128MB`.
+    pub fn transcode_manifest_with_causal_bundle(
+        manifest: &SourceAaaManifest,
+        bundle: &CausalExportBundleInput,
+        target_profile: ImpossiblePortTargetProfile,
+    ) -> Result<ImpossiblePortCausalBundle, TranscodeBudgetError> {
+        let plan = Self::transcode_manifest(manifest, target_profile)?;
+        let is_micro = matches!(target_profile, ImpossiblePortTargetProfile::MicroDemo_64KiB)
+            || target_profile.budget().max_disk_bytes <= MICRO_64KIB_MAX_BYTES as u64;
+
+        enum StoredCandidate {
+            Fhda {
+                label: String,
+                pretty: Vec<u8>,
+                compact: Vec<u8>,
+            },
+            Seed {
+                full: Vec<u8>,
+                minimal: Vec<u8>,
+            },
+            FntcV2 {
+                label: String,
+                full: Vec<u8>,
+            },
+            CausalField {
+                full: Vec<u8>,
+                compact: Vec<u8>,
+            },
+            MicroScene {
+                bytes: Vec<u8>,
+            },
+        }
+
+        let mut storage: Vec<StoredCandidate> = Vec::new();
+        for (idx, asset) in bundle.fhda_recipes.iter().enumerate() {
+            let pretty = asset
+                .to_json()
+                .map_err(|e| TranscodeBudgetError::MicroCartridgePack(e.to_string()))?
+                .into_bytes();
+            let compact = serde_json::to_vec(asset)
+                .map_err(|e| TranscodeBudgetError::MicroCartridgePack(e.to_string()))?;
+            storage.push(StoredCandidate::Fhda {
+                label: format!("fhda:{idx}:{}", asset.name),
+                pretty,
+                compact,
+            });
+        }
+
+        if let Some(seed) = &bundle.world_seed {
+            let full = seed
+                .to_seed_bytes()
+                .map_err(|e| TranscodeBudgetError::MicroCartridgePack(e.to_string()))?;
+            let mut stripped = seed.clone();
+            stripped.road_splines.clear();
+            stripped.river_splines.clear();
+            let minimal = stripped
+                .to_seed_bytes()
+                .map_err(|e| TranscodeBudgetError::MicroCartridgePack(e.to_string()))?;
+            storage.push(StoredCandidate::Seed { full, minimal });
+        }
+
+        for (idx, blob) in bundle.fntc_v2_materials.iter().enumerate() {
+            storage.push(StoredCandidate::FntcV2 {
+                label: format!("fntc_v2:{idx}"),
+                full: blob.clone(),
+            });
+        }
+
+        if let Some(cf) = &bundle.ext_fp_causal_field {
+            let full = cf.encode_bytes();
+            // Compact causal field for tight budgets: retain response_cards + semantic_codes + bindings,
+            // trim heavy 256-atom dense fp16 table to dim=8 deterministic table + active cells.
+            let compact_dict = foreplay_core::causal_field::LangSplatV2Dict::new_deterministic(8, 1)
+                .map_err(|e| TranscodeBudgetError::MicroCartridgePack(e.to_string()))?;
+            let compact_cf = ExtFpCausalFieldPayload {
+                cell_size_m: cf.cell_size_m,
+                epoch: cf.epoch,
+                chunks: Vec::new(),
+                response_cards: cf.response_cards.clone(),
+                lang_dict: compact_dict,
+                semantic_codes: cf.semantic_codes.clone(),
+                cluster_bindings: cf.cluster_bindings.clone(),
+            };
+            let compact = compact_cf.encode_bytes();
+            storage.push(StoredCandidate::CausalField { full, compact });
+        }
+
+        if let Some(ref micro_bytes) = plan.micro_cartridge_bytes {
+            storage.push(StoredCandidate::MicroScene {
+                bytes: micro_bytes.clone(),
+            });
+        }
+
+        if storage.is_empty() {
+            // Ensure at least one valid empty Micro64KiB cartridge slab exists so `.fpck-v2` is non-empty.
+            let fallback = Micro64KiBCartridge {
+                scene_name: manifest.game_title.chars().take(32).collect(),
+                nodes: Vec::new(),
+                geometry_recipes: Vec::new(),
+                material_palette: Vec::new(),
+                audio_patches: Vec::new(),
+                feel_specs: Vec::new(),
+            }
+            .encode_fpck_v2()
+            .map_err(|e| TranscodeBudgetError::MicroCartridgePack(e.to_string()))?;
+            storage.push(StoredCandidate::MicroScene { bytes: fallback });
+        }
+
+        let mut options = Vec::with_capacity(storage.len());
+        for item in &storage {
+            match item {
+                StoredCandidate::Fhda {
+                    label,
+                    pretty,
+                    compact,
+                } => {
+                    let mut cands = vec![
+                        RateDistortionSlab {
+                            kind: CausalBundleArtifactKind::FhdaRecipe.slab_kind(),
+                            payload: pretty.as_slice(),
+                            distortion: 0,
+                        },
+                        RateDistortionSlab {
+                            kind: CausalBundleArtifactKind::FhdaRecipe.slab_kind(),
+                            payload: compact.as_slice(),
+                            distortion: 1,
+                        },
+                    ];
+                    if is_micro {
+                        cands.push(RateDistortionSlab {
+                            kind: CausalBundleArtifactKind::FhdaRecipe.slab_kind(),
+                            payload: &[],
+                            distortion: 250,
+                        });
+                    }
+                    options.push(CausalBundleAssetOptions {
+                        kind: CausalBundleArtifactKind::FhdaRecipe,
+                        label: label.as_str(),
+                        candidates: cands,
+                    });
+                }
+                StoredCandidate::Seed { full, minimal } => {
+                    let mut cands = vec![
+                        RateDistortionSlab {
+                            kind: CausalBundleArtifactKind::CompactWorldSeed.slab_kind(),
+                            payload: full.as_slice(),
+                            distortion: 0,
+                        },
+                        RateDistortionSlab {
+                            kind: CausalBundleArtifactKind::CompactWorldSeed.slab_kind(),
+                            payload: minimal.as_slice(),
+                            distortion: 25,
+                        },
+                    ];
+                    if is_micro {
+                        cands.push(RateDistortionSlab {
+                            kind: CausalBundleArtifactKind::CompactWorldSeed.slab_kind(),
+                            payload: &[],
+                            distortion: 300,
+                        });
+                    }
+                    options.push(CausalBundleAssetOptions {
+                        kind: CausalBundleArtifactKind::CompactWorldSeed,
+                        label: "compact_world_seed",
+                        candidates: cands,
+                    });
+                }
+                StoredCandidate::FntcV2 { label, full } => {
+                    let mut cands = Vec::new();
+                    if !is_micro {
+                        cands.push(RateDistortionSlab {
+                            kind: CausalBundleArtifactKind::FntcV2Material.slab_kind(),
+                            payload: full.as_slice(),
+                            distortion: 0,
+                        });
+                    }
+                    cands.push(RateDistortionSlab {
+                        kind: CausalBundleArtifactKind::FntcV2Material.slab_kind(),
+                        payload: &[],
+                        distortion: 500,
+                    });
+                    options.push(CausalBundleAssetOptions {
+                        kind: CausalBundleArtifactKind::FntcV2Material,
+                        label: label.as_str(),
+                        candidates: cands,
+                    });
+                }
+                StoredCandidate::CausalField { full, compact } => {
+                    let mut cands = vec![
+                        RateDistortionSlab {
+                            kind: CausalBundleArtifactKind::ExtFpCausalField.slab_kind(),
+                            payload: full.as_slice(),
+                            distortion: 0,
+                        },
+                        RateDistortionSlab {
+                            kind: CausalBundleArtifactKind::ExtFpCausalField.slab_kind(),
+                            payload: compact.as_slice(),
+                            distortion: 80,
+                        },
+                    ];
+                    if is_micro {
+                        cands.push(RateDistortionSlab {
+                            kind: CausalBundleArtifactKind::ExtFpCausalField.slab_kind(),
+                            payload: &[],
+                            distortion: 400,
+                        });
+                    }
+                    options.push(CausalBundleAssetOptions {
+                        kind: CausalBundleArtifactKind::ExtFpCausalField,
+                        label: "ext_fp_causal_field",
+                        candidates: cands,
+                    });
+                }
+                StoredCandidate::MicroScene { bytes } => {
+                    options.push(CausalBundleAssetOptions {
+                        kind: CausalBundleArtifactKind::MicroCartridgeScene,
+                        label: "micro_cartridge_scene",
+                        candidates: vec![RateDistortionSlab {
+                            kind: FpckV2SlabKind::MicroCartridgeScene,
+                            payload: bytes.as_slice(),
+                            distortion: 0,
+                        }],
+                    });
+                }
+            }
+        }
+
+        let packed = pack_causal_tier_bundle(&options, target_profile, 512)
+            .map_err(|e| TranscodeBudgetError::MicroCartridgePack(e.to_string()))?;
+
+        let fpck_v2_bytes = packed.archive.bytes;
+        let total_bundle_bytes = fpck_v2_bytes.len();
+        if total_bundle_bytes as u64 > target_profile.budget().max_disk_bytes {
+            return Err(TranscodeBudgetError::BudgetExhausted {
+                disk_bytes: total_bundle_bytes as u64,
+                max_disk_bytes: target_profile.budget().max_disk_bytes,
+                peak_vram_bytes: plan.receipt.peak_vram_bytes,
+                max_vram_bytes: target_profile.budget().max_vram_bytes,
+                frame_ms_x100: (plan.receipt.estimated_frame_time_ms * 100.0).round() as u32,
+            });
+        }
+
+        // Verify zero-copy mount on emitted `.fpck-v2`.
+        foreplay_player::FpckV2ZeroCopyView::mount_borrowed(&fpck_v2_bytes)
+            .map_err(|e| TranscodeBudgetError::MicroCartridgePack(e.to_string()))?;
+
+        let mut fhda_count = 0usize;
+        let mut world_seed_bytes = 0usize;
+        let mut fntc_v2_bytes = 0usize;
+        let mut causal_field_bytes = 0usize;
+        let mut artifact_summaries = Vec::with_capacity(packed.selected.len());
+
+        for sel in &packed.selected {
+            let dropped = sel.payload_bytes == 0;
+            match sel.kind {
+                CausalBundleArtifactKind::FhdaRecipe => {
+                    if !dropped {
+                        fhda_count += 1;
+                    }
+                }
+                CausalBundleArtifactKind::CompactWorldSeed => {
+                    world_seed_bytes += sel.payload_bytes;
+                }
+                CausalBundleArtifactKind::FntcV2Material => {
+                    fntc_v2_bytes += sel.payload_bytes;
+                }
+                CausalBundleArtifactKind::ExtFpCausalField => {
+                    causal_field_bytes += sel.payload_bytes;
+                }
+                CausalBundleArtifactKind::MicroCartridgeScene => {}
+            }
+            artifact_summaries.push(CausalBundleArtifactSummary {
+                kind: sel.kind,
+                label: sel.label.clone(),
+                slab_id: sel.slab_id,
+                encoded_bytes: sel.payload_bytes,
+                dropped_for_budget: dropped,
+            });
+        }
+
+        Ok(ImpossiblePortCausalBundle {
+            plan,
+            fpck_v2_bytes,
+            selection: packed.archive.selection,
+            artifact_summaries,
+            total_bundle_bytes,
+            fhda_count,
+            world_seed_bytes,
+            fntc_v2_bytes,
+            causal_field_bytes,
         })
     }
 }
@@ -1942,5 +2282,106 @@ mod tests {
         .expect("plan_b");
 
         assert_eq!(plan_a, plan_b);
+    }
+
+    #[test]
+    fn causal_bundle_wires_fhda_world_seed_fntc_v2_and_causal_field_into_all_target_tiers() {
+        use crate::causal_compiler::{
+            CapturedScan, FntcV2Baker, ScanPointSample, ScanToFhdaCompiler, VompPhysGsEstimator,
+        };
+        use crate::khr_gaussian_spz::ExtFpCausalFieldPayload;
+        use foreplay_terrain::moonshots::CompactWorldSeed;
+
+        let manifest = SourceAaaManifest::sample_200gb_aaa_open_world();
+
+        // Compile real `.fhda`, `VoMP` `EXT_fp_causal_field`, `.fntc-v2`, and `CompactWorldSeed`.
+        let samples: Vec<ScanPointSample> = (0..32)
+            .map(|i| {
+                let a = i as f32 * 0.2;
+                ScanPointSample {
+                    position: [a.cos(), (i as f32) * 0.05, a.sin()],
+                    normal: Some([a.cos(), 0.2, a.sin()]),
+                    color_rgb: Some([0.52, 0.50, 0.48]),
+                    radius: 0.05,
+                    roughness_hint: Some(0.55),
+                    wetness_hint: Some(0.08),
+                    label_hint: Some("granite".into()),
+                }
+            })
+            .collect();
+        let scan = CapturedScan::from_point_cloud("TierTestBoulder", samples).unwrap();
+        let fhda_res = ScanToFhdaCompiler::default().compile(&scan).unwrap();
+        let vomp = VompPhysGsEstimator::default().estimate(&scan).unwrap();
+        let cf_payload = ExtFpCausalFieldPayload::from_world_field(
+            &vomp.world_field,
+            vomp.response_palette.gpu_cards(),
+            vomp.lang_dict,
+            vomp.semantic_codes,
+            vomp.cluster_bindings,
+        );
+
+        let w = 64u32;
+        let h = 64u32;
+        let mut rgba8 = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = ((y * w + x) * 4) as usize;
+                let mortar = (y % 16) < 2 || (x % 32) < 2;
+                rgba8[idx] = if mortar { 64 } else { 148 };
+                rgba8[idx + 1] = if mortar { 62 } else { 96 };
+                rgba8[idx + 2] = if mortar { 60 } else { 72 };
+                rgba8[idx + 3] = 255;
+            }
+        }
+        let fntc_bake = FntcV2Baker::default().bake_rgba8(w, h, &rgba8).unwrap();
+        let world_seed = CompactWorldSeed::demo_open_world(2026);
+
+        let bundle_input = CausalExportBundleInput {
+            fhda_recipes: vec![fhda_res.asset],
+            world_seed: Some(world_seed),
+            fntc_v2_materials: vec![fntc_bake.encoded_blob],
+            ext_fp_causal_field: Some(cf_payload),
+        };
+
+        // 1. SteamDeck_2GB retains all causal artifacts cleanly.
+        let deck = ImpossiblePortTranscoder::transcode_manifest_with_causal_bundle(
+            &manifest,
+            &bundle_input,
+            ImpossiblePortTargetProfile::SteamDeck_2GB,
+        )
+        .expect("SteamDeck_2GB causal bundle");
+        assert!(deck.total_bundle_bytes <= 2 * GIB as usize);
+        assert_eq!(deck.fhda_count, 1);
+        assert!(deck.world_seed_bytes > 0);
+        assert!(deck.fntc_v2_bytes > 0);
+        assert!(deck.causal_field_bytes > 0);
+        assert!(FpckV2ZeroCopyView::mount_borrowed(&deck.fpck_v2_bytes).is_ok());
+
+        // 2. BrowserWebGpu_128MB retains all causal artifacts under 128 MiB.
+        let web = ImpossiblePortTranscoder::transcode_manifest_with_causal_bundle(
+            &manifest,
+            &bundle_input,
+            ImpossiblePortTargetProfile::BrowserWebGpu_128MB,
+        )
+        .expect("BrowserWebGpu_128MB causal bundle");
+        assert!(web.total_bundle_bytes <= 128 * MIB as usize);
+        assert_eq!(web.fhda_count, 1);
+        assert!(web.fntc_v2_bytes > 0);
+        assert!(FpckV2ZeroCopyView::mount_borrowed(&web.fpck_v2_bytes).is_ok());
+
+        // 3. MicroDemo_64KiB drops heavy texture blobs and stays strictly <= 65,536 bytes!
+        let micro = ImpossiblePortTranscoder::transcode_manifest_with_causal_bundle(
+            &manifest,
+            &bundle_input,
+            ImpossiblePortTargetProfile::MicroDemo_64KiB,
+        )
+        .expect("MicroDemo_64KiB causal bundle");
+        assert!(
+            micro.total_bundle_bytes <= MICRO_64KIB_MAX_BYTES,
+            "MicroDemo_64KiB bundle {} B > 65,536 B",
+            micro.total_bundle_bytes
+        );
+        assert_eq!(micro.fntc_v2_bytes, 0);
+        assert!(FpckV2ZeroCopyView::mount_borrowed(&micro.fpck_v2_bytes).is_ok());
     }
 }

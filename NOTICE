@@ -1,0 +1,90 @@
+Foreplay Engine third-party and asset notices
+=============================================
+
+This NOTICE is an engineering-maintained attribution record. It is not a legal
+clearance and is not yet a complete third-party notice bundle for a packaged
+release. The Super Persona release checklist in
+docs/persona/super-persona-release-clearance.md records what remains open.
+
+Project licensing is split by file and crate; see LICENSE. The MPL-2.0 license
+text is in LICENSES/MPL-2.0.txt and the GPL-3.0-only text is in
+LICENSES/GPL-3.0-only.txt. Other license texts referenced below are in LICENSES/.
+
+Required third-party notices
+-----------------------------
+
+Momentum Human Rig (MHR) v1.2.2
+  Copyright Meta Platforms, Inc. and affiliates.
+  License: Apache-2.0 (LICENSES/Apache-2.0.txt; also
+  crates/foreplay-persona/data/mhr-face/LICENSE-MHR.txt).
+  Source: https://github.com/facebookresearch/MHR/releases/tag/v1.2.2
+
+  The checked-in portrait basis crates/foreplay-persona/data/mhr-face/bust.pfb
+  is a modified derivative of the release's assets/lod0.fbx: it crops the body
+  to a bust, rotates it into a Y-up frame, removes unused shape directions and
+  quantises displacements in 2-micrometre steps. Its README records the
+  upstream and cooked SHA-256 values and the cooker. The full-body Persona
+  starters and the motion-study derivatives are cooked from the same release
+  and are accompanied by LICENSE-MHR.txt. Retain this attribution, the license
+  text and the modification record with those files.
+
+Matsynth
+  License: MPL-2.0 (LICENSES/MPL-2.0.txt).
+  Source: https://github.com/xirtus/Matsynth at commit
+  c78940fd5c66393eabd5c7a420be85875c32163f.
+  Used by foreplay-player as foreplay-matsynth. If its MPL-covered files are
+  modified and distributed, those modifications remain under MPL-2.0 and the
+  source must be made available. Poly Haven reference scans used for Matsynth
+  presets are CC0 per its README; the scan files are not part of this repository.
+
+tinyNeDO v3
+  Copyright 2026 wrong-nebula. License: Apache-2.0.
+  Copyright (c) 2025-2026 The Newton Developers for the WebGPU collision
+  handling derived from Newton. Based on Neural Deformable Optimizer (NeDO) by
+  Jingyu Zhou et al. See the full notice at
+  crates/foreplay-physics/assets/TINY_NEDO_NOTICE.txt; that file is part of the
+  notice for the embedded tiny_nedo_v3_w32.f16.bin asset and must travel with it.
+
+OpenRigLogic (Epic Games)
+  Copyright (c) 2026 Epic Games, Inc. License: MIT
+  (LICENSES/MIT-OpenRigLogic.txt).
+  Source: https://github.com/EpicGames/OpenRigLogic at commit
+  994deb4aca3bd455729b4719b3e2ec91d0b83401.
+  It is an offline oracle/reference used by probe and comparison scripts under
+  scripts/; it is not a Cargo dependency of the runtime crates. If any oracle or
+  probe code is distributed, keep the MIT notice and do not ship the reference
+  DNA, packages or exported sample bytes with it.
+
+Dependency license inventory
+----------------------------
+
+The generated dependency-license audit for the current workspace is at
+docs/persona/super-persona-release-dependency-licenses.md, with machine-readable
+data at docs/persona/super-persona-release-dependency-audit.json and a
+CycloneDX 1.5 SBOM at docs/persona/super-persona-release-sbom.cdx.json. It is
+regenerated from the locked cargo metadata by
+scripts/audit_super_persona_dependency_licenses.py. It records license
+expressions for the resolved packages and flags missing, unknown or review
+directions. It is an engineering inventory, not a legal compatibility opinion.
+
+Incomplete areas
+----------------
+
+- This NOTICE is not a complete notice-text bundle. The generated dependency
+  audit lists license expressions for the resolved packages, but does not
+  include every crate's LICENSE text, bundled assets or vendored notices. A
+  final notice file must be compiled from that inventory and the flagged
+  alternatives reviewed before a public binary.
+- Reference material used only for local study (for example MetaHuman/Fab
+  packages, MC Tina/Halloween/MHC_NR/skotukeda6 content, Humanoit projects,
+  Tripo/Meshy outputs, the ElizaCassan study and the other local Persona
+  studies) is not licensed for redistribution by this repository. See the
+  release clearance report and its allowlist. Do not copy those bytes into a
+  release.
+- The provenance of the generated surface-reference image and the ownership
+  records for the original shorts and motion clips still need written
+  owner/legal confirmation as listed in the release checklist.
+
+Generated top-level license files were added on 2026-12-20 as an engineering
+record. They do not relicense any MPL-covered file and do not by themselves
+establish GPL compatibility for a product distribution.

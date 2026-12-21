@@ -1,0 +1,2282 @@
+{
+ "schema": "foreplay.persona.ansur2-validation-probe/1",
+ "captured": "2026-12-21",
+ "read_only": true,
+ "raw_data_committed": false,
+ "sources": {
+  "dataset_page": "https://www.openlab.psu.edu/datasets/ansur2/",
+  "report": {
+   "citation": "Gordon, C.C., Blackwell, C.L., Bradtmiller, B., Parham, J.L., Barrientos, P., Paquette, S.P., Corner, B.D., Carson, J.M., Venezia, J.C., Rockwell, B.M., Mucher, M., and Kristensen, S., 2015, '2012 Anthropometric Survey of U.S. Army Personnel: Methods and Summary Statistics.' Report No. NATICK/TR-15/007.",
+   "url": "https://tools.openlab.psu.edu/publicData/ANSURII-TR15-007.pdf"
+  },
+  "csv_files": {
+   "Male": {
+    "file": "ANSUR_II_MALE_Public.csv",
+    "url": "https://tools.openlab.psu.edu/publicData/ANSUR_II_MALE_Public.csv",
+    "sha256": "0547aea0170e5293de519389981135e75803f02e6d40c77ace740decc0caac64",
+    "bytes": 2000794,
+    "rows": 4082
+   },
+   "Female": {
+    "file": "ANSUR_II_FEMALE_Public.csv",
+    "url": "https://tools.openlab.psu.edu/publicData/ANSUR_II_FEMALE_Public.csv",
+    "sha256": "ed7e800aa97a4d42f8286b988be2fe1883a2e789588169db959864b707d1757a",
+    "bytes": 976573,
+    "rows": 1986
+   }
+  },
+  "licence_note": "ANSUR II data are publicly posted by Penn State's OPEN Design Lab and the report is marked approved for public release, distribution unlimited (2014). The dataset landing page has no explicit licence statement; raw CSV rows are not redistributed here, only aggregates.",
+  "not_a_probability_sample": "Adult US Army/military sample (17-58; includes reservists), not a civilian-representative sample; mostly BMI >= 25. Use for shape ordering and ranges, not a universal body claim.",
+  "units_note": "ANSUR linear measures are mm; this probe converts mm -> cm (/10). weightkg is hectograms -> kg (/10)."
+ },
+ "split": {
+  "salt": "foreplay-ansur2-r16",
+  "rule": "sha256('foreplay-ansur2-r16|' + sex + '|' + subjectid)[0] % 5 == 0 -> heldout (about 20%); all other rows train. Percentile reference and OLS are train; band errors are heldout.",
+  "counts": {
+   "Male": {
+    "total": 4082,
+    "heldout": 825,
+    "train": 3257
+   },
+   "Female": {
+    "total": 1986,
+    "heldout": 372,
+    "train": 1614
+   }
+  }
+ },
+ "definitions": {
+  "stature": "Our six presets: explicit City Crowds convention head_joint_y + 0.115 m (not a measured height). A2 macro probe: mesh y extent. ANSUR stature: anthropometer to top of head, Frankfurt plane, feet together. Comparable only as a stature proxy; the six-preset height is not a tape stature.",
+  "chest": "Ours: convex hull perimeter of the City Crowds garment shell (jeans + turtleneck + loafers) at spine_05.y - 0.02, arm-dominant triangles removed. ANSUR chestcircumference: tape at chest point, anterior (fullest part of the chest; nipple level for males). Clothing ease, slice height and convex-hull-vs-tape differ.",
+  "waist": "Ours: convex hull perimeter of the outfit shell at spine_03.y + 0.05. ANSUR waistcircumference: tape at the omphalion (navel) landmarks, not the natural waist. The slice height is not verified against omphalion; definition mismatch, plus clothing ease and convex hull.",
+  "hip": "Ours: convex hull perimeter of the outfit shell at pelvis.y + 0.02. ANSUR buttockcircumference: tape at the buttock point posterior/lateral landmarks (greatest buttock prominence). Not the same landmark; plus clothing ease and convex hull.",
+  "shoulder_joint_span": "Ours: skeleton upperarm_l <-> upperarm_r joint-origin distance (joint centers). ANSUR has no equivalent. biacromialbreadth is acromion-tip to acromion-tip (seated, beam caliper); bideltoidbreadth is outer deltoid to outer deltoid. Both are different landmarks and the preset span is much smaller; DO NOT treat as an ANSUR validation error.",
+  "upper_arm_length": "Ours: skeleton shoulder joint -> elbow joint (joint centers). ANSUR acromionradialelength = acromion landmark -> radiale (elbow), beam caliper parallel to the arm; shoulderelbowlength = acromion -> olecranon bottom with elbow flexed 90 deg. Different endpoints; preset value is predictably shorter, so proxy only.",
+  "lower_arm_length": "Ours: skeleton elbow joint -> wrist joint. ANSUR radialestylionlength = radiale (elbow) -> stylion (wrist), beam caliper. Closest analogue, but still joint centers vs surface landmarks; proxy only."
+ },
+ "alignment": {
+  "core": {
+   "stature": "proxy",
+   "chest_girth": "not_like_for_like",
+   "waist_girth": "not_like_for_like",
+   "hip_girth": "not_like_for_like"
+  },
+  "definition_adjacent_only": [
+   "shoulder_joint_span",
+   "upper_arm_length",
+   "lower_arm_length"
+  ],
+  "note": "No ANSUR-equivalent measurement operator exists for ours yet; do not treat these errors as an A3 gate pass."
+ },
+ "ansur_summary_train": {
+  "Male": {
+   "n": 3257,
+   "age_years": {
+    "n": 3257,
+    "mean": 30.084,
+    "sd": 8.821,
+    "p5": 20.0,
+    "p10": 20.0,
+    "p25": 23.0,
+    "p50": 28.0,
+    "p75": 36.0,
+    "p90": 43.0,
+    "p95": 47.0
+   },
+   "bmi": {
+    "n": 3257,
+    "mean": 27.696,
+    "sd": 4.035,
+    "p5": 21.405,
+    "p10": 22.667,
+    "p25": 24.877,
+    "p50": 27.451,
+    "p75": 30.275,
+    "p90": 33.013,
+    "p95": 34.778
+   },
+   "measures_cm": {
+    "stature_cm": {
+     "n": 3257,
+     "mean": 175.585,
+     "sd": 6.903,
+     "p5": 164.4,
+     "p10": 166.8,
+     "p25": 171.0,
+     "p50": 175.5,
+     "p75": 180.2,
+     "p90": 184.3,
+     "p95": 187.0
+    },
+    "chest_cm": {
+     "n": 3257,
+     "mean": 105.856,
+     "sd": 8.71,
+     "p5": 92.2,
+     "p10": 94.9,
+     "p25": 99.6,
+     "p50": 105.6,
+     "p75": 111.6,
+     "p90": 117.2,
+     "p95": 120.7
+    },
+    "waist_cm": {
+     "n": 3257,
+     "mean": 94.015,
+     "sd": 11.178,
+     "p5": 76.8,
+     "p10": 79.76,
+     "p25": 85.7,
+     "p50": 93.5,
+     "p75": 101.4,
+     "p90": 108.6,
+     "p95": 113.4
+    },
+    "hip_cm": {
+     "n": 3257,
+     "mean": 101.936,
+     "sd": 7.649,
+     "p5": 89.8,
+     "p10": 92.2,
+     "p25": 96.7,
+     "p50": 101.7,
+     "p75": 106.8,
+     "p90": 111.8,
+     "p95": 115.1
+    },
+    "biacromial_cm": {
+     "n": 3257,
+     "mean": 41.579,
+     "sd": 1.918,
+     "p5": 38.48,
+     "p10": 39.3,
+     "p25": 40.3,
+     "p50": 41.5,
+     "p75": 42.8,
+     "p90": 44.1,
+     "p95": 44.72
+    },
+    "bideltoid_cm": {
+     "n": 3257,
+     "mean": 51.057,
+     "sd": 3.244,
+     "p5": 45.9,
+     "p10": 47.0,
+     "p25": 48.9,
+     "p50": 51.0,
+     "p75": 53.1,
+     "p90": 55.3,
+     "p95": 56.7
+    },
+    "acromion_radiale_cm": {
+     "n": 3257,
+     "mean": 33.521,
+     "sd": 1.75,
+     "p5": 30.7,
+     "p10": 31.3,
+     "p25": 32.3,
+     "p50": 33.5,
+     "p75": 34.7,
+     "p90": 35.8,
+     "p95": 36.5
+    },
+    "shoulder_elbow_cm": {
+     "n": 3257,
+     "mean": 36.371,
+     "sd": 1.819,
+     "p5": 33.4,
+     "p10": 34.0,
+     "p25": 35.2,
+     "p50": 36.3,
+     "p75": 37.6,
+     "p90": 38.74,
+     "p95": 39.4
+    },
+    "radiale_stylion_cm": {
+     "n": 3257,
+     "mean": 26.786,
+     "sd": 1.542,
+     "p5": 24.3,
+     "p10": 24.8,
+     "p25": 25.7,
+     "p50": 26.7,
+     "p75": 27.8,
+     "p90": 28.8,
+     "p95": 29.4
+    },
+    "crotch_height_cm": {
+     "n": 3257,
+     "mean": 84.563,
+     "sd": 4.656,
+     "p5": 77.1,
+     "p10": 78.6,
+     "p25": 81.3,
+     "p50": 84.5,
+     "p75": 87.5,
+     "p90": 90.7,
+     "p95": 92.5
+    },
+    "arm_sum_cm": {
+     "n": 3257,
+     "mean": 60.308,
+     "sd": 3.049,
+     "p5": 55.4,
+     "p10": 56.46,
+     "p25": 58.2,
+     "p50": 60.2,
+     "p75": 62.3,
+     "p90": 64.3,
+     "p95": 65.4
+    }
+   }
+  },
+  "Female": {
+   "n": 1614,
+   "age_years": {
+    "n": 1614,
+    "mean": 28.94,
+    "sd": 8.317,
+    "p5": 19.0,
+    "p10": 20.0,
+    "p25": 22.0,
+    "p50": 27.0,
+    "p75": 34.0,
+    "p90": 42.0,
+    "p95": 45.0
+   },
+   "bmi": {
+    "n": 1614,
+    "mean": 25.499,
+    "sd": 3.508,
+    "p5": 20.231,
+    "p10": 21.212,
+    "p25": 23.052,
+    "p50": 25.267,
+    "p75": 27.689,
+    "p90": 29.914,
+    "p95": 31.526
+   },
+   "measures_cm": {
+    "stature_cm": {
+     "n": 1614,
+     "mean": 162.855,
+     "sd": 6.41,
+     "p5": 152.5,
+     "p10": 154.8,
+     "p25": 158.7,
+     "p50": 162.55,
+     "p75": 167.175,
+     "p90": 171.3,
+     "p95": 174.035
+    },
+    "chest_cm": {
+     "n": 1614,
+     "mean": 94.677,
+     "sd": 8.276,
+     "p5": 82.4,
+     "p10": 84.5,
+     "p25": 88.7,
+     "p50": 94.0,
+     "p75": 100.1,
+     "p90": 105.7,
+     "p95": 109.3
+    },
+    "waist_cm": {
+     "n": 1614,
+     "mean": 86.162,
+     "sd": 10.068,
+     "p5": 70.93,
+     "p10": 73.83,
+     "p25": 79.0,
+     "p50": 85.3,
+     "p75": 92.7,
+     "p90": 99.6,
+     "p95": 104.2
+    },
+    "hip_cm": {
+     "n": 1614,
+     "mean": 102.166,
+     "sd": 7.613,
+     "p5": 90.1,
+     "p10": 92.6,
+     "p25": 96.8,
+     "p50": 102.1,
+     "p75": 107.0,
+     "p90": 111.7,
+     "p95": 115.6
+    },
+    "biacromial_cm": {
+     "n": 1614,
+     "mean": 36.566,
+     "sd": 1.827,
+     "p5": 33.6,
+     "p10": 34.3,
+     "p25": 35.3,
+     "p50": 36.6,
+     "p75": 37.8,
+     "p90": 38.9,
+     "p95": 39.6
+    },
+    "bideltoid_cm": {
+     "n": 1614,
+     "mean": 45.052,
+     "sd": 2.881,
+     "p5": 40.5,
+     "p10": 41.5,
+     "p25": 43.0,
+     "p50": 45.0,
+     "p75": 46.9,
+     "p90": 48.8,
+     "p95": 49.835
+    },
+    "acromion_radiale_cm": {
+     "n": 1614,
+     "mean": 31.124,
+     "sd": 1.721,
+     "p5": 28.4,
+     "p10": 29.0,
+     "p25": 30.0,
+     "p50": 31.1,
+     "p75": 32.3,
+     "p90": 33.3,
+     "p95": 34.0
+    },
+    "shoulder_elbow_cm": {
+     "n": 1614,
+     "mean": 33.441,
+     "sd": 1.728,
+     "p5": 30.7,
+     "p10": 31.3,
+     "p25": 32.3,
+     "p50": 33.4,
+     "p75": 34.6,
+     "p90": 35.7,
+     "p95": 36.2
+    },
+    "radiale_stylion_cm": {
+     "n": 1614,
+     "mean": 24.135,
+     "sd": 1.529,
+     "p5": 21.8,
+     "p10": 22.3,
+     "p25": 23.2,
+     "p50": 24.0,
+     "p75": 25.1,
+     "p90": 26.2,
+     "p95": 26.8
+    },
+    "crotch_height_cm": {
+     "n": 1614,
+     "mean": 78.195,
+     "sd": 4.475,
+     "p5": 71.2,
+     "p10": 72.6,
+     "p25": 75.2,
+     "p50": 77.9,
+     "p75": 81.1,
+     "p90": 84.1,
+     "p95": 85.735
+    },
+    "arm_sum_cm": {
+     "n": 1614,
+     "mean": 55.259,
+     "sd": 2.989,
+     "p5": 50.765,
+     "p10": 51.5,
+     "p25": 53.3,
+     "p50": 55.1,
+     "p75": 57.3,
+     "p90": 59.0,
+     "p95": 60.435
+    }
+   }
+  }
+ },
+ "preset_comparisons": [
+  {
+   "key": "male_under",
+   "sex": "Male",
+   "tier": "UnderWeight",
+   "measurements_cm": {
+    "stature_cm": 174.08,
+    "chest_cm": 101.43,
+    "waist_cm": 86.89,
+    "hip_cm": 97.0,
+    "shoulder_joint_span_cm": 32.76,
+    "upper_arm_length_cm": 29.2,
+    "lower_arm_length_cm": 27.17
+   },
+   "height_band_cm": 2.5,
+   "band_holdout_n": 234,
+   "core": {
+    "chest_cm": {
+     "ansur_column": "chestcircumference",
+     "ansur_band_p10_cm": 94.83,
+     "ansur_band_median_cm": 105.35,
+     "ansur_band_p90_cm": 116.77,
+     "preset_train_percentile": 32.422,
+     "median_abs_error_cm": 6.05,
+     "p90_abs_error_cm": 15.58,
+     "median_relative_error_pct": 5.822,
+     "p90_relative_error_pct": 13.603,
+     "median_signed_error_cm": -3.92
+    },
+    "waist_cm": {
+     "ansur_column": "waistcircumference",
+     "ansur_band_p10_cm": 79.6,
+     "ansur_band_median_cm": 93.85,
+     "ansur_band_p90_cm": 106.77,
+     "preset_train_percentile": 28.861,
+     "median_abs_error_cm": 8.86,
+     "p90_abs_error_cm": 19.88,
+     "median_relative_error_pct": 9.584,
+     "p90_relative_error_pct": 19.127,
+     "median_signed_error_cm": -6.96
+    },
+    "hip_cm": {
+     "ansur_column": "buttockcircumference",
+     "ansur_band_p10_cm": 92.07,
+     "ansur_band_median_cm": 101.15,
+     "ansur_band_p90_cm": 110.11,
+     "preset_train_percentile": 26.22,
+     "median_abs_error_cm": 5.75,
+     "p90_abs_error_cm": 13.11,
+     "median_relative_error_pct": 5.906,
+     "p90_relative_error_pct": 12.034,
+     "median_signed_error_cm": -4.15
+    }
+   },
+   "definition_adjacent": {
+    "shoulder_joint_span_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "biacromial_cm": {
+       "ansur_column": "biacromialbreadth",
+       "ansur_band_p5_cm": 38.865,
+       "ansur_band_median_cm": 41.4,
+       "ansur_band_p95_cm": 43.835,
+       "preset_train_percentile": 0.0,
+       "ratio_preset_to_band_median": 0.791
+      },
+      "bideltoid_cm": {
+       "ansur_column": "bideltoidbreadth",
+       "ansur_band_p5_cm": 46.165,
+       "ansur_band_median_cm": 50.8,
+       "ansur_band_p95_cm": 56.035,
+       "preset_train_percentile": 0.0,
+       "ratio_preset_to_band_median": 0.645
+      }
+     }
+    },
+    "upper_arm_length_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "acromion_radiale_cm": {
+       "ansur_column": "acromionradialelength",
+       "ansur_band_p5_cm": 31.565,
+       "ansur_band_median_cm": 33.15,
+       "ansur_band_p95_cm": 34.97,
+       "preset_train_percentile": 0.614,
+       "ratio_preset_to_band_median": 0.881
+      },
+      "shoulder_elbow_cm": {
+       "ansur_column": "shoulderelbowlength",
+       "ansur_band_p5_cm": 34.365,
+       "ansur_band_median_cm": 36.0,
+       "ansur_band_p95_cm": 37.9,
+       "preset_train_percentile": 0.0,
+       "ratio_preset_to_band_median": 0.811
+      }
+     }
+    },
+    "lower_arm_length_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "radiale_stylion_cm": {
+       "ansur_column": "radialestylionlength",
+       "ansur_band_p5_cm": 24.865,
+       "ansur_band_median_cm": 26.5,
+       "ansur_band_p95_cm": 28.7,
+       "preset_train_percentile": 60.393,
+       "ratio_preset_to_band_median": 1.025
+      }
+     }
+    }
+   }
+  },
+  {
+   "key": "male_normal",
+   "sex": "Male",
+   "tier": "NormalWeight",
+   "measurements_cm": {
+    "stature_cm": 174.08,
+    "chest_cm": 112.75,
+    "waist_cm": 92.55,
+    "hip_cm": 102.94,
+    "shoulder_joint_span_cm": 38.02,
+    "upper_arm_length_cm": 27.77,
+    "lower_arm_length_cm": 27.25
+   },
+   "height_band_cm": 2.5,
+   "band_holdout_n": 234,
+   "core": {
+    "chest_cm": {
+     "ansur_column": "chestcircumference",
+     "ansur_band_p10_cm": 94.83,
+     "ansur_band_median_cm": 105.35,
+     "ansur_band_p90_cm": 116.77,
+     "preset_train_percentile": 78.876,
+     "median_abs_error_cm": 8.35,
+     "p90_abs_error_cm": 17.95,
+     "median_relative_error_pct": 7.535,
+     "p90_relative_error_pct": 18.897,
+     "median_signed_error_cm": 7.4
+    },
+    "waist_cm": {
+     "ansur_column": "waistcircumference",
+     "ansur_band_p10_cm": 79.6,
+     "ansur_band_median_cm": 93.85,
+     "ansur_band_p90_cm": 106.77,
+     "preset_train_percentile": 46.884,
+     "median_abs_error_cm": 7.9,
+     "p90_abs_error_cm": 16.02,
+     "median_relative_error_pct": 8.499,
+     "p90_relative_error_pct": 17.808,
+     "median_signed_error_cm": -1.3
+    },
+    "hip_cm": {
+     "ansur_column": "buttockcircumference",
+     "ansur_band_p10_cm": 92.07,
+     "ansur_band_median_cm": 101.15,
+     "ansur_band_p90_cm": 110.11,
+     "preset_train_percentile": 56.985,
+     "median_abs_error_cm": 4.94,
+     "p90_abs_error_cm": 11.586,
+     "median_relative_error_pct": 5.041,
+     "p90_relative_error_pct": 12.503,
+     "median_signed_error_cm": 1.79
+    }
+   },
+   "definition_adjacent": {
+    "shoulder_joint_span_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "biacromial_cm": {
+       "ansur_column": "biacromialbreadth",
+       "ansur_band_p5_cm": 38.865,
+       "ansur_band_median_cm": 41.4,
+       "ansur_band_p95_cm": 43.835,
+       "preset_train_percentile": 3.193,
+       "ratio_preset_to_band_median": 0.918
+      },
+      "bideltoid_cm": {
+       "ansur_column": "bideltoidbreadth",
+       "ansur_band_p5_cm": 46.165,
+       "ansur_band_median_cm": 50.8,
+       "ansur_band_p95_cm": 56.035,
+       "preset_train_percentile": 0.031,
+       "ratio_preset_to_band_median": 0.748
+      }
+     }
+    },
+    "upper_arm_length_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "acromion_radiale_cm": {
+       "ansur_column": "acromionradialelength",
+       "ansur_band_p5_cm": 31.565,
+       "ansur_band_median_cm": 33.15,
+       "ansur_band_p95_cm": 34.97,
+       "preset_train_percentile": 0.031,
+       "ratio_preset_to_band_median": 0.838
+      },
+      "shoulder_elbow_cm": {
+       "ansur_column": "shoulderelbowlength",
+       "ansur_band_p5_cm": 34.365,
+       "ansur_band_median_cm": 36.0,
+       "ansur_band_p95_cm": 37.9,
+       "preset_train_percentile": 0.0,
+       "ratio_preset_to_band_median": 0.771
+      }
+     }
+    },
+    "lower_arm_length_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "radiale_stylion_cm": {
+       "ansur_column": "radialestylionlength",
+       "ansur_band_p5_cm": 24.865,
+       "ansur_band_median_cm": 26.5,
+       "ansur_band_p95_cm": 28.7,
+       "preset_train_percentile": 63.31,
+       "ratio_preset_to_band_median": 1.028
+      }
+     }
+    }
+   }
+  },
+  {
+   "key": "male_over",
+   "sex": "Male",
+   "tier": "OverWeight",
+   "measurements_cm": {
+    "stature_cm": 174.69,
+    "chest_cm": 120.85,
+    "waist_cm": 123.16,
+    "hip_cm": 132.72,
+    "shoulder_joint_span_cm": 40.02,
+    "upper_arm_length_cm": 28.14,
+    "lower_arm_length_cm": 27.63
+   },
+   "height_band_cm": 2.5,
+   "band_holdout_n": 241,
+   "core": {
+    "chest_cm": {
+     "ansur_column": "chestcircumference",
+     "ansur_band_p10_cm": 94.7,
+     "ansur_band_median_cm": 105.4,
+     "ansur_band_p90_cm": 117.1,
+     "preset_train_percentile": 95.149,
+     "median_abs_error_cm": 15.45,
+     "p90_abs_error_cm": 26.15,
+     "median_relative_error_pct": 14.658,
+     "p90_relative_error_pct": 27.614,
+     "median_signed_error_cm": 15.45
+    },
+    "waist_cm": {
+     "ansur_column": "waistcircumference",
+     "ansur_band_p10_cm": 79.5,
+     "ansur_band_median_cm": 93.8,
+     "ansur_band_p90_cm": 106.8,
+     "preset_train_percentile": 99.202,
+     "median_abs_error_cm": 29.36,
+     "p90_abs_error_cm": 43.66,
+     "median_relative_error_pct": 31.301,
+     "p90_relative_error_pct": 54.918,
+     "median_signed_error_cm": 29.36
+    },
+    "hip_cm": {
+     "ansur_column": "buttockcircumference",
+     "ansur_band_p10_cm": 92.1,
+     "ansur_band_median_cm": 100.9,
+     "ansur_band_p90_cm": 110.2,
+     "preset_train_percentile": 100.0,
+     "median_abs_error_cm": 31.82,
+     "p90_abs_error_cm": 40.62,
+     "median_relative_error_pct": 31.536,
+     "p90_relative_error_pct": 44.104,
+     "median_signed_error_cm": 31.82
+    }
+   },
+   "definition_adjacent": {
+    "shoulder_joint_span_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "biacromial_cm": {
+       "ansur_column": "biacromialbreadth",
+       "ansur_band_p5_cm": 38.9,
+       "ansur_band_median_cm": 41.4,
+       "ansur_band_p95_cm": 43.8,
+       "preset_train_percentile": 20.817,
+       "ratio_preset_to_band_median": 0.967
+      },
+      "bideltoid_cm": {
+       "ansur_column": "bideltoidbreadth",
+       "ansur_band_p5_cm": 46.1,
+       "ansur_band_median_cm": 50.8,
+       "ansur_band_p95_cm": 56.0,
+       "preset_train_percentile": 0.031,
+       "ratio_preset_to_band_median": 0.788
+      }
+     }
+    },
+    "upper_arm_length_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "acromion_radiale_cm": {
+       "ansur_column": "acromionradialelength",
+       "ansur_band_p5_cm": 31.7,
+       "ansur_band_median_cm": 33.3,
+       "ansur_band_p95_cm": 35.1,
+       "preset_train_percentile": 0.092,
+       "ratio_preset_to_band_median": 0.845
+      },
+      "shoulder_elbow_cm": {
+       "ansur_column": "shoulderelbowlength",
+       "ansur_band_p5_cm": 34.5,
+       "ansur_band_median_cm": 36.1,
+       "ansur_band_p95_cm": 38.0,
+       "preset_train_percentile": 0.0,
+       "ratio_preset_to_band_median": 0.78
+      }
+     }
+    },
+    "lower_arm_length_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "radiale_stylion_cm": {
+       "ansur_column": "radialestylionlength",
+       "ansur_band_p5_cm": 25.1,
+       "ansur_band_median_cm": 26.6,
+       "ansur_band_p95_cm": 28.7,
+       "preset_train_percentile": 72.029,
+       "ratio_preset_to_band_median": 1.039
+      }
+     }
+    }
+   }
+  },
+  {
+   "key": "female_under",
+   "sex": "Female",
+   "tier": "UnderWeight",
+   "measurements_cm": {
+    "stature_cm": 162.99,
+    "chest_cm": 85.47,
+    "waist_cm": 69.33,
+    "hip_cm": 87.16,
+    "shoulder_joint_span_cm": 27.5,
+    "upper_arm_length_cm": 26.51,
+    "lower_arm_length_cm": 24.76
+   },
+   "height_band_cm": 2.5,
+   "band_holdout_n": 115,
+   "core": {
+    "chest_cm": {
+     "ansur_column": "chestcircumference",
+     "ansur_band_p10_cm": 84.04,
+     "ansur_band_median_cm": 92.5,
+     "ansur_band_p90_cm": 104.18,
+     "preset_train_percentile": 13.073,
+     "median_abs_error_cm": 7.03,
+     "p90_abs_error_cm": 18.71,
+     "median_relative_error_pct": 7.6,
+     "p90_relative_error_pct": 17.958,
+     "median_signed_error_cm": -7.03
+    },
+    "waist_cm": {
+     "ansur_column": "waistcircumference",
+     "ansur_band_p10_cm": 74.94,
+     "ansur_band_median_cm": 84.7,
+     "ansur_band_p90_cm": 98.46,
+     "preset_train_percentile": 2.85,
+     "median_abs_error_cm": 15.37,
+     "p90_abs_error_cm": 29.13,
+     "median_relative_error_pct": 18.146,
+     "p90_relative_error_pct": 29.585,
+     "median_signed_error_cm": -15.37
+    },
+    "hip_cm": {
+     "ansur_column": "buttockcircumference",
+     "ansur_band_p10_cm": 94.44,
+     "ansur_band_median_cm": 100.7,
+     "ansur_band_p90_cm": 110.2,
+     "preset_train_percentile": 1.549,
+     "median_abs_error_cm": 13.54,
+     "p90_abs_error_cm": 23.04,
+     "median_relative_error_pct": 13.446,
+     "p90_relative_error_pct": 20.907,
+     "median_signed_error_cm": -13.54
+    }
+   },
+   "definition_adjacent": {
+    "shoulder_joint_span_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "biacromial_cm": {
+       "ansur_column": "biacromialbreadth",
+       "ansur_band_p5_cm": 33.3,
+       "ansur_band_median_cm": 36.4,
+       "ansur_band_p95_cm": 38.7,
+       "preset_train_percentile": 0.0,
+       "ratio_preset_to_band_median": 0.755
+      },
+      "bideltoid_cm": {
+       "ansur_column": "bideltoidbreadth",
+       "ansur_band_p5_cm": 41.11,
+       "ansur_band_median_cm": 44.7,
+       "ansur_band_p95_cm": 49.0,
+       "preset_train_percentile": 0.0,
+       "ratio_preset_to_band_median": 0.615
+      }
+     }
+    },
+    "upper_arm_length_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "acromion_radiale_cm": {
+       "ansur_column": "acromionradialelength",
+       "ansur_band_p5_cm": 29.31,
+       "ansur_band_median_cm": 31.1,
+       "ansur_band_p95_cm": 33.1,
+       "preset_train_percentile": 0.62,
+       "ratio_preset_to_band_median": 0.852
+      },
+      "shoulder_elbow_cm": {
+       "ansur_column": "shoulderelbowlength",
+       "ansur_band_p5_cm": 31.97,
+       "ansur_band_median_cm": 33.4,
+       "ansur_band_p95_cm": 35.19,
+       "preset_train_percentile": 0.0,
+       "ratio_preset_to_band_median": 0.794
+      }
+     }
+    },
+    "lower_arm_length_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "radiale_stylion_cm": {
+       "ansur_column": "radialestylionlength",
+       "ansur_band_p5_cm": 22.3,
+       "ansur_band_median_cm": 24.0,
+       "ansur_band_p95_cm": 25.9,
+       "preset_train_percentile": 69.641,
+       "ratio_preset_to_band_median": 1.032
+      }
+     }
+    }
+   }
+  },
+  {
+   "key": "female_normal",
+   "sex": "Female",
+   "tier": "NormalWeight",
+   "measurements_cm": {
+    "stature_cm": 162.95,
+    "chest_cm": 95.04,
+    "waist_cm": 76.81,
+    "hip_cm": 95.45,
+    "shoulder_joint_span_cm": 29.92,
+    "upper_arm_length_cm": 25.25,
+    "lower_arm_length_cm": 24.32
+   },
+   "height_band_cm": 2.5,
+   "band_holdout_n": 115,
+   "core": {
+    "chest_cm": {
+     "ansur_column": "chestcircumference",
+     "ansur_band_p10_cm": 84.04,
+     "ansur_band_median_cm": 92.5,
+     "ansur_band_p90_cm": 104.18,
+     "preset_train_percentile": 55.143,
+     "median_abs_error_cm": 5.44,
+     "p90_abs_error_cm": 12.46,
+     "median_relative_error_pct": 5.994,
+     "p90_relative_error_pct": 14.121,
+     "median_signed_error_cm": 2.54
+    },
+    "waist_cm": {
+     "ansur_column": "waistcircumference",
+     "ansur_band_p10_cm": 74.94,
+     "ansur_band_median_cm": 84.7,
+     "ansur_band_p90_cm": 98.46,
+     "preset_train_percentile": 17.658,
+     "median_abs_error_cm": 7.99,
+     "p90_abs_error_cm": 21.65,
+     "median_relative_error_pct": 9.729,
+     "p90_relative_error_pct": 21.988,
+     "median_signed_error_cm": -7.89
+    },
+    "hip_cm": {
+     "ansur_column": "buttockcircumference",
+     "ansur_band_p10_cm": 94.44,
+     "ansur_band_median_cm": 100.7,
+     "ansur_band_p90_cm": 110.2,
+     "preset_train_percentile": 18.525,
+     "median_abs_error_cm": 5.65,
+     "p90_abs_error_cm": 14.75,
+     "median_relative_error_pct": 5.82,
+     "p90_relative_error_pct": 13.385,
+     "median_signed_error_cm": -5.25
+    }
+   },
+   "definition_adjacent": {
+    "shoulder_joint_span_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "biacromial_cm": {
+       "ansur_column": "biacromialbreadth",
+       "ansur_band_p5_cm": 33.3,
+       "ansur_band_median_cm": 36.4,
+       "ansur_band_p95_cm": 38.7,
+       "preset_train_percentile": 0.062,
+       "ratio_preset_to_band_median": 0.822
+      },
+      "bideltoid_cm": {
+       "ansur_column": "bideltoidbreadth",
+       "ansur_band_p5_cm": 41.11,
+       "ansur_band_median_cm": 44.7,
+       "ansur_band_p95_cm": 49.0,
+       "preset_train_percentile": 0.0,
+       "ratio_preset_to_band_median": 0.669
+      }
+     }
+    },
+    "upper_arm_length_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "acromion_radiale_cm": {
+       "ansur_column": "acromionradialelength",
+       "ansur_band_p5_cm": 29.31,
+       "ansur_band_median_cm": 31.1,
+       "ansur_band_p95_cm": 33.1,
+       "preset_train_percentile": 0.124,
+       "ratio_preset_to_band_median": 0.812
+      },
+      "shoulder_elbow_cm": {
+       "ansur_column": "shoulderelbowlength",
+       "ansur_band_p5_cm": 31.97,
+       "ansur_band_median_cm": 33.4,
+       "ansur_band_p95_cm": 35.19,
+       "preset_train_percentile": 0.0,
+       "ratio_preset_to_band_median": 0.756
+      }
+     }
+    },
+    "lower_arm_length_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "radiale_stylion_cm": {
+       "ansur_column": "radialestylionlength",
+       "ansur_band_p5_cm": 22.3,
+       "ansur_band_median_cm": 24.0,
+       "ansur_band_p95_cm": 25.9,
+       "preset_train_percentile": 58.86,
+       "ratio_preset_to_band_median": 1.013
+      }
+     }
+    }
+   }
+  },
+  {
+   "key": "female_over",
+   "sex": "Female",
+   "tier": "OverWeight",
+   "measurements_cm": {
+    "stature_cm": 163.27,
+    "chest_cm": 107.95,
+    "waist_cm": 103.13,
+    "hip_cm": 123.3,
+    "shoulder_joint_span_cm": 32.46,
+    "upper_arm_length_cm": 24.15,
+    "lower_arm_length_cm": 24.37
+   },
+   "height_band_cm": 2.5,
+   "band_holdout_n": 116,
+   "core": {
+    "chest_cm": {
+     "ansur_column": "chestcircumference",
+     "ansur_band_p10_cm": 84.05,
+     "ansur_band_median_cm": 92.5,
+     "ansur_band_p90_cm": 105.15,
+     "preset_train_percentile": 93.185,
+     "median_abs_error_cm": 15.45,
+     "p90_abs_error_cm": 23.9,
+     "median_relative_error_pct": 16.703,
+     "p90_relative_error_pct": 28.436,
+     "median_signed_error_cm": 15.45
+    },
+    "waist_cm": {
+     "ansur_column": "waistcircumference",
+     "ansur_band_p10_cm": 74.95,
+     "ansur_band_median_cm": 84.65,
+     "ansur_band_p90_cm": 99.35,
+     "preset_train_percentile": 93.866,
+     "median_abs_error_cm": 18.48,
+     "p90_abs_error_cm": 28.18,
+     "median_relative_error_pct": 21.831,
+     "p90_relative_error_pct": 37.598,
+     "median_signed_error_cm": 18.48
+    },
+    "hip_cm": {
+     "ansur_column": "buttockcircumference",
+     "ansur_band_p10_cm": 93.75,
+     "ansur_band_median_cm": 100.65,
+     "ansur_band_p90_cm": 110.2,
+     "preset_train_percentile": 99.38,
+     "median_abs_error_cm": 22.65,
+     "p90_abs_error_cm": 29.55,
+     "median_relative_error_pct": 22.504,
+     "p90_relative_error_pct": 31.52,
+     "median_signed_error_cm": 22.65
+    }
+   },
+   "definition_adjacent": {
+    "shoulder_joint_span_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "biacromial_cm": {
+       "ansur_column": "biacromialbreadth",
+       "ansur_band_p5_cm": 33.3,
+       "ansur_band_median_cm": 36.4,
+       "ansur_band_p95_cm": 38.7,
+       "preset_train_percentile": 1.239,
+       "ratio_preset_to_band_median": 0.892
+      },
+      "bideltoid_cm": {
+       "ansur_column": "bideltoidbreadth",
+       "ansur_band_p5_cm": 40.85,
+       "ansur_band_median_cm": 44.7,
+       "ansur_band_p95_cm": 49.0,
+       "preset_train_percentile": 0.0,
+       "ratio_preset_to_band_median": 0.726
+      }
+     }
+    },
+    "upper_arm_length_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "acromion_radiale_cm": {
+       "ansur_column": "acromionradialelength",
+       "ansur_band_p5_cm": 29.4,
+       "ansur_band_median_cm": 31.1,
+       "ansur_band_p95_cm": 32.875,
+       "preset_train_percentile": 0.0,
+       "ratio_preset_to_band_median": 0.777
+      },
+      "shoulder_elbow_cm": {
+       "ansur_column": "shoulderelbowlength",
+       "ansur_band_p5_cm": 31.975,
+       "ansur_band_median_cm": 33.5,
+       "ansur_band_p95_cm": 35.1,
+       "preset_train_percentile": 0.0,
+       "ratio_preset_to_band_median": 0.721
+      }
+     }
+    },
+    "lower_arm_length_cm": {
+     "comparable": false,
+     "reason": "definition mismatch: joint-center/outfit measurement has no ANSUR equivalent; see definitions",
+     "candidates": {
+      "radiale_stylion_cm": {
+       "ansur_column": "radialestylionlength",
+       "ansur_band_p5_cm": 22.3,
+       "ansur_band_median_cm": 24.0,
+       "ansur_band_p95_cm": 25.95,
+       "preset_train_percentile": 58.86,
+       "ratio_preset_to_band_median": 1.015
+      }
+     }
+    }
+   }
+  }
+ ],
+ "aggregate_preset_error_ranges": {
+  "chest_cm": {
+   "median_abs_error_cm_min": 5.44,
+   "median_abs_error_cm_max": 15.45,
+   "p90_abs_error_cm_min": 12.46,
+   "p90_abs_error_cm_max": 26.15,
+   "median_relative_error_pct_min": 5.822,
+   "median_relative_error_pct_max": 16.703
+  },
+  "waist_cm": {
+   "median_abs_error_cm_min": 7.9,
+   "median_abs_error_cm_max": 29.36,
+   "p90_abs_error_cm_min": 16.02,
+   "p90_abs_error_cm_max": 43.66,
+   "median_relative_error_pct_min": 8.499,
+   "median_relative_error_pct_max": 31.301
+  },
+  "hip_cm": {
+   "median_abs_error_cm_min": 4.94,
+   "median_abs_error_cm_max": 31.82,
+   "p90_abs_error_cm_min": 11.586,
+   "p90_abs_error_cm_max": 40.62,
+   "median_relative_error_pct_min": 5.041,
+   "median_relative_error_pct_max": 31.536
+  }
+ },
+ "persona_body_preset_source": "crates/foreplay-persona/src/body_mhr.rs PersonaBodyPreset::measurements() (six calibrated reference-character presets)",
+ "persona_body_preset_definitions": {
+  "shoulder_width_cm": "BodyMeasurements field doc: 'Biacromial shoulder width in centimeters'. Closest ANSUR comparator: biacromialbreadth (right-left acromion landmarks, beam caliper, seated). Closest available match in this probe; still a model measurement target vs a measured surface landmark.",
+  "arm_length_cm": "BodyMeasurements field doc: 'Acromion-to-wrist arm length in centimeters'. Compared with ANSUR acromionradialelength + radialestylionlength (acromion -> radiale -> stylion, sum of two beam caliper lengths). Same general path, but sum of surface segments vs a single solver target; treat as a close proxy, not identical.",
+  "inseam_cm": "BodyMeasurements field doc: 'Inseam (crotch-to-ankle) length in centimeters'. Compared with ANSUR crotchheight (floor to crotch, anthropometer). Related but not explicitly the same endpoint; proxy."
+ },
+ "persona_body_preset_comparisons": [
+  {
+   "key": "female_petite_slender",
+   "sex": "Female",
+   "measurements_cm": {
+    "stature_cm": 158.0,
+    "chest_cm": 80.0,
+    "waist_cm": 60.0,
+    "hips_cm": 86.0,
+    "inseam_cm": 73.0,
+    "shoulder_width_cm": 36.0,
+    "arm_length_cm": 54.0
+   },
+   "height_band_cm": 2.5,
+   "band_holdout_n": 88,
+   "comparisons": {
+    "stature_cm": {
+     "our_value_cm": 158.0,
+     "ansur_reference": "stature",
+     "ansur_band_median_cm": 158.5,
+     "ansur_band_p5_cm": 155.935,
+     "ansur_band_p95_cm": 160.3,
+     "preset_train_percentile": 21.19,
+     "median_abs_error_cm": 1.35,
+     "p90_abs_error_cm": 2.2,
+     "median_relative_error_pct": 0.862,
+     "p90_relative_error_pct": 1.412,
+     "median_signed_error_cm": -0.5
+    },
+    "chest_cm": {
+     "our_value_cm": 80.0,
+     "ansur_reference": "chestcircumference",
+     "ansur_band_median_cm": 93.25,
+     "ansur_band_p5_cm": 81.71,
+     "ansur_band_p95_cm": 106.52,
+     "preset_train_percentile": 2.416,
+     "median_abs_error_cm": 13.25,
+     "p90_abs_error_cm": 24.23,
+     "median_relative_error_pct": 14.208,
+     "p90_relative_error_pct": 23.247,
+     "median_signed_error_cm": -13.25
+    },
+    "waist_cm": {
+     "our_value_cm": 60.0,
+     "ansur_reference": "waistcircumference",
+     "ansur_band_median_cm": 84.85,
+     "ansur_band_p5_cm": 72.62,
+     "ansur_band_p95_cm": 99.03,
+     "preset_train_percentile": 0.0,
+     "median_abs_error_cm": 24.85,
+     "p90_abs_error_cm": 36.26,
+     "median_relative_error_pct": 29.287,
+     "p90_relative_error_pct": 37.669,
+     "median_signed_error_cm": -24.85
+    },
+    "hips_cm": {
+     "our_value_cm": 86.0,
+     "ansur_reference": "buttockcircumference",
+     "ansur_band_median_cm": 100.25,
+     "ansur_band_p5_cm": 91.375,
+     "ansur_band_p95_cm": 112.79,
+     "preset_train_percentile": 0.867,
+     "median_abs_error_cm": 14.25,
+     "p90_abs_error_cm": 23.36,
+     "median_relative_error_pct": 14.214,
+     "p90_relative_error_pct": 21.359,
+     "median_signed_error_cm": -14.25
+    },
+    "shoulder_width_cm": {
+     "our_value_cm": 36.0,
+     "ansur_reference": "biacromialbreadth",
+     "ansur_band_median_cm": 35.7,
+     "ansur_band_p5_cm": 33.335,
+     "ansur_band_p95_cm": 37.7,
+     "preset_train_percentile": 38.073,
+     "median_abs_error_cm": 0.85,
+     "p90_abs_error_cm": 2.6,
+     "median_relative_error_pct": 2.356,
+     "p90_relative_error_pct": 7.239,
+     "median_signed_error_cm": 0.3
+    },
+    "arm_length_cm": {
+     "our_value_cm": 54.0,
+     "ansur_reference": "acromionradialelength + radialestylionlength",
+     "ansur_band_median_cm": 53.6,
+     "ansur_band_p5_cm": 50.535,
+     "ansur_band_p95_cm": 56.565,
+     "preset_train_percentile": 34.108,
+     "median_abs_error_cm": 1.25,
+     "p90_abs_error_cm": 3.23,
+     "median_relative_error_pct": 2.312,
+     "p90_relative_error_pct": 6.333,
+     "median_signed_error_cm": 0.4
+    },
+    "inseam_cm": {
+     "our_value_cm": 73.0,
+     "ansur_reference": "crotchheight",
+     "ansur_band_median_cm": 75.45,
+     "ansur_band_p5_cm": 72.235,
+     "ansur_band_p95_cm": 80.16,
+     "preset_train_percentile": 11.493,
+     "median_abs_error_cm": 2.5,
+     "p90_abs_error_cm": 5.93,
+     "median_relative_error_pct": 3.311,
+     "p90_relative_error_pct": 7.513,
+     "median_signed_error_cm": -2.45
+    }
+   }
+  },
+  {
+   "key": "female_athletic_toned",
+   "sex": "Female",
+   "measurements_cm": {
+    "stature_cm": 170.0,
+    "chest_cm": 90.0,
+    "waist_cm": 68.0,
+    "hips_cm": 96.0,
+    "inseam_cm": 80.0,
+    "shoulder_width_cm": 41.0,
+    "arm_length_cm": 59.0
+   },
+   "height_band_cm": 2.5,
+   "band_holdout_n": 61,
+   "comparisons": {
+    "stature_cm": {
+     "our_value_cm": 170.0,
+     "ansur_reference": "stature",
+     "ansur_band_median_cm": 169.7,
+     "ansur_band_p5_cm": 168.1,
+     "ansur_band_p95_cm": 172.0,
+     "preset_train_percentile": 86.493,
+     "median_abs_error_cm": 1.1,
+     "p90_abs_error_cm": 2.0,
+     "median_relative_error_pct": 0.651,
+     "p90_relative_error_pct": 1.163,
+     "median_signed_error_cm": 0.3
+    },
+    "chest_cm": {
+     "our_value_cm": 90.0,
+     "ansur_reference": "chestcircumference",
+     "ansur_band_median_cm": 94.7,
+     "ansur_band_p5_cm": 87.2,
+     "ansur_band_p95_cm": 114.5,
+     "preset_train_percentile": 30.762,
+     "median_abs_error_cm": 7.0,
+     "p90_abs_error_cm": 17.8,
+     "median_relative_error_pct": 7.216,
+     "p90_relative_error_pct": 17.493,
+     "median_signed_error_cm": -4.7
+    },
+    "waist_cm": {
+     "our_value_cm": 68.0,
+     "ansur_reference": "waistcircumference",
+     "ansur_band_median_cm": 85.7,
+     "ansur_band_p5_cm": 73.9,
+     "ansur_band_p95_cm": 111.2,
+     "preset_train_percentile": 2.107,
+     "median_abs_error_cm": 17.7,
+     "p90_abs_error_cm": 38.7,
+     "median_relative_error_pct": 20.653,
+     "p90_relative_error_pct": 36.27,
+     "median_signed_error_cm": -17.7
+    },
+    "hips_cm": {
+     "our_value_cm": 96.0,
+     "ansur_reference": "buttockcircumference",
+     "ansur_band_median_cm": 103.4,
+     "ansur_band_p5_cm": 92.3,
+     "ansur_band_p95_cm": 118.5,
+     "preset_train_percentile": 21.066,
+     "median_abs_error_cm": 7.4,
+     "p90_abs_error_cm": 20.0,
+     "median_relative_error_pct": 7.157,
+     "p90_relative_error_pct": 17.241,
+     "median_signed_error_cm": -7.4
+    },
+    "shoulder_width_cm": {
+     "our_value_cm": 41.0,
+     "ansur_reference": "biacromialbreadth",
+     "ansur_band_median_cm": 37.5,
+     "ansur_band_p5_cm": 34.4,
+     "ansur_band_p95_cm": 39.8,
+     "preset_train_percentile": 99.164,
+     "median_abs_error_cm": 3.5,
+     "p90_abs_error_cm": 5.6,
+     "median_relative_error_pct": 9.333,
+     "p90_relative_error_pct": 15.819,
+     "median_signed_error_cm": 3.5
+    },
+    "arm_length_cm": {
+     "our_value_cm": 59.0,
+     "ansur_reference": "acromionradialelength + radialestylionlength",
+     "ansur_band_median_cm": 57.3,
+     "ansur_band_p5_cm": 55.0,
+     "ansur_band_p95_cm": 60.7,
+     "preset_train_percentile": 89.312,
+     "median_abs_error_cm": 1.9,
+     "p90_abs_error_cm": 3.7,
+     "median_relative_error_pct": 3.327,
+     "p90_relative_error_pct": 6.691,
+     "median_signed_error_cm": 1.7
+    },
+    "inseam_cm": {
+     "our_value_cm": 80.0,
+     "ansur_reference": "crotchheight",
+     "ansur_band_median_cm": 82.8,
+     "ansur_band_p5_cm": 77.4,
+     "ansur_band_p95_cm": 86.7,
+     "preset_train_percentile": 66.976,
+     "median_abs_error_cm": 2.9,
+     "p90_abs_error_cm": 5.3,
+     "median_relative_error_pct": 3.498,
+     "p90_relative_error_pct": 6.213,
+     "median_signed_error_cm": -2.8
+    }
+   }
+  },
+  {
+   "key": "female_curvy_heavy",
+   "sex": "Female",
+   "measurements_cm": {
+    "stature_cm": 174.0,
+    "chest_cm": 108.0,
+    "waist_cm": 88.0,
+    "hips_cm": 118.0,
+    "inseam_cm": 79.0,
+    "shoulder_width_cm": 43.0,
+    "arm_length_cm": 60.0
+   },
+   "height_band_cm": 2.5,
+   "band_holdout_n": 28,
+   "comparisons": {
+    "stature_cm": {
+     "our_value_cm": 174.0,
+     "ansur_reference": "stature",
+     "ansur_band_median_cm": 173.35,
+     "ansur_band_p5_cm": 171.8,
+     "ansur_band_p95_cm": 175.855,
+     "preset_train_percentile": 94.857,
+     "median_abs_error_cm": 1.0,
+     "p90_abs_error_cm": 2.2,
+     "median_relative_error_pct": 0.578,
+     "p90_relative_error_pct": 1.258,
+     "median_signed_error_cm": 0.65
+    },
+    "chest_cm": {
+     "our_value_cm": 108.0,
+     "ansur_reference": "chestcircumference",
+     "ansur_band_median_cm": 96.75,
+     "ansur_band_p5_cm": 88.7,
+     "ansur_band_p95_cm": 108.19,
+     "preset_train_percentile": 93.309,
+     "median_abs_error_cm": 12.5,
+     "p90_abs_error_cm": 17.72,
+     "median_relative_error_pct": 11.632,
+     "p90_relative_error_pct": 19.628,
+     "median_signed_error_cm": 11.25
+    },
+    "waist_cm": {
+     "our_value_cm": 88.0,
+     "ansur_reference": "waistcircumference",
+     "ansur_band_median_cm": 86.15,
+     "ansur_band_p5_cm": 73.54,
+     "ansur_band_p95_cm": 103.985,
+     "preset_train_percentile": 60.223,
+     "median_abs_error_cm": 7.95,
+     "p90_abs_error_cm": 15.74,
+     "median_relative_error_pct": 9.048,
+     "p90_relative_error_pct": 18.523,
+     "median_signed_error_cm": 1.85
+    },
+    "hips_cm": {
+     "our_value_cm": 118.0,
+     "ansur_reference": "buttockcircumference",
+     "ansur_band_median_cm": 106.5,
+     "ansur_band_p5_cm": 96.275,
+     "ansur_band_p95_cm": 120.075,
+     "preset_train_percentile": 97.646,
+     "median_abs_error_cm": 11.5,
+     "p90_abs_error_cm": 18.77,
+     "median_relative_error_pct": 10.799,
+     "p90_relative_error_pct": 18.925,
+     "median_signed_error_cm": 11.5
+    },
+    "shoulder_width_cm": {
+     "our_value_cm": 43.0,
+     "ansur_reference": "biacromialbreadth",
+     "ansur_band_median_cm": 38.05,
+     "ansur_band_p5_cm": 35.635,
+     "ansur_band_p95_cm": 39.965,
+     "preset_train_percentile": 100.0,
+     "median_abs_error_cm": 4.95,
+     "p90_abs_error_cm": 7.23,
+     "median_relative_error_pct": 13.011,
+     "p90_relative_error_pct": 20.213,
+     "median_signed_error_cm": 4.95
+    },
+    "arm_length_cm": {
+     "our_value_cm": 60.0,
+     "ansur_reference": "acromionradialelength + radialestylionlength",
+     "ansur_band_median_cm": 59.0,
+     "ansur_band_p5_cm": 56.335,
+     "ansur_band_p95_cm": 62.625,
+     "preset_train_percentile": 93.68,
+     "median_abs_error_cm": 1.6,
+     "p90_abs_error_cm": 3.46,
+     "median_relative_error_pct": 2.669,
+     "p90_relative_error_pct": 5.669,
+     "median_signed_error_cm": 1.0
+    },
+    "inseam_cm": {
+     "our_value_cm": 79.0,
+     "ansur_reference": "crotchheight",
+     "ansur_band_median_cm": 84.95,
+     "ansur_band_p5_cm": 82.04,
+     "ansur_band_p95_cm": 87.7,
+     "preset_train_percentile": 59.696,
+     "median_abs_error_cm": 5.95,
+     "p90_abs_error_cm": 8.56,
+     "median_relative_error_pct": 7.003,
+     "p90_relative_error_pct": 9.776,
+     "median_signed_error_cm": -5.95
+    }
+   }
+  },
+  {
+   "key": "male_lean_slender",
+   "sex": "Male",
+   "measurements_cm": {
+    "stature_cm": 176.0,
+    "chest_cm": 91.0,
+    "waist_cm": 74.0,
+    "hips_cm": 90.0,
+    "inseam_cm": 82.0,
+    "shoulder_width_cm": 42.5,
+    "arm_length_cm": 62.0
+   },
+   "height_band_cm": 2.5,
+   "band_holdout_n": 244,
+   "comparisons": {
+    "stature_cm": {
+     "our_value_cm": 176.0,
+     "ansur_reference": "stature",
+     "ansur_band_median_cm": 176.0,
+     "ansur_band_p5_cm": 173.615,
+     "ansur_band_p95_cm": 178.2,
+     "preset_train_percentile": 52.625,
+     "median_abs_error_cm": 1.4,
+     "p90_abs_error_cm": 2.3,
+     "median_relative_error_pct": 0.789,
+     "p90_relative_error_pct": 1.29,
+     "median_signed_error_cm": 0.0
+    },
+    "chest_cm": {
+     "our_value_cm": 91.0,
+     "ansur_reference": "chestcircumference",
+     "ansur_band_median_cm": 105.7,
+     "ansur_band_p5_cm": 92.245,
+     "ansur_band_p95_cm": 120.8,
+     "preset_train_percentile": 3.331,
+     "median_abs_error_cm": 14.7,
+     "p90_abs_error_cm": 26.77,
+     "median_relative_error_pct": 13.907,
+     "p90_relative_error_pct": 22.731,
+     "median_signed_error_cm": -14.7
+    },
+    "waist_cm": {
+     "our_value_cm": 74.0,
+     "ansur_reference": "waistcircumference",
+     "ansur_band_median_cm": 94.45,
+     "ansur_band_p5_cm": 77.905,
+     "ansur_band_p95_cm": 112.9,
+     "preset_train_percentile": 1.704,
+     "median_abs_error_cm": 20.45,
+     "p90_abs_error_cm": 33.8,
+     "median_relative_error_pct": 21.652,
+     "p90_relative_error_pct": 31.354,
+     "median_signed_error_cm": -20.45
+    },
+    "hips_cm": {
+     "our_value_cm": 90.0,
+     "ansur_reference": "buttockcircumference",
+     "ansur_band_median_cm": 102.1,
+     "ansur_band_p5_cm": 90.96,
+     "ansur_band_p95_cm": 113.655,
+     "preset_train_percentile": 5.281,
+     "median_abs_error_cm": 12.1,
+     "p90_abs_error_cm": 20.6,
+     "median_relative_error_pct": 11.851,
+     "p90_relative_error_pct": 18.626,
+     "median_signed_error_cm": -12.1
+    },
+    "shoulder_width_cm": {
+     "our_value_cm": 42.5,
+     "ansur_reference": "biacromialbreadth",
+     "ansur_band_median_cm": 41.6,
+     "ansur_band_p5_cm": 39.1,
+     "ansur_band_p95_cm": 44.485,
+     "preset_train_percentile": 69.573,
+     "median_abs_error_cm": 1.25,
+     "p90_abs_error_cm": 3.07,
+     "median_relative_error_pct": 2.937,
+     "p90_relative_error_pct": 7.595,
+     "median_signed_error_cm": 0.9
+    },
+    "arm_length_cm": {
+     "our_value_cm": 62.0,
+     "ansur_reference": "acromionradialelength + radialestylionlength",
+     "ansur_band_median_cm": 60.3,
+     "ansur_band_p5_cm": 58.0,
+     "ansur_band_p95_cm": 63.57,
+     "preset_train_percentile": 71.661,
+     "median_abs_error_cm": 1.8,
+     "p90_abs_error_cm": 3.7,
+     "median_relative_error_pct": 2.99,
+     "p90_relative_error_pct": 6.292,
+     "median_signed_error_cm": 1.7
+    },
+    "inseam_cm": {
+     "our_value_cm": 82.0,
+     "ansur_reference": "crotchheight",
+     "ansur_band_median_cm": 84.4,
+     "ansur_band_p5_cm": 80.845,
+     "ansur_band_p95_cm": 88.985,
+     "preset_train_percentile": 29.874,
+     "median_abs_error_cm": 2.55,
+     "p90_abs_error_cm": 5.7,
+     "median_relative_error_pct": 3.073,
+     "p90_relative_error_pct": 6.499,
+     "median_signed_error_cm": -2.4
+    }
+   }
+  },
+  {
+   "key": "male_athletic_muscular",
+   "sex": "Male",
+   "measurements_cm": {
+    "stature_cm": 185.0,
+    "chest_cm": 112.0,
+    "waist_cm": 84.0,
+    "hips_cm": 101.0,
+    "inseam_cm": 86.0,
+    "shoulder_width_cm": 51.0,
+    "arm_length_cm": 65.5
+   },
+   "height_band_cm": 2.5,
+   "band_holdout_n": 95,
+   "comparisons": {
+    "stature_cm": {
+     "our_value_cm": 185.0,
+     "ansur_reference": "stature",
+     "ansur_band_median_cm": 184.7,
+     "ansur_band_p5_cm": 182.6,
+     "ansur_band_p95_cm": 186.79,
+     "preset_train_percentile": 91.603,
+     "median_abs_error_cm": 1.2,
+     "p90_abs_error_cm": 2.1,
+     "median_relative_error_pct": 0.653,
+     "p90_relative_error_pct": 1.122,
+     "median_signed_error_cm": 0.3
+    },
+    "chest_cm": {
+     "our_value_cm": 112.0,
+     "ansur_reference": "chestcircumference",
+     "ansur_band_median_cm": 109.1,
+     "ansur_band_p5_cm": 94.77,
+     "ansur_band_p95_cm": 122.32,
+     "preset_train_percentile": 76.282,
+     "median_abs_error_cm": 6.3,
+     "p90_abs_error_cm": 15.0,
+     "median_relative_error_pct": 5.76,
+     "p90_relative_error_pct": 15.043,
+     "median_signed_error_cm": 2.9
+    },
+    "waist_cm": {
+     "our_value_cm": 84.0,
+     "ansur_reference": "waistcircumference",
+     "ansur_band_median_cm": 97.7,
+     "ansur_band_p5_cm": 78.92,
+     "ansur_band_p95_cm": 115.53,
+     "preset_train_percentile": 20.571,
+     "median_abs_error_cm": 13.7,
+     "p90_abs_error_cm": 27.22,
+     "median_relative_error_pct": 14.023,
+     "p90_relative_error_pct": 24.474,
+     "median_signed_error_cm": -13.7
+    },
+    "hips_cm": {
+     "our_value_cm": 101.0,
+     "ansur_reference": "buttockcircumference",
+     "ansur_band_median_cm": 105.5,
+     "ansur_band_p5_cm": 93.97,
+     "ansur_band_p95_cm": 119.95,
+     "preset_train_percentile": 46.392,
+     "median_abs_error_cm": 5.8,
+     "p90_abs_error_cm": 15.28,
+     "median_relative_error_pct": 5.538,
+     "p90_relative_error_pct": 13.939,
+     "median_signed_error_cm": -4.5
+    },
+    "shoulder_width_cm": {
+     "our_value_cm": 51.0,
+     "ansur_reference": "biacromialbreadth",
+     "ansur_band_median_cm": 43.0,
+     "ansur_band_p5_cm": 40.52,
+     "ansur_band_p95_cm": 45.68,
+     "preset_train_percentile": 100.0,
+     "median_abs_error_cm": 8.0,
+     "p90_abs_error_cm": 9.9,
+     "median_relative_error_pct": 18.605,
+     "p90_relative_error_pct": 24.088,
+     "median_signed_error_cm": 8.0
+    },
+    "arm_length_cm": {
+     "our_value_cm": 65.5,
+     "ansur_reference": "acromionradialelength + radialestylionlength",
+     "ansur_band_median_cm": 63.3,
+     "ansur_band_p5_cm": 60.27,
+     "ansur_band_p95_cm": 67.56,
+     "preset_train_percentile": 95.195,
+     "median_abs_error_cm": 2.3,
+     "p90_abs_error_cm": 4.7,
+     "median_relative_error_pct": 3.476,
+     "p90_relative_error_pct": 7.73,
+     "median_signed_error_cm": 2.2
+    },
+    "inseam_cm": {
+     "our_value_cm": 86.0,
+     "ansur_reference": "crotchheight",
+     "ansur_band_median_cm": 89.6,
+     "ansur_band_p5_cm": 84.68,
+     "ansur_band_p95_cm": 94.66,
+     "preset_train_percentile": 62.312,
+     "median_abs_error_cm": 3.6,
+     "p90_abs_error_cm": 7.0,
+     "median_relative_error_pct": 4.018,
+     "p90_relative_error_pct": 7.526,
+     "median_signed_error_cm": -3.6
+    }
+   }
+  },
+  {
+   "key": "male_broad_heavy",
+   "sex": "Male",
+   "measurements_cm": {
+    "stature_cm": 190.0,
+    "chest_cm": 124.0,
+    "waist_cm": 108.0,
+    "hips_cm": 116.0,
+    "inseam_cm": 86.5,
+    "shoulder_width_cm": 53.5,
+    "arm_length_cm": 67.5
+   },
+   "height_band_cm": 2.5,
+   "band_holdout_n": 27,
+   "comparisons": {
+    "stature_cm": {
+     "our_value_cm": 190.0,
+     "ansur_reference": "stature",
+     "ansur_band_median_cm": 189.4,
+     "ansur_band_p5_cm": 187.83,
+     "ansur_band_p95_cm": 191.81,
+     "preset_train_percentile": 97.774,
+     "median_abs_error_cm": 1.4,
+     "p90_abs_error_cm": 2.14,
+     "median_relative_error_pct": 0.742,
+     "p90_relative_error_pct": 1.139,
+     "median_signed_error_cm": 0.6
+    },
+    "chest_cm": {
+     "our_value_cm": 124.0,
+     "ansur_reference": "chestcircumference",
+     "ansur_band_median_cm": 107.7,
+     "ansur_band_p5_cm": 95.44,
+     "ansur_band_p95_cm": 123.4,
+     "preset_train_percentile": 97.221,
+     "median_abs_error_cm": 16.3,
+     "p90_abs_error_cm": 26.82,
+     "median_relative_error_pct": 15.135,
+     "p90_relative_error_pct": 27.6,
+     "median_signed_error_cm": 16.3
+    },
+    "waist_cm": {
+     "our_value_cm": 108.0,
+     "ansur_reference": "waistcircumference",
+     "ansur_band_median_cm": 99.5,
+     "ansur_band_p5_cm": 81.48,
+     "ansur_band_p95_cm": 117.19,
+     "preset_train_percentile": 88.839,
+     "median_abs_error_cm": 11.2,
+     "p90_abs_error_cm": 23.7,
+     "median_relative_error_pct": 9.396,
+     "p90_relative_error_pct": 28.115,
+     "median_signed_error_cm": 8.5
+    },
+    "hips_cm": {
+     "our_value_cm": 116.0,
+     "ansur_reference": "buttockcircumference",
+     "ansur_band_median_cm": 108.2,
+     "ansur_band_p5_cm": 95.0,
+     "ansur_band_p95_cm": 120.47,
+     "preset_train_percentile": 96.177,
+     "median_abs_error_cm": 7.8,
+     "p90_abs_error_cm": 19.48,
+     "median_relative_error_pct": 7.209,
+     "p90_relative_error_pct": 20.182,
+     "median_signed_error_cm": 7.8
+    },
+    "shoulder_width_cm": {
+     "our_value_cm": 53.5,
+     "ansur_reference": "biacromialbreadth",
+     "ansur_band_median_cm": 43.6,
+     "ansur_band_p5_cm": 41.37,
+     "ansur_band_p95_cm": 45.97,
+     "preset_train_percentile": 100.0,
+     "median_abs_error_cm": 9.9,
+     "p90_abs_error_cm": 11.26,
+     "median_relative_error_pct": 22.706,
+     "p90_relative_error_pct": 26.66,
+     "median_signed_error_cm": 9.9
+    },
+    "arm_length_cm": {
+     "our_value_cm": 67.5,
+     "ansur_reference": "acromionradialelength + radialestylionlength",
+     "ansur_band_median_cm": 65.0,
+     "ansur_band_p5_cm": 62.22,
+     "ansur_band_p95_cm": 68.18,
+     "preset_train_percentile": 98.818,
+     "median_abs_error_cm": 2.6,
+     "p90_abs_error_cm": 4.7,
+     "median_relative_error_pct": 3.846,
+     "p90_relative_error_pct": 7.486,
+     "median_signed_error_cm": 2.5
+    },
+    "inseam_cm": {
+     "our_value_cm": 86.5,
+     "ansur_reference": "crotchheight",
+     "ansur_band_median_cm": 93.3,
+     "ansur_band_p5_cm": 87.59,
+     "ansur_band_p95_cm": 96.92,
+     "preset_train_percentile": 66.979,
+     "median_abs_error_cm": 6.8,
+     "p90_abs_error_cm": 9.76,
+     "median_relative_error_pct": 7.288,
+     "p90_relative_error_pct": 10.139,
+     "median_signed_error_cm": -6.8
+    }
+   }
+  }
+ ],
+ "aggregate_persona_preset_error_ranges": {
+  "stature_cm": {
+   "median_abs_error_cm_min": 1.0,
+   "median_abs_error_cm_max": 1.4,
+   "p90_abs_error_cm_min": 2.0,
+   "p90_abs_error_cm_max": 2.3,
+   "median_relative_error_pct_min": 0.578,
+   "median_relative_error_pct_max": 0.862
+  },
+  "chest_cm": {
+   "median_abs_error_cm_min": 6.3,
+   "median_abs_error_cm_max": 16.3,
+   "p90_abs_error_cm_min": 15.0,
+   "p90_abs_error_cm_max": 26.82,
+   "median_relative_error_pct_min": 5.76,
+   "median_relative_error_pct_max": 15.135
+  },
+  "waist_cm": {
+   "median_abs_error_cm_min": 7.95,
+   "median_abs_error_cm_max": 24.85,
+   "p90_abs_error_cm_min": 15.74,
+   "p90_abs_error_cm_max": 38.7,
+   "median_relative_error_pct_min": 9.048,
+   "median_relative_error_pct_max": 29.287
+  },
+  "hips_cm": {
+   "median_abs_error_cm_min": 5.8,
+   "median_abs_error_cm_max": 14.25,
+   "p90_abs_error_cm_min": 15.28,
+   "p90_abs_error_cm_max": 23.36,
+   "median_relative_error_pct_min": 5.538,
+   "median_relative_error_pct_max": 14.214
+  },
+  "shoulder_width_cm": {
+   "median_abs_error_cm_min": 0.85,
+   "median_abs_error_cm_max": 9.9,
+   "p90_abs_error_cm_min": 2.6,
+   "p90_abs_error_cm_max": 11.26,
+   "median_relative_error_pct_min": 2.356,
+   "median_relative_error_pct_max": 22.706
+  },
+  "arm_length_cm": {
+   "median_abs_error_cm_min": 1.25,
+   "median_abs_error_cm_max": 2.6,
+   "p90_abs_error_cm_min": 3.23,
+   "p90_abs_error_cm_max": 4.7,
+   "median_relative_error_pct_min": 2.312,
+   "median_relative_error_pct_max": 3.846
+  },
+  "inseam_cm": {
+   "median_abs_error_cm_min": 2.5,
+   "median_abs_error_cm_max": 6.8,
+   "p90_abs_error_cm_min": 5.3,
+   "p90_abs_error_cm_max": 9.76,
+   "median_relative_error_pct_min": 3.073,
+   "median_relative_error_pct_max": 7.288
+  }
+ },
+ "height_ols_baseline": {
+  "Male": {
+   "n_train": 3257,
+   "n_heldout": 825,
+   "model": "per-sex OLS: target_cm = a + b * stature_cm; fit on train, evaluated on heldout",
+   "targets": {
+    "chest_cm": {
+     "n_train": 3257,
+     "n_heldout": 825,
+     "intercept_cm": 51.524,
+     "slope_per_cm": 0.309,
+     "median_abs_error_cm": 6.054,
+     "p90_abs_error_cm": 14.08,
+     "median_relative_error_pct": 5.859,
+     "p90_relative_error_pct": 13.256
+    },
+    "waist_cm": {
+     "n_train": 3257,
+     "n_heldout": 825,
+     "intercept_cm": 34.784,
+     "slope_per_cm": 0.337,
+     "median_abs_error_cm": 7.953,
+     "p90_abs_error_cm": 17.651,
+     "median_relative_error_pct": 8.501,
+     "p90_relative_error_pct": 18.825
+    },
+    "hip_cm": {
+     "n_train": 3257,
+     "n_heldout": 825,
+     "intercept_cm": 34.932,
+     "slope_per_cm": 0.382,
+     "median_abs_error_cm": 4.882,
+     "p90_abs_error_cm": 12.142,
+     "median_relative_error_pct": 4.763,
+     "p90_relative_error_pct": 11.812
+    }
+   }
+  },
+  "Female": {
+   "n_train": 1614,
+   "n_heldout": 372,
+   "model": "per-sex OLS: target_cm = a + b * stature_cm; fit on train, evaluated on heldout",
+   "targets": {
+    "chest_cm": {
+     "n_train": 1614,
+     "n_heldout": 372,
+     "intercept_cm": 37.014,
+     "slope_per_cm": 0.354,
+     "median_abs_error_cm": 5.159,
+     "p90_abs_error_cm": 12.848,
+     "median_relative_error_pct": 5.64,
+     "p90_relative_error_pct": 13.812
+    },
+    "waist_cm": {
+     "n_train": 1614,
+     "n_heldout": 372,
+     "intercept_cm": 23.685,
+     "slope_per_cm": 0.384,
+     "median_abs_error_cm": 6.911,
+     "p90_abs_error_cm": 15.812,
+     "median_relative_error_pct": 8.092,
+     "p90_relative_error_pct": 18.108
+    },
+    "hip_cm": {
+     "n_train": 1614,
+     "n_heldout": 372,
+     "intercept_cm": 26.852,
+     "slope_per_cm": 0.462,
+     "median_abs_error_cm": 4.691,
+     "p90_abs_error_cm": 11.533,
+     "median_relative_error_pct": 4.644,
+     "p90_relative_error_pct": 11.347
+    }
+   }
+  }
+ },
+ "coverage_heldout": {
+  "Male": {
+   "heldout_n": 825,
+   "same_sex_preset_envelope": {
+    "bounds_cm": {
+     "stature_cm": {
+      "min": 174.08,
+      "max": 174.69
+     },
+     "chest_cm": {
+      "min": 101.43,
+      "max": 120.85
+     },
+     "waist_cm": {
+      "min": 86.89,
+      "max": 123.16
+     },
+     "hip_cm": {
+      "min": 97.0,
+      "max": 132.72
+     }
+    },
+    "fraction_stature_inside": 0.044,
+    "fraction_chest_inside": 0.639,
+    "fraction_waist_inside": 0.725,
+    "fraction_hip_inside": 0.736,
+    "fraction_all3_girths_inside": 0.571,
+    "fraction_all4_inside": 0.028
+   },
+   "nearest_preset_rms_z": {
+    "dimensions": [
+     "stature_cm",
+     "chest_cm",
+     "waist_cm",
+     "hip_cm"
+    ],
+    "median": 0.675,
+    "p90": 1.181,
+    "fraction_le_1_0": 0.788,
+    "fraction_le_2_0": 1.0,
+    "chosen_counts": {
+     "male_under": 385,
+     "male_normal": 401,
+     "male_over": 39
+    }
+   },
+   "bmi": {
+    "train_median": 27.451,
+    "train_p10": 22.667,
+    "train_p90": 33.013,
+    "heldout_fraction_bmi_ge_25": 0.737
+   }
+  },
+  "Female": {
+   "heldout_n": 372,
+   "same_sex_preset_envelope": {
+    "bounds_cm": {
+     "stature_cm": {
+      "min": 162.95,
+      "max": 163.27
+     },
+     "chest_cm": {
+      "min": 85.47,
+      "max": 107.95
+     },
+     "waist_cm": {
+      "min": 69.33,
+      "max": 103.13
+     },
+     "hip_cm": {
+      "min": 87.16,
+      "max": 123.3
+     }
+    },
+    "fraction_stature_inside": 0.019,
+    "fraction_chest_inside": 0.828,
+    "fraction_waist_inside": 0.925,
+    "fraction_hip_inside": 0.973,
+    "fraction_all3_girths_inside": 0.804,
+    "fraction_all4_inside": 0.016
+   },
+   "nearest_preset_rms_z": {
+    "dimensions": [
+     "stature_cm",
+     "chest_cm",
+     "waist_cm",
+     "hip_cm"
+    ],
+    "median": 0.822,
+    "p90": 1.285,
+    "fraction_le_1_0": 0.669,
+    "fraction_le_2_0": 1.0,
+    "chosen_counts": {
+     "female_under": 42,
+     "female_normal": 256,
+     "female_over": 74
+    }
+   },
+   "bmi": {
+    "train_median": 25.267,
+    "train_p10": 21.212,
+    "train_p90": 29.914,
+    "heldout_fraction_bmi_ge_25": 0.527
+   }
+  }
+ },
+ "macro_default": {
+  "source": "docs/persona/research/humanoit-macro-probe.json default_state.measurements_cm",
+  "note": "Humanoit defaults: height=173, others 0 -> identity[0] = -0.1; not zero identity and not sex-labelled.",
+  "measurement_order": [
+   "stature",
+   "chest_girth",
+   "waist_girth",
+   "hip_girth",
+   "shoulder_joint_span",
+   "upper_arm_length",
+   "lower_arm_length"
+  ],
+  "measurements_cm": [
+   172.681,
+   104.851,
+   91.211,
+   105.985,
+   35.172,
+   25.68,
+   27.0
+  ],
+  "percentiles_train": {
+   "Male": {
+    "stature": {
+     "value_cm": 172.681,
+     "ansur_percentiles": {
+      "stature_cm": 34.111
+     }
+    },
+    "chest_girth": {
+     "value_cm": 104.851,
+     "ansur_percentiles": {
+      "chest_cm": 47.344
+     }
+    },
+    "waist_girth": {
+     "value_cm": 91.211,
+     "ansur_percentiles": {
+      "waist_cm": 42.554
+     }
+    },
+    "hip_girth": {
+     "value_cm": 105.985,
+     "ansur_percentiles": {
+      "hip_cm": 71.078
+     }
+    },
+    "shoulder_joint_span": {
+     "value_cm": 35.172,
+     "ansur_percentiles": {
+      "biacromial_cm": 0.061,
+      "bideltoid_cm": 0.0
+     }
+    },
+    "upper_arm_length": {
+     "value_cm": 25.68,
+     "ansur_percentiles": {
+      "acromion_radiale_cm": 0.0,
+      "shoulder_elbow_cm": 0.0
+     }
+    },
+    "lower_arm_length": {
+     "value_cm": 27.0,
+     "ansur_percentiles": {
+      "radiale_stylion_cm": 56.586
+     }
+    }
+   },
+   "Female": {
+    "stature": {
+     "value_cm": 172.681,
+     "ansur_percentiles": {
+      "stature_cm": 92.813
+     }
+    },
+    "chest_girth": {
+     "value_cm": 104.851,
+     "ansur_percentiles": {
+      "chest_cm": 88.476
+     }
+    },
+    "waist_girth": {
+     "value_cm": 91.211,
+     "ansur_percentiles": {
+      "waist_cm": 71.19
+     }
+    },
+    "hip_girth": {
+     "value_cm": 105.985,
+     "ansur_percentiles": {
+      "hip_cm": 70.26
+     }
+    },
+    "shoulder_joint_span": {
+     "value_cm": 35.172,
+     "ansur_percentiles": {
+      "biacromial_cm": 21.561,
+      "bideltoid_cm": 0.0
+     }
+    },
+    "upper_arm_length": {
+     "value_cm": 25.68,
+     "ansur_percentiles": {
+      "acromion_radiale_cm": 0.186,
+      "shoulder_elbow_cm": 0.0
+     }
+    },
+    "lower_arm_length": {
+     "value_cm": 27.0,
+     "ansur_percentiles": {
+      "radiale_stylion_cm": 95.756
+     }
+    }
+   }
+  },
+  "definition_notes": {
+   "shoulder_joint_span": "Ours: skeleton upperarm_l <-> upperarm_r joint-origin distance (joint centers). ANSUR has no equivalent. biacromialbreadth is acromion-tip to acromion-tip (seated, beam caliper); bideltoidbreadth is outer deltoid to outer deltoid. Both are different landmarks and the preset span is much smaller; DO NOT treat as an ANSUR validation error.",
+   "upper_arm_length": "Ours: skeleton shoulder joint -> elbow joint (joint centers). ANSUR acromionradialelength = acromion landmark -> radiale (elbow), beam caliper parallel to the arm; shoulderelbowlength = acromion -> olecranon bottom with elbow flexed 90 deg. Different endpoints; preset value is predictably shorter, so proxy only.",
+   "lower_arm_length": "Ours: skeleton elbow joint -> wrist joint. ANSUR radialestylionlength = radiale (elbow) -> stylion (wrist), beam caliper. Closest analogue, but still joint centers vs surface landmarks; proxy only."
+  }
+ },
+ "macro_fixture_envelope": {
+  "source": {
+   "generated_by": "scripts/probe_persona_ansur2_validation.py --mhr-rig --mhr-lod1",
+   "fixture": "docs/persona/research/humanoit-macro-parity-fixtures.json",
+   "evaluator": "scripts/probe_persona_humanoit_macro_v122.py evaluate_identity45 + measure_from_arrays",
+   "slice_tier": "Male/NormalWeight",
+   "note": "69 fixture states = default, all_min, all_max, 29 single-control min/max pairs, 8 random; not a population sample."
+  },
+  "cases": 69,
+  "measurement_order": [
+   "stature",
+   "chest_girth",
+   "waist_girth",
+   "hip_girth",
+   "shoulder_joint_span",
+   "upper_arm_length",
+   "lower_arm_length"
+  ],
+  "range": {
+   "stature": {
+    "min": 152.535,
+    "max": 192.887
+   },
+   "chest_girth": {
+    "min": 76.639,
+    "max": 136.534
+   },
+   "waist_girth": {
+    "min": 52.625,
+    "max": 128.112
+   },
+   "hip_girth": {
+    "min": 72.6,
+    "max": 137.647
+   },
+   "shoulder_joint_span": {
+    "min": 26.018,
+    "max": 44.327
+   },
+   "upper_arm_length": {
+    "min": 21.51,
+    "max": 29.85
+   },
+   "lower_arm_length": {
+    "min": 23.28,
+    "max": 30.72
+   }
+  },
+  "spectrum": {
+   "stature": {
+    "p5": 164.742,
+    "median": 172.681,
+    "p95": 177.512
+   },
+   "chest_girth": {
+    "p5": 91.427,
+    "median": 104.851,
+    "p95": 111.985
+   },
+   "waist_girth": {
+    "p5": 70.706,
+    "median": 91.211,
+    "p95": 110.537
+   },
+   "hip_girth": {
+    "p5": 87.083,
+    "median": 105.985,
+    "p95": 126.528
+   },
+   "shoulder_joint_span": {
+    "p5": 30.954,
+    "median": 35.172,
+    "p95": 38.103
+   },
+   "upper_arm_length": {
+    "p5": 25.53,
+    "median": 25.68,
+    "p95": 28.853
+   },
+   "lower_arm_length": {
+    "p5": 26.904,
+    "median": 27.0,
+    "p95": 29.907
+   }
+  },
+  "coverage_heldout": {
+   "Male": {
+    "fraction_all4_inside_envelope": 0.989,
+    "p5_p95_inside_envelope": {
+     "stature": true,
+     "chest_girth": true,
+     "waist_girth": true,
+     "hip_girth": true
+    },
+    "core_ranges": {
+     "stature": {
+      "envelope_min": 152.535,
+      "envelope_max": 192.887,
+      "heldout_p5": 165.4,
+      "heldout_p95": 186.66
+     },
+     "chest_girth": {
+      "envelope_min": 76.639,
+      "envelope_max": 136.534,
+      "heldout_p5": 91.84,
+      "heldout_p95": 120.8
+     },
+     "waist_girth": {
+      "envelope_min": 52.625,
+      "envelope_max": 128.112,
+      "heldout_p5": 76.72,
+      "heldout_p95": 112.16
+     },
+     "hip_girth": {
+      "envelope_min": 72.6,
+      "envelope_max": 137.647,
+      "heldout_p5": 89.92,
+      "heldout_p95": 114.78
+     }
+    }
+   },
+   "Female": {
+    "fraction_all4_inside_envelope": 0.941,
+    "p5_p95_inside_envelope": {
+     "stature": false,
+     "chest_girth": true,
+     "waist_girth": true,
+     "hip_girth": true
+    },
+    "core_ranges": {
+     "stature": {
+      "envelope_min": 152.535,
+      "envelope_max": 192.887,
+      "heldout_p5": 152.055,
+      "heldout_p95": 173.6
+     },
+     "chest_girth": {
+      "envelope_min": 76.639,
+      "envelope_max": 136.534,
+      "heldout_p5": 82.6,
+      "heldout_p95": 109.935
+     },
+     "waist_girth": {
+      "envelope_min": 52.625,
+      "envelope_max": 128.112,
+      "heldout_p5": 72.2,
+      "heldout_p95": 103.2
+     },
+     "hip_girth": {
+      "envelope_min": 72.6,
+      "envelope_max": 137.647,
+      "heldout_p5": 90.2,
+      "heldout_p95": 115.045
+     }
+    }
+   }
+  }
+ }
+}

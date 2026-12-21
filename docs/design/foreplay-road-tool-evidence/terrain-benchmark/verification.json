@@ -1,0 +1,134 @@
+{
+  "road_controls": {
+    "status": "passed",
+    "metrics": {
+      "gravel_state": {
+        "probes": 81,
+        "max_support_error_m": 4.999999999977245e-06,
+        "min_height_change_m": -0.06997900000000001,
+        "max_height_change_m": 0.008335999999999955,
+        "outlet_received_m3": 0.003999999957,
+        "outlet_balance_error_m3": 1.1275702593849246e-17,
+        "capture_resolution": [
+          1280,
+          720
+        ]
+      },
+      "timber_camp_diagonal": {
+        "loaded_contacts": 1532,
+        "max_support_query_error_m": 0.0
+      }
+    }
+  },
+  "paired_island": {
+    "terrain": {
+      "status": "passed",
+      "metrics": {
+        "editable": {
+          "samples": 468,
+          "changed_samples": 468,
+          "min_delta_m": -0.207202910999996,
+          "max_delta_m": 0.9721202860000009,
+          "rms_delta_m": 0.5227724455270891
+        },
+        "protected": {
+          "samples": 3326,
+          "changed_samples": 0,
+          "min_delta_m": 0.0,
+          "max_delta_m": 0.0,
+          "rms_delta_m": 0.0
+        },
+        "outside": {
+          "samples": 2460,
+          "changed_samples": 0,
+          "min_delta_m": 0.0,
+          "max_delta_m": 0.0,
+          "rms_delta_m": 0.0
+        }
+      }
+    },
+    "runoff": {
+      "status": "passed",
+      "metrics": {
+        "connected_sources": 1,
+        "receivers": [
+          "south-escarpment-meadow"
+        ]
+      }
+    },
+    "wheels": {
+      "status": "passed",
+      "metrics": {
+        "baseline": {
+          "grounded_contacts": 695,
+          "max_support_error_m": 9.530000006918726e-07,
+          "loaded_contacts": 667
+        },
+        "variant": {
+          "grounded_contacts": 695,
+          "max_support_error_m": 9.530000006918726e-07,
+          "loaded_contacts": 667
+        }
+      }
+    },
+    "rain": {
+      "status": "passed",
+      "metrics": {
+        "baseline": {
+          "rain_m3": 0.2880000137,
+          "outflow_m3": 0.0,
+          "balance_error_m3": -8.499999981648187e-09
+        },
+        "variant": {
+          "rain_m3": 0.2880000137,
+          "outflow_m3": 0.0,
+          "balance_error_m3": -4.800000008575722e-09
+        }
+      }
+    },
+    "captures": {
+      "status": "passed",
+      "metrics": [
+        {
+          "station": "escarpment",
+          "resolution": [
+            1920,
+            1080
+          ],
+          "view_id": "eye45-13-neg70-target85-20-4-fov59-upY-near0.3-far1400-coastal-sun-t1.5-native"
+        },
+        {
+          "station": "switchback-roadside",
+          "resolution": [
+            1920,
+            1080
+          ],
+          "view_id": "eye156-12-neg24-target115-22-4-fov65-upY-near0.3-far1400-coastal-sun-t1.5-native"
+        }
+      ]
+    },
+    "performance": {
+      "status": "pending",
+      "missing_file": "performance.csv"
+    }
+  },
+  "native_timing": {
+    "status": "passed",
+    "metrics": {
+      "baseline": {
+        "cook_ms": 27.830167,
+        "capture_readback_ms": 1317.247541,
+        "solid_triangles": 232582.0,
+        "translucent_triangles": 50807.0,
+        "backend": "Apple M5 Metal"
+      },
+      "variant": {
+        "cook_ms": 8.338833,
+        "capture_readback_ms": 1326.102875,
+        "solid_triangles": 232582.0,
+        "translucent_triangles": 50807.0,
+        "backend": "Apple M5 Metal"
+      }
+    }
+  }
+}

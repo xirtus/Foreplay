@@ -61,7 +61,11 @@ pub struct Adventure {
     hurt: u32,
 }
 
-pub(super) fn ability(id: &str, cooldown_ticks: u32, costs: Vec<ResourceCost>) -> GameplayAbilitySpec {
+pub(super) fn ability(
+    id: &str,
+    cooldown_ticks: u32,
+    costs: Vec<ResourceCost>,
+) -> GameplayAbilitySpec {
     GameplayAbilitySpec {
         id: id.into(),
         ability_level: 1,
@@ -89,7 +93,9 @@ fn ground(p: Vec3) -> Vec3 {
 
 fn position(node: &IrNode) -> Result<Vec3, String> {
     match node.properties.get("position") {
-        Some(IrValue::Vec3(v)) if Vec3::from_array(*v).is_finite() => Ok(ground(Vec3::from_array(*v))),
+        Some(IrValue::Vec3(v)) if Vec3::from_array(*v).is_finite() => {
+            Ok(ground(Vec3::from_array(*v)))
+        }
         _ => Err(format!("{} needs a position", node.name)),
     }
 }
@@ -405,8 +411,10 @@ impl Trial for Adventure {
         if v.is_finite() && v.length_squared() > 0.0 {
             let normal = super::terrain::normal(super::Game::Adventure, self.pos.x, self.pos.z);
             let tangent = (v - normal * normal.dot(v)).normalize_or_zero() * v.length();
-            self.pos = ground((self.pos + tangent * if input.modifier { 0.023 } else { 0.05 })
-                .clamp(Vec3::new(-6.0, -2.0, -17.0), Vec3::new(6.0, 2.0, 11.0)));
+            self.pos = ground(
+                (self.pos + tangent * if input.modifier { 0.023 } else { 0.05 })
+                    .clamp(Vec3::new(-6.0, -2.0, -17.0), Vec3::new(6.0, 2.0, 11.0)),
+            );
             self.facing = (-v.x).atan2(-v.z);
         }
         if !input.modifier && (input.primary || input.secondary) {

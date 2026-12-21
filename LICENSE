@@ -1,0 +1,51 @@
+# Foreplay Engine license scope
+
+Foreplay Engine is a mixed-license repository. The SPDX identifier on a source
+file and the `license` field in the owning `Cargo.toml` govern that file or
+crate. This top-level file is a scope map; it does not replace those notices.
+
+## Source crates
+
+- **MPL-2.0 (runtime and shared engine crates):** `foreplay-ir`,
+  `foreplay-core`, `foreplay-polyamour`, `foreplay-platform`,
+  `foreplay-render`, `foreplay-physics`, `foreplay-audio`, `foreplay-net`,
+  `foreplay-script`, `foreplay-gdscript`, `foreplay-persona`,
+  `foreplay-assets`, `foreplay-player`, `super-persona`, and the other runtime
+  crates whose manifests declare `MPL-2.0`.
+- **GPL-3.0-only (studio, tooling and verification crates):**
+  `foreplay-editor`, `foreplay-threejs`, `foreplay-harness`, `foreplay-atlas`,
+  `foreplay-porthost`, `foreplay-export`, `foreplay-verifier`, and the other
+  crates whose manifests declare `GPL-3.0-only`.
+
+The full MPL 2.0 text is in [`LICENSES/MPL-2.0.txt`](LICENSES/MPL-2.0.txt). The
+GNU GPL version 3 text is in
+[`LICENSES/GPL-3.0-only.txt`](LICENSES/GPL-3.0-only.txt).
+
+MPL-2.0 is file-level copyleft. Modifications to MPL-covered files must remain
+available under MPL-2.0, and recipients must be told how to obtain the source.
+A larger combined product may be distributed under GPL-3.0-only as described
+by MPL-2.0 section 3.3 and the notices included with that product; the MPL
+notices and source obligations for the MPL-covered files then still apply. The
+project's recommended Super Persona product release is a GPL-3.0-only
+combined distribution built on the MPL-2.0 runtime. That recommendation has not
+been reviewed by counsel and is not a declaration that the release is cleared.
+
+## Assets and third-party material
+
+Source-code licenses do not automatically cover data files, models, textures,
+fixtures, documentation images or third-party material. Those are governed by
+their own notices and provenance records. See [`NOTICE`](NOTICE), the release
+clearance report and the release asset allowlist:
+
+- [`docs/persona/super-persona-release-clearance.md`](docs/persona/super-persona-release-clearance.md)
+- [`docs/persona/super-persona-release-allowlist.json`](docs/persona/super-persona-release-allowlist.json)
+- [`docs/persona/super-persona-release-clearance.json`](docs/persona/super-persona-release-clearance.json)
+
+Many reference assets, studies and third-party packages remain uncleared for
+redistribution. This file does not grant permission to redistribute them and
+does not assert legal clearance. Open owner and legal decisions are recorded in
+the release clearance report.
+
+Copyright in each contribution remains with its respective author or rights
+holder. SPDX headers, crate manifests and third-party notices identify the
+licenses that apply.

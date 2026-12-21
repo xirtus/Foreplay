@@ -10,20 +10,22 @@
 //! - GDExtension host plugin lifecycle (`foreplay-gdext`)
 //! - Remote Play-In-Editor (PIE) TCP IPC debug server (`debug_ipc.rs`)
 
+mod flora_scene;
+mod road_surface;
+mod road_visuals;
+mod rock_scene;
 pub(crate) mod static_box;
 use static_box::StaticBox;
 
-use crate::debug_ipc::{
-    DebugCommand, DebugEvent, DebugIpcError, DebugIpcServer, DebugNodeSummary,
-};
+use crate::debug_ipc::{DebugCommand, DebugEvent, DebugIpcError, DebugIpcServer, DebugNodeSummary};
 use crate::polyamour_runtime::{
-    hot_rebuild_node_collider, pack_node_id, parse_parametric_modifiers, unpack_node_id,
-    LivePolyamourNodeState, LivePolyamourStats, PolyamourRuntimeError,
+    LivePolyamourNodeState, LivePolyamourStats, PolyamourRuntimeError, hot_rebuild_node_collider,
+    pack_node_id, parse_parametric_modifiers, unpack_node_id,
 };
 use bevy_math::{Mat4, Vec3};
 use foreplay_audio::{AudioRingBuffer, CpalAudioDriver};
-use foreplay_core::classdb::ClassDb;
 use foreplay_core::SceneTree;
+use foreplay_core::classdb::ClassDb;
 use foreplay_gdext::GdExtensionHost;
 use foreplay_gdscript::GdVm;
 use foreplay_ir::{IrNode, IrScene, IrValue, NodeId};
@@ -32,12 +34,17 @@ use foreplay_physics::{
 };
 use foreplay_platform::{GilrsGamepadBridge, InputServer};
 use foreplay_polyamour::{
-    apply_mesh_delta, compile_polyamour_game_bundle, evaluate_modifier_stack, LiveLinkError,
-    PolyLinkMessage, PolyMesh, PolyamourLiveLinkServer,
+    LiveLinkError, PolyLinkMessage, PolyMesh, PolyamourLiveLinkServer, apply_mesh_delta,
+    compile_polyamour_game_bundle, evaluate_modifier_stack,
+};
+use foreplay_render::unified_pipeline::{
+    UnifiedDrawExtras, UnifiedPipelineConfig, UnifiedRayConfig, UnifiedRenderFrameInput,
+    UnifiedRenderFrameOutput,
 };
 use foreplay_render::{
-    HardwareDrawItem3D, HardwareFrameOutput, HardwareLight3D, HardwareLightType,
-    PerspectiveCamera3D, RenderHardwareError, WgpuRenderDevice,
+    ClusteredLight3D, HardwareDrawItem3D, HardwareFrameOutput, HardwareLight3D, HardwareLightType,
+    HardwareSceneConfig, HardwareVertex3D, PerspectiveCamera3D, RenderHardwareError,
+    WgpuRenderDevice, ZeroCopyViewportBridge,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
@@ -66,7 +73,11 @@ struct NodeScriptBinding {
 
 /// Helper function to create an `IrNode` instance.
 #[must_use]
-pub fn create_ir_node(id: NodeId, name: impl Into<String>, class_name: impl Into<String>) -> IrNode {
+pub fn create_ir_node(
+    id: NodeId,
+    name: impl Into<String>,
+    class_name: impl Into<String>,
+) -> IrNode {
     IrNode {
         id,
         name: name.into(),
@@ -91,6 +102,11 @@ pub struct PlayerRuntime {
     pub gamepad_bridge: GilrsGamepadBridge,
     pub gdext_host: GdExtensionHost,
     pub live_polyamour_meshes: BTreeMap<NodeId, LivePolyamourNodeState>,
+    pub ray_config: UnifiedRayConfig,
+    roads: road_surface::RoadScene,
+    rocks: rock_scene::RockScene,
+    flora: flora_scene::FloraScene,
+    portable_personas: crate::portable_persona::PortablePersonaScene,
 
     node_scripts: BTreeMap<u64, NodeScriptBinding>,
     feel_knobs: BTreeMap<String, f64>,
@@ -99,6 +115,7 @@ pub struct PlayerRuntime {
     polyamour_server: Option<PolyamourLiveLinkServer>,
 
     tick_count: u64,
+    simulation_elapsed: f64,
     paused: bool,
     should_exit: bool,
     fps_estimate: f32,
@@ -116,7 +133,11 @@ impl std::fmt::Debug for PlayerRuntime {
             .field("breakpoints_count", &self.active_breakpoints.len())
             .field("debug_server_active", &self.debug_server.is_some())
             .field("polyamour_server_active", &self.polyamour_server.is_some())
-            .field("live_polyamour_meshes_count", &self.live_polyamour_meshes.len())
+            .field(
+                "live_polyamour_meshes_count",
+                &self.live_polyamour_meshes.len(),
+            )
+            .field("ray_config", &self.ray_config)
             .finish()
     }
 }
@@ -131,7 +152,8 @@ impl PlayerRuntime {
                 index: 0,
             };
             let mut root = create_ir_node(root_id, "Root", "Node3D");
-            root.properties.insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
+            root.properties
+                .insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
             scene.nodes.insert(root_id, root);
         }
 
@@ -139,10 +161,23 @@ impl PlayerRuntime {
         let class_db = ClassDb::global_godot44().clone();
         let render_device = WgpuRenderDevice::new_or_fallback();
         let mut physics_space = RapierSpace3D::with_gravity(Vec3::new(0.0, -9.81, 0.0));
-        let default_char_id = scene.nodes.keys().next().copied().unwrap_or(NodeId {
-            generation: NonZeroU32::new(1).unwrap(),
-            index: 0,
-        });
+        let default_char_id = scene
+            .nodes
+            .values()
+            .find(|node| {
+                !rock_scene::is_rock(node)
+                    && !matches!(
+                        node.class_name.as_str(),
+                        foreplay_ir::road::ROAD_CLASS
+                            | foreplay_ir::road::ROAD_CROSSING_CLASS
+                            | foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS
+                    )
+            })
+            .map(|node| node.id)
+            .unwrap_or(NodeId {
+                generation: NonZeroU32::new(1).unwrap(),
+                index: 0,
+            });
         let character_controller = CharacterBody3DController::new(default_char_id, Vec3::ZERO);
 
         let audio_driver = CpalAudioDriver::try_start_default_output(48000);
@@ -183,7 +218,9 @@ impl PlayerRuntime {
                 physics_space.add_rigid_body(*node_id, &cfg);
                 physics_space.add_collider(
                     *node_id,
-                    ShapeConfig3D::Cuboid { half_extents: Vec3::splat(0.5) },
+                    ShapeConfig3D::Cuboid {
+                        half_extents: Vec3::splat(0.5),
+                    },
                     0.5,
                     0.5,
                     1,
@@ -197,7 +234,13 @@ impl PlayerRuntime {
             let script_src = ir_node
                 .properties
                 .get("script_source")
-                .and_then(|v| if let IrValue::String(s) = v { Some(s.as_str()) } else { None })
+                .and_then(|v| {
+                    if let IrValue::String(s) = v {
+                        Some(s.as_str())
+                    } else {
+                        None
+                    }
+                })
                 .or_else(|| {
                     if ir_node.class_name == "PlayerCharacter" || ir_node.name.contains("Player") {
                         Some(
@@ -219,7 +262,13 @@ impl PlayerRuntime {
                 let script_path = ir_node
                     .properties
                     .get("script_path")
-                    .and_then(|v| if let IrValue::String(s) = v { Some(s.clone()) } else { None })
+                    .and_then(|v| {
+                        if let IrValue::String(s) = v {
+                            Some(s.clone())
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or_else(|| format!("res://scripts/{}.gd", ir_node.name.to_lowercase()));
 
                 if let Ok(mut vm) = GdVm::from_source(src) {
@@ -238,6 +287,15 @@ impl PlayerRuntime {
             }
         }
 
+        let roads = road_surface::RoadScene::load(&scene, &mut physics_space);
+        for diagnostic in &roads.diagnostics {
+            eprintln!("Foreplay road: {diagnostic}");
+        }
+        let rocks = rock_scene::RockScene::load(&scene, &mut physics_space, &roads.cave_sources);
+        for diagnostic in &rocks.diagnostics {
+            eprintln!("Foreplay RockForge: {diagnostic}");
+        }
+
         Self {
             scene_tree,
             class_db,
@@ -254,8 +312,14 @@ impl PlayerRuntime {
             active_breakpoints: BTreeSet::new(),
             debug_server: None,
             live_polyamour_meshes: BTreeMap::new(),
+            ray_config: UnifiedRayConfig::default(),
+            roads,
+            rocks,
+            flora: flora_scene::FloraScene::default(),
+            portable_personas: crate::portable_persona::PortablePersonaScene::default(),
             polyamour_server: None,
             tick_count: 0,
+            simulation_elapsed: 0.0,
             paused: false,
             should_exit: false,
             fps_estimate: 60.0,
@@ -358,7 +422,8 @@ impl PlayerRuntime {
                         message: format!("Breakpoint set at {script_path}:{line}"),
                     }
                 } else {
-                    self.active_breakpoints.remove(&(script_path.clone(), *line));
+                    self.active_breakpoints
+                        .remove(&(script_path.clone(), *line));
                     DebugEvent::Ack {
                         message: format!("Breakpoint removed at {script_path}:{line}"),
                     }
@@ -389,7 +454,11 @@ impl PlayerRuntime {
                     message: format!("Stepped frame to tick {}", self.tick_count),
                 }
             }
-            DebugCommand::SetNodeProperty { node_id, key, value } => {
+            DebugCommand::SetNodeProperty {
+                node_id,
+                key,
+                value,
+            } => {
                 if let Some((_k, node)) = self.find_node_with_key_mut(*node_id) {
                     node.properties.insert(key.clone(), value.clone());
                     DebugEvent::Ack {
@@ -480,6 +549,9 @@ impl PlayerRuntime {
         self.last_frame_time = now;
 
         self.tick_count += 1;
+        if dt.is_finite() && dt > 0.0 {
+            self.simulation_elapsed += f64::from(dt);
+        }
         self.scene_tree.step_frame();
 
         // 1. Step 3D physics
@@ -495,10 +567,8 @@ impl PlayerRuntime {
 
         for (id, pos) in body_positions {
             if let Some(node) = self.scene_tree.active_scene.nodes.get_mut(&id) {
-                node.properties.insert(
-                    "position".into(),
-                    IrValue::Vec3([pos.x, pos.y, pos.z]),
-                );
+                node.properties
+                    .insert("position".into(), IrValue::Vec3([pos.x, pos.y, pos.z]));
             }
         }
 
@@ -548,6 +618,11 @@ impl PlayerRuntime {
             }
         }
 
+        if dt.is_finite() && dt > 0.0 {
+            self.portable_personas
+                .advance_secondary_motion(&self.scene_tree.active_scene, self.simulation_elapsed);
+        }
+
         PlayerTickSummary {
             tick: self.tick_count,
             dt,
@@ -581,12 +656,52 @@ impl PlayerRuntime {
         last_summary
     }
 
+    /// Attach the validated file-backed character snapshots loaded for this scene.
+    pub fn set_portable_personas(
+        &mut self,
+        mut personas: crate::portable_persona::PortablePersonaScene,
+    ) {
+        personas.advance_secondary_motion(&self.scene_tree.active_scene, self.simulation_elapsed);
+        self.portable_personas = personas;
+    }
+
+    pub fn portable_personas(&self) -> &crate::portable_persona::PortablePersonaScene {
+        &self.portable_personas
+    }
+
+    pub fn set_persona_tissue_budget(
+        &mut self,
+        budget: crate::portable_persona::PersonaTissueBudget,
+    ) -> Result<(), String> {
+        self.portable_personas.set_tissue_budget(budget)
+    }
+
+    /// Submit a custom view or camera cut for a host that advances without the player render path.
+    pub fn set_persona_tissue_view(
+        &mut self,
+        camera: PerspectiveCamera3D,
+        viewport_height: u32,
+        camera_cut: bool,
+    ) {
+        self.portable_personas
+            .set_tissue_view(camera, viewport_height, camera_cut);
+    }
+
     /// Renders the current 3D/2D scene offscreen onto an RGBA8 buffer.
     pub fn render_rgba(
         &mut self,
         width: u32,
         height: u32,
     ) -> Result<HardwareFrameOutput, RenderHardwareError> {
+        if !self.portable_personas.instances().is_empty() {
+            let frame = self.render_offscreen_unified_hdr(width, height)?;
+            return Ok(HardwareFrameOutput {
+                width: frame.width,
+                height: frame.height,
+                rgba8: frame.rgba8,
+                telemetry: frame.telemetry,
+            });
+        }
         let mut cam = PerspectiveCamera3D::new(
             Vec3::new(0.0, 5.0, 10.0),
             60.0,
@@ -594,26 +709,35 @@ impl PlayerRuntime {
         );
         cam.look_at(Vec3::new(0.0, 0.0, 0.0), Vec3::Y);
 
-        let mut draw_items = Vec::new();
+        let mut draw_items = self.roads.draws.clone();
+        draw_items.extend(self.rocks.draws_for_view(&cam, height));
+        draw_items.extend(self.flora.draws(&self.scene_tree.active_scene));
 
         // Build 3D mesh items from scene nodes
         for node in self.scene_tree.active_scene.nodes.values() {
+            if rock_scene::is_rock(node) || flora_scene::is_flora(node) {
+                continue;
+            }
+            if matches!(
+                node.class_name.as_str(),
+                foreplay_ir::road::ROAD_CLASS
+                    | foreplay_ir::road::ROAD_CROSSING_CLASS
+                    | foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS
+            ) {
+                continue;
+            }
             let pos = extract_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
             let color = extract_color_prop(node).unwrap_or([0.8, 0.2, 0.2, 1.0]);
 
             let model = if node.class_name == "StaticBody3D" {
-                let Some(shape) = StaticBox::from_node(node) else { continue };
+                let Some(shape) = StaticBox::from_node(node) else {
+                    continue;
+                };
                 shape.model()
             } else {
                 Mat4::from_translation(pos)
             };
-            let item = HardwareDrawItem3D::new_cube(
-                1.0,
-                model,
-                color,
-                0.4,
-                0.0,
-            );
+            let item = HardwareDrawItem3D::new_cube(1.0, model, color, 0.4, 0.0);
             draw_items.push(item);
         }
 
@@ -646,6 +770,282 @@ impl PlayerRuntime {
             &[dir_light],
             &[],
         )
+    }
+
+    /// Updates the active Rays House configuration used by [`Self::render_offscreen_unified_hdr`].
+    pub fn set_ray_config(&mut self, cfg: UnifiedRayConfig) {
+        self.ray_config = cfg;
+    }
+
+    /// Returns the active Rays House configuration.
+    #[must_use]
+    pub const fn ray_config(&self) -> &UnifiedRayConfig {
+        &self.ray_config
+    }
+
+    /// Diagnostics from loading committed terrain, road and cave support.
+    #[must_use]
+    pub fn authored_terrain_diagnostics(&self) -> &[String] {
+        &self.roads.diagnostics
+    }
+
+    /// Rendered triangle count for each successfully installed cave support tile.
+    pub fn authored_cave_supports(&self) -> impl Iterator<Item = (NodeId, usize)> + '_ {
+        self.roads
+            .cave_support_triangles
+            .iter()
+            .map(|(&id, &count)| (id, count))
+    }
+
+    /// Stored depth from an explicitly bound Neptune road receiver.
+    #[must_use]
+    pub fn road_receiver_depth_m(&self, position_xz_m: bevy_math::Vec2) -> Option<f32> {
+        self.roads.water_depth_at(position_xz_m)
+    }
+
+    /// Renders the loaded scene offscreen through `WgpuRenderDevice::render_scene_unified_hdr`,
+    /// returning pre-tonemap linear HDR (`hdr_rgba32f`), tonemapped `rgba8`, depth, and Rays House telemetry.
+    pub fn render_offscreen_unified_hdr(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<UnifiedRenderFrameOutput, RenderHardwareError> {
+        let input = self.unified_scene_input(width, height)?;
+        self.render_device.render_scene_unified_hdr(&input)
+    }
+
+    /// Profile the loaded scene using hardware GPU timestamps, without reading frame pixels.
+    pub fn profile_offscreen_unified(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<foreplay_render::unified_pipeline::UnifiedGpuProfileFrame, RenderHardwareError>
+    {
+        let input = self.unified_scene_input(width, height)?;
+        self.render_device.profile_scene_unified(&input)
+    }
+
+    /// Present the current scene through the zero-readback raster pipeline.
+    /// A supplied SH9 volume owns the diffuse lighting, including the baked sky and emitters.
+    pub fn render_windowed_raster(
+        &mut self,
+        viewport: &mut ZeroCopyViewportBridge,
+        scene: &mut HardwareSceneConfig,
+    ) -> Result<UnifiedRenderFrameOutput, RenderHardwareError> {
+        let (width, height) = viewport.dimensions();
+        let mut input = self.unified_scene_input(width, height)?;
+        std::mem::swap(&mut input.config.scene, scene);
+        input.config.rays = UnifiedRayConfig::default();
+        input.config.enable_ssgi = false;
+        input.config.enable_ssr = false;
+        input.config.enable_volumetric_fog = false;
+        if input.config.scene.gi.lightmap_sh.is_some() {
+            input.lights.clear();
+        }
+        let result = self
+            .render_device
+            .render_scene_unified_zero_copy(&input, viewport);
+        std::mem::swap(&mut input.config.scene, scene);
+        result
+    }
+
+    fn unified_scene_input(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<UnifiedRenderFrameInput, RenderHardwareError> {
+        let w = width.max(1);
+        let h = height.max(1);
+        let aspect = (w as f32) / (h as f32);
+
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 5.0, 10.0), 60.0, aspect);
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+
+        for node in self.scene_tree.active_scene.nodes.values() {
+            if node.class_name == "Camera3D" {
+                let eye = extract_vec3_prop(node, "position").unwrap_or(cam.position);
+                let target = extract_vec3_prop(node, "target").unwrap_or(Vec3::ZERO);
+                let fov = extract_f32_prop(node, "fov")
+                    .unwrap_or(60.0)
+                    .clamp(15.0, 120.0);
+                cam = PerspectiveCamera3D::new(eye, fov, aspect);
+                cam.look_at(target, Vec3::Y);
+                break;
+            }
+        }
+
+        self.portable_personas.set_tissue_view(cam, h, false);
+
+        let mut draw_items = self.roads.draws.clone();
+        draw_items.extend(self.rocks.draws_for_view(&cam, height));
+        draw_items.extend(self.flora.draws(&self.scene_tree.active_scene));
+        let mut draw_extras = vec![UnifiedDrawExtras::default(); draw_items.len()];
+        let mut imported_pbr_textures = Vec::new();
+        let mut authored_grooms = Vec::new();
+        let mut lights = Vec::new();
+
+        for node in self.scene_tree.active_scene.nodes.values() {
+            if let Some(draws) = self.portable_personas.draws(node, self.simulation_elapsed) {
+                let start = draw_items.len();
+                imported_pbr_textures.resize(start, None);
+                for draw in draws {
+                    draw_items.push(draw.item);
+                    draw_extras.push(UnifiedDrawExtras::default());
+                    imported_pbr_textures.push(draw.maps);
+                }
+                if let Some(groom) = self
+                    .portable_personas
+                    .groom_draw(node, &draw_items[start..])
+                    .map_err(RenderHardwareError::Execution)?
+                {
+                    authored_grooms.push(groom);
+                }
+                continue;
+            }
+            if rock_scene::is_rock(node) || flora_scene::is_flora(node) {
+                continue;
+            }
+            match node.class_name.as_str() {
+                foreplay_ir::road::ROAD_CLASS
+                | foreplay_ir::road::ROAD_CROSSING_CLASS
+                | foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS => continue,
+                "Camera3D" => continue,
+                "DirectionalLight3D" => {
+                    let dir = extract_vec3_prop(node, "direction")
+                        .unwrap_or_else(|| Vec3::new(-0.5, -1.0, -0.5));
+                    let col = extract_rgb_prop(node, "light_color").unwrap_or([1.0, 0.95, 0.9]);
+                    let energy = extract_f32_prop(node, "light_energy").unwrap_or(2.0);
+                    let shadow = extract_bool_prop(node, "shadow_enabled").unwrap_or(true);
+                    lights.push(ClusteredLight3D::directional(
+                        dir.to_array(),
+                        col,
+                        energy,
+                        shadow,
+                    ));
+                    continue;
+                }
+                "OmniLight3D" => {
+                    let pos =
+                        extract_vec3_prop(node, "position").unwrap_or(Vec3::new(0.0, 3.0, 0.0));
+                    let col = extract_rgb_prop(node, "light_color").unwrap_or([1.0, 0.95, 0.9]);
+                    let energy = extract_f32_prop(node, "light_energy").unwrap_or(4.0);
+                    let range = extract_f32_prop(node, "omni_range").unwrap_or(16.0);
+                    let shadow = extract_bool_prop(node, "shadow_enabled").unwrap_or(true);
+                    lights.push(ClusteredLight3D::point(
+                        pos.to_array(),
+                        col,
+                        energy,
+                        range,
+                        shadow,
+                    ));
+                    continue;
+                }
+                "SpotLight3D" => {
+                    let pos =
+                        extract_vec3_prop(node, "position").unwrap_or(Vec3::new(0.0, 4.0, 0.0));
+                    let dir = extract_vec3_prop(node, "direction").unwrap_or(Vec3::NEG_Y);
+                    let col = extract_rgb_prop(node, "light_color").unwrap_or([1.0, 0.95, 0.9]);
+                    let energy = extract_f32_prop(node, "light_energy").unwrap_or(6.0);
+                    let range = extract_f32_prop(node, "spot_range").unwrap_or(20.0);
+                    let outer = extract_f32_prop(node, "spot_angle")
+                        .unwrap_or(35.0)
+                        .to_radians();
+                    let shadow = extract_bool_prop(node, "shadow_enabled").unwrap_or(true);
+                    lights.push(ClusteredLight3D::spot(
+                        pos.to_array(),
+                        dir.to_array(),
+                        col,
+                        energy,
+                        range,
+                        outer * 0.65,
+                        outer,
+                        shadow,
+                    ));
+                    continue;
+                }
+                _ => {}
+            }
+
+            let pos = extract_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
+            let scale = extract_vec3_prop(node, "scale")
+                .or_else(|| extract_vec3_prop(node, "size"))
+                .unwrap_or(Vec3::ONE);
+            let color = extract_color_prop(node).unwrap_or([0.8, 0.2, 0.2, 1.0]);
+            let roughness = extract_f32_prop(node, "roughness")
+                .unwrap_or(0.4)
+                .clamp(0.02, 1.0);
+            let metallic = extract_f32_prop(node, "metallic")
+                .unwrap_or(0.0)
+                .clamp(0.0, 1.0);
+            let emission = extract_rgb_prop(node, "emission").unwrap_or([0.0, 0.0, 0.0]);
+            let cast_shadows = extract_bool_prop(node, "cast_shadows").unwrap_or(true);
+
+            let model = if node.class_name == "StaticBody3D" {
+                let Some(shape) = StaticBox::from_node(node) else {
+                    continue;
+                };
+                shape.model()
+            } else {
+                Mat4::from_translation(pos) * Mat4::from_scale(scale)
+            };
+
+            let mut item = if let Some((vertices, indices)) = extract_mesh_triangles(node, color) {
+                HardwareDrawItem3D {
+                    vertices,
+                    indices,
+                    model_matrix: Mat4::from_translation(pos) * Mat4::from_scale(scale),
+                    albedo_color: color,
+                    roughness,
+                    metallic,
+                    emission,
+                    skin_palette_index: None,
+                    cast_shadows,
+                }
+            } else {
+                let mut cube = HardwareDrawItem3D::new_cube(1.0, model, color, roughness, metallic);
+                cube.emission = emission;
+                cube.cast_shadows = cast_shadows;
+                cube
+            };
+            if emission.iter().any(|&v| v > 0.0) {
+                item.emission = emission;
+            }
+            draw_items.push(item);
+            draw_extras.push(UnifiedDrawExtras::default());
+        }
+
+        if draw_items.is_empty() {
+            draw_items.push(HardwareDrawItem3D::new_cube(
+                1.5,
+                Mat4::IDENTITY,
+                [0.2, 0.7, 0.9, 1.0],
+                0.3,
+                0.1,
+            ));
+            draw_extras.push(UnifiedDrawExtras::default());
+        }
+
+        if lights.is_empty() {
+            lights.push(ClusteredLight3D::directional(
+                [-0.5, -1.0, -0.5],
+                [1.0, 0.95, 0.9],
+                2.0,
+                true,
+            ));
+        }
+
+        let mut input = UnifiedRenderFrameInput::new(w, h, cam);
+        input.draw_items = draw_items;
+        input.draw_item_extras = draw_extras;
+        input.imported_pbr_textures = imported_pbr_textures;
+        input.authored_grooms = authored_grooms;
+        input.lights = lights;
+        input.config = UnifiedPipelineConfig::default();
+        input.config.rays = self.ray_config.clone();
+        input.config.frame_index = self.tick_count as u32;
+        input.config.time_seconds = (self.tick_count as f32) / 60.0;
+
+        Ok(input)
     }
 
     /// Returns a structured snapshot of the scene tree for the PIE inspector.
@@ -798,9 +1198,10 @@ impl PlayerRuntime {
                 } => {
                     let target_id = self.resolve_node_id(node_id);
 
-                    let state = self.live_polyamour_meshes.entry(target_id).or_insert_with(|| {
-                        LivePolyamourNodeState::new(target_id, PolyMesh::new())
-                    });
+                    let state = self
+                        .live_polyamour_meshes
+                        .entry(target_id)
+                        .or_insert_with(|| LivePolyamourNodeState::new(target_id, PolyMesh::new()));
 
                     let delta_msg = PolyLinkMessage::MeshDeltaSync {
                         node_id,
@@ -838,7 +1239,13 @@ impl PlayerRuntime {
                             IrValue::Array(
                                 tri.positions
                                     .iter()
-                                    .flat_map(|p| [IrValue::F64(p.x as f64), IrValue::F64(p.y as f64), IrValue::F64(p.z as f64)])
+                                    .flat_map(|p| {
+                                        [
+                                            IrValue::F64(p.x as f64),
+                                            IrValue::F64(p.y as f64),
+                                            IrValue::F64(p.z as f64),
+                                        ]
+                                    })
                                     .collect(),
                             ),
                         );
@@ -848,11 +1255,7 @@ impl PlayerRuntime {
 
                     let _ = server.broadcast(&PolyLinkMessage::Ack { revision });
                 }
-                PolyLinkMessage::OpenMeshInPolyamour {
-                    node_id,
-                    mesh,
-                    ..
-                } => {
+                PolyLinkMessage::OpenMeshInPolyamour { node_id, mesh, .. } => {
                     let target_id = self.resolve_node_id(node_id);
                     let poly_mesh = mesh.to_mesh();
                     let mut state = LivePolyamourNodeState::new(target_id, poly_mesh);
@@ -918,8 +1321,7 @@ impl PlayerRuntime {
 
         state.mesh = evaluated_mesh;
         state.revision += 1;
-        state.compiled_bundle =
-            compile_polyamour_game_bundle(&state.mesh, &state.attributes);
+        state.compiled_bundle = compile_polyamour_game_bundle(&state.mesh, &state.attributes);
 
         let tri = state.mesh.triangulate();
         if let Some(node) = self.scene_tree.active_scene.nodes.get_mut(&node_id) {
@@ -936,7 +1338,13 @@ impl PlayerRuntime {
                 IrValue::Array(
                     tri.positions
                         .iter()
-                        .flat_map(|p| [IrValue::F64(p.x as f64), IrValue::F64(p.y as f64), IrValue::F64(p.z as f64)])
+                        .flat_map(|p| {
+                            [
+                                IrValue::F64(p.x as f64),
+                                IrValue::F64(p.y as f64),
+                                IrValue::F64(p.z as f64),
+                            ]
+                        })
                         .collect(),
                 ),
             );
@@ -967,10 +1375,85 @@ fn extract_vec3_prop(node: &IrNode, prop: &str) -> Option<Vec3> {
 }
 
 fn extract_color_prop(node: &IrNode) -> Option<[f32; 4]> {
-    match node.properties.get("albedo_color").or_else(|| node.properties.get("modulate")) {
+    match node
+        .properties
+        .get("albedo_color")
+        .or_else(|| node.properties.get("modulate"))
+    {
         Some(IrValue::Color([r, g, b, a])) => Some([*r, *g, *b, *a]),
         _ => None,
     }
+}
+
+fn extract_rgb_prop(node: &IrNode, prop: &str) -> Option<[f32; 3]> {
+    match node.properties.get(prop) {
+        Some(IrValue::Color([r, g, b, _])) => Some([*r, *g, *b]),
+        Some(IrValue::Vec3([r, g, b])) => Some([*r, *g, *b]),
+        _ => None,
+    }
+}
+
+fn extract_f32_prop(node: &IrNode, prop: &str) -> Option<f32> {
+    match node.properties.get(prop) {
+        Some(IrValue::F64(v)) => Some(*v as f32),
+        Some(IrValue::I64(v)) => Some(*v as f32),
+        _ => None,
+    }
+}
+
+fn extract_bool_prop(node: &IrNode, prop: &str) -> Option<bool> {
+    match node.properties.get(prop) {
+        Some(IrValue::Bool(v)) => Some(*v),
+        _ => None,
+    }
+}
+
+fn extract_mesh_triangles(
+    node: &IrNode,
+    color: [f32; 4],
+) -> Option<(Vec<HardwareVertex3D>, Vec<u32>)> {
+    let IrValue::Array(vals) = node.properties.get("mesh_positions")? else {
+        return None;
+    };
+    let coords: Vec<f32> = vals
+        .iter()
+        .filter_map(|v| match v {
+            IrValue::F64(x) => Some(*x as f32),
+            IrValue::I64(x) => Some(*x as f32),
+            _ => None,
+        })
+        .collect();
+    let tri_count = coords.len() / 9;
+    if tri_count == 0 {
+        return None;
+    }
+    let mut vertices = Vec::with_capacity(tri_count * 3);
+    let mut indices = Vec::with_capacity(tri_count * 3);
+    for t in 0..tri_count {
+        let base = t * 9;
+        let p0 = Vec3::new(coords[base], coords[base + 1], coords[base + 2]);
+        let p1 = Vec3::new(coords[base + 3], coords[base + 4], coords[base + 5]);
+        let p2 = Vec3::new(coords[base + 6], coords[base + 7], coords[base + 8]);
+        let n = (p1 - p0).cross(p2 - p0).normalize_or_zero();
+        let n_arr = if n.length_squared() > 1e-6 {
+            n.to_array()
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let v_start = vertices.len() as u32;
+        for p in [p0, p1, p2] {
+            vertices.push(HardwareVertex3D {
+                position: p.to_array(),
+                normal: n_arr,
+                uv: [0.0, 0.0],
+                color,
+                joints: [0; 4],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            });
+        }
+        indices.extend_from_slice(&[v_start, v_start + 1, v_start + 2]);
+    }
+    Some((vertices, indices))
 }
 
 #[cfg(test)]
@@ -985,7 +1468,8 @@ mod tests {
             index: 0,
         };
         let mut root = create_ir_node(root_id, "Player", "RigidBody3D");
-        root.properties.insert("position".into(), IrValue::Vec3([0.0, 10.0, 0.0]));
+        root.properties
+            .insert("position".into(), IrValue::Vec3([0.0, 10.0, 0.0]));
         scene.nodes.insert(root_id, root);
 
         let mut runtime = PlayerRuntime::new(scene);
@@ -1012,7 +1496,11 @@ mod tests {
 
         let telem = runtime.telemetry();
         match telem {
-            DebugEvent::Telemetry { gpu_adapter, gdext_classes_registered, .. } => {
+            DebugEvent::Telemetry {
+                gpu_adapter,
+                gdext_classes_registered,
+                ..
+            } => {
                 assert!(!gpu_adapter.is_empty());
                 assert!(gdext_classes_registered > 0);
             }
@@ -1034,14 +1522,20 @@ mod tests {
                 "extends Node3D\n\
                 var x = 1\n\
                 func _process(delta: float):\n\
-                    x += 1\n".into(),
+                    x += 1\n"
+                    .into(),
             ),
         );
-        root.properties.insert("script_path".into(), IrValue::String("res://scripts/player.gd".into()));
+        root.properties.insert(
+            "script_path".into(),
+            IrValue::String("res://scripts/player.gd".into()),
+        );
         scene.nodes.insert(root_id, root);
 
         let mut runtime = PlayerRuntime::new(scene);
-        let addr = runtime.bind_debug_server("127.0.0.1:0").expect("server binds");
+        let addr = runtime
+            .bind_debug_server("127.0.0.1:0")
+            .expect("server binds");
 
         let mut client = crate::debug_ipc::DebugIpcClient::connect(addr).expect("client connects");
 
@@ -1065,7 +1559,9 @@ mod tests {
         // Client reads PausedAtBreakpoint event
         let bp_event = client.read_event().expect("reads breakpoint event");
         match bp_event {
-            DebugEvent::PausedAtBreakpoint { script_path, line, .. } => {
+            DebugEvent::PausedAtBreakpoint {
+                script_path, line, ..
+            } => {
                 assert_eq!(script_path, "res://scripts/player.gd");
                 assert_eq!(line, 4);
             }
@@ -1073,7 +1569,9 @@ mod tests {
         }
 
         // Resume execution
-        client.send_command(&DebugCommand::Resume).expect("send resume succeeds");
+        client
+            .send_command(&DebugCommand::Resume)
+            .expect("send resume succeeds");
         runtime.poll_debug_ipc_timeout(std::time::Duration::from_millis(500));
         let resume_reply = client.read_event().expect("resume ack succeeds");
         assert!(matches!(resume_reply, DebugEvent::Ack { .. }));
@@ -1088,8 +1586,10 @@ mod tests {
             index: 0,
         };
         let mut root = create_ir_node(root_id, "Cube", "MeshInstance3D");
-        root.properties.insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
-        root.properties.insert("albedo_color".into(), IrValue::Color([0.2, 0.8, 0.4, 1.0]));
+        root.properties
+            .insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
+        root.properties
+            .insert("albedo_color".into(), IrValue::Color([0.2, 0.8, 0.4, 1.0]));
         scene.nodes.insert(root_id, root);
 
         let mut runtime = PlayerRuntime::new(scene);
@@ -1109,7 +1609,8 @@ mod tests {
             index: 0,
         };
         let mut root = create_ir_node(root_id, "Box", "RigidBody3D");
-        root.properties.insert("position".into(), IrValue::Vec3([0.0, 10.0, 0.0]));
+        root.properties
+            .insert("position".into(), IrValue::Vec3([0.0, 10.0, 0.0]));
         scene.nodes.insert(root_id, root);
 
         let mut runtime = PlayerRuntime::new(scene);
@@ -1117,7 +1618,10 @@ mod tests {
         assert!(runtime.is_paused());
 
         let summary = runtime.step_frame(0.016);
-        assert_eq!(summary.tick, 0, "Tick should not advance while paused via step_frame");
+        assert_eq!(
+            summary.tick, 0,
+            "Tick should not advance while paused via step_frame"
+        );
 
         // Manually step one frame
         runtime.step_frame_internal(0.016);
@@ -1137,11 +1641,16 @@ mod tests {
             "script_source".into(),
             IrValue::String("extends Node3D\nvar v = 1\n".into()),
         );
-        root.properties.insert("script_path".into(), IrValue::String("res://scripts/actor.gd".into()));
+        root.properties.insert(
+            "script_path".into(),
+            IrValue::String("res://scripts/actor.gd".into()),
+        );
         scene.nodes.insert(root_id, root);
 
         let mut runtime = PlayerRuntime::new(scene);
-        let addr = runtime.bind_debug_server("127.0.0.1:0").expect("server binds");
+        let addr = runtime
+            .bind_debug_server("127.0.0.1:0")
+            .expect("server binds");
         let mut client = crate::debug_ipc::DebugIpcClient::connect(addr).expect("client connects");
 
         // Hot reload script with new variable
@@ -1154,5 +1663,102 @@ mod tests {
         runtime.poll_debug_ipc_timeout(std::time::Duration::from_millis(500));
         let reply = client.read_event().expect("read reply");
         assert!(matches!(reply, DebugEvent::Ack { .. }));
+    }
+
+    #[test]
+    fn offscreen_unified_hdr_with_rays_house_backends() {
+        use foreplay_render::rays_house::RayBackendKind;
+
+        let mut scene = IrScene::new("UnifiedHdrScene");
+        let floor_id = NodeId {
+            generation: NonZeroU32::new(1).unwrap(),
+            index: 0,
+        };
+        let mut floor = create_ir_node(floor_id, "Floor", "MeshInstance3D");
+        floor
+            .properties
+            .insert("position".into(), IrValue::Vec3([0.0, -0.5, 0.0]));
+        floor
+            .properties
+            .insert("scale".into(), IrValue::Vec3([10.0, 1.0, 10.0]));
+        floor
+            .properties
+            .insert("albedo_color".into(), IrValue::Color([0.8, 0.8, 0.8, 1.0]));
+        floor
+            .properties
+            .insert("cast_shadows".into(), IrValue::Bool(false));
+        scene.nodes.insert(floor_id, floor);
+
+        let cube_id = NodeId {
+            generation: NonZeroU32::new(1).unwrap(),
+            index: 1,
+        };
+        let mut cube = create_ir_node(cube_id, "BlockerCube", "MeshInstance3D");
+        cube.properties
+            .insert("position".into(), IrValue::Vec3([0.0, 1.2, 0.0]));
+        cube.properties
+            .insert("albedo_color".into(), IrValue::Color([0.9, 0.25, 0.2, 1.0]));
+        scene.nodes.insert(cube_id, cube);
+
+        let sun_id = NodeId {
+            generation: NonZeroU32::new(1).unwrap(),
+            index: 2,
+        };
+        let mut sun = create_ir_node(sun_id, "Sun", "DirectionalLight3D");
+        sun.properties
+            .insert("direction".into(), IrValue::Vec3([-0.3, -1.0, -0.2]));
+        sun.properties
+            .insert("light_energy".into(), IrValue::F64(4.0));
+        scene.nodes.insert(sun_id, sun);
+
+        let cam_id = NodeId {
+            generation: NonZeroU32::new(1).unwrap(),
+            index: 3,
+        };
+        let mut cam = create_ir_node(cam_id, "Camera", "Camera3D");
+        cam.properties
+            .insert("position".into(), IrValue::Vec3([0.0, 3.0, 6.0]));
+        cam.properties
+            .insert("target".into(), IrValue::Vec3([0.0, 0.5, 0.0]));
+        scene.nodes.insert(cam_id, cam);
+
+        let mut runtime = PlayerRuntime::new(scene);
+        assert!(!runtime.ray_config().any_enabled());
+
+        // Legacy RGBA path remains backward compatible
+        let legacy = runtime.render_rgba(64, 64).expect("legacy render_rgba");
+        assert_eq!(legacy.rgba8.len(), 64 * 64 * 4);
+
+        for backend in [
+            RayBackendKind::ComputeCwbvh8,
+            RayBackendKind::WgpuRayQuery,
+            RayBackendKind::ComputeCwbvh8,
+        ] {
+            runtime.set_ray_config(UnifiedRayConfig {
+                enable_rt_shadows: true,
+                enable_restir_di: true,
+                enable_rt_gi_bounce: true,
+                enable_foreplay_denoiser: true,
+                enable_foreplay_sr: false,
+                backend,
+                trace_resolution_scale: 0.5,
+                enable_haar_nrc: false,
+                enable_restir_pg: false,
+                enable_dgf_clusters: false,
+            });
+            let out = runtime
+                .render_offscreen_unified_hdr(64, 64)
+                .expect("unified HDR render succeeds");
+            assert_eq!(out.width, 64);
+            assert_eq!(out.height, 64);
+            assert_eq!(out.rgba8.len(), 64 * 64 * 4);
+            assert_eq!(out.hdr_rgba32f.len(), 64 * 64 * 4);
+            assert!(out.hdr_rgba32f.iter().all(|v| v.is_finite()));
+            if runtime.render_device.is_hardware_accelerated() {
+                assert!(out.used_hardware_gpu);
+                assert!(out.rt_backend_used.is_some());
+                assert!(out.rt_vram_bytes > 0);
+            }
+        }
     }
 }

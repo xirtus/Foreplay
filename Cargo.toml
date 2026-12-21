@@ -4,13 +4,18 @@ members = [
     "crates/foreplay-ir",
     "crates/foreplay-assets",
     "crates/foreplay-core",
+    "crates/foreplay-persona",
+    "crates/super-persona",
     "crates/foreplay-abilities",
     "crates/foreplay-ai",
     "crates/foreplay-rpg",
     "crates/foreplay-sim",
     "crates/foreplay-fps",
+    "crates/foreplay-gameplay",
+    "crates/foreplay-flora",
     "crates/foreplay-platform",
     "crates/foreplay-render",
+    "crates/foreplay-terrain",
     "crates/foreplay-physics",
     "crates/foreplay-audio",
     "crates/foreplay-net",
@@ -36,6 +41,7 @@ repository = "https://github.com/xirtus/Foreplay"
 homepage = "https://sexos.dev"
 
 [workspace.dependencies]
+foreplay-matsynth = { package = "matsynth", git = "https://github.com/xirtus/Matsynth", rev = "daf0bd23dbc0ae10b444f85f3fe440f231559944" }
 # Principle #1 (from 3JSE): Bevy is an upgradable modular substrate, NEVER a fork.
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std", "bevy_reflect"] }
 bevy_reflect = { version = "0.20.1", default-features = false, features = ["std"] }
@@ -82,3 +88,11 @@ missing_debug_implementations = "warn"
 undocumented_unsafe_blocks = "deny"
 dbg_macro = "warn"
 todo = "warn"
+
+# Keep target/debug compact on this 27-crate workspace (avoids ~100GB+ DWARF bloat)
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+debug = 0

@@ -1,0 +1,1 @@
+65.35/67.03 m completed; contacts [1682, 1640]; max lateral 0.319 m; max wheel–collider delta 0.0000013 m; peak travel 0.132 m; Apple M5 (Metal) - Driver:  [IntegratedGpu] / Metal/wgpu30-Unified, 3 draws, 796712 triangles

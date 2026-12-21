@@ -572,7 +572,11 @@ mod tests {
         for step in 0..5 {
             let top = (step + 1) as f32 * 0.20;
             let z_max = -(step as f32) * 0.36;
-            let z_min = if step == 4 { -10.0 } else { -((step + 1) as f32) * 0.36 - 0.6 };
+            let z_min = if step == 4 {
+                -10.0
+            } else {
+                -((step + 1) as f32) * 0.36 - 0.6
+            };
             g.insert(Mat4::IDENTITY, vec3(-1.5, 0., z_min), vec3(1.5, top, z_max))
                 .unwrap();
         }

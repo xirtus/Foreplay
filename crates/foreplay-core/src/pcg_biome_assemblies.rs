@@ -34,7 +34,7 @@ use bevy_math::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::pcg::CatmullRomSpline3D;
-use crate::pcg_graph::PcgPoint;
+use crate::pcg_graph::{PcgPoint, PolylineXzSpatialGrid};
 
 /// Maximum assembly transforms per expanded batch matching UE 5.9
 /// `NANITE_HIERARCHY_MAX_ASSEMBLY_TRANSFORMS` (`(1 << 16) - 1`).
@@ -858,6 +858,188 @@ impl NaniteAssemblyPrefab {
             ],
         }
     }
+
+    /// Built-in `"BotanicalOakCanopy"` preset (trunk, spreading bough crown, root-flare moss,
+    /// and understory fern skirt).
+    #[must_use]
+    pub fn botanical_oak_canopy() -> Self {
+        Self {
+            assembly_id: "BotanicalOakCanopy".into(),
+            default_lod_max_distance: 260.0,
+            parts: vec![
+                NaniteAssemblyPart::leaf(
+                    "OakBarkSkeleton",
+                    4001,
+                    0,
+                    AssemblyTransform::IDENTITY,
+                    280.0,
+                ),
+                NaniteAssemblyPart::leaf(
+                    "OakLeafCanopy",
+                    4002,
+                    1,
+                    AssemblyTransform::from_trs(Vec3::new(0.0, 4.2, 0.0), Quat::IDENTITY, Vec3::ONE),
+                    240.0,
+                ),
+                NaniteAssemblyPart {
+                    spawn_probability: 0.85,
+                    jitter_yaw_rad: std::f32::consts::TAU,
+                    jitter_scale_range: [0.75, 1.3],
+                    ..NaniteAssemblyPart::sub_assembly(
+                        "RootCollarUnderstory",
+                        "UnderstoryFernCluster",
+                        AssemblyTransform::from_trs(
+                            Vec3::new(0.65, 0.0, 0.45),
+                            Quat::IDENTITY,
+                            Vec3::splat(0.8),
+                        ),
+                    )
+                },
+            ],
+        }
+    }
+
+    /// Built-in `"BotanicalAlpinePine"` preset (conifer trunk, snow-shedding whorls, 3-rib needle sprays).
+    #[must_use]
+    pub fn botanical_alpine_pine() -> Self {
+        Self {
+            assembly_id: "BotanicalAlpinePine".into(),
+            default_lod_max_distance: 300.0,
+            parts: vec![
+                NaniteAssemblyPart::leaf(
+                    "PineBarkTrunk",
+                    4011,
+                    0,
+                    AssemblyTransform::IDENTITY,
+                    320.0,
+                ),
+                NaniteAssemblyPart::leaf(
+                    "PineNeedleSprayCrown",
+                    4012,
+                    1,
+                    AssemblyTransform::from_trs(Vec3::new(0.0, 2.0, 0.0), Quat::IDENTITY, Vec3::ONE),
+                    260.0,
+                ),
+                NaniteAssemblyPart {
+                    spawn_probability: 0.7,
+                    jitter_yaw_rad: std::f32::consts::TAU,
+                    jitter_scale_range: [0.7, 1.2],
+                    ..NaniteAssemblyPart::leaf(
+                        "PineConesAndNeedleLitter",
+                        4013,
+                        2,
+                        AssemblyTransform::from_trs(
+                            Vec3::new(0.0, 0.05, 0.0),
+                            Quat::IDENTITY,
+                            Vec3::splat(1.1),
+                        ),
+                        65.0,
+                    )
+                },
+            ],
+        }
+    }
+
+    /// Built-in `"BotanicalCoastalPalm"` preset (curved fibrous trunk + pinnate frond rosette).
+    #[must_use]
+    pub fn botanical_coastal_palm() -> Self {
+        Self {
+            assembly_id: "BotanicalCoastalPalm".into(),
+            default_lod_max_distance: 250.0,
+            parts: vec![
+                NaniteAssemblyPart::leaf(
+                    "PalmRingedTrunk",
+                    4021,
+                    0,
+                    AssemblyTransform::IDENTITY,
+                    260.0,
+                ),
+                NaniteAssemblyPart::leaf(
+                    "PalmPinnateFrondRosette",
+                    4022,
+                    1,
+                    AssemblyTransform::from_trs(Vec3::new(0.0, 8.8, 0.0), Quat::IDENTITY, Vec3::ONE),
+                    230.0,
+                ),
+            ],
+        }
+    }
+
+    /// Built-in `"UnderstoryFernCluster"` preset (multi-frond forest-floor fern rosette + moss patch).
+    #[must_use]
+    pub fn understory_fern_cluster() -> Self {
+        Self {
+            assembly_id: "UnderstoryFernCluster".into(),
+            default_lod_max_distance: 90.0,
+            parts: vec![
+                NaniteAssemblyPart {
+                    jitter_yaw_rad: std::f32::consts::TAU,
+                    jitter_scale_range: [0.8, 1.25],
+                    ..NaniteAssemblyPart::leaf(
+                        "FernFrondRosette",
+                        4031,
+                        0,
+                        AssemblyTransform::IDENTITY,
+                        90.0,
+                    )
+                },
+                NaniteAssemblyPart {
+                    spawn_probability: 0.65,
+                    jitter_yaw_rad: std::f32::consts::TAU,
+                    jitter_scale_range: [0.6, 1.15],
+                    ..NaniteAssemblyPart::leaf(
+                        "ForestFloorMossMat",
+                        4032,
+                        1,
+                        AssemblyTransform::from_trs(
+                            Vec3::new(0.15, 0.02, -0.1),
+                            Quat::IDENTITY,
+                            Vec3::splat(0.9),
+                        ),
+                        55.0,
+                    )
+                },
+            ],
+        }
+    }
+
+    /// Built-in `"RiparianReedCluster"` preset (wetland reeds, cattails, and shoreline moss).
+    #[must_use]
+    pub fn riparian_reed_cluster() -> Self {
+        Self {
+            assembly_id: "RiparianReedCluster".into(),
+            default_lod_max_distance: 85.0,
+            parts: vec![
+                NaniteAssemblyPart {
+                    jitter_yaw_rad: std::f32::consts::TAU,
+                    jitter_scale_range: [0.75, 1.3],
+                    ..NaniteAssemblyPart::leaf(
+                        "RiparianReedStalks",
+                        4041,
+                        0,
+                        AssemblyTransform::IDENTITY,
+                        85.0,
+                    )
+                },
+                NaniteAssemblyPart {
+                    spawn_probability: 0.55,
+                    jitter_yaw_rad: std::f32::consts::TAU,
+                    jitter_scale_range: [0.7, 1.2],
+                    ..NaniteAssemblyPart::leaf(
+                        "CattailInflorescence",
+                        4042,
+                        1,
+                        AssemblyTransform::from_trs(
+                            Vec3::new(-0.18, 0.0, 0.14),
+                            Quat::IDENTITY,
+                            Vec3::splat(0.95),
+                        ),
+                        70.0,
+                    )
+                },
+            ],
+        }
+    }
 }
 
 /// Catalog of named [`NaniteAssemblyPrefab`] definitions.
@@ -873,13 +1055,31 @@ impl NaniteAssemblyCatalog {
         Self::default()
     }
 
-    /// Creates a catalog pre-loaded with `"CliffOutcropAssembly"` and `"ColonialArcadePillar"`.
+    /// Creates a catalog pre-loaded with architectural, cliff, and botanical tree/understory presets.
     #[must_use]
     pub fn with_default_presets() -> Self {
         let mut catalog = Self::new();
         catalog.register(NaniteAssemblyPrefab::cliff_outcrop_assembly());
         catalog.register(NaniteAssemblyPrefab::colonial_arcade_pillar());
+        catalog.register_botanical_presets();
         catalog
+    }
+
+    /// Creates a catalog pre-loaded with botanical tree and understory presets.
+    #[must_use]
+    pub fn with_botanical_presets() -> Self {
+        let mut catalog = Self::new();
+        catalog.register_botanical_presets();
+        catalog
+    }
+
+    /// Registers all built-in botanical tree and understory assembly presets.
+    pub fn register_botanical_presets(&mut self) {
+        self.register(NaniteAssemblyPrefab::botanical_oak_canopy());
+        self.register(NaniteAssemblyPrefab::botanical_alpine_pine());
+        self.register(NaniteAssemblyPrefab::botanical_coastal_palm());
+        self.register(NaniteAssemblyPrefab::understory_fern_cluster());
+        self.register(NaniteAssemblyPrefab::riparian_reed_cluster());
     }
 
     /// Registers or replaces a prefab by its `assembly_id`.
@@ -1291,6 +1491,7 @@ pub struct PcgWaterRiverSampler {
     node_meta: Vec<WaterSplineNodeMeta>,
     pub config: WaterClassificationConfig,
     samples: Vec<RiverPolylineSample>,
+    spatial_grid: PolylineXzSpatialGrid,
 }
 
 impl PcgWaterRiverSampler {
@@ -1314,12 +1515,19 @@ impl PcgWaterRiverSampler {
 
         let spline = CatmullRomSpline3D::new(control_points, is_closed);
         let samples = Self::build_samples(&spline, &node_meta, is_closed, config.sample_step_m);
+        let segments: Vec<(Vec3, Vec3)> = samples
+            .windows(2)
+            .map(|w| (w[0].position, w[1].position))
+            .collect();
+        let grid_cell = config.wetness_falloff_distance_m.max(4.0);
+        let spatial_grid = PolylineXzSpatialGrid::from_segments(segments, grid_cell);
 
         Self {
             spline,
             node_meta,
             config,
             samples,
+            spatial_grid,
         }
     }
 
@@ -1465,42 +1673,9 @@ impl PcgWaterRiverSampler {
     }
 
     fn project_onto_river(&self, p: Vec3) -> (f32, f32, Vec3, WaterSplineNodeMeta) {
-        let mut best_dist_sq = f32::INFINITY;
-        let mut best_seg_idx = 0_usize;
-        let mut best_t = 0.0_f32;
-
-        for (seg_idx, pair) in self.samples.windows(2).enumerate() {
-            let a = pair[0].position;
-            let b = pair[1].position;
-            let (t, d_sq) = if self.config.use_2d_xz_distance {
-                let abx = b.x - a.x;
-                let abz = b.z - a.z;
-                let len_sq = abx * abx + abz * abz;
-                let t = if len_sq > 1e-8 {
-                    (((p.x - a.x) * abx + (p.z - a.z) * abz) / len_sq).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let dx = p.x - (a.x + abx * t);
-                let dz = p.z - (a.z + abz * t);
-                (t, dx * dx + dz * dz)
-            } else {
-                let ab = b - a;
-                let len_sq = ab.length_squared();
-                let t = if len_sq > 1e-8 {
-                    ((p - a).dot(ab) / len_sq).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                (t, p.distance_squared(a + ab * t))
-            };
-
-            if d_sq < best_dist_sq {
-                best_dist_sq = d_sq;
-                best_seg_idx = seg_idx;
-                best_t = t;
-            }
-        }
+        let (best_seg_idx, best_t, best_dist_sq) =
+            self.spatial_grid
+                .nearest_segment(p, self.config.use_2d_xz_distance);
 
         let s0 = self.samples[best_seg_idx];
         let s1 = self.samples[best_seg_idx + 1];
@@ -1769,6 +1944,7 @@ pub struct ProceduralRiverGenerator {
     stations: Vec<RiverCrossSectionStation>,
     plunge_pool_anchors: Vec<PlungePoolAnchor>,
     crossing_candidates: Vec<RiverCrossingCandidate>,
+    spatial_grid: PolylineXzSpatialGrid,
 }
 
 impl ProceduralRiverGenerator {
@@ -1795,6 +1971,9 @@ impl ProceduralRiverGenerator {
         let stations = Self::sample_stations(&spline, &node_meta, is_closed, &config);
         let plunge_pool_anchors = Self::detect_plunge_pools(&stations, &config);
         let crossing_candidates = Self::detect_crossings(&stations, &config);
+        let segments: Vec<(Vec3, Vec3)> = stations.windows(2).map(|w| (w[0].pos, w[1].pos)).collect();
+        let spatial_grid =
+            PolylineXzSpatialGrid::from_segments(segments, config.bank_shoulder_width_m.max(4.0));
 
         Self {
             spline,
@@ -1803,6 +1982,7 @@ impl ProceduralRiverGenerator {
             stations,
             plunge_pool_anchors,
             crossing_candidates,
+            spatial_grid,
         }
     }
 
@@ -1904,30 +2084,8 @@ impl ProceduralRiverGenerator {
             };
         }
 
-        let mut best_dist_sq = f32::INFINITY;
-        let mut best_seg_idx = 0_usize;
-        let mut best_t = 0.0_f32;
-
-        for (seg_idx, pair) in self.stations.windows(2).enumerate() {
-            let a = pair[0].pos;
-            let b = pair[1].pos;
-            let abx = b.x - a.x;
-            let abz = b.z - a.z;
-            let len_sq = abx * abx + abz * abz;
-            let t = if len_sq > 1e-8 {
-                (((x - a.x) * abx + (z - a.z) * abz) / len_sq).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let dx = x - (a.x + abx * t);
-            let dz = z - (a.z + abz * t);
-            let d_sq = dx * dx + dz * dz;
-            if d_sq < best_dist_sq {
-                best_dist_sq = d_sq;
-                best_seg_idx = seg_idx;
-                best_t = t;
-            }
-        }
+        let (best_seg_idx, best_t, best_dist_sq) =
+            self.spatial_grid.nearest_segment(Vec3::new(x, 0.0, z), true);
 
         let s0 = self.stations[best_seg_idx];
         let s1 = self.stations[best_seg_idx + 1];
@@ -2838,5 +2996,38 @@ mod tests {
         // Row 2 (z = 0.0) is centerline -> carved down to 7.0; Row 0 (z = -4.0) is r = 0.8 -> carved < 10.0.
         assert!(grid[2 * 5 + 1] < 7.1);
         assert!(grid[1] < 10.0);
+    }
+
+    #[test]
+    fn botanical_nanite_assembly_catalog_presets_expand_cleanly() {
+        let catalog = NaniteAssemblyCatalog::with_botanical_presets();
+        let ids = [
+            "BotanicalOakCanopy",
+            "BotanicalAlpinePine",
+            "BotanicalCoastalPalm",
+            "UnderstoryFernCluster",
+            "RiparianReedCluster",
+        ];
+        let placements: Vec<AssemblyScatterPlacement> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| {
+                AssemblyScatterPlacement::from_pcg_point(
+                    PcgPoint {
+                        position: Vec3::new(i as f32 * 12.0, 0.0, 0.0),
+                        seed: 100 + i as u64,
+                        ..Default::default()
+                    },
+                    id,
+                )
+            })
+            .collect();
+        let batch = expand_nanite_assemblies(
+            &placements,
+            &catalog,
+            &AssemblyExpansionConfig::default(),
+        );
+        assert_eq!(batch.skipped_points, 0);
+        assert!(batch.total_instances >= 8);
     }
 }

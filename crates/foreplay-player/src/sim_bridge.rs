@@ -244,7 +244,12 @@ impl HyperSimBridgeBuilder {
 
     /// Adds a named chest entity to spawn during build.
     #[must_use]
-    pub fn with_chest(mut self, name: impl Into<String>, max_slots: usize, max_weight: f64) -> Self {
+    pub fn with_chest(
+        mut self,
+        name: impl Into<String>,
+        max_slots: usize,
+        max_weight: f64,
+    ) -> Self {
         self.chests.push((name.into(), max_slots, max_weight));
         self
     }
@@ -426,12 +431,7 @@ impl HyperSimBridge {
                 successor_activated = true;
             }
 
-            assert_survival_parity(
-                &bridge,
-                player,
-                &reference,
-                &format!("tick {}", tick + 1),
-            )?;
+            assert_survival_parity(&bridge, player, &reference, &format!("tick {}", tick + 1))?;
         }
 
         let final_meters = spec
@@ -443,10 +443,7 @@ impl HyperSimBridge {
                     .map(|v| (m.name.clone(), v))
             })
             .collect();
-        let final_active_effects = bridge
-            .active_effect_names(player)
-            .into_iter()
-            .collect();
+        let final_active_effects = bridge.active_effect_names(player).into_iter().collect();
         let digest = bridge.digest();
 
         Ok(SurvivalDiffReport {
@@ -937,7 +934,10 @@ impl LiveSurvivalKernel {
     #[must_use]
     pub fn meter(&self, meter: &str) -> Option<(f64, f64)> {
         let &id = self.bridge.meter_ids.get(meter)?;
-        let val = self.bridge.survival_meters(self.bridge.player_id)?.get(id)?;
+        let val = self
+            .bridge
+            .survival_meters(self.bridge.player_id)?
+            .get(id)?;
         let max = self
             .bridge
             .world
@@ -979,11 +979,7 @@ impl LiveSurvivalKernel {
         let schema = self.bridge.world.world().resource::<SurvivalSchema>();
         ages.ages
             .iter()
-            .map(|&(id, _)| {
-                schema
-                    .effect_rules(id)
-                    .map_or(1.0, |r| r.speed_multiplier)
-            })
+            .map(|&(id, _)| schema.effect_rules(id).map_or(1.0, |r| r.speed_multiplier))
             .product::<f64>()
             .clamp(0.0, 2.0) as f32
     }
@@ -1080,9 +1076,7 @@ impl LiveSurvivalKernel {
     ) -> Vec<String> {
         let mapped_changes: Vec<(MeterId, f64)> = changes
             .iter()
-            .filter_map(|&(name, delta)| {
-                self.bridge.meter_ids.get(name).map(|&id| (id, delta))
-            })
+            .filter_map(|&(name, delta)| self.bridge.meter_ids.get(name).map(|&id| (id, delta)))
             .collect();
         let mapped_end: Vec<EffectId> = end
             .iter()
@@ -1509,7 +1503,13 @@ pub fn run_inventory_differential_check(
         .map_err(|e| format!("ref transfer add failed: {e}"))?;
 
     assert_inventory_parity(&bridge, player, &ref_player, primary_item, "player post-A")?;
-    assert_inventory_parity(&bridge, chest_a, &ref_chest_a, primary_item, "chest_a post-A")?;
+    assert_inventory_parity(
+        &bridge,
+        chest_a,
+        &ref_chest_a,
+        primary_item,
+        "chest_a post-A",
+    )?;
 
     // Attempt over-weight chest_a -> chest_b transfer (6 units > 5 unit weight cap on chest_b).
     let over_b = 6u32.min(move_to_a);
@@ -1562,8 +1562,20 @@ pub fn run_inventory_differential_check(
         .add_item(primary_item, valid_b, &workshop.catalog)
         .map_err(|e| format!("ref chest_b add failed: {e}"))?;
 
-    assert_inventory_parity(&bridge, chest_a, &ref_chest_a, primary_item, "chest_a post-B")?;
-    assert_inventory_parity(&bridge, chest_b, &ref_chest_b, primary_item, "chest_b post-B")?;
+    assert_inventory_parity(
+        &bridge,
+        chest_a,
+        &ref_chest_a,
+        primary_item,
+        "chest_a post-B",
+    )?;
+    assert_inventory_parity(
+        &bridge,
+        chest_b,
+        &ref_chest_b,
+        primary_item,
+        "chest_b post-B",
+    )?;
 
     // 5. Split stack inside chest_b (split 2 off slot 0 -> 2 slots of 2 each, same total).
     bridge.world.push_inventory_cmd(InventoryCmd::SplitStack {
@@ -1586,9 +1598,7 @@ pub fn run_inventory_differential_check(
         ));
     }
 
-    let player_slots = bridge
-        .inventory(player)
-        .map_or(0, |inv| inv.slots.len());
+    let player_slots = bridge.inventory(player).map_or(0, |inv| inv.slots.len());
     let chest_a_count = bridge.item_count(chest_a, primary_item);
     let chest_b_count = bridge.item_count(chest_b, primary_item);
     let hydrated_items = bridge.item_ids.len();
@@ -1930,9 +1940,7 @@ impl RefSurvivalModel {
             self.active.retain(|(n, _, _)| !def.cancels.contains(n));
         }
         let rem = duration_to_ticks(def.duration_secs, self.hz);
-        let pulse = def
-            .pulse_interval_secs
-            .map(|s| pulse_to_ticks(s, self.hz));
+        let pulse = def.pulse_interval_secs.map(|s| pulse_to_ticks(s, self.hz));
         if let Some(existing) = self.active.iter_mut().find(|(n, _, _)| n == name) {
             *existing = (name.to_owned(), rem, pulse);
         } else {
@@ -1940,7 +1948,13 @@ impl RefSurvivalModel {
         }
     }
 
-    fn drink_water(&mut self, meter: &str, gain: f64, dirty_chance: f64, dirty_effect: &str) -> bool {
+    fn drink_water(
+        &mut self,
+        meter: &str,
+        gain: f64,
+        dirty_chance: f64,
+        dirty_effect: &str,
+    ) -> bool {
         if let Some((def, val)) = self.meters.get_mut(meter) {
             *val = (*val + gain).clamp(def.min, def.max);
         }
@@ -2033,10 +2047,7 @@ pub fn run_survival_differential_check(
         .build(None);
 
     let player = bridge.player_id;
-    let food_id = *bridge
-        .meter_ids
-        .get("Food")
-        .ok_or("missing Food meter")?;
+    let food_id = *bridge.meter_ids.get("Food").ok_or("missing Food meter")?;
     let hydration_id = *bridge
         .meter_ids
         .get("Hydration")
@@ -2475,7 +2486,9 @@ mod tests {
             assert!(kernel.effect_ticks("State Effect.Recovery").is_some());
 
             // 6. Skill scaling and max increase update authoritative SurvivalSchema.
-            kernel.increase_max("Hydration", 25.0).expect("increase_max");
+            kernel
+                .increase_max("Hydration", 25.0)
+                .expect("increase_max");
             assert_eq!(kernel.meter("Hydration").expect("Hydration").1, 125.0);
             kernel.advance_skill(50.0, 0.5, -1.0);
             let [hp_max, hp_regen, stam_drain] = kernel.health_max_regen_stamina_drain();

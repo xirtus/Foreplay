@@ -17,7 +17,7 @@ use std::time::Instant;
 use bevy_math::{Mat4, Vec3};
 
 use crate::gpu_pathtracer::GpuPathTriangle;
-use crate::meshlet::{build_meshlets, Meshlet, MAX_MESHLET_TRIANGLES, MAX_MESHLET_VERTICES};
+use crate::meshlet::{MAX_MESHLET_TRIANGLES, MAX_MESHLET_VERTICES, Meshlet, build_meshlets};
 use crate::sexos_gpu::{Aabb3, Cwbvh8, TlasBlasCache};
 
 /// Default fixed capacity of the GPU meshlet page pool.
@@ -109,11 +109,7 @@ impl DynamicMeshletPagePool {
 
     /// Create a fixed-capacity page pool with explicit per-page meshlet and triangle strides.
     #[must_use]
-    pub fn with_strides(
-        max_pages: u32,
-        meshlets_per_page: u32,
-        triangles_per_page: u32,
-    ) -> Self {
+    pub fn with_strides(max_pages: u32, meshlets_per_page: u32, triangles_per_page: u32) -> Self {
         Self {
             max_pages: max_pages.max(1),
             meshlets_per_page: meshlets_per_page.max(1),
@@ -503,7 +499,12 @@ impl DestructibleWorldMutator {
 
     /// World-space ray query against all active destructible brick `Cwbvh8` BLASes.
     #[must_use]
-    pub fn intersect_world(&self, origin: Vec3, dir: Vec3, max_t: f32) -> Option<(f32, u32, usize)> {
+    pub fn intersect_world(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        max_t: f32,
+    ) -> Option<(f32, u32, usize)> {
         self.accel_cache.intersect_world(origin, dir, max_t)
     }
 
@@ -549,7 +550,10 @@ impl DestructibleWorldMutator {
 
 /// Convert an indexed triangle mesh into world-space [`GpuPathTriangle`]s with face normals.
 #[must_use]
-pub fn triangles_from_indexed_mesh(positions: &[[f32; 3]], indices: &[u32]) -> Vec<GpuPathTriangle> {
+pub fn triangles_from_indexed_mesh(
+    positions: &[[f32; 3]],
+    indices: &[u32],
+) -> Vec<GpuPathTriangle> {
     if positions.is_empty() || indices.len() < 3 {
         return Vec::new();
     }
@@ -681,8 +685,10 @@ fn extract_surface_nets_brick<F: Fn(Vec3) -> f32>(
                         };
                         let o0 = CUBE_CORNERS[c0];
                         let o1 = CUBE_CORNERS[c1];
-                        let p0 = Vec3::new((x + o0[0]) as f32, (y + o0[1]) as f32, (z + o0[2]) as f32);
-                        let p1 = Vec3::new((x + o1[0]) as f32, (y + o1[1]) as f32, (z + o1[2]) as f32);
+                        let p0 =
+                            Vec3::new((x + o0[0]) as f32, (y + o0[1]) as f32, (z + o0[2]) as f32);
+                        let p1 =
+                            Vec3::new((x + o1[0]) as f32, (y + o1[1]) as f32, (z + o1[2]) as f32);
                         accum += p0 + (p1 - p0) * t;
                         crossings += 1;
                     }
@@ -823,7 +829,11 @@ mod tests {
             )
             .unwrap();
         assert_eq!(s2.page_id, 0);
-        assert_eq!(pool.high_water_mark(), 2, "must not grow high-water mark when recycling");
+        assert_eq!(
+            pool.high_water_mark(),
+            2,
+            "must not grow high-water mark when recycling"
+        );
         assert_eq!(pool.recycled_allocations(), 1);
         assert_eq!(pool.free_slot_count(), 0);
     }

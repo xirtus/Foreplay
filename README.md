@@ -20,6 +20,10 @@
 
 ---
 
+> **Building a game or changing the engine?** Start with the
+> [Foreplay AI field guide](docs/ai/README.md): the system lookup table,
+> current pins, and the GAME vs ENGINE R&D contract are written for agents.
+
 ## Why Foreplay?
 
 Modern game engines force you into painful trade-offs: **Unreal Engine 5** takes gigabytes and minutes to recompile; **Unity** locks you into C# GC pauses and proprietary runtime fees; **Godot 4** lacks native GPU path-tracing, integrated 3D sculpting, and AI-verifiable feel loops; and **Bevy** has no visual studio IDE or Godot ecosystem compatibility.
@@ -173,6 +177,12 @@ ring.submit_batch(pushbuf_gpu_va, &batch); // Rings VOLTA_USERMODE_A: 0 kernel s
 ---
 
 ## 30-Second Quick Start
+
+[Foreplay Project Review](docs/PROJECT_REVIEW.md) brings plans, reports, visual evidence, trajectory logs, and current checkout activity into one live dashboard. [Open the local dashboard](http://127.0.0.1:8767/).
+
+For a new Rust game, [start with an editable Foreplay template](docs/FOREPLAY_GAME_STARTER.md).
+The guide lists the existing playable references and the remaining work for
+the all-in-one sandbox.
 
 ```bash
 # 1. Clone the repository

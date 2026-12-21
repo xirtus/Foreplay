@@ -6,8 +6,13 @@ pub mod tabs;
 pub mod theme;
 pub mod transport;
 pub mod bottom_panel;
+pub mod godot_gizmos;
 pub mod locomotion_studio;
 pub mod modals;
+pub mod persona_live_protocol;
+pub mod persona_studio;
+pub mod super_persona_preview;
+pub mod super_persona_session;
 pub mod scene_doc;
 pub mod toolkit_inspectors;
 pub mod widgets;
@@ -132,7 +137,20 @@ pub struct ForeplayEditorApp {
     pub render_device: Option<foreplay_render::WgpuRenderDevice>,
     pub zero_copy_viewport: Option<foreplay_render::ZeroCopyViewportBridge>,
     pub toolkit_panel: toolkit_inspectors::UniversalToolkitPanel,
+    pub persona_studio_panel: persona_studio::PersonaStudioPanel,
+    pub(crate) persona_sandbox: worldcraft::persona_sandbox::PersonaSandbox,
     pub worldcraft: worldcraft::WorldcraftState,
+    pub godot_gizmos: godot_gizmos::GodotGizmosState,
+    pub world_forge_state: crate::tabs::world_forge_dock::WorldForgeDockState,
+    pub(crate) road_tool: crate::worldcraft::road_tool::RoadToolState,
+    pub mandala_graph_state: crate::tabs::mandala_graph::MandalaGraphState,
+    pub spreadsheet_state: crate::tabs::spreadsheet::GeometrySpreadsheetState,
+    pub causal_field_state: crate::tabs::causal_strip::CausalFieldDirectorState,
+    pub(crate) rock_authoring: crate::tabs::rock_forge::RockAuthoringState,
+    pub(crate) rock_terrain: crate::tabs::rock_terrain::RockTerrainAuthoring,
+    pub(crate) rock_cave: crate::tabs::rock_cave::RockCaveAuthoring,
+    pub(crate) terrain_brush: crate::tabs::terrain_brush::TerrainBrushTool,
+    viewport_history_revision: u64,
 }
 
 impl std::fmt::Debug for ForeplayEditorApp {
@@ -145,6 +163,7 @@ impl std::fmt::Debug for ForeplayEditorApp {
             .field("open_scenes_count", &self.open_scenes.len())
             .field("active_modal", &self.active_modal)
             .field("toolkit_panel", &self.toolkit_panel)
+            .field("persona_studio_panel", &self.persona_studio_panel)
             .finish()
     }
 }
@@ -152,8 +171,12 @@ impl std::fmt::Debug for ForeplayEditorApp {
 impl ForeplayEditorApp {
     /// Constructs a new editor app instance for the given project name.
     pub fn new(project_name: impl Into<String>) -> Self {
-        let name_str = project_name.into();
-        let scene = IrScene::new(name_str.clone());
+        Self::from_scene(IrScene::new(project_name), Some("res://scenes/main.fscn".into()))
+    }
+
+    /// Creates the initial editor session around a loaded scene document.
+    pub fn from_scene(scene: IrScene, file_path: Option<String>) -> Self {
+        let name_str = scene.name.clone();
         let session = HarnessSession::new(scene);
 
         let script_sample = r#"class_name SkaterController
@@ -176,7 +199,7 @@ func _physics_process(delta: float) -> void:
 "#
         .to_string();
 
-        let initial_doc = OpenSceneDoc::new(0, IrScene::new(name_str.clone()), Some("res://scenes/main.fscn".into()));
+        let initial_doc = OpenSceneDoc::new(0, IrScene::new(name_str.clone()), file_path);
         let hud_doc = OpenSceneDoc::starter_hud(1);
 
         let mut app = Self {
@@ -244,7 +267,20 @@ func _physics_process(delta: float) -> void:
             render_device: Some(foreplay_render::WgpuRenderDevice::new_or_fallback()),
             zero_copy_viewport: Some(foreplay_render::ZeroCopyViewportBridge::new()),
             toolkit_panel: toolkit_inspectors::UniversalToolkitPanel::new(),
+            persona_studio_panel: persona_studio::PersonaStudioPanel::new(name_str.clone()),
+            persona_sandbox: Default::default(),
             worldcraft: worldcraft::WorldcraftState::default(),
+            godot_gizmos: godot_gizmos::GodotGizmosState::default(),
+            world_forge_state: Default::default(),
+            road_tool: Default::default(),
+            mandala_graph_state: Default::default(),
+            spreadsheet_state: Default::default(),
+            causal_field_state: Default::default(),
+            rock_authoring: Default::default(),
+            rock_terrain: Default::default(),
+            rock_cave: Default::default(),
+            terrain_brush: Default::default(),
+            viewport_history_revision: 0,
         };
 
         let summary = app.adapter_summary();
@@ -271,6 +307,42 @@ func _physics_process(delta: float) -> void:
             .unwrap_or_else(|| "wgpu (High Performance Adapter)".into())
     }
 
+    /// Sets the character offered by Worldcraft's Add Person action.
+    pub fn set_sandbox_person_source(&mut self, path: String) {
+        self.persona_sandbox.default_source = path;
+        self.persona_sandbox.refresh_library();
+    }
+
+    /// Supplies a local character library for the sandbox and its live tools.
+    pub fn set_sandbox_character_library(&mut self, folder: std::path::PathBuf) {
+        self.persona_sandbox.library_folder = Some(folder);
+        self.persona_sandbox.refresh_library();
+    }
+
+    /// Frame an existing Persona instance after loading a scene on launch.
+    pub fn focus_first_sandbox_person(&mut self) {
+        worldcraft::persona_sandbox::focus_first_person(self);
+    }
+
+    /// Place the configured studio starter, or open the importer when it cannot be loaded.
+    pub fn start_sandbox_character_workspace(&mut self) {
+        worldcraft::persona_sandbox::start_character_workspace(self);
+    }
+
+    /// Export the open Foreplay scene and its Persona instances to a new folder.
+    pub fn export_portable_persona_scene(&self, folder: &std::path::Path) -> Result<std::path::PathBuf, String> {
+        worldcraft::persona_sandbox::export_portable_scene(self, folder)
+    }
+
+    /// Starts the opt-in sandbox listener on the local machine.
+    pub fn enable_sandbox_live_controls(&mut self) {
+        self.persona_sandbox.live.request_enable();
+    }
+
+    pub fn set_sandbox_persona_ports(&mut self, osc_port: u16, mcp_port: u16) {
+        self.persona_sandbox.live.set_ports(osc_port, mcp_port);
+    }
+
     /// Obtains a mutable reference to the hardware `WgpuRenderDevice`, initializing if needed.
     pub fn get_render_device(&mut self) -> &mut foreplay_render::WgpuRenderDevice {
         self.render_device
@@ -292,7 +364,25 @@ func _physics_process(delta: float) -> void:
     ///
     /// CRITICAL GOLDEN RULE: All scene mutations MUST route through this method!
     pub fn execute_command(&mut self, cmd: EditorCommand) {
-        self.log(LogLevel::Command, format!("Executed {cmd:?}"));
+        let description = match &cmd {
+            EditorCommand::InsertNode { node } if node.class_name == foreplay_ir::road::ROAD_CLASS => {
+                format!("Insert road {:?} ({})", node.id, node.name)
+            }
+            EditorCommand::RemoveNode { node } if node.class_name == foreplay_ir::road::ROAD_CLASS => {
+                format!("Remove road {:?} ({})", node.id, node.name)
+            }
+            EditorCommand::SetProperty { node_id, key, .. }
+                if key == foreplay_ir::road::ROAD_SPEC_PROPERTY
+                    || key == foreplay_ir::road::ROAD_TERRAIN_PROPERTY =>
+            {
+                format!("Update {key} on road {node_id:?}")
+            }
+            EditorCommand::Batch { label, commands } => {
+                format!("{label} ({} commands)", commands.len())
+            }
+            _ => format!("{cmd:?}"),
+        };
+        self.log(LogLevel::Command, format!("Executed {description}"));
         let tick = self.command_history_count as u64;
         let mut feel_changes = Vec::new();
         let mut pulses = Vec::new();
@@ -329,10 +419,13 @@ func _physics_process(delta: float) -> void:
 
     /// Undoes the last command via `HarnessSession::undo`.
     pub fn undo(&mut self) {
+        let terrain = crate::tabs::terrain_brush::before_history_change(self);
         match self.session.undo() {
             Ok(true) => {
+                self.viewport_history_revision = self.viewport_history_revision.wrapping_add(1);
                 worldcraft::spatial_agent::expire_rollback(self);
                 self.log(LogLevel::Command, "Undo successful (restored previous state)");
+                crate::tabs::terrain_brush::publish_history_change(self, terrain);
             }
             Ok(false) => {
                 self.log(LogLevel::Info, "Undo stack is empty");
@@ -345,10 +438,13 @@ func _physics_process(delta: float) -> void:
 
     /// Redoes the next command via `HarnessSession::redo`.
     pub fn redo(&mut self) {
+        let terrain = crate::tabs::terrain_brush::before_history_change(self);
         match self.session.redo() {
             Ok(true) => {
+                self.viewport_history_revision = self.viewport_history_revision.wrapping_add(1);
                 worldcraft::spatial_agent::expire_rollback(self);
                 self.log(LogLevel::Command, "Redo successful");
+                crate::tabs::terrain_brush::publish_history_change(self, terrain);
             }
             Ok(false) => {
                 self.log(LogLevel::Info, "Redo stack is empty");
@@ -403,6 +499,7 @@ func _physics_process(delta: float) -> void:
 
         if index != self.active_scene_index {
             worldcraft::spatial_agent::expire_rollback(self);
+            self.persona_sandbox.close_character_editor();
             // Node IDs are scoped to a document.
             self.worldcraft.receiver_source = None;
             self.node_dock_state.target_node_id = None;
@@ -907,6 +1004,11 @@ func _physics_process(delta: float) -> void:
 
     /// Renders the entire Foreplay Editor UI (SexOS Dark Glass Worldcraft or Studio Obsidian Pro IDE).
     pub fn render_ui(&mut self, ui: &mut Ui) {
+        worldcraft::persona_live::pump(self, ui.ctx());
+        self.render_ui_contents(ui);
+    }
+
+    fn render_ui_contents(&mut self, ui: &mut Ui) {
         // Apply active theme preset (SexOS Dark Glass when in Worldcraft shell, or user-selected preset in IDE shell)
         let effective_theme = match self.worldcraft.shell {
             worldcraft::WorkspaceShell::Worldcraft => crate::theme::EditorThemePreset::SexOsDarkGlass,
@@ -1010,8 +1112,12 @@ func _physics_process(delta: float) -> void:
 }
 
 impl eframe::App for ForeplayEditorApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        worldcraft::persona_live::pump(self, ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        self.render_ui(ui);
+        self.render_ui_contents(ui);
     }
 }
 
@@ -1473,7 +1579,15 @@ void fragment() {
     #[test]
     fn wave2b_godot_catalog_63_classes_and_node_dock_signals() {
         let catalog = foreplay_ir::builtin_node_catalog();
-        assert_eq!(catalog.len(), 63, "Canonical Godot catalog must have exactly 63 classes");
+        assert!(
+            catalog.len() >= 67,
+            "Canonical catalog must include 63 Godot classes + 4 Wave 28 classes, got {}",
+            catalog.len()
+        );
+        assert!(catalog.contains_key("ClothMesh3D"));
+        assert!(catalog.contains_key("BSplineCloth3D"));
+        assert!(catalog.contains_key("VellumFluid3D"));
+        assert!(catalog.contains_key("CharlieFabricMaterial"));
 
         // Verify key classes exist
         assert!(catalog.contains_key("Node"));

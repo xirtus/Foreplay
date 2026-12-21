@@ -116,7 +116,10 @@ fn live_workgroup_arrays_and_no_texture_bindings() {
         .validate(&module)
         .unwrap();
         assert_eq!(module.entry_points.len(), 1);
-        assert_eq!(module.entry_points[0].workgroup_size, [TILE_SIZE, TILE_SIZE, 1]);
+        assert_eq!(
+            module.entry_points[0].workgroup_size,
+            [TILE_SIZE, TILE_SIZE, 1]
+        );
         let mut layout = Layouter::default();
         layout.update(module.to_ctx()).unwrap();
         let mut live = Vec::new();

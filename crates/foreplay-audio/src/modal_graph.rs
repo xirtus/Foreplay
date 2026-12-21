@@ -17,6 +17,10 @@ use crate::physical_metasound::{
 };
 use crate::spatial3d::AudioListener3D;
 use bevy_math::Vec3;
+use foreplay_core::causal_field::{
+    ResponseCard, ResponseCardId, ResponseEnv, ResponseEvaluation, ResponsePalette,
+    WorldFieldCell32,
+};
 use std::f32::consts::{FRAC_PI_4, TAU};
 
 /// Default audio graph sample rate in Hz (48 kHz studio standard).
@@ -244,6 +248,204 @@ impl AudioMaterialSurface {
     pub fn combined_roughness(self, other: Self) -> f32 {
         (0.5 * (self.contact_roll_roughness() + other.contact_roll_roughness())).clamp(0.05, 1.0)
     }
+
+    /// Map a [`ResponseCardId`] from `foreplay_core::causal_field` onto the closest [`AudioMaterialSurface`].
+    #[must_use]
+    pub const fn from_response_card_id(id: ResponseCardId) -> Self {
+        match id {
+            ResponseCardId::Granite => Self::Stone,
+            ResponseCardId::WetBasalt | ResponseCardId::WetSlush | ResponseCardId::MuddyLoam => {
+                Self::WetAsphalt
+            }
+            ResponseCardId::DryPineNeedles | ResponseCardId::PowderSnow => Self::Foliage,
+            ResponseCardId::DryTimber | ResponseCardId::CharredWood => Self::Wood,
+            ResponseCardId::SeaFoamWater => Self::WaterSplash,
+        }
+    }
+
+    /// Canonical [`ResponseCardId`] associated with this [`AudioMaterialSurface`].
+    #[must_use]
+    pub const fn response_card_id(self) -> ResponseCardId {
+        match self {
+            Self::Wood => ResponseCardId::DryTimber,
+            Self::Stone | Self::Steel | Self::Glass => ResponseCardId::Granite,
+            Self::WaterSplash => ResponseCardId::SeaFoamWater,
+            Self::WetAsphalt => ResponseCardId::WetBasalt,
+            Self::Foliage => ResponseCardId::DryPineNeedles,
+        }
+    }
+
+    /// Resolve the active [`AudioMaterialSurface`] from a live [`WorldFieldCell32`],
+    /// accounting for phase transitions (standing water, mud/slush saturation, charring).
+    #[must_use]
+    pub fn from_causal_cell(cell: &WorldFieldCell32) -> Self {
+        if cell.water_depth_m() > 0.08 || cell.liquid_fraction() > 0.85 {
+            return Self::WaterSplash;
+        }
+        if cell.carbonization() > 0.55 {
+            return Self::Wood;
+        }
+        let base = ResponseCardId::from_u16(cell.response_palette_id())
+            .map_or(Self::Stone, Self::from_response_card_id);
+        if base == Self::Stone && cell.moisture() > 0.65 {
+            Self::WetAsphalt
+        } else {
+            base
+        }
+    }
+
+    /// Calibrated 8-mode spectral partial ratios and quality factors for a [`ResponseCardId`].
+    #[must_use]
+    pub fn modal_modes_for_card(self, card_id: u16) -> [ModalModeSpec; MODAL_MODE_COUNT] {
+        match ResponseCardId::from_u16(card_id) {
+            Some(ResponseCardId::PowderSnow) => [
+                ModalModeSpec { freq_ratio: 1.00, quality_factor: 11.0, amplitude: 0.44 },
+                ModalModeSpec { freq_ratio: 1.54, quality_factor: 9.8, amplitude: 0.36 },
+                ModalModeSpec { freq_ratio: 2.32, quality_factor: 8.6, amplitude: 0.28 },
+                ModalModeSpec { freq_ratio: 3.38, quality_factor: 7.4, amplitude: 0.22 },
+                ModalModeSpec { freq_ratio: 4.75, quality_factor: 6.4, amplitude: 0.16 },
+                ModalModeSpec { freq_ratio: 6.40, quality_factor: 5.5, amplitude: 0.12 },
+                ModalModeSpec { freq_ratio: 8.30, quality_factor: 4.8, amplitude: 0.08 },
+                ModalModeSpec { freq_ratio: 10.60, quality_factor: 4.2, amplitude: 0.05 },
+            ],
+            Some(ResponseCardId::WetSlush) | Some(ResponseCardId::MuddyLoam) => [
+                ModalModeSpec { freq_ratio: 1.00, quality_factor: 8.5, amplitude: 0.50 },
+                ModalModeSpec { freq_ratio: 1.44, quality_factor: 7.2, amplitude: 0.34 },
+                ModalModeSpec { freq_ratio: 2.08, quality_factor: 6.2, amplitude: 0.24 },
+                ModalModeSpec { freq_ratio: 2.90, quality_factor: 5.4, amplitude: 0.17 },
+                ModalModeSpec { freq_ratio: 3.92, quality_factor: 4.6, amplitude: 0.11 },
+                ModalModeSpec { freq_ratio: 5.20, quality_factor: 4.0, amplitude: 0.07 },
+                ModalModeSpec { freq_ratio: 6.80, quality_factor: 3.5, amplitude: 0.04 },
+                ModalModeSpec { freq_ratio: 8.70, quality_factor: 3.0, amplitude: 0.02 },
+            ],
+            Some(ResponseCardId::CharredWood) => [
+                ModalModeSpec { freq_ratio: 1.00, quality_factor: 22.0, amplitude: 0.44 },
+                ModalModeSpec { freq_ratio: 1.78, quality_factor: 19.0, amplitude: 0.36 },
+                ModalModeSpec { freq_ratio: 2.84, quality_factor: 16.0, amplitude: 0.28 },
+                ModalModeSpec { freq_ratio: 4.12, quality_factor: 13.5, amplitude: 0.21 },
+                ModalModeSpec { freq_ratio: 5.65, quality_factor: 11.5, amplitude: 0.15 },
+                ModalModeSpec { freq_ratio: 7.35, quality_factor: 9.8, amplitude: 0.10 },
+                ModalModeSpec { freq_ratio: 9.10, quality_factor: 8.4, amplitude: 0.07 },
+                ModalModeSpec { freq_ratio: 11.20, quality_factor: 7.2, amplitude: 0.04 },
+            ],
+            _ => self.modal_modes(),
+        }
+    }
+
+    /// Evaluate unified zero-WAV CausalField modal synthesis parameters for this explicit
+    /// [`AudioMaterialSurface`] combined with a live [`WorldFieldCell32`] and [`ResponseCard`].
+    #[must_use]
+    pub fn causal_params(
+        self,
+        cell: &WorldFieldCell32,
+        card: &ResponseCard,
+        env: &ResponseEnv,
+    ) -> CausalModalSurfaceParams {
+        let reference_f0_hz =
+            (self.base_frequency_hz() * (0.65 + 0.35 * card.gpu.acoustic_modal[0])).clamp(35.0, 2400.0);
+        build_causal_modal_params(self, reference_f0_hz, cell, card, env)
+    }
+
+    /// Evaluate unified zero-WAV CausalField modal synthesis parameters directly from a
+    /// [`WorldFieldCell32`] and [`ResponsePalette`] (selecting both surface and calibrated `f_{0,0}`).
+    #[must_use]
+    pub fn causal_params_from_cell(
+        cell: &WorldFieldCell32,
+        palette: &ResponsePalette,
+        env: &ResponseEnv,
+    ) -> CausalModalSurfaceParams {
+        let surface = Self::from_causal_cell(cell);
+        let card = palette.get(cell.response_palette_id());
+        let reference_f0_hz = (280.0 * card.gpu.acoustic_modal[0]).clamp(35.0, 2400.0);
+        build_causal_modal_params(surface, reference_f0_hz, cell, card, env)
+    }
+}
+
+/// Zero-WAV CausalField modal & granular crunch parameters derived from
+/// [`WorldFieldCell32`], [`ResponseCard`], and [`ResponseEvaluation`].
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CausalModalSurfaceParams {
+    pub surface: AudioMaterialSurface,
+    pub card_id: u16,
+    pub evaluation: ResponseEvaluation,
+    /// Uncompacted / zero-frost reference fundamental `f_{0,0}` (Hz).
+    pub reference_f0_hz: f32,
+    /// Shifted center fundamental `f_0(comp, T) = f_{0,0} * (0.75 + 0.55 * comp) * (1.0 + 0.35 * frost)`.
+    pub shifted_f0_hz: f32,
+    pub compaction: f32,
+    pub temperature_c: f32,
+    pub frost_stiffness: f32,
+    pub liquid_fraction: f32,
+    pub moisture: f32,
+    pub looseness: f32,
+    pub carbonization: f32,
+    pub crunch_grain_rate: f32,
+    pub hardness: f32,
+    pub roughness: f32,
+}
+
+impl CausalModalSurfaceParams {
+    /// Poisson granular crunch impulse rate `lambda = slip_speed * looseness * crunch_grain_rate`
+    /// (scaled into Hz via [`CAUSAL_CRUNCH_GRAIN_HZ_SCALE`]).
+    #[must_use]
+    pub fn poisson_impulse_rate_hz(&self, slip_speed_mps: f32) -> f32 {
+        ContinuousScrapeState::compute_poisson_crunch_rate_hz(
+            slip_speed_mps,
+            self.looseness,
+            self.crunch_grain_rate,
+        )
+    }
+
+    /// Raw dimensionless Poisson rate product `slip_speed * looseness * crunch_grain_rate`.
+    #[must_use]
+    pub fn raw_poisson_lambda(&self, slip_speed_mps: f32) -> f32 {
+        sanitize_f32(slip_speed_mps, 0.0).max(0.0) * self.looseness * self.crunch_grain_rate
+    }
+}
+
+fn build_causal_modal_params(
+    surface: AudioMaterialSurface,
+    reference_f0_hz: f32,
+    cell: &WorldFieldCell32,
+    card: &ResponseCard,
+    env: &ResponseEnv,
+) -> CausalModalSurfaceParams {
+    let u = cell.unpack_all();
+    let evaluation = card.evaluate(cell, env);
+    let comp = sanitize_f32(u.compaction, 0.5).clamp(0.0, 1.0);
+    let temp = sanitize_f32(u.temperature_c, 15.0);
+    let frost = ((-temp) / 15.0).clamp(0.0, 1.0);
+    let liq = sanitize_f32(u.liquid_fraction, 0.0).clamp(0.0, 1.0);
+    let moist = sanitize_f32(u.moisture, 0.0).clamp(0.0, 1.0);
+    let loose = sanitize_f32(u.looseness, 0.0).clamp(0.0, 1.0);
+    let char_f = sanitize_f32(u.carbonization, 0.0).clamp(0.0, 1.0);
+
+    let shifted_f0_hz = reference_f0_hz * (0.75 + 0.55 * comp) * (1.0 + 0.35 * frost);
+    let crunch_grain_rate = card.gpu.acoustic_modal[3].max(0.0);
+    let hardness =
+        (surface.hardness() * (0.65 + 0.35 * comp + 0.25 * frost) * (1.0 - 0.55 * liq)
+            + 0.20 * char_f)
+            .clamp(0.05, 1.0);
+    let roughness = (surface.contact_roll_roughness() * (0.55 + 0.65 * loose) + 0.25 * char_f)
+        .clamp(0.05, 1.0);
+
+    CausalModalSurfaceParams {
+        surface,
+        card_id: card.id,
+        evaluation,
+        reference_f0_hz,
+        shifted_f0_hz,
+        compaction: comp,
+        temperature_c: temp,
+        frost_stiffness: frost,
+        liquid_fraction: liq,
+        moisture: moist,
+        looseness: loose,
+        carbonization: char_f,
+        crunch_grain_rate,
+        hardness,
+        roughness,
+    }
 }
 
 /// Rigid-body physics collision and continuous contact telemetry routed into [`ModalAudioGraph`].
@@ -299,6 +501,10 @@ pub enum AudioNodeKind {
     MasterLimiter,
 }
 
+/// Scale factor converting dimensionless `slip_speed * looseness * crunch_grain_rate`
+/// into real-time 48 kHz granular crunch impulse rate in Hz.
+pub const CAUSAL_CRUNCH_GRAIN_HZ_SCALE: f32 = 45.0;
+
 /// Dual-body modal impact voice wrapping two [`ModalResonatorBank`] instances.
 #[derive(Clone, Debug)]
 struct ModalImpactVoiceState {
@@ -347,6 +553,64 @@ impl ModalImpactVoiceState {
 
         self.bank_a.trigger_impact(vel, scale_a);
         self.bank_b.trigger_impact(vel * 0.65, scale_b);
+    }
+
+    fn trigger_causal(&mut self, params: &CausalModalSurfaceParams, strike_velocity: f32) {
+        let vel = sanitize_f32(strike_velocity, 0.0).clamp(0.0, 1.0);
+        if vel <= 1e-5 {
+            return;
+        }
+        self.surface_a = params.surface;
+        self.surface_b = params.surface;
+        let specs = params.surface.modal_modes_for_card(params.card_id);
+        self.bank_a.trigger_causal_impact(
+            params.reference_f0_hz,
+            &specs,
+            params.compaction,
+            params.temperature_c,
+            params.liquid_fraction,
+            params.evaluation.wetness,
+            params.evaluation.q_damp,
+            params.hardness,
+            vel,
+        );
+        self.bank_b.trigger_causal_impact(
+            params.reference_f0_hz * 1.18,
+            &specs,
+            params.compaction,
+            params.temperature_c,
+            params.liquid_fraction,
+            params.evaluation.wetness,
+            params.evaluation.q_damp,
+            params.hardness,
+            vel * 0.55,
+        );
+    }
+
+    fn update_causal(&mut self, params: &CausalModalSurfaceParams, brightness: f32) {
+        self.surface_a = params.surface;
+        self.surface_b = params.surface;
+        let specs = params.surface.modal_modes_for_card(params.card_id);
+        self.bank_a.configure_causal_modes(
+            params.reference_f0_hz,
+            &specs,
+            params.compaction,
+            params.temperature_c,
+            params.liquid_fraction,
+            params.evaluation.wetness,
+            params.evaluation.q_damp,
+            brightness,
+        );
+        self.bank_b.configure_causal_modes(
+            params.reference_f0_hz * 1.18,
+            &specs,
+            params.compaction,
+            params.temperature_c,
+            params.liquid_fraction,
+            params.evaluation.wetness,
+            params.evaluation.q_damp,
+            brightness,
+        );
     }
 
     fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
@@ -404,7 +668,42 @@ impl BandpassMode {
     }
 }
 
-/// Continuous contact friction / rolling asperity synthesizer.
+/// Resolved material coefficients for granular contact audio. A solver can
+/// provide these directly when it integrates a patch over several materials.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CausalScrapeMaterial {
+    pub surface: AudioMaterialSurface,
+    pub card_id: u16,
+    pub reference_f0_hz: f32,
+    pub compaction: f32,
+    pub temperature_c: f32,
+    pub liquid_fraction: f32,
+    pub wetness: f32,
+    pub q_damp: f32,
+    pub looseness: f32,
+    pub crunch_grain_rate: f32,
+    pub roughness: f32,
+}
+
+impl From<&CausalModalSurfaceParams> for CausalScrapeMaterial {
+    fn from(params: &CausalModalSurfaceParams) -> Self {
+        Self {
+            surface: params.surface,
+            card_id: params.card_id,
+            reference_f0_hz: params.reference_f0_hz,
+            compaction: params.compaction,
+            temperature_c: params.temperature_c,
+            liquid_fraction: params.liquid_fraction,
+            wetness: params.evaluation.wetness,
+            q_damp: params.evaluation.q_damp,
+            looseness: params.looseness,
+            crunch_grain_rate: params.crunch_grain_rate,
+            roughness: params.roughness,
+        }
+    }
+}
+
+/// Continuous contact friction, rolling asperity, and CausalField Poisson granular crunch synthesizer.
 #[derive(Clone, Debug)]
 struct ContinuousScrapeState {
     sample_rate: f32,
@@ -415,6 +714,9 @@ struct ContinuousScrapeState {
     grain_phase: f32,
     mode_lo: BandpassMode,
     mode_hi: BandpassMode,
+    causal_bank: ModalResonatorBank,
+    causal_mode: bool,
+    causal_params: Option<CausalScrapeMaterial>,
     rng: DeterministicRng,
 }
 
@@ -429,10 +731,25 @@ impl ContinuousScrapeState {
             grain_phase: 0.0,
             mode_lo: BandpassMode::default(),
             mode_hi: BandpassMode::default(),
+            causal_bank: ModalResonatorBank::new(sample_rate, SurfaceMaterialModalPreset::HollowWood),
+            causal_mode: false,
+            causal_params: None,
             rng: DeterministicRng::new(0x5343_5241_5045_5F31),
         };
         state.reconfigure_filters();
         state
+    }
+
+    #[inline]
+    fn compute_poisson_crunch_rate_hz(
+        slip_speed_mps: f32,
+        looseness: f32,
+        crunch_grain_rate: f32,
+    ) -> f32 {
+        let speed = sanitize_f32(slip_speed_mps, 0.0).max(0.0);
+        let loose = sanitize_f32(looseness, 0.0).clamp(0.0, 1.0);
+        let rate = sanitize_f32(crunch_grain_rate, 0.0).max(0.0);
+        (speed * loose * rate * CAUSAL_CRUNCH_GRAIN_HZ_SCALE).clamp(0.0, 4_000.0)
     }
 
     fn set_contact(
@@ -441,10 +758,45 @@ impl ContinuousScrapeState {
         surface_b: AudioMaterialSurface,
         slide_speed_mps: f32,
     ) {
+        self.causal_mode = false;
         self.surface_a = surface_a;
         self.surface_b = surface_b;
         self.target_speed_mps = sanitize_f32(slide_speed_mps, 0.0).clamp(0.0, 60.0);
         self.reconfigure_filters();
+    }
+
+    fn set_causal_contact(&mut self, params: &CausalModalSurfaceParams, slide_speed_mps: f32) {
+        self.set_scrape_material(params.into(), slide_speed_mps);
+    }
+
+    fn set_scrape_material(&mut self, params: CausalScrapeMaterial, slide_speed_mps: f32) {
+        self.causal_mode = true;
+        self.causal_params = Some(params);
+        self.surface_a = params.surface;
+        self.surface_b = params.surface;
+        self.target_speed_mps = sanitize_f32(slide_speed_mps, 0.0).clamp(0.0, 60.0);
+
+        let vel_norm = (1.0 - (-self.target_speed_mps / 8.0).exp()).clamp(0.0, 1.0);
+        let specs = params.surface.modal_modes_for_card(params.card_id);
+        self.causal_bank.configure_causal_modes(
+            params.reference_f0_hz,
+            &specs,
+            params.compaction,
+            params.temperature_c,
+            params.liquid_fraction,
+            params.wetness,
+            params.q_damp,
+            (0.25 + 0.75 * vel_norm).clamp(0.2, 1.0),
+        );
+
+        let frost = ((-params.temperature_c) / 15.0).clamp(0.0, 1.0);
+        let f_lo = params.reference_f0_hz * (0.75 + 0.55 * params.compaction) * (1.0 + 0.35 * frost);
+        let f_hi = f_lo * specs[2].freq_ratio;
+        let q_scale = 1.0 / (1.0 + 2.8 * params.liquid_fraction);
+        let q_lo = (specs[0].quality_factor * 0.25 * q_scale).clamp(1.2, 18.0);
+        let q_hi = (specs[2].quality_factor * 0.22 * q_scale).clamp(1.2, 16.0);
+        self.mode_lo.configure(f_lo, q_lo, self.sample_rate);
+        self.mode_hi.configure(f_hi, q_hi, self.sample_rate);
     }
 
     fn reconfigure_filters(&mut self) {
@@ -459,30 +811,70 @@ impl ContinuousScrapeState {
     }
 
     fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
-        let roughness = self.surface_a.combined_roughness(self.surface_b);
+        let roughness = if let Some(ref p) = self.causal_params.filter(|_| self.causal_mode) {
+            p.roughness
+        } else {
+            self.surface_a.combined_roughness(self.surface_b)
+        };
         let slew = 0.012_f32;
         let dt = 1.0 / self.sample_rate;
 
         for i in 0..out_l.len() {
             self.smoothed_speed += slew * (self.target_speed_mps - self.smoothed_speed);
             let sample = if self.smoothed_speed > 0.005 {
-                // Monotonic saturating velocity drive in (0.0, 1.0)
                 let vel_norm = 1.0 - (-self.smoothed_speed / 8.0).exp();
-                let grain_rate_hz = 25.0 + self.smoothed_speed * (35.0 + 90.0 * roughness);
-                self.grain_phase += grain_rate_hz * dt;
-                let grain_impulse = if self.grain_phase >= 1.0 {
-                    self.grain_phase -= self.grain_phase.floor();
-                    self.rng.next_bipolar_f32() * (0.45 + 0.55 * roughness)
-                } else {
-                    0.0
-                };
-                let grit = self.rng.next_bipolar_f32() * (0.18 + 0.82 * roughness);
-                let exc = (grit + grain_impulse) * vel_norm;
+                if let Some(params) = self.causal_params.filter(|_| self.causal_mode) {
+                    // Poisson-modulated impulse stream:
+                    // lambda = slip_speed * looseness * crunch_grain_rate
+                    let lambda_hz = Self::compute_poisson_crunch_rate_hz(
+                        self.smoothed_speed,
+                        params.looseness,
+                        params.crunch_grain_rate,
+                    );
+                    let p_impulse = (1.0 - (-lambda_hz * dt).exp()).clamp(0.0, 0.999);
+                    let frost = ((-params.temperature_c) / 15.0).clamp(0.0, 1.0);
+                    let grain_amp = (0.45 + 0.55 * (1.0 - params.liquid_fraction))
+                        * (0.45 + 0.55 * params.compaction + 0.25 * frost);
+                    let poisson_imp = if self.rng.next_unit_f32() < p_impulse {
+                        self.rng.next_bipolar_f32() * grain_amp * 1.85
+                    } else {
+                        0.0
+                    };
+                    let micro_grit = self.rng.next_bipolar_f32()
+                        * (0.08 + 0.32 * params.roughness + 0.14 * params.liquid_fraction);
+                    let exc = (poisson_imp + micro_grit) * vel_norm;
 
-                let r_lo = self.mode_lo.process(exc);
-                let r_hi = self.mode_hi.process(exc);
-                let raw = (0.58 * r_lo + 0.42 * r_hi) * (0.28 + 0.72 * roughness) * vel_norm;
-                raw.tanh().clamp(-1.0, 1.0)
+                    let modal_8 = self.causal_bank.process_sample_with_excitation(exc);
+                    let formant_lo = self.mode_lo.process(exc);
+                    let formant_hi = self.mode_hi.process(exc);
+                    let slush_sheen = (0.55 * formant_lo + 0.45 * formant_hi)
+                        * (0.15 + 0.35 * params.liquid_fraction);
+                    (0.82 * modal_8 + 0.30 * slush_sheen).tanh().clamp(-1.0, 1.0)
+                } else {
+                    // Monotonic saturating velocity drive in (0.0, 1.0)
+                    let grain_rate_hz = 25.0 + self.smoothed_speed * (35.0 + 90.0 * roughness);
+                    self.grain_phase += grain_rate_hz * dt;
+                    let grain_impulse = if self.grain_phase >= 1.0 {
+                        self.grain_phase -= self.grain_phase.floor();
+                        self.rng.next_bipolar_f32() * (0.45 + 0.55 * roughness)
+                    } else {
+                        0.0
+                    };
+                    let grit = self.rng.next_bipolar_f32() * (0.18 + 0.82 * roughness);
+                    let exc = (grit + grain_impulse) * vel_norm;
+
+                    let r_lo = self.mode_lo.process(exc);
+                    let r_hi = self.mode_hi.process(exc);
+                    let raw = (0.58 * r_lo + 0.42 * r_hi) * (0.28 + 0.72 * roughness) * vel_norm;
+                    raw.tanh().clamp(-1.0, 1.0)
+                }
+            } else if self.causal_mode {
+                let tail = self.causal_bank.process_sample_with_excitation(0.0);
+                if tail.abs() < 1e-6 {
+                    0.0
+                } else {
+                    tail
+                }
             } else {
                 0.0
             };
@@ -498,6 +890,61 @@ impl ContinuousScrapeState {
         self.grain_phase = 0.0;
         self.mode_lo.reset();
         self.mode_hi.reset();
+        self.causal_bank.reset();
+    }
+}
+
+/// Continuous excitation from a solved, loaded contact. Set to `None` on loss
+/// of support to silence the lane and clear its resonator tails.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CausalScrapeContact {
+    pub material: CausalScrapeMaterial,
+    pub slip_speed_mps: f32,
+    pub gain: f32,
+}
+
+impl CausalScrapeContact {
+    /// Whether this solved contact can excite continuous feedback.
+    #[must_use]
+    pub fn is_excited(&self) -> bool {
+        self.slip_speed_mps.is_finite() && self.slip_speed_mps > 0.005
+            && self.gain.is_finite() && self.gain > 0.0
+    }
+}
+
+/// Allocation-free mono voice for feeding a native mixer from solved contacts.
+#[derive(Clone, Debug)]
+pub struct CausalScrapeVoice {
+    state: ContinuousScrapeState,
+    contact: Option<CausalScrapeContact>,
+}
+
+impl CausalScrapeVoice {
+    #[must_use]
+    pub fn new(sample_rate: u32, seed: u64) -> Self {
+        let mut state = ContinuousScrapeState::new(sample_rate.max(8_000) as f32);
+        state.rng = DeterministicRng::new(seed);
+        Self { state, contact: None }
+    }
+
+    pub fn set_contact(&mut self, contact: Option<CausalScrapeContact>) {
+        let contact = contact.filter(CausalScrapeContact::is_excited);
+        if contact != self.contact {
+            if let Some(contact) = contact {
+                self.state.set_scrape_material(contact.material, contact.slip_speed_mps);
+            } else {
+                self.state.reset();
+            }
+            self.contact = contact;
+        }
+    }
+
+    pub fn next_sample(&mut self) -> f32 {
+        let Some(contact) = self.contact else { return 0.0; };
+        let mut left = [0.0];
+        let mut right = [0.0];
+        self.state.process(&[0.0], &[0.0], &mut left, &mut right);
+        left[0] * contact.gain.min(1.0)
     }
 }
 
@@ -765,7 +1212,7 @@ impl MasterLimiterState {
 #[derive(Clone, Debug)]
 enum NodeRuntime {
     ModalImpactVoice(Box<ModalImpactVoiceState>),
-    ContinuousScrapeNode(ContinuousScrapeState),
+    ContinuousScrapeNode(Box<ContinuousScrapeState>),
     LowPassOcclusionFilter(LowPassOcclusionState),
     StereoPannerDoppler(StereoPannerDopplerState),
     MasterLimiter(MasterLimiterState),
@@ -922,7 +1369,7 @@ impl ModalAudioGraph {
                 NodeRuntime::ModalImpactVoice(Box::new(ModalImpactVoiceState::new(sr)))
             }
             AudioNodeKind::ContinuousScrapeNode => {
-                NodeRuntime::ContinuousScrapeNode(ContinuousScrapeState::new(sr))
+                NodeRuntime::ContinuousScrapeNode(Box::new(ContinuousScrapeState::new(sr)))
             }
             AudioNodeKind::LowPassOcclusionFilter => {
                 NodeRuntime::LowPassOcclusionFilter(LowPassOcclusionState::new(sr))
@@ -1067,6 +1514,161 @@ impl ModalAudioGraph {
                 }
                 NodeRuntime::MasterLimiter(_) => {}
             }
+        }
+    }
+
+    /// Route a zero-WAV CausalField surface contact across all compatible nodes in the graph:
+    /// - Evaluates [`CausalModalSurfaceParams`] from `(cell, card, env)`
+    /// - Triggers [`AudioNodeKind::ModalImpactVoice`] with compaction/frost-shifted modal
+    ///   frequencies and liquid-damped $Q_n$ on non-zero `impulse_ns`
+    /// - Drives [`AudioNodeKind::ContinuousScrapeNode`] Poisson granular crunch
+    ///   (`lambda = slip_speed * looseness * crunch_grain_rate`) across 8 damped modes
+    /// - Updates [`AudioNodeKind::LowPassOcclusionFilter`] & [`AudioNodeKind::StereoPannerDoppler`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn dispatch_causal_contact(
+        &mut self,
+        cell: &WorldFieldCell32,
+        card: &ResponseCard,
+        env: &ResponseEnv,
+        impulse_ns: f32,
+        slide_speed_mps: f32,
+        world_pos: [f32; 3],
+        occlusion_factor: f32,
+    ) -> CausalModalSurfaceParams {
+        let surface = AudioMaterialSurface::from_causal_cell(cell);
+        let reference_f0_hz = (280.0 * card.gpu.acoustic_modal[0]).clamp(35.0, 2400.0);
+        let params = build_causal_modal_params(surface, reference_f0_hz, cell, card, env);
+        self.apply_causal_contact_params(&params, impulse_ns, slide_speed_mps, world_pos, occlusion_factor);
+        params
+    }
+
+    /// Convenience wrapper over [`Self::dispatch_causal_contact`] that resolves the cell's
+    /// [`ResponseCard`] automatically from [`ResponsePalette`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn dispatch_causal_contact_from_palette(
+        &mut self,
+        cell: &WorldFieldCell32,
+        palette: &ResponsePalette,
+        env: &ResponseEnv,
+        impulse_ns: f32,
+        slide_speed_mps: f32,
+        world_pos: [f32; 3],
+        occlusion_factor: f32,
+    ) -> CausalModalSurfaceParams {
+        let params = AudioMaterialSurface::causal_params_from_cell(cell, palette, env);
+        self.apply_causal_contact_params(&params, impulse_ns, slide_speed_mps, world_pos, occlusion_factor);
+        params
+    }
+
+    /// Continuously update modal center frequencies and $Q_n$ damping during a live phase sweep
+    /// (`PowderSnow -> WetSlush -> FrozenCrust -> CharredWood -> Granite`) without retriggering
+    /// impacts or allocating memory.
+    pub fn update_causal_surface(
+        &mut self,
+        cell: &WorldFieldCell32,
+        card: &ResponseCard,
+        env: &ResponseEnv,
+        slide_speed_mps: f32,
+    ) -> CausalModalSurfaceParams {
+        let surface = AudioMaterialSurface::from_causal_cell(cell);
+        let reference_f0_hz = (280.0 * card.gpu.acoustic_modal[0]).clamp(35.0, 2400.0);
+        let params = build_causal_modal_params(surface, reference_f0_hz, cell, card, env);
+        let vel_norm = (1.0 - (-sanitize_f32(slide_speed_mps, 0.0).max(0.0) / 8.0).exp()).clamp(0.2, 1.0);
+        for node in &mut self.nodes {
+            match &mut node.runtime {
+                NodeRuntime::ModalImpactVoice(voice) => voice.update_causal(&params, vel_norm),
+                NodeRuntime::ContinuousScrapeNode(scrape) => {
+                    scrape.set_causal_contact(&params, slide_speed_mps);
+                }
+                _ => {}
+            }
+        }
+        params
+    }
+
+    /// Continuously update modal center frequencies and $Q_n$ damping from a [`WorldFieldCell32`]
+    /// and [`ResponsePalette`].
+    pub fn update_causal_surface_from_palette(
+        &mut self,
+        cell: &WorldFieldCell32,
+        palette: &ResponsePalette,
+        env: &ResponseEnv,
+        slide_speed_mps: f32,
+    ) -> CausalModalSurfaceParams {
+        let card = palette.get(cell.response_palette_id());
+        self.update_causal_surface(cell, card, env, slide_speed_mps)
+    }
+
+    fn apply_causal_contact_params(
+        &mut self,
+        params: &CausalModalSurfaceParams,
+        impulse_ns: f32,
+        slide_speed_mps: f32,
+        world_pos: [f32; 3],
+        occlusion_factor: f32,
+    ) {
+        let imp = sanitize_f32(impulse_ns, 0.0).max(0.0);
+        let strike_vel = if imp <= 1e-6 {
+            0.0
+        } else {
+            (1.0 - (-imp / 18.0).exp()).clamp(0.0, 1.0)
+        };
+        for node in &mut self.nodes {
+            match &mut node.runtime {
+                NodeRuntime::ModalImpactVoice(voice) => {
+                    if strike_vel > 1e-5 {
+                        voice.trigger_causal(params, strike_vel);
+                    }
+                }
+                NodeRuntime::ContinuousScrapeNode(scrape) => {
+                    scrape.set_causal_contact(params, slide_speed_mps);
+                }
+                NodeRuntime::LowPassOcclusionFilter(occ) => {
+                    occ.set_occlusion(occlusion_factor);
+                }
+                NodeRuntime::StereoPannerDoppler(panner) => {
+                    panner.set_spatial(world_pos, [0.0, 0.0, 0.0]);
+                }
+                NodeRuntime::MasterLimiter(_) => {}
+            }
+        }
+    }
+
+    /// Inspect current 8 modal center frequencies (Hz) for a [`AudioNodeKind::ModalImpactVoice`]
+    /// or [`AudioNodeKind::ContinuousScrapeNode`] node.
+    #[must_use]
+    pub fn node_modal_frequencies_hz(&self, id: AudioNodeId) -> Option<[f32; MODAL_MODE_COUNT]> {
+        let node = self.nodes.get(id.0)?;
+        match &node.runtime {
+            NodeRuntime::ModalImpactVoice(v) => Some(v.bank_a.mode_frequencies_hz()),
+            NodeRuntime::ContinuousScrapeNode(s) => Some(s.causal_bank.mode_frequencies_hz()),
+            _ => None,
+        }
+    }
+
+    /// Inspect current 8 modal quality factors ($Q_n$) for a [`AudioNodeKind::ModalImpactVoice`]
+    /// or [`AudioNodeKind::ContinuousScrapeNode`] node.
+    #[must_use]
+    pub fn node_modal_quality_factors(&self, id: AudioNodeId) -> Option<[f32; MODAL_MODE_COUNT]> {
+        let node = self.nodes.get(id.0)?;
+        match &node.runtime {
+            NodeRuntime::ModalImpactVoice(v) => Some(v.bank_a.mode_quality_factors()),
+            NodeRuntime::ContinuousScrapeNode(s) => Some(s.causal_bank.mode_quality_factors()),
+            _ => None,
+        }
+    }
+
+    /// Inspect current Poisson granular crunch impulse rate (Hz) on a [`AudioNodeKind::ContinuousScrapeNode`].
+    #[must_use]
+    pub fn node_poisson_crunch_rate_hz(&self, id: AudioNodeId) -> Option<f32> {
+        let node = self.nodes.get(id.0)?;
+        match &node.runtime {
+            NodeRuntime::ContinuousScrapeNode(s) => s
+                .causal_params
+                .map(|p| ContinuousScrapeState::compute_poisson_crunch_rate_hz(
+                    s.target_speed_mps, p.looseness, p.crunch_grain_rate,
+                )),
+            _ => None,
         }
     }
 
@@ -1628,6 +2230,200 @@ mod tests {
             assert!(
                 peak > 1e-3 && peak <= 1.0,
                 "surface {surface:?} produced out-of-range peak {peak}"
+            );
+        }
+    }
+
+    #[test]
+    fn causal_phase_sweep_powder_to_wet_slush_to_frozen_crust_shifts_freq_and_q() {
+        use foreplay_core::causal_field::{ActiveTier, FieldCellCoord, WorldField};
+
+        let palette = ResponsePalette::curated_default();
+        let mut field = WorldField::new(1.0);
+        let coord = FieldCellCoord { x: 0, y: 0, z: 0 };
+        let mut snow = WorldFieldCell32::with_card(ResponseCardId::PowderSnow, -8.0);
+        snow.set_active_tier(ActiveTier::Hz30);
+        field.set_cell(coord, snow);
+
+        let mut graph = ModalAudioGraph::new(DEFAULT_SAMPLE_RATE_HZ, 512);
+        let impact = graph.add_node(AudioNodeKind::ModalImpactVoice);
+        let scrape = graph.add_node(AudioNodeKind::ContinuousScrapeNode);
+        let limiter = graph.add_node(AudioNodeKind::MasterLimiter);
+        graph.connect(impact, limiter).unwrap();
+        graph.connect(scrape, limiter).unwrap();
+        graph.set_output_node(limiter).unwrap();
+        graph.compile().unwrap();
+
+        let scratch_ptr = graph.scratch_l.as_ptr();
+        let scratch_cap = graph.scratch_l.capacity();
+
+        // 1. Powder Snow (-8 C, low compaction, low liquid_fraction)
+        let powder_cell = *field.get_cell(coord).unwrap();
+        let env_cold = ResponseEnv {
+            ambient_temp_c: -8.0,
+            ..Default::default()
+        };
+        let p_powder = graph.dispatch_causal_contact_from_palette(
+            &powder_cell,
+            &palette,
+            &env_cold,
+            12.0,
+            6.5,
+            [0.0, 0.0, -1.0],
+            0.0,
+        );
+        let freqs_powder = graph.node_modal_frequencies_hz(scrape).unwrap();
+        let q_powder = graph.node_modal_quality_factors(scrape).unwrap();
+
+        // Verify exact frequency law: f_0 = f_{0,0} * (0.75 + 0.55 * comp) * (1.0 + 0.35 * frost)
+        let expected_frost = (8.0_f32 / 15.0).clamp(0.0, 1.0);
+        let expected_f0_powder = p_powder.reference_f0_hz
+            * (0.75 + 0.55 * powder_cell.compaction())
+            * (1.0 + 0.35 * expected_frost);
+        assert!(
+            (freqs_powder[0] - expected_f0_powder).abs() < 0.25,
+            "powder f0 mismatch: got={}, expected={expected_f0_powder}",
+            freqs_powder[0]
+        );
+        assert!(
+            graph.node_poisson_crunch_rate_hz(scrape).unwrap() > 100.0,
+            "powder snow slip must drive high Poisson crunch rate"
+        );
+
+        let mut out_l = vec![0.0_f32; 512];
+        let mut out_r = vec![0.0_f32; 512];
+        graph.process_block(&mut out_l, &mut out_r).unwrap();
+        assert!(out_l.iter().chain(out_r.iter()).all(|s| s.is_finite()));
+        assert!(rms(&out_l) > 1e-4);
+
+        // 2. Melt PowderSnow -> WetSlush (+12 C)
+        let warm_env = ResponseEnv {
+            ambient_temp_c: 12.0,
+            wind_speed_mps: 8.0,
+            ..Default::default()
+        };
+        for _ in 0..80 {
+            field.step(0.15, &palette, &warm_env);
+        }
+        let slush_cell = *field.get_cell(coord).unwrap();
+        assert_eq!(slush_cell.response_palette_id(), ResponseCardId::WetSlush.as_u16());
+        assert!(slush_cell.liquid_fraction() >= 0.35);
+
+        let p_slush = graph.update_causal_surface_from_palette(&slush_cell, &palette, &warm_env, 6.5);
+        let freqs_slush = graph.node_modal_frequencies_hz(scrape).unwrap();
+        let q_slush = graph.node_modal_quality_factors(scrape).unwrap();
+
+        assert!(
+            q_slush[0] < q_powder[0] * 0.65,
+            "rising liquid_fraction must damp Q_n smoothly: powder_q={}, slush_q={}",
+            q_powder[0],
+            q_slush[0]
+        );
+        assert!(
+            p_slush.shifted_f0_hz < p_powder.shifted_f0_hz,
+            "wet slush f0 ({}) should drop below powder snow f0 ({})",
+            p_slush.shifted_f0_hz,
+            p_powder.shifted_f0_hz
+        );
+        graph.process_block(&mut out_l, &mut out_r).unwrap();
+        assert!(out_l.iter().chain(out_r.iter()).all(|s| s.is_finite()));
+        assert!(rms(&out_l) > 1e-4);
+
+        // 3. Refreeze WetSlush -> FrozenCrust (-18 C)
+        let freeze_env = ResponseEnv {
+            ambient_temp_c: -18.0,
+            wind_speed_mps: 14.0,
+            ..Default::default()
+        };
+        for _ in 0..140 {
+            field.step(0.15, &palette, &freeze_env);
+        }
+        let crust_cell = *field.get_cell(coord).unwrap();
+        assert!(crust_cell.temperature_c() < -5.0);
+        assert!(crust_cell.compaction() > slush_cell.compaction());
+        assert!(crust_cell.liquid_fraction() < slush_cell.liquid_fraction());
+
+        let _p_crust =
+            graph.update_causal_surface_from_palette(&crust_cell, &palette, &freeze_env, 6.5);
+        let freqs_crust = graph.node_modal_frequencies_hz(scrape).unwrap();
+        let q_crust = graph.node_modal_quality_factors(scrape).unwrap();
+
+        assert!(
+            freqs_crust[0] > freqs_slush[0] * 1.35,
+            "frozen crust frost stiffness + compaction must raise modal frequency: slush={}, crust={}",
+            freqs_slush[0],
+            freqs_crust[0]
+        );
+        assert!(
+            q_crust[0] > q_slush[0] * 1.5,
+            "refreezing liquid must restore crisp modal Q: slush_q={}, crust_q={}",
+            q_slush[0],
+            q_crust[0]
+        );
+
+        graph.process_block(&mut out_l, &mut out_r).unwrap();
+        assert!(out_l.iter().chain(out_r.iter()).all(|s| s.is_finite()));
+        assert!(rms(&out_l) > 1e-4);
+
+        // Confirm zero heap reallocations during continuous phase sweep
+        assert_eq!(graph.scratch_l.as_ptr(), scratch_ptr);
+        assert_eq!(graph.scratch_l.capacity(), scratch_cap);
+    }
+
+    #[test]
+    fn causal_zero_wav_48khz_all_five_regimes_finite_non_silent() {
+        let palette = ResponsePalette::curated_default();
+        let env = ResponseEnv::default();
+
+        let mut frozen_crust = WorldFieldCell32::with_card(ResponseCardId::WetSlush, -15.0);
+        frozen_crust.set_liquid_fraction(0.01);
+        frozen_crust.set_compaction(0.88);
+        frozen_crust.set_looseness(0.22);
+
+        let regimes = [
+            ("powder_crunch", WorldFieldCell32::with_card(ResponseCardId::PowderSnow, -6.0)),
+            ("wet_slush_squelch", WorldFieldCell32::with_card(ResponseCardId::WetSlush, 2.0)),
+            ("frozen_crust_crack", frozen_crust),
+            ("charred_timber_snap", WorldFieldCell32::with_card(ResponseCardId::CharredWood, 35.0)),
+            ("bare_rock_click", WorldFieldCell32::with_card(ResponseCardId::Granite, 18.0)),
+        ];
+
+        for (label, cell) in regimes {
+            let mut graph =
+                ModalAudioGraph::default_collision_graph(DEFAULT_SAMPLE_RATE_HZ, 512).unwrap();
+            graph.dispatch_causal_contact_from_palette(
+                &cell,
+                &palette,
+                &env,
+                16.0,
+                5.0,
+                [0.4, 0.0, -1.2],
+                0.0,
+            );
+
+            let mut out_l = vec![0.0_f32; 512];
+            let mut out_r = vec![0.0_f32; 512];
+            let mut mono = Vec::with_capacity(2048);
+            for _ in 0..4 {
+                graph.process_block(&mut out_l, &mut out_r).unwrap();
+                for i in 0..512 {
+                    let l = out_l[i];
+                    let r = out_r[i];
+                    assert!(
+                        l.is_finite() && (-1.0..=1.0).contains(&l),
+                        "{label}: invalid L sample {l}"
+                    );
+                    assert!(
+                        r.is_finite() && (-1.0..=1.0).contains(&r),
+                        "{label}: invalid R sample {r}"
+                    );
+                    mono.push(0.5 * (l + r));
+                }
+            }
+            let level = rms(&mono);
+            assert!(
+                level > 1e-4,
+                "{label} must synthesize audible zero-WAV 48 kHz audio (rms={level})"
             );
         }
     }

@@ -155,7 +155,12 @@ impl GpuFlipParticle {
             c_col0_phase: [0.0, 0.0, 0.0, 0.0],
             c_col1_foam: [0.0, 0.0, 0.0, 0.0],
             c_col2_size: [0.0, 0.0, 0.0, radius_m],
-            meta: [FlipParticlePhase::Liquid as u32, FLIP_FLAG_ACTIVE, seed, 5000],
+            meta: [
+                FlipParticlePhase::Liquid as u32,
+                FLIP_FLAG_ACTIVE,
+                seed,
+                5000,
+            ],
         }
     }
 
@@ -414,11 +419,15 @@ impl FlipGridConfig {
         }
     }
 
+    #[allow(clippy::wrong_self_convention)]
     fn to_uniforms(&self, dt: f32) -> GpuFlipUniforms {
         let [nx, ny, nz] = self.sanitized_dims();
         let [cnx, cny, cnz] = self.coarse_dims();
         let p_count = self.sanitized_particle_count();
-        let phi_rad = self.granular_friction_angle_deg.clamp(5.0, 60.0).to_radians();
+        let phi_rad = self
+            .granular_friction_angle_deg
+            .clamp(5.0, 60.0)
+            .to_radians();
         GpuFlipUniforms {
             dims: [nx, ny, nz, p_count],
             grid_origin: [
@@ -2393,11 +2402,19 @@ impl FluidFlipGpu {
 
         let (bgl_build_sdf, pipe_build_sdf) = make_pipeline(
             "cs_flip_build_sdf",
-            &[bgl_uniform(0), bgl_storage(12, true), bgl_storage(17, false)],
+            &[
+                bgl_uniform(0),
+                bgl_storage(12, true),
+                bgl_storage(17, false),
+            ],
         );
         let (bgl_build_sdf_grad, pipe_build_sdf_grad) = make_pipeline(
             "cs_flip_build_sdf_grad",
-            &[bgl_uniform(0), bgl_storage(17, false), bgl_storage(18, true)],
+            &[
+                bgl_uniform(0),
+                bgl_storage(17, false),
+                bgl_storage(18, true),
+            ],
         );
         let (bgl_clear, pipe_clear_grid) = make_pipeline(
             "cs_flip_clear_grid",
@@ -2545,18 +2562,36 @@ impl FluidFlipGpu {
             label: Some("flip_bg_build_sdf"),
             layout: &bgl_build_sdf,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 12, resource: bed_height_mask_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 17, resource: bed_sdf_tmp_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: bed_height_mask_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 17,
+                    resource: bed_sdf_tmp_buf.as_entire_binding(),
+                },
             ],
         });
         let bg_build_sdf_grad = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("flip_bg_build_sdf_grad"),
             layout: &bgl_build_sdf_grad,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 17, resource: bed_sdf_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 18, resource: bed_sdf_tmp_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 17,
+                    resource: bed_sdf_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 18,
+                    resource: bed_sdf_tmp_buf.as_entire_binding(),
+                },
             ],
         });
 
@@ -2564,13 +2599,34 @@ impl FluidFlipGpu {
             label: Some("flip_bg_clear"),
             layout: &bgl_clear,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: mac_vel_curr_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 6, resource: pressure_0.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 8, resource: cell_density_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 10, resource: cell_flags_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 12, resource: bed_height_mask_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 18, resource: bed_sdf_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: mac_vel_curr_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: pressure_0.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: cell_density_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: cell_flags_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: bed_height_mask_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 18,
+                    resource: bed_sdf_buf.as_entire_binding(),
+                },
             ],
         });
 
@@ -2578,10 +2634,22 @@ impl FluidFlipGpu {
             label: Some("flip_bg_p2g"),
             layout: &bgl_p2g,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: particle_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: mac_accum_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 11, resource: cell_flags_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: particle_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: mac_accum_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: cell_flags_buf.as_entire_binding(),
+                },
             ],
         });
 
@@ -2589,11 +2657,26 @@ impl FluidFlipGpu {
             label: Some("flip_bg_norm"),
             layout: &bgl_norm,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: mac_accum_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: mac_vel_curr_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 8, resource: cell_density_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 10, resource: cell_flags_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: mac_accum_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: mac_vel_curr_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: cell_density_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: cell_flags_buf.as_entire_binding(),
+                },
             ],
         });
 
@@ -2601,10 +2684,22 @@ impl FluidFlipGpu {
             label: Some("flip_bg_build_mac"),
             layout: &bgl_build_mac,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: mac_vel_prev_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: mac_vel_curr_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 11, resource: cell_flags_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: mac_vel_prev_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: mac_vel_curr_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: cell_flags_buf.as_entire_binding(),
+                },
             ],
         });
 
@@ -2612,10 +2707,22 @@ impl FluidFlipGpu {
             label: Some("flip_bg_vorticity"),
             layout: &bgl_vorticity,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: mac_vel_prev_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 11, resource: cell_flags_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 19, resource: vorticity_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: mac_vel_prev_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: cell_flags_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 19,
+                    resource: vorticity_buf.as_entire_binding(),
+                },
             ],
         });
 
@@ -2623,12 +2730,30 @@ impl FluidFlipGpu {
             label: Some("flip_bg_forces"),
             layout: &bgl_forces,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: mac_vel_curr_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: mac_vel_prev_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 11, resource: cell_flags_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 18, resource: bed_sdf_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 20, resource: vorticity_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: mac_vel_curr_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: mac_vel_prev_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: cell_flags_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 18,
+                    resource: bed_sdf_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 20,
+                    resource: vorticity_buf.as_entire_binding(),
+                },
             ],
         });
 
@@ -2636,10 +2761,22 @@ impl FluidFlipGpu {
             label: Some("flip_bg_div"),
             layout: &bgl_div,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: mac_vel_prev_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: mac_vel_curr_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 11, resource: cell_flags_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: mac_vel_prev_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: mac_vel_curr_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: cell_flags_buf.as_entire_binding(),
+                },
             ],
         });
 
@@ -2650,11 +2787,26 @@ impl FluidFlipGpu {
                 label: Some("flip_bg_jacobi"),
                 layout: &bgl_jacobi,
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 5, resource: mac_vel_prev_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 6, resource: pressure_buffers[next].as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 7, resource: pressure_buffers[p].as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 11, resource: cell_flags_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: mac_vel_prev_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: pressure_buffers[next].as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: pressure_buffers[p].as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 11,
+                        resource: cell_flags_buf.as_entire_binding(),
+                    },
                 ],
             })
         });
@@ -2662,44 +2814,104 @@ impl FluidFlipGpu {
             label: Some("flip_bg_pressure_rb"),
             layout: &bgl_rb,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: mac_vel_prev_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 6, resource: pressure_buffers[0].as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 11, resource: cell_flags_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: mac_vel_prev_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: pressure_buffers[0].as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: cell_flags_buf.as_entire_binding(),
+                },
             ],
         });
         let bg_mg_restrict = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("flip_bg_mg_restrict"),
             layout: &bgl_mg_restrict,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: mac_vel_prev_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 7, resource: pressure_buffers[0].as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 11, resource: cell_flags_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 13, resource: coarse_pressure_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 15, resource: coarse_rhs_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 16, resource: coarse_flags_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: mac_vel_prev_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: pressure_buffers[0].as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: cell_flags_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: coarse_pressure_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 15,
+                    resource: coarse_rhs_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 16,
+                    resource: coarse_flags_buf.as_entire_binding(),
+                },
             ],
         });
         let bg_mg_coarse_rb = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("flip_bg_mg_coarse_rb"),
             layout: &bgl_mg_coarse_rb,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 13, resource: coarse_pressure_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 21, resource: coarse_rhs_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 22, resource: coarse_flags_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: coarse_pressure_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 21,
+                    resource: coarse_rhs_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 22,
+                    resource: coarse_flags_buf.as_entire_binding(),
+                },
             ],
         });
         let bg_mg_prolongate = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("flip_bg_mg_prolongate"),
             layout: &bgl_mg_prolongate,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 6, resource: pressure_buffers[0].as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 11, resource: cell_flags_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 14, resource: coarse_pressure_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 22, resource: coarse_flags_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: pressure_buffers[0].as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: cell_flags_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: coarse_pressure_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 22,
+                    resource: coarse_flags_buf.as_entire_binding(),
+                },
             ],
         });
 
@@ -2708,10 +2920,22 @@ impl FluidFlipGpu {
                 label: Some("flip_bg_project"),
                 layout: &bgl_project,
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: mac_vel_curr_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 7, resource: pressure_buffers[p].as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 11, resource: cell_flags_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: mac_vel_curr_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: pressure_buffers[p].as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 11,
+                        resource: cell_flags_buf.as_entire_binding(),
+                    },
                 ],
             })
         });
@@ -2720,14 +2944,38 @@ impl FluidFlipGpu {
             label: Some("flip_bg_g2p"),
             layout: &bgl_g2p,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: particle_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: mac_vel_curr_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: mac_vel_prev_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 9, resource: cell_density_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 11, resource: cell_flags_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 12, resource: bed_height_mask_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 18, resource: bed_sdf_buf.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: particle_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: mac_vel_curr_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: mac_vel_prev_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: cell_density_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: cell_flags_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: bed_height_mask_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 18,
+                    resource: bed_sdf_buf.as_entire_binding(),
+                },
             ],
         });
 
@@ -2862,6 +3110,7 @@ impl FluidFlipGpu {
 
     /// Resample SWE terrain + baked rock heights & `obstacle_mask` from [`GpuFluxCell`]s onto the
     /// narrow-band 3D FLIP `(nx, nz)` bed grid and upload to GPU.
+    #[allow(clippy::too_many_arguments)]
     pub fn sync_bed_from_flux_cells(
         &self,
         queue: &wgpu::Queue,
@@ -2942,7 +3191,10 @@ impl FluidFlipGpu {
             cnz.div_ceil(GRID_WG_Z),
         );
         let cwg_rb_x = cnx.div_ceil(2).div_ceil(GRID_WG_X);
-        let wg_p = self.config.sanitized_particle_count().div_ceil(PARTICLE_WG_SIZE);
+        let wg_p = self
+            .config
+            .sanitized_particle_count()
+            .div_ceil(PARTICLE_WG_SIZE);
         let jacobi_iters = self.config.jacobi_iterations.clamp(2, 64);
 
         // Rebuild smooth 2.5D rock/bed SDF & gradient whenever bed heights changed
@@ -3312,8 +3564,8 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
-    use crate::fluid_flux_gpu::bake_mesh_heights_into_swe_bed;
     use crate::WgpuRenderDevice;
+    use crate::fluid_flux_gpu::bake_mesh_heights_into_swe_bed;
 
     static METAL_GPU_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -3363,7 +3615,9 @@ mod tests {
 
     #[test]
     fn live_metal_fluid_flip_p2g_pressure_g2p_splashes_and_whitewater() {
-        let _gpu_guard = METAL_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _gpu_guard = METAL_GPU_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
             if cfg!(target_os = "macos") {
@@ -3385,7 +3639,8 @@ mod tests {
         // Initialize a dense waterfall column plunging down onto a shallow plunge pool on the bed
         let mut init_particles = Vec::with_capacity(config.particle_count as usize);
         for i in 0..config.particle_count {
-            let hash0 = ((i.wrapping_mul(1664525).wrapping_add(1013904223)) as f32) / u32::MAX as f32;
+            let hash0 =
+                ((i.wrapping_mul(1664525).wrapping_add(1013904223)) as f32) / u32::MAX as f32;
             let hash1 = ((i.wrapping_mul(22695477).wrapping_add(1)) as f32) / u32::MAX as f32;
             let hash2 = ((i.wrapping_mul(1103515245).wrapping_add(12345)) as f32) / u32::MAX as f32;
 
@@ -3424,11 +3679,15 @@ mod tests {
 
         // Warmup then time 12 FLIP substeps on live Metal
         flip.step_substeps(device, queue, 1.0 / 60.0, 3);
-        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
 
         let t0 = Instant::now();
         flip.step_substeps(device, queue, 1.0 / 60.0, 12);
-        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
         let ms_per_step = (t0.elapsed().as_secs_f64() * 1000.0) / 12.0;
 
         // Run an additional 30 steps (~0.5 s total) so waterfall impact erupts & radiates splashes
@@ -3462,8 +3721,14 @@ mod tests {
             final_stats.mean_foam
         );
 
-        assert!(final_stats.all_finite, "All 8192 FLIP particles must remain finite");
-        assert_eq!(final_stats.active_count, DEFAULT_FLIP_PARTICLE_COUNT as usize);
+        assert!(
+            final_stats.all_finite,
+            "All 8192 FLIP particles must remain finite"
+        );
+        assert_eq!(
+            final_stats.active_count,
+            DEFAULT_FLIP_PARTICLE_COUNT as usize
+        );
         assert!(
             final_stats.splashed_count > 100,
             "Plunging particles must impact bed and splash, got {}",
@@ -3474,7 +3739,9 @@ mod tests {
             "Pressure projection must redirect vertical plunge impact radially outward (spread {initial_spread_xz}->{final_spread_xz}, max_radial_v={max_radial_outflow})"
         );
         assert!(
-            whitewater_count > 200 && final_stats.spray_count > 0 && final_stats.foam_count + final_stats.bubble_count > 0,
+            whitewater_count > 200
+                && final_stats.spray_count > 0
+                && final_stats.foam_count + final_stats.bubble_count > 0,
             "Ihmsen whitewater classifier must spawn spray/foam/bubbles on plunge impact (S={}, F={}, B={})",
             final_stats.spray_count,
             final_stats.foam_count,
@@ -3484,7 +3751,9 @@ mod tests {
 
     #[test]
     fn live_metal_fluid_flip_rock_bed_collision_and_buoyancy() {
-        let _gpu_guard = METAL_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _gpu_guard = METAL_GPU_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
             if cfg!(target_os = "macos") {
@@ -3519,7 +3788,9 @@ mod tests {
             (p2, p3, apex),
             (p3, p0, apex),
         ];
-        bake_mesh_heights_into_swe_bed(&mut cells, flux_w, flux_h, dom_x0, dom_z0, flux_dx, &rock_tris);
+        bake_mesh_heights_into_swe_bed(
+            &mut cells, flux_w, flux_h, dom_x0, dom_z0, flux_dx, &rock_tris,
+        );
 
         let config = FlipGridConfig {
             dims: [32, 32, 32],
@@ -3563,7 +3834,10 @@ mod tests {
             stats.all_finite, stats.splashed_count
         );
 
-        assert!(stats.all_finite, "All rock-colliding FLIP particles must remain finite");
+        assert!(
+            stats.all_finite,
+            "All rock-colliding FLIP particles must remain finite"
+        );
         assert!(
             stats.splashed_count > 100 && center_elevated > 5 && max_radial_deflect > 1.5,
             "Falling waterfall particles must collide with and deflect off the baked rock pyramid (splashed={}, elevated={center_elevated}, radial={max_radial_deflect})",

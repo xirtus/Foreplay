@@ -17,3 +17,8 @@ release-secret.txt
 *.viv
 *.big
 *.wad
+
+# Local-only agent/developer settings and Python bytecode caches
+/.codex/
+__pycache__/
+*.pyc

@@ -270,15 +270,23 @@ mod tests {
                 .objects
                 .iter()
                 .enumerate()
-                .find(|(i, o)| matches!(&o.kind, Kind::Bench(tag) if allowed.contains(tag))
-                    && (!s.requires_fuel(*i) || s.store_stock(*i).is_some()))
+                .find(|(i, o)| {
+                    matches!(&o.kind, Kind::Bench(tag) if allowed.contains(tag))
+                        && (!s.requires_fuel(*i) || s.store_stock(*i).is_some())
+                })
                 .map(|(i, _)| i)
                 .unwrap();
             let p = s.objects[bench].pos;
             input(&mut s, p, "use");
             assert_eq!(s.menu, Menu::Craft(Some(bench)));
             if s.requires_fuel(bench) {
-                s.step(p, PlayInput { craft: true, ..Default::default() });
+                s.step(
+                    p,
+                    PlayInput {
+                        craft: true,
+                        ..Default::default()
+                    },
+                );
                 assert_eq!(s.station_fuel(), Some((true, 1., 60.)));
             }
             choose(&mut s, p, &recipe);

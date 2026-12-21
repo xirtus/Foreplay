@@ -91,7 +91,11 @@ impl DecodedMipImage {
             w = nw;
             h = nh;
         }
-        Self { width, height, mips }
+        Self {
+            width,
+            height,
+            mips,
+        }
     }
 }
 
@@ -106,7 +110,9 @@ fn candidate_texture_dirs() -> Vec<PathBuf> {
         if p1.is_dir() {
             dirs.push(p1);
         }
-        let p2 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(r);
+        let p2 = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(r);
         if p2.is_dir() && !dirs.iter().any(|d| d == &p2) {
             dirs.push(p2);
         }
@@ -255,15 +261,16 @@ impl FluidFluxEnvTextures {
         let mut textures = Vec::new();
         let mut loaded_real_count = 0usize;
 
-        let mut load_tex = |label: &str, names: &[&str], srgb: bool, fallback: [u8; 4]| -> TextureView {
-            let img = load_png_with_mips(names, MAX_GPU_TEX_DIM, fallback);
-            if img.width > 1 {
-                loaded_real_count += 1;
-            }
-            let (t, v) = upload_mip_texture(device, queue, label, &img, srgb);
-            textures.push(t);
-            v
-        };
+        let mut load_tex =
+            |label: &str, names: &[&str], srgb: bool, fallback: [u8; 4]| -> TextureView {
+                let img = load_png_with_mips(names, MAX_GPU_TEX_DIM, fallback);
+                if img.width > 1 {
+                    loaded_real_count += 1;
+                }
+                let (t, v) = upload_mip_texture(device, queue, label, &img, srgb);
+                textures.push(t);
+                v
+            };
 
         let cliff_d = load_tex(
             "T_CliffRockTile_03_D",
@@ -301,9 +308,7 @@ impl FluidFluxEnvTextures {
         );
         let sand_detail_n = load_tex(
             "T_Detail_N_01",
-            &[
-                "Demo__Environment__Landscape__Sand__T_Detail_N_01.png",
-            ],
+            &["Demo__Environment__Landscape__Sand__T_Detail_N_01.png"],
             false,
             [128, 128, 255, 255],
         );
@@ -372,9 +377,7 @@ impl FluidFluxEnvTextures {
         );
         let caustics_anim = load_tex(
             "T_CausticsAnimation_01",
-            &[
-                "Surface__Materials__Textures__T_CausticsAnimation_01.png",
-            ],
+            &["Surface__Materials__Textures__T_CausticsAnimation_01.png"],
             false,
             [40, 40, 40, 255],
         );
@@ -427,9 +430,21 @@ struct PbrPropVertex {
 
 impl PbrPropVertex {
     const ATTRIBS: [VertexAttribute; 3] = [
-        VertexAttribute { offset: 0, shader_location: 0, format: VertexFormat::Float32x3 },
-        VertexAttribute { offset: 12, shader_location: 1, format: VertexFormat::Float32x3 },
-        VertexAttribute { offset: 24, shader_location: 2, format: VertexFormat::Float32x2 },
+        VertexAttribute {
+            offset: 0,
+            shader_location: 0,
+            format: VertexFormat::Float32x3,
+        },
+        VertexAttribute {
+            offset: 12,
+            shader_location: 1,
+            format: VertexFormat::Float32x3,
+        },
+        VertexAttribute {
+            offset: 24,
+            shader_location: 2,
+            format: VertexFormat::Float32x2,
+        },
     ];
     const LAYOUT: VertexBufferLayout<'static> = VertexBufferLayout {
         array_stride: std::mem::size_of::<Self>() as u64,
@@ -451,11 +466,31 @@ struct PbrInstanceRaw {
 
 impl PbrInstanceRaw {
     const ATTRIBS: [VertexAttribute; 5] = [
-        VertexAttribute { offset: 0, shader_location: 3, format: VertexFormat::Float32x4 },
-        VertexAttribute { offset: 16, shader_location: 4, format: VertexFormat::Float32x4 },
-        VertexAttribute { offset: 32, shader_location: 5, format: VertexFormat::Float32x4 },
-        VertexAttribute { offset: 48, shader_location: 6, format: VertexFormat::Float32x4 },
-        VertexAttribute { offset: 64, shader_location: 7, format: VertexFormat::Float32x4 },
+        VertexAttribute {
+            offset: 0,
+            shader_location: 3,
+            format: VertexFormat::Float32x4,
+        },
+        VertexAttribute {
+            offset: 16,
+            shader_location: 4,
+            format: VertexFormat::Float32x4,
+        },
+        VertexAttribute {
+            offset: 32,
+            shader_location: 5,
+            format: VertexFormat::Float32x4,
+        },
+        VertexAttribute {
+            offset: 48,
+            shader_location: 6,
+            format: VertexFormat::Float32x4,
+        },
+        VertexAttribute {
+            offset: 64,
+            shader_location: 7,
+            format: VertexFormat::Float32x4,
+        },
     ];
     const LAYOUT: VertexBufferLayout<'static> = VertexBufferLayout {
         array_stride: std::mem::size_of::<Self>() as u64,
@@ -1219,7 +1254,14 @@ pub struct FluidFluxFullPbrProps {
     pub nanite_clusters_hiz_culled: usize,
 }
 
-fn prop_material_spec(mesh_id: u32) -> (&'static [&'static str], &'static [&'static str], [f32; 4], [u8; 4]) {
+fn prop_material_spec(
+    mesh_id: u32,
+) -> (
+    &'static [&'static str],
+    &'static [&'static str],
+    [f32; 4],
+    [u8; 4],
+) {
     // Returns (albedo_candidates, normal_candidates, tint_and_flags, fallback_albedo_rgba)
     // flags: 1.0 = photoscan rock (moss/wetness/roughness-in-alpha), 2.0 = foliage, 0.0 = generic
     match mesh_id {
@@ -1260,26 +1302,51 @@ fn prop_material_spec(mesh_id: u32) -> (&'static [&'static str], &'static [&'sta
             [76, 78, 74, 215],
         ),
         101 | 102 => (
-            &["Demo__Environment__Palm__T_PalmTree_D.png", "103_T_PalmTree_D.png"],
-            &["Demo__Environment__Palm__T_PalmTree_N.png", "104_T_PalmTree_N.png"],
+            &[
+                "Demo__Environment__Palm__T_PalmTree_D.png",
+                "103_T_PalmTree_D.png",
+            ],
+            &[
+                "Demo__Environment__Palm__T_PalmTree_N.png",
+                "104_T_PalmTree_N.png",
+            ],
             [1.0, 1.0, 1.0, 2.0],
             [52, 94, 38, 255],
         ),
         115 => (
-            &["Demo__Environment__Plant__Meshes__T_PlantLeaf_D.png", "116_T_PlantLeaf_D.png"],
-            &["Demo__Environment__Plant__Meshes__T_PlantLeaf_N.png", "117_T_PlantLeaf_N.png"],
+            &[
+                "Demo__Environment__Plant__Meshes__T_PlantLeaf_D.png",
+                "116_T_PlantLeaf_D.png",
+            ],
+            &[
+                "Demo__Environment__Plant__Meshes__T_PlantLeaf_N.png",
+                "117_T_PlantLeaf_N.png",
+            ],
             [1.0, 1.0, 1.0, 2.0],
             [48, 92, 36, 255],
         ),
         29 => (
-            &["Demo__Environment__Boat__Mesh__T_Boat_A.png", "30_T_Boat_A.png", "Demo__Environment__Boat__Mesh__T_Wood_D.png"],
-            &["Demo__Environment__Boat__Mesh__T_Wood_N.png", "32_T_Wood_N.png"],
+            &[
+                "Demo__Environment__Boat__Mesh__T_Boat_A.png",
+                "30_T_Boat_A.png",
+                "Demo__Environment__Boat__Mesh__T_Wood_D.png",
+            ],
+            &[
+                "Demo__Environment__Boat__Mesh__T_Wood_N.png",
+                "32_T_Wood_N.png",
+            ],
             [1.85, 1.38, 0.08, 0.0],
             [245, 205, 32, 255],
         ),
         40 => (
-            &["Demo__Environment__Crate__Mesh__T_WoodPlank.png", "41_T_WoodPlank.png"],
-            &["Demo__Environment__Crate__Mesh__T_WoodPlank_N.png", "42_T_WoodPlank_N.png"],
+            &[
+                "Demo__Environment__Crate__Mesh__T_WoodPlank.png",
+                "41_T_WoodPlank.png",
+            ],
+            &[
+                "Demo__Environment__Crate__Mesh__T_WoodPlank_N.png",
+                "42_T_WoodPlank_N.png",
+            ],
             [1.0, 1.0, 1.0, 0.0],
             [110, 76, 46, 255],
         ),
@@ -1647,7 +1714,11 @@ impl FluidFluxFullPbrProps {
 
         let nanite_shadow_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("FluidFlux Nanite Props Shadow PL"),
-            bind_group_layouts: &[Some(&shadow_frame_bgl), Some(&mat_bgl), Some(&nanite_pull_bgl)],
+            bind_group_layouts: &[
+                Some(&shadow_frame_bgl),
+                Some(&mat_bgl),
+                Some(&nanite_pull_bgl),
+            ],
             immediate_size: 0,
         });
         let nanite_shadow_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
@@ -1856,9 +1927,18 @@ impl FluidFluxFullPbrProps {
             label: Some(&format!("FluidFlux Mesh {mesh_id} Mat BG")),
             layout: &self.mat_bgl,
             entries: &[
-                BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&albedo_view) },
-                BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&normal_view) },
-                BindGroupEntry { binding: 2, resource: BindingResource::Sampler(&self.pbr_sampler) },
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(&albedo_view),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(&normal_view),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::Sampler(&self.pbr_sampler),
+                },
             ],
         });
 
@@ -1876,13 +1956,8 @@ impl FluidFluxFullPbrProps {
                 max_lod_levels: 4,
                 ..ClusterBuildConfig::default()
             };
-            let clustered = ClusterDagBuilder::build_with_config(
-                &build_cfg,
-                positions,
-                normals,
-                uvs,
-                indices,
-            );
+            let clustered =
+                ClusterDagBuilder::build_with_config(&build_cfg, positions, normals, uvs, indices);
             let vb_storage = device.create_buffer_init(&BufferInitDescriptor {
                 label: Some(&format!("Nanite Mesh {mesh_id} Storage VB")),
                 contents: bytemuck::cast_slice(&clustered.vertices),
@@ -1948,13 +2023,16 @@ impl FluidFluxFullPbrProps {
     pub fn push_instance(&mut self, mesh_id: u32, model: Mat4) {
         let (_, _, tint_flags, _) = prop_material_spec(mesh_id);
         let cols = model.to_cols_array_2d();
-        self.queued_instances.entry(mesh_id).or_default().push(PbrInstanceRaw {
-            col0: cols[0],
-            col1: cols[1],
-            col2: cols[2],
-            col3: cols[3],
-            tint_flags,
-        });
+        self.queued_instances
+            .entry(mesh_id)
+            .or_default()
+            .push(PbrInstanceRaw {
+                col0: cols[0],
+                col1: cols[1],
+                col2: cols[2],
+                col3: cols[3],
+                tint_flags,
+            });
         self.queued_models
             .entry(mesh_id)
             .or_default()
@@ -1979,7 +2057,12 @@ impl FluidFluxFullPbrProps {
             light_view_proj: light_view_proj.to_cols_array_2d(),
             eye_time: [eye.x, eye.y, eye.z, time_s],
             sun_water_y: [sun_dir.x, sun_dir.y, sun_dir.z, water_y],
-            wf_spray_pos: [wf_spray_pos.x, wf_spray_pos.y, wf_spray_pos.z, wf_spray_radius],
+            wf_spray_pos: [
+                wf_spray_pos.x,
+                wf_spray_pos.y,
+                wf_spray_pos.z,
+                wf_spray_radius,
+            ],
             mat_params: [0.0022, 1.0 / (SHADOW_MAP_SIZE as f32), 0.0014, 0.0],
             flux_wet_domain: self.flux_wet_domain,
             flux_wet_meta: self.flux_wet_meta,
@@ -2057,20 +2140,44 @@ impl FluidFluxFullPbrProps {
                     label: Some(&format!("Nanite Mesh {mesh_id} Pull BG")),
                     layout: &self.nanite_pull_bgl,
                     entries: &[
-                        BindGroupEntry { binding: 0, resource: asset.vb_storage.as_entire_binding() },
-                        BindGroupEntry { binding: 1, resource: asset.ib_storage.as_entire_binding() },
-                        BindGroupEntry { binding: 2, resource: culler.instances_buffer().as_entire_binding() },
-                        BindGroupEntry { binding: 3, resource: culler.visible_draws_buffer().as_entire_binding() },
+                        BindGroupEntry {
+                            binding: 0,
+                            resource: asset.vb_storage.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 1,
+                            resource: asset.ib_storage.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 2,
+                            resource: culler.instances_buffer().as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 3,
+                            resource: culler.visible_draws_buffer().as_entire_binding(),
+                        },
                     ],
                 });
                 let shadow_pull_bg = device.create_bind_group(&BindGroupDescriptor {
                     label: Some(&format!("Nanite Mesh {mesh_id} Shadow Pull BG")),
                     layout: &self.nanite_pull_bgl,
                     entries: &[
-                        BindGroupEntry { binding: 0, resource: asset.vb_storage.as_entire_binding() },
-                        BindGroupEntry { binding: 1, resource: asset.ib_storage.as_entire_binding() },
-                        BindGroupEntry { binding: 2, resource: shadow_culler.instances_buffer().as_entire_binding() },
-                        BindGroupEntry { binding: 3, resource: shadow_culler.visible_draws_buffer().as_entire_binding() },
+                        BindGroupEntry {
+                            binding: 0,
+                            resource: asset.vb_storage.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 1,
+                            resource: asset.ib_storage.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 2,
+                            resource: shadow_culler.instances_buffer().as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 3,
+                            resource: shadow_culler.visible_draws_buffer().as_entire_binding(),
+                        },
                     ],
                 });
                 batch.nanite_active = Some(NaniteActiveCuller {
@@ -2104,7 +2211,12 @@ impl FluidFluxFullPbrProps {
             light_view_proj: light_view_proj.to_cols_array_2d(),
             eye_time: [eye.x, eye.y, eye.z, time_s],
             sun_water_y: [sun_dir.x, sun_dir.y, sun_dir.z, water_y],
-            wf_spray_pos: [wf_spray_pos.x, wf_spray_pos.y, wf_spray_pos.z, wf_spray_radius],
+            wf_spray_pos: [
+                wf_spray_pos.x,
+                wf_spray_pos.y,
+                wf_spray_pos.z,
+                wf_spray_radius,
+            ],
             mat_params: [0.0022, 1.0 / (SHADOW_MAP_SIZE as f32), 0.0014, 0.0],
             flux_wet_domain: self.flux_wet_domain,
             flux_wet_meta: self.flux_wet_meta,
@@ -2113,7 +2225,13 @@ impl FluidFluxFullPbrProps {
     }
 
     /// Fast per-frame update for lightweight dynamic instanced meshes (e.g. buoyant boat, swimming fish school).
-    pub fn update_dynamic_instances(&mut self, device: &Device, queue: &Queue, mesh_id: u32, models: &[Mat4]) {
+    pub fn update_dynamic_instances(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        mesh_id: u32,
+        models: &[Mat4],
+    ) {
         let Some(batch) = self.meshes.get_mut(&mesh_id) else {
             return;
         };
@@ -2156,11 +2274,8 @@ impl FluidFluxFullPbrProps {
     /// steady-state allocations, and enables conservative temporal Hi-Z occlusion culling on the
     /// next frame's [`Self::encode_nanite_cull`].
     pub fn update_hiz(&mut self, enc: &mut CommandEncoder, depth_view: &TextureView) {
-        let Some((width, height, view_proj, eye)) = self
-            .last_cull_camera
-            .lock()
-            .ok()
-            .and_then(|guard| *guard)
+        let Some((width, height, view_proj, eye)) =
+            self.last_cull_camera.lock().ok().and_then(|guard| *guard)
         else {
             return;
         };
@@ -2409,13 +2524,34 @@ impl FluidFluxFullPbrProps {
             label: Some("FluidFlux Props Frame BG"),
             layout,
             entries: &[
-                BindGroupEntry { binding: 0, resource: frame_buf.as_entire_binding() },
-                BindGroupEntry { binding: 1, resource: BindingResource::TextureView(shadow_view) },
-                BindGroupEntry { binding: 2, resource: BindingResource::Sampler(shadow_sampler) },
-                BindGroupEntry { binding: 3, resource: BindingResource::TextureView(detail_rock_n_view) },
-                BindGroupEntry { binding: 4, resource: BindingResource::Sampler(pbr_sampler) },
-                BindGroupEntry { binding: 5, resource: BindingResource::TextureView(caustics_view) },
-                BindGroupEntry { binding: 6, resource: BindingResource::TextureView(flux_wet_view) },
+                BindGroupEntry {
+                    binding: 0,
+                    resource: frame_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(shadow_view),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::Sampler(shadow_sampler),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: BindingResource::TextureView(detail_rock_n_view),
+                },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: BindingResource::Sampler(pbr_sampler),
+                },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: BindingResource::TextureView(caustics_view),
+                },
+                BindGroupEntry {
+                    binding: 6,
+                    resource: BindingResource::TextureView(flux_wet_view),
+                },
             ],
         })
     }
@@ -2437,12 +2573,7 @@ impl FluidFluxFullPbrProps {
             size_xz[0].max(1e-3),
             size_xz[1].max(1e-3),
         ];
-        self.flux_wet_meta = [
-            1.0,
-            if u_along_neg_z { 1.0 } else { 0.0 },
-            top_y_m,
-            0.0,
-        ];
+        self.flux_wet_meta = [1.0, if u_along_neg_z { 1.0 } else { 0.0 }, top_y_m, 0.0];
         self.frame_bg = Self::create_frame_bg(
             device,
             &self.frame_bgl,
@@ -2492,8 +2623,16 @@ mod tests {
         let clip = vp * focus.extend(1.0);
         assert!(clip.w.abs() > 0.5);
         let ndc = clip.truncate() / clip.w;
-        assert!(ndc.x.abs() < 1e-4, "expected focus ndc.x ≈ 0, got {}", ndc.x);
-        assert!(ndc.y.abs() < 1e-4, "expected focus ndc.y ≈ 0, got {}", ndc.y);
+        assert!(
+            ndc.x.abs() < 1e-4,
+            "expected focus ndc.x ≈ 0, got {}",
+            ndc.x
+        );
+        assert!(
+            ndc.y.abs() < 1e-4,
+            "expected focus ndc.y ≈ 0, got {}",
+            ndc.y
+        );
         assert!(
             (0.0..1.0).contains(&ndc.z),
             "expected focus ndc.z in [0, 1), got {}",
@@ -2595,7 +2734,10 @@ mod tests {
             "84_T_CliffRock_03_N.png",
         ]) {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            assert_eq!(name, "Demo__Environment__Landscape__Rocks__T_CliffRock_03_N.png");
+            assert_eq!(
+                name,
+                "Demo__Environment__Landscape__Rocks__T_CliffRock_03_N.png"
+            );
         }
     }
 }

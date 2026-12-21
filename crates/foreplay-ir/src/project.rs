@@ -4,6 +4,7 @@ use crate::IrValue;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::{Component, Path, PathBuf};
 
 /// Physical or virtual input device binding mapped to an abstract action name.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -237,6 +238,20 @@ pub struct ProjectSettingsIr {
 }
 
 impl ProjectSettingsIr {
+    /// Locate the declared Foreplay scene relative to the project file.
+    pub fn main_scene_path(&self, project_file: &Path) -> Result<PathBuf, String> {
+        let scene = self
+            .main_scene
+            .strip_prefix("res://")
+            .map(Path::new)
+            .filter(|path| {
+                path.extension().is_some_and(|extension| extension == "fscn")
+                    && path.components().all(|part| matches!(part, Component::Normal(_)))
+            })
+            .ok_or("Project main_scene must name a res:// path to a .fscn scene")?;
+        Ok(project_file.parent().unwrap_or_else(|| Path::new(".")).join(scene))
+    }
+
     pub fn default_project(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),

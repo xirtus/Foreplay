@@ -11,6 +11,12 @@ use serde::{Deserialize, Serialize};
 use crate::blackboard::EntityId;
 use crate::serde_math;
 
+mod transport;
+pub use transport::{
+    CrowdGaussian, CrowdSourceCohort, CrowdTargetCohort, CrowdTransportAssignment,
+    CrowdTransportError, CrowdTransportPlan, CrowdTransportRoute, plan_crowd_transport,
+};
+
 /// Maximum number of neighbor ORCA constraints considered per agent on the stack (zero heap alloc).
 pub const MAX_ORCA_NEIGHBORS: usize = 32;
 

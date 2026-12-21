@@ -35,8 +35,8 @@
 //! (`FluxWaterfallMap` `1024×256`, `FluxRiverDynamicMap` `512×256`, `FluxBeachMap` `1024×256`)
 //! to float32 machine epsilon (`L_inf < 1e-6` on velocity, `L_inf < 1e-3` on `4500 cm` height/wet).
 
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
@@ -1443,13 +1443,19 @@ impl FluidFluxExactGpu {
 
     /// Upload `IntegrateHeightTarget` (`RGBA32F` array of `W × H` texels).
     pub fn upload_height_state(&self, queue: &wgpu::Queue, rgba: &[[f32; 4]]) {
-        assert_eq!(rgba.len(), (self.config.width * self.config.height) as usize);
+        assert_eq!(
+            rgba.len(),
+            (self.config.width * self.config.height) as usize
+        );
         queue.write_buffer(&self.height_state_buf, 0, bytemuck::cast_slice(rgba));
     }
 
     /// Upload `IntegrateVelocityTarget` (`RGBA32F` array of `W × H` texels).
     pub fn upload_velocity_state(&self, queue: &wgpu::Queue, rgba: &[[f32; 4]]) {
-        assert_eq!(rgba.len(), (self.config.width * self.config.height) as usize);
+        assert_eq!(
+            rgba.len(),
+            (self.config.width * self.config.height) as usize
+        );
         queue.write_buffer(&self.vel_state_buf, 0, bytemuck::cast_slice(rgba));
     }
 
@@ -1474,12 +1480,7 @@ impl FluidFluxExactGpu {
     }
 
     /// Upload an exact per-cell modifier stamp (`rgba`, `alpha`) for 1:1 UE 5.9 map replay.
-    pub fn set_exact_stamp(
-        &mut self,
-        queue: &wgpu::Queue,
-        rgba: &[[f32; 4]],
-        alpha: &[f32],
-    ) {
+    pub fn set_exact_stamp(&mut self, queue: &wgpu::Queue, rgba: &[[f32; 4]], alpha: &[f32]) {
         let n = (self.config.width * self.config.height) as usize;
         assert_eq!(rgba.len(), n);
         assert_eq!(alpha.len(), n);
@@ -1662,11 +1663,7 @@ impl FluidFluxExactGpu {
     }
 
     /// Synchronous readback of the latest `NormalHeight` (`RG32F`).
-    pub fn readback_wet_state(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-    ) -> Vec<[f32; 2]> {
+    pub fn readback_wet_state(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<[f32; 2]> {
         readback_buffer_vec(
             device,
             queue,
@@ -1706,7 +1703,9 @@ impl FluidFluxExactGpu {
     #[inline]
     #[must_use]
     pub fn sediment_buffer(&self) -> Option<&wgpu::Buffer> {
-        self.erosion_state.as_ref().map(|s| s.current_sediment_buf())
+        self.erosion_state
+            .as_ref()
+            .map(|s| s.current_sediment_buf())
     }
 
     /// Synchronous readback of suspended sediment thickness (`f32` cm) if erosion is enabled.
@@ -2632,7 +2631,8 @@ impl FluxAsyncQueryRing {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
 
-        let results_bytes = (MAX_ASYNC_QUERY_POINTS * std::mem::size_of::<FluxAsyncQueryResult>()) as u64;
+        let results_bytes =
+            (MAX_ASYNC_QUERY_POINTS * std::mem::size_of::<FluxAsyncQueryResult>()) as u64;
         let gpu_results_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("flux_async_query_gpu_results"),
             size: results_bytes,
@@ -2872,8 +2872,7 @@ impl FluxAsyncQueryRing {
             };
             if let Some((st, count, frame_id)) = status_info {
                 if st == ASYNC_MAP_READY {
-                    let copy_bytes =
-                        (count * std::mem::size_of::<FluxAsyncQueryResult>()) as u64;
+                    let copy_bytes = (count * std::mem::size_of::<FluxAsyncQueryResult>()) as u64;
                     if let Ok(view) = slot.staging_buf.slice(..copy_bytes).get_mapped_range() {
                         if frame_id >= self.latest_frame_id || self.latest_results.is_empty() {
                             let slice: &[FluxAsyncQueryResult] = bytemuck::cast_slice(&view);
@@ -3364,12 +3363,7 @@ impl FluxInverseVolumePrimitive {
                 wall_thickness_m.max(0.0),
             ],
             basis_xz: [yaw_rad.cos(), yaw_rad.sin(), 0.0, 0.0],
-            meta: [
-                FluxInverseVolumeKind::GlassBox as u32 as f32,
-                1.0,
-                0.0,
-                0.0,
-            ],
+            meta: [FluxInverseVolumeKind::GlassBox as u32 as f32, 1.0, 0.0, 0.0],
         }
     }
 
@@ -3422,14 +3416,14 @@ impl FluxInverseVolumePrimitive {
                 let rx = pos[0] - self.p0_radius[0];
                 let ry = pos[1] - self.p0_radius[1];
                 let rz = pos[2] - self.p0_radius[2];
-                let (c, s) =
-                    if self.basis_xz[0] * self.basis_xz[0] + self.basis_xz[1] * self.basis_xz[1]
-                        < 1e-6
-                    {
-                        (1.0, 0.0)
-                    } else {
-                        (self.basis_xz[0], self.basis_xz[1])
-                    };
+                let (c, s) = if self.basis_xz[0] * self.basis_xz[0]
+                    + self.basis_xz[1] * self.basis_xz[1]
+                    < 1e-6
+                {
+                    (1.0, 0.0)
+                } else {
+                    (self.basis_xz[0], self.basis_xz[1])
+                };
                 let lx = rx * c + rz * s;
                 let lz = -rx * s + rz * c;
                 let qx = lx.abs() - hx;
@@ -3830,7 +3824,12 @@ impl FluxInverseMaskGpu {
         let aa_width_m = (0.5 * texel_size_m).max(1e-4);
 
         let u = FluxInverseMaskUniforms {
-            dims: [self.width, self.height, self.volume_count, u32::from(u_along_neg_z)],
+            dims: [
+                self.width,
+                self.height,
+                self.volume_count,
+                u32::from(u_along_neg_z),
+            ],
             domain_xz: [center_xz[0], center_xz[1], sx, sz],
             texel_params: [texel_size_m, aa_width_m, FLUX_INVERSE_EMPTY_DIST, 0.0],
         };
@@ -4218,7 +4217,12 @@ impl FluxNormalMapGpu {
     ) {
         let u = FluxNormalMapUniforms {
             dims: [self.width, self.height, 0, 0],
-            params: [normal_scale, height_scale.max(0.0), cell_size_m.max(0.05), 0.0],
+            params: [
+                normal_scale,
+                height_scale.max(0.0),
+                cell_size_m.max(0.05),
+                0.0,
+            ],
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
 
@@ -4944,8 +4948,8 @@ impl FluxCausticsGpu {
         focal_depth_m: f32,
         intensity: f32,
     ) {
-        let len = (sun_dir[0] * sun_dir[0] + sun_dir[1] * sun_dir[1] + sun_dir[2] * sun_dir[2])
-            .sqrt();
+        let len =
+            (sun_dir[0] * sun_dir[0] + sun_dir[1] * sun_dir[1] + sun_dir[2] * sun_dir[2]).sqrt();
         let sun = if len > 1e-4 && len.is_finite() {
             [sun_dir[0] / len, sun_dir[1] / len, sun_dir[2] / len]
         } else {
@@ -5339,7 +5343,8 @@ mod tests {
             let solver = FluidFluxExactGpu::new(&device, cfg, &ground).expect("init exact solver");
 
             for iter_tag in ["iter_0001", "iter_0010", "iter_0060", "iter_0120"] {
-                let h_in = load_rgba_vec(&dir.join(format!("{iter_tag}_integrate_height_target.f32")));
+                let h_in =
+                    load_rgba_vec(&dir.join(format!("{iter_tag}_integrate_height_target.f32")));
                 let v_ref =
                     load_rgba_vec(&dir.join(format!("{iter_tag}_integrate_velocity_target.f32")));
                 solver.upload_height_state(&queue, &h_in);
@@ -5456,21 +5461,33 @@ mod tests {
         );
         eprintln!("  iter_0010: L_inf={:?} RMSE={:?}", rep10.l_inf, rep10.rmse);
         eprintln!("  iter_0060: L_inf={:?} RMSE={:?}", rep60.l_inf, rep60.rmse);
-        eprintln!("  iter_0120: L_inf={:?} RMSE={:?}", rep120.l_inf, rep120.rmse);
+        eprintln!(
+            "  iter_0120: L_inf={:?} RMSE={:?}",
+            rep120.l_inf, rep120.rmse
+        );
 
         // Verify tight numerical fidelity across ALL 120 cumulative nonlinear SWE steps!
         assert!(
-            rep10.rmse[0] < 1e-4 && rep10.rmse[1] < 1e-4 && rep10.rmse[2] < 1e-2 && rep10.rmse[3] < 1e-4,
+            rep10.rmse[0] < 1e-4
+                && rep10.rmse[1] < 1e-4
+                && rep10.rmse[2] < 1e-2
+                && rep10.rmse[3] < 1e-4,
             "iter_0010 rollout parity failed: RMSE={:?}",
             rep10.rmse
         );
         assert!(
-            rep60.rmse[0] < 5e-4 && rep60.rmse[1] < 5e-4 && rep60.rmse[2] < 5e-2 && rep60.rmse[3] < 5e-4,
+            rep60.rmse[0] < 5e-4
+                && rep60.rmse[1] < 5e-4
+                && rep60.rmse[2] < 5e-2
+                && rep60.rmse[3] < 5e-4,
             "iter_0060 rollout parity failed: RMSE={:?}",
             rep60.rmse
         );
         assert!(
-            rep120.rmse[0] < 1e-3 && rep120.rmse[1] < 1e-3 && rep120.rmse[2] < 1e-1 && rep120.rmse[3] < 1e-3,
+            rep120.rmse[0] < 1e-3
+                && rep120.rmse[1] < 1e-3
+                && rep120.rmse[2] < 1e-1
+                && rep120.rmse[3] < 1e-3,
             "iter_0120 rollout parity failed: RMSE={:?}",
             rep120.rmse
         );
@@ -5531,7 +5548,10 @@ mod tests {
         );
         assert!(wet_cells > 5_000, "water should flow out of source");
         assert!(max_v <= cfg.velocity_limit + 1e-3);
-        assert!(ms_per_iter < 2.0, "1024×256 exact step should be < 2ms/iter");
+        assert!(
+            ms_per_iter < 2.0,
+            "1024×256 exact step should be < 2ms/iter"
+        );
     }
 
     #[test]
@@ -5564,7 +5584,11 @@ mod tests {
         // Now move the player/camera focus window by (+0.60 m, -0.40 m) = (+6, -4) integer texels
         // over two consecutive frames (testing BOTH shift1 and shift2 in the 3-buffer ping-pong!).
         let d1 = moving.update_focus([0.62, -0.38]);
-        assert_eq!(d1, [6, -4], "focus must snap cleanly to nearest integer texels");
+        assert_eq!(
+            d1,
+            [6, -4],
+            "focus must snap cleanly to nearest integer texels"
+        );
         moving.step(&device, &queue);
         stationary.step(&device, &queue);
 
@@ -5612,8 +5636,14 @@ mod tests {
             max_diff < 1e-6,
             "focus-snapped ripple smeared during camera motion: L_inf={max_diff}"
         );
-        assert!(ring_energy > 0.05, "wave ring should propagate with non-zero energy");
-        assert!(max_normal_xy > 0.01, "Sobel ripple normals should be non-flat");
+        assert!(
+            ring_energy > 0.05,
+            "wave ring should propagate with non-zero energy"
+        );
+        assert!(
+            max_normal_xy > 0.01,
+            "Sobel ripple normals should be non-flat"
+        );
     }
 
     #[test]
@@ -5662,7 +5692,11 @@ mod tests {
         assert!(ring.submit_queries(&device, &queue, &solver, &points, 1));
         assert!(ring.submit_queries(&device, &queue, &solver, &points, 2));
         assert!(ring.submit_queries(&device, &queue, &solver, &points, 3));
-        assert_eq!(ring.in_flight_slots(), 3, "triple buffer should hold 3 in-flight frames");
+        assert_eq!(
+            ring.in_flight_slots(),
+            3,
+            "triple buffer should hold 3 in-flight frames"
+        );
         // 4th submit while all 3 slots busy returns false gracefully instead of stalling!
         assert!(!ring.submit_queries(&device, &queue, &solver, &points, 4));
 
@@ -5713,7 +5747,8 @@ mod tests {
 
         // Flat erodible sand bed at downward depth 1000.0 cm.
         let initial_ground = vec![1000.0f32; n];
-        let mut solver = FluidFluxExactGpu::new(&device, cfg, &initial_ground).expect("init solver");
+        let mut solver =
+            FluidFluxExactGpu::new(&device, cfg, &initial_ground).expect("init solver");
 
         // Fast narrow channel (x in 6..30, y in 12..20) decelerating into a calm slack pool (x >= 32).
         let mut vel_state = vec![[0.0f32, 0.0, 40.0, 0.0]; n];
@@ -5997,9 +6032,18 @@ mod tests {
         eprintln!(
             "[INVERSE SDF MASK] 128×128 Rgba16Float: tunnel_px={tunnel_carved}, sphere_px={sphere_carved}, box_px={box_carved}, exterior_px={exterior_untouched}"
         );
-        assert!(tunnel_carved > 300, "tunnel should carve substantial dry interior");
-        assert!(sphere_carved > 150, "sphere should carve substantial dry interior");
-        assert!(box_carved > 300, "aquarium box should carve substantial dry interior");
+        assert!(
+            tunnel_carved > 300,
+            "tunnel should carve substantial dry interior"
+        );
+        assert!(
+            sphere_carved > 150,
+            "sphere should carve substantial dry interior"
+        );
+        assert!(
+            box_carved > 300,
+            "aquarium box should carve substantial dry interior"
+        );
         assert!(
             exterior_untouched > 14_000,
             "exterior ocean should remain untouched"
@@ -6030,7 +6074,10 @@ mod tests {
         // Now clear to empty volume slice and re-rasterize.
         mask.update_volumes(&queue, [0.0, 0.0], [32.0, 32.0], false, &[]);
         assert_eq!(mask.volume_count(), 0);
-        assert_eq!(eval_inverse_sdf_cpu([0.0, -2.0, 0.0], &[]), FLUX_INVERSE_EMPTY_DIST);
+        assert_eq!(
+            eval_inverse_sdf_cpu([0.0, -2.0, 0.0], &[]),
+            FLUX_INVERSE_EMPTY_DIST
+        );
 
         let mut enc2 = device.create_command_encoder(&Default::default());
         mask.encode_rasterize(&mut enc2);
@@ -6149,8 +6196,7 @@ mod tests {
         );
         let state_view = state_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let mut normal_gpu =
-            FluxNormalMapGpu::new(&device, w, h).expect("init FluxNormalMapGpu");
+        let mut normal_gpu = FluxNormalMapGpu::new(&device, w, h).expect("init FluxNormalMapGpu");
         normal_gpu.bind_state(&device, &state_view);
 
         // Phase A: Flat pool (terrain = -2.0 m, depth = 2.0 m => surf = 0.0 m) surrounding
@@ -6369,7 +6415,8 @@ mod tests {
                 let depth = if is_dry {
                     0.0
                 } else {
-                    2.2 + 0.20 * (3.0 * u * std::f32::consts::TAU).sin()
+                    2.2 + 0.20
+                        * (3.0 * u * std::f32::consts::TAU).sin()
                         * (3.0 * v * std::f32::consts::TAU).cos()
                 };
                 state_data[(y * res + x) as usize] = [0.0, depth, 0.0, 0.0];
@@ -6394,7 +6441,14 @@ mod tests {
         // Warmup GPU clocks + Metal shader caches before timing.
         let mut warm_enc = device.create_command_encoder(&Default::default());
         for i in 0..16 {
-            caustics.encode_step(&queue, &mut warm_enc, sun_dir, 0.1 * i as f32, focal_depth_m, intensity);
+            caustics.encode_step(
+                &queue,
+                &mut warm_enc,
+                sun_dir,
+                0.1 * i as f32,
+                focal_depth_m,
+                intensity,
+            );
         }
         queue.submit([warm_enc.finish()]);
         let _ = device.poll(wgpu::PollType::Wait {
@@ -6507,13 +6561,19 @@ mod tests {
         // capillary-curl wave perturbation driven by sim_time, seamlessly periodic at edges).
         caustics.clear_normal_map();
         let mut enc_calm = device.create_command_encoder(&Default::default());
-        caustics.encode_step(&queue, &mut enc_calm, sun_dir, 1.25, focal_depth_m, intensity);
+        caustics.encode_step(
+            &queue,
+            &mut enc_calm,
+            sun_dir,
+            1.25,
+            focal_depth_m,
+            intensity,
+        );
         queue.submit([enc_calm.finish()]);
         let calm_texels = caustics.readback_texels(&device, &queue);
         let calm_peak = calm_texels.iter().map(|t| t[1]).fold(0.0f32, f32::max);
-        let calm_mean =
-            (calm_texels.iter().map(|t| f64::from(t[1])).sum::<f64>() / calm_texels.len() as f64)
-                as f32;
+        let calm_mean = (calm_texels.iter().map(|t| f64::from(t[1])).sum::<f64>()
+            / calm_texels.len() as f64) as f32;
         // Verify seamless periodic wrap across x=0 <-> x=res-1 and y=0 <-> y=res-1 (zero grid seam).
         let mut max_wrap_jump = 0.0f32;
         let mut max_interior_step = 0.0f32;
@@ -6521,9 +6581,8 @@ mod tests {
             let x_wrap = (calm_texels[(i * res) as usize][1]
                 - calm_texels[(i * res + res - 1) as usize][1])
                 .abs();
-            let y_wrap = (calm_texels[i as usize][1]
-                - calm_texels[((res - 1) * res + i) as usize][1])
-                .abs();
+            let y_wrap =
+                (calm_texels[i as usize][1] - calm_texels[((res - 1) * res + i) as usize][1]).abs();
             max_wrap_jump = max_wrap_jump.max(x_wrap).max(y_wrap);
             if i + 1 < res {
                 let x_int = (calm_texels[(i * res + 1) as usize][1]
@@ -6579,14 +6638,20 @@ mod tests {
         queue.submit([flat_enc.finish()]);
         let flat_texels = caustics.readback_texels(&device, &queue);
         let flat_peak = flat_texels.iter().map(|t| t[1]).fold(0.0f32, f32::max);
-        let flat_mean =
-            (flat_texels.iter().map(|t| f64::from(t[1])).sum::<f64>() / flat_texels.len() as f64)
-                as f32;
+        let flat_mean = (flat_texels.iter().map(|t| f64::from(t[1])).sum::<f64>()
+            / flat_texels.len() as f64) as f32;
         let mut flat_wrap_jump = 0.0f32;
         for i in 0..res {
             flat_wrap_jump = flat_wrap_jump
-                .max((flat_texels[(i * res) as usize][1] - flat_texels[(i * res + res - 1) as usize][1]).abs())
-                .max((flat_texels[i as usize][1] - flat_texels[((res - 1) * res + i) as usize][1]).abs());
+                .max(
+                    (flat_texels[(i * res) as usize][1]
+                        - flat_texels[(i * res + res - 1) as usize][1])
+                        .abs(),
+                )
+                .max(
+                    (flat_texels[i as usize][1] - flat_texels[((res - 1) * res + i) as usize][1])
+                        .abs(),
+                );
         }
         eprintln!(
             "[FLUX CAUSTICS SHALLOW 1024×256] peak_g={flat_peak:.3}, mean_g={flat_mean:.3} (ratio={:.2}x), wrap_jump={flat_wrap_jump:.3}",

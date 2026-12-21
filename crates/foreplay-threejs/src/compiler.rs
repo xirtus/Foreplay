@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Three.js + Vite + TypeScript game compiler.
 //!
 //! Generates a complete, zero-placeholder, 100% runnable Vite + TypeScript + Three.js (`^0.186.0`)
@@ -56,11 +57,55 @@ impl ThreeJsRenderBackend {
     }
 }
 
+/// Procedural textile weave preset for [`TslMaterialKind::CharlieFabric`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+pub enum TslFabricPreset {
+    /// Fine micro-shimmer satin with smooth anisotropic specular and tight Charlie sheen.
+    #[default]
+    Silk,
+    /// Orthogonal warp/weft cross-hatch linen weave.
+    Linen,
+    /// Diagonal 45-degree indigo twill rib with contrasting weft.
+    Denim,
+    /// Dense microfiber pile with strong grazing Charlie sheen.
+    Velvet,
+    /// Multi-frequency wool felt fibers with broad matte sheen.
+    Wool,
+}
+
+impl TslFabricPreset {
+    /// Canonical lowercase identifier emitted into generated TypeScript metadata.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Silk => "silk",
+            Self::Linen => "linen",
+            Self::Denim => "denim",
+            Self::Velvet => "velvet",
+            Self::Wool => "wool",
+        }
+    }
+
+    /// Default linear-friendly hex albedo, sheen tint hex, and base roughness for this preset.
+    fn defaults(&self) -> (&'static str, &'static str, f64, f64) {
+        match self {
+            Self::Silk => ("0xad2338", "0xf2b7c7", 0.26, 0.24),
+            Self::Linen => ("0xb8a88f", "0xd9d1c2", 0.74, 0.58),
+            Self::Denim => ("0x294070", "0x9eb2dc", 0.80, 0.68),
+            Self::Velvet => ("0x380d1f", "0xe05c85", 0.78, 0.32),
+            Self::Wool => ("0x57544d", "0xc2bdb2", 0.88, 0.78),
+        }
+    }
+}
+
 /// Kind of Three.js Shading Language (`three/tsl`) node material to emit for a scene node.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum TslMaterialKind {
     /// Clean-room Jerlov coastal water surface (Solonenko & Mobley 2015 optics + analytic wave displacement).
     JerlovWater,
+    /// Zero-VRAM procedural Charlie microfiber sheen fabric (`Silk` / `Linen` / `Denim` / `Velvet` / `Wool`).
+    CharlieFabric(TslFabricPreset),
+    /// Vellum PBF + Brick-skipped 3D SurfaceField WebGPU TSL fluid surface hook.
+    VellumFluid,
     /// Custom node-based PBR surface using `three/tsl` (`Fn`, `uniform`, `positionLocal`, `normalLocal`, `color`, `mix`, `float`).
     CustomTsl,
 }
@@ -80,14 +125,77 @@ pub struct TslMaterialSpec {
     pub custom_expression: Option<String>,
 }
 
+/// GPU-driven drawing pipeline mode for Three.js WebGPU (`three/webgpu`) exports.
+///
+/// Targets Three.js PR #35191 (`three/addons/pipelines/MeshletDrawingPipeline.js` and
+/// `three/addons/pipelines/VisibilityBufferDrawingPipeline.js`), with automatic runtime
+/// fallback to `StandardDrawingPipeline` on Three.js `0.186` or WebGL backends.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+pub enum ThreeJsDrawingPipelineMode {
+    /// Default Three.js `StandardDrawingPipeline` (compatible with all WebGPU & WebGL versions).
+    #[default]
+    Standard,
+    /// GPU-driven meshlet culling, LOD selection, and indirect hardware rasterization
+    /// (`MeshletDrawingPipeline`, Three.js PR #35191 / `>= 0.187`).
+    Meshlet,
+    /// Hybrid visibility-buffer pipeline combining compute software rasterization for small
+    /// triangles with hardware rasterization for large triangles and a material resolve pass
+    /// (`VisibilityBufferDrawingPipeline`, Three.js PR #35191 / `>= 0.187`).
+    VisibilityBuffer,
+}
+
+impl ThreeJsDrawingPipelineMode {
+    /// Returns `true` when a GPU-driven meshlet / visibility-buffer pipeline is requested.
+    pub fn is_gpu_driven(&self) -> bool {
+        !matches!(self, Self::Standard)
+    }
+
+    /// Returns the Three.js addon module specifier for this pipeline, or `None` for `Standard`.
+    pub fn addon_module_specifier(&self) -> Option<&'static str> {
+        match self {
+            Self::Standard => None,
+            Self::Meshlet => Some("three/addons/pipelines/MeshletDrawingPipeline.js"),
+            Self::VisibilityBuffer => {
+                Some("three/addons/pipelines/VisibilityBufferDrawingPipeline.js")
+            }
+        }
+    }
+
+    /// Returns the Three.js JavaScript class name for this drawing pipeline.
+    pub fn class_name(&self) -> &'static str {
+        match self {
+            Self::Standard => "StandardDrawingPipeline",
+            Self::Meshlet => "MeshletDrawingPipeline",
+            Self::VisibilityBuffer => "VisibilityBufferDrawingPipeline",
+        }
+    }
+}
+
+fn default_meshlet_lod_error_px() -> f32 {
+    1.0
+}
+
+fn default_enable_occlusion_culling() -> bool {
+    true
+}
+
 /// Options controlling 3JSE / Three.js project bundle emission.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct ThreeJsExportOptions {
     pub project_name: String,
     pub use_webgpu_renderer: bool,
     pub include_feel_dev_hud: bool,
     pub include_atlas_json: bool,
     pub tone_mapping: ThreeToneMapping,
+    /// Drawing pipeline mode for `WebGPURenderer` (`Standard` [default], `Meshlet`, `VisibilityBuffer`).
+    #[serde(default)]
+    pub drawing_pipeline: ThreeJsDrawingPipelineMode,
+    /// Projected screen-space error threshold in pixels (`lodThreshold`) for meshlet LOD selection.
+    #[serde(default = "default_meshlet_lod_error_px")]
+    pub meshlet_lod_error_px: f32,
+    /// Whether hierarchical depth (HZB) occlusion culling (`occlusionCulling`) is enabled in meshlet pipelines.
+    #[serde(default = "default_enable_occlusion_culling")]
+    pub enable_occlusion_culling: bool,
 }
 
 impl ThreeJsExportOptions {
@@ -109,6 +217,9 @@ impl Default for ThreeJsExportOptions {
             include_feel_dev_hud: true,
             include_atlas_json: true,
             tone_mapping: ThreeToneMapping::AgX,
+            drawing_pipeline: ThreeJsDrawingPipelineMode::Standard,
+            meshlet_lod_error_px: default_meshlet_lod_error_px(),
+            enable_occlusion_culling: default_enable_occlusion_culling(),
         }
     }
 }
@@ -174,17 +285,28 @@ pub fn compile_ir_to_threejs_project(
         );
     }
 
+    let polyamour_assets = crate::parametric_polyamour::extract_polyamour_assets_from_scene(scene);
+    let baked_by_id: BTreeMap<_, _> = polyamour_assets.iter().map(|asset| (asset.node_id, asset)).collect();
+    for node in scene.nodes.values().filter(|node| {
+        node.class_name == foreplay_ir::rock_recipe::ROCK_RECIPE_CLASS
+            || node.properties.contains_key("rock_archetype")
+    }) {
+        if !baked_by_id.contains_key(&node.id) {
+            let reason = foreplay_ir::rock_recipe::RockRecipeBinding::from_node(node)
+                .err().unwrap_or_else(|| "no preview mesh was produced".into());
+            return Err(ThreeJsError::CompilationError(format!("RockForge '{}': {reason}", node.name)));
+        }
+    }
     // 8. src/scene.ts
     files.insert(
         "src/scene.ts".into(),
-        generate_scene_ts(scene, backend, &tsl_materials),
+        generate_scene_ts(scene, backend, &tsl_materials, &baked_by_id),
     );
 
     // 9. src/main.ts
     files.insert("src/main.ts".into(), generate_main_ts(opts, emit_tsl));
 
     // 10. src/polyamour_runtime.ts
-    let polyamour_assets = crate::parametric_polyamour::extract_polyamour_assets_from_scene(scene);
     files.insert(
         "src/polyamour_runtime.ts".into(),
         crate::parametric_polyamour::generate_polyamour_runtime_ts(&polyamour_assets),
@@ -376,6 +498,25 @@ fn generate_signals_ts(scene: &IrScene) -> String {
     ts
 }
 
+fn resolve_tsl_fabric_preset(props: &BTreeMap<String, IrValue>, material_kind_lower: &str) -> TslFabricPreset {
+    let weave_prop = extract_string_prop(props, "fabric_preset", "");
+    let weave_alt = extract_string_prop(props, "weave", "");
+    let candidate = if !weave_prop.is_empty() {
+        weave_prop
+    } else if !weave_alt.is_empty() {
+        weave_alt
+    } else {
+        material_kind_lower
+    };
+    match candidate.to_ascii_lowercase().as_str() {
+        "linen" | "linen_cross_hatch" => TslFabricPreset::Linen,
+        "denim" | "denim_twill" => TslFabricPreset::Denim,
+        "velvet" | "velvet_microfiber" => TslFabricPreset::Velvet,
+        "wool" | "wool_felt" => TslFabricPreset::Wool,
+        _ => TslFabricPreset::Silk,
+    }
+}
+
 /// Inspects an `IrScene` and extracts all nodes requiring `three/webgpu` + `three/tsl` node materials.
 pub fn extract_tsl_materials_from_scene(scene: &IrScene) -> Vec<TslMaterialSpec> {
     let mut specs = Vec::new();
@@ -384,31 +525,75 @@ pub fn extract_tsl_materials_from_scene(scene: &IrScene) -> Vec<TslMaterialSpec>
             node.class_name.as_str(),
             "WaterSurface3D" | "OceanWater3D" | "PerfectWave3D"
         );
+        let is_fabric_class = matches!(
+            node.class_name.as_str(),
+            "ClothMesh3D" | "FabricMesh3D" | "GarmentMesh3D" | "CharlieFabric3D" | "VellumCloth3D"
+        );
+        let is_vellum_fluid_class = matches!(
+            node.class_name.as_str(),
+            "VellumFluid3D" | "ParticleFluid3D" | "FluidSurfaceField3D"
+        );
+
         let material_kind_prop = extract_string_prop(&node.properties, "material_kind", "");
+        let material_kind_lower = material_kind_prop.to_ascii_lowercase();
         let shader_backend_prop = extract_string_prop(&node.properties, "shader_backend", "");
         let custom_tsl_prop = match node.properties.get("tsl_shader") {
             Some(IrValue::String(s)) if !s.trim().is_empty() => Some(s.clone()),
             _ => None,
         };
 
-        let is_water_prop = matches!(material_kind_prop, "water" | "jerlov_water" | "ocean");
+        let is_water_prop = matches!(
+            material_kind_lower.as_str(),
+            "water" | "jerlov_water" | "ocean"
+        );
+        let is_fabric_prop = matches!(
+            material_kind_lower.as_str(),
+            "fabric" | "cloth" | "charlie_fabric" | "silk" | "linen" | "denim" | "velvet" | "wool"
+        ) || shader_backend_prop.eq_ignore_ascii_case("charlie_fabric");
+        let is_vellum_fluid_prop = matches!(
+            material_kind_lower.as_str(),
+            "vellum" | "vellum_fluid" | "particle_fluid" | "surface_field_fluid"
+        ) || shader_backend_prop.eq_ignore_ascii_case("vellum_fluid");
         let is_custom_tsl =
             shader_backend_prop.eq_ignore_ascii_case("tsl") || custom_tsl_prop.is_some();
 
-        if is_water_class || is_water_prop || is_custom_tsl {
+        if is_water_class
+            || is_water_prop
+            || is_fabric_class
+            || is_fabric_prop
+            || is_vellum_fluid_class
+            || is_vellum_fluid_prop
+            || is_custom_tsl
+        {
             let kind = if is_water_class || is_water_prop {
                 TslMaterialKind::JerlovWater
+            } else if is_vellum_fluid_class || is_vellum_fluid_prop {
+                TslMaterialKind::VellumFluid
+            } else if is_fabric_class || is_fabric_prop {
+                TslMaterialKind::CharlieFabric(resolve_tsl_fabric_preset(
+                    &node.properties,
+                    &material_kind_lower,
+                ))
             } else {
                 TslMaterialKind::CustomTsl
             };
+
+            let (default_base, default_deep, default_rough) = match &kind {
+                TslMaterialKind::JerlovWater => ("0x1ca3ec", "0x042b44", 0.08),
+                TslMaterialKind::CharlieFabric(preset) => {
+                    let (b, s, r, _) = preset.defaults();
+                    (b, s, r)
+                }
+                TslMaterialKind::VellumFluid => ("0x2a8fb0", "0x083b5c", 0.04),
+                TslMaterialKind::CustomTsl => ("0x7dd3fc", "0x042b44", 0.08),
+            };
+
             let base_color_hex = if node.properties.contains_key("color")
                 || node.properties.contains_key("material_color")
             {
                 extract_color_hex(&node.properties)
-            } else if kind == TslMaterialKind::JerlovWater {
-                "0x1ca3ec".into()
             } else {
-                "0x7dd3fc".into()
+                default_base.into()
             };
             let deep_color_hex = if let Some(IrValue::Color(c)) = node.properties.get("deep_color")
             {
@@ -416,8 +601,13 @@ pub fn extract_tsl_materials_from_scene(scene: &IrScene) -> Vec<TslMaterialSpec>
                 let g = (c[1].clamp(0.0, 1.0) * 255.0) as u32;
                 let b = (c[2].clamp(0.0, 1.0) * 255.0) as u32;
                 format!("0x{:02x}{:02x}{:02x}", r, g, b)
+            } else if let Some(IrValue::Color(c)) = node.properties.get("sheen_color") {
+                let r = (c[0].clamp(0.0, 1.0) * 255.0) as u32;
+                let g = (c[1].clamp(0.0, 1.0) * 255.0) as u32;
+                let b = (c[2].clamp(0.0, 1.0) * 255.0) as u32;
+                format!("0x{:02x}{:02x}{:02x}", r, g, b)
             } else {
-                "0x042b44".into()
+                default_deep.into()
             };
 
             specs.push(TslMaterialSpec {
@@ -428,7 +618,7 @@ pub fn extract_tsl_materials_from_scene(scene: &IrScene) -> Vec<TslMaterialSpec>
                 deep_color_hex,
                 wave_height: extract_num_prop(&node.properties, "wave_height", 1.8),
                 choppiness: extract_num_prop(&node.properties, "choppiness", 0.65),
-                roughness: extract_num_prop(&node.properties, "roughness", 0.08),
+                roughness: extract_num_prop(&node.properties, "roughness", default_rough),
                 metalness: extract_num_prop(&node.properties, "metalness", 0.05),
                 custom_expression: custom_tsl_prop,
             });
@@ -439,28 +629,54 @@ pub fn extract_tsl_materials_from_scene(scene: &IrScene) -> Vec<TslMaterialSpec>
 
 /// Generates `src/tsl_materials.ts` targeting Three.js `0.186` `three/webgpu` + `three/tsl`.
 pub fn generate_tsl_materials_ts(specs: &[TslMaterialSpec]) -> String {
+    let has_fabric = specs
+        .iter()
+        .any(|s| matches!(s.kind, TslMaterialKind::CharlieFabric(_)));
+    let has_vellum = specs
+        .iter()
+        .any(|s| matches!(s.kind, TslMaterialKind::VellumFluid));
+
+    let mut tsl_imports = vec![
+        "Fn",
+        "uniform",
+        "positionLocal",
+        "normalLocal",
+        "color",
+        "mix",
+        "float",
+        "sin",
+        "vec3",
+        "clamp",
+    ];
+    if has_fabric {
+        tsl_imports.extend(["cos", "pow", "max", "dot", "uv", "positionViewDirection"]);
+    } else if has_vellum {
+        tsl_imports.extend(["cos", "pow", "max", "dot", "positionViewDirection"]);
+    }
+
     let mut ts = String::new();
-    ts.push_str(
+    ts.push_str(&format!(
         "// Foreplay Three.js 0.186 WebGPU / TSL Node Material Codegen\n\
         // Generated automatically by foreplay-threejs compiler.\n\n\
-        import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';\n\
-        import { Fn, uniform, positionLocal, normalLocal, color, mix, float, sin, vec3, clamp } from 'three/tsl';\n\
-        import { FeelStore } from './feel';\n\n\
-        export interface TslMaterialHandle {\n\
+        import {{ MeshPhysicalNodeMaterial, MeshStandardNodeMaterial }} from 'three/webgpu';\n\
+        import {{ {} }} from 'three/tsl';\n\
+        import {{ FeelStore }} from './feel';\n\n\
+        export interface TslMaterialHandle {{\n\
             material: MeshPhysicalNodeMaterial | MeshStandardNodeMaterial;\n\
             update: (timeSeconds: number, feel: FeelStore) => void;\n\
-        }\n\n\
+        }}\n\n\
         const activeHandles: TslMaterialHandle[] = [];\n\n\
-        export function updateTslUniforms(timeSeconds: number, feel: FeelStore): void {\n\
-            for (const handle of activeHandles) {\n\
+        export function updateTslUniforms(timeSeconds: number, feel: FeelStore): void {{\n\
+            for (const handle of activeHandles) {{\n\
                 handle.update(timeSeconds, feel);\n\
-            }\n\
-        }\n\n",
-    );
+            }}\n\
+        }}\n\n",
+        tsl_imports.join(", "),
+    ));
 
     for spec in specs {
         let id = spec.node_id;
-        match spec.kind {
+        match &spec.kind {
             TslMaterialKind::JerlovWater => {
                 ts.push_str(&format!(
                     "// Node [{id}: {}] — Clean-Room Jerlov 1C Coastal Water (TSL)\n\
@@ -504,6 +720,151 @@ pub fn generate_tsl_materials_ts(specs: &[TslMaterialSpec]) -> String {
                     spec.node_name,
                     wave_h = spec.wave_height,
                     chop = spec.choppiness,
+                    shallow = spec.base_color_hex,
+                    deep = spec.deep_color_hex,
+                    rough = spec.roughness,
+                    metal = spec.metalness,
+                ));
+            }
+            TslMaterialKind::CharlieFabric(preset) => {
+                let (_, _, _, sheen_rough) = preset.defaults();
+                let weave_expr = match preset {
+                    TslFabricPreset::Silk => {
+                        "const grain = float(0.97).add(sin(pUv.x.mul(360.0)).mul(sin(pUv.y.mul(360.0))).mul(0.03));"
+                    }
+                    TslFabricPreset::Linen => {
+                        "const wx = sin(pUv.x.mul(240.0)).mul(0.5).add(0.5);\n\
+                        \x20       const wy = sin(pUv.y.mul(240.0)).mul(0.5).add(0.5);\n\
+                        \x20       const grain = mix(float(0.90), float(1.06), wx.add(wy).mul(0.5));"
+                    }
+                    TslFabricPreset::Denim => {
+                        "const twill = sin(pUv.x.add(pUv.y).mul(280.0)).mul(0.5).add(0.5);\n\
+                        \x20       const weft = sin(pUv.x.sub(pUv.y).mul(190.0)).mul(0.5).add(0.5);\n\
+                        \x20       const grain = mix(float(0.86), float(1.06), twill.mul(0.7).add(weft.mul(0.3)));"
+                    }
+                    TslFabricPreset::Velvet => {
+                        "const pile = sin(pUv.x.mul(420.0).add(sin(pUv.y.mul(210.0)))).mul(0.5).add(0.5);\n\
+                        \x20       const grain = mix(float(0.80), float(0.96), pile);"
+                    }
+                    TslFabricPreset::Wool => {
+                        "const f1 = sin(pUv.x.mul(180.0).add(sin(pUv.y.mul(66.0)).mul(2.0)));\n\
+                        \x20       const f2 = cos(pUv.y.mul(210.0).add(cos(pUv.x.mul(74.0)).mul(2.0)));\n\
+                        \x20       const grain = float(0.88).add(f1.add(f2).mul(0.25).add(0.5).mul(0.18));"
+                    }
+                };
+                ts.push_str(&format!(
+                    "// Node [{id}: {}] — Zero-VRAM Procedural Charlie Microfiber Sheen ({})\n\
+                    export function createTslMaterial_{id}(feel: FeelStore): MeshPhysicalNodeMaterial {{\n\
+                        const uWetness = uniform(float(0.0));\n\
+                        const uSheenRoughness = uniform(float({sheen_rough}));\n\
+                        const baseCol = color({base});\n\
+                        const sheenCol = color({sheen});\n\n\
+                        const evalWeaveAlbedo = Fn(() => {{\n\
+                            const pUv = uv();\n\
+                            {weave_expr}\n\
+                            const dryRgb = clamp(baseCol.mul(grain), vec3(0.0), vec3(1.0));\n\
+                            const sat = clamp(uWetness.mul(0.85), float(0.0), float(1.0));\n\
+                            const darkExp = float(1.0).add(sat.mul(1.35));\n\
+                            const darkGain = float(1.0).sub(sat.mul(0.52));\n\
+                            return pow(dryRgb, vec3(darkExp)).mul(darkGain);\n\
+                        }});\n\n\
+                        const evalCharlieSheen = Fn(() => {{\n\
+                            const ndv = clamp(dot(normalLocal, positionViewDirection), float(0.0001), float(1.0));\n\
+                            const sinTheta = pow(max(float(1.0).sub(ndv.mul(ndv)), float(0.0)), float(0.5));\n\
+                            const invR = float(1.0).div(max(uSheenRoughness, float(0.02)));\n\
+                            const charlieRim = clamp(pow(sinTheta, invR).mul(float(2.0).add(invR)).div(6.2831853), float(0.0), float(1.0));\n\
+                            const wetFlatten = clamp(float(1.0).sub(uWetness.mul(0.75)), float(0.05), float(1.0));\n\
+                            return sheenCol.mul(charlieRim).mul(wetFlatten);\n\
+                        }});\n\n\
+                        const evalWetRoughness = Fn(() => {{\n\
+                            const sat = clamp(uWetness.mul(0.85), float(0.0), float(1.0));\n\
+                            return mix(float({rough}), float(0.08), sat.mul(0.82));\n\
+                        }});\n\n\
+                        const material = new MeshPhysicalNodeMaterial({{\n\
+                            roughness: {rough},\n\
+                            metalness: {metal},\n\
+                            sheen: 1.0,\n\
+                            sheenRoughness: {sheen_rough},\n\
+                        }});\n\
+                        material.colorNode = evalWeaveAlbedo();\n\
+                        material.sheenNode = evalCharlieSheen();\n\
+                        material.sheenRoughnessNode = uSheenRoughness;\n\
+                        material.roughnessNode = evalWetRoughness();\n\
+                        material.userData.charlieFabric = {{\n\
+                            preset: {preset_str:?},\n\
+                            zeroVram: true,\n\
+                        }};\n\n\
+                        activeHandles.push({{\n\
+                            material,\n\
+                            update: (_t: number, f: FeelStore) => {{\n\
+                                uWetness.value = f.get('fabric.wetness', 0.0);\n\
+                                uSheenRoughness.value = f.get('fabric.sheen_roughness', {sheen_rough});\n\
+                            }},\n\
+                        }});\n\
+                        void feel;\n\
+                        return material;\n\
+                    }}\n\n",
+                    spec.node_name,
+                    preset.as_str(),
+                    base = spec.base_color_hex,
+                    sheen = spec.deep_color_hex,
+                    rough = spec.roughness,
+                    metal = spec.metalness,
+                    preset_str = preset.as_str(),
+                ));
+            }
+            TslMaterialKind::VellumFluid => {
+                ts.push_str(&format!(
+                    "// Node [{id}: {}] — Vellum PBF + Brick-Skipped 3D SurfaceField (WebGPU TSL)\n\
+                    export function createTslMaterial_{id}(feel: FeelStore): MeshPhysicalNodeMaterial {{\n\
+                        const uTime = uniform(float(0.0));\n\
+                        const uParticleRadius = uniform(float(0.06));\n\
+                        const uMeniscusHeight = uniform(float(0.04));\n\
+                        const uBrickSize = uniform(float(8.0));\n\
+                        const uFieldBand = uniform(float(6.0));\n\
+                        const shallowCol = color({shallow});\n\
+                        const deepCol = color({deep});\n\n\
+                        const displaceSurfaceField = Fn(() => {{\n\
+                            const p = positionLocal.toVar();\n\
+                            const capillary = sin(p.x.mul(6.0).add(uTime.mul(3.2))).mul(cos(p.z.mul(6.0).sub(uTime.mul(2.7)))).mul(uParticleRadius).mul(0.25);\n\
+                            const meniscus = uMeniscusHeight.mul(clamp(float(1.0).sub(abs(normalLocal.y)), float(0.0), float(1.0)));\n\
+                            return vec3(p.x, p.y.add(capillary).add(meniscus.mul(0.15)), p.z);\n\
+                        }});\n\n\
+                        const evalSurfaceFieldColor = Fn(() => {{\n\
+                            const ndv = clamp(dot(normalLocal, positionViewDirection), float(0.0), float(1.0));\n\
+                            const schlick = float(0.02).add(float(0.98).mul(pow(float(1.0).sub(ndv), float(5.0))));\n\
+                            const bandFactor = clamp(uBrickSize.div(uBrickSize.add(uFieldBand)), float(0.0), float(1.0));\n\
+                            return mix(deepCol, shallowCol, clamp(schlick.add(bandFactor.mul(0.25)), float(0.0), float(1.0)));\n\
+                        }});\n\n\
+                        const material = new MeshPhysicalNodeMaterial({{\n\
+                            roughness: {rough},\n\
+                            metalness: {metal},\n\
+                            transmission: 0.85,\n\
+                            ior: 1.333,\n\
+                            thickness: 0.6,\n\
+                            clearcoat: 1.0,\n\
+                            clearcoatRoughness: 0.03,\n\
+                        }});\n\
+                        material.positionNode = displaceSurfaceField();\n\
+                        material.colorNode = evalSurfaceFieldColor();\n\
+                        material.userData.vellumFluid = {{\n\
+                            solver: 'pbf_morton_z',\n\
+                            surfaceFieldBrickSize: 8,\n\
+                            surfaceFieldBand: 6,\n\
+                            hookTarget: 'Storage3DTexture',\n\
+                        }};\n\n\
+                        activeHandles.push({{\n\
+                            material,\n\
+                            update: (t: number, f: FeelStore) => {{\n\
+                                uTime.value = t;\n\
+                                uParticleRadius.value = f.get('vellum.particle_radius', 0.06);\n\
+                                uMeniscusHeight.value = f.get('vellum.meniscus_height', 0.04);\n\
+                            }},\n\
+                        }});\n\
+                        void feel;\n\
+                        return material;\n\
+                    }}\n\n",
+                    spec.node_name,
                     shallow = spec.base_color_hex,
                     deep = spec.deep_color_hex,
                     rough = spec.roughness,
@@ -557,6 +918,7 @@ fn generate_scene_ts(
     scene: &IrScene,
     backend: ThreeJsRenderBackend,
     tsl_materials: &[TslMaterialSpec],
+    baked: &BTreeMap<NodeId, &crate::parametric_polyamour::ThreeJsParametricPolyamourAsset>,
 ) -> String {
     let tsl_by_id: BTreeMap<u32, &TslMaterialSpec> =
         tsl_materials.iter().map(|s| (s.node_id, s)).collect();
@@ -608,8 +970,8 @@ fn generate_scene_ts(
 
         ts.push_str(&format!("    // Node [{}: {} ({})]\n", id_idx, node.name, node.class_name));
 
-        if let Some(asset) = crate::parametric_polyamour::ThreeJsParametricPolyamourAsset::from_node(node) {
-            let asset_code = crate::parametric_polyamour::generate_node_scene_ts(&asset);
+        if let Some(asset) = baked.get(&node.id) {
+            let asset_code = crate::parametric_polyamour::generate_node_scene_ts(asset);
             ts.push_str(&asset_code);
         } else {
             match node.class_name.as_str() {
@@ -685,7 +1047,9 @@ fn generate_scene_ts(
                         ));
                     }
                 }
-                "MeshInstance3D" | "CSGBox3D" => {
+                "MeshInstance3D" | "CSGBox3D" | "ClothMesh3D" | "FabricMesh3D" | "GarmentMesh3D"
+                | "CharlieFabric3D" | "VellumCloth3D" | "VellumFluid3D" | "ParticleFluid3D"
+                | "FluidSurfaceField3D" => {
                     let (w, h, d) = extract_size_prop(&node.properties);
                     if use_tsl && tsl_by_id.contains_key(&id_idx) {
                         ts.push_str(&format!(
@@ -782,7 +1146,9 @@ fn generate_scene_ts(
         let (px, py, pz) = extract_vec3_prop(&node.properties, "position", (0.0, 0.0, 0.0));
         ts.push_str(&format!("    {node_var}.position.set({px}, {py}, {pz});\n"));
 
-        if let Some(IrValue::Quat(q)) = node.properties.get("quaternion") {
+        if let Some(IrValue::Quat(q)) = node.properties.get("quaternion").or_else(|| {
+            node.properties.get("rotation").filter(|value| matches!(value, IrValue::Quat(_)))
+        }) {
             ts.push_str(&format!("    {node_var}.quaternion.set({}, {}, {}, {});\n", q[0], q[1], q[2], q[3]));
         } else if let Some(IrValue::Vec3(r)) = node.properties.get("rotation") {
             ts.push_str(&format!("    {node_var}.rotation.set({}, {}, {});\n", r[0], r[1], r[2]));
@@ -845,6 +1211,50 @@ fn generate_main_ts(opts: &ThreeJsExportOptions, has_tsl_materials: bool) -> Str
         ""
     };
 
+    let (pipeline_init_block, pipeline_compile_block) = if use_webgpu {
+        if let Some(addon_specifier) = opts.drawing_pipeline.addon_module_specifier() {
+            let pipeline_class = opts.drawing_pipeline.class_name();
+            let lod_threshold =
+                if opts.meshlet_lod_error_px.is_finite() && opts.meshlet_lod_error_px > 0.0 {
+                    opts.meshlet_lod_error_px
+                } else {
+                    default_meshlet_lod_error_px()
+                };
+            let occlusion_culling = opts.enable_occlusion_culling;
+            let init_snippet = format!(
+                "\n                    try {{\n\
+                    \x20                       const pipelineModule: string = '{addon_specifier}';\n\
+                    \x20                       const pipelineMod = await import(/* @vite-ignore */ pipelineModule);\n\
+                    \x20                       const PipelineCtor = (pipelineMod as any).{pipeline_class};\n\
+                    \x20                       if (typeof PipelineCtor === 'function') {{\n\
+                    \x20                           gpuRenderer.drawingPipeline = new PipelineCtor({{\n\
+                    \x20                               lodThreshold: {lod_threshold},\n\
+                    \x20                               occlusionCulling: {occlusion_culling},\n\
+                    \x20                           }});\n\
+                    \x20                           console.log('⚡ Activated Three.js {pipeline_class} (lodThreshold={lod_threshold}, occlusionCulling={occlusion_culling})');\n\
+                    \x20                       }} else {{\n\
+                    \x20                           console.warn('{pipeline_class} export unavailable; falling back to StandardDrawingPipeline');\n\
+                    \x20                       }}\n\
+                    \x20                   }} catch (pipelineErr) {{\n\
+                    \x20                       console.warn('{pipeline_class} unavailable on this Three.js version; falling back to StandardDrawingPipeline:', pipelineErr);\n\
+                    \x20                   }}"
+            );
+            let compile_snippet = "\n            if (gpuRenderer && typeof gpuRenderer.compileAsync === 'function') {\n\
+                \x20               try {\n\
+                \x20                   await gpuRenderer.compileAsync(scene, camera);\n\
+                \x20               } catch (compileErr) {\n\
+                \x20                   console.warn('WebGPU compileAsync failed; continuing with lazy pipeline compilation:', compileErr);\n\
+                \x20               }\n\
+                \x20           }\n"
+                .to_string();
+            (init_snippet, compile_snippet)
+        } else {
+            (String::new(), String::new())
+        }
+    } else {
+        (String::new(), String::new())
+    };
+
     format!(
         "// Foreplay Three.js Runtime Entrypoint\n\
         // Generated automatically by foreplay-threejs compiler.\n\n\
@@ -894,16 +1304,18 @@ fn generate_main_ts(opts: &ThreeJsExportOptions, has_tsl_materials: bool) -> Str
         }};\n\n\
         async function bootstrap() {{\n\
             let renderer: THREE.WebGLRenderer;\n\
+            let gpuRenderer: any = null;\n\
             const tryWebGpu = {use_webgpu};\n\n\
             if (tryWebGpu && 'gpu' in navigator) {{\n\
                 try {{\n\
                     // Dynamic import Three.js WebGPU renderer\n\
                     const webgpuMod = await import('three/webgpu');\n\
-                    const gpuRenderer = new (webgpuMod as any).WebGPURenderer({{ canvas, antialias: true }});\n\
-                    await gpuRenderer.init();\n\
+                    gpuRenderer = new (webgpuMod as any).WebGPURenderer({{ canvas, antialias: true }});\n\
+                    await gpuRenderer.init();{pipeline_init_block}\n\
                     renderer = gpuRenderer as any;\n\
                     console.log('⚡ Initialized Three.js WebGPURenderer');\n\
                 }} catch (err) {{\n\
+                    gpuRenderer = null;\n\
                     console.warn('WebGPU initialization failed, falling back to WebGLRenderer:', err);\n\
                     renderer = new THREE.WebGLRenderer({{ canvas, antialias: true }});\n\
                 }}\n\
@@ -924,7 +1336,7 @@ fn generate_main_ts(opts: &ThreeJsExportOptions, has_tsl_materials: bool) -> Str
             initSignalConnections(signalBus, behaviorMap);\n\n\
             const polyamour = ParametricPolyamourController.initRuntime(scene, nodes);\n\
             polyamour.bindFeelKnobs(feelStore);\n\
-            (window as any).__polyamour = polyamour;\n\n\
+            (window as any).__polyamour = polyamour;\n{pipeline_compile_block}\n\
             if ({mount_hud}) {{\n\
                 mountFeelDevHud(feelStore);\n\
             }}\n\n\
@@ -1177,6 +1589,7 @@ mod tests {
             include_feel_dev_hud: true,
             include_atlas_json: true,
             tone_mapping: ThreeToneMapping::AgX,
+            ..Default::default()
         };
 
         let bundle = compile_ir_to_threejs_project(&scene, &gd_scripts, &BTreeMap::new(), &opts)
@@ -1394,6 +1807,7 @@ mod tests {
             include_feel_dev_hud: true,
             include_atlas_json: true,
             tone_mapping: ThreeToneMapping::AgX,
+            ..Default::default()
         };
         assert_eq!(opts.render_backend(), ThreeJsRenderBackend::WebGpuTsl);
         assert_eq!(opts.render_backend().three_import_specifier(), "three/webgpu");
@@ -1456,6 +1870,7 @@ mod tests {
             include_feel_dev_hud: false,
             include_atlas_json: false,
             tone_mapping: ThreeToneMapping::Neutral,
+            ..Default::default()
         };
         assert_eq!(opts.render_backend(), ThreeJsRenderBackend::WebGlLegacy);
         assert_eq!(opts.render_backend().three_import_specifier(), "three");
@@ -1529,5 +1944,198 @@ mod tests {
         assert!(bundle.files["package.json"].contains("\"three\": \"^0.186.0\""));
         assert!(bundle.files["src/feel.ts"].contains("surf.max_speed"));
         assert!(bundle.files["src/scene.ts"].contains("TubeCam"));
+    }
+
+    #[test]
+    fn default_export_uses_standard_drawing_pipeline_and_serde_backcompat() {
+        let opts = ThreeJsExportOptions::default();
+        assert_eq!(opts.drawing_pipeline, ThreeJsDrawingPipelineMode::Standard);
+        assert_eq!(opts.meshlet_lod_error_px, 1.0);
+        assert!(opts.enable_occlusion_culling);
+        assert!(!opts.drawing_pipeline.is_gpu_driven());
+        assert_eq!(opts.drawing_pipeline.addon_module_specifier(), None);
+        assert_eq!(opts.drawing_pipeline.class_name(), "StandardDrawingPipeline");
+
+        // Backward-compatible deserialization without the new drawing pipeline fields
+        let legacy_json = r#"{
+            "project_name": "Legacy Config",
+            "use_webgpu_renderer": true,
+            "include_feel_dev_hud": false,
+            "include_atlas_json": false,
+            "tone_mapping": "AgX"
+        }"#;
+        let parsed: ThreeJsExportOptions =
+            serde_json::from_str(legacy_json).expect("legacy JSON must deserialize cleanly");
+        assert_eq!(parsed.drawing_pipeline, ThreeJsDrawingPipelineMode::Standard);
+        assert_eq!(parsed.meshlet_lod_error_px, 1.0);
+        assert!(parsed.enable_occlusion_culling);
+
+        let scene = IrScene::new("StandardPipelineScene");
+        let bundle =
+            compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
+                .expect("default export succeeds");
+        let main_ts = &bundle.files["src/main.ts"];
+        assert!(main_ts.contains("import('three/webgpu')"));
+        assert!(!main_ts.contains("MeshletDrawingPipeline"));
+        assert!(!main_ts.contains("VisibilityBufferDrawingPipeline"));
+        assert!(!main_ts.contains("compileAsync"));
+    }
+
+    #[test]
+    fn meshlet_drawing_pipeline_emits_vite_safe_dynamic_import_and_fallback() {
+        let scene = IrScene::new("MeshletScene");
+        let opts = ThreeJsExportOptions {
+            drawing_pipeline: ThreeJsDrawingPipelineMode::Meshlet,
+            meshlet_lod_error_px: 1.5,
+            enable_occlusion_culling: true,
+            ..Default::default()
+        };
+
+        let bundle =
+            compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
+                .expect("Meshlet pipeline export succeeds");
+        let main_ts = &bundle.files["src/main.ts"];
+
+        assert!(main_ts.contains("three/addons/pipelines/MeshletDrawingPipeline.js"));
+        assert!(main_ts.contains("import(/* @vite-ignore */ pipelineModule)"));
+        assert!(main_ts.contains("pipelineMod as any).MeshletDrawingPipeline"));
+        assert!(main_ts.contains("gpuRenderer.drawingPipeline = new PipelineCtor({"));
+        assert!(main_ts.contains("lodThreshold: 1.5,"));
+        assert!(main_ts.contains("occlusionCulling: true,"));
+        assert!(main_ts.contains("falling back to StandardDrawingPipeline"));
+        assert!(main_ts.contains("await gpuRenderer.compileAsync(scene, camera)"));
+    }
+
+    #[test]
+    fn visibility_buffer_drawing_pipeline_emits_hybrid_rasterizer_and_fallback() {
+        let scene = IrScene::new("VisibilityBufferScene");
+        let opts = ThreeJsExportOptions {
+            drawing_pipeline: ThreeJsDrawingPipelineMode::VisibilityBuffer,
+            meshlet_lod_error_px: 0.75,
+            enable_occlusion_culling: false,
+            ..Default::default()
+        };
+
+        let bundle =
+            compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
+                .expect("VisibilityBuffer pipeline export succeeds");
+        let main_ts = &bundle.files["src/main.ts"];
+
+        assert!(main_ts.contains("three/addons/pipelines/VisibilityBufferDrawingPipeline.js"));
+        assert!(main_ts.contains("import(/* @vite-ignore */ pipelineModule)"));
+        assert!(main_ts.contains("pipelineMod as any).VisibilityBufferDrawingPipeline"));
+        assert!(main_ts.contains("gpuRenderer.drawingPipeline = new PipelineCtor({"));
+        assert!(main_ts.contains("lodThreshold: 0.75,"));
+        assert!(main_ts.contains("occlusionCulling: false,"));
+        assert!(main_ts.contains("falling back to StandardDrawingPipeline"));
+        assert!(main_ts.contains("await gpuRenderer.compileAsync(scene, camera)"));
+    }
+
+    #[test]
+    fn webgl_legacy_skips_gpu_driven_drawing_pipeline_wiring() {
+        let scene = IrScene::new("WebGlNoMeshlets");
+        let opts = ThreeJsExportOptions {
+            use_webgpu_renderer: false,
+            drawing_pipeline: ThreeJsDrawingPipelineMode::VisibilityBuffer,
+            ..Default::default()
+        };
+
+        let bundle =
+            compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
+                .expect("WebGL legacy export succeeds");
+        let main_ts = &bundle.files["src/main.ts"];
+
+        assert!(!main_ts.contains("VisibilityBufferDrawingPipeline"));
+        assert!(!main_ts.contains("compileAsync"));
+    }
+
+    #[test]
+    fn emits_charlie_fabric_and_vellum_fluid_webgpu_tsl_materials() {
+        let mut scene = IrScene::new("VellumAndCharlieCloth");
+
+        let presets = [
+            (201, "SilkGown", "silk"),
+            (202, "LinenTunic", "linen"),
+            (203, "DenimJacket", "denim"),
+            (204, "VelvetCape", "velvet"),
+            (205, "WoolScarf", "wool"),
+        ];
+        for (idx, name, preset_str) in presets {
+            let id = NodeId::new(idx, 1).unwrap();
+            let mut props = BTreeMap::new();
+            props.insert("material_kind".into(), IrValue::String("charlie_fabric".into()));
+            props.insert("fabric_preset".into(), IrValue::String(preset_str.into()));
+            props.insert("size".into(), IrValue::Vec3([1.2, 1.5, 0.05]));
+            scene.nodes.insert(
+                id,
+                IrNode {
+                    id,
+                    name: name.into(),
+                    class_name: "ClothMesh3D".into(),
+                    parent: None,
+                    instance_scene: None,
+                    properties: props,
+                    groups: vec!["garment".into()],
+                },
+            );
+        }
+
+        let fluid_id = NodeId::new(210, 1).unwrap();
+        let mut fluid_props = BTreeMap::new();
+        fluid_props.insert("material_kind".into(), IrValue::String("particle_fluid".into()));
+        fluid_props.insert("size".into(), IrValue::Vec3([4.0, 2.0, 4.0]));
+        scene.nodes.insert(
+            fluid_id,
+            IrNode {
+                id: fluid_id,
+                name: "VellumBasinFluid".into(),
+                class_name: "VellumFluid3D".into(),
+                parent: None,
+                instance_scene: None,
+                properties: fluid_props,
+                groups: vec!["fluid".into()],
+            },
+        );
+
+        let extracted = extract_tsl_materials_from_scene(&scene);
+        assert_eq!(extracted.len(), 6);
+        assert_eq!(extracted[0].kind, TslMaterialKind::CharlieFabric(TslFabricPreset::Silk));
+        assert_eq!(extracted[1].kind, TslMaterialKind::CharlieFabric(TslFabricPreset::Linen));
+        assert_eq!(extracted[2].kind, TslMaterialKind::CharlieFabric(TslFabricPreset::Denim));
+        assert_eq!(extracted[3].kind, TslMaterialKind::CharlieFabric(TslFabricPreset::Velvet));
+        assert_eq!(extracted[4].kind, TslMaterialKind::CharlieFabric(TslFabricPreset::Wool));
+        assert_eq!(extracted[5].kind, TslMaterialKind::VellumFluid);
+
+        let opts = ThreeJsExportOptions {
+            project_name: "Fabric & Vellum TSL".into(),
+            use_webgpu_renderer: true,
+            ..Default::default()
+        };
+        let bundle = compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
+            .expect("WebGPU TSL compilation succeeds for CharlieFabric and VellumFluid");
+
+        let tsl_ts = bundle
+            .files
+            .get("src/tsl_materials.ts")
+            .expect("src/tsl_materials.ts must be generated");
+
+        assert!(tsl_ts.contains("from 'three/webgpu'"));
+        assert!(tsl_ts.contains("from 'three/tsl'"));
+        assert!(tsl_ts.contains("material.sheenNode = evalCharlieSheen()"));
+        assert!(tsl_ts.contains("material.sheenRoughnessNode = uSheenRoughness"));
+        assert!(tsl_ts.contains("zeroVram: true"));
+        assert!(tsl_ts.contains("preset: \"silk\""));
+        assert!(tsl_ts.contains("preset: \"linen\""));
+        assert!(tsl_ts.contains("preset: \"denim\""));
+        assert!(tsl_ts.contains("preset: \"velvet\""));
+        assert!(tsl_ts.contains("preset: \"wool\""));
+        assert!(tsl_ts.contains("pbf_morton_z"));
+        assert!(tsl_ts.contains("surfaceFieldBrickSize: 8"));
+        assert!(tsl_ts.contains("surfaceFieldBand: 6"));
+        assert!(tsl_ts.contains("Storage3DTexture"));
+
+        let scene_ts = &bundle.files["src/scene.ts"];
+        assert!(scene_ts.contains("createTslMaterial_201(feel)"));
+        assert!(scene_ts.contains("createTslMaterial_210(feel)"));
     }
 }

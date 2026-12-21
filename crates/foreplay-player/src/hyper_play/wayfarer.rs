@@ -216,7 +216,9 @@ impl PlayState {
         source: &str,
         raw: &[u8],
     ) -> Result<u64, String> {
-        if self.base_class.is_some() || self.menu == super::Menu::Classes { return Err("Clear the base class first".into()); }
+        if self.base_class.is_some() || self.menu == super::Menu::Classes {
+            return Err("Clear the base class first".into());
+        }
         let links: Bindings =
             serde_json::from_slice(raw).map_err(|e| format!("Wayfarer bindings: {e}"))?;
         let rules: Rules =
@@ -302,9 +304,11 @@ impl PlayState {
     }
     pub(crate) fn pay_chime(&mut self, cost: f64) -> bool {
         if !self.wayfarer_enabled()
-            || !cost.is_finite() || cost <= 0.
+            || !cost.is_finite()
+            || cost <= 0.
             || !self.survival.can_channel("Mana")
-            || self.survival.meter("Mana").is_none_or(|v| v.0 < cost) {
+            || self.survival.meter("Mana").is_none_or(|v| v.0 < cost)
+        {
             return false;
         }
         self.survival.channel("Mana", -cost);

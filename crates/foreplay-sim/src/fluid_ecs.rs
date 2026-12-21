@@ -17,11 +17,17 @@ use bevy_ecs::prelude::{
     World,
 };
 use bevy_math::Vec3;
+use foreplay_core::causal_field::{DIRTY_HYDRO, ResponseEnv, WorldField};
 pub use foreplay_physics::fluid_buoyancy::SwimmingMode;
 use foreplay_physics::fluid_buoyancy::{
-    BuoyancyConfig, BuoyancyStepOutcome, FlatFluidSurface, FluidDomainKind, FluidSurfaceSampler,
-    RigidBuoyancyState, SwimmingConfig, SwimmingInput, SwimmingState, SwimmingStepOutcome,
-    step_pontoon_buoyancy, step_swimming,
+    BuoyancyConfig, BuoyancyStepOutcome, CausalWorldFluidSampler, FlatFluidSurface,
+    FluidDomainKind, FluidSurfaceSampler, RigidBuoyancyState, SwimmingConfig, SwimmingInput,
+    SwimmingState, SwimmingStepOutcome, evaluate_causal_fluid_drag, step_pontoon_buoyancy,
+    step_swimming,
+};
+
+use crate::causal_ecs::{
+    CausalEnvResource, CausalWorldFieldResource, ResponsePaletteResource,
 };
 
 /// Fixed ECS schedule stages for [`FluidEcsWorld`].
@@ -80,6 +86,20 @@ impl Default for FluidSurfaceResource {
             sampler: Box::new(FlatFluidSurface::default()),
         }
     }
+}
+
+/// Controls how [`step_fluid_buoyancy_system`] and [`step_fluid_swimming_system`] sample
+/// fluid depth, current velocity, and viscous drag from [`CausalWorldFieldResource`].
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub enum CausalFluidCouplingMode {
+    /// Always use [`FluidSurfaceResource`].
+    #[default]
+    SurfaceSamplerOnly,
+    /// Sample [`WorldField`] when the cell at the entity's position has `water_depth_m > 0.0`,
+    /// falling back to [`FluidSurfaceResource`] otherwise.
+    WorldFieldWithFallback { base_ground_y: f32 },
+    /// Always sample [`CausalWorldFluidSampler`] backed by [`WorldField`] & [`ResponsePalette`].
+    PreferWorldField { base_ground_y: f32 },
 }
 
 /// Bevy ECS component attaching a [`BuoyancyConfig`] + [`RigidBuoyancyState`] to an entity.
@@ -496,6 +516,23 @@ impl SwimmingAvatarController {
             eye_underwater,
         }
     }
+
+    /// Advances the avatar against [`WorldField`] (`water_depth_m` + `flow_xz`) at `self.position`.
+    pub fn step_with_world_field(
+        &mut self,
+        dt: f32,
+        move_input: Vec3,
+        field: &WorldField,
+        base_ground_y: f32,
+    ) -> AvatarFluidFeedback {
+        let coord = field.world_to_cell(self.position);
+        let (surface_y, flow_xz) = if let Some(cell) = field.get_cell(coord) {
+            (base_ground_y + cell.water_depth_m(), cell.flow_xz())
+        } else {
+            (base_ground_y, [0.0, 0.0])
+        };
+        self.step(dt, move_input, surface_y, base_ground_y, flow_xz)
+    }
 }
 
 #[inline]
@@ -527,32 +564,112 @@ pub fn advance_fluid_ecs_clock(mut clock: ResMut<FluidEcsClock>) {
     clock.elapsed_secs = (clock.tick as f32) * clock.dt;
 }
 
-/// ECS system stepping all [`BuoyancyBodyComponent`] entities against [`FluidSurfaceResource`].
+/// ECS system stepping all [`BuoyancyBodyComponent`] entities against [`FluidSurfaceResource`]
+/// and (when enabled by [`CausalFluidCouplingMode`]) [`CausalWorldFieldResource`].
+#[allow(clippy::too_many_arguments)]
 pub fn step_fluid_buoyancy_system(
-    clock: Res<FluidEcsClock>,
-    fluid: Res<FluidSurfaceResource>,
+    clock: Option<Res<FluidEcsClock>>,
+    sim_clock: Option<Res<crate::clock::SimClock>>,
+    fluid: Option<Res<FluidSurfaceResource>>,
+    coupling: Option<Res<CausalFluidCouplingMode>>,
+    world_field: Option<Res<CausalWorldFieldResource>>,
+    palette: Option<Res<ResponsePaletteResource>>,
+    causal_env: Option<Res<CausalEnvResource>>,
     mut query: Query<&mut BuoyancyBodyComponent>,
 ) {
-    let time_secs = clock.elapsed_secs;
-    let dt = clock.dt;
+    let (time_secs, dt) = if let Some(c) = clock.as_deref() {
+        (c.elapsed_secs, c.dt)
+    } else if let Some(c) = sim_clock.as_deref() {
+        (c.elapsed_secs() as f32, c.dt_secs() as f32)
+    } else {
+        (0.0, 1.0 / 120.0)
+    };
+    let mode = coupling.as_deref().copied().unwrap_or_default();
+    let env_val = causal_env
+        .as_deref()
+        .map_or_else(ResponseEnv::default, |e| e.0);
+    let default_cards = ResponsePaletteResource::default();
+    let cards = palette
+        .as_deref()
+        .map_or_else(|| default_cards.gpu_cards(), ResponsePaletteResource::gpu_cards);
+
     for mut body in &mut query {
         let BuoyancyBodyComponent {
             config,
             state,
             last_outcome,
         } = &mut *body;
-        *last_outcome = step_pontoon_buoyancy(config, state, fluid.sampler.as_ref(), time_secs, dt);
+
+        let use_wf = match (mode, world_field.as_deref()) {
+            (CausalFluidCouplingMode::PreferWorldField { base_ground_y }, Some(wf)) => {
+                Some((wf, base_ground_y))
+            }
+            (CausalFluidCouplingMode::WorldFieldWithFallback { base_ground_y }, Some(wf)) => {
+                let coord = wf.0.world_to_cell(state.position);
+                let ground_coord = wf
+                    .0
+                    .world_to_cell(Vec3::new(state.position.x, base_ground_y, state.position.z));
+                wf.0.get_cell(coord)
+                    .or_else(|| wf.0.get_cell(ground_coord))
+                    .filter(|c| c.water_depth_m() > 0.0)
+                    .map(|_| (wf, base_ground_y))
+            }
+            _ => None,
+        };
+
+        if let Some((wf, base_ground_y)) = use_wf {
+            let sampler = CausalWorldFluidSampler::new(&wf.0, cards, env_val, base_ground_y);
+            let saved_drag = config.drag;
+            let saved_density = config.fluid_density;
+            let coord = wf.0.world_to_cell(state.position);
+            if let Some(cell) = wf.0.get_cell(coord)
+                && let Some(card) = cards
+                    .get(usize::from(cell.response_palette_id()))
+                    .or_else(|| cards.first())
+            {
+                let causal_drag = evaluate_causal_fluid_drag(card, cell, &env_val);
+                config.drag *= causal_drag.fluid_drag_multiplier;
+                config.fluid_density = causal_drag.effective_fluid_density_kg_m3;
+            }
+            *last_outcome = step_pontoon_buoyancy(config, state, &sampler, time_secs, dt);
+            config.drag = saved_drag;
+            config.fluid_density = saved_density;
+        } else if let Some(fluid) = fluid.as_deref() {
+            *last_outcome =
+                step_pontoon_buoyancy(config, state, fluid.sampler.as_ref(), time_secs, dt);
+        }
     }
 }
 
-/// ECS system stepping all [`SwimmingActorComponent`] entities against [`FluidSurfaceResource`].
+/// ECS system stepping all [`SwimmingActorComponent`] entities against [`FluidSurfaceResource`]
+/// and (when enabled by [`CausalFluidCouplingMode`]) [`CausalWorldFieldResource`].
+#[allow(clippy::too_many_arguments)]
 pub fn step_fluid_swimming_system(
-    clock: Res<FluidEcsClock>,
-    fluid: Res<FluidSurfaceResource>,
+    clock: Option<Res<FluidEcsClock>>,
+    sim_clock: Option<Res<crate::clock::SimClock>>,
+    fluid: Option<Res<FluidSurfaceResource>>,
+    coupling: Option<Res<CausalFluidCouplingMode>>,
+    world_field: Option<Res<CausalWorldFieldResource>>,
+    palette: Option<Res<ResponsePaletteResource>>,
+    causal_env: Option<Res<CausalEnvResource>>,
     mut query: Query<&mut SwimmingActorComponent>,
 ) {
-    let time_secs = clock.elapsed_secs;
-    let dt = clock.dt;
+    let (time_secs, dt) = if let Some(c) = clock.as_deref() {
+        (c.elapsed_secs, c.dt)
+    } else if let Some(c) = sim_clock.as_deref() {
+        (c.elapsed_secs() as f32, c.dt_secs() as f32)
+    } else {
+        (0.0, 1.0 / 120.0)
+    };
+    let mode = coupling.as_deref().copied().unwrap_or_default();
+    let env_val = causal_env
+        .as_deref()
+        .map_or_else(ResponseEnv::default, |e| e.0);
+    let default_cards = ResponsePaletteResource::default();
+    let cards = palette
+        .as_deref()
+        .map_or_else(|| default_cards.gpu_cards(), ResponsePaletteResource::gpu_cards);
+
     for mut actor in &mut query {
         let SwimmingActorComponent {
             config,
@@ -560,7 +677,220 @@ pub fn step_fluid_swimming_system(
             input,
             last_outcome,
         } = &mut *actor;
-        *last_outcome = step_swimming(config, state, input, fluid.sampler.as_ref(), time_secs, dt);
+
+        let use_wf = match (mode, world_field.as_deref()) {
+            (CausalFluidCouplingMode::PreferWorldField { base_ground_y }, Some(wf)) => {
+                Some((wf, base_ground_y))
+            }
+            (CausalFluidCouplingMode::WorldFieldWithFallback { base_ground_y }, Some(wf)) => {
+                let coord = wf.0.world_to_cell(state.position);
+                let ground_coord = wf
+                    .0
+                    .world_to_cell(Vec3::new(state.position.x, base_ground_y, state.position.z));
+                wf.0.get_cell(coord)
+                    .or_else(|| wf.0.get_cell(ground_coord))
+                    .filter(|c| c.water_depth_m() > 0.0)
+                    .map(|_| (wf, base_ground_y))
+            }
+            _ => None,
+        };
+
+        if let Some((wf, base_ground_y)) = use_wf {
+            let sampler = CausalWorldFluidSampler::new(&wf.0, cards, env_val, base_ground_y);
+            *last_outcome = step_swimming(config, state, input, &sampler, time_secs, dt);
+        } else if let Some(fluid) = fluid.as_deref() {
+            *last_outcome =
+                step_swimming(config, state, input, fluid.sampler.as_ref(), time_secs, dt);
+        }
+    }
+}
+
+/// Optional two-way wake coupling: injects submerged buoyant body planar velocity impulses into
+/// [`WorldFieldCell32::flow_xz`] at the body's cell coordinate.
+pub fn step_fluid_wake_to_world_field_system(
+    world_field: Option<ResMut<CausalWorldFieldResource>>,
+    query: Query<&BuoyancyBodyComponent>,
+) {
+    let Some(mut wf) = world_field else {
+        return;
+    };
+    if wf.0.chunks.is_empty() {
+        return;
+    }
+    let epoch = wf.0.epoch;
+    for body in &query {
+        if body.last_outcome.submerged_fraction <= 0.05 {
+            continue;
+        }
+        let vx = body.state.linear_velocity.x;
+        let vz = body.state.linear_velocity.z;
+        if vx.hypot(vz) <= 0.05 {
+            continue;
+        }
+        let coord = wf.0.world_to_cell(body.state.position);
+        if let Some(mut cell) = wf.0.get_cell(coord).copied()
+            && cell.water_depth_m() > 0.01
+        {
+            let [fx, fz] = cell.flow_xz();
+            let blend = 0.05 * body.last_outcome.submerged_fraction.clamp(0.0, 1.0);
+            cell.set_flow_xz(fx + (vx - fx) * blend, fz + (vz - fz) * blend);
+            cell.mark_dirty(DIRTY_HYDRO, epoch);
+            wf.0.set_cell(coord, cell);
+        }
+    }
+}
+
+/// Single-dispatch coupled fluid ECS system (buoyancy + swimming + wake feedback) with
+/// an early-exit fast path when no fluid entities exist.
+#[allow(clippy::too_many_arguments)]
+pub fn step_fluid_coupled_system(
+    clock: Option<Res<FluidEcsClock>>,
+    sim_clock: Option<Res<crate::clock::SimClock>>,
+    fluid: Option<Res<FluidSurfaceResource>>,
+    coupling: Option<Res<CausalFluidCouplingMode>>,
+    mut world_field: Option<ResMut<CausalWorldFieldResource>>,
+    palette: Option<Res<ResponsePaletteResource>>,
+    causal_env: Option<Res<CausalEnvResource>>,
+    mut body_q: Query<&mut BuoyancyBodyComponent>,
+    mut swim_q: Query<&mut SwimmingActorComponent>,
+) {
+    if body_q.is_empty() && swim_q.is_empty() {
+        return;
+    }
+    let (time_secs, dt) = if let Some(c) = clock.as_deref() {
+        (c.elapsed_secs, c.dt)
+    } else if let Some(c) = sim_clock.as_deref() {
+        (c.elapsed_secs() as f32, c.dt_secs() as f32)
+    } else {
+        (0.0, 1.0 / 120.0)
+    };
+    let mode = coupling.as_deref().copied().unwrap_or_default();
+    let env_val = causal_env
+        .as_deref()
+        .map_or_else(ResponseEnv::default, |e| e.0);
+    let default_cards = ResponsePaletteResource::default();
+    let cards = palette
+        .as_deref()
+        .map_or_else(|| default_cards.gpu_cards(), ResponsePaletteResource::gpu_cards);
+
+    if let Some(wf) = world_field.as_deref() {
+        for mut body in &mut body_q {
+            let BuoyancyBodyComponent {
+                config,
+                state,
+                last_outcome,
+            } = &mut *body;
+            let base_ground_opt = match mode {
+                CausalFluidCouplingMode::PreferWorldField { base_ground_y } => Some(base_ground_y),
+                CausalFluidCouplingMode::WorldFieldWithFallback { base_ground_y } => {
+                    let coord = wf.0.world_to_cell(state.position);
+                    let ground_coord = wf
+                        .0
+                        .world_to_cell(Vec3::new(state.position.x, base_ground_y, state.position.z));
+                    wf.0.get_cell(coord)
+                        .or_else(|| wf.0.get_cell(ground_coord))
+                        .filter(|c| c.water_depth_m() > 0.0)
+                        .map(|_| base_ground_y)
+                }
+                CausalFluidCouplingMode::SurfaceSamplerOnly => None,
+            };
+            if let Some(base_ground_y) = base_ground_opt {
+                let sampler = CausalWorldFluidSampler::new(&wf.0, cards, env_val, base_ground_y);
+                let saved_drag = config.drag;
+                let saved_density = config.fluid_density;
+                let coord = wf.0.world_to_cell(state.position);
+                if let Some(cell) = wf.0.get_cell(coord)
+                    && let Some(card) = cards
+                        .get(usize::from(cell.response_palette_id()))
+                        .or_else(|| cards.first())
+                {
+                    let causal_drag = evaluate_causal_fluid_drag(card, cell, &env_val);
+                    config.drag *= causal_drag.fluid_drag_multiplier;
+                    config.fluid_density = causal_drag.effective_fluid_density_kg_m3;
+                }
+                *last_outcome = step_pontoon_buoyancy(config, state, &sampler, time_secs, dt);
+                config.drag = saved_drag;
+                config.fluid_density = saved_density;
+            } else if let Some(fluid) = fluid.as_deref() {
+                *last_outcome =
+                    step_pontoon_buoyancy(config, state, fluid.sampler.as_ref(), time_secs, dt);
+            }
+        }
+        for mut actor in &mut swim_q {
+            let SwimmingActorComponent {
+                config,
+                state,
+                input,
+                last_outcome,
+            } = &mut *actor;
+            let base_ground_opt = match mode {
+                CausalFluidCouplingMode::PreferWorldField { base_ground_y } => Some(base_ground_y),
+                CausalFluidCouplingMode::WorldFieldWithFallback { base_ground_y } => {
+                    let coord = wf.0.world_to_cell(state.position);
+                    let ground_coord = wf
+                        .0
+                        .world_to_cell(Vec3::new(state.position.x, base_ground_y, state.position.z));
+                    wf.0.get_cell(coord)
+                        .or_else(|| wf.0.get_cell(ground_coord))
+                        .filter(|c| c.water_depth_m() > 0.0)
+                        .map(|_| base_ground_y)
+                }
+                CausalFluidCouplingMode::SurfaceSamplerOnly => None,
+            };
+            if let Some(base_ground_y) = base_ground_opt {
+                let sampler = CausalWorldFluidSampler::new(&wf.0, cards, env_val, base_ground_y);
+                *last_outcome = step_swimming(config, state, input, &sampler, time_secs, dt);
+            } else if let Some(fluid) = fluid.as_deref() {
+                *last_outcome =
+                    step_swimming(config, state, input, fluid.sampler.as_ref(), time_secs, dt);
+            }
+        }
+    } else if let Some(fluid) = fluid.as_deref() {
+        for mut body in &mut body_q {
+            let BuoyancyBodyComponent {
+                config,
+                state,
+                last_outcome,
+            } = &mut *body;
+            *last_outcome =
+                step_pontoon_buoyancy(config, state, fluid.sampler.as_ref(), time_secs, dt);
+        }
+        for mut actor in &mut swim_q {
+            let SwimmingActorComponent {
+                config,
+                state,
+                input,
+                last_outcome,
+            } = &mut *actor;
+            *last_outcome =
+                step_swimming(config, state, input, fluid.sampler.as_ref(), time_secs, dt);
+        }
+    }
+
+    if let Some(ref mut wf) = world_field
+        && !wf.0.chunks.is_empty()
+    {
+        let epoch = wf.0.epoch;
+        for body in &body_q {
+            if body.last_outcome.submerged_fraction <= 0.05 {
+                continue;
+            }
+            let vx = body.state.linear_velocity.x;
+            let vz = body.state.linear_velocity.z;
+            if vx.hypot(vz) <= 0.05 {
+                continue;
+            }
+            let coord = wf.0.world_to_cell(body.state.position);
+            if let Some(mut cell) = wf.0.get_cell(coord).copied()
+                && cell.water_depth_m() > 0.01
+            {
+                let [fx, fz] = cell.flow_xz();
+                let blend = 0.05 * body.last_outcome.submerged_fraction.clamp(0.0, 1.0);
+                cell.set_flow_xz(fx + (vx - fx) * blend, fz + (vz - fz) * blend);
+                cell.mark_dirty(DIRTY_HYDRO, epoch);
+                wf.0.set_cell(coord, cell);
+            }
+        }
     }
 }
 
@@ -592,6 +922,7 @@ impl FluidEcsWorld {
         let mut world = World::new();
         world.insert_resource(FluidEcsClock::new(hz));
         world.insert_resource(FluidSurfaceResource { sampler });
+        world.insert_resource(CausalFluidCouplingMode::SurfaceSamplerOnly);
 
         let mut schedule = Schedule::default();
         schedule.configure_sets(
@@ -823,5 +1154,52 @@ mod tests {
         let fb_surfaced = avatar.step(dt, Vec3::new(0.4, 0.0, 0.0), surface_y, -4.0, [0.0, 0.0]);
         assert_eq!(fb_surfaced.state, SwimmingMode::Swimming);
         assert!(!fb_surfaced.eye_underwater);
+    }
+
+    #[test]
+    fn fluid_world_field_water_depth_and_flow_coupling() {
+        use foreplay_core::causal_field::{FieldCellCoord, ResponseCardId, WorldFieldCell32};
+
+        let mut ecs = FluidEcsWorld::new(120, Box::new(FlatFluidSurface::default()));
+        ecs.world.insert_resource(CausalFluidCouplingMode::PreferWorldField {
+            base_ground_y: 0.0,
+        });
+        ecs.world.insert_resource(ResponsePaletteResource::default());
+        ecs.world.insert_resource(CausalEnvResource::default());
+
+        let mut wf = WorldField::new(2.0);
+        for x in -4..=4 {
+            for y in 0..=1 {
+                for z in -4..=4 {
+                    let mut cell = WorldFieldCell32::with_card(ResponseCardId::SeaFoamWater, 15.0);
+                    cell.set_water_depth_m(2.5);
+                    cell.set_flow_xz(2.0, -0.5);
+                    wf.set_cell(FieldCellCoord { x, y, z }, cell);
+                }
+            }
+        }
+        ecs.world.insert_resource(CausalWorldFieldResource(wf));
+
+        let boat = ecs.spawn_buoyant_body(BuoyancyBodyComponent::boat_5_pontoon(Vec3::new(
+            0.0, 2.0, 0.0,
+        )));
+        let swimmer = ecs.spawn_swimmer(SwimmingActorComponent::new(Vec3::new(0.0, 2.35, 0.0), 0.0));
+
+        ecs.step_ticks(240);
+
+        let b = ecs.body(boat).expect("boat");
+        assert!(b.last_outcome.buoyancy_force.y > 0.0);
+        assert!(
+            b.state.position.x > 0.2
+                && b.state.position.z < -0.1
+                && b.state.linear_velocity.x > 0.15,
+            "boat should advect along WorldField flow_xz: pos={:?}, vel={:?}",
+            b.state.position,
+            b.state.linear_velocity
+        );
+
+        let s = ecs.swimmer(swimmer).expect("swimmer");
+        assert_eq!(s.mode(), SwimmingMode::Swimming);
+        assert!(s.state.position.x > 0.05);
     }
 }

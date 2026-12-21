@@ -565,7 +565,8 @@ impl FloodSource {
         let volume_step_m3 = self.discharge_rate_m3_s.max(0.0) * env * dt.max(0.0);
         let depth_delta = (volume_step_m3 / eff_area_m2).min(1.25);
 
-        let dir_len = (self.flow_dir_x * self.flow_dir_x + self.flow_dir_z * self.flow_dir_z).sqrt();
+        let dir_len =
+            (self.flow_dir_x * self.flow_dir_x + self.flow_dir_z * self.flow_dir_z).sqrt();
         let (nx, nz) = if dir_len > 1e-5 {
             (self.flow_dir_x / dir_len, self.flow_dir_z / dir_len)
         } else {
@@ -639,7 +640,8 @@ impl WaterfallSpillway {
         let impact_v = self.freefall_impact_speed_mps(gravity);
         // Outward radial boil velocity scales with discharge and drop energy, capped safely.
         let radial_v = (impact_v * 0.22 * (q / 25.0).clamp(0.0, 1.8)).min(6.0);
-        let foam_boost = ((impact_v / 16.0) * (q / 20.0).clamp(0.0, 1.5) * dt * 3.0).clamp(0.0, 0.85);
+        let foam_boost =
+            ((impact_v / 16.0) * (q / 20.0).clamp(0.0, 1.5) * dt * 3.0).clamp(0.0, 0.85);
         // Plunge impact transfers momentum & aerated foam without creating spurious extra mass.
         let _ = dx;
         GpuFluxImpulse::radial_splash(self.plunge_x, self.plunge_z, r, 0.0, radial_v, foam_boost)
@@ -777,9 +779,9 @@ impl FluidFluxReadback {
         params: &FluidFluxCausticsParams,
     ) -> FluidFluxCausticsSample {
         let c = self.cell(x, z);
-        let wet_sand_albedo_scale =
-            (1.0 - c.wetness_mask.clamp(0.0, 1.0) * params.wet_sand_darken.clamp(0.0, 0.9))
-                .clamp(0.1, 1.0);
+        let wet_sand_albedo_scale = (1.0
+            - c.wetness_mask.clamp(0.0, 1.0) * params.wet_sand_darken.clamp(0.0, 0.9))
+        .clamp(0.1, 1.0);
         if c.obstacle_mask >= 0.5 || c.water_depth <= 1e-4 {
             return FluidFluxCausticsSample {
                 intensity: 0.0,
@@ -826,10 +828,8 @@ impl FluidFluxReadback {
         let intensity = ((0.25 + focus) * wet_fade * depth_atten * foam_shadow).max(0.0);
         let shift = params.light_direction_shift * depth;
         let uv_advect_offset = [
-            c.vel_x * params.advection_velocity_scale * time_s
-                + (sun_dir_xz[0] + slope_x) * shift,
-            c.vel_z * params.advection_velocity_scale * time_s
-                + (sun_dir_xz[1] + slope_z) * shift,
+            c.vel_x * params.advection_velocity_scale * time_s + (sun_dir_xz[0] + slope_x) * shift,
+            c.vel_z * params.advection_velocity_scale * time_s + (sun_dir_xz[1] + slope_z) * shift,
         ];
 
         FluidFluxCausticsSample {
@@ -879,10 +879,7 @@ pub fn bake_mesh_heights_into_swe_bed(
         .iter()
         .map(|c| c.terrain_height)
         .collect();
-    let orig_depth: Vec<f32> = cells[..cell_count]
-        .iter()
-        .map(|c| c.water_depth)
-        .collect();
+    let orig_depth: Vec<f32> = cells[..cell_count].iter().map(|c| c.water_depth).collect();
     let mut tri_steep_hit = vec![false; cell_count];
 
     for &(a, b, c) in triangles {
@@ -934,8 +931,10 @@ pub fn bake_mesh_heights_into_swe_bed(
         let iz_min = (((min_zw - z0_w) / dx - 0.5).floor() as i64).clamp(0, h_i64 - 1);
         let iz_max = (((max_zw - z0_w) / dx - 0.5).ceil() as i64).clamp(0, h_i64 - 1);
 
-        if max_xw < x0_w || min_xw > x0_w + (w_i64 as f64) * dx
-            || max_zw < z0_w || min_zw > z0_w + (h_i64 as f64) * dx
+        if max_xw < x0_w
+            || min_xw > x0_w + (w_i64 as f64) * dx
+            || max_zw < z0_w
+            || min_zw > z0_w + (h_i64 as f64) * dx
         {
             continue;
         }
@@ -1021,13 +1020,21 @@ pub fn bake_mesh_heights_into_swe_bed(
             let zb = (z + 1).min(h_usize - 1);
             let sx = if xr > xl {
                 (baked_terrain[z * w_usize + xr] - baked_terrain[z * w_usize + xl])
-                    * if x == 0 || x + 1 == w_usize { inv_dx } else { inv_two_dx }
+                    * if x == 0 || x + 1 == w_usize {
+                        inv_dx
+                    } else {
+                        inv_two_dx
+                    }
             } else {
                 0.0
             };
             let sz = if zb > zt {
                 (baked_terrain[zb * w_usize + x] - baked_terrain[zt * w_usize + x])
-                    * if z == 0 || z + 1 == h_usize { inv_dx } else { inv_two_dx }
+                    * if z == 0 || z + 1 == h_usize {
+                        inv_dx
+                    } else {
+                        inv_two_dx
+                    }
             } else {
                 0.0
             };
@@ -1824,8 +1831,9 @@ impl FluidFluxGpu {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
 
-        let cell_usage =
-            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
+        let cell_usage = wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST;
         let cell_buf_0 = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("fluid_flux_cells_0"),
             contents: bytemuck::cast_slice(init_slice),
@@ -1837,8 +1845,9 @@ impl FluidFluxGpu {
             usage: cell_usage,
         });
 
-        let pipe_usage =
-            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
+        let pipe_usage = wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST;
         let pipe_buf_0 = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("fluid_flux_pipes_0"),
             contents: bytemuck::cast_slice(&zero_pipes),
@@ -3077,13 +3086,11 @@ impl CoastlineCurlGpu {
                 // Vertical wave profile dy in [0.0, 1.0]:
                 let dy_shoal = 0.58 * (std::f32::consts::PI * u).sin().max(0.0).powf(1.8);
                 // Steep crest peak at u=0.33, hollow drop at u=0.52, secondary splash lip at u=0.68
-                let dy_barrel = (1.02 * gauss(u, 0.32, 0.13)
-                    + 0.42 * gauss(u, 0.68, 0.09)
+                let dy_barrel = (1.02 * gauss(u, 0.32, 0.13) + 0.42 * gauss(u, 0.68, 0.09)
                     - 0.15 * gauss(u, 0.51, 0.07))
                 .max(0.0)
                     * env_u;
-                let dy_plunge =
-                    (0.72 * gauss(u, 0.40, 0.16) + 0.36 * gauss(u, 0.68, 0.12)) * env_u;
+                let dy_plunge = (0.72 * gauss(u, 0.40, 0.16) + 0.36 * gauss(u, 0.68, 0.12)) * env_u;
                 let dy_wash = 0.11 * (std::f32::consts::PI * u).sin().max(0.0).powf(0.85);
                 let dy = (ws * dy_shoal + wb * dy_barrel + wp * dy_plunge + ww * dy_wash)
                     .clamp(0.0, 1.0);
@@ -3179,8 +3186,9 @@ impl CoastlineCurlGpu {
         });
 
         let zero_seeds = vec![[0.0_f32; 4]; count];
-        let seed_usage =
-            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
+        let seed_usage = wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST;
         let seed_buf_0 = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("coastline_jfa_seeds_0"),
             contents: bytemuck::cast_slice(&zero_seeds),
@@ -3570,7 +3578,13 @@ impl CoastlineCurlGpu {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("coastline_waves_encoder"),
         });
-        self.encode_waves(device, queue, &mut encoder, flux.active_cell_buffer(), time_s);
+        self.encode_waves(
+            device,
+            queue,
+            &mut encoder,
+            flux.active_cell_buffer(),
+            time_s,
+        );
         queue.submit(Some(encoder.finish()));
     }
 
@@ -3673,7 +3687,9 @@ mod tests {
 
     #[test]
     fn live_metal_fluid_flux_conserves_water_mass_and_propagates_wave() {
-        let _gpu_guard = METAL_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _gpu_guard = METAL_GPU_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
             if cfg!(target_os = "macos") {
@@ -3801,7 +3817,9 @@ mod tests {
 
     #[test]
     fn live_metal_fluid_flux_wet_sand_persists_after_swash_recedes_and_generates_foam() {
-        let _gpu_guard = METAL_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _gpu_guard = METAL_GPU_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
             if cfg!(target_os = "macos") {
@@ -3965,11 +3983,15 @@ mod tests {
 
     #[test]
     fn live_metal_fluid_flux_flood_surge_cascades_over_cliff_into_plunge_pool() {
-        let _gpu_guard = METAL_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _gpu_guard = METAL_GPU_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
             if cfg!(target_os = "macos") {
-                panic!("macOS Metal adapter must execute FluidFlux flood-to-waterfall cascade test");
+                panic!(
+                    "macOS Metal adapter must execute FluidFlux flood-to-waterfall cascade test"
+                );
             }
             return;
         };
@@ -4124,7 +4146,9 @@ mod tests {
 
     #[test]
     fn live_metal_fluid_flux_shoaling_waves_steepen_toward_shore_and_break() {
-        let _gpu_guard = METAL_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _gpu_guard = METAL_GPU_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
             if cfg!(target_os = "macos") {
@@ -4233,7 +4257,9 @@ mod tests {
 
     #[test]
     fn live_metal_fluid_flux_foam_advects_downstream_and_decays() {
-        let _gpu_guard = METAL_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _gpu_guard = METAL_GPU_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
             if cfg!(target_os = "macos") {
@@ -4294,8 +4320,8 @@ mod tests {
             }
         }
 
-        let mut solver = FluidFluxGpu::new(device, config, Some(&init_cells))
-            .with_physics_params(physics);
+        let mut solver =
+            FluidFluxGpu::new(device, config, Some(&init_cells)).with_physics_params(physics);
 
         // Build sustained +X channel flow before injecting a localized breaking-crest foam patch.
         solver.step_substeps(device, queue, 0.02, 40);
@@ -4330,25 +4356,14 @@ mod tests {
         let dry_wetness_after = after.cell(10, 1).wetness_mask;
 
         // Also verify FluidFlux caustics evaluation: foam shadows caustics, wet sand darkens albedo.
-        let clear_caustics = before.sample_caustics_at(
-            60,
-            16,
-            [0.3, 0.2],
-            1.0,
-            &FluidFluxCausticsParams::default(),
-        );
-        let foamy_caustics = before.sample_caustics_at(
-            28,
-            16,
-            [0.3, 0.2],
-            1.0,
-            &FluidFluxCausticsParams::default(),
-        );
+        let clear_caustics =
+            before.sample_caustics_at(60, 16, [0.3, 0.2], 1.0, &FluidFluxCausticsParams::default());
+        let foamy_caustics =
+            before.sample_caustics_at(28, 16, [0.3, 0.2], 1.0, &FluidFluxCausticsParams::default());
 
         println!(
             "FluidFlux foam advection: centroid {centroid_before:.2} -> {centroid_after:.2} cells | foam_mass {foam_mass_before:.3} -> {foam_mass_after:.3} | dry_wetness {dry_wetness_before:.3} -> {dry_wetness_after:.3} | caustics foam_shadow clear={:.3} foamy={:.3}",
-            clear_caustics.foam_shadow,
-            foamy_caustics.foam_shadow
+            clear_caustics.foam_shadow, foamy_caustics.foam_shadow
         );
 
         assert!(
@@ -4373,16 +4388,20 @@ mod tests {
 
     #[test]
     fn live_metal_fluid_flux_and_particles_combined_budget() {
-        let _gpu_guard = METAL_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _gpu_guard = METAL_GPU_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use crate::fluid_particles_gpu::{
-            default_waterfall_and_surf_emitters, FluidParticleEmitter, FluidParticlesConfig,
-            FluidParticlesGpu, DEFAULT_FLUID_PARTICLE_COUNT,
+            DEFAULT_FLUID_PARTICLE_COUNT, FluidParticleEmitter, FluidParticlesConfig,
+            FluidParticlesGpu, default_waterfall_and_surf_emitters,
         };
 
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
             if cfg!(target_os = "macos") {
-                panic!("macOS Metal adapter must execute combined FluidFlux + FluidParticles budget test");
+                panic!(
+                    "macOS Metal adapter must execute combined FluidFlux + FluidParticles budget test"
+                );
             }
             return;
         };
@@ -4434,8 +4453,8 @@ mod tests {
             }
         }
 
-        let mut flux =
-            FluidFluxGpu::new(device, flux_cfg, Some(&init_cells)).with_physics_params(flux_physics);
+        let mut flux = FluidFluxGpu::new(device, flux_cfg, Some(&init_cells))
+            .with_physics_params(flux_physics);
 
         let mut emitters = default_waterfall_and_surf_emitters(0.0);
         emitters.push(FluidParticleEmitter::flood_rapids(
@@ -4482,25 +4501,24 @@ mod tests {
         };
 
         let dt = 1.0_f32 / 60.0;
-        let run_combined_frame = |flux_solver: &mut FluidFluxGpu,
-                                  part_solver: &mut FluidParticlesGpu,
-                                  t_s: f32| {
-            let impulses = [
-                coastal.to_impulse(t_s, dt),
-                flood_source.to_impulse(dt, flux_cfg.cell_size, t_s),
-                spillway.plunge_impulse(38.0, dt, flux_cfg.cell_size, flux_cfg.gravity),
-            ];
-            flux_solver.upload_uniforms(queue, dt);
-            part_solver.upload_uniforms(queue, dt);
+        let run_combined_frame =
+            |flux_solver: &mut FluidFluxGpu, part_solver: &mut FluidParticlesGpu, t_s: f32| {
+                let impulses = [
+                    coastal.to_impulse(t_s, dt),
+                    flood_source.to_impulse(dt, flux_cfg.cell_size, t_s),
+                    spillway.plunge_impulse(38.0, dt, flux_cfg.cell_size, flux_cfg.gravity),
+                ];
+                flux_solver.upload_uniforms(queue, dt);
+                part_solver.upload_uniforms(queue, dt);
 
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("combined_fluid_flux_particles_frame"),
-            });
-            flux_solver.encode_impulses(queue, &mut encoder, &impulses);
-            flux_solver.encode_substep(&mut encoder);
-            part_solver.encode_step(&mut encoder);
-            queue.submit(Some(encoder.finish()));
-        };
+                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("combined_fluid_flux_particles_frame"),
+                });
+                flux_solver.encode_impulses(queue, &mut encoder, &impulses);
+                flux_solver.encode_substep(&mut encoder);
+                part_solver.encode_step(&mut encoder);
+                queue.submit(Some(encoder.finish()));
+            };
 
         // Warm up Metal compute pipelines and uniform caches before measuring 60 frames.
         for w_step in 0..3 {
@@ -4541,22 +4559,35 @@ mod tests {
             .iter()
             .map(|c| c.breaking_crest)
             .fold(0.0_f32, f32::max);
-        let all_flux_finite = flux_snap
-            .cells
-            .iter()
-            .all(|c| c.water_depth.is_finite() && c.water_depth >= 0.0 && c.vel_x.is_finite() && c.vel_z.is_finite());
+        let all_flux_finite = flux_snap.cells.iter().all(|c| {
+            c.water_depth.is_finite()
+                && c.water_depth >= 0.0
+                && c.vel_x.is_finite()
+                && c.vel_z.is_finite()
+        });
 
         println!(
             "FluidFlux (128x128 coastal+waterfall+flood) + FluidParticles (8192) Metal combined: {combined_ms_per_frame:.4} ms/frame (target < 0.6000 ms) | max_foam={max_foam:.3}, max_breaking={max_breaking:.3} | alive={}, mist_mean={:.3} m",
-            part_stats.alive_count,
-            part_stats.mean_mist_size_m
+            part_stats.alive_count, part_stats.mean_mist_size_m
         );
 
-        assert!(all_flux_finite, "All combined FluidFlux cells must stay finite & non-negative");
-        assert!(part_stats.all_finite, "All 8,192 FluidParticles must stay finite");
-        assert_eq!(part_stats.alive_count, DEFAULT_FLUID_PARTICLE_COUNT as usize);
+        assert!(
+            all_flux_finite,
+            "All combined FluidFlux cells must stay finite & non-negative"
+        );
+        assert!(
+            part_stats.all_finite,
+            "All 8,192 FluidParticles must stay finite"
+        );
+        assert_eq!(
+            part_stats.alive_count,
+            DEFAULT_FLUID_PARTICLE_COUNT as usize
+        );
         assert_eq!(indirect.instance_count, DEFAULT_FLUID_PARTICLE_COUNT);
-        assert!(max_foam > 0.05 && max_breaking > 0.02, "Combined forcing must generate surf/plunge foam and breaking crests");
+        assert!(
+            max_foam > 0.05 && max_breaking > 0.02,
+            "Combined forcing must generate surf/plunge foam and breaking crests"
+        );
         assert!(
             combined_ms_per_frame < 0.6,
             "Combined FluidFluxGpu + FluidParticlesGpu Metal frame time must stay < 0.6 ms/frame, got {combined_ms_per_frame:.4} ms/frame"
@@ -4565,16 +4596,23 @@ mod tests {
 
     #[test]
     fn live_metal_fluid_flux_512x512_and_1024x256_zero_overflow() {
-        let _gpu_guard = METAL_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _gpu_guard = METAL_GPU_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
             if cfg!(target_os = "macos") {
-                panic!("macOS Metal adapter must execute high-res 512x512 and 1024x256 FluidFlux tests");
+                panic!(
+                    "macOS Metal adapter must execute high-res 512x512 and 1024x256 FluidFlux tests"
+                );
             }
             return;
         };
 
-        for (w, h, label) in [(512_u32, 512_u32, "512x512"), (1024_u32, 256_u32, "1024x256")] {
+        for (w, h, label) in [
+            (512_u32, 512_u32, "512x512"),
+            (1024_u32, 256_u32, "1024x256"),
+        ] {
             let cfg = FluidFluxGpuConfig {
                 width: w,
                 height: h,
@@ -4594,27 +4632,28 @@ mod tests {
             solver.inject_impulse(
                 device,
                 queue,
-                GpuFluxImpulse::radial_splash(
-                    w as f32 * 0.5,
-                    h as f32 * 0.5,
-                    12.0,
-                    0.75,
-                    2.2,
-                    0.4,
-                ),
+                GpuFluxImpulse::radial_splash(w as f32 * 0.5, h as f32 * 0.5, 12.0, 0.75, 2.2, 0.4),
             );
-            let before = solver.readback_cells(device, queue).expect("before readback");
+            let before = solver
+                .readback_cells(device, queue)
+                .expect("before readback");
             let vol_before = before.total_volume();
 
             // Warmup then time 24 steps (~0.36 s) on Metal so wave propagates well past splash radius
             solver.step_substeps(device, queue, 0.015, 4);
-            device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("poll");
             let t0 = Instant::now();
             solver.step_substeps(device, queue, 0.015, 24);
-            device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("poll");
             let ms_per_step = (t0.elapsed().as_secs_f64() * 1000.0) / 24.0;
 
-            let after = solver.readback_cells(device, queue).expect("after readback");
+            let after = solver
+                .readback_cells(device, queue)
+                .expect("after readback");
             let vol_after = after.total_volume();
             let rel_err = (vol_after - vol_before).abs() / vol_before.max(1e-9);
 
@@ -4636,8 +4675,14 @@ mod tests {
                 "FluidFlux {label} (262k cells) Metal: {ms_per_step:.3} ms/step | rel_mass_err={rel_err:.2e} | center_h={center_before:.3}->{center_after:.3} | ring_vx={far_vel:.3}"
             );
 
-            assert!(all_valid, "{label}: all cells must stay finite & non-negative");
-            assert!(rel_err < 1e-3, "{label}: mass conservation violated (rel_err={rel_err})");
+            assert!(
+                all_valid,
+                "{label}: all cells must stay finite & non-negative"
+            );
+            assert!(
+                rel_err < 1e-3,
+                "{label}: mass conservation violated (rel_err={rel_err})"
+            );
             assert!(
                 center_after < center_before - 0.05 && far_vel > 0.02,
                 "{label}: wave must radiate cleanly across non-square/high-res grid"
@@ -4647,7 +4692,9 @@ mod tests {
 
     #[test]
     fn live_metal_rock_mesh_baking_splits_flow_bow_wave_and_froude_jump() {
-        let _gpu_guard = METAL_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _gpu_guard = METAL_GPU_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
             if cfg!(target_os = "macos") {
@@ -4717,7 +4764,9 @@ mod tests {
         // Cell (40, 32) corresponds to world (-12.0 + 0.25, 0.0 + 0.25) inside the boulder core
         let rock_cell = cells[32 * 128 + 40];
         assert!(
-            rock_cell.terrain_height > 5.0 && rock_cell.obstacle_mask >= 0.5 && rock_cell.water_depth == 0.0,
+            rock_cell.terrain_height > 5.0
+                && rock_cell.obstacle_mask >= 0.5
+                && rock_cell.water_depth == 0.0,
             "Baked boulder must raise terrain_height > 5.0, set obstacle_mask=1.0, and clear water: {rock_cell:?}"
         );
 
@@ -4760,7 +4809,10 @@ mod tests {
             rock_after.terrain_height, rock_after.obstacle_mask
         );
 
-        assert_eq!(rock_after.water_depth, 0.0, "Protruding boulder must stay dry");
+        assert_eq!(
+            rock_after.water_depth, 0.0,
+            "Protruding boulder must stay dry"
+        );
         assert!(
             split_vz_top > 0.05 && split_vz_bot > 0.05,
             "Flow must deflect laterally around baked rock obstacle: split_vz=({split_vz_top}, {split_vz_bot})"
@@ -4773,7 +4825,9 @@ mod tests {
 
     #[test]
     fn live_metal_coastline_jfa_sdf_and_21_frame_breaking_curl_lut() {
-        let _gpu_guard = METAL_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _gpu_guard = METAL_GPU_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let device_wrap = WgpuRenderDevice::new_or_fallback();
         let Some((device, queue)) = device_wrap.device().zip(device_wrap.queue()) else {
             if cfg!(target_os = "macos") {
@@ -4825,11 +4879,15 @@ mod tests {
         let t0 = Instant::now();
         curl_gpu.compute_sdf_from_flux(device, queue, &flux);
         curl_gpu.evaluate_waves(device, queue, &flux, 2.3);
-        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
         let jfa_plus_wave_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
         let sdf = curl_gpu.readback_sdf(device, queue).expect("sdf readback");
-        let waves = curl_gpu.readback_waves(device, queue).expect("waves readback");
+        let waves = curl_gpu
+            .readback_waves(device, queue)
+            .expect("waves readback");
 
         // Compare GPU JFA SDF against exact Euclidean signed distance to line (x + z = 128) * cell_size
         let inv_sqrt2 = std::f32::consts::FRAC_1_SQRT_2;
@@ -4862,7 +4920,10 @@ mod tests {
         // 3) Feathery swash wash (stage_v = 0.95): low vertical height + high leading-bore foam
         let wash_front = CoastlineCurlGpu::sample_curl_lut(0.74, 0.95);
 
-        let max_wave_foam = waves.iter().map(|w| w.foam_intensity).fold(0.0_f32, f32::max);
+        let max_wave_foam = waves
+            .iter()
+            .map(|w| w.foam_intensity)
+            .fold(0.0_f32, f32::max);
         let max_wave_y = waves.iter().map(|w| w.disp_y).fold(0.0_f32, f32::max);
         let all_finite = waves.iter().all(|w| {
             w.disp_x.is_finite()
@@ -4886,7 +4947,10 @@ mod tests {
             "Stage 0 shoaling must be smooth & unfoamed: dx_max={shoal_dx_max}, foam_max={shoal_foam_max}"
         );
         assert!(
-            barrel_crest[0] > 0.45 && barrel_cavity[0] < -0.10 && barrel_crest[1] > 0.65 && barrel_crest[3] > 0.40,
+            barrel_crest[0] > 0.45
+                && barrel_cavity[0] < -0.10
+                && barrel_crest[1] > 0.65
+                && barrel_crest[3] > 0.40,
             "Stage 0.35 hollow barrel must overhang forward above cavity: crest={barrel_crest:?}, cavity={barrel_cavity:?}"
         );
         assert!(

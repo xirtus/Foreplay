@@ -1,0 +1,65 @@
+RUN G0-absent-suite-20261221T0811Z
+START 2026-12-21T08:11:05Z
+CMD sandbox-exec -p <deny port_mounts, mc_tina.mhpkg, Projects/persona> cargo test --locked -q -p foreplay-persona --all-targets -- --nocapture
+
+running 258 tests
+..........................skipping Studio Shorts multi-mesh base test: MHR starter not found via FOREPLAY_PERSONA_MHR_STARTER or workspace checkout
+.......skipping MHR starter base test: set FOREPLAY_PERSONA_MHR_STARTER or check out persona/Persona-Native-Starter/MHR Full Body Starter.glb
+................................skipping real-file v2.8 ECS assertion: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna is absent
+skipping real-file v2.8 ECS assertion: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna is absent
+skipping real-file DNA assertion: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna is absent
+skipping real-file v2.8 ECS assertion: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_NewMetaHumanCharacter_BodyMesh_DNA.dna is absent
+skipping real-file DNA assertion: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_NewMetaHumanCharacter_BodyMesh_DNA.dna is absent
+...skipping DNA 2.8 evaluator oracle test: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna is absent
+skipping real-file DNA assertion: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_NewMetaHumanCharacter_BodyMesh_DNA.dna is absent
+skipping real-file DNA assertion: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna... is absent
+skipping DNA 2.8 body evaluator oracle test: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_NewMetaHumanCharacter_BodyMesh_DNA.dna is absent
+skipping DNA 2.8 evaluator oracle test: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna is absent
+...skipping DNA 2.8 evaluator oracle test: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna is absent
+.....skipping real-file runtime assertion: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna is absent
+skipping DNA 2.8 evaluator oracle test: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna is absent
+skipping DNA 2.8 evaluator oracle test: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna is absent
+skipping DNA 2.8 absent-data reference check: references are absent
+skipping real-file runtime assertion: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna is absent
+skipping DNA 2.8 evaluator oracle test: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna is absent
+.....skipping real-file skinning assertion: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna is absent
+.skipping real-file skinning assertion: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna is absent
+.. 87/258
+..skipping real-file skinning assertion: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_NewMetaHumanCharacter_BodyMesh_DNA.dna is absent
+skipping real-file skinning assertion: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna is absent
+skipping real-file skinning assertion: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna is absent
+............ii...........ii........iii.......................................
+thread 'mhpkg_look::tests::real_mc_tina_probe_parses_when_present' (195207432) panicked at crates/foreplay-persona/src/mhpkg_look.rs:1445:25:
+could not read /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-look.json: Operation not permitted (os error 1)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+...skipping /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-halloween-look.json: look file is absent
+skipping /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mhc-nr-look.json: look file is absent
+skipping /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-skotukeda-look.json: look file is absent
+..skipping real mhpkg identity test: /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-inspection.json or /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-look.json is absent
+
+thread 'mhpkg_plan::tests::mc_tina_real_inspection_plan_if_present' (195207439) panicked at crates/foreplay-persona/src/mhpkg_plan.rs:2179:27:
+failed to read /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona/../../port_mounts/persona-mc-tina-inspection.json: Operation not permitted (os error 1)
+... 174/258
+.. 176/258
+mhpkg_look::tests::real_mc_tina_probe_parses_when_present --- FAILED
+mhpkg_plan::tests::mc_tina_real_inspection_plan_if_present --- FAILED
+.........................two-way hard contact: tissue -1.7601 mm, garment +8.2400 mm, terminal gap 2.000004 mm
+.......600 samples, body contacts 255, garment contacts 255, minimum extra gaps 0.000001000 m and 0.000000994 m
+....................cloth patch 600 steps at 240 Hz: initial 8.000001 mm, min 1.999151 mm, dwell 1.999151 mm, final 8.000339 mm, uncoupled min -12.157202 mm; peak tissue in 1.6225 mm, garment lift 8.3969 mm; minimum volume ratio 0.97467; face contacts [241, 264]; step p50 13.12 us, p95 30.12 us
+.step-hold 6 s normalized shear force 0.3619 (analytic 0.3619)
+relaxation at 6 s: 60 Hz 0.36190515694277464 vs 120 Hz 0.36190515694276815
+...........................
+failures:
+
+failures:
+    mhpkg_look::tests::real_mc_tina_probe_parses_when_present
+    mhpkg_plan::tests::mc_tina_real_inspection_plan_if_present
+
+test result: FAILED. 249 passed; 2 failed; 7 ignored; 0 measured; 0 filtered out; finished in 0.45s
+
+error: test failed, to rerun pass `-p foreplay-persona --lib`
+real 2.80
+user 1.80
+sys 0.12
+EXIT 101
+END 2026-12-21T08:11:08Z

@@ -1,0 +1,19 @@
+parameter,unit,factory_reference,causeway_drift,basis
+wheelbase,mm,2976.88,2976.88,Ford brochure p14
+front_track,mm,1574.8,1574.8,Ford brochure p14
+rear_track,mm,1574.8,1574.8,Ford brochure p14
+hub_height,mm,340,340,provisional static
+tire_envelope,period_designation,8.55x15,8.55x15,shared dimensions pending loaded tire data
+tire_response,model,period proxy,progressive slide proxy,unfitted
+drive,axle,rear,rear,lot 146893
+final_ratio,ratio,3.00,3.00,lot 146893 code O
+differential,type,Traction-Lok proxy,power-biased limited slip,donor architecture and game variant
+power_torque_transfer_limit,fraction_input_torque,0.12,0.30,tunable symmetric plus/minus transfer
+coast_torque_transfer_limit,fraction_abs_input_torque,0.06,0.08,tunable
+front_peak_grip_scale,relative_to_card,1,1,tunable
+rear_peak_grip_scale,relative_to_card,1,0.94,tunable
+rear_sliding_to_peak_ratio,ratio,0.78,0.90,tunable
+rear_lateral_relaxation_length,m,0.55,0.40,tunable
+steer_slew_limit,road_wheel_deg_per_s,90,125,tunable
+optional_countersteer_limit,road_wheel_deg,0,3,tunable default disabled
+mass_distribution_and_rates,status,pending,pending,corner scales and ride measurements required

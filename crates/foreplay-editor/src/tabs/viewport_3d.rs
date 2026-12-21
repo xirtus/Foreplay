@@ -19,6 +19,19 @@ use crate::theme::{
 use bevy_math::Vec3;
 use egui::{Align2, Color32, FontId, Key, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use foreplay_ir::{EditorCommand, IrValue, NodeId};
+use foreplay_render::rays_house::RayBackendKind;
+use foreplay_render::unified_pipeline::{
+    UnifiedPipelineConfig, UnifiedRayConfig, UnifiedReadbackMode, UnifiedRenderFrameInput,
+    UnifiedSceneRenderer,
+};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex};
+
+const CHARACTER_STUDIO_CLEAR: [f32; 4] = [0.003, 0.005, 0.010, 1.0];
+const CHARACTER_STUDIO_KEY: [f32; 3] = [-0.60, -0.76, -0.46];
+const CHARACTER_STUDIO_KEY_COLOR: [f32; 3] = [1.0, 0.95, 0.90];
+const CHARACTER_STUDIO_KEY_ENERGY: f32 = 2.1;
 
 /// 3D Viewport rendering mode.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -29,10 +42,543 @@ pub enum ViewMode3D {
     Wireframe,
     Overdraw,
     Collision,
+    FoliageLods,
+    WindVectors,
+}
+
+/// Interactive Rays House rendering tier selector for the 3D Editor viewport.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum RaysHouseTier {
+    /// Standard clustered Forward+ raster & shadow-atlas baseline.
+    OffForwardPlus,
+    /// Milestone 1: Hardware/CWBVH8 Ray-Traced Shadows.
+    #[default]
+    M1RtShadows,
+    /// Milestone 2: LightTree (0.125 defensive mixture) + ReSTIR DI.
+    M2LightTreeRestirDi,
+    /// Milestone 3: Full Rays House (ReSTIR PT+PG + ForeplayDenoiser + Haar-NRC + ForeplaySR + DGF).
+    M3FullRaysHouseDenoiserNrc,
+}
+
+impl RaysHouseTier {
+    pub const ALL: [Self; 4] = [
+        Self::OffForwardPlus,
+        Self::M1RtShadows,
+        Self::M2LightTreeRestirDi,
+        Self::M3FullRaysHouseDenoiserNrc,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::OffForwardPlus => "Off (Forward+)",
+            Self::M1RtShadows => "M1: RT Shadows",
+            Self::M2LightTreeRestirDi => "M2: LightTree + ReSTIR DI",
+            Self::M3FullRaysHouseDenoiserNrc => "M3: Full Rays House + Denoiser + NRC",
+        }
+    }
+
+    #[must_use]
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::OffForwardPlus => "Off (Forward+)",
+            Self::M1RtShadows => "M1: RT Shadows",
+            Self::M2LightTreeRestirDi => "M2: LightTree+ReSTIR DI",
+            Self::M3FullRaysHouseDenoiserNrc => "M3: Full Rays+Denoiser+NRC",
+        }
+    }
+
+    #[must_use]
+    pub fn to_unified_ray_config(self, backend: RayBackendKind) -> UnifiedRayConfig {
+        match self {
+            Self::OffForwardPlus => UnifiedRayConfig {
+                backend,
+                ..UnifiedRayConfig::default()
+            },
+            Self::M1RtShadows => UnifiedRayConfig {
+                enable_rt_shadows: true,
+                backend,
+                trace_resolution_scale: 0.5,
+                ..UnifiedRayConfig::default()
+            },
+            Self::M2LightTreeRestirDi => UnifiedRayConfig {
+                enable_rt_shadows: true,
+                enable_restir_di: true,
+                backend,
+                trace_resolution_scale: 0.5,
+                ..UnifiedRayConfig::default()
+            },
+            Self::M3FullRaysHouseDenoiserNrc => UnifiedRayConfig {
+                enable_rt_shadows: true,
+                enable_restir_di: true,
+                enable_rt_gi_bounce: true,
+                enable_foreplay_denoiser: true,
+                enable_foreplay_sr: true,
+                backend,
+                trace_resolution_scale: 0.5,
+                enable_haar_nrc: true,
+                enable_restir_pg: true,
+                enable_dgf_clusters: true,
+            },
+        }
+    }
+}
+
+/// Persistent GPU-resident state for the 3D Editor viewport.
+///
+/// Keeps [`UnifiedSceneRenderer`], scene input scratch buffers, and the `egui::TextureHandle`
+/// resident across frames so steady-state viewport orbiting/panning incurs zero per-frame
+/// GPU or CPU scene-buffer reallocations.
+pub struct Viewport3dResidentState {
+    pub renderer: UnifiedSceneRenderer,
+    pub rays_tier: RaysHouseTier,
+    pub ray_backend: RayBackendKind,
+    pub ray_query_supported: bool,
+    pub frame_input: UnifiedRenderFrameInput,
+    workspace_clear_color: [f32; 4],
+    pub rgba_scratch: Vec<u8>,
+    pub cached_tex: Option<egui::TextureHandle>,
+    pub last_scene_signature: u64,
+    pub last_render_size: [u32; 2],
+    pub frame_index: u32,
+    pub rt_shadow_pass_ms: f64,
+    pub rt_gi_pass_ms: f64,
+    pub denoiser_ms: f64,
+    pub rt_vram_bytes: u64,
+    pub rt_backend_used: Option<RayBackendKind>,
+    pub total_frame_ms: f64,
+    pub used_hardware_gpu: bool,
+}
+
+impl std::fmt::Debug for Viewport3dResidentState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Viewport3dResidentState")
+            .field("rays_tier", &self.rays_tier)
+            .field("ray_backend", &self.ray_backend)
+            .field("ray_query_supported", &self.ray_query_supported)
+            .field("last_render_size", &self.last_render_size)
+            .field("frame_index", &self.frame_index)
+            .field("rt_shadow_pass_ms", &self.rt_shadow_pass_ms)
+            .field("rt_gi_pass_ms", &self.rt_gi_pass_ms)
+            .field("denoiser_ms", &self.denoiser_ms)
+            .field("rt_vram_bytes", &self.rt_vram_bytes)
+            .field("rt_backend_used", &self.rt_backend_used)
+            .field("used_hardware_gpu", &self.used_hardware_gpu)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Viewport3dResidentState {
+    #[must_use]
+    pub fn new(render_device: Option<&foreplay_render::WgpuRenderDevice>) -> Self {
+        let ray_query_supported = render_device
+            .is_some_and(|d| d.hardware_capabilities().has_ray_query);
+        let default_backend = if ray_query_supported {
+            RayBackendKind::WgpuRayQuery
+        } else {
+            RayBackendKind::ComputeCwbvh8
+        };
+        let default_cam = foreplay_render::PerspectiveCamera3D::new(
+            Vec3::new(0.0, 4.0, 8.0),
+            60.0,
+            16.0 / 10.0,
+        );
+        let mut frame_input = UnifiedRenderFrameInput::new(320, 200, default_cam);
+        frame_input.config = Self::base_pipeline_config();
+        let workspace_clear_color = frame_input.config.scene.clear_color;
+
+        Self {
+            renderer: UnifiedSceneRenderer::new(render_device),
+            rays_tier: RaysHouseTier::M1RtShadows,
+            ray_backend: default_backend,
+            ray_query_supported,
+            frame_input,
+            workspace_clear_color,
+            rgba_scratch: Vec::new(),
+            cached_tex: None,
+            last_scene_signature: 0,
+            last_render_size: [0, 0],
+            frame_index: 0,
+            rt_shadow_pass_ms: 0.0,
+            rt_gi_pass_ms: 0.0,
+            denoiser_ms: 0.0,
+            rt_vram_bytes: 0,
+            rt_backend_used: None,
+            total_frame_ms: 0.0,
+            used_hardware_gpu: render_device.is_some_and(|d| d.is_hardware_accelerated()),
+        }
+    }
+
+    fn base_pipeline_config() -> UnifiedPipelineConfig {
+        let mut cfg = UnifiedPipelineConfig::default();
+        cfg.scene.gi = foreplay_render::GiEnvironment::minimal_ambient([0.04, 0.05, 0.07], 0.35);
+        cfg.scene.shadow.layer_resolution = 512;
+        cfg.enable_occlusion_culling = false;
+        cfg.enable_multimesh_indirect = false;
+        cfg.enable_decals = false;
+        cfg.enable_sss = false;
+        cfg.enable_volumetric_fog = false;
+        cfg.enable_taa = false;
+        cfg
+    }
+
+    fn compute_scene_signature(app: &ForeplayEditorApp) -> u64 {
+        let mut h = DefaultHasher::new();
+        app.session.tree.active_scene.name.hash(&mut h);
+        app.command_history_count.hash(&mut h);
+        app.viewport_history_revision.hash(&mut h);
+        super::terrain_brush::visible_revision(app).hash(&mut h);
+        app.rock_cave.visible_epoch(app).hash(&mut h);
+        app.world_forge_state.hornbeam.viewport_revision.hash(&mut h);
+        app.active_scene_index.hash(&mut h);
+        app.session.tree.tick_count.hash(&mut h);
+        app.selected_node.hash(&mut h);
+        app.persona_sandbox.live.revision.hash(&mut h);
+        app.worldcraft.character_studio_lighting.hash(&mut h);
+        (app.worldcraft.shell == crate::worldcraft::WorkspaceShell::Worldcraft).hash(&mut h);
+        app.session.tree.active_scene.nodes.len().hash(&mut h);
+        for (&id, node) in &app.session.tree.active_scene.nodes {
+            id.hash(&mut h);
+            node.class_name.hash(&mut h);
+            visible_3d(node).hash(&mut h);
+            if let Some(IrValue::String(recipe)) =
+                node.properties.get(foreplay_ir::flora_recipe::FLORA_RECIPE_PROPERTY)
+            {
+                recipe.hash(&mut h);
+            }
+            if let Some(p) = get_vec3_prop(node, "position") {
+                p.x.to_bits().hash(&mut h);
+                p.y.to_bits().hash(&mut h);
+                p.z.to_bits().hash(&mut h);
+            }
+            if let Some(s) = get_vec3_prop(node, "scale") {
+                s.x.to_bits().hash(&mut h);
+                s.y.to_bits().hash(&mut h);
+                s.z.to_bits().hash(&mut h);
+            }
+            if let Some(IrValue::Color(c)) = node.properties.get("color") {
+                for ch in c {
+                    ch.to_bits().hash(&mut h);
+                }
+            }
+        }
+        h.finish().max(1)
+    }
+
+    fn sync_scene_into_reusable_input(&mut self, app: &ForeplayEditorApp) {
+        let sig = Self::compute_scene_signature(app);
+        if sig == self.last_scene_signature && !self.frame_input.draw_items.is_empty() {
+            return;
+        }
+        self.last_scene_signature = sig;
+
+        self.frame_input.draw_items.clear();
+        self.frame_input.imported_pbr_textures.clear();
+        self.frame_input.authored_grooms.clear();
+        self.frame_input.lights.clear();
+
+        let is_worldcraft = app.worldcraft.shell == crate::worldcraft::WorkspaceShell::Worldcraft;
+        let flora_preview = selected_flora_tree(app);
+        for node in app.session.tree.active_scene.nodes.values() {
+            if node.class_name == foreplay_ir::road::ROAD_CLASS
+                || super::rock_forge::is_terrain_source(app, node)
+                || (is_worldcraft && !visible_3d(node))
+                || (flora_preview && node.class_name == "Camera3D")
+            {
+                continue;
+            }
+            if node.class_name.contains("PointLight") {
+                let pos = get_vec3_prop(node, "position").unwrap_or(Vec3::new(0.0, 3.0, 0.0));
+                let col = match node.properties.get("color") {
+                    Some(IrValue::Color(c)) => [c[0], c[1], c[2]],
+                    _ => [1.0, 0.94, 0.86],
+                };
+                self.frame_input.lights.push(foreplay_render::ClusteredLight3D::point(
+                    [pos.x, pos.y, pos.z],
+                    col,
+                    18.0,
+                    24.0,
+                    true,
+                ));
+                continue;
+            }
+            if node.class_name.contains("SpotLight") {
+                let pos = get_vec3_prop(node, "position").unwrap_or(Vec3::new(0.0, 4.0, 0.0));
+                let col = match node.properties.get("color") {
+                    Some(IrValue::Color(c)) => [c[0], c[1], c[2]],
+                    _ => [1.0, 0.95, 0.88],
+                };
+                self.frame_input.lights.push(foreplay_render::ClusteredLight3D::spot(
+                    [pos.x, pos.y, pos.z],
+                    [0.0, -1.0, 0.0],
+                    col,
+                    22.0,
+                    30.0,
+                    0.35,
+                    0.65,
+                    true,
+                ));
+                continue;
+            }
+            if node.class_name.contains("DirectionalLight") {
+                let col = match node.properties.get("color") {
+                    Some(IrValue::Color(c)) => [c[0], c[1], c[2]],
+                    _ => [1.0, 0.95, 0.85],
+                };
+                self.frame_input.lights.push(foreplay_render::ClusteredLight3D::directional(
+                    [-0.5, -1.0, -0.5],
+                    col,
+                    3.5,
+                    true,
+                ));
+                continue;
+            }
+            if crate::worldcraft::persona_sandbox::is_person(node) {
+                let transform = bevy_math::Mat4::from_scale_rotation_translation(
+                    get_vec3_prop(node, "scale").unwrap_or(Vec3::ONE),
+                    node_model_rotation(node),
+                    get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO),
+                );
+                self.frame_input.imported_pbr_textures.resize(self.frame_input.draw_items.len(), None);
+                for (item, material) in app.persona_sandbox.draw_textured_items(node, app.active_scene_index, crate::worldcraft::persona_sandbox::active_scene_file(app), transform) {
+                    self.frame_input.draw_items.push(item);
+                    self.frame_input.imported_pbr_textures.push(material);
+                }
+                if let Some(groom) = app.persona_sandbox.clip_preview_frame(node, app.active_scene_index)
+                    .and_then(|frame| frame.groom.as_ref())
+                {
+                    self.frame_input.authored_grooms.push(groom.clone());
+                }
+                continue;
+            }
+            self.frame_input
+                .draw_items
+                .push(resolve_node_hardware_draw_item(app, node));
+        }
+
+        if self.frame_input.lights.is_empty() {
+            use foreplay_render::ClusteredLight3D;
+            if app.worldcraft.character_studio_lighting {
+                self.frame_input.lights.extend([
+                    ClusteredLight3D::directional(
+                        CHARACTER_STUDIO_KEY, CHARACTER_STUDIO_KEY_COLOR, CHARACTER_STUDIO_KEY_ENERGY, false,
+                    ),
+                    ClusteredLight3D::directional(
+                        [0.85, -0.33, -0.46], [0.84, 0.92, 1.0], 0.72, false,
+                    ),
+                    ClusteredLight3D::directional(
+                        [-0.15, -0.76, 0.63], [0.91, 0.95, 1.0], 0.82, false,
+                    ),
+                ]);
+            } else {
+                self.frame_input.lights.push(ClusteredLight3D::directional(
+                    [-0.5, -1.0, -0.5],
+                    [1.0, 0.95, 0.85],
+                    3.5,
+                    true,
+                ));
+            }
+        }
+    }
+
+    /// Execute one unified resident frame and update `self.rgba_scratch` + live Rays House telemetry.
+    pub fn render_viewport_frame(
+        &mut self,
+        app: &ForeplayEditorApp,
+        cam: foreplay_render::PerspectiveCamera3D,
+        width: u32,
+        height: u32,
+    ) -> &[u8] {
+        let w = width.max(16);
+        let h = height.max(16);
+        let expected_len = (w as usize) * (h as usize) * 4;
+        let needs_blocking_prime =
+            self.last_render_size != [w, h] || self.rgba_scratch.len() != expected_len;
+
+        self.sync_scene_into_reusable_input(app);
+
+        self.frame_input.width = w;
+        self.frame_input.height = h;
+        self.frame_input.camera = cam;
+        self.frame_input.config.frame_index = self.frame_index;
+        self.frame_input.config.time_seconds = (app.session.tree.tick_count as f32) / 60.0;
+        self.frame_input.config.rays = self.rays_tier.to_unified_ray_config(self.ray_backend);
+        let studio = app.worldcraft.character_studio_lighting;
+        self.frame_input.config.scene.clear_color = if studio {
+            CHARACTER_STUDIO_CLEAR
+        } else {
+            self.workspace_clear_color
+        };
+        let screen_space_lighting = !studio && !self.frame_input.config.rays.any_enabled();
+        self.frame_input.config.enable_ssgi = screen_space_lighting;
+        self.frame_input.config.enable_ssr = screen_space_lighting;
+        self.frame_input.config.readback_mode = if needs_blocking_prime {
+            UnifiedReadbackMode::BlockingCapture
+        } else {
+            UnifiedReadbackMode::AsyncStagingRing
+        };
+
+        let render_res = self
+            .renderer
+            .render_frame(app.render_device.as_ref(), &self.frame_input);
+
+        let mut got_frame = false;
+        if let Ok(output) = render_res {
+            self.rt_shadow_pass_ms = output.rt_shadow_pass_ms;
+            self.rt_gi_pass_ms = output.rt_gi_pass_ms;
+            self.denoiser_ms = output.denoiser_ms;
+            self.rt_vram_bytes = output.rt_vram_bytes;
+            self.rt_backend_used = output.rt_backend_used;
+            self.total_frame_ms = output.total_frame_ms;
+            self.used_hardware_gpu = output.used_hardware_gpu;
+            if output.rgba8.len() == expected_len {
+                self.rgba_scratch.clear();
+                self.rgba_scratch.extend_from_slice(&output.rgba8);
+                got_frame = true;
+            } else if !needs_blocking_prime && self.rgba_scratch.len() == expected_len {
+                // AsyncStagingRing: previous completed frame remains displayed until next ring slot finishes.
+                got_frame = true;
+            }
+        }
+
+        if !got_frame {
+            // Backward-compatible software fallback when hardware GPU or async frame isn't ready.
+            let fallback_meshes = collect_fallback_meshes(app);
+            let params = foreplay_render::pbr_gi::PbrViewportParams {
+                width: w,
+                height: h,
+                camera: &cam,
+                meshes: &fallback_meshes,
+                sun_dir: Vec3::from_array(if studio { CHARACTER_STUDIO_KEY } else { [-0.5, -1.0, -0.5] })
+                    .normalize_or_zero(),
+                sun_color: if studio { CHARACTER_STUDIO_KEY_COLOR } else { [1.0, 0.95, 0.85] },
+                sun_intensity: if studio { CHARACTER_STUDIO_KEY_ENERGY } else { 3.5 },
+                sky_color: if studio { [0.018, 0.025, 0.04] } else { [0.05, 0.06, 0.08] },
+                voxel_gi: None,
+                radiance_cascade: None,
+                selected_mesh_index: None,
+                outline_color: [255, 140, 0, 255],
+                outline_width: 2,
+                enable_shadows: !studio,
+            };
+            let fb = foreplay_render::pbr_gi::render_shaded_pbr_viewport_rgba8(&params);
+            self.rgba_scratch.clear();
+            self.rgba_scratch.extend_from_slice(&fb);
+            self.used_hardware_gpu = false;
+            self.rt_backend_used = None;
+        }
+
+        self.last_render_size = [w, h];
+        self.frame_index = self.frame_index.wrapping_add(1);
+        &self.rgba_scratch
+    }
+}
+
+fn viewport_resident_handle(
+    ctx: &egui::Context,
+    render_device: Option<&foreplay_render::WgpuRenderDevice>,
+) -> Arc<Mutex<Viewport3dResidentState>> {
+    let id = egui::Id::new("foreplay_viewport_3d_resident_state");
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_insert_with(id, || {
+            Arc::new(Mutex::new(Viewport3dResidentState::new(render_device)))
+        })
+        .clone()
+    })
+}
+
+fn with_resident_viewport_state<R>(
+    ctx: &egui::Context,
+    render_device: Option<&foreplay_render::WgpuRenderDevice>,
+    f: impl FnOnce(&mut Viewport3dResidentState) -> R,
+) -> R {
+    let handle = viewport_resident_handle(ctx, render_device);
+    let mut guard = handle
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    f(&mut guard)
+}
+
+/// Use the interactive raster preview for the dedicated Flora authoring workspace.
+pub fn configure_flora_workspace_preview(ctx: &egui::Context, app: &ForeplayEditorApp) {
+    with_resident_viewport_state(ctx, app.render_device.as_ref(), |state| {
+        state.rays_tier = RaysHouseTier::OffForwardPlus;
+    });
+}
+
+fn collect_fallback_meshes(
+    app: &ForeplayEditorApp,
+) -> Vec<foreplay_render::pbr_gi::RenderTriangleMesh> {
+    let mut meshes: Vec<_> = app.session
+        .tree
+        .active_scene
+        .nodes
+        .values()
+        .filter_map(|node| {
+            if super::rock_forge::is_terrain_source(app, node) {
+                return None;
+            }
+            let tri = resolve_node_tri_mesh(app, node)?;
+            let pos = get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
+            let scale = get_vec3_prop(node, "scale").unwrap_or(Vec3::ONE);
+            let mat = bevy_math::Mat4::from_scale_rotation_translation(
+                scale,
+                node_model_rotation(node),
+                pos,
+            );
+            let rock = rock_material_profile(node);
+            let (color, roughness) = if let Some(rock) = rock {
+                (rock.base_color, rock.roughness)
+            } else if let Some(IrValue::Color(c)) = node.properties.get("color") {
+                ([c[0], c[1], c[2]], 0.35)
+            } else {
+                ([0.65, 0.72, 0.85], 0.35)
+            };
+            Some(foreplay_render::pbr_gi::RenderTriangleMesh::new(
+                tri.positions.iter().map(|p| [p.x, p.y, p.z]).collect(),
+                tri.normals.iter().map(|n| [n.x, n.y, n.z]).collect(),
+                tri.indices,
+                foreplay_render::pbr_gi::PbrMaterialDesc::dielectric(color, roughness),
+                mat,
+            ))
+        })
+        .collect();
+    for node in app.session.tree.active_scene.nodes.values() {
+        if !visible_3d(node) {
+            continue;
+        }
+        if !crate::worldcraft::persona_sandbox::is_person(node) {
+            continue;
+        }
+        let transform = bevy_math::Mat4::from_scale_rotation_translation(
+            get_vec3_prop(node, "scale").unwrap_or(Vec3::ONE),
+            node_model_rotation(node),
+            get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO),
+        );
+        meshes.extend(app.persona_sandbox.draw_items(node, app.active_scene_index, crate::worldcraft::persona_sandbox::active_scene_file(app), transform).into_iter().map(|item| {
+            let color_sum = item.vertices.iter().fold(Vec3::ZERO, |sum, vertex| {
+                let [r, g, b, _] = vertex.color;
+                sum + Vec3::new(r, g, b)
+            });
+            let color = color_sum / item.vertices.len().max(1) as f32;
+            foreplay_render::pbr_gi::RenderTriangleMesh::new(
+                item.vertices.iter().map(|v| v.position).collect(),
+                item.vertices.iter().map(|v| v.normal).collect(),
+                item.indices,
+                foreplay_render::pbr_gi::PbrMaterialDesc::dielectric(color.to_array(), item.roughness),
+                item.model_matrix,
+            )
+        }));
+    }
+    meshes
 }
 
 fn studio_toolbar(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
+        if ui.button("Add rock").clicked() {
+            super::rock_forge::insert_rock(app);
+        }
+        ui.separator();
         // Gizmo Mode buttons
         if ui
             .selectable_label(app.gizmo_mode == GizmoMode::Select, "🔍 Select [Q]")
@@ -105,8 +651,67 @@ fn studio_toolbar(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                     .unwrap_or("View"),
             )
             .show_ui(ui, |ui| choose_view_mode(app, ui));
+        rays_house_controls(app, ui);
         camera_options(app, ui);
     });
+}
+
+fn rays_house_controls(app: &ForeplayEditorApp, ui: &mut Ui) {
+    let (mut tier, mut backend, rq_supported) =
+        with_resident_viewport_state(ui.ctx(), app.render_device.as_ref(), |st| {
+            (st.rays_tier, st.ray_backend, st.ray_query_supported)
+        });
+
+    let prev_tier = tier;
+    egui::ComboBox::from_id_salt("rays_house_tier_combo")
+        .selected_text(tier.short_label())
+        .show_ui(ui, |ui| {
+            for t in RaysHouseTier::ALL {
+                ui.selectable_value(&mut tier, t, t.label());
+            }
+        })
+        .response
+        .on_hover_text("Select Rays House rendering tier (Forward+ vs M1/M2/M3 RT)");
+
+    let prev_backend = backend;
+    let backend_label = match backend {
+        RayBackendKind::WgpuRayQuery => {
+            if rq_supported {
+                "WgpuRayQuery"
+            } else {
+                "WgpuRayQuery (CWBVH8 Fallback)"
+            }
+        }
+        RayBackendKind::ComputeCwbvh8 => "ComputeCwbvh8",
+        RayBackendKind::SexOsSatin => "SexOsSatin",
+    };
+    egui::ComboBox::from_id_salt("rays_house_backend_combo")
+        .selected_text(backend_label)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(
+                &mut backend,
+                RayBackendKind::WgpuRayQuery,
+                if rq_supported {
+                    "WgpuRayQuery (Hardware RT)"
+                } else {
+                    "WgpuRayQuery (Auto-Fallback CWBVH8)"
+                },
+            );
+            ui.selectable_value(
+                &mut backend,
+                RayBackendKind::ComputeCwbvh8,
+                "ComputeCwbvh8 (Portable Compute)",
+            );
+        })
+        .response
+        .on_hover_text("Select hardware ray-tracing backend");
+
+    if tier != prev_tier || backend != prev_backend {
+        with_resident_viewport_state(ui.ctx(), app.render_device.as_ref(), |st| {
+            st.rays_tier = tier;
+            st.ray_backend = backend;
+        });
+    }
 }
 
 const VIEW_MODES: &[(ViewMode3D, &str)] = &[
@@ -114,13 +719,21 @@ const VIEW_MODES: &[(ViewMode3D, &str)] = &[
     (ViewMode3D::LitPbrAgx, "Lit PBR AgX Filmic"),
     (ViewMode3D::Unshaded, "Unshaded"),
     (ViewMode3D::Wireframe, "Wireframe"),
-    (ViewMode3D::Overdraw, "Overdraw"),
+    (ViewMode3D::Overdraw, "Overdraw (Software-OMM)"),
     (ViewMode3D::Collision, "Collision Shapes"),
+    (ViewMode3D::FoliageLods, "Foliage LODs (LOD0/1/2/3DGS)"),
+    (ViewMode3D::WindVectors, "LBM Wind Vectors"),
 ];
 
 fn choose_view_mode(app: &mut ForeplayEditorApp, ui: &mut Ui) {
+    let prev = app.view_mode_3d;
     for &(mode, name) in VIEW_MODES {
         ui.selectable_value(&mut app.view_mode_3d, mode, name);
+    }
+    if app.view_mode_3d != prev {
+        app.worldcraft.lenses.overdraw = app.view_mode_3d == ViewMode3D::Overdraw;
+        app.worldcraft.lenses.foliage_lods = app.view_mode_3d == ViewMode3D::FoliageLods;
+        app.worldcraft.lenses.wind_vectors = app.view_mode_3d == ViewMode3D::WindVectors;
     }
 }
 
@@ -146,9 +759,18 @@ fn camera_options(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 pub(crate) fn view_options(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     choose_view_mode(app, ui);
     ui.separator();
+    rays_house_controls(app, ui);
+    ui.separator();
+    ui.checkbox(&mut app.worldcraft.lenses.foliage_lods, "Foliage LODs (LOD0/1/2/3DGS)");
+    ui.checkbox(&mut app.worldcraft.lenses.wind_vectors, "LBM Wind Vectors");
+    ui.checkbox(&mut app.worldcraft.lenses.overdraw, "Software-OMM Overdraw");
+    ui.separator();
     ui.checkbox(&mut app.worldcraft.viewport_stats, "Viewport statistics");
+    ui.checkbox(&mut app.worldcraft.character_studio_lighting, "Character studio lighting");
+    ui.checkbox(&mut app.worldcraft.origin_axes, "World origin axes");
     ui.checkbox(&mut app.worldcraft.orientation_axes, "Orientation gizmo");
     ui.checkbox(&mut app.worldcraft.all_object_labels, "All object names");
+    ui.checkbox(&mut app.godot_gizmos.enabled, "Godot 3D Gizmos");
     camera_options(app, ui);
 }
 
@@ -156,6 +778,10 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     let worldcraft = app.worldcraft.shell == crate::worldcraft::WorkspaceShell::Worldcraft;
     if !worldcraft {
         studio_toolbar(app, ui);
+        if ui.selectable_label(app.road_tool.is_open(), "Draw road").clicked() {
+            crate::worldcraft::road_tool::begin(app);
+        }
+        crate::worldcraft::road_tool::controls(app, ui);
     }
 
     // Editing a property, prompt or script must not also switch tools.
@@ -226,8 +852,9 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         draw_ground_grid(&painter, &app.camera_3d, rect);
     }
 
-    // 2. Draw 3D World Origin Axes (X: red, Y: green, Z: blue)
-    draw_origin_axes(&painter, &app.camera_3d, rect);
+    if app.worldcraft.origin_axes {
+        draw_origin_axes(&painter, &app.camera_3d, rect);
+    }
 
     // Keep the orientation control clear of the active ribbon and drawer. The docked
     // Studio viewport retains its original top-right placement.
@@ -251,6 +878,14 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         && response
             .hover_pos()
             .is_some_and(|p| orientation_rect(gizmo_bounds).contains(p));
+    let road_active = app.road_tool.is_open();
+    let road_clicked =
+        crate::worldcraft::road_tool::show_canvas(app, ui, &painter, &response, rect, canvas, over_axes);
+    let brush_blocked = over_axes || app.active_modal.is_some() || egui::Popup::is_any_open(ui.ctx());
+    let brush_active = super::terrain_brush::show_viewport(
+        app, ui, &painter, &response, rect, canvas, brush_blocked,
+    );
+    let clicked = response.clicked_by(PointerButton::Primary);
     let hovered = if worldcraft
         && !over_axes
         && app.active_modal.is_none()
@@ -258,22 +893,29 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     {
         response
             .hover_pos()
-            .and_then(|mouse| pick_box(app, rect, mouse))
+            .and_then(|mouse| {
+                pick_scene_node(app, rect, mouse, clicked && app.view_mode_3d == ViewMode3D::LitPbrAgx)
+            })
     } else {
         None
     };
     if worldcraft
+        && !road_active
+        && !road_clicked
+        && !brush_active
         && !over_axes
         && app.active_modal.is_none()
         && (app.worldcraft.mode == crate::worldcraft::WorldcraftMode::SelectTransform
             || app.worldcraft.receiver_source.is_some())
-        && response.clicked_by(PointerButton::Primary)
+        && clicked
         && !egui::Popup::is_any_open(ui.ctx())
     {
         crate::worldcraft::select_or_pick(app, hovered);
     }
 
     if worldcraft
+        && !road_active
+        && !brush_active
         && let Some(source) = app.worldcraft.receiver_source
         && let Some(node) = app.session.tree.active_scene.nodes.get(&source)
         && let Some(from) = app
@@ -295,6 +937,12 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     // Worldcraft uses one persistent name pill for the selection. Reveal other names
     // on hover, with an explicit View option to keep every label on screen.
     for (&id, node) in &app.session.tree.active_scene.nodes {
+        if node.class_name == foreplay_ir::road::ROAD_CLASS
+            || node.class_name == foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS
+            || super::rock_forge::is_terrain_source(app, node)
+        {
+            continue;
+        }
         if worldcraft && !visible_3d(node) {
             continue;
         }
@@ -305,6 +953,18 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             || (selected && app.worldcraft.quad_viewport)
             || (!selected && (app.worldcraft.all_object_labels || hovered == Some(id))))
         .then_some(node.name.as_str());
+        if app.view_mode_3d == ViewMode3D::LitPbrAgx
+            && (!selected || app.play_in_editor_running
+                || crate::worldcraft::persona_sandbox::is_person(node))
+        {
+            if let Some(name) = name
+                && let Some(label) = app.camera_3d.project(pos + Vec3::Y * (scale.y * 0.56), rect)
+            {
+                painter.text(label, Align2::CENTER_BOTTOM, name,
+                    FontId::proportional(12.0), Color32::WHITE);
+            }
+            continue;
+        }
         draw_node_box(
             &painter,
             &app.camera_3d,
@@ -318,10 +978,31 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         );
     }
 
-    if let Some(selected_id) = app.selected_node
+    if app.view_mode_3d == ViewMode3D::FoliageLods || app.worldcraft.lenses.foliage_lods {
+        draw_foliage_lod_lens(&painter, &app.camera_3d, rect, &app.session.tree.active_scene);
+    }
+    if app.view_mode_3d == ViewMode3D::WindVectors || app.worldcraft.lenses.wind_vectors {
+        draw_wind_curl_lens(
+            &painter,
+            &app.camera_3d,
+            rect,
+            &app.session.tree.active_scene,
+            app.session.tree.tick_count,
+        );
+    }
+    if app.view_mode_3d == ViewMode3D::Overdraw || app.worldcraft.lenses.overdraw {
+        draw_omm_overdraw_lens(&painter, &app.camera_3d, rect, &app.session.tree.active_scene);
+    }
+
+    let gizmo_drag_consumed = road_active || brush_active
+        || crate::godot_gizmos::draw_viewport_3d_overlays(app, &painter, rect, &response);
+
+    if !gizmo_drag_consumed
+        && let Some(selected_id) = app.selected_node
         && (!worldcraft || app.worldcraft.receiver_source.is_none())
         && app.gizmo_mode != GizmoMode::Select
         && let Some(node) = app.session.tree.active_scene.nodes.get(&selected_id)
+        && node.class_name != foreplay_ir::road::ROAD_CLASS
         && (!worldcraft || visible_3d(node))
     {
         let node = node.clone();
@@ -337,6 +1018,9 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         }
         draw_hud_overlay(&painter, bounds, app);
     }
+    if !app.worldcraft.character_studio_lighting || app.worldcraft.viewport_stats {
+        draw_rays_house_status_bar(&painter, canvas, app);
+    }
 }
 
 fn visible_3d(node: &foreplay_ir::IrNode) -> bool {
@@ -344,9 +1028,9 @@ fn visible_3d(node: &foreplay_ir::IrNode) -> bool {
         && !matches!(node.properties.get("position"), Some(IrValue::Vec2(_)))
 }
 
-/// Nearest positive intersection with the same unrotated proxy boxes this view draws.
-/// This deliberately does not claim mesh-accurate selection.
-fn pick_box(app: &ForeplayEditorApp, rect: Rect, mouse: Pos2) -> Option<NodeId> {
+/// Use the displayed Persona geometry for a deliberate click. Hover and other
+/// scene nodes use the inexpensive proxy boxes.
+fn pick_scene_node(app: &ForeplayEditorApp, rect: Rect, mouse: Pos2, select: bool) -> Option<NodeId> {
     let cam = app.camera_3d;
     let xy = (mouse - rect.center()) * (2.0 * (cam.fov_y * 0.5).tan() / rect.height().max(1.0));
     let direction = cam.forward() + cam.right() * xy.x - cam.up() * xy.y;
@@ -356,32 +1040,79 @@ fn pick_box(app: &ForeplayEditorApp, rect: Rect, mouse: Pos2) -> Option<NodeId> 
         .active_scene
         .nodes
         .iter()
-        .filter(|(_, node)| visible_3d(node))
+        .filter(|(_, node)| {
+            visible_3d(node)
+                && node.class_name != foreplay_ir::road::ROAD_CLASS
+                && node.class_name != foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS
+                && !super::rock_forge::is_terrain_source(app, node)
+        })
         .filter_map(|(&id, node)| {
-            let origin = eye - get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
-            let half =
-                (get_vec3_prop(node, "scale").unwrap_or(Vec3::ONE) * 0.5).max(Vec3::splat(0.1));
-            let mut near: f32 = 0.15;
-            let mut far = f32::INFINITY;
-            for axis in 0..3 {
-                if direction[axis].abs() < 1e-6 {
-                    if origin[axis].abs() > half[axis] {
-                        return None;
-                    }
-                    continue;
-                }
-                let a = (-half[axis] - origin[axis]) / direction[axis];
-                let b = (half[axis] - origin[axis]) / direction[axis];
-                near = near.max(a.min(b));
-                far = far.min(a.max(b));
-                if far < near {
-                    return None;
-                }
-            }
+            let position = get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
+            let scale = get_vec3_prop(node, "scale").unwrap_or(Vec3::ONE);
+            let near = if select && crate::worldcraft::persona_sandbox::is_person(node) {
+                let transform = bevy_math::Mat4::from_scale_rotation_translation(
+                    scale, node_model_rotation(node), position,
+                );
+                let items = app.persona_sandbox.draw_textured_items(
+                    node, app.active_scene_index,
+                    crate::worldcraft::persona_sandbox::active_scene_file(app),
+                    transform,
+                );
+                items.iter().filter_map(|(item, _)| pick_persona_mesh(item, eye, direction))
+                    .min_by(f32::total_cmp)?
+            } else {
+                pick_proxy_box(eye - position, direction, (scale * 0.5).max(Vec3::splat(0.1)))?
+            };
             Some((near, id))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
         .map(|(_, id)| id)
+}
+
+fn pick_proxy_box(origin: Vec3, direction: Vec3, half: Vec3) -> Option<f32> {
+    let mut near: f32 = 0.15;
+    let mut far = f32::INFINITY;
+    for axis in 0..3 {
+        if direction[axis].abs() < 1e-6 {
+            if origin[axis].abs() > half[axis] {
+                return None;
+            }
+            continue;
+        }
+        let a = (-half[axis] - origin[axis]) / direction[axis];
+        let b = (half[axis] - origin[axis]) / direction[axis];
+        near = near.max(a.min(b));
+        far = far.min(a.max(b));
+        if far < near {
+            return None;
+        }
+    }
+    Some(near)
+}
+
+fn pick_persona_mesh(
+    item: &foreplay_render::HardwareDrawItem3D,
+    eye: Vec3,
+    direction: Vec3,
+) -> Option<f32> {
+    use foreplay_polyamour::{Ray3D, ray_triangle_intersect};
+
+    let determinant = item.model_matrix.determinant();
+    if !determinant.is_finite() || determinant == 0.0 {
+        return None;
+    }
+    let inverse = item.model_matrix.inverse();
+    // Leave the transformed direction unnormalized so the hit parameter
+    // stays comparable with intersections in scene coordinates.
+    let ray = Ray3D {
+        origin: inverse.transform_point3(eye),
+        direction: inverse.transform_vector3(direction),
+    };
+    item.indices.chunks_exact(3).filter_map(|indices| {
+        let vertex = |index| item.vertices.get(index as usize).map(|v| Vec3::from_array(v.position));
+        let hit = ray_triangle_intersect(ray, vertex(indices[0])?, vertex(indices[1])?, vertex(indices[2])?)?;
+        (hit >= 0.15).then_some(hit)
+    }).min_by(f32::total_cmp)
 }
 
 fn draw_ground_grid(painter: &egui::Painter, camera: &crate::camera::Camera3D, rect: Rect) {
@@ -943,11 +1674,438 @@ fn draw_hud_overlay(painter: &egui::Painter, rect: Rect, app: &ForeplayEditorApp
     );
 }
 
+fn draw_rays_house_status_bar(painter: &egui::Painter, rect: Rect, app: &ForeplayEditorApp) {
+    let (tier, configured_backend, used_backend, shadow_ms, gi_ms, denoiser_ms, vram_bytes, hw_gpu) =
+        with_resident_viewport_state(painter.ctx(), app.render_device.as_ref(), |st| {
+            (
+                st.rays_tier,
+                st.ray_backend,
+                st.rt_backend_used,
+                st.rt_shadow_pass_ms,
+                st.rt_gi_pass_ms,
+                st.denoiser_ms,
+                st.rt_vram_bytes,
+                st.used_hardware_gpu,
+            )
+        });
+
+    let bar_h = 22.0;
+    let bar_rect = Rect::from_min_max(
+        Pos2::new(rect.min.x + 8.0, (rect.max.y - bar_h - 8.0).max(rect.min.y)),
+        Pos2::new((rect.max.x - 8.0).max(rect.min.x + 120.0), (rect.max.y - 8.0).max(rect.min.y + bar_h)),
+    );
+    painter.rect_filled(
+        bar_rect,
+        4.0,
+        Color32::from_rgba_unmultiplied(16, 19, 25, 224),
+    );
+    painter.rect_stroke(
+        bar_rect,
+        4.0,
+        Stroke::new(1.0, COLOR_BORDER),
+        egui::StrokeKind::Inside,
+    );
+
+    let backend_label = match used_backend.unwrap_or(configured_backend) {
+        RayBackendKind::WgpuRayQuery => "WgpuRayQuery",
+        RayBackendKind::ComputeCwbvh8 => "ComputeCwbvh8",
+        RayBackendKind::SexOsSatin => "SexOsSatin",
+    };
+    let vram_mib = (vram_bytes as f64) / (1024.0 * 1024.0);
+    let mode_tag = if app.view_mode_3d == ViewMode3D::LitPbrAgx {
+        if hw_gpu { "Unified-GPU" } else { "Unified-SW" }
+    } else {
+        "Standby"
+    };
+    let status_text = format!(
+        "Rays House [{}] ({mode_tag} · {backend_label}) | rt_shadow: {shadow_ms:.2} ms | rt_gi: {gi_ms:.2} ms | denoiser: {denoiser_ms:.2} ms | rt_vram: {vram_mib:.2} MiB ({vram_bytes} B)",
+        tier.short_label(),
+    );
+    let color = if tier == RaysHouseTier::OffForwardPlus {
+        COLOR_TEXT_MUTED
+    } else if hw_gpu {
+        COLOR_SUCCESS_GREEN
+    } else {
+        COLOR_WARN_YELLOW
+    };
+    painter.text(
+        Pos2::new(bar_rect.min.x + 8.0, bar_rect.center().y),
+        Align2::LEFT_CENTER,
+        status_text,
+        FontId::proportional(10.0),
+        color,
+    );
+}
+
+/// Resolves a scene node's actual evaluated [`foreplay_polyamour::TriangulatedMesh`]
+/// from its persisted Polyamour sculpt/COW mesh, `SopDag`, `GeoDetail`, `PackedGeoPayload`,
+/// `RockForge`, `Arbor`, or `polyamour_primitive` handle (returning `None` only when the
+/// node has no specialized geometry handle and should use its box proxy).
+pub fn resolve_node_tri_mesh(
+    app: &ForeplayEditorApp,
+    node: &foreplay_ir::IrNode,
+) -> Option<foreplay_polyamour::TriangulatedMesh> {
+    if let Some(recipe) = app.world_forge_state.hornbeam.preview_recipe(node) {
+        return super::hornbeam::triangulate(&recipe);
+    }
+    if node.class_name == foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS {
+        return super::terrain_brush::preview_mesh(app, node)
+            .or_else(|| app.rock_cave.preview_mesh(app, node.id))
+            .or_else(|| app.rock_cave.committed_mesh(app, node))
+            .or_else(|| super::rock_terrain::committed_mesh(node));
+    }
+    if super::rock_forge::is_rock(node) {
+        let binding = foreplay_ir::rock_recipe::RockRecipeBinding::from_node(node).ok()?;
+        return app
+            .rock_authoring
+            .committed_mesh(&binding.recipe)
+            .ok()
+            .map(|mesh| mesh.triangles.clone());
+    }
+
+    if app.selected_node == Some(node.id)
+        && (node.properties.contains_key("polyamour_sculpt_mesh_json")
+            || node.properties.contains_key("sop_dag_json")
+            || node.properties.contains_key("polyamour_geo_detail_json")
+            || node.properties.contains_key("polyamour_primitive")
+            || node.properties.contains_key("polyamour_ops")
+            || node.properties.contains_key("polyamour_polyops_v2"))
+    {
+        return Some(crate::tabs::polyamour_model::evaluate_active_polyamour_mesh(app).mesh.triangulate());
+    }
+
+    if let Some(IrValue::String(json)) = node.properties.get("polyamour_sculpt_mesh_json")
+        && let Ok(snap) =
+            serde_json::from_str::<crate::tabs::polyamour_model::SculptMeshSnapshot>(json)
+    {
+        let mesh = snap.to_polymesh();
+        if !mesh.positions.is_empty() && !mesh.faces.is_empty() {
+            return Some(mesh.triangulate());
+        }
+    }
+
+    if let Some(IrValue::String(json)) = node.properties.get("sop_dag_json")
+        && let Ok(dag) = serde_json::from_str::<foreplay_polyamour::SopDag>(json)
+        && let Ok(geo) = dag.cook(
+            &mut foreplay_polyamour::SopCache::new(),
+            &[],
+            &foreplay_polyamour::WrangleEvalContext::default(),
+        )
+    {
+        let tri = geo.to_triangulated_mesh();
+        if !tri.positions.is_empty() && !tri.indices.is_empty() {
+            return Some(tri);
+        }
+    }
+
+    if let Some(IrValue::String(json)) = node.properties.get("polyamour_geo_detail_json")
+        && let Ok(geo) = serde_json::from_str::<foreplay_polyamour::GeoDetail>(json)
+    {
+        let tri = geo.to_triangulated_mesh();
+        if !tri.positions.is_empty() && !tri.indices.is_empty() {
+            return Some(tri);
+        }
+    }
+
+    if let Some(IrValue::String(json)) = node.properties.get("polyamour_packed_geo_json")
+        && let Ok(packed) = serde_json::from_str::<foreplay_polyamour::PackedGeoPayload>(json)
+        && let Some(geo) = packed.geo.as_deref()
+    {
+        let tri = geo.to_triangulated_mesh();
+        if !tri.positions.is_empty() && !tri.indices.is_empty() {
+            return Some(tri);
+        }
+    }
+
+    if node.class_name == "PackedGeometry" || node.properties.contains_key("packed_geo_label") {
+        let inner_geo = foreplay_polyamour::GeoDetail::from_polymesh(
+            &foreplay_polyamour::primitive_ico_sphere(0.85, 1),
+        );
+        let label = match node.properties.get("packed_geo_label") {
+            Some(IrValue::String(s)) => s.clone(),
+            _ => node.name.clone(),
+        };
+        let mut container = foreplay_polyamour::GeoDetail::new();
+        container.add_packed_primitive(foreplay_polyamour::PackedGeoPayload {
+            kind: foreplay_polyamour::PackedGeoKind::Geometry,
+            label,
+            disk_path: None,
+            fragment_id: 0,
+            position: [0.0, 0.0, 0.0],
+            orient: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0, 1.0, 1.0],
+            geo: Some(std::sync::Arc::new(inner_geo)),
+        });
+        if let Some(payload) = container.packed_payloads.first()
+            && let Some(inner) = payload.geo.as_deref()
+        {
+            let tri = inner.to_triangulated_mesh();
+            if !tri.positions.is_empty() && !tri.indices.is_empty() {
+                return Some(tri);
+            }
+        }
+    }
+
+    if node.class_name == "ArborStandTree3D"
+        || node.class_name == "GenesisEpochStand3D"
+        || node.properties.contains_key("species")
+        || node.properties.contains_key("flora_archetype")
+    {
+        let species_str = match node.properties.get("species") {
+            Some(IrValue::String(s)) => s.to_lowercase(),
+            _ => String::new(),
+        };
+        let archetype = if species_str.contains("pine") || species_str.contains("conifer") {
+            foreplay_core::arbor::FloraArchetype::ConiferTree
+        } else if species_str.contains("palm") {
+            foreplay_core::arbor::FloraArchetype::PalmFrond
+        } else if species_str.contains("shrub") {
+            foreplay_core::arbor::FloraArchetype::ShrubMultiStem
+        } else {
+            foreplay_core::arbor::FloraArchetype::BroadleafTree
+        };
+        let mut genome = foreplay_core::arbor::FloraGenome::default();
+        genome.archetype = archetype;
+        let seed = match node.properties.get("seed") {
+            Some(IrValue::I64(v)) => (*v).max(1) as u64,
+            _ => u64::from(node.id.index).max(1),
+        };
+        let arbor_out = foreplay_core::arbor::ArborGenerator::generate(
+            &genome,
+            &foreplay_core::arbor::PlanetEnvelope::default(),
+            0.85,
+            None,
+            seed,
+        );
+        let mut positions = Vec::with_capacity(
+            arbor_out.bark_mesh.positions.len() + arbor_out.canopy_mesh.positions.len(),
+        );
+        let mut normals = Vec::with_capacity(positions.capacity());
+        let mut uvs = Vec::with_capacity(positions.capacity());
+        let mut indices = Vec::with_capacity(
+            arbor_out.bark_mesh.indices.len() + arbor_out.canopy_mesh.indices.len(),
+        );
+        for ((p, n), uv) in arbor_out
+            .bark_mesh
+            .positions
+            .iter()
+            .zip(arbor_out.bark_mesh.normals.iter())
+            .zip(arbor_out.bark_mesh.uvs.iter())
+        {
+            positions.push(Vec3::new(p[0], p[1], p[2]));
+            normals.push(Vec3::new(n[0], n[1], n[2]));
+            uvs.push(*uv);
+        }
+        indices.extend_from_slice(&arbor_out.bark_mesh.indices);
+        let canopy_offset = positions.len() as u32;
+        for ((p, n), uv) in arbor_out
+            .canopy_mesh
+            .positions
+            .iter()
+            .zip(arbor_out.canopy_mesh.normals.iter())
+            .zip(arbor_out.canopy_mesh.uvs.iter())
+        {
+            positions.push(Vec3::new(p[0], p[1], p[2]));
+            normals.push(Vec3::new(n[0], n[1], n[2]));
+            uvs.push(*uv);
+        }
+        indices.extend(arbor_out.canopy_mesh.indices.iter().map(|i| i + canopy_offset));
+        if !positions.is_empty() && !indices.is_empty() {
+            return Some(foreplay_polyamour::TriangulatedMesh {
+                positions,
+                normals,
+                uvs,
+                indices,
+                material_slots: Vec::new(),
+            });
+        }
+    }
+
+    if let Some(IrValue::String(prim)) = node.properties.get("polyamour_primitive") {
+        let mesh = match prim.to_lowercase().as_str() {
+            "sphere" | "uvsphere" => foreplay_polyamour::primitive_uv_sphere(1.0, 12, 8),
+            "icosphere" => foreplay_polyamour::primitive_ico_sphere(1.0, 1),
+            "cylinder" => foreplay_polyamour::primitive_cylinder(1.0, 2.0, 12),
+            "cone" => foreplay_polyamour::primitive_cone(1.0, 2.0, 12),
+            "torus" => foreplay_polyamour::primitive_torus(2.0, 0.5, 12, 8),
+            "quarterpipe" => foreplay_polyamour::primitive_quarterpipe(2.0, 4.0, 6),
+            "stairset" | "stairs" => foreplay_polyamour::primitive_stair_set(3.0, 2.0, 3.0, 4),
+            "plane" => foreplay_polyamour::primitive_plane(4.0),
+            "grid" => foreplay_polyamour::primitive_grid(10.0, 10.0, 4, 4),
+            _ => foreplay_polyamour::primitive_cube(2.0),
+        };
+        return Some(mesh.triangulate());
+    }
+
+    None
+}
+
+/// Resolves a scene node into a real hardware-ready [`foreplay_render::HardwareDrawItem3D`],
+/// converting resolved [`foreplay_polyamour::TriangulatedMesh`] buffers instead of emitting a
+/// hardcoded unit cube when real `PolyMesh`, `GeoDetail`, `PackedGeometry`, `RockForge`, or
+/// `Arbor` geometry exists.
+pub fn resolve_node_hardware_draw_item(
+    app: &ForeplayEditorApp,
+    node: &foreplay_ir::IrNode,
+) -> foreplay_render::HardwareDrawItem3D {
+    let pos = get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
+    let scale = get_vec3_prop(node, "scale").unwrap_or(Vec3::ONE);
+    let rock = rock_material_profile(node);
+    let (color, roughness) = if let Some(rock) = rock {
+        let [r, g, b] = rock.base_color;
+        ([r, g, b, 1.0], rock.roughness)
+    } else if let Some(IrValue::Color(c)) = node.properties.get("color") {
+        ([c[0], c[1], c[2], c[3]], 0.35)
+    } else {
+        ([0.37, 0.51, 1.0, 1.0], 0.35)
+    };
+    let model_matrix = bevy_math::Mat4::from_scale_rotation_translation(
+        scale,
+        node_model_rotation(node),
+        pos,
+    );
+    if let Some(recipe) = app.world_forge_state.hornbeam.preview_recipe(node)
+        && let Some(draw_item) = super::hornbeam::draw_item(
+            &recipe, model_matrix, app.world_forge_state.hornbeam.preview_patch(node).as_ref(),
+        )
+    {
+        return draw_item;
+    }
+    if let Ok(binding) = foreplay_ir::rock_recipe::RockRecipeBinding::from_node(node)
+        && let Ok(mesh) = app.rock_authoring.committed_mesh(&binding.recipe)
+    {
+        let material = foreplay_render::rays_house::causal_matsynth::rock_material::RockMaterial::from_recipe(&binding.recipe);
+        let tri = &mesh.triangles;
+        let mut roughness_sum = 0.0;
+        let vertices = tri.positions.iter().enumerate().map(|(index, &position)| {
+            let sample = super::rock_forge::sample_material(&material, position, mesh.masks[index]);
+            roughness_sum += sample.roughness;
+            let [r, g, b] = sample.albedo;
+            foreplay_render::HardwareVertex3D {
+                position: position.to_array(),
+                normal: tri.normals[index].to_array(),
+                uv: tri.uvs[index],
+                color: [r, g, b, 1.0],
+                ..Default::default()
+            }
+        }).collect::<Vec<_>>();
+        let mut indices = tri.indices.clone();
+        if scale.x.signum() * scale.y.signum() * scale.z.signum() < 0.0 {
+            for triangle in indices.chunks_exact_mut(3) {
+                triangle.swap(1, 2);
+            }
+        }
+        return foreplay_render::HardwareDrawItem3D {
+            roughness: roughness_sum / vertices.len() as f32,
+            vertices,
+            indices,
+            model_matrix,
+            albedo_color: [1.0; 4],
+            metallic: 0.0,
+            emission: [0.0; 3],
+            skin_palette_index: None,
+            cast_shadows: true,
+        };
+    }
+
+    if let Some(tri) = resolve_node_tri_mesh(app, node)
+        && !tri.positions.is_empty()
+        && !tri.indices.is_empty()
+    {
+        let vertices = tri
+            .positions
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let n = tri.normals.get(i).copied().unwrap_or(Vec3::Y);
+                let uv = tri.uvs.get(i).copied().unwrap_or([0.0, 0.0]);
+                foreplay_render::HardwareVertex3D {
+                    position: [p.x, p.y, p.z],
+                    normal: [n.x, n.y, n.z],
+                    uv,
+                    color,
+                    joints: [0; 4],
+                    weights: [1.0, 0.0, 0.0, 0.0],
+                }
+            })
+            .collect();
+        return foreplay_render::HardwareDrawItem3D {
+            vertices,
+            indices: tri.indices,
+            model_matrix,
+            albedo_color: color,
+            roughness,
+            metallic: 0.0,
+            emission: [0.0; 3],
+            skin_palette_index: None,
+            cast_shadows: true,
+        };
+    }
+
+    foreplay_render::HardwareDrawItem3D::new_cube(1.0, model_matrix, color, roughness, 0.0)
+}
+
+fn rock_material_profile(node: &foreplay_ir::IrNode) -> Option<foreplay_ir::rock_finish::RockMaterialProfile> {
+    let binding = foreplay_ir::rock_recipe::RockRecipeBinding::from_node(node).ok()?;
+    Some(foreplay_ir::rock_finish::RockMaterialProfile::from_recipe(&binding.recipe))
+}
+
+pub(super) fn node_model_rotation(node: &foreplay_ir::IrNode) -> bevy_math::Quat {
+    if crate::worldcraft::persona_sandbox::is_person(node)
+        || super::rock_forge::is_rock(node)
+        || node.class_name == foreplay_ir::flora_recipe::FLORA_TREE_CLASS
+    {
+        match node.properties.get("rotation") {
+            Some(IrValue::Quat(value)) => {
+                let rotation = bevy_math::Quat::from_array(*value);
+                if rotation.is_finite() && rotation.length_squared() > 1e-8 {
+                    return rotation.normalize();
+                }
+            }
+            Some(IrValue::Vec3([x, y, z])) => {
+                return bevy_math::Quat::from_euler(bevy_math::EulerRot::XYZ, *x, *y, *z);
+            }
+            _ => {}
+        }
+    }
+    bevy_math::Quat::IDENTITY
+}
+
 fn get_vec3_prop(node: &foreplay_ir::IrNode, key: &str) -> Option<Vec3> {
     match node.properties.get(key) {
         Some(IrValue::Vec3(v)) => Some(Vec3::new(v[0], v[1], v[2])),
         _ => None,
     }
+}
+
+fn selected_flora_tree(app: &ForeplayEditorApp) -> bool {
+    app.selected_node
+        .and_then(|id| app.session.tree.active_scene.nodes.get(&id))
+        .is_some_and(|node| node.class_name == foreplay_ir::flora_recipe::FLORA_TREE_CLASS)
+}
+
+pub(crate) fn pbr_viewport_size(app: &ForeplayEditorApp, rect: Rect, pixels_per_point: f32) -> (u32, u32) {
+    let selected_person = app.selected_node
+        .and_then(|id| app.session.tree.active_scene.nodes.get(&id))
+        .is_some_and(crate::worldcraft::persona_sandbox::is_person);
+    let hardware = app.render_device.as_ref().is_some_and(|device| device.is_hardware_accelerated());
+    let (max_width, max_height, pixel_scale) = if selected_person && hardware {
+        (1120.0, 720.0, pixels_per_point)
+    } else if selected_flora_tree(app) {
+        (864.0, 624.0, 1.0)
+    } else {
+        return (
+            (rect.width().round() as u32).clamp(160, 480),
+            (rect.height().round() as u32).clamp(100, 300),
+        );
+    };
+    let scale = (max_width / rect.width().max(1.0))
+        .min(max_height / rect.height().max(1.0))
+        .min(pixel_scale);
+    (
+        ((rect.width() * scale).round() as u32).max(160),
+        ((rect.height() * scale).round() as u32).max(100),
+    )
 }
 
 fn draw_pbr_agx_viewport(app: &mut ForeplayEditorApp, painter: &egui::Painter, rect: Rect) {
@@ -962,78 +2120,461 @@ fn draw_pbr_agx_viewport(app: &mut ForeplayEditorApp, painter: &egui::Painter, r
         far: 1000.0,
     };
 
-    let pbr_w = 160u32;
-    let pbr_h = 100u32;
+    let ctx = painter.ctx().clone();
+    let (pbr_w, pbr_h) = pbr_viewport_size(app, rect, ctx.pixels_per_point());
 
-    let rgba_buffer = if let Some(dev) = &mut app.render_device {
-        let mut draw_items = Vec::new();
-        for node in app.session.tree.active_scene.nodes.values() {
-            if app.worldcraft.shell == crate::worldcraft::WorkspaceShell::Worldcraft
-                && !visible_3d(node)
-            {
-                continue;
+    let tex_id = with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
+        let rgba = state.render_viewport_frame(app, cam, pbr_w, pbr_h);
+        let color_img =
+            egui::ColorImage::from_rgba_unmultiplied([pbr_w as usize, pbr_h as usize], rgba);
+        let tex = match &mut state.cached_tex {
+            Some(existing) if existing.size() == [pbr_w as usize, pbr_h as usize] => {
+                existing.set(color_img, egui::TextureOptions::LINEAR);
+                existing
             }
-            let pos = get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
-            let scale = get_vec3_prop(node, "scale").unwrap_or(Vec3::ONE);
-            let color = if let Some(IrValue::Color(c)) = node.properties.get("color") {
-                [c[0], c[1], c[2], c[3]]
-            } else {
-                [0.37, 0.51, 1.0, 1.0]
-            };
-            let model_matrix = bevy_math::Mat4::from_scale_rotation_translation(
-                scale,
-                bevy_math::Quat::IDENTITY,
-                pos,
-            );
-            let item =
-                foreplay_render::HardwareDrawItem3D::new_cube(1.0, model_matrix, color, 0.35, 0.0);
-            draw_items.push(item);
-        }
-        let sun = foreplay_render::HardwareLight3D {
-            light_type: foreplay_render::HardwareLightType::Directional,
-            direction: [-0.5, -1.0, -0.5],
-            position: [0.0, 20.0, 0.0],
-            color: [1.0, 0.95, 0.85],
-            energy: 3.5,
-            range: 500.0,
-            cast_shadows: true,
+            slot => {
+                let handle =
+                    ctx.load_texture("viewport_pbr_agx", color_img, egui::TextureOptions::LINEAR);
+                *slot = Some(handle);
+                slot.as_ref().expect("viewport texture handle initialized")
+            }
         };
-        match dev.render_scene_offscreen_rgba(pbr_w, pbr_h, &cam, &draw_items, &[sun], &[]) {
-            Ok(output) => output.rgba8,
-            Err(_) => {
-                let params = foreplay_render::pbr_gi::PbrViewportParams {
-                    width: pbr_w,
-                    height: pbr_h,
-                    camera: &cam,
-                    meshes: &[],
-                    sun_dir: Vec3::new(-0.5, -1.0, -0.5).normalize_or_zero(),
-                    sun_color: [1.0, 0.95, 0.85],
-                    sun_intensity: 3.5,
-                    sky_color: [0.05, 0.06, 0.08],
-                    voxel_gi: None,
-                    radiance_cascade: None,
-                    selected_mesh_index: None,
-                    outline_color: [255, 140, 0, 255],
-                    outline_width: 2,
-                    enable_shadows: true,
-                };
-                foreplay_render::pbr_gi::render_shaded_pbr_viewport_rgba8(&params)
-            }
-        }
-    } else {
-        vec![0u8; (pbr_w * pbr_h * 4) as usize]
-    };
+        tex.id()
+    });
 
-    let color_img =
-        egui::ColorImage::from_rgba_unmultiplied([pbr_w as usize, pbr_h as usize], &rgba_buffer);
-    let tex =
-        painter
-            .ctx()
-            .load_texture("viewport_pbr_agx", color_img, egui::TextureOptions::LINEAR);
     painter.image(
-        tex.id(),
+        tex_id,
         rect,
         Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
         Color32::WHITE,
     );
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FoliageLodTier {
+    Lod0HermiteLoopBlinn,
+    Lod1QemMeshlet,
+    Lod2OctahedralImpostor,
+    Splat3Dgs,
+}
+
+fn classify_foliage_lod(distance_m: f32) -> (FoliageLodTier, &'static str, Color32) {
+    if distance_m < 18.0 {
+        (
+            FoliageLodTier::Lod0HermiteLoopBlinn,
+            "LOD0",
+            Color32::from_rgb(0x10, 0xb9, 0x81),
+        )
+    } else if distance_m < 48.0 {
+        (
+            FoliageLodTier::Lod1QemMeshlet,
+            "LOD1",
+            Color32::from_rgb(0x38, 0xbd, 0xf8),
+        )
+    } else if distance_m < 110.0 {
+        (
+            FoliageLodTier::Lod2OctahedralImpostor,
+            "LOD2",
+            Color32::from_rgb(0xf5, 0x9e, 0x0b),
+        )
+    } else {
+        (
+            FoliageLodTier::Splat3Dgs,
+            "3DGS",
+            Color32::from_rgb(0xec, 0x48, 0x99),
+        )
+    }
+}
+
+fn is_botanical_node(node: &foreplay_ir::IrNode) -> bool {
+    node.class_name == foreplay_ir::flora_recipe::FLORA_TREE_CLASS
+        || node.class_name.contains("Botanical")
+        || node.class_name.contains("Arbor")
+        || node.groups.iter().any(|g| {
+            g.contains("botanical") || g.contains("foliage") || g.contains("arbor") || g.contains("forest")
+        })
+}
+
+fn draw_foliage_lod_lens(
+    painter: &egui::Painter,
+    camera: &crate::camera::Camera3D,
+    rect: Rect,
+    scene: &foreplay_ir::IrScene,
+) {
+    let eye = camera.eye();
+    let mut counts = [0u32; 4];
+    for node in scene.nodes.values() {
+        if !visible_3d(node) {
+            continue;
+        }
+        let pos = get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
+        let dist = eye.distance(pos);
+        let (tier, label, color) = classify_foliage_lod(dist);
+        match tier {
+            FoliageLodTier::Lod0HermiteLoopBlinn => counts[0] += 1,
+            FoliageLodTier::Lod1QemMeshlet => counts[1] += 1,
+            FoliageLodTier::Lod2OctahedralImpostor => counts[2] += 1,
+            FoliageLodTier::Splat3Dgs => counts[3] += 1,
+        }
+        if !is_botanical_node(node) && scene.nodes.len() > 16 {
+            continue;
+        }
+        if let Some(screen) = camera.project(pos + Vec3::new(0.0, 1.4, 0.0), rect) {
+            painter.circle_stroke(screen, 10.0, Stroke::new(1.8, color));
+            painter.text(
+                screen + Vec2::new(0.0, -13.0),
+                Align2::CENTER_BOTTOM,
+                format!("{label} ({dist:.0}m)"),
+                FontId::proportional(10.0),
+                color,
+            );
+        }
+    }
+    let badge_pos = Pos2::new(rect.right() - 12.0, rect.bottom() - 12.0);
+    painter.text(
+        badge_pos,
+        Align2::RIGHT_BOTTOM,
+        format!(
+            "Foliage LODs | LOD0:{} LOD1:{} LOD2:{} 3DGS:{}",
+            counts[0], counts[1], counts[2], counts[3]
+        ),
+        FontId::proportional(11.0),
+        Color32::from_rgb(0x10, 0xb9, 0x81),
+    );
+}
+
+fn draw_wind_curl_lens(
+    painter: &egui::Painter,
+    camera: &crate::camera::Camera3D,
+    rect: Rect,
+    scene: &foreplay_ir::IrScene,
+    tick: u64,
+) {
+    let phase = (tick as f32) * 0.04;
+    let center = camera.target;
+    for ix in -2..=2 {
+        for iz in -2..=2 {
+            let p = Vec3::new(center.x + ix as f32 * 4.5, 1.5, center.z + iz as f32 * 4.5);
+            let curl_x = 1.6 * (p.z * 0.18 + phase).cos() + 2.2;
+            let curl_z = 1.4 * (p.x * 0.18 - phase * 0.7).sin() + 0.8;
+            let curl_y = 0.25 * ((p.x + p.z) * 0.2 + phase).sin();
+            let tip = p + Vec3::new(curl_x, curl_y, curl_z) * 0.65;
+            if let (Some(a), Some(b)) = (camera.project(p, rect), camera.project(tip, rect)) {
+                let speed = (curl_x * curl_x + curl_z * curl_z).sqrt();
+                let color = if speed > 3.0 {
+                    Color32::from_rgb(0x34, 0xd3, 0x99)
+                } else {
+                    Color32::from_rgb(0x38, 0xbd, 0xf8)
+                };
+                painter.arrow(a, b - a, Stroke::new(1.5, color));
+            }
+        }
+    }
+    for node in scene.nodes.values() {
+        if !visible_3d(node) {
+            continue;
+        }
+        if let Some(IrValue::Vec3(w)) = node.properties.get("wind_velocity") {
+            let p = get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO) + Vec3::Y * 2.0;
+            let tip = p + Vec3::from_array(*w) * 0.5;
+            if let (Some(a), Some(b)) = (camera.project(p, rect), camera.project(tip, rect)) {
+                painter.arrow(a, b - a, Stroke::new(2.0, Color32::from_rgb(0xfb, 0xbf, 0x24)));
+            }
+        }
+    }
+    painter.text(
+        Pos2::new(rect.right() - 12.0, rect.bottom() - 28.0),
+        Align2::RIGHT_BOTTOM,
+        "LBM Wind Curl Vector Field",
+        FontId::proportional(11.0),
+        Color32::from_rgb(0x38, 0xbd, 0xf8),
+    );
+}
+
+fn draw_omm_overdraw_lens(
+    painter: &egui::Painter,
+    camera: &crate::camera::Camera3D,
+    rect: Rect,
+    scene: &foreplay_ir::IrScene,
+) {
+    let mut max_layers = 0u32;
+    for node in scene.nodes.values() {
+        if !visible_3d(node) {
+            continue;
+        }
+        let pos = get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
+        let cards = match node.properties.get("leaf_card_count") {
+            Some(IrValue::I64(c)) => (*c).max(0) as u32,
+            _ => 0,
+        };
+        let layers = if cards > 0 {
+            (cards / 64).clamp(1, 8)
+        } else if is_botanical_node(node) {
+            3
+        } else {
+            1
+        };
+        max_layers = max_layers.max(layers);
+        if let Some(screen) = camera.project(pos, rect) {
+            let heat = match layers {
+                0..=1 => Color32::from_rgba_unmultiplied(40, 180, 220, 75),
+                2..=3 => Color32::from_rgba_unmultiplied(245, 180, 40, 110),
+                _ => Color32::from_rgba_unmultiplied(255, 70, 70, 145),
+            };
+            painter.circle_filled(screen, 12.0 + layers as f32 * 2.5, heat);
+            painter.text(
+                screen,
+                Align2::CENTER_CENTER,
+                format!("{}x", layers),
+                FontId::proportional(10.0),
+                Color32::WHITE,
+            );
+        }
+    }
+    painter.text(
+        Pos2::new(rect.right() - 12.0, rect.bottom() - 44.0),
+        Align2::RIGHT_BOTTOM,
+        format!("Software-OMM Overdraw (peak {max_layers}x)"),
+        FontId::proportional(11.0),
+        Color32::from_rgb(0xff, 0x6b, 0x6b),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_personas_proxy_box_cannot_steal_a_click_from_a_visible_person() {
+        use std::{borrow::Cow, time::{SystemTime, UNIX_EPOCH}};
+
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("foreplay-pick-person-{stamp}.glb"));
+        let json = br#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"buffers":[{"byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-0.15,-0.4,0],"max":[0.15,0.4,0]}]}"#;
+        let vertices = [-0.15_f32, -0.4, 0.0, 0.15, -0.4, 0.0, 0.0, 0.4, 0.0];
+        let glb = gltf::binary::Glb {
+            header: gltf::binary::Header { magic: *b"glTF", version: 2, length: 0 },
+            json: Cow::Borrowed(json),
+            bin: Some(Cow::Owned(vertices.into_iter().flat_map(f32::to_le_bytes).collect())),
+        };
+        std::fs::write(&path, glb.to_vec().unwrap()).unwrap();
+
+        let mut app = ForeplayEditorApp::new("Persona surface selection");
+        let near = crate::worldcraft::persona_sandbox::add_person(&mut app, &path).unwrap();
+        let far = crate::worldcraft::persona_sandbox::add_person(&mut app, &path).unwrap();
+        for (id, position) in [(near, [0.0, 0.89, 0.7]), (far, [0.52, 0.89, 0.0])] {
+            let old_value = app.session.tree.active_scene.nodes[&id].properties.get("position").cloned();
+            app.execute_command(EditorCommand::SetProperty {
+                node_id: id,
+                key: "position".into(),
+                old_value,
+                new_value: Some(IrValue::Vec3(position)),
+            });
+        }
+        app.camera_3d = crate::camera::Camera3D {
+            yaw: std::f32::consts::FRAC_PI_2,
+            pitch: 0.0,
+            distance: 3.0,
+            target: Vec3::new(0.0, 0.89, 0.0),
+            ..crate::camera::Camera3D::default()
+        };
+        let canvas = Rect::from_min_size(Pos2::ZERO, egui::vec2(720.0, 480.0));
+        let near_screen = app.camera_3d.project(Vec3::new(0.0, 0.89, 0.7), canvas).unwrap();
+        let far_screen = app.camera_3d.project(Vec3::new(0.52, 0.89, 0.0), canvas).unwrap();
+        assert_eq!(pick_scene_node(&app, canvas, far_screen, false), Some(near));
+        assert_eq!(pick_scene_node(&app, canvas, far_screen, true), Some(far));
+        assert_eq!(pick_scene_node(&app, canvas, near_screen, true), Some(near));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn foliage_wind_and_overdraw_lenses_render_headlessly() {
+        let mut app = ForeplayEditorApp::new("ViewportLensesTest");
+        app.populate_starter_scene();
+        app.worldcraft.lenses.foliage_lods = true;
+        app.worldcraft.lenses.wind_vectors = true;
+        app.worldcraft.lenses.overdraw = true;
+
+        for mode in [
+            ViewMode3D::FoliageLods,
+            ViewMode3D::WindVectors,
+            ViewMode3D::Overdraw,
+        ] {
+            app.view_mode_3d = mode;
+            let out = app.run_headless_frame([1280.0, 720.0]);
+            assert!(!out.shapes.is_empty(), "mode {mode:?} should render shapes");
+        }
+    }
+
+    #[test]
+    fn viewport_3d_resolves_real_polymesh_geodetail_packed_rockforge_and_arbor_handles() {
+        let mut app = ForeplayEditorApp::new("ViewportResolveRealMeshes");
+        let root_id = app.session.tree.active_scene.nodes.keys().next().copied();
+        let make_id = |app: &ForeplayEditorApp, offset: u32| foreplay_ir::NodeId {
+            index: app
+                .session
+                .tree
+                .active_scene
+                .nodes
+                .keys()
+                .map(|id| id.index)
+                .max()
+                .unwrap_or(0)
+                + offset,
+            generation: std::num::NonZeroU32::MIN,
+        };
+
+        // 1. PolyMesh (UvSphere)
+        let sphere_id = make_id(&app, 1);
+        let mut sphere_node = foreplay_ir::IrNode {
+            id: sphere_id,
+            name: "SphereNode".into(),
+            class_name: "MeshInstance3D".into(),
+            parent: root_id,
+            instance_scene: None,
+            properties: std::collections::BTreeMap::new(),
+            groups: Vec::new(),
+        };
+        sphere_node.properties.insert(
+            "polyamour_primitive".into(),
+            IrValue::String("Sphere".into()),
+        );
+        app.execute_command(EditorCommand::InsertNode { node: sphere_node });
+
+        // 2. GeoDetail
+        let geo_id = make_id(&app, 1);
+        let mut geo_node = foreplay_ir::IrNode {
+            id: geo_id,
+            name: "GeoNode".into(),
+            class_name: "MeshInstance3D".into(),
+            parent: root_id,
+            instance_scene: None,
+            properties: std::collections::BTreeMap::new(),
+            groups: Vec::new(),
+        };
+        let geo = foreplay_polyamour::GeoDetail::from_polymesh(
+            &foreplay_polyamour::primitive_torus(2.0, 0.5, 10, 6),
+        );
+        geo_node.properties.insert(
+            "polyamour_geo_detail_json".into(),
+            IrValue::String(serde_json::to_string(&geo).unwrap()),
+        );
+        app.execute_command(EditorCommand::InsertNode { node: geo_node });
+
+        // 3. PackedGeometry
+        let packed_id = make_id(&app, 1);
+        let mut packed_node = foreplay_ir::IrNode {
+            id: packed_id,
+            name: "PackedBoulder".into(),
+            class_name: "PackedGeometry".into(),
+            parent: root_id,
+            instance_scene: None,
+            properties: std::collections::BTreeMap::new(),
+            groups: Vec::new(),
+        };
+        packed_node.properties.insert(
+            "packed_geo_label".into(),
+            IrValue::String("GraniteCluster".into()),
+        );
+        app.execute_command(EditorCommand::InsertNode { node: packed_node });
+
+        // 4. RockForge
+        let rock_id = make_id(&app, 1);
+        let mut rock_node = foreplay_ir::IrNode {
+            id: rock_id,
+            name: "BasaltColumn".into(),
+            class_name: "RockForgeNode".into(),
+            parent: root_id,
+            instance_scene: None,
+            properties: std::collections::BTreeMap::new(),
+            groups: Vec::new(),
+        };
+        rock_node.properties.insert(
+            "rock_archetype".into(),
+            IrValue::String("columnar_basalt".into()),
+        );
+        app.execute_command(EditorCommand::InsertNode { node: rock_node });
+
+        // 5. Arbor
+        let arbor_id = make_id(&app, 1);
+        let mut arbor_node = foreplay_ir::IrNode {
+            id: arbor_id,
+            name: "OakStand".into(),
+            class_name: "ArborStandTree3D".into(),
+            parent: root_id,
+            instance_scene: None,
+            properties: std::collections::BTreeMap::new(),
+            groups: Vec::new(),
+        };
+        arbor_node
+            .properties
+            .insert("species".into(), IrValue::String("UrbanStreetOak".into()));
+        app.execute_command(EditorCommand::InsertNode { node: arbor_node });
+
+        for id in [sphere_id, geo_id, packed_id, rock_id, arbor_id] {
+            let node = app.session.tree.active_scene.nodes.get(&id).unwrap();
+            let item = resolve_node_hardware_draw_item(&app, node);
+            assert!(
+                item.vertices.len() > 24 && item.indices.len() > 36,
+                "node '{}' must resolve real geometry instead of the 24v/36i unit cube (got {}v/{}i)",
+                node.name,
+                item.vertices.len(),
+                item.indices.len()
+            );
+        }
+
+        app.view_mode_3d = ViewMode3D::LitPbrAgx;
+        let out = app.run_headless_frame([1280.0, 720.0]);
+        assert!(!out.shapes.is_empty());
+    }
+
+    #[test]
+    fn unified_scene_renderer_viewport_tiers_and_steady_state_reuse() {
+        let mut app = ForeplayEditorApp::new("UnifiedViewportResidentTest");
+        app.populate_starter_scene();
+        app.view_mode_3d = ViewMode3D::LitPbrAgx;
+
+        let cam = foreplay_render::PerspectiveCamera3D::new(
+            Vec3::new(0.0, 4.0, 8.0),
+            60.0,
+            16.0 / 10.0,
+        );
+        let mut state = Viewport3dResidentState::new(app.render_device.as_ref());
+
+        for tier in RaysHouseTier::ALL {
+            for backend in [RayBackendKind::WgpuRayQuery, RayBackendKind::ComputeCwbvh8] {
+                state.rays_tier = tier;
+                state.ray_backend = backend;
+                let len = state.render_viewport_frame(&app, cam, 160, 100).len();
+                assert_eq!(len, 160 * 100 * 4);
+                assert!(state.rt_shadow_pass_ms.is_finite() && state.rt_shadow_pass_ms >= 0.0);
+                assert!(state.rt_gi_pass_ms.is_finite() && state.rt_gi_pass_ms >= 0.0);
+                assert!(state.denoiser_ms.is_finite() && state.denoiser_ms >= 0.0);
+            }
+        }
+
+        // Steady-state camera orbit must reuse buffers with 0 additional scene buffer creations
+        state.rays_tier = RaysHouseTier::M3FullRaysHouseDenoiserNrc;
+        let _ = state.render_viewport_frame(&app, cam, 160, 100);
+        let alloc_after_warmup = state.renderer.gpu_alloc_metrics();
+        for step in 0..3 {
+            let mut moved_cam = cam;
+            moved_cam.position.x += (step as f32 + 1.0) * 0.25;
+            let len = state.render_viewport_frame(&app, moved_cam, 160, 100).len();
+            assert_eq!(len, 160 * 100 * 4);
+        }
+        let alloc_steady = state.renderer.gpu_alloc_metrics();
+        assert_eq!(
+            alloc_steady.buffers_created,
+            alloc_after_warmup.buffers_created,
+            "steady-state camera orbit must not allocate GPU buffers"
+        );
+
+        // Software fallback when no hardware GPU device is present
+        app.render_device = None;
+        let mut sw_state = Viewport3dResidentState::new(None);
+        let sw_rgba = sw_state.render_viewport_frame(&app, cam, 160, 100);
+        assert_eq!(sw_rgba.len(), 160 * 100 * 4);
+        assert!(!sw_state.used_hardware_gpu);
+    }
 }

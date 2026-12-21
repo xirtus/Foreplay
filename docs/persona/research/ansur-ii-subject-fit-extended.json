@@ -1,0 +1,422 @@
+{
+ "schema": "foreplay.persona.ansur2-subject-fit-extended/1",
+ "captured": "2026-12-21",
+ "read_only": true,
+ "raw_data_committed": false,
+ "sources": {
+  "ansur_csv_files": {
+   "Male": {
+    "file": "ANSUR_II_MALE_Public.csv",
+    "url": "https://tools.openlab.psu.edu/publicData/ANSUR_II_MALE_Public.csv",
+    "sha256": "0547aea0170e5293de519389981135e75803f02e6d40c77ace740decc0caac64",
+    "bytes": 2000794,
+    "rows": 4082
+   },
+   "Female": {
+    "file": "ANSUR_II_FEMALE_Public.csv",
+    "url": "https://tools.openlab.psu.edu/publicData/ANSUR_II_FEMALE_Public.csv",
+    "sha256": "ed7e800aa97a4d42f8286b988be2fe1883a2e789588169db959864b707d1757a",
+    "bytes": 976573,
+    "rows": 1986
+   }
+  },
+  "mhr_rig_npz_sha256": "58edb549bda280c0f42a991b5d7f623cf5193c95afc524b252bf0c546de276b7",
+  "mhr_lod1_npz_sha256": "c49cbd7cb05938c9c650b8f52a267769b23eb3a901c4eba272a66336eedebef4",
+  "scipy_version": "1.18.1",
+  "note": "aggregate-only receipt; no subject ids or per-subject rows written",
+  "round18_pilot_sha256": "2c6b0d6ca371208f841667e2f3f3424b93472a9c91211fc78215d67ec200fdc2"
+ },
+ "pilot": {
+  "n": 40,
+  "n_per_sex": 20,
+  "sex_counts": {
+   "Male": 20,
+   "Female": 20
+  },
+  "selection": "round-16 heldout pool; per sex sort by (stature_cm, sha256('foreplay-ansur2-r18-pilot|'+sex+'|'+subjectid)); take stature-stratified decile-centre ranks floor((i+0.5)*n_pool/n_per_sex)",
+  "stature_range_cm": [
+   150.1,
+   189.7
+  ],
+  "note": "expanded cohort (n=40 by default), new subjects relative to the round-18 n=20 pilot; per-subject generative fits, no cross-subject model",
+  "overlap_with_round18_pilot_n": 0,
+  "disjoint_from_round18_pilot": true
+ },
+ "fit_problem": {
+  "operator": "round-17 ANSUR landmark-matched surface loop",
+  "fit_targets": [
+   "stature_cm",
+   "chest_cm",
+   "waist_cm",
+   "hip_cm"
+  ],
+  "heldout_measures": [
+   "chest_breadth_cm",
+   "chest_depth_cm",
+   "waist_breadth_cm",
+   "waist_depth_cm",
+   "hip_breadth_cm",
+   "buttock_depth_cm",
+   "wrist_cm",
+   "calf_cm",
+   "thigh_cm"
+  ],
+  "definition_adjacent": [
+   "upper_arm_joint_cm",
+   "lower_arm_joint_cm",
+   "arm_total_joint_cm",
+   "shoulder_joint_span_cm"
+  ],
+  "free_variables": 31,
+  "identity_axes": 20,
+  "skeleton_subset": [
+   "scale_spine_length",
+   "scale_neck_length",
+   "scale_shoulder_width",
+   "scale_uparms",
+   "scale_lowarms",
+   "scale_hip_width",
+   "scale_uplegs",
+   "scale_lowlegs",
+   "scale_foot_length",
+   "scale_r_hands",
+   "scale_l_hands"
+  ],
+  "prior": 0.05,
+  "max_nfev": 60,
+  "solver": "scipy least_squares trf, x_scale=jac, diff_step=1e-5",
+  "initialization": "height-matched skeleton bisection then joint optimization (same as round 18)"
+ },
+ "measurement_definitions": {
+  "wrist_cm": "plane through r_wrist joint centre, normal = lowarm->wrist axis; select loop nearest the joint; ANSUR wristcircumference is tape perpendicular to forearm at stylion; the stylion point itself is not identified",
+  "calf_cm": "maximum horizontal leg-loop perimeter over 24 levels from lateralmalleolusheight+0.5 to kneeheightmidpatella-0.5; ANSUR calf is max horizontal circumference",
+  "thigh_cm": "maximum leg-loop perimeter with two separate legs over 20 levels from kneeheightmidpatella+2 to crotchheight-0.5; ANSUR thigh is at the gluteal furrow (height not in dataset)",
+  "limb_lengths": "MHR skeleton joint-origin distances: upper=uparm->lowarm, lower=lowarm->wrist, arm=sum, shoulder joint span=uparm_l<->uparm_r; ANSUR comparators are surface acromionradialelength, radialestylionlength, their sum, and biacromialbreadth",
+  "not_implemented_gaps": [
+   "bicepscircumferenceflexed and forearmcircumferenceflexed: ANSUR flexed pose (elbow 90 deg, fist tensed) cannot be matched by MHR rest pose",
+   "no knee or elbow circumference column in ANSUR II public CSVs",
+   "no infrathyroid height column for neckcircumference; not implemented",
+   "biacromial/bideltoid shoulder width has no MHR acromion/deltoid surface landmark; shoulder joint span is only descriptive (not a gate)"
+  ]
+ },
+ "fit_quality": {
+  "n_attempted": 40,
+  "n_converged_max_train_le_0_5cm": 40,
+  "max_train_residual_cm": {
+   "median": 0.0,
+   "p90": 0.003,
+   "max": 0.017
+  },
+  "elapsed_s_total": 707.775,
+  "nfev_max": 60,
+  "bounds_hit_counts": {
+   "scale_foot_length:min": 17,
+   "scale_neck_length:max": 7,
+   "scale_neck_length:min": 1,
+   "scale_shoulder_width:max": 5,
+   "scale_spine_length:max": 1,
+   "scale_spine_length:min": 1,
+   "scale_uplegs:min": 3
+  }
+ },
+ "width_depth_heldout_before": {
+  "chest_breadth_cm": {
+   "median_abs_error_cm": 6.354,
+   "p90_abs_error_cm": 26.732,
+   "median_relative_error_pct": 23.647,
+   "p90_relative_error_pct": 82.615
+  },
+  "chest_depth_cm": {
+   "median_abs_error_cm": 1.862,
+   "p90_abs_error_cm": 5.134,
+   "median_relative_error_pct": 7.113,
+   "p90_relative_error_pct": 23.32
+  },
+  "waist_breadth_cm": {
+   "median_abs_error_cm": 6.743,
+   "p90_abs_error_cm": 11.391,
+   "median_relative_error_pct": 20.26,
+   "p90_relative_error_pct": 41.653
+  },
+  "waist_depth_cm": {
+   "median_abs_error_cm": 6.319,
+   "p90_abs_error_cm": 10.56,
+   "median_relative_error_pct": 28.254,
+   "p90_relative_error_pct": 57.881
+  },
+  "hip_breadth_cm": {
+   "median_abs_error_cm": 6.419,
+   "p90_abs_error_cm": 10.914,
+   "median_relative_error_pct": 19.048,
+   "p90_relative_error_pct": 35.928
+  },
+  "buttock_depth_cm": {
+   "median_abs_error_cm": 2.069,
+   "p90_abs_error_cm": 5.355,
+   "median_relative_error_pct": 9.089,
+   "p90_relative_error_pct": 21.385
+  }
+ },
+ "width_depth_heldout_after": {
+  "chest_breadth_cm": {
+   "median_abs_error_cm": 7.428,
+   "p90_abs_error_cm": 9.608,
+   "median_relative_error_pct": 26.018,
+   "p90_relative_error_pct": 32.512
+  },
+  "chest_depth_cm": {
+   "median_abs_error_cm": 1.639,
+   "p90_abs_error_cm": 2.414,
+   "median_relative_error_pct": 6.472,
+   "p90_relative_error_pct": 9.666
+  },
+  "waist_breadth_cm": {
+   "median_abs_error_cm": 0.825,
+   "p90_abs_error_cm": 2.881,
+   "median_relative_error_pct": 2.745,
+   "p90_relative_error_pct": 9.695
+  },
+  "waist_depth_cm": {
+   "median_abs_error_cm": 1.819,
+   "p90_abs_error_cm": 3.24,
+   "median_relative_error_pct": 7.815,
+   "p90_relative_error_pct": 14.563
+  },
+  "hip_breadth_cm": {
+   "median_abs_error_cm": 1.948,
+   "p90_abs_error_cm": 3.908,
+   "median_relative_error_pct": 5.567,
+   "p90_relative_error_pct": 11.506
+  },
+  "buttock_depth_cm": {
+   "median_abs_error_cm": 1.045,
+   "p90_abs_error_cm": 3.754,
+   "median_relative_error_pct": 4.533,
+   "p90_relative_error_pct": 15.959
+  }
+ },
+ "width_depth_improvement_per_field": {
+  "chest_breadth_cm": {
+   "median_abs_before_cm": 6.354,
+   "median_abs_after_cm": 7.428,
+   "p90_abs_before_cm": 26.732,
+   "p90_abs_after_cm": 9.608,
+   "subjects_improved": 19,
+   "median_abs_improvement_cm": -1.074
+  },
+  "chest_depth_cm": {
+   "median_abs_before_cm": 1.862,
+   "median_abs_after_cm": 1.639,
+   "p90_abs_before_cm": 5.134,
+   "p90_abs_after_cm": 2.414,
+   "subjects_improved": 24,
+   "median_abs_improvement_cm": 0.223
+  },
+  "waist_breadth_cm": {
+   "median_abs_before_cm": 6.743,
+   "median_abs_after_cm": 0.825,
+   "p90_abs_before_cm": 11.391,
+   "p90_abs_after_cm": 2.881,
+   "subjects_improved": 38,
+   "median_abs_improvement_cm": 5.918
+  },
+  "waist_depth_cm": {
+   "median_abs_before_cm": 6.319,
+   "median_abs_after_cm": 1.819,
+   "p90_abs_before_cm": 10.56,
+   "p90_abs_after_cm": 3.24,
+   "subjects_improved": 34,
+   "median_abs_improvement_cm": 4.499
+  },
+  "hip_breadth_cm": {
+   "median_abs_before_cm": 6.419,
+   "median_abs_after_cm": 1.948,
+   "p90_abs_before_cm": 10.914,
+   "p90_abs_after_cm": 3.908,
+   "subjects_improved": 35,
+   "median_abs_improvement_cm": 4.471
+  },
+  "buttock_depth_cm": {
+   "median_abs_before_cm": 2.069,
+   "median_abs_after_cm": 1.045,
+   "p90_abs_before_cm": 5.355,
+   "p90_abs_after_cm": 3.754,
+   "subjects_improved": 25,
+   "median_abs_improvement_cm": 1.023
+  }
+ },
+ "new_heldout_circumferences_before": {
+  "wrist_cm": {
+   "median_abs_error_cm": 1.878,
+   "p90_abs_error_cm": 3.248,
+   "median_relative_error_pct": 11.49,
+   "p90_relative_error_pct": 21.687
+  },
+  "calf_cm": {
+   "median_abs_error_cm": 2.049,
+   "p90_abs_error_cm": 6.471,
+   "median_relative_error_pct": 5.302,
+   "p90_relative_error_pct": 19.906
+  },
+  "thigh_cm": {
+   "median_abs_error_cm": 4.747,
+   "p90_abs_error_cm": 11.274,
+   "median_relative_error_pct": 7.43,
+   "p90_relative_error_pct": 17.844
+  }
+ },
+ "new_heldout_circumferences_after": {
+  "wrist_cm": {
+   "median_abs_error_cm": 1.824,
+   "p90_abs_error_cm": 3.205,
+   "median_relative_error_pct": 11.157,
+   "p90_relative_error_pct": 21.398
+  },
+  "calf_cm": {
+   "median_abs_error_cm": 2.013,
+   "p90_abs_error_cm": 3.809,
+   "median_relative_error_pct": 5.236,
+   "p90_relative_error_pct": 10.794
+  },
+  "thigh_cm": {
+   "median_abs_error_cm": 2.413,
+   "p90_abs_error_cm": 7.284,
+   "median_relative_error_pct": 4.075,
+   "p90_relative_error_pct": 10.863
+  }
+ },
+ "new_heldout_circumference_improvement": {
+  "wrist_cm": {
+   "median_abs_before_cm": 1.878,
+   "median_abs_after_cm": 1.824,
+   "p90_abs_before_cm": 3.248,
+   "p90_abs_after_cm": 3.205,
+   "subjects_improved": 32,
+   "median_abs_improvement_cm": 0.054
+  },
+  "calf_cm": {
+   "median_abs_before_cm": 2.049,
+   "median_abs_after_cm": 2.013,
+   "p90_abs_before_cm": 6.471,
+   "p90_abs_after_cm": 3.809,
+   "subjects_improved": 23,
+   "median_abs_improvement_cm": 0.035
+  },
+  "thigh_cm": {
+   "median_abs_before_cm": 4.747,
+   "median_abs_after_cm": 2.413,
+   "p90_abs_before_cm": 11.274,
+   "p90_abs_after_cm": 7.284,
+   "subjects_improved": 28,
+   "median_abs_improvement_cm": 2.334
+  }
+ },
+ "definition_adjacent_limb_lengths_before": {
+  "upper_arm_joint_cm": {
+   "median_abs_error_cm": 6.07,
+   "p90_abs_error_cm": 8.62,
+   "median_relative_error_pct": 19.117,
+   "p90_relative_error_pct": 25.131
+  },
+  "lower_arm_joint_cm": {
+   "median_abs_error_cm": 1.95,
+   "p90_abs_error_cm": 4.12,
+   "median_relative_error_pct": 7.18,
+   "p90_relative_error_pct": 18.008
+  },
+  "arm_total_joint_cm": {
+   "median_abs_error_cm": 4.17,
+   "p90_abs_error_cm": 9.83,
+   "median_relative_error_pct": 7.334,
+   "p90_relative_error_pct": 15.725
+  },
+  "shoulder_joint_span_cm": {
+   "median_abs_error_cm": 4.078,
+   "p90_abs_error_cm": 7.548,
+   "median_relative_error_pct": 10.388,
+   "p90_relative_error_pct": 17.668
+  }
+ },
+ "definition_adjacent_limb_lengths_after": {
+  "upper_arm_joint_cm": {
+   "median_abs_error_cm": 6.07,
+   "p90_abs_error_cm": 8.52,
+   "median_relative_error_pct": 19.117,
+   "p90_relative_error_pct": 24.912
+  },
+  "lower_arm_joint_cm": {
+   "median_abs_error_cm": 1.95,
+   "p90_abs_error_cm": 4.12,
+   "median_relative_error_pct": 7.18,
+   "p90_relative_error_pct": 18.008
+  },
+  "arm_total_joint_cm": {
+   "median_abs_error_cm": 4.17,
+   "p90_abs_error_cm": 9.83,
+   "median_relative_error_pct": 7.334,
+   "p90_relative_error_pct": 15.725
+  },
+  "shoulder_joint_span_cm": {
+   "median_abs_error_cm": 3.349,
+   "p90_abs_error_cm": 6.204,
+   "median_relative_error_pct": 8.068,
+   "p90_relative_error_pct": 14.576
+  }
+ },
+ "definition_adjacent_limb_lengths_improvement": {
+  "upper_arm_joint_cm": {
+   "median_abs_before_cm": 6.07,
+   "median_abs_after_cm": 6.07,
+   "p90_abs_before_cm": 8.62,
+   "p90_abs_after_cm": 8.52,
+   "subjects_improved": 7,
+   "median_abs_improvement_cm": 0.0
+  },
+  "lower_arm_joint_cm": {
+   "median_abs_before_cm": 1.95,
+   "median_abs_after_cm": 1.95,
+   "p90_abs_before_cm": 4.12,
+   "p90_abs_after_cm": 4.12,
+   "subjects_improved": 18,
+   "median_abs_improvement_cm": 0.0
+  },
+  "arm_total_joint_cm": {
+   "median_abs_before_cm": 4.17,
+   "median_abs_after_cm": 4.17,
+   "p90_abs_before_cm": 9.83,
+   "p90_abs_after_cm": 9.83,
+   "subjects_improved": 2,
+   "median_abs_improvement_cm": 0.0
+  },
+  "shoulder_joint_span_cm": {
+   "median_abs_before_cm": 4.078,
+   "median_abs_after_cm": 3.349,
+   "p90_abs_before_cm": 7.548,
+   "p90_abs_after_cm": 6.204,
+   "subjects_improved": 28,
+   "median_abs_improvement_cm": 0.729
+  }
+ },
+ "aggregate": {
+  "width_depth_fields_improved_median": 5,
+  "width_depth_fields_improved_p90": 6,
+  "width_depth_mean_median_before_cm": 4.961,
+  "width_depth_mean_median_after_cm": 2.451,
+  "width_depth_mean_p90_before_cm": 11.681,
+  "width_depth_mean_p90_after_cm": 4.301,
+  "new_circ_fields_improved_median": 3,
+  "new_circ_fields_improved_p90": 3,
+  "new_circ_mean_median_before_cm": 2.891,
+  "new_circ_mean_median_after_cm": 2.083,
+  "new_circ_mean_p90_before_cm": 6.998,
+  "new_circ_mean_p90_after_cm": 4.766
+ },
+ "limitations": [
+  "expanded pilot n=40 (20M/20F) from round-16 heldout pool, stature-stratified; not population-representative",
+  "per-subject generative fit, no cross-subject learned prior; 31 free vars for 4 targets is under-determined",
+  "new heldout wrist/calf/thigh are proxy definitions; wrist uses wrist joint + forearm normal, not stylion point; calf/thigh use scanned maxima and ANSUR lacks gluteal-furrow/infrathyroid heights",
+  "limb lengths are joint-origin vs surface-landmark comparisons (definition-adjacent only; not part of gate)",
+  "biceps/forearm flexed, knee/elbow circumference, neck circumference not implemented (dataset/pose gaps)",
+  "breathing, posture, tape compression and exact surface landmarks are not modelled"
+ ]
+}

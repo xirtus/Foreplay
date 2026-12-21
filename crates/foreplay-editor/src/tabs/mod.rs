@@ -22,6 +22,15 @@ pub mod polyamour_model;
 pub mod threejs_studio;
 pub mod canvas_dock;
 pub mod living_world_dock;
+pub mod world_forge_dock;
+pub(crate) mod hornbeam;
+pub mod mandala_graph;
+pub mod spreadsheet;
+pub mod causal_strip;
+pub(crate) mod rock_forge;
+pub(crate) mod rock_terrain;
+pub(crate) mod rock_cave;
+pub(crate) mod terrain_brush;
 
 use egui::{Id, WidgetText};
 use egui_dock::{DockState, NodeIndex, TabViewer};
@@ -50,8 +59,12 @@ pub enum EditorTab {
     TileMap,
     AiHarness,
     PolyamourModel,
+    PersonaStudio,
     ThreeJsStudio,
     UniversalToolkit,
+    WorldForge,
+    MandalaGraph,
+    GeometrySpreadsheet,
 }
 
 impl EditorTab {
@@ -77,8 +90,12 @@ impl EditorTab {
             Self::TileMap => "TileMap",
             Self::AiHarness => "AI Harness",
             Self::PolyamourModel => "Model (Polyamour 3D)",
+            Self::PersonaStudio => "Persona Studio",
             Self::ThreeJsStudio => "Three.js Studio (3JSE)",
             Self::UniversalToolkit => "Universal Toolkit",
+            Self::WorldForge => "WorldForge (Nanite/City/Fluids)",
+            Self::MandalaGraph => "MandalaEffect (SOP / COP)",
+            Self::GeometrySpreadsheet => "Geometry Spreadsheet",
         }
     }
 }
@@ -95,6 +112,8 @@ pub fn build_default_dock_state() -> DockState<EditorTab> {
         EditorTab::Viewport3D,
         EditorTab::Viewport2D,
         EditorTab::PolyamourModel,
+        EditorTab::MandalaGraph,
+        EditorTab::PersonaStudio,
         EditorTab::ScriptView,
         EditorTab::ThreeJsStudio,
         EditorTab::AtlasGraph,
@@ -123,6 +142,7 @@ pub fn build_default_dock_state() -> DockState<EditorTab> {
             EditorTab::History,
             EditorTab::FeelSpec,
             EditorTab::UniversalToolkit,
+            EditorTab::WorldForge,
         ],
     );
 
@@ -132,6 +152,7 @@ pub fn build_default_dock_state() -> DockState<EditorTab> {
         0.74,
         vec![
             EditorTab::Console,
+            EditorTab::GeometrySpreadsheet,
             EditorTab::Debugger,
             EditorTab::AudioMixer,
             EditorTab::Animation,
@@ -189,6 +210,10 @@ impl TabViewer for EditorTabViewer<'_> {
             EditorTab::TileMap => tilemap::show(self.app, ui),
             EditorTab::AiHarness => ai_harness::show(self.app, ui),
             EditorTab::PolyamourModel => polyamour_model::show(self.app, ui),
+            EditorTab::PersonaStudio => {
+                self.app.persona_studio_panel.draw(ui);
+                let _ = crate::persona_studio::consume_super_persona_scene_placement(self.app);
+            }
             EditorTab::ThreeJsStudio => threejs_studio::show(self.app, ui),
             EditorTab::UniversalToolkit => {
                 let cmds = self
@@ -199,6 +224,64 @@ impl TabViewer for EditorTabViewer<'_> {
                     self.app.execute_command(cmd);
                 }
             }
+            EditorTab::WorldForge => {
+                let mut state = std::mem::take(&mut self.app.world_forge_state);
+                world_forge_dock::show_world_forge_dock(ui, self.app, &mut state);
+                self.app.world_forge_state = state;
+            }
+            EditorTab::MandalaGraph => {
+                mandala_graph::show(self.app, ui);
+            }
+            EditorTab::GeometrySpreadsheet => {
+                spreadsheet::show(self.app, ui);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn persona_studio_tab_renders_headlessly_via_tab_viewer() {
+        let mut app = ForeplayEditorApp::new("PersonaTabTest");
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut viewer = EditorTabViewer::new(&mut app);
+            let mut tab = EditorTab::PersonaStudio;
+            viewer.ui(ui, &mut tab);
+        });
+        assert!(!out.shapes.is_empty());
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn world_forge_tab_renders_headlessly_via_tab_viewer() {
+        let mut app = ForeplayEditorApp::new("WorldForgeTabTest");
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut viewer = EditorTabViewer::new(&mut app);
+            let mut tab = EditorTab::WorldForge;
+            assert_eq!(tab.title(), "WorldForge (Nanite/City/Fluids)");
+            viewer.ui(ui, &mut tab);
+        });
+        assert!(!out.shapes.is_empty());
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn mandala_graph_and_spreadsheet_tabs_render_headlessly_via_tab_viewer() {
+        let mut app = ForeplayEditorApp::new("MandalaSpreadsheetTabTest");
+        app.populate_starter_scene();
+        let ctx = egui::Context::default();
+        for mut tab in [EditorTab::MandalaGraph, EditorTab::GeometrySpreadsheet] {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let mut viewer = EditorTabViewer::new(&mut app);
+                viewer.ui(ui, &mut tab);
+            });
+            assert!(!out.shapes.is_empty(), "{tab:?} should render shapes");
+            out.textures_delta.clear();
         }
     }
 }

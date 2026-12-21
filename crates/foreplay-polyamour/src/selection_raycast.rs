@@ -216,8 +216,8 @@ pub fn pick_face_ray(mesh: &PolyMesh, ray: Ray3D) -> Option<FaceRayHit> {
     closest_hit
 }
 
-/// Möller–Trumbore algorithm: intersects `ray` with triangle `(v0, v1, v2)`.
-fn ray_triangle_intersect(ray: Ray3D, v0: Vec3, v1: Vec3, v2: Vec3) -> Option<f32> {
+/// Returns the positive ray parameter at a hit on either side of the triangle.
+pub fn ray_triangle_intersect(ray: Ray3D, v0: Vec3, v1: Vec3, v2: Vec3) -> Option<f32> {
     let edge1 = v1 - v0;
     let edge2 = v2 - v0;
     let h = ray.direction.cross(edge2);

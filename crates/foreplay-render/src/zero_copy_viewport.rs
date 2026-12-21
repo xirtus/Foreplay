@@ -18,6 +18,7 @@ pub struct ZeroCopyViewportBridge {
     width: u32,
     height: u32,
     egui_texture_id: Option<egui::TextureId>,
+    egui_target_dirty: bool,
 }
 
 impl ZeroCopyViewportBridge {
@@ -36,6 +37,7 @@ impl ZeroCopyViewportBridge {
             width,
             height,
             egui_texture_id: None,
+            egui_target_dirty: false,
         }
     }
 
@@ -75,17 +77,8 @@ impl ZeroCopyViewportBridge {
         self.egui_texture_id
     }
 
-    /// Register or resize native texture in `egui_wgpu::Renderer`.
-    ///
-    /// Re-allocates the underlying `wgpu::Texture` only when dimensions change, updating
-    /// the egui texture binding in-place via `update_egui_texture_from_wgpu_texture`.
-    pub fn register_or_update_in_egui_wgpu(
-        &mut self,
-        wgpu_renderer: &mut egui_wgpu::Renderer,
-        device: &wgpu::Device,
-        width: u32,
-        height: u32,
-    ) -> egui::TextureId {
+    /// Allocate or resize a GPU target for a native presenter or an egui viewport.
+    pub fn ensure_target(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         let w = width.max(1);
         let h = height.max(1);
 
@@ -103,8 +96,9 @@ impl ZeroCopyViewportBridge {
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
             });
 
             let view = texture.create_view(&wgpu::TextureViewDescriptor {
@@ -119,29 +113,42 @@ impl ZeroCopyViewportBridge {
                 usage: None,
             });
 
-            if let Some(id) = self.egui_texture_id {
-                wgpu_renderer.update_egui_texture_from_wgpu_texture(
-                    device,
-                    &view,
-                    wgpu::FilterMode::Linear,
-                    id,
-                );
-            } else {
-                let id = wgpu_renderer.register_native_texture(
-                    device,
-                    &view,
-                    wgpu::FilterMode::Linear,
-                );
-                self.egui_texture_id = Some(id);
-            }
-
             self.texture = Some(texture);
             self.view = Some(view);
             self.width = w;
             self.height = h;
+            self.egui_target_dirty = true;
         }
+    }
 
-        self.egui_texture_id.expect("egui texture id must be initialized")
+    /// Register or resize the native viewport texture in egui.
+    pub fn register_or_update_in_egui_wgpu(
+        &mut self,
+        wgpu_renderer: &mut egui_wgpu::Renderer,
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+    ) -> egui::TextureId {
+        self.ensure_target(device, width, height);
+        if self.egui_target_dirty {
+            let view = self.view.as_ref().expect("allocated viewport target");
+            if let Some(id) = self.egui_texture_id {
+                wgpu_renderer.update_egui_texture_from_wgpu_texture(
+                    device,
+                    view,
+                    wgpu::FilterMode::Linear,
+                    id,
+                );
+            } else {
+                let id =
+                    wgpu_renderer.register_native_texture(device, view, wgpu::FilterMode::Linear);
+                self.egui_texture_id = Some(id);
+            }
+
+            self.egui_target_dirty = false;
+        }
+        self.egui_texture_id
+            .expect("egui texture id must be initialized")
     }
 
     /// Render directly into the registered GPU-resident native texture view.
@@ -158,9 +165,13 @@ impl ZeroCopyViewportBridge {
     where
         F: FnOnce(&mut wgpu::RenderPass<'_>),
     {
-        let view = self.view.as_ref().ok_or(
-            RenderHardwareError::InvalidDimensions(self.width, self.height),
-        )?;
+        let view = self
+            .view
+            .as_ref()
+            .ok_or(RenderHardwareError::InvalidDimensions(
+                self.width,
+                self.height,
+            ))?;
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("zero_copy_render_encoder"),
@@ -304,17 +315,18 @@ impl<'window> SurfaceSwapchainPresenter<'window> {
     ///
     /// Automatically detects and recovers from `SurfaceError::Outdated` or `SurfaceError::Lost`
     /// by re-configuring the surface and retrying acquisition once.
-    pub fn acquire_frame(&mut self, device: &wgpu::Device) -> Result<wgpu::SurfaceTexture, SurfaceError> {
+    pub fn acquire_frame(
+        &mut self,
+        device: &wgpu::Device,
+    ) -> Result<wgpu::SurfaceTexture, SurfaceError> {
         match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                Ok(frame)
-            }
+            wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Ok(frame),
             wgpu::CurrentSurfaceTexture::Outdated => {
                 self.surface.configure(device, &self.config);
                 match self.surface.get_current_texture() {
-                    wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                        Ok(frame)
-                    }
+                    wgpu::CurrentSurfaceTexture::Success(frame)
+                    | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Ok(frame),
                     wgpu::CurrentSurfaceTexture::Outdated => Err(SurfaceError::Outdated),
                     wgpu::CurrentSurfaceTexture::Lost => Err(SurfaceError::Lost),
                     wgpu::CurrentSurfaceTexture::Timeout => Err(SurfaceError::Timeout),
@@ -325,9 +337,8 @@ impl<'window> SurfaceSwapchainPresenter<'window> {
             wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface.configure(device, &self.config);
                 match self.surface.get_current_texture() {
-                    wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                        Ok(frame)
-                    }
+                    wgpu::CurrentSurfaceTexture::Success(frame)
+                    | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Ok(frame),
                     wgpu::CurrentSurfaceTexture::Outdated => Err(SurfaceError::Outdated),
                     wgpu::CurrentSurfaceTexture::Lost => Err(SurfaceError::Lost),
                     wgpu::CurrentSurfaceTexture::Timeout => Err(SurfaceError::Timeout),
@@ -412,7 +423,10 @@ mod tests {
         if let (Some(device), Some(queue)) = (device_wrapper.device(), device_wrapper.queue()) {
             let bridge = ZeroCopyViewportBridge::new();
             let res = bridge.render_3d_into_native_texture(device, queue, None, |_pass| {});
-            assert!(res.is_err(), "Rendering into unallocated bridge must fail with InvalidDimensions");
+            assert!(
+                res.is_err(),
+                "Rendering into unallocated bridge must fail with InvalidDimensions"
+            );
         }
     }
 

@@ -5,8 +5,8 @@ use bevy_math::Vec3;
 use foreplay_ir::NodeId;
 use foreplay_physics::{BodyType, RapierSpace3D, RigidBodyConfig3D, ShapeConfig3D};
 use foreplay_polyamour::{
-    compile_polyamour_game_bundle, CompiledPolyamourGameBundle, LiveLinkError, PolyMesh,
-    PolyModifier, PolyamourSemanticAttributes, ShapeKeySet,
+    CompiledPolyamourGameBundle, LiveLinkError, PolyMesh, PolyModifier,
+    PolyamourSemanticAttributes, ShapeKeySet, compile_polyamour_game_bundle,
 };
 use std::num::NonZeroU32;
 
@@ -112,15 +112,36 @@ pub fn parse_parametric_modifiers(ops_script: &str) -> Vec<PolyModifier> {
                 modifiers.push(PolyModifier::Subdivision { levels, simple });
             }
             "displace" => {
-                let strength = parts.get(1).and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.1);
-                let frequency = parts.get(2).and_then(|s| s.parse::<f32>().ok()).unwrap_or(1.0);
-                modifiers.push(PolyModifier::Displace { strength, frequency });
+                let strength = parts
+                    .get(1)
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(0.1);
+                let frequency = parts
+                    .get(2)
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(1.0);
+                modifiers.push(PolyModifier::Displace {
+                    strength,
+                    frequency,
+                });
             }
             "array" => {
-                let count = parts.get(1).and_then(|s| s.parse::<u32>().ok()).unwrap_or(2);
-                let dx = parts.get(2).and_then(|s| s.parse::<f32>().ok()).unwrap_or(1.0);
-                let dy = parts.get(3).and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
-                let dz = parts.get(4).and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
+                let count = parts
+                    .get(1)
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .unwrap_or(2);
+                let dx = parts
+                    .get(2)
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(1.0);
+                let dy = parts
+                    .get(3)
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(0.0);
+                let dz = parts
+                    .get(4)
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(0.0);
                 modifiers.push(PolyModifier::Array {
                     count,
                     relative_offset: Vec3::new(dx, dy, dz),
@@ -128,29 +149,53 @@ pub fn parse_parametric_modifiers(ops_script: &str) -> Vec<PolyModifier> {
                 });
             }
             "bevel" => {
-                let width = parts.get(1).and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.1);
+                let width = parts
+                    .get(1)
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(0.1);
                 modifiers.push(PolyModifier::Bevel { width });
             }
             "solidify" => {
-                let thickness = parts.get(1).and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.1);
+                let thickness = parts
+                    .get(1)
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(0.1);
                 modifiers.push(PolyModifier::Solidify { thickness });
             }
             "smooth" => {
-                let factor = parts.get(1).and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.5);
-                let iterations = parts.get(2).and_then(|s| s.parse::<u32>().ok()).unwrap_or(1);
+                let factor = parts
+                    .get(1)
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(0.5);
+                let iterations = parts
+                    .get(2)
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .unwrap_or(1);
                 modifiers.push(PolyModifier::Smooth { factor, iterations });
             }
             "triangulate" => {
                 modifiers.push(PolyModifier::Triangulate);
             }
             "weld" => {
-                let distance = parts.get(1).and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.001);
+                let distance = parts
+                    .get(1)
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(0.001);
                 modifiers.push(PolyModifier::Weld { distance });
             }
             "mirror" => {
-                let axis_x = parts.get(1).map(|&s| s.contains('x') || s.contains('X') || s == "1").unwrap_or(true);
-                let axis_y = parts.get(2).map(|&s| s.contains('y') || s.contains('Y') || s == "1").unwrap_or(false);
-                let axis_z = parts.get(3).map(|&s| s.contains('z') || s.contains('Z') || s == "1").unwrap_or(false);
+                let axis_x = parts
+                    .get(1)
+                    .map(|&s| s.contains('x') || s.contains('X') || s == "1")
+                    .unwrap_or(true);
+                let axis_y = parts
+                    .get(2)
+                    .map(|&s| s.contains('y') || s.contains('Y') || s == "1")
+                    .unwrap_or(false);
+                let axis_z = parts
+                    .get(3)
+                    .map(|&s| s.contains('z') || s.contains('Z') || s == "1")
+                    .unwrap_or(false);
                 modifiers.push(PolyModifier::Mirror {
                     axis_x,
                     axis_y,
@@ -230,20 +275,14 @@ pub fn hot_rebuild_node_collider(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::{create_ir_node, PlayerRuntime};
+    use crate::runtime::{PlayerRuntime, create_ir_node};
     use foreplay_ir::{IrScene, IrValue};
     use foreplay_polyamour::PolyLinkMessage;
     use std::collections::BTreeMap;
 
     #[test]
     fn test_pack_unpack_node_id_roundtrip() {
-        let cases = [
-            (1, 0),
-            (1, 42),
-            (2, 999),
-            (100, 1024),
-            (u32::MAX, u32::MAX),
-        ];
+        let cases = [(1, 0), (1, 42), (2, 999), (100, 1024), (u32::MAX, u32::MAX)];
 
         for (gen_val, idx) in cases {
             let node_id = NodeId {
@@ -275,15 +314,37 @@ mod tests {
         "#;
         let mods = parse_parametric_modifiers(script);
         assert_eq!(mods.len(), 9);
-        assert!(matches!(mods[0], PolyModifier::Subdivision { levels: 2, simple: true }));
-        assert!(matches!(mods[1], PolyModifier::Displace { strength, frequency } if (strength - 0.25).abs() < 1e-4 && (frequency - 2.0).abs() < 1e-4));
+        assert!(matches!(
+            mods[0],
+            PolyModifier::Subdivision {
+                levels: 2,
+                simple: true
+            }
+        ));
+        assert!(
+            matches!(mods[1], PolyModifier::Displace { strength, frequency } if (strength - 0.25).abs() < 1e-4 && (frequency - 2.0).abs() < 1e-4)
+        );
         assert!(matches!(mods[2], PolyModifier::Array { count: 3, .. }));
         assert!(matches!(mods[3], PolyModifier::Bevel { width } if (width - 0.05).abs() < 1e-4));
-        assert!(matches!(mods[4], PolyModifier::Solidify { thickness } if (thickness - 0.15).abs() < 1e-4));
-        assert!(matches!(mods[5], PolyModifier::Smooth { factor, iterations: 4 } if (factor - 0.8).abs() < 1e-4));
+        assert!(
+            matches!(mods[4], PolyModifier::Solidify { thickness } if (thickness - 0.15).abs() < 1e-4)
+        );
+        assert!(
+            matches!(mods[5], PolyModifier::Smooth { factor, iterations: 4 } if (factor - 0.8).abs() < 1e-4)
+        );
         assert!(matches!(mods[6], PolyModifier::Triangulate));
-        assert!(matches!(mods[7], PolyModifier::Weld { distance } if (distance - 0.005).abs() < 1e-4));
-        assert!(matches!(mods[8], PolyModifier::Mirror { axis_x: true, axis_y: false, axis_z: true, .. }));
+        assert!(
+            matches!(mods[7], PolyModifier::Weld { distance } if (distance - 0.005).abs() < 1e-4)
+        );
+        assert!(matches!(
+            mods[8],
+            PolyModifier::Mirror {
+                axis_x: true,
+                axis_y: false,
+                axis_z: true,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -319,7 +380,9 @@ mod tests {
         scene.nodes.insert(node_id, node);
 
         let mut runtime = PlayerRuntime::new(scene);
-        let addr = runtime.bind_polyamour_live_link("127.0.0.1:0").expect("binds");
+        let addr = runtime
+            .bind_polyamour_live_link("127.0.0.1:0")
+            .expect("binds");
         let mut client = foreplay_polyamour::PolyamourLiveLinkClient::connect_timeout(
             addr,
             std::time::Duration::from_secs(2),
@@ -340,7 +403,8 @@ mod tests {
         };
 
         client.send_message(&msg).expect("send open mesh");
-        let polled = runtime.poll_polyamour_live_link_timeout(std::time::Duration::from_millis(500));
+        let polled =
+            runtime.poll_polyamour_live_link_timeout(std::time::Duration::from_millis(500));
         assert!(polled > 0);
 
         let start_read = std::time::Instant::now();
@@ -354,10 +418,19 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        assert!(msgs.iter().any(|m| matches!(m, PolyLinkMessage::Ack { revision: 0 })));
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, PolyLinkMessage::Ack { revision: 0 }))
+        );
 
         assert!(runtime.live_polyamour_meshes().contains_key(&node_id));
-        assert_eq!(runtime.live_polyamour_meshes()[&node_id].mesh.positions.len(), 3);
+        assert_eq!(
+            runtime.live_polyamour_meshes()[&node_id]
+                .mesh
+                .positions
+                .len(),
+            3
+        );
     }
 
     #[test]
@@ -407,7 +480,9 @@ mod tests {
             index: 1,
         };
         let mut actor = create_ir_node(actor_id, "Actor", "RigidBody3D");
-        actor.properties.insert("position".into(), IrValue::Vec3([0.0, 10.0, 0.0]));
+        actor
+            .properties
+            .insert("position".into(), IrValue::Vec3([0.0, 10.0, 0.0]));
         scene.nodes.insert(actor_id, actor);
 
         let static_id = NodeId {
@@ -420,8 +495,12 @@ mod tests {
         let mut runtime = PlayerRuntime::new(scene);
         let target_vel = Vec3::new(15.0, -2.5, 8.0);
         let target_ang = Vec3::new(0.5, 1.0, -0.5);
-        runtime.physics_space.set_body_velocity(actor_id, target_vel);
-        runtime.physics_space.set_body_angular_velocity(actor_id, target_ang);
+        runtime
+            .physics_space
+            .set_body_velocity(actor_id, target_vel);
+        runtime
+            .physics_space
+            .set_body_angular_velocity(actor_id, target_ang);
 
         let addr = runtime.bind_polyamour_live_link("127.0.0.1:0").unwrap();
         let mut client = foreplay_polyamour::PolyamourLiveLinkClient::connect_timeout(
@@ -450,7 +529,10 @@ mod tests {
 
         // Verify dynamic body momentum was 100% unchanged
         let current_vel = runtime.physics_space.get_body_velocity(actor_id).unwrap();
-        let current_ang = runtime.physics_space.get_body_angular_velocity(actor_id).unwrap();
+        let current_ang = runtime
+            .physics_space
+            .get_body_angular_velocity(actor_id)
+            .unwrap();
         assert_eq!(current_vel, target_vel);
         assert_eq!(current_ang, target_ang);
     }

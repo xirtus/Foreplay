@@ -3,9 +3,11 @@
 
 pub mod gamepad_gilrs;
 pub mod input_map;
+pub mod local_control;
 pub mod ring_transport;
 pub mod save_slot;
 pub mod sexos_runtime;
+pub mod xr_server;
 
 pub use gamepad_gilrs::{
     from_winit_keycode, from_winit_mouse_button, map_gilrs_axis, map_gilrs_button,
@@ -26,6 +28,7 @@ pub use sexos_runtime::{
     UsermodeHidRing, GPUDIRECT_PAGE_BYTES, POSIX_IPC_HANDOFF_LATENCY_NS,
     SEXOS_PDX_HANDOFF_LATENCY_NS, SEXOS_SYSCALL_GPUDIRECT_LEND,
 };
+pub use xr_server::*;
 
 /// Target execution host detected or configured at compile/boot time.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

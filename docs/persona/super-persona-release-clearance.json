@@ -1,0 +1,1067 @@
+{
+  "schema": "foreplay.super-persona.release-clearance/1",
+  "report": "docs/persona/super-persona-release-clearance.md",
+  "snapshot_date": "2026-12-20",
+  "git_head": "91bbef3eb2801a25c83372c7dd6dba5454c0a246",
+  "git_branch": "gemini-wip-2026-12-17",
+  "not_legal_advice": true,
+  "scope": "Security-free engineering licensing and asset clearance for Super Persona / foreplay-persona / super-persona; not a legal opinion.",
+  "summary": [
+    "Keep existing runtime crates and super-persona MPL-2.0. Release the combined Super Persona product under GPL-3.0-only, with MPL notices and source. Do not relabel existing MPL runtime files as GPL-only. foreplay-player (MPL-2.0) currently imports super_persona::CharacterDocument, so changing the super-persona crate to GPL-3.0-only requires removing that dependency first.",
+    "Only two asset payloads were found embedded in the inspected persona crate code paths: the MHR-derived bust.pfb (Apache-2.0, with license and modification record) and the original surface-reference.jpg (project-owned per README; add a stronger provenance record). All MC Tina/Halloween/MHC_NR/skotukeda6/Humanoit/Tripo/Eliza references are ignored or outside the repo in this snapshot.",
+    "Round 10 added the top-level LICENSE scope map, NOTICE, full license texts, an initial asset allowlist and a read-only repository/bundle gate plus packager embedded-starter gate; release is still blocked on untracked crates/docs, full dependency notice/SBOM, conditional asset records, clean-bundle evidence and owner/legal decisions.",
+    "Use the MHR v1.2.2 Apache-2.0 full-body starter as the native base. Matsynth (MPL-2.0; original audit at c78940f, current manifest pin daf0bd...) is not skin-ready: it has bark/ground/rock/masonry engines and albedo/normal/roughness/height, but no skin, pore, SSS, flow/anisotropy or SRMF-style channels.",
+    "Expanded 2026-12-20 study inventory: just the Persona-Native-Starter/MHR starters and MHR Motion Study are reusable native fixtures (with MHR notices, shorts ownership and motion authorship records); Andreas Native Head Study, Persona-Blink-Study, Persona-Recipe-Study, Persona Rigged Cast Scene, all MC Tina - Persona studies and the Humanoit/Tripo sub-studies are reference-derived and must not ship or become fixtures. mhr-muscular-study is held because its fit morphs come from a user-supplied Tripo model. Preview apps often set LSEnvironment to Persona-Tripo-Cast/Humanoit paths; the two DMGs embed only MHR starters and no reference-library env.",
+    "Round 10b: generated reproducible dependency license audit and CycloneDX 1.5 SBOM from the locked workspace all-features metadata: 620 packages (30 workspace, 590 third-party), 0 missing/unparseable/unknown license fields, 0 GPL workspace crates reachable from MPL runtime roots. Review flags: self_cell (Apache-2.0 OR GPL-2.0-only; choose Apache-2.0), r-efi 5.3.0 and 6.0.0 (LGPL alternative; choose MIT/Apache), epaint_default_fonts (OFL-1.1 + Ubuntu-font-1.0 font review). See docs/persona/super-persona-release-dependency-licenses.md."
+  ],
+  "verified": {
+    "git_status_persona_paths": {
+      "untracked": [
+        "crates/foreplay-persona/",
+        "crates/super-persona/",
+        "docs/persona/"
+      ],
+      "tracked_file_count_for_these_paths": 0
+    },
+    "ignored_paths": {
+      "port_mounts": {
+        "gitignore_rule": ".gitignore:10:/port_mounts/",
+        "safe_from_normal_git_add": true,
+        "safe_to_redistribute": false
+      },
+      "target": {
+        "gitignore_rule": ".gitignore:1:/target/"
+      }
+    },
+    "license_boundary_source": "AGENTS.md section 1",
+    "workspace_root_has_license_field": false,
+    "top_level_license_or_notice_files_found": true,
+    "tracked_license_named_files_found": [
+      "crates/foreplay-editor/assets/lucide-LICENSE"
+    ],
+    "crate_licenses": {
+      "foreplay-persona": "MPL-2.0",
+      "super-persona": "MPL-2.0",
+      "foreplay-player": "MPL-2.0",
+      "foreplay-editor": "GPL-3.0-only",
+      "foreplay-assets": "MPL-2.0",
+      "foreplay-render": "MPL-2.0",
+      "foreplay-harness": "GPL-3.0-only",
+      "foreplay-atlas": "GPL-3.0-only",
+      "foreplay-export": "GPL-3.0-only",
+      "foreplay-porthost": "GPL-3.0-only",
+      "foreplay-threejs": "GPL-3.0-only",
+      "foreplay-verifier": "GPL-3.0-only"
+    },
+    "dependency_facts": {
+      "source": "cargo metadata --offline --format-version 1, snapshot",
+      "super_persona_reachable_package_count": 189,
+      "foreplay_persona_reachable_package_count": 188,
+      "foreplay_editor_reachable_package_count": 597,
+      "super_persona_mpl_packages": [
+        "foreplay-core",
+        "foreplay-ir",
+        "foreplay-persona",
+        "super-persona"
+      ],
+      "super_persona_gpl_only_external_packages_found": [],
+      "dual_license_choices": [
+        {
+          "package": "self_cell",
+          "license_field": "Apache-2.0 OR GPL-2.0-only",
+          "choose": "Apache-2.0"
+        },
+        {
+          "package": "r-efi",
+          "license_field": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+          "choose": "MIT or Apache-2.0"
+        }
+      ]
+    },
+    "super_persona_dependency_context": {
+      "foreplay_player_depends_on_super_persona": true,
+      "foreplay_player_uses": "super_persona::CharacterDocument",
+      "foreplay_editor_depends_on_super_persona": true,
+      "mpl_crates_importing_super_persona_other_than_player": []
+    },
+    "embedded_assets_in_persona_code_paths": [
+      {
+        "path": "crates/foreplay-persona/data/mhr-face/bust.pfb",
+        "bytes": 3290107,
+        "sha256": "ede2fb0db0173fd532727f45350af9e6e88d539620f2d5f81f8e61d8291469df",
+        "via": "include_bytes! in src/face_library.rs",
+        "origin": "MHR v1.2.2 assets/lod0.fbx (Meta Platforms, Inc. and affiliates), cropped/rotated/quantised",
+        "status": "ship_with_apache_notice",
+        "license_file": "crates/foreplay-persona/data/mhr-face/LICENSE-MHR.txt",
+        "license_bytes": 11358,
+        "record": "crates/foreplay-persona/data/mhr-face/README.md"
+      },
+      {
+        "path": "crates/foreplay-render/data/persona/surface-reference.jpg",
+        "bytes": 226355,
+        "sha256": "c64ba4417ca65bf12a8d5158bd7994cedb329477b469cde67a9e3f05cf437922",
+        "via": "include_bytes! in src/persona_portrait.rs",
+        "origin": "Original ImageGen concept sheet per data/persona/README.md",
+        "status": "ship_after_provenance_record",
+        "license": "project-owned per README; generating tool terms not recorded"
+      }
+    ],
+    "external_starter_facts": {
+      "mhr_full_body_starter_glb": {
+        "path": "/Users/xmacbookm5/Projects/persona/Persona-Native-Starter/MHR Full Body Starter.glb",
+        "bytes": 9157360,
+        "sha256": "e20b0c2301121889e4773b84468a8ecc8b8d718636a78e0e65c6295c1aab8708",
+        "license": "Apache-2.0 (MHR v1.2.2)",
+        "status": "eligible_with_manifest",
+        "receipt": "Persona-Native-Starter/receipt.json",
+        "studio_app_copy": "/Users/xmacbookm5/Projects/persona/Persona Studio.app/Contents/Resources/PersonaStarter/Starter.glb"
+      },
+      "mhr_studio_shorts_glb": {
+        "path": "/Users/xmacbookm5/Projects/persona/Persona-Native-Starter/MHR Full Body Starter - Studio Shorts.glb",
+        "bytes": 9654020,
+        "sha256_prefix": "3eb3091e",
+        "status": "hold_until_shorts_ownership_receipt"
+      }
+    },
+    "matsynth": {
+      "workspace_pin": {
+        "package": "matsynth",
+        "git": "https://github.com/xirtus/Matsynth",
+        "rev": "daf0bd23dbc0ae10b444f85f3fe440f231559944",
+        "version": "0.1.0",
+        "license": "MPL-2.0",
+        "audit_rev": "c78940fd5c66393eabd5c7a420be85875c32163f",
+        "note": "Current manifest pin is daf0bd...; see report post-audit Matsynth note. Original audit was at c78940f."
+      },
+      "workspace_users": [
+        "foreplay-player"
+      ],
+      "foreplay_persona_depends_on_matsynth": false,
+      "engines": [
+        "bark",
+        "ground",
+        "rock",
+        "masonry"
+      ],
+      "outputs": [
+        "linear albedo",
+        "height in metres",
+        "perceptual roughness",
+        "OpenGL tangent-space normal from height",
+        "horizon AO",
+        "PNG diff (sRGB), nor_gl, rough, disp (16-bit)"
+      ],
+      "has_skin_engine": false,
+      "has_srmf_or_sss_textures": false,
+      "has_flow_or_anisotropy_maps": false,
+      "has_skin_presets": false,
+      "note": "/Users/xmacbookm5/Projects/matsynth contains only an unrelated HTML file; the crate checkout is in the Cargo git checkout."
+    },
+    "existing_skin_microdetail": {
+      "source": "crates/foreplay-persona/src/skin_microdetail.rs",
+      "example": "crates/foreplay-persona/examples/bake_skin_pores.rs",
+      "output_dir": "port_mounts/persona-original-pore-maps/",
+      "two_tga_bytes": 134217764,
+      "directory_du": "128 MB (includes pore-detail-preview.png)",
+      "owned": true,
+      "referenced_by_release_code": false,
+      "note": "4096x4096 normal + srmf TGA generated by SkinPoreProfile (310x310 cells); default TGA size matches bake_skin_pores output; ignored and not compiled in."
+    },
+    "provenance_gate_limitations": [
+      "verify_zero_ue_eula_provenance checks booleans, strings, 64-hex source_dna_sha256 shape and a short token blocklist only",
+      "does not recompute or compare asset hashes against a provenance record",
+      "token blocklist does not cover MC Tina, Fab, Humanoit, grooms/outfits/arrays/texture names",
+      "license boundary test only checks crates/*/Cargo.toml workspace-declared direct dependencies; not external/transitive/vendored code or assets",
+      "package-persona-preview.py embeds any supplied GLB with any supplied license file; no allowlist or digest check"
+    ],
+    "developer_path_leaks": [
+      "crates/foreplay-persona/tests/mhpkg_mc_tina_reference.rs: /Users/xmacbookm5/Projects/rustgames/fab/mc_tina.mhpkg fallback",
+      "crates/super-persona/tests/mc_tina_project.rs: /Users/xmacbookm5/Projects/rustgames/fab/mc_tina.mhpkg fallback",
+      "crates/foreplay-editor/examples/snapshot_persona.rs: /Users/xmacbookm5/.gemini/... path"
+    ],
+    "top_level_license_files_added_round_10": {
+      "LICENSE": "scope map, not a license text",
+      "NOTICE": "attribution and open-areas record",
+      "LICENSES/MPL-2.0.txt": "canonical MPL-2.0 text from Matsynth LICENSE",
+      "LICENSES/GPL-3.0-only.txt": "GNU GPLv3 text (gnu.org, retrieved 2026-12-20)",
+      "LICENSES/Apache-2.0.txt": "MHR license text copy",
+      "LICENSES/MIT-OpenRigLogic.txt": "MIT license at OpenRigLogic oracle commit",
+      "LICENSES/README.md": "retrieval provenance and SHA-256"
+    },
+    "round_10_crate_license_texts": {
+      "crates/super-persona/README.md": "added",
+      "crates/super-persona/LICENSE": "MPL-2.0 text",
+      "crates/foreplay-persona/LICENSE": "MPL-2.0 text"
+    }
+  },
+  "asset_inventory": {
+    "ship_or_ship_with_record": [
+      {
+        "id": "mhr-bust",
+        "paths": [
+          "crates/foreplay-persona/data/mhr-face/bust.pfb",
+          "crates/foreplay-persona/data/mhr-face/LICENSE-MHR.txt",
+          "crates/foreplay-persona/data/mhr-face/README.md"
+        ],
+        "license": "Apache-2.0 (MHR v1.2.2)",
+        "decision": "ship_with_notice_and_modification_record"
+      },
+      {
+        "id": "original-surface-reference",
+        "paths": [
+          "crates/foreplay-render/data/persona/surface-reference.jpg",
+          "crates/foreplay-render/data/persona/README.md"
+        ],
+        "license": "project-owned per local README",
+        "decision": "ship_after_recording_imagegen_terms"
+      },
+      {
+        "id": "mhr-full-body-starter",
+        "paths": [
+          "/Users/xmacbookm5/Projects/persona/Persona-Native-Starter/MHR Full Body Starter.glb",
+          "/Users/xmacbookm5/Projects/persona/Persona-Native-Starter/LICENSE-MHR.txt",
+          "/Users/xmacbookm5/Projects/persona/Persona-Native-Starter/receipt.json"
+        ],
+        "license": "Apache-2.0 (MHR v1.2.2)",
+        "decision": "eligible_after_manifest_moves_into_tracked_asset_path"
+      },
+      {
+        "id": "mhr-studio-shorts-starter",
+        "paths": [
+          "/Users/xmacbookm5/Projects/persona/Persona-Native-Starter/MHR Full Body Starter - Studio Shorts.glb"
+        ],
+        "license": "MHR Apache-2.0 body + project-owned shorts per docs",
+        "decision": "reuse_as_native_fixture_after_written_shorts_ownership_record",
+        "notes": "Documented as original project shorts over MHR body; see existing_persona_studies and preview_artifacts."
+      },
+      {
+        "id": "owned-pore-maps",
+        "paths": [
+          "port_mounts/persona-original-pore-maps/"
+        ],
+        "license": "project-owned generated output",
+        "decision": "prefer_tracked_recipe_and_manifest_over_128MB_bake"
+      }
+    ],
+    "do_not_ship": [
+      {
+        "id": "mc-tina-dna",
+        "paths": [
+          "port_mounts/persona-mc-tina-dna/",
+          "port_mounts/persona-mc-tina-author-dna/"
+        ],
+        "size": "15 MB + 67 MB",
+        "content": "indexed DNA 2.8 streams; authored head/body DNA + tina-authored.glb",
+        "decision": "do_not_ship"
+      },
+      {
+        "id": "mc-tina-textures",
+        "paths": [
+          "port_mounts/persona-mc-tina-texture-pixels/"
+        ],
+        "size": "689 MB",
+        "count": "97 PNGs",
+        "decision": "do_not_ship"
+      },
+      {
+        "id": "mc-tina-boards",
+        "paths": [
+          "port_mounts/persona-mc-tina-visual-board/",
+          "port_mounts/persona-mc-tina-srmf-wave-direct/"
+        ],
+        "size": "27 MB + 16 MB",
+        "count": "68 + 37 files",
+        "decision": "do_not_ship"
+      },
+      {
+        "id": "mc-tina-groom-arrays",
+        "paths": [
+          "port_mounts/persona-mc-tina-groom-cpp-*",
+          "port_mounts/persona-mc-tina-groom-attrs-messy-*"
+        ],
+        "size": "~180 MB total, incl. strand-vertices 131 MB, vertex colour 36 MB, vertex width 12 MB",
+        "decision": "do_not_ship"
+      },
+      {
+        "id": "mc-tina-cloth-arrays",
+        "paths": [
+          "port_mounts/persona-mc-tina-cloth-cpp-data.bin",
+          "port_mounts/persona-mc-tina-cloth-cpp-manifest.json",
+          "port_mounts/persona-mc-tina-cloth-cpp.json"
+        ],
+        "size": "~10 MB binary + metadata",
+        "decision": "do_not_ship"
+      },
+      {
+        "id": "mc-tina-metadata",
+        "paths": [
+          "port_mounts/persona-mc-tina-*.json",
+          "port_mounts/persona-mc-tina-*.txt",
+          "port_mounts/persona-mc-tina-*.txt.gz"
+        ],
+        "decision": "do_not_ship"
+      },
+      {
+        "id": "reference-thumbnails",
+        "paths": [
+          "port_mounts/persona-reference-thumbnails/"
+        ],
+        "size": "520 KB",
+        "decision": "do_not_ship"
+      },
+      {
+        "id": "raw-fab-packages",
+        "paths": [
+          "/Users/xmacbookm5/Projects/rustgames/fab/"
+        ],
+        "size": "3.0 GB",
+        "content": "mc_tina.mhpkg, halloween.mhpkg, mhc_nr.mhpkg, skotukeda6.mhpkg, mhc-nr-texture.zip, ElizaCassan_lifedrawing.blend",
+        "decision": "do_not_ship; not a release input"
+      },
+      {
+        "id": "halloween-dcc",
+        "paths": [
+          "/Users/xmacbookm5/Projects/persona/metahuman/Halloween/"
+        ],
+        "size": "75 MB tree",
+        "content": "Halloween.glb, Halloween.png, DCC/head.dna, DCC/body.dna",
+        "decision": "do_not_ship"
+      },
+      {
+        "id": "mc-tina-authored-import",
+        "paths": [
+          "/Users/xmacbookm5/Projects/persona/metahuman/MC Tina - Persona Authored Import/"
+        ],
+        "decision": "do_not_ship"
+      },
+      {
+        "id": "humanoit-projects-and-cast",
+        "paths": [
+          "/Users/xmacbookm5/Projects/persona/humanoit/"
+        ],
+        "size": "198 MB",
+        "decision": "do_not_ship unless each asset has its own redistribution record"
+      },
+      {
+        "id": "persona-tripo-cast",
+        "paths": [
+          "/Users/xmacbookm5/Projects/persona/Persona-Tripo-Cast/"
+        ],
+        "size": "417 MB",
+        "decision": "do_not_ship"
+      },
+      {
+        "id": "tripo-working-exports",
+        "paths": [
+          "/Users/xmacbookm5/Projects/persona/tribo/"
+        ],
+        "size": "2.3 GB",
+        "decision": "do_not_ship"
+      },
+      {
+        "id": "local-preview-apps-and-other-studies",
+        "paths": [
+          "/Users/xmacbookm5/Projects/persona/Persona Rigged Cast Scene/",
+          "/Users/xmacbookm5/Projects/persona/mhr-muscular-study/",
+          "/Users/xmacbookm5/Projects/persona/*.app"
+        ],
+        "size": "68 MB + 21 MB + mixed",
+        "decision": "superseded_by_study_and_preview_detail; no folder wholesale: reference studies no ship, mhr-muscular held, preview apps need env cleanup; only MHR starters reusable after manifest"
+      },
+      {
+        "id": "eliza-reference",
+        "paths": [
+          "port_mounts/oracle-runs/ElizaCassan_study.glb",
+          "port_mounts/oracle-runs/Eliza_Head_SRMF.png",
+          "port_mounts/oracle-runs/Eliza_Body_SRMF.png",
+          "/Users/xmacbookm5/Projects/rustgames/fab/ElizaCassan_lifedrawing.blend"
+        ],
+        "size": "~120 MB in oracle-runs + 192 MB blend",
+        "decision": "hold; provenance unverified"
+      },
+      {
+        "id": "other-reference-heads",
+        "paths": [
+          "port_mounts/fernbank/persona/LeePerrySmith.glb",
+          "port_mounts/fernbank/persona/Map-COL.jpg",
+          "port_mounts/fernbank/persona/Normal.jpg"
+        ],
+        "decision": "hold; no license record verified"
+      }
+    ],
+    "mc_tina_package_facts": {
+      "uassets": 280,
+      "classes": 22,
+      "dna_28_streams": 2,
+      "skeletal_meshes": 10,
+      "groom_assets": 3,
+      "groom_binding_assets": 3,
+      "chaos_outfit_assets": 3,
+      "chaos_cloth_assets": 3,
+      "texture2d": 97,
+      "texture2d_roles": {
+        "skin": 33,
+        "groom": 22,
+        "outfit": 32,
+        "placeholder": 10
+      },
+      "other_packages_payload_bytes": {
+        "halloween": 443820531,
+        "mc_tina": 1534848356,
+        "mhc_nr": 466986392,
+        "skotukeda6": 466122383
+      }
+    },
+    "owned_evidence_outputs_not_required_in_product": [
+      "port_mounts/persona-face-library/",
+      "port_mounts/persona-face-pass-a/",
+      "port_mounts/persona-face-pass-b/",
+      "port_mounts/persona-face-pass-c/",
+      "port_mounts/persona-editorial-pass/",
+      "port_mounts/persona-editorial-final/",
+      "port_mounts/persona-fine-fibers/",
+      "port_mounts/persona-groom-ab/",
+      "port_mounts/persona-model-look/"
+    ],
+    "existing_persona_studies": {
+      "checked_at": "2026-12-20 (expanded same-day pass)",
+      "local_root": "/Users/xmacbookm5/Projects/persona/",
+      "in_repo": false,
+      "embedded_by_include_bytes": false,
+      "test_access": "Local absolute paths; tests skip when absent.",
+      "reusable_native_inputs": [
+        {
+          "id": "persona-native-starter",
+          "path": "Persona-Native-Starter/",
+          "files": [
+            "MHR Full Body Starter.glb",
+            "MHR Full Body Starter - Studio Shorts.glb",
+            "receipt.json",
+            "LICENSE-MHR.txt",
+            "Neutral Front.png",
+            "Neutral Profile.png",
+            "Body Direction 01.png",
+            "Studio Shorts Front.png",
+            "Studio Shorts Profile.png"
+          ],
+          "hashes": {
+            "MHR Full Body Starter.glb": "e20b0c2301121889e4773b84468a8ecc8b8d718636a78e0e65c6295c1aab8708",
+            "MHR Full Body Starter - Studio Shorts.glb": "3eb3091ea826b854e23472f46090ce0dae3785d882cd47c2e1ba4674bf4bf63d"
+          },
+          "license": "Apache-2.0 (MHR v1.2.2) plus project-owned shorts per docs; LICENSE-MHR.txt present",
+          "receipts": [
+            "receipt.json",
+            "LICENSE-MHR.txt"
+          ],
+          "decision": "reuse_as_native_fixture_after_manifest_and_shorts_ownership_record",
+          "notes": "MHR v1.2.2 LOD1: 18,439 source / 19,455 UV-split vertices, 36,874 triangles, 126 joints, 117 directions, 72 expressions. No reference source recorded."
+        },
+        {
+          "id": "mhr-motion-study",
+          "path": "Persona-Native-Starter/MHR Motion Study/",
+          "files": [
+            "characters/MHR Starter - Planted Squat and Reach.glb",
+            "characters/MHR Starter.persona.json",
+            "Motion verification.json",
+            "README.md",
+            "LICENSE-MHR.txt",
+            "Scene.fscn",
+            "Reach.fscn",
+            "Persona.foreplay",
+            "previews/"
+          ],
+          "hashes": {
+            "characters/MHR Starter - Planted Squat and Reach.glb": "b2bc63dbf665a9bdde0ca9ecb0c6feb65de87e4ff83e61ae1b651980d0ff6286",
+            "source_studio_shorts_base": "3eb3091ea826b854e23472f46090ce0dae3785d882cd47c2e1ba4674bf4bf63d"
+          },
+          "license": "Apache-2.0 MHR base plus project-authored clips and documented original shorts; LICENSE-MHR.txt present",
+          "receipts": [
+            "Motion verification.json",
+            "characters/MHR Starter.persona.json",
+            "README.md"
+          ],
+          "decision": "reuse_as_native_fixture_after_manifest_and_authorship_record",
+          "notes": "Two 2.5-second clips, 121 sampled poses each; adds animation channels to the studio-shorts GLB while preserving source prefix/rig. Only existing CharacterDocument study with no reference-character source."
+        },
+        {
+          "id": "mhr-muscular-study",
+          "path": "mhr-muscular-study/",
+          "files": [
+            "persona-muscular-male.glb",
+            "persona-muscular-male.blend",
+            "fit-receipt.json",
+            "README.md",
+            "LICENSE-MHR.txt",
+            "clay-neutral-front.png",
+            "clay-front.png",
+            "clay-profile.png",
+            "clay-front-profile.png"
+          ],
+          "hashes": {
+            "persona-muscular-male.glb": "ad74e0e6b6b7c1fb2a186c694d5c8f2fd42c809065b495bf05be7f3c27956e78"
+          },
+          "license": "MHR Apache-2.0 base + six fit morphs derived from user-supplied Tripo source; no license/receipt for that source",
+          "receipts": [
+            "fit-receipt.json",
+            "README.md",
+            "LICENSE-MHR.txt"
+          ],
+          "decision": "hold_whole_study_not_a_fixture",
+          "notes": "README states six regional fit layers sampled from user-supplied 'muscular man 3d model.glb' (Tripo-derived); absence of Tripo geometry in output does not settle rights in derived fit targets. Use MHR-only base or obtain written permission."
+        }
+      ],
+      "reference_derived_no_ship": [
+        {
+          "id": "andreas-native-head-study",
+          "path": "Andreas Native Head Study/",
+          "key_files": [
+            "Andreas editable head.glb",
+            "Andreas native rest.glb",
+            "Character.persona.json",
+            "Andreas native editable head.fscn",
+            "Source preservation.json",
+            "Editable head receipt.json",
+            "Upstream sampling receipt.json",
+            "Native render comparison.json"
+          ],
+          "hashes": {
+            "Andreas editable head.glb": "e2c74cec9578aa92cd41c5172520f86718021911b1c3a47240e73e2da825f761",
+            "Andreas native rest.glb": "c9f45b9c98de3fd519315042678c7d9f7f86950b7b50bd36a03deb9cc042ecdb"
+          },
+          "references": "Humanoit Andreas; provenance.origin=humanoit; source_project_sha256 be91fb9a... matches /Users/xmacbookm5/Projects/persona/tribo/Andreas-Humanoit/Andreas.humanoit; copies original UVs, skin, bind, textures, materials, eyeballs and 4,560,672 original BIN-prefix bytes; four morph channels",
+          "license_record_found": false,
+          "derived_from_reference": true,
+          "decision": "no_ship_local_only_not_fixture"
+        },
+        {
+          "id": "persona-blink-study",
+          "path": "Persona-Blink-Study/",
+          "key_files": [
+            "Pregnant Woman - Eyelid Blink Study.glb",
+            "Source preservation.json",
+            "Control capability.json",
+            "Aperture occlusion.json",
+            "*.png"
+          ],
+          "hashes": {
+            "Pregnant Woman - Eyelid Blink Study.glb": "8275e0eabd78cacaa0e457846acf24780aac7c5980b210bb97e58957f385166f"
+          },
+          "references": "Derived from Persona-Tripo-Cast/Pregnant Woman - Humanoit skin and live gaze.glb (sha 121e54e7...), preserves 8,196,884-byte original BIN prefix, changes 538 right/472 left eyelid vertices",
+          "license_record_found": false,
+          "derived_from_reference": true,
+          "decision": "no_ship_local_only_not_fixture"
+        },
+        {
+          "id": "persona-recipe-study",
+          "path": "Persona-Recipe-Study/",
+          "key_files": [
+            "Andreas - Body Face and Waves.humanoit",
+            "Recipe receipt.json",
+            "Upstream geometry receipt.json",
+            "*.png"
+          ],
+          "hashes": {
+            "Andreas - Body Face and Waves.humanoit": "a42b45f6c12aa9a39e0ccfe88f655be127e37acde5a3df6fcb08d8b3746ed802"
+          },
+          "references": "Edited Andreas Humanoit archive based on the same Andreas.humanoit source project (sha be91fb9a...); upstream geometry derived (42,307 body vertices moved etc.)",
+          "license_record_found": false,
+          "derived_from_reference": true,
+          "decision": "no_ship_local_only_not_fixture"
+        },
+        {
+          "id": "persona-rigged-cast-scene",
+          "path": "Persona Rigged Cast Scene/",
+          "key_files": [
+            "characters/character-1-1.glb",
+            "characters/character-2-1.glb",
+            "characters/character-3-1.glb",
+            "characters/*.persona.json",
+            "Scene.fscn",
+            "Persona.foreplay"
+          ],
+          "hashes": {
+            "character-1-1.glb": "091ce8f04e68df97f438fe93087a345cb75a44ffcb94a3cf2dcbae9f09cb30b6",
+            "character-2-1.glb": "cb1e49bdbdf4a2b36d6a79cd970167fcd9f5bbe3ef3cda207369d2f32ac7aa67",
+            "character-3-1.glb": "121e54e75938fd8c191006ec29055443542f010211df9cbd3e3713549396ae2d"
+          },
+          "references": "Byte-identical copies of Persona-Tripo-Cast GLBs named Lean Athletic Woman/Bodybuilder Woman - Humanoit skin, gaze and body rig.glb and Pregnant Woman - Humanoit skin and live gaze.glb; CharacterDocument origin=local is not a license",
+          "license_record_found": false,
+          "derived_from_reference": true,
+          "decision": "no_ship_local_only_not_fixture"
+        },
+        {
+          "id": "mc-tina-persona-studies",
+          "path": "metahuman/MC Tina - Persona {Authored Import,Skin Preview,Skin Scene,Groom Attachment,Performance Scene}/",
+          "key_files": [
+            "Authored Import/MC Tina - Authored Body and Face.glb",
+            "Skin Preview/MC Tina - Authored Skin GLB.glb",
+            "Skin Preview/Material Binding Receipt.json",
+            "Skin Scene/characters/character-1-1.persona.json",
+            "Groom Attachment/*.pgbind",
+            "Groom Attachment/* Receipt.json",
+            "Performance Scene/characters/MC Tina.glb",
+            "Performance Scene/takes/*.json"
+          ],
+          "hashes": {
+            "MC Tina - Authored Skin GLB.glb": "1b50a4305b72ab79ea4d9921e3d2f9c34a703298b29256f37bff6c1c3299a401",
+            "MC Tina - Authored Body and Face.glb": "not recorded in inventory",
+            "groom bind": "2,448,228 bytes each; receipts report 67,290 render roots and 715 guides"
+          },
+          "references": "MC Tina authored import/skin/groom/performance; material receipt names /Game/Tina/Tex/head/Head and /Game/Tina/Tex/Body/Body; receipts are bindings, not licenses",
+          "license_record_found": false,
+          "derived_from_reference": true,
+          "decision": "no_ship_local_only_not_fixture"
+        },
+        {
+          "id": "humanoit-and-tribo-substudies",
+          "path": "humanoit/{Petite-Face-Study,Tripo-Body-Studies}, tribo/{Andreas-Humanoit,bald-female-persona,Fuller-Figure-Rig-Comparison,persona-study.8kVUgb}",
+          "key_files": [
+            "humanoit/Petite-Face-Study/Petite - face study.glb",
+            "humanoit/Tripo-Body-Studies/*.dna",
+            "humanoit/Tripo-Body-Studies/Fuller-Cast/*.humanoit",
+            "tribo/Andreas-Humanoit/Andreas.humanoit",
+            "tribo/Andreas-Humanoit/Andreas - Humanoit skin and eyes.glb",
+            "tribo/bald-female-persona/**",
+            "tribo/Fuller-Figure-Rig-Comparison/*.png",
+            "tribo/persona-study.8kVUgb/*.png"
+          ],
+          "references": "Humanoit/Tripo cast, DNA, blendshape and render studies; bald-female receipts expressly state Tripo original body/colour and Humanoit skin/eyes/hair; no license in folders",
+          "license_record_found": false,
+          "derived_from_reference": true,
+          "decision": "no_ship_local_only_not_fixture"
+        }
+      ],
+      "fixture_decision_summary": [
+        "Reuse as native fixtures/defaults after manifest: MHR Full Body Starter (e20b0c23...), studio-shorts starter (3eb3091e...), MHR Motion Study (b2bc63db...). Only these have an MHR v1.2.2 + project-authored source chain and carry LICENSE-MHR.txt.",
+        "Do not reuse as fixtures: all reference-derived studies (Andreas Native Head Study, Persona-Blink-Study, Persona-Recipe-Study, Persona Rigged Cast Scene, five MC Tina - Persona folders, Humanoit/Tripo sub-studies) and the whole mhr-muscular-study GLB/blend.",
+        "Reference studies may remain local manual evidence only; do not commit their GLBs, PNGs, .pgbind files, takes, .humanoit archives, or derived numbers as golden baselines.",
+        "MHR-derived fixtures need the MHR license, modification notice and written authorship/ownership record for studio shorts and motion clips."
+      ]
+    },
+    "preview_artifacts": [
+      {
+        "id": "preview-offline-dmg",
+        "path": "preview/Persona Studio Offline Preview.dmg",
+        "bytes": 43481615,
+        "embedded_starter_sha256": "3eb3091ea826b854e23472f46090ce0dae3785d882cd47c2e1ba4674bf4bf63d",
+        "embedded_license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "env_reference_paths": false,
+        "decision": "candidate_preview_after_manifest_and_notices"
+      },
+      {
+        "id": "preview-motion-dmg",
+        "path": "preview/Persona Studio Motion Preview.dmg",
+        "bytes": 44939598,
+        "embedded_starter_sha256": "b2bc63dbf665a9bdde0ca9ecb0c6feb65de87e4ff83e61ae1b651980d0ff6286",
+        "embedded_license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "env_reference_paths": false,
+        "decision": "candidate_preview_after_manifest_and_authorship_record"
+      },
+      {
+        "id": "preview-studio-app",
+        "path": "preview/Persona Studio.app",
+        "embedded_starter_sha256": "3eb3091ea826b854e23472f46090ce0dae3785d882cd47c2e1ba4674bf4bf63d",
+        "env_reference_paths": [
+          "FOREPLAY_PERSONA_LIBRARY=/Users/xmacbookm5/Projects/persona/Persona-Tripo-Cast"
+        ],
+        "decision": "do_not_distribute_as_is"
+      },
+      {
+        "id": "preview-integration-app",
+        "path": "preview/Persona Integration Preview.app",
+        "embedded_starter_sha256": "3eb3091ea826b854e23472f46090ce0dae3785d882cd47c2e1ba4674bf4bf63d",
+        "env_reference_paths": [
+          "FOREPLAY_PERSONA_LIBRARY=/Users/xmacbookm5/Projects/persona/Persona-Tripo-Cast"
+        ],
+        "decision": "do_not_distribute_as_is"
+      },
+      {
+        "id": "preview-motion-app",
+        "path": "preview/Persona Studio Motion Preview.app",
+        "embedded_starter_sha256": "b2bc63dbf665a9bdde0ca9ecb0c6feb65de87e4ff83e61ae1b651980d0ff6286",
+        "env_reference_paths": [],
+        "decision": "candidate_preview_after_manifest_and_authorship_record"
+      },
+      {
+        "id": "toplevel-studio-app",
+        "path": "Persona Studio.app/",
+        "embedded_starter_sha256": "e20b0c2301121889e4773b84468a8ecc8b8d718636a78e0e65c6295c1aab8708",
+        "env_reference_paths": [
+          "FOREPLAY_PERSONA_LIBRARY=/Users/xmacbookm5/Projects/persona/Persona-Tripo-Cast"
+        ],
+        "decision": "do_not_distribute_as_is"
+      },
+      {
+        "id": "toplevel-studio-preview-app",
+        "path": "Persona Studio Preview.app/",
+        "embedded_starter_sha256": null,
+        "env_reference_paths": [
+          "FOREPLAY_PERSONA_CHARACTER=/Users/xmacbookm5/Projects/persona/Persona-Native-Starter/MHR Full Body Starter.glb",
+          "FOREPLAY_PERSONA_LIBRARY=/Users/xmacbookm5/Projects/persona/Persona-Tripo-Cast"
+        ],
+        "decision": "do_not_distribute_as_is"
+      },
+      {
+        "id": "persona-sandbox-preview-app",
+        "path": "Persona Sandbox Preview.app/",
+        "embedded_starter_sha256": null,
+        "env_reference_paths": [
+          "FOREPLAY_PERSONA_CHARACTER=/Users/xmacbookm5/Projects/persona/humanoit/Petite-Face-Study/Petite - face study.glb",
+          "FOREPLAY_PERSONA_LIBRARY=/Users/xmacbookm5/Projects/persona/Persona-Tripo-Cast"
+        ],
+        "decision": "do_not_distribute_as_is"
+      },
+      {
+        "id": "persona-sandbox-materials-preview-app",
+        "path": "Persona Sandbox Materials Preview.app/",
+        "embedded_starter_sha256": null,
+        "env_reference_paths": [
+          "FOREPLAY_PERSONA_CHARACTER=/Users/xmacbookm5/Projects/persona/Persona-Tripo-Cast/Pregnant Woman - Humanoit skin and live gaze.glb",
+          "FOREPLAY_PERSONA_LIBRARY=/Users/xmacbookm5/Projects/persona/Persona-Tripo-Cast"
+        ],
+        "decision": "do_not_distribute_as_is"
+      },
+      {
+        "id": "foreplay-sandbox-apps",
+        "path": "Foreplay Sandbox.app/, Foreplay Sandbox Live.app/",
+        "embedded_starter_sha256": null,
+        "env_reference_paths": [
+          "FOREPLAY_PERSONA_CHARACTER=/Users/xmacbookm5/Projects/persona/humanoit/Petite-Face-Study/Petite - face study.glb"
+        ],
+        "decision": "do_not_distribute_as_is"
+      }
+    ]
+  },
+  "leak_vectors": [
+    "whole-tree/tar packaging includes ignored port_mounts",
+    "embed-starter accepts any GLB and any license file without allowlist or digest",
+    "docs embed/link port_mounts reference boards; do not copy images to fix links",
+    "reference-derived owned outputs may still be reference-derived",
+    "player default reads port_mounts/fernbank packs and uses self-asserted provenance gate",
+    "prebuilt app folders/caches outside repo may include un-audited assets",
+    "hard-coded developer paths in tests/examples",
+    "preview app LSEnvironment and top-level app LSEnvironment point into local reference tree (Persona-Tripo-Cast / Humanoit Petite / MHR external path) even when embedded starter is allowed"
+  ],
+  "recommendations": {
+    "license_recommendation": {
+      "option_a_recommended": {
+        "super_persona_crate": "MPL-2.0",
+        "product_distribution": "GPL-3.0-only",
+        "runtime_crates": "MPL-2.0 (unchanged)",
+        "reason": "Works with the current foreplay-player dependency and AGENTS.md boundary; GPL applies to the combined released product; retain MPL notices/source."
+      },
+      "option_b_only_if_crate_itself_must_be_GPL": [
+        "Remove foreplay-player dependency on super-persona by moving CharacterDocument and related types into an MPL crate",
+        "Confirm no other MPL crate imports super-persona",
+        "Re-license the project-owned super-persona crate as GPL-3.0-only with copyright-owner authority",
+        "Re-run boundary and dependency audits"
+      ]
+    },
+    "matsynth_skin_work_packages": [
+      "S-1 SkinMaterial API/writer: linear albedo, height, tangent normal, roughness, specular/F0, cavity/AO, flush, optional melanin, optional thickness, optional flow/anisotropy; PersonaSkinSurface v1 manifest; 16-bit, non-square and chart support",
+      "S-2 Physical pore/microrelief simulation: multi-scale jittered follicle sites, region-dependent density/orientation, funnel profiles, micro-sulci, vellus bumps, sebum film, age layers; size_m-based",
+      "S-3 Derivative/anti-aliasing/mip quality: analytic or filtered height normals, wrap/border handling, footprint-aware mip normals/roughness, tile continuity and determinism tests",
+      "S-4 Separate SSS/thickness from albedo: diffusion thickness or transmittance field, per-region RGB scattering/diffusion, ray-cast thickness option; no claim that albedo is SSS",
+      "S-5 SRMF-style channels: specular, roughness, micro-cavity, flush from pore geometry with invariant tests and manifest histograms",
+      "S-6 Flow/anisotropy and detail normals: own encoding and docs; do not reuse reference N3C/flow packing",
+      "S-7 Original skin preset families (Fitzpatrick I-VI, dry/oily, aged, vellus): own seeds/authors; calibrate only against own or cleared references; never fit to MC Tina/Humanoit textures",
+      "S-8 Integration: add consistent MPL Matsynth as generator dependency or commit seed/recipe; replace 128MB bake; define renderer contract; publish MPL modifications"
+    ],
+    "release_checklist_p0": [
+      "Add untracked persona crates/docs with reviewed file list; build from git archive/clean checkout",
+      "Decide license model (recommended option A); do not change existing MPL runtime crates",
+      "Add top-level GPLv3/MPL-2.0/MHR license texts, notices, MHR modification statement, OpenRigLogic MIT notice if applicable, tiny_nedo notice, SBOM/third-party notices; add README/license to super-persona crate",
+      "Run cargo-deny/cargo-about on release lockfile for all targets/features; choose self_cell Apache-2.0 and r-efi permissive",
+      "Create asset allowlist/manifest with SHA-256, author, origin, license, allowed uses, modification and consent records",
+      "Scan release bundle and installed app for reference assets/filenames; no port_mounts or local-persona paths",
+      "Make default library original/allowed (MHR starters, original faces/skin/grooms/clothes); no reference packs or boards",
+      "Harden packager: digest allowlist for starter, default MHR starter only, provenance receipt",
+      "Strengthen gates: bundle hash/allowlist test; dependency license check; do not rely on self-asserted verify_zero_ue_eula_provenance; extend blocklist as backstop",
+      "Remove developer home paths in tests/examples; keep optional reference tests skipped when absent",
+      "Docs/branding separation; do not copy port_mounts board images into tracked docs; reconcile names and stale spec claims",
+      "Publish corresponding source and MPL source for exact release; install/uninstall instructions; checksums; record acceptance run",
+      "After manifests, reuse only MHR full-body starter e20b0c23..., studio shorts 3eb3091e..., MHR Motion Study b2bc63db... as native fixtures; do not use reference-derived studies or the whole mhr-muscular-study as fixtures",
+      "Sanitize preview app/DMG LSEnvironment: rebuild top-level Studio, Studio Preview, Sandbox Preview, Materials Preview and integration preview apps without absolute Persona-Tripo-Cast or Humanoit character paths; the two DMGs embed only allowed MHR starters and no reference env but still need manifest/notices",
+      "DONE (engineering record, Round 10b): reproducible dependency-license audit + CycloneDX SBOM generated from locked all-features metadata; see docs/persona/super-persona-release-dependency-licenses.md; owner/legal review of flagged alternatives and full notice-text bundle remain open"
+    ],
+    "mhr_obligations": [
+      "Ship Apache-2.0 LICENSE-MHR.txt; retain copyright notices",
+      "Add modification/NOTICE record (crop, rotation, removed shape directions, quantisation) for bust.pfb; record starter cook version/digest",
+      "Do not use MetaHuman/Unreal/MHR marks as product brand; factual provenance only"
+    ],
+    "fixture_decision_summary": [
+      "Reuse as native fixtures/defaults after manifest: MHR Full Body Starter (e20b0c23...), studio-shorts starter (3eb3091e...), MHR Motion Study (b2bc63db...). Only these have an MHR v1.2.2 + project-authored source chain and carry LICENSE-MHR.txt.",
+      "Do not reuse as fixtures: all reference-derived studies (Andreas Native Head Study, Persona-Blink-Study, Persona-Recipe-Study, Persona Rigged Cast Scene, five MC Tina - Persona folders, Humanoit/Tripo sub-studies) and the whole mhr-muscular-study GLB/blend.",
+      "Reference studies may remain local manual evidence only; do not commit their GLBs, PNGs, .pgbind files, takes, .humanoit archives, or derived numbers as golden baselines.",
+      "MHR-derived fixtures need the MHR license, modification notice and written authorship/ownership record for studio shorts and motion clips."
+    ]
+  },
+  "open_questions": [
+    "Legal review of MPL 2.0 Section 3.3 Larger Work mechanics, headers, notice wording and source distribution for the GPL-3.0-only product",
+    "Provenance/tool terms for the original ImageGen surface-reference.jpg",
+    "Ownership record for studio shorts",
+    "Code-diff audit of hair_groom.rs and render hair code against GroomLab/AnyHair/Humanoit component notices",
+    "Non-persona product assets/dependencies (e.g. tiny_nedo notice) need same audit",
+    "Trademark handling for MetaHuman/Unreal/Humanoit names is owned by branding workstream"
+  ],
+  "round_10_progress": {
+    "date": "2026-12-20 evening",
+    "engineering_only": true,
+    "not_legal_clearance": true,
+    "files_added": [
+      "LICENSE",
+      "NOTICE",
+      "LICENSES/README.md",
+      "LICENSES/MPL-2.0.txt",
+      "LICENSES/GPL-3.0-only.txt",
+      "LICENSES/Apache-2.0.txt",
+      "LICENSES/MIT-OpenRigLogic.txt",
+      "crates/super-persona/README.md",
+      "crates/super-persona/LICENSE",
+      "crates/foreplay-persona/LICENSE",
+      "docs/persona/super-persona-release-allowlist.json",
+      "scripts/verify_super_persona_release_clearance.py",
+      "scripts/test_verify_super_persona_release_clearance.py"
+    ],
+    "files_changed": [
+      "scripts/package-persona-preview.py",
+      "docs/persona/super-persona-release-clearance.md",
+      "docs/persona/super-persona-release-clearance.json"
+    ],
+    "run_results": [
+      {
+        "command": "python3 -B scripts/verify_super_persona_release_clearance.py",
+        "exit_code": 0,
+        "result": "PASS; required_files_checked=13, allowlist_entries_checked=2, workspace_crates_license_fields_checked=30, asset_like_files_in_scope_scanned=2, candidate_files_listed=3846; warnings: conditional surface-reference plus developer-home paths in 3 Persona test files"
+      },
+      {
+        "command": "python3 -B scripts/test_verify_super_persona_release_clearance.py -v",
+        "exit_code": 0,
+        "result": "8 tests OK"
+      },
+      {
+        "command": "python3 -B scripts/verify_super_persona_release_clearance.py --bundle-only --bundle <preview/Persona Studio Motion Preview.app>",
+        "exit_code": 0,
+        "result": "1 asset-like of 6 files; conditional MHR motion-study warning"
+      },
+      {
+        "command": "python3 -B scripts/verify_super_persona_release_clearance.py --bundle <preview/Persona Studio Motion Preview.app>; --bundle <Persona Studio.app>",
+        "exit_code": 0,
+        "result": "both PASS; 1 asset-like of 6 files each"
+      },
+      {
+        "command": "python3 -B scripts/verify_super_persona_release_clearance.py --bundle <Persona Sandbox Preview.app>",
+        "exit_code": 1,
+        "result": "expected failure: developer home path and reference LSEnvironment values (FOREPLAY_PERSONA_CHARACTER/LIBRARY)"
+      },
+      {
+        "command": "package-persona-preview.py with temporary dummy editor and unknown starter/license",
+        "exit_code": 2,
+        "result": "rejected by release-asset allowlist; no app produced"
+      },
+      {
+        "command": "package-persona-preview.py with temporary dummy editor and MHR starter/LICENSE-MHR",
+        "exit_code": 0,
+        "result": "accepted; app with Starter.glb and LICENSE.txt produced"
+      },
+      {
+        "command": "python3 -B -m py_compile scripts/package-persona-preview.py scripts/verify_super_persona_release_clearance.py scripts/test_verify_super_persona_release_clearance.py",
+        "exit_code": 0,
+        "result": "OK"
+      },
+      {
+        "command": "cargo package --offline --allow-dirty --list -p super-persona / -p foreplay-persona",
+        "exit_code": 0,
+        "result": "super-persona includes LICENSE and README.md; foreplay-persona includes LICENSE plus MHR data LICENSE/README"
+      }
+    ],
+    "done": [
+      "top-level LICENSE scope map, NOTICE and four full license texts under LICENSES/",
+      "README + MPL-2.0 LICENSE in super-persona; MPL-2.0 LICENSE in foreplay-persona",
+      "initial asset allowlist docs/persona/super-persona-release-allowlist.json",
+      "read-only repository/bundle verifier scripts/verify_super_persona_release_clearance.py using Git listing and SHA-256 allowlist",
+      "packager embedded-starter allowlist gate plus explicit local-only --allow-uncleared-starter bypass",
+      "8 synthetic gate tests and recorded run results",
+      "workspace manifest license-field check (30 crates)"
+    ],
+    "partial": [
+      "the NOTICE lacks a generated full Rust dependency notice/SBOM; NONE of the license texts or notices changes ownership or legal clearance",
+      "allowlist covers only two repository assets and three external MHR starter hashes; not all release assets",
+      "packager accepts unvalidated --starter/--library paths and explicit --allow-uncleared-starter bypass",
+      "PersonaCookedPack provenance check unchanged",
+      "developer paths remain in 3 Persona test files"
+    ],
+    "open_owner_legal": [
+      "GPL-3.0-only combined-work notice/header wording and product licence decision",
+      "ImageGen terms/provenance for surface-reference.jpg",
+      "written ownership/authorship records for original shorts and motion clips",
+      "copyright-holder review of third-party dependency notices",
+      "Humanoit/GroomLab/AnyHair adaptation attribution audit",
+      "MHR-derived fixture/distributable scope acceptance"
+    ],
+    "open_technical": [
+      "freeze/commit untracked Persona crates and docs",
+      "full dependency-license/SBOM audit pinned to release Cargo.lock",
+      "remove reference paths from preview app LSEnvironment and rebuild",
+      "make cleared MHR/original defaults",
+      "remove developer paths",
+      "docs/branding",
+      "source archive, checksums/signing and SBOM",
+      "G0-G8 acceptance run"
+    ]
+  },
+  "round_10b_dependency_audit": {
+    "status": "completed_engineering_record_not_legal_clearance",
+    "date": "2026-12-20",
+    "artifacts": [
+      "docs/persona/super-persona-release-dependency-licenses.md",
+      "docs/persona/super-persona-release-dependency-audit.json",
+      "docs/persona/super-persona-release-sbom.cdx.json"
+    ],
+    "generator": "scripts/audit_super_persona_dependency_licenses.py",
+    "tests": "scripts/test_audit_super_persona_dependency_licenses.py (10 tests passed; --check up to date for 3 files)",
+    "inputs": {
+      "cargo_lock_package_count": 620,
+      "cargo_lock_sha256": "c2c52be1d036a55c542192fbe24f0827703dae10de5f9ca59f907b9ebbec2b61",
+      "metadata_bytes_sha256": "834d3057c1b36c236cf63c17be85a5dbaa6528805edf5dcb138fee3d129867c5",
+      "metadata_command": "cargo metadata --locked --offline --all-features --format-version 1",
+      "metadata_package_count": 620,
+      "workspace_member_count": 30,
+      "workspace_version": "1.1.0"
+    },
+    "result_summary": {
+      "hard_issue_counts": {
+        "gpl_workspace_crates_reachable_from_runtime_roots": 0,
+        "lock_metadata_mismatch": 0,
+        "missing_license": 0,
+        "unknown_license_ids": 0,
+        "unparseable_expression": 0,
+        "workspace_license_field_issue": 0
+      },
+      "scopes": {
+        "foreplay-editor": {
+          "packages": 618,
+          "third_party": 589,
+          "workspace_members": 29
+        },
+        "foreplay-persona": {
+          "packages": 212,
+          "third_party": 209,
+          "workspace_members": 3
+        },
+        "foreplay-player": {
+          "packages": 513,
+          "third_party": 490,
+          "workspace_members": 23
+        },
+        "super-persona": {
+          "packages": 250,
+          "third_party": 246,
+          "workspace_members": 4
+        },
+        "workspace": {
+          "packages": 620,
+          "third_party": 590,
+          "workspace_members": 30
+        }
+      },
+      "sbom": {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "components": 620,
+        "dependencies": 620,
+        "hashes": 586
+      },
+      "legacy_slash_packages": 31,
+      "unique_license_expressions": 38,
+      "review_packages": [
+        {
+          "name": "self_cell",
+          "version": "1.3.0",
+          "license": "Apache-2.0 OR GPL-2.0-only",
+          "flags": [
+            "strong_copyleft_alternative"
+          ],
+          "preferred_license_choice": "Apache-2.0"
+        },
+        {
+          "name": "r-efi",
+          "version": "5.3.0",
+          "license": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+          "flags": [
+            "lgpl_alternative"
+          ],
+          "preferred_license_choice": "Apache-2.0"
+        },
+        {
+          "name": "r-efi",
+          "version": "6.0.0",
+          "license": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+          "flags": [
+            "lgpl_alternative"
+          ],
+          "preferred_license_choice": "Apache-2.0"
+        },
+        {
+          "name": "epaint_default_fonts",
+          "version": "0.36.2",
+          "license": "(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0",
+          "flags": [
+            "no_preferred_code_license_option",
+            "font_or_special_license_review"
+          ],
+          "preferred_license_choice": null
+        }
+      ],
+      "runtime_roots_gpl_workspace_crates": 0,
+      "runtime_roots_third_party_without_preferred": [
+        "epaint_default_fonts (foreplay-player scope only; font review)"
+      ],
+      "conditional_allowlist_items": [
+        "persona-surface-reference",
+        "MHR Full Body Starter - Studio Shorts.glb",
+        "MHR Starter - Planted Squat and Reach.glb"
+      ]
+    },
+    "asset_gate_recheck": {
+      "exit_code": 0,
+      "required_files_checked": 13,
+      "allowlist_entries_checked": 2,
+      "workspace_crates_license_fields_checked": 30,
+      "asset_like_files_in_scope_scanned": 2,
+      "candidate_files_listed": 3857,
+      "warnings": 2
+    },
+    "notice_updated": "NOTICE now points to generated dependency audit/SBOM; allowlist required_files NOTICE digest updated.",
+    "still_owner_legal": [
+      "confirm preferred permissive licence branches and final notice choices",
+      "GPL/MPL Larger Work wording and product licence decision",
+      "font-licence notice obligations for epaint_default_fonts",
+      "treatment of uncommon IDs such as CDLA-Permissive-2.0/Unicode-3.0",
+      "complete per-crate notice-text bundle",
+      "all asset provenance and fixture decisions recorded elsewhere"
+    ],
+    "limitations": [
+      "package-level license expressions only; no file-level copyright/vendored/bundled-asset audit",
+      "all-target all-features metadata, not a platform-filtered final installer dependency set",
+      "groupings are engineering flags, not legal compatibility conclusions"
+    ],
+    "bundle_gate_recheck": {
+      "motion_preview_app": {
+        "path": "/Users/xmacbookm5/Projects/persona/preview/Persona Studio Motion Preview.app",
+        "exit_code": 0,
+        "asset_like_files": 1,
+        "conditional_warning": "MHR Starter - Planted Squat and Reach.glb"
+      },
+      "top_level_studio_app": {
+        "path": "/Users/xmacbookm5/Projects/persona/Persona Studio.app",
+        "exit_code": 1,
+        "reason": "Info.plist LSEnvironment points at Persona-Tripo-Cast (known issue §3.4)"
+      },
+      "top_level_sandbox_preview_app": {
+        "exit_code": 1,
+        "reason": "Info.plist LSEnvironment FOREPLAY_PERSONA_CHARACTER points at Humanoit Petite study and LIBRARY at Persona-Tripo-Cast"
+      }
+    }
+  }
+}

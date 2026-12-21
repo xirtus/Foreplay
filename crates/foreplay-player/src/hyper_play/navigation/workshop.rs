@@ -43,7 +43,11 @@ pub(super) fn open_station(
 ) -> Result<(), String> {
     use crate::hyper::session::{ALTERNATE, CRAFT, SPRINT};
     if c.play.requires_fuel(i) && coal {
-        let bypass = if c.play.story.prompt().is_some() { SPRINT } else { 0 };
+        let bypass = if c.play.story.prompt().is_some() {
+            SPRINT
+        } else {
+            0
+        };
         press(c, r, ALTERNATE | bypass, 0)?;
         if c.play.menu != Menu::Storage(i, true) {
             return Err("Expected empty station".into());

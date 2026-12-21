@@ -1,0 +1,69 @@
+{
+  "requests": [
+    "tools/list",
+    "foreplay/export_fscn",
+    "foreplay/terrain_preview",
+    "foreplay/export_fscn",
+    "foreplay/terrain_commit",
+    "foreplay/export_fscn",
+    "foreplay/undo",
+    "foreplay/export_fscn",
+    "foreplay/redo"
+  ],
+  "measured": {
+    "changed_sample_count": 468,
+    "max_delta_m": 0.9721202850341797,
+    "max_added_grade": 0.5500001907348633,
+    "outlets": [
+      {
+        "cells_walked": 24,
+        "inlet_xz_m": [
+          100.0,
+          18.0
+        ],
+        "outlet_id": "south-escarpment-meadow",
+        "receiver_xz_m": [
+          76.0,
+          -22.0
+        ],
+        "stream_id": "cliff-runoff",
+        "terminal_xz_m": [
+          74.0,
+          -24.0
+        ]
+      }
+    ],
+    "samples": [
+      {
+        "after_y_m": 27.753089904785156,
+        "before_y_m": 26.94656753540039,
+        "influence": 1.0,
+        "xz_m": [
+          80.0,
+          9.0
+        ]
+      },
+      {
+        "after_y_m": 16.589900970458984,
+        "before_y_m": 15.946455001831055,
+        "influence": 1.0,
+        "xz_m": [
+          100.0,
+          4.0
+        ]
+      },
+      {
+        "after_y_m": 24.3799991607666,
+        "before_y_m": 24.3799991607666,
+        "influence": 0.0,
+        "xz_m": [
+          123.0,
+          2.0
+        ]
+      }
+    ]
+  },
+  "preview_matches_commit": true,
+  "undo_restores_source": true,
+  "redo": true
+}
