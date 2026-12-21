@@ -2617,11 +2617,16 @@ mod tests {
                     err.emit_to_string(&source)
                 )
             });
-            Validator::new(ValidationFlags::all(), Capabilities::empty())
-                .validate(&module)
-                .unwrap_or_else(|err| {
-                    panic!("[{label}] Naga WGSL validation failed: {err:?}")
-                });
+            // The shared causal-matsynth prelude unpacks `2x16float` values; wgpu enables this
+            // capability for the pipeline, so the standalone Naga check must request it too.
+            Validator::new(
+                ValidationFlags::all(),
+                Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+            )
+            .validate(&module)
+            .unwrap_or_else(|err| {
+                panic!("[{label}] Naga WGSL validation failed: {err:?}")
+            });
         }
     }
 

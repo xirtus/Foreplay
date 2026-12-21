@@ -938,6 +938,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let verification = verify_artifacts(&manifest, manifest_dir)?;
+    let verification_value = verification.to_json();
 
     // Resolve regions (manifest order); default is every manifest region.
     let mut selected: Vec<(&TrimMipTailRegion, &TrimSheetRegion)> = Vec::new();
@@ -1066,7 +1067,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             "sampling": manifest.sampling,
             "validation_report": report,
         },
-        "file_verification": verification.to_json(),
+        "file_verification": verification_value.clone(),
         "render": {
             "renderer": "UnifiedSceneRenderer::render_frame (hardware GPU path)",
             "render_width_px": args.render_width,
@@ -1126,7 +1127,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         &args.out,
         &manifest_json,
         &json!(report),
-        &json!(verification),
+        &verification_value,
     )?;
     println!(
         "validated contract: {} regions, {} levels, {} artifacts, {} bytes; files checked {}; \

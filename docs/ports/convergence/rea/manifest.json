@@ -1,0 +1,96 @@
+{
+  "schema": "foreplay.rea-evidence-ledger.manifest",
+  "schema_version": "1.0.0",
+  "ledger_id": "continuum-tessera-rea-evidence-ledger-seed",
+  "title": "Continuum / Tessera / MatSynth - REA evidence ledger seed",
+  "created": "2026-12-21",
+  "scope": "Seed of repo-grounded audit claims for closure board G5/G6 covering Tessera, Continuum, verification, MatSynth and foil. Not a complete UE source-boundary disposition and not runtime evidence.",
+  "authority": "Ledger-local citations only: REA-E/REA-U/REA-S/REA-G ids are not REA-exported ev_/unk_ evidence. The validator checks byte-level citations and cross-references, not semantic truth or runtime execution.",
+  "pin": {
+    "repository_base_commit": "5dee9fca99c3edb34e6b692c438db353167a61a0",
+    "repository_base_commit_short": "5dee9fc",
+    "worktree_clean_at_snapshot": true,
+    "dirty_source_paths": [],
+    "ue_reference": {
+      "version": "5.9.0",
+      "changelist": "61469031",
+      "branch": "++UE5+Release-5.9",
+      "present_in_repository": false
+    }
+  },
+  "files": {
+    "sources": {
+      "path": "sources.json",
+      "sha256": "d63d7c5b4e703f7c57968302d0f024bb26833e45e1fafc1f3822c563036c8111",
+      "record_count": 69
+    },
+    "claims": {
+      "path": "claims.json",
+      "sha256": "0f832276a6ad4d3e732138569c994cfab37df10f0b51cde48a158b963ac24b48",
+      "record_count": 37
+    },
+    "unknowns": {
+      "path": "unknowns.json",
+      "sha256": "b92d3dde734ec1b841f335cf3e170ebfaa6effb368a26ffb255977dccb17efec",
+      "record_count": 11
+    },
+    "owners": {
+      "path": "owners.json",
+      "sha256": "6ccc7e2b8ea6299336f9496ac0468437bac00835fc078c3664939f83bee320c2",
+      "record_count": 6
+    },
+    "gates": {
+      "path": "gates.json",
+      "sha256": "8c1363b42eadae74db815a86dc9c30c14fef0047f5b7c75fb1d304aeb727a13c",
+      "record_count": 4
+    },
+    "schema": {
+      "path": "schema.json",
+      "sha256": "b03aef6fccbe54692167369e585fc7a74dbcb83a0a43a7a11d0a4147e2fb151e"
+    }
+  },
+  "coverage": {
+    "family_min_claims": {
+      "ledger": 5,
+      "tessera": 8,
+      "continuum": 7,
+      "verification": 5,
+      "matsynth": 8,
+      "foil": 4
+    },
+    "required_row_refs": [
+      "C-01",
+      "C-02",
+      "C-11",
+      "C-12",
+      "C-18",
+      "G5",
+      "G6",
+      "G7",
+      "M-01",
+      "M-02",
+      "M-03",
+      "M-04",
+      "M-05",
+      "M-06",
+      "P-01",
+      "P-05",
+      "T-01",
+      "T-02",
+      "T-03"
+    ],
+    "full_row_ledger_complete": false
+  },
+  "required_gate_ids": [
+    "REA-G-0001"
+  ],
+  "ci": {
+    "workflow": ".github/workflows/convergence-gates.yml",
+    "workflow_name": "Convergence gates",
+    "required_job_name": "rea-evidence-ledger",
+    "validator": "scripts/verify_rea_evidence_ledger.py",
+    "wrapper": "docs/ports/convergence/rea/gate_wrapper.py",
+    "validator_command": "python3 scripts/verify_rea_evidence_ledger.py",
+    "wrapper_command": "python3 docs/ports/convergence/rea/gate_wrapper.py --output <receipt.json>"
+  }
+}

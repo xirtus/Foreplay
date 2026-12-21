@@ -2120,6 +2120,879 @@ fn read_staging_bytes(
     Ok(data)
 }
 
+// ============================================================================
+// GPU-Resident Texture Output Path (Tessera T-A blocking slice)
+// ============================================================================
+
+/// Fullscreen composite WGSL used by [`HardwareCompressedVisBufRenderer`] to sample the
+/// resolved visibility texture into a caller-provided view.
+///
+/// The shade pass already writes sRGB-encoded 8-bit values, so the sampler is `Nearest` and the
+/// fragment stage copies texels unchanged. The composite target format must therefore be a
+/// **non-sRGB** format (`Rgba8Unorm`, `Bgra8Unorm`, ...) or the values would be encoded twice.
+/// The texel order is row-0 = top of the image, matching the visbuf rasterizer's screen mapping.
+pub const COMPRESSED_VISBUF_COMPOSITE_WGSL: &str = r#"
+struct CompositeVertexOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> CompositeVertexOutput {
+    var positions = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, 3.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, -1.0),
+    );
+    let p = positions[vertex_index];
+    var out: CompositeVertexOutput;
+    out.clip_position = vec4<f32>(p, 0.0, 1.0);
+    out.uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    return out;
+}
+
+@group(0) @binding(0) var visbuf_texture: texture_2d<f32>;
+@group(0) @binding(1) var visbuf_sampler: sampler;
+
+@fragment
+fn fs_main(in: CompositeVertexOutput) -> @location(0) vec4<f32> {
+    return textureSample(visbuf_texture, visbuf_sampler, in.uv);
+}
+"#;
+
+/// Dispatch counts actually issued by [`HardwareCompressedVisBufRenderer::render`] /
+/// [`HardwareCompressedVisBufRenderer::render_and_composite`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HardwareCompressedVisBufDispatchCounts {
+    /// `cs_clear` workgroup grid.
+    pub clear_workgroups: [u32; 3],
+    /// `cs_compressed_sw_raster` workgroup grid (`[0, 0, 0]` when there are no work items).
+    pub raster_workgroups: [u32; 3],
+    /// `cs_finalize_hw_args` workgroup grid (always `[1, 1, 1]`).
+    pub finalize_workgroups: [u32; 3],
+    /// `cs_compressed_visbuf_shade` workgroup grid.
+    pub shade_workgroups: [u32; 3],
+    /// Vertices drawn by the fullscreen composite triangle (`3`), zero when not compositing.
+    pub composite_vertices: u32,
+    /// Instances drawn by the composite (`1`), zero when not compositing.
+    pub composite_instances: u32,
+}
+
+/// Steady-state, GPU-resident owner of one compressed-visibility scene.
+///
+/// Everything is built exactly once by [`Self::new`] / [`Self::new_with_composite_format`]:
+///
+/// * the four compiled compute pipelines,
+/// * all static scene buffers (work items, compressed `PackedClusterPool` headers / vertex words /
+///   index words, instances),
+/// * all uniform buffers, the depth / payload / shading storage buffers, the routing buffer,
+/// * all bind groups, the resolved `Rgba8Unorm` output texture, and the fullscreen composite
+///   pipeline.
+///
+/// [`Self::render`] then only calls `queue.write_buffer` for the three uniform blocks and records
+/// the existing compute passes plus a GPU `copy_buffer_to_texture` into the output texture. It
+/// creates **no** buffer, bind group, pipeline, staging allocation or render target, and it
+/// performs **no CPU readback**. [`Self::composite_into_view`] samples that texture into any
+/// non-sRGB `Rgba8Unorm` / `Bgra8Unorm` view, e.g. the editor's
+/// `ZeroCopyViewportBridge::texture_view()`.
+///
+/// The verification-only [`Self::read_back_frame`] is deliberately separate: it copies the
+/// already-resolved targets back to CPU and is never part of the draw path.
+#[derive(Debug)]
+pub struct HardwareCompressedVisBufRenderer {
+    pipeline: HardwareCompressedVisBufPipeline,
+    width: u32,
+    height: u32,
+    work_item_count: u32,
+    dispatch_x: u32,
+    dispatch_y: u32,
+    vram_stats: CompressedVisBufVramStats,
+
+    raster_uniform_buf: wgpu::Buffer,
+    shade_uniform_buf: wgpu::Buffer,
+    lights_uniform_buf: wgpu::Buffer,
+    // Geometry / instance buffers are held to keep the bind groups' resources alive.
+    #[allow(dead_code)]
+    items_buf: wgpu::Buffer,
+    #[allow(dead_code)]
+    headers_buf: wgpu::Buffer,
+    #[allow(dead_code)]
+    packed_verts_buf: wgpu::Buffer,
+    #[allow(dead_code)]
+    packed_idxs_buf: wgpu::Buffer,
+    #[allow(dead_code)]
+    insts_buf: wgpu::Buffer,
+    depth_buf: wgpu::Buffer,
+    payload_buf: wgpu::Buffer,
+    rgba8_buf: wgpu::Buffer,
+    routing_buf: wgpu::Buffer,
+    routing_bytes: u64,
+    raster_bg: wgpu::BindGroup,
+    shade_bg: wgpu::BindGroup,
+
+    output_texture: wgpu::Texture,
+    output_view: wgpu::TextureView,
+    composite_pipeline: wgpu::RenderPipeline,
+    composite_bind_group: wgpu::BindGroup,
+    composite_format: wgpu::TextureFormat,
+}
+
+impl HardwareCompressedVisBufRenderer {
+    /// Create the persistent GPU-resident scene with an `Rgba8Unorm` composite target (the
+    /// format of [`crate::ZeroCopyViewportBridge`]'s texture view, and a legal non-sRGB surface
+    /// format on every backend that reports it).
+    ///
+    /// `width` must satisfy `width * 4 % COPY_BYTES_PER_ROW_ALIGNMENT == 0` (i.e. be a multiple
+    /// of 64 pixels) because the resolved RGBA buffer is copied to/from the output texture with a
+    /// row-aligned `copy_buffer_to_texture`.
+    pub fn new(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        pool: &PackedClusterPool,
+        work_items: &[GpuCompressedClusterWorkItem],
+        instances: &[GpuVisBufInstance],
+    ) -> Result<Self, RenderHardwareError> {
+        Self::new_with_composite_format(
+            device,
+            width,
+            height,
+            pool,
+            work_items,
+            instances,
+            wgpu::TextureFormat::Rgba8Unorm,
+        )
+    }
+
+    /// Create the persistent GPU-resident scene and composite pipeline for one explicit
+    /// non-sRGB target format (for example a `Bgra8Unorm` window surface).
+    pub fn new_with_composite_format(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        pool: &PackedClusterPool,
+        work_items: &[GpuCompressedClusterWorkItem],
+        instances: &[GpuVisBufInstance],
+        composite_format: wgpu::TextureFormat,
+    ) -> Result<Self, RenderHardwareError> {
+        if width == 0 || height == 0 {
+            return Err(RenderHardwareError::InvalidDimensions(width, height));
+        }
+        if work_items.len() > MAX_COMPRESSED_WORK_ITEMS {
+            return Err(RenderHardwareError::Execution(format!(
+                "work_items len {} exceeds MAX_COMPRESSED_WORK_ITEMS ({MAX_COMPRESSED_WORK_ITEMS})",
+                work_items.len()
+            )));
+        }
+        if (width as u64 * 4) % u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) != 0 {
+            return Err(RenderHardwareError::Execution(format!(
+                "GPU texture output requires width * 4 to be {}-byte row aligned; width {width} is not a multiple of 64",
+                wgpu::COPY_BYTES_PER_ROW_ALIGNMENT
+            )));
+        }
+        if composite_format.is_srgb() {
+            return Err(RenderHardwareError::Execution(format!(
+                "composite target {composite_format:?} is sRGB; the visbuf shade pass is already sRGB-encoded and would be encoded twice"
+            )));
+        }
+
+        let total_pixels = (width as usize) * (height as usize);
+        let pixel_bytes = (total_pixels * size_of::<u32>()) as u64;
+        let work_item_count = work_items.len() as u32;
+        let hw_capacity = work_item_count.max(1);
+        let dispatch_x = work_item_count.clamp(1, MAX_DISPATCH_DIM_X);
+        let dispatch_y = if work_item_count == 0 {
+            0
+        } else {
+            work_item_count.div_ceil(dispatch_x)
+        };
+
+        let pipeline = HardwareCompressedVisBufPipeline::new(device);
+
+        // Non-empty dummy slices for WebGPU binding validation when inputs are empty.
+        let dummy_item = [GpuCompressedClusterWorkItem::default()];
+        let dummy_hdr = [QuantizedClusterHeader::default()];
+        let dummy_words = [0u32; 4];
+        let dummy_inst = [GpuVisBufInstance::default()];
+        let items_slice = if work_items.is_empty() {
+            &dummy_item[..]
+        } else {
+            work_items
+        };
+        let hdrs_slice = if pool.headers.is_empty() {
+            &dummy_hdr[..]
+        } else {
+            &pool.headers[..]
+        };
+        let vwords_slice = if pool.vertex_words.is_empty() {
+            &dummy_words[..]
+        } else {
+            &pool.vertex_words[..]
+        };
+        let iwords_slice = if pool.index_words.is_empty() {
+            &dummy_words[..]
+        } else {
+            &pool.index_words[..]
+        };
+        let insts_slice = if instances.is_empty() {
+            &dummy_inst[..]
+        } else {
+            instances
+        };
+
+        let raster_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_gpu_raster_uniforms"),
+            contents: bytemuck::bytes_of(&GpuCompressedRasterUniforms::default()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let shade_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_gpu_shade_uniforms"),
+            contents: bytemuck::bytes_of(&GpuCompressedShadeUniforms::default()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let lights_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_gpu_city_lights"),
+            contents: bytemuck::bytes_of(&GpuCityLightUniformBlock::default()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let items_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_gpu_work_items"),
+            contents: bytemuck::cast_slice(items_slice),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let headers_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_gpu_cluster_headers"),
+            contents: bytemuck::cast_slice(hdrs_slice),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let packed_verts_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_gpu_vertex_words"),
+            contents: bytemuck::cast_slice(vwords_slice),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let packed_idxs_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_gpu_index_words"),
+            contents: bytemuck::cast_slice(iwords_slice),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let insts_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_gpu_instances"),
+            contents: bytemuck::cast_slice(insts_slice),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let make_storage_target = |label: &str| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: pixel_bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            })
+        };
+        let depth_buf = make_storage_target("nanite_compressed_gpu_depth_atomic");
+        let payload_buf = make_storage_target("nanite_compressed_gpu_payload_atomic");
+        let rgba8_buf = make_storage_target("nanite_compressed_gpu_rgba8_output");
+
+        let routing_bytes = (size_of::<GpuSwRoutingHeader>()
+            + (hw_capacity as usize) * size_of::<u32>()) as u64;
+        let routing_init = vec![0u8; routing_bytes as usize];
+        let routing_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_gpu_routing_and_hw_queue"),
+            contents: &routing_init,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_SRC,
+        });
+
+        let raster_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_compressed_gpu_raster_bg"),
+            layout: &pipeline.raster_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: raster_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: items_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: headers_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: packed_verts_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: packed_idxs_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: insts_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: depth_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: payload_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: routing_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let output_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("nanite_compressed_gpu_output_texture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let output_view = output_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let shade_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_compressed_gpu_shade_bg"),
+            layout: &pipeline.shade_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: shade_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: lights_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: items_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: headers_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: packed_verts_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: packed_idxs_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: insts_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: depth_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: payload_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: rgba8_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let composite_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("nanite_compressed_visbuf_composite_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(COMPRESSED_VISBUF_COMPOSITE_WGSL.into()),
+        });
+        let composite_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nanite_compressed_visbuf_composite_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let composite_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nanite_compressed_visbuf_composite_pl"),
+            bind_group_layouts: &[Some(&composite_bgl)],
+            immediate_size: 0,
+        });
+        let composite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("nanite_compressed_visbuf_composite_pipeline"),
+            layout: Some(&composite_pl),
+            vertex: wgpu::VertexState {
+                module: &composite_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &composite_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: composite_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let composite_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("nanite_compressed_visbuf_composite_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let composite_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_compressed_visbuf_composite_bg"),
+            layout: &composite_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&output_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&composite_sampler),
+                },
+            ],
+        });
+
+        let codec_stats = pool.compression_stats();
+        let vram_stats = CompressedVisBufVramStats {
+            uncompressed_vertex_buffer_bytes: 0,
+            compressed_geometry_bytes: codec_stats.packed_total_bytes(),
+            equivalent_uncompressed_bytes: codec_stats.uncompressed_total_bytes(),
+            compression_ratio: codec_stats.compression_ratio(),
+        };
+
+        Ok(Self {
+            pipeline,
+            width,
+            height,
+            work_item_count,
+            dispatch_x,
+            dispatch_y,
+            vram_stats,
+            raster_uniform_buf,
+            shade_uniform_buf,
+            lights_uniform_buf,
+            items_buf,
+            headers_buf,
+            packed_verts_buf,
+            packed_idxs_buf,
+            insts_buf,
+            depth_buf,
+            payload_buf,
+            rgba8_buf,
+            routing_buf,
+            routing_bytes,
+            raster_bg,
+            shade_bg,
+            output_texture,
+            output_view,
+            composite_pipeline,
+            composite_bind_group,
+            composite_format,
+        })
+    }
+
+    /// Viewport width in pixels.
+    #[must_use]
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Viewport height in pixels.
+    #[must_use]
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Number of compressed cluster work items uploaded at construction.
+    #[must_use]
+    pub fn work_item_count(&self) -> u32 {
+        self.work_item_count
+    }
+
+    /// Exact compressed vs uncompressed VRAM accounting for the uploaded geometry.
+    #[must_use]
+    pub fn vram_stats(&self) -> &CompressedVisBufVramStats {
+        &self.vram_stats
+    }
+
+    /// Non-sRGB composite target format this renderer's pipeline was built for.
+    #[must_use]
+    pub fn composite_format(&self) -> wgpu::TextureFormat {
+        self.composite_format
+    }
+
+    /// The resolved GPU output texture (`Rgba8Unorm`, sRGB-encoded 8-bit values, row 0 = top).
+    #[must_use]
+    pub fn output_texture(&self) -> &wgpu::Texture {
+        &self.output_texture
+    }
+
+    /// The default texture view of [`Self::output_texture`], for an external compositor.
+    #[must_use]
+    pub fn output_view(&self) -> &wgpu::TextureView {
+        &self.output_view
+    }
+
+    /// Counts of the dispatches / draws that [`Self::render`] / [`Self::render_and_composite`]
+    /// actually issue for the current fixed scene and viewport.
+    #[must_use]
+    pub fn dispatch_counts(&self) -> HardwareCompressedVisBufDispatchCounts {
+        HardwareCompressedVisBufDispatchCounts {
+            clear_workgroups: [
+                ((self.width as usize * self.height as usize) as u32)
+                    .div_ceil(SW_RASTER_WORKGROUP_SIZE),
+                1,
+                1,
+            ],
+            raster_workgroups: if self.work_item_count == 0 {
+                [0, 0, 0]
+            } else {
+                [self.dispatch_x, self.dispatch_y, 1]
+            },
+            finalize_workgroups: [1, 1, 1],
+            shade_workgroups: [
+                self.width.div_ceil(SHADE_WORKGROUP_DIM),
+                self.height.div_ceil(SHADE_WORKGROUP_DIM),
+                1,
+            ],
+            composite_vertices: 3,
+            composite_instances: 1,
+        }
+    }
+
+    /// Upload this frame's camera / atmosphere / light uniforms with `queue.write_buffer`.
+    fn write_frame_uniforms(
+        &self,
+        queue: &wgpu::Queue,
+        view_proj: Mat4,
+        raster_config: &SwRasterConfig,
+        shade_config: &CompressedVisBufShadeConfig,
+        city_lights: &[GpuCityLight],
+    ) {
+        let raster_uniforms = build_raster_uniforms(
+            self.width,
+            self.height,
+            view_proj,
+            raster_config,
+            self.work_item_count,
+        );
+        queue.write_buffer(
+            &self.raster_uniform_buf,
+            0,
+            bytemuck::bytes_of(&raster_uniforms),
+        );
+        let active_lights = city_lights.len().min(MAX_CITY_LIGHTS);
+        let shade_uniforms = build_shade_uniforms(
+            self.width,
+            self.height,
+            view_proj,
+            shade_config,
+            active_lights as u32,
+        );
+        queue.write_buffer(
+            &self.shade_uniform_buf,
+            0,
+            bytemuck::bytes_of(&shade_uniforms),
+        );
+        let mut light_block = GpuCityLightUniformBlock::default();
+        light_block.lights[..active_lights].copy_from_slice(&city_lights[..active_lights]);
+        queue.write_buffer(
+            &self.lights_uniform_buf,
+            0,
+            bytemuck::bytes_of(&light_block),
+        );
+    }
+
+    /// Record the four compute passes and the GPU-side copy into the output texture.
+    fn encode_frame(&self, encoder: &mut wgpu::CommandEncoder) {
+        let total_pixels = (self.width as usize) * (self.height as usize);
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("nanite_compressed_gpu_clear_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipeline.clear_pipeline);
+            pass.set_bind_group(0, &self.raster_bg, &[]);
+            let clear_groups = (total_pixels as u32).div_ceil(SW_RASTER_WORKGROUP_SIZE);
+            pass.dispatch_workgroups(clear_groups, 1, 1);
+        }
+        if self.work_item_count > 0 {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("nanite_compressed_gpu_sw_raster_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipeline.raster_pipeline);
+            pass.set_bind_group(0, &self.raster_bg, &[]);
+            pass.dispatch_workgroups(self.dispatch_x, self.dispatch_y, 1);
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("nanite_compressed_gpu_finalize_hw_args_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipeline.finalize_hw_args_pipeline);
+            pass.set_bind_group(0, &self.raster_bg, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("nanite_compressed_gpu_visbuf_shade_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipeline.shade_pipeline);
+            pass.set_bind_group(0, &self.shade_bg, &[]);
+            pass.dispatch_workgroups(
+                self.width.div_ceil(SHADE_WORKGROUP_DIM),
+                self.height.div_ceil(SHADE_WORKGROUP_DIM),
+                1,
+            );
+        }
+        // GPU-only hand-off: the packed RGBA8 storage buffer becomes the sampleable output
+        // texture. No staging buffer and no map_async.
+        encoder.copy_buffer_to_texture(
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.rgba8_buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.width * size_of::<u32>() as u32),
+                    rows_per_image: Some(self.height),
+                },
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.output_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    /// Composite the resolved output texture into `target_view` by recording a fullscreen
+    /// triangle into the supplied encoder. `target_view`'s format must equal
+    /// [`Self::composite_format`] (non-sRGB).
+    pub fn composite_into_view(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("nanite_compressed_gpu_composite_pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target_view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: 0.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 1.0,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.composite_pipeline);
+        pass.set_bind_group(0, &self.composite_bind_group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    /// Record one complete GPU-only frame into a new command encoder and submit it.
+    ///
+    /// This is the draw path: uniform `queue.write_buffer` updates plus the four compute passes
+    /// and the GPU copy into the output texture. No buffer, bind group, pipeline or staging
+    /// allocation is created and nothing is mapped to the CPU.
+    pub fn render(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view_proj: Mat4,
+        raster_config: &SwRasterConfig,
+        shade_config: &CompressedVisBufShadeConfig,
+        city_lights: &[GpuCityLight],
+    ) {
+        self.write_frame_uniforms(queue, view_proj, raster_config, shade_config, city_lights);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("nanite_compressed_gpu_render_encoder"),
+        });
+        self.encode_frame(&mut encoder);
+        queue.submit(Some(encoder.finish()));
+    }
+
+    /// One submission that renders the compressed visibility frame and composites the resolved
+    /// texture into `target_view` (for example the editor's zero-copy `Rgba8Unorm` viewport).
+    /// Still GPU-only: no readback and no per-frame resource creation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_and_composite(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target_view: &wgpu::TextureView,
+        view_proj: Mat4,
+        raster_config: &SwRasterConfig,
+        shade_config: &CompressedVisBufShadeConfig,
+        city_lights: &[GpuCityLight],
+    ) {
+        self.write_frame_uniforms(queue, view_proj, raster_config, shade_config, city_lights);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("nanite_compressed_gpu_render_composite_encoder"),
+        });
+        self.encode_frame(&mut encoder);
+        self.composite_into_view(&mut encoder, target_view);
+        queue.submit(Some(encoder.finish()));
+    }
+
+    /// **Verification-only** CPU snapshot of the GPU-resident targets after the last `render`.
+    ///
+    /// Allocates staging buffers, copies the output texture plus the depth / payload / routing
+    /// buffers to CPU and maps them. This is intentionally NOT on the draw path; callers that
+    /// only present a frame should use [`Self::render`] / [`Self::render_and_composite`] and
+    /// never call this.
+    pub fn read_back_frame(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<CompressedVisBufFrameOutput, RenderHardwareError> {
+        let pixel_bytes = (self.width as usize * self.height as usize * size_of::<u32>()) as u64;
+        let staging_rgba8 = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_gpu_staging_rgba8"),
+            size: pixel_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let staging_depth = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_gpu_staging_depth"),
+            size: pixel_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let staging_payload = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_gpu_staging_payload"),
+            size: pixel_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let staging_routing = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_gpu_staging_routing"),
+            size: self.routing_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("nanite_compressed_gpu_readback_encoder"),
+        });
+        // Read the resolved texture (after the GPU copy) to prove the texture, not just the
+        // storage buffer, carries the shaded frame.
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.output_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging_rgba8,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.width * size_of::<u32>() as u32),
+                    rows_per_image: Some(self.height),
+                },
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        encoder.copy_buffer_to_buffer(&self.depth_buf, 0, &staging_depth, 0, pixel_bytes);
+        encoder.copy_buffer_to_buffer(&self.payload_buf, 0, &staging_payload, 0, pixel_bytes);
+        encoder.copy_buffer_to_buffer(&self.routing_buf, 0, &staging_routing, 0, self.routing_bytes);
+        queue.submit(Some(encoder.finish()));
+
+        let rgba8_raw = read_staging_bytes(device, &staging_rgba8)?;
+        let depth_raw = read_staging_bytes(device, &staging_depth)?;
+        let payload_raw = read_staging_bytes(device, &staging_payload)?;
+        let routing_raw = read_staging_bytes(device, &staging_routing)?;
+
+        let rgba8: Vec<u32> = bytemuck::cast_slice(&rgba8_raw).to_vec();
+        let depth_bits: Vec<u32> = bytemuck::cast_slice(&depth_raw).to_vec();
+        let payloads: Vec<u32> = bytemuck::cast_slice(&payload_raw).to_vec();
+        let routing_header_bytes = size_of::<GpuSwRoutingHeader>();
+        let header: GpuSwRoutingHeader =
+            *bytemuck::from_bytes(&routing_raw[..routing_header_bytes]);
+        let hw_all: &[u32] = bytemuck::cast_slice(&routing_raw[routing_header_bytes..]);
+        let hw_len = (header.hw_indirect_args.instance_count as usize).min(hw_all.len());
+        let mut hw_cluster_queue = hw_all[..hw_len].to_vec();
+        hw_cluster_queue.sort_unstable();
+
+        Ok(CompressedVisBufFrameOutput {
+            width: self.width,
+            height: self.height,
+            rgba8,
+            depth_bits,
+            payloads,
+            routing_counters: header.counters,
+            hw_cluster_queue,
+            hw_indirect_args: header.hw_indirect_args,
+            vram_stats: self.vram_stats,
+            used_hardware_gpu: true,
+        })
+    }
+}
+
 // Re-export the codec flag constants used by callers inspecting headers alongside this module.
 #[allow(dead_code)]
 const _CODEC_FLAG_PARITY: [u32; 5] = [
@@ -2610,5 +3483,214 @@ mod tests {
             half_out.covered_pixel_count()
         );
         assert_eq!(empty_out.covered_pixel_count(), 0);
+    }
+
+    fn read_texture_rgba8(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        texture: &wgpu::Texture,
+        width: u32,
+        height: u32,
+    ) -> Vec<u8> {
+        let bytes_per_row = width * 4;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_test_composite_staging"),
+            size: (bytes_per_row as u64) * (height as u64),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("nanite_compressed_test_composite_readback"),
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(Some(encoder.finish()));
+        read_staging_bytes(device, &staging).expect("composite staging readback")
+    }
+
+    #[test]
+    fn compressed_visbuf_gpu_resident_texture_output_matches_execute_and_composites() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            eprintln!("skipping GPU-resident texture test: no hardware wgpu adapter available");
+            return;
+        };
+
+        let mut pool = PackedClusterPool::new();
+        let c_patch = build_patch_cluster(
+            &mut pool,
+            8,
+            8,
+            3.4,
+            3.4,
+            false,
+            ClusterVertexProfile::Full12B,
+        );
+        let c_floor = build_patch_cluster(
+            &mut pool,
+            8,
+            8,
+            8.0,
+            8.0,
+            true,
+            ClusterVertexProfile::Full12B,
+        );
+        let instances = vec![
+            GpuVisBufInstance {
+                model: Mat4::from_translation(Vec3::new(0.0, 1.8, 0.0)).to_cols_array_2d(),
+                albedo_roughness: [0.30, 0.42, 0.20, 0.70],
+                emissive_metallic: [0.0; 4],
+                material_params: [0, MAT_DEFAULT, 0, 0],
+            },
+            GpuVisBufInstance {
+                model: Mat4::from_translation(Vec3::new(0.0, 0.0, 0.0)).to_cols_array_2d(),
+                albedo_roughness: [0.25, 0.25, 0.28, 0.80],
+                emissive_metallic: [0.0; 4],
+                material_params: [0, MAT_CONCRETE_SIDEWALK, 0, 0],
+            },
+        ];
+        let work_items = vec![
+            GpuCompressedClusterWorkItem::new(0, c_patch as u32),
+            GpuCompressedClusterWorkItem::new(1, c_floor as u32),
+        ];
+
+        // width * 4 must be 256-byte row aligned: 192 * 4 = 768.
+        let width = 192u32;
+        let height = 128u32;
+        let eye = Vec3::new(0.0, 2.4, 7.0);
+        let mut cam = crate::PerspectiveCamera3D::new(eye, 50.0, width as f32 / height as f32);
+        cam.near = 0.2;
+        cam.far = 100.0;
+        cam.look_at(Vec3::new(0.0, 1.2, 0.0), Vec3::Y);
+        let view_proj = cam.view_projection_matrix();
+        let raster_cfg = SwRasterConfig {
+            max_sw_raster_extent_px: 120.0,
+            ..SwRasterConfig::default()
+        };
+        let shade_cfg = CompressedVisBufShadeConfig {
+            camera_pos: eye,
+            ..CompressedVisBufShadeConfig::default()
+        };
+        let lights = vec![GpuCityLight::new(
+            [-1.5, 2.8, 1.5],
+            7.0,
+            [1.0, 0.8, 0.5],
+            14.0,
+        )];
+
+        // Existing CPU-vector path: the value oracle for this equivalence check.
+        let legacy = HardwareCompressedVisBufPipeline::new(device)
+            .execute(
+                device,
+                queue,
+                width,
+                height,
+                view_proj,
+                &raster_cfg,
+                &shade_cfg,
+                &pool,
+                &work_items,
+                &instances,
+                &lights,
+            )
+            .expect("legacy CPU-vector compressed visbuf execute");
+        assert!(
+            legacy.covered_pixel_count() > 200,
+            "expected a non-trivial covered frame, got {}",
+            legacy.covered_pixel_count()
+        );
+
+        let renderer = HardwareCompressedVisBufRenderer::new(
+            device,
+            width,
+            height,
+            &pool,
+            &work_items,
+            &instances,
+        )
+        .expect("persistent GPU-resident compressed visbuf renderer");
+        assert_eq!(renderer.work_item_count(), 2);
+        let counts = renderer.dispatch_counts();
+        assert_eq!(counts.raster_workgroups, [2, 1, 1]);
+        assert_eq!(counts.clear_workgroups, [384, 1, 1]);
+        assert_eq!(counts.shade_workgroups, [24, 16, 1]);
+        assert_eq!(counts.composite_vertices, 3);
+
+        // GPU-only draw: no staging buffers, no map_async, no CPU geometry readback.
+        renderer.render(device, queue, view_proj, &raster_cfg, &shade_cfg, &lights);
+        let first = renderer
+            .read_back_frame(device, queue)
+            .expect("verification readback of GPU-resident frame");
+        assert_eq!(first.rgba8, legacy.rgba8, "texture path rgba8 differs from execute()");
+        assert_eq!(first.depth_bits, legacy.depth_bits, "depth differs from execute()");
+        assert_eq!(first.payloads, legacy.payloads, "payload differs from execute()");
+        assert_eq!(first.routing_counters, legacy.routing_counters);
+        assert_eq!(first.hw_cluster_queue, legacy.hw_cluster_queue);
+
+        // Second render on the same persistent resources must be bit-identical for a static scene.
+        renderer.render(device, queue, view_proj, &raster_cfg, &shade_cfg, &lights);
+        let second = renderer
+            .read_back_frame(device, queue)
+            .expect("second verification readback");
+        assert_eq!(second.rgba8, first.rgba8);
+
+        // Composite the resolved texture into an explicit non-sRGB view and read that view back.
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("nanite_compressed_test_composite_target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        renderer.render_and_composite(
+            device,
+            queue,
+            &target_view,
+            view_proj,
+            &raster_cfg,
+            &shade_cfg,
+            &lights,
+        );
+        let composited = read_texture_rgba8(device, queue, &target, width, height);
+        let expected = renderer
+            .read_back_frame(device, queue)
+            .expect("post-composite verification readback")
+            .to_rgba8_bytes();
+        assert_eq!(
+            composited, expected,
+            "composited view must equal the visibility output texture"
+        );
+        println!(
+            "[GPU-resident visbuf texture] {width}x{height} covered={} px dispatch={:?}",
+            first.covered_pixel_count(),
+            counts
+        );
     }
 }

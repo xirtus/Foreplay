@@ -1,0 +1,1337 @@
+{
+  "schema": "foreplay.rea-evidence-ledger.claims",
+  "schema_version": "1.0.0",
+  "records": [
+    {
+      "evidence_id": "REA-E-0001",
+      "family": "ledger",
+      "row_refs": [
+        "G5",
+        "G6"
+      ],
+      "claim": "At the start of the Wave C goal the closure board recorded G5 (no REA evidence ledger or recorded source manifest) and G6 (no enforced CI/GPU/perf gate) as open gaps. This seed supplies a ledger and a static Python gate only; no GPU or performance gate is claimed.",
+      "disposition": "confirmed_gap",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-LEDGER",
+      "source_ids": [
+        "REA-S-0001"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0009",
+        "REA-U-0011"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0004"
+      ],
+      "closure_gate": "A validator passes on real repository citations and the convergence-gates job is enabled as a required check; GPU and performance gates remain separate.",
+      "target": {
+        "repo_path": "docs/design/continuum-tessera-closure-board.md",
+        "file_sha256": "0b6fe09df0088d07f259ff2934bb1d2cbbbec79d3fc842bbc245ca41ff4b2a0c",
+        "crate": null,
+        "symbol": "G5/G6 rows",
+        "test_names": [],
+        "line_start": 18,
+        "line_end": 19
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0002",
+      "family": "ledger",
+      "row_refs": [
+        "G5"
+      ],
+      "claim": "The completion report records that prior in-scope Nanite/Niagara material contained no ev_ IDs, no exported REA Evidence bundle and no machine-readable claim ledger. This ledger therefore uses its own validated REA-E/U/S/G/O ids and does not claim REA ev_ evidence semantics.",
+      "disposition": "constraint",
+      "status": "open",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-LEDGER",
+      "source_ids": [
+        "REA-S-0002"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Adopt the ledger-local namespace explicitly; export a real REA bundle separately only if its evidence ids come from that bundle.",
+      "target": {
+        "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
+        "file_sha256": "cad21f53f456ba4ac09b918bddbf3221382be555626e8ae82bb21dc1b09fc02b",
+        "crate": null,
+        "symbol": "S3.1 evidence is prose",
+        "test_names": [],
+        "line_start": 147,
+        "line_end": 156
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0003",
+      "family": "ledger",
+      "row_refs": [
+        "G5"
+      ],
+      "claim": "The completion report pins UE 5.9.0 CL 61469031 and records the audit boundary scale (61 Nanite shaders, 40 Nanite renderer C++/H files, 4,140 Niagara files, 551 NiagaraFluids files, 53/63 caching/Nanite files). Those counts were not re-measured and this seed contains no UE file hashes.",
+      "disposition": "unverified",
+      "status": "unknown",
+      "authority": "derived",
+      "uncertainty": "high",
+      "owner_id": "REA-O-LEDGER",
+      "source_ids": [
+        "REA-S-0003",
+        "REA-S-0004"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0001"
+      ],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Enumerate the authorized UE 5.9.0 boundary at CL 61469031 with path, line count, sha256 and disposition for every file; do not commit UE source.",
+      "target": {
+        "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
+        "file_sha256": "cad21f53f456ba4ac09b918bddbf3221382be555626e8ae82bb21dc1b09fc02b",
+        "crate": null,
+        "symbol": "S3.2 source surface",
+        "test_names": [],
+        "line_start": 158,
+        "line_end": 167
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0004",
+      "family": "ledger",
+      "row_refs": [
+        "G6",
+        "P-05"
+      ],
+      "claim": "The audited checkout's CI surface was the release-packaging workflow: it triggers on workflow_dispatch and v* tags and runs no cargo test. This change adds convergence-gates.yml, which runs the Python ledger validator, its deterministic gate wrapper and standalone validator tests on pull_request, push and workflow_dispatch; it adds no GPU or Cargo test job.",
+      "disposition": "partial_progress",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-LEDGER",
+      "source_ids": [
+        "REA-S-0006",
+        "REA-S-0005",
+        "REA-S-0007"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0011"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0004"
+      ],
+      "closure_gate": "The workflow must run green on GitHub Actions and job rea-evidence-ledger must be marked required in branch protection.",
+      "target": {
+        "repo_path": ".github/workflows/convergence-gates.yml",
+        "file_sha256": "ab8c7611fa4e396eaa590da5694cdb1059c619ab2600dc22e2051647b2500f53",
+        "crate": null,
+        "symbol": "convergence-gates / rea-evidence-ledger",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 37
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0005",
+      "family": "tessera",
+      "row_refs": [
+        "T-01"
+      ],
+      "claim": "TesseraClusterPipeline::execute_frame_plan takes &mut self plus geometry and uniform slices and returns TesseraFramePlan; its signature takes no Device or Queue and the report records elapsed_ms as CPU planning wall time. It is not a GPU draw submission.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "derived",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0009",
+        "REA-S-0008"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0002"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0002"
+      ],
+      "closure_gate": "A real mesh must be submitted through a GPU draw path to the main view with adapter identity, dispatch counts, validation state and frame receipt.",
+      "target": {
+        "repo_path": "crates/foreplay-render/src/tessera.rs",
+        "file_sha256": "4acd6c30d68486f670a8593fa6fe4566f55278f0e9f5c3286fb562cdca975b1c",
+        "crate": "foreplay-render",
+        "symbol": "TesseraClusterPipeline::execute_frame_plan",
+        "test_names": [
+          "tessera_pipeline_orchestrates_dgf128_codec_streaming_vsm_and_workgraph"
+        ],
+        "line_start": 1833,
+        "line_end": 1858
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0006",
+      "family": "tessera",
+      "row_refs": [
+        "T-01"
+      ],
+      "claim": "The editor discards register_cluster's Result and calls render_3d_into_native_texture with an empty |_pass| {} closure. TesseraSubmissionSummary.hardware_draw_vertices and hardware_draw_indices are lengths of the pre-existing hw_item arrays, not Tessera draw submission counts.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0010",
+        "REA-S-0011",
+        "REA-S-0008"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0002"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0002"
+      ],
+      "closure_gate": "Render the Tessera GPU result in the chosen main view and record actual API draw counts, not pre-existing mesh array lengths.",
+      "target": {
+        "repo_path": "crates/foreplay-editor/src/tabs/polyamour_model.rs",
+        "file_sha256": "a39eaadda1ff4de008ef6cdcaf1cd70eae6ef9264293082460c5593f1faaea0b",
+        "crate": "foreplay-polyamour",
+        "symbol": "render_3d_into_native_texture closure",
+        "test_names": [],
+        "line_start": 3171,
+        "line_end": 3193
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0007",
+      "family": "tessera",
+      "row_refs": [
+        "T-01"
+      ],
+      "claim": "The player stores the result on self.last_tessera_plan after execute_frame_plan; the field is declared in MegawaveRuntime, initialized to None and assigned Some(plan) in this path. The completion report records the plan is telemetry only and never consumed by a renderer.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "derived",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0012",
+        "REA-S-0013",
+        "REA-S-0008"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0002"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0002"
+      ],
+      "closure_gate": "Consume the plan through the actual renderer or remove the telemetry-only claim; provide a live main-view receipt.",
+      "target": {
+        "repo_path": "crates/foreplay-player/src/megawave_runtime.rs",
+        "file_sha256": "165ce25f94c8f2f9cbcaa2b4c499249f5d866284a010d20d89842a24dcb6df8f",
+        "crate": "foreplay-player",
+        "symbol": "last_tessera_plan",
+        "test_names": [],
+        "line_start": 929,
+        "line_end": 958
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0008",
+      "family": "tessera",
+      "row_refs": [
+        "T-03"
+      ],
+      "claim": "DgfBlock128 is a 128-byte block holding quantised delta positions and strip-encoded triangle topology (at most 64 vertices and 64 triangles), with no normal or UV attributes. The attribute-bearing cluster codec is separate.",
+      "disposition": "confirmed_gap",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0014",
+        "REA-S-0015"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0005"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0002"
+      ],
+      "closure_gate": "Report a combined DGF plus attribute-stream corpus result, with p99 bytes per triangle and quantised error over at least 1,000 meshes.",
+      "target": {
+        "repo_path": "crates/foreplay-render/src/tessera.rs",
+        "file_sha256": "4acd6c30d68486f670a8593fa6fe4566f55278f0e9f5c3286fb562cdca975b1c",
+        "crate": "foreplay-render",
+        "symbol": "DgfBlock128",
+        "test_names": [
+          "dgf128_block_size_alignment_and_sub_3_5_bytes_per_tri"
+        ],
+        "line_start": 81,
+        "line_end": 119
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0009",
+      "family": "tessera",
+      "row_refs": [
+        "T-03"
+      ],
+      "claim": "push_meshlet_adaptive retries exponents finest..=finest+6, accepts the first packing under budget and rolls back rejected tentative blocks. The report records the ordinary 8x8 verifier grid at fixed -10 as 5.000 B/tri and the adaptive path choosing -7 at 3.000 B/tri; the verifier now calls the adaptive path.",
+      "disposition": "partial_progress",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0016",
+        "REA-S-0017",
+        "REA-S-0018"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0005"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0002"
+      ],
+      "closure_gate": "A 1,000-mesh corpus with automatic exponent selection, combined attribute streams and measured p99 error must replace the single 8x8 fixture result.",
+      "target": {
+        "repo_path": "crates/foreplay-render/src/tessera.rs",
+        "file_sha256": "4acd6c30d68486f670a8593fa6fe4566f55278f0e9f5c3286fb562cdca975b1c",
+        "crate": "foreplay-render",
+        "symbol": "DgfBlockPool::push_meshlet_adaptive",
+        "test_names": [
+          "adaptive_exponent_dense_grid_meets_3_5_bytes_per_tri",
+          "adaptive_exponent_failure_rolls_back_the_pool"
+        ],
+        "line_start": 214,
+        "line_end": 263
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0010",
+      "family": "tessera",
+      "row_refs": [
+        "T-02"
+      ],
+      "claim": "HardwareCapabilities::default names adapter 'Foreplay Software Fallback', backend Noop and device_type Cpu, so the default capability probe is a software fallback rather than a hardware identity receipt.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0019",
+        "REA-S-0020"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0002"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0002"
+      ],
+      "closure_gate": "A live path must select capability by real adapter/device type and record it; a CPU fallback must be explicit and may not close a GPU row.",
+      "target": {
+        "repo_path": "crates/foreplay-render/src/wgpu_backend.rs",
+        "file_sha256": "8f96e4c176d941d952614010d2b8b242f758259153316c9f73f812dc1df22197",
+        "crate": "foreplay-render",
+        "symbol": "HardwareCapabilities::default",
+        "test_names": [],
+        "line_start": 387,
+        "line_end": 398
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0011",
+      "family": "tessera",
+      "row_refs": [
+        "T-01",
+        "T-02"
+      ],
+      "claim": "The compressed visibility execute path copies RGBA8, depth, payload and routing into staging buffers, reads all four back to CPU vectors and returns used_hardware_gpu: true; execute_on_device constructs Self::new(device) per call. It is neither a persistent GPU output nor a zero-readback path.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0021",
+        "REA-S-0022",
+        "REA-S-0023"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0002"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0002"
+      ],
+      "closure_gate": "Add a GPU-resident texture or composite output, persistent pipelines/buffers, and prove zero steady-state geometry readback with a main-view capture.",
+      "target": {
+        "repo_path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
+        "file_sha256": "b0433f7b44c38b66de28eea871bf18191c0db01b813e323c53cc3fb9d979a66a",
+        "crate": "foreplay-render",
+        "symbol": "CompressedVisBufFrameOutput",
+        "test_names": [],
+        "line_start": 2023,
+        "line_end": 2064
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0012",
+      "family": "tessera",
+      "row_refs": [
+        "T-01"
+      ],
+      "claim": "MAX_COMPRESSED_WORK_ITEMS is 2048 and the execute path rejects larger work-item lists. The next-wave brief computes at most 262,144 triangles per frame at 128 triangles per cluster, so the 1M-triangle gate cannot pass through this path alone.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "derived",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0024",
+        "REA-S-0025"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0002"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0002"
+      ],
+      "closure_gate": "Remove or justify the cap and measure a real >=1M-triangle mesh through GPU cull, raster, resolve and present.",
+      "target": {
+        "repo_path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
+        "file_sha256": "b0433f7b44c38b66de28eea871bf18191c0db01b813e323c53cc3fb9d979a66a",
+        "crate": "foreplay-render",
+        "symbol": "MAX_COMPRESSED_WORK_ITEMS",
+        "test_names": [],
+        "line_start": 71,
+        "line_end": 71
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0013",
+      "family": "continuum",
+      "row_refs": [
+        "C-11",
+        "C-12"
+      ],
+      "claim": "ContinuumWorld::new sets tier2 to ContinuumDeformSolver::new_cpu(); advance_tiers calls tier0.step_gpu, tier1.step_vpfm, then tier2.step_coupled_gpu only when tier2.solver.is_some(). ContinuumMatterSolver::new sets flip_gpu to None. FLIP, Vellum, Houdini upgrades, ML upres and NPS are not stepped by this path.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0027",
+        "REA-S-0028",
+        "REA-S-0029",
+        "REA-S-0030"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0003"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0003"
+      ],
+      "closure_gate": "One calling path must actually advance each enabled solver through the unified world, with measured conservation, contact, coupling and frame budget.",
+      "target": {
+        "repo_path": "crates/foreplay-render/src/continuum.rs",
+        "file_sha256": "912af6ade12ab1f1f15fe8aa424786b0a77c976d9c6734f271b11ed3961495af",
+        "crate": "foreplay-render",
+        "symbol": "ContinuumWorld::advance_tiers",
+        "test_names": [],
+        "line_start": 1969,
+        "line_end": 2062
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0014",
+      "family": "continuum",
+      "row_refs": [
+        "C-02"
+      ],
+      "claim": "ContinuumVfxWorld::step_gpu's GPU particle path creates the shader module, bind-group layout, pipeline layout, compute pipeline, buffers and bind group inside the call. It copies particles, alive indices and indirect args to readback buffers and calls read_mapped_bytes for all three before returning CPU vectors and used_hardware_gpu: true.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0031",
+        "REA-S-0032",
+        "REA-S-0033"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0003"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0003"
+      ],
+      "closure_gate": "Deliver one persistent runtime with pipelines/buffers created once, no steady-state map_and_wait and a renderer consumer in the real view.",
+      "target": {
+        "repo_path": "crates/foreplay-render/src/continuum_vfx.rs",
+        "file_sha256": "f9024802cc3025757e1a31520cb323446a9a8ed55354c1d99768743e0fde75d2",
+        "crate": "foreplay-render",
+        "symbol": "ContinuumVfxWorld::step_gpu",
+        "test_names": [],
+        "line_start": 824,
+        "line_end": 952
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0015",
+      "family": "continuum",
+      "row_refs": [
+        "C-02",
+        "C-01"
+      ],
+      "claim": "AdvancedParticlesGpuRunner::new builds compute pipelines once, but run_inner writes pt_p from input.particles, rewrites pt_tr, clears pt_ev and resets pt_cnt to SimCounters::default() on every call. Its simulation state is therefore still CPU-authoritative despite cached pipelines.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0034",
+        "REA-S-0035"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0003"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0003"
+      ],
+      "closure_gate": "Add a stateful resident step entry point and prove no whole-particle upload or counter reset in steady state, with multi-step parity and visible pixels.",
+      "target": {
+        "repo_path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
+        "file_sha256": "8358619e79c1afe6818951a6d89c5a2c51d8cea844f61fc3b911083f7ca1cfe1",
+        "crate": "foreplay-render",
+        "symbol": "AdvancedParticlesGpuRunner::run_inner",
+        "test_names": [],
+        "line_start": 1617,
+        "line_end": 1702
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0016",
+      "family": "continuum",
+      "row_refs": [
+        "C-02"
+      ],
+      "claim": "UnifiedRenderFrameInput::particles is Option<AdvancedParticleSimInput> and is initialized to None in UnifiedRenderFrameInput::new. The next-wave brief records that only tests set it to Some and no production caller sets it, so the unified HDR particle path is not a Continuum production consumer.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "derived",
+      "uncertainty": "medium",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0036",
+        "REA-S-0037"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0003"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0003"
+      ],
+      "closure_gate": "Produce one authored effect through the persistent runner in the real unified scene path and capture effect-off/on pixels.",
+      "target": {
+        "repo_path": "crates/foreplay-render/src/unified_pipeline.rs",
+        "file_sha256": "b93a8dedebef50b8777e1ed4a0ad7123952857bf52548d485950225b24ccf93b",
+        "crate": "foreplay-render",
+        "symbol": "UnifiedRenderFrameInput::particles",
+        "test_names": [],
+        "line_start": 850,
+        "line_end": 878
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0017",
+      "family": "continuum",
+      "row_refs": [
+        "C-02",
+        "C-18"
+      ],
+      "claim": "ContinuumWorldReceipt.used_gpu is assigned t0_out.used_hardware_gpu || vpfm_gpu_used. It is a boolean with no adapter name, device type or GPU timestamp, so it cannot establish hardware identity or timing.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0038",
+        "REA-S-0039"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0003"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0003"
+      ],
+      "closure_gate": "Record adapter/backend/device type, skip reason, command, build and timing query status or NOT_MEASURED in the runtime receipt.",
+      "target": {
+        "repo_path": "crates/foreplay-render/src/continuum.rs",
+        "file_sha256": "912af6ade12ab1f1f15fe8aa424786b0a77c976d9c6734f271b11ed3961495af",
+        "crate": "foreplay-render",
+        "symbol": "ContinuumWorldReceipt.used_gpu",
+        "test_names": [],
+        "line_start": 2055,
+        "line_end": 2061
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0018",
+      "family": "continuum",
+      "row_refs": [
+        "C-01",
+        "P-01"
+      ],
+      "claim": "The next-wave brief records that foreplay-ir still has no ContinuumRecipe or TesseraGeometryRecipe symbol, and the completion report records that effects are Rust structs with no authored Continuum type in foreplay-ir, editor or harness.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "derived",
+      "uncertainty": "low",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0040",
+        "REA-S-0041"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0003"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0003"
+      ],
+      "closure_gate": "Land a versioned data-only recipe with validation, editor/harness authoring through EditorCommand and a cook path; round-trip five effects.",
+      "target": {
+        "repo_path": "crates/foreplay-render/src/continuum_vfx.rs",
+        "file_sha256": "f9024802cc3025757e1a31520cb323446a9a8ed55354c1d99768743e0fde75d2",
+        "crate": "foreplay-render",
+        "symbol": "ContinuumEmitterConfig",
+        "test_names": [],
+        "line_start": 156,
+        "line_end": 183
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0019",
+      "family": "continuum",
+      "row_refs": [
+        "C-02"
+      ],
+      "claim": "ContinuumStepOutput includes indirect_args plus CPU vectors and counters, but the completion report records that no render path binds indirect_args for Continuum. The live first-party VFX are FluidParticlesGpu and Oxide, not this output.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "derived",
+      "uncertainty": "medium",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0042",
+        "REA-S-0043"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0003"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0003"
+      ],
+      "closure_gate": "Make one renderer consume the simulation buffer/indirect args and show a real visible frame; retire duplicate stacks only after parity.",
+      "target": {
+        "repo_path": "crates/foreplay-render/src/continuum_vfx.rs",
+        "file_sha256": "f9024802cc3025757e1a31520cb323446a9a8ed55354c1d99768743e0fde75d2",
+        "crate": "foreplay-render",
+        "symbol": "ContinuumStepOutput.indirect_args",
+        "test_names": [],
+        "line_start": 280,
+        "line_end": 287
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0020",
+      "family": "verification",
+      "row_refs": [
+        "P-05"
+      ],
+      "claim": "VerificationReceipt in foreplay-verifier has exactly three fields: suite_name, cases_executed and invariants_held. It carries no adapter identity, device type, skip reason, command, build or receipt hash field.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-VERIFICATION",
+      "source_ids": [
+        "REA-S-0044"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0004"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0004"
+      ],
+      "closure_gate": "Extend the receipt with required check status, skip reason, adapter/device type, build, command, timestamp and event hash; make a missing required adapter fail.",
+      "target": {
+        "repo_path": "crates/foreplay-verifier/src/lib.rs",
+        "file_sha256": "55de81458ce02e210f407ea351aed98377ca68b0dea2b9f3996c3bda1a478410",
+        "crate": "foreplay-verifier",
+        "symbol": "VerificationReceipt",
+        "test_names": [],
+        "line_start": 250,
+        "line_end": 254
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0021",
+      "family": "verification",
+      "row_refs": [
+        "P-05",
+        "T-03"
+      ],
+      "claim": "The completion report records the Megawave nine-suite gate failing (exit 101) with DgfBlockPool at 5.000 B/tri on the ordinary 8x8 grid and a .fntc-v2 threshold failure. Later rounds record fixes; this historical failing state is superseded by the later recorded results.",
+      "disposition": "recorded_result",
+      "status": "superseded",
+      "authority": "derived",
+      "uncertainty": "low",
+      "owner_id": "REA-O-VERIFICATION",
+      "source_ids": [
+        "REA-S-0045"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0004"
+      ],
+      "closure_gate": "Re-run the current suite and record the result; this row is historical and must not be read as current.",
+      "target": {
+        "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
+        "file_sha256": "cad21f53f456ba4ac09b918bddbf3221382be555626e8ae82bb21dc1b09fc02b",
+        "crate": null,
+        "symbol": "megawave all-nine initial failure",
+        "test_names": [],
+        "line_start": 25,
+        "line_end": 28
+      },
+      "superseded_by": "REA-E-0022"
+    },
+    {
+      "evidence_id": "REA-E-0022",
+      "family": "verification",
+      "row_refs": [
+        "P-05",
+        "T-03"
+      ],
+      "claim": "Recorded sequence: round 11 adaptive DGF fallback cleared the 8x8 3.5 B/tri failure; round 12 requalified fntc at 512; Wave A restored the 128x128 gate with recorded SSIM 0.98660 and 17.0845x at 3836 B. The next-wave brief records the nine-suite gate as 1 passed, 0 failed in 845.54 s on that host with median_tps 64375.8 and min 31275.4. This ledger did not re-run it and treats it as host-recorded, not GPU-rendering proof.",
+      "disposition": "recorded_result",
+      "status": "partial",
+      "authority": "derived",
+      "uncertainty": "medium",
+      "owner_id": "REA-O-VERIFICATION",
+      "source_ids": [
+        "REA-S-0018",
+        "REA-S-0046",
+        "REA-S-0047"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0004"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0004"
+      ],
+      "closure_gate": "Re-run the current suite from a clean checkout with hardware identity and store raw receipts; a TPS pass on one host is not a GPU draw proof.",
+      "target": {
+        "repo_path": "docs/design/continuum-tessera-next-wave-brief.md",
+        "file_sha256": "4315db06b020c598ce685b4450e01f6bc19b4a68dcdf8396080e1afc5a0239b8",
+        "crate": null,
+        "symbol": "S0 Wave A results",
+        "test_names": [],
+        "line_start": 28,
+        "line_end": 31
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0023",
+      "family": "verification",
+      "row_refs": [
+        "P-05",
+        "G6"
+      ],
+      "claim": "The completion report records that only release.yml existed, that several GPU tests return early without a device, and that the verifier can keep invariants_held true when the adapter is absent. This ledger's new workflow runs only static Python checks and adds no GPU job, so it does not close the required GPU gate.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "derived",
+      "uncertainty": "medium",
+      "owner_id": "REA-O-VERIFICATION",
+      "source_ids": [
+        "REA-S-0048",
+        "REA-S-0005",
+        "REA-S-0007"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0004"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0004"
+      ],
+      "closure_gate": "Add a required GPU runner job that fails on absent adapter, and a receipt distinguishing PASS, FAIL and SKIPPED_UNAVAILABLE.",
+      "target": {
+        "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
+        "file_sha256": "cad21f53f456ba4ac09b918bddbf3221382be555626e8ae82bb21dc1b09fc02b",
+        "crate": null,
+        "symbol": "P-05 test/CI gate row",
+        "test_names": [],
+        "line_start": 138,
+        "line_end": 138
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0024",
+      "family": "verification",
+      "row_refs": [
+        "T-03",
+        "P-05"
+      ],
+      "claim": "The Megawave Tessera suite builds an 8x8 dense grid with build_dense_grid_mesh(8, 8, ...) and calls push_meshlet_adaptive(-10, 3.5); the nine-suite test asserts receipt invariants and case counts, not a live renderer or hardware GPU receipt.",
+      "disposition": "partial_progress",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-VERIFICATION",
+      "source_ids": [
+        "REA-S-0017",
+        "REA-S-0026"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0002"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0002"
+      ],
+      "closure_gate": "Add the real main-view GPU draw gate separately; do not present the synthetic grid suite as a rendering receipt.",
+      "target": {
+        "repo_path": "crates/foreplay-verifier/src/megawave_suites.rs",
+        "file_sha256": "a079bb514cd558f496f82d7abca4f6cff1a9c25150ad6cd5719c72d8b33336ed",
+        "crate": "foreplay-verifier",
+        "symbol": "verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite",
+        "test_names": [
+          "megawave_all_nine_suites_pass_100_percent"
+        ],
+        "line_start": 1346,
+        "line_end": 1371
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0025",
+      "family": "matsynth",
+      "row_refs": [
+        "M-01"
+      ],
+      "claim": "The completion report records that MatsynthLayer::sample returned (albedo, normal, roughness, ao) and the Fernbank causal-tile adapter bound the third value as h and used it as height. Material.height was not consumed, so pre-fix relief captures were not height evidence. Round 1 records this defect fixed.",
+      "disposition": "recorded_result",
+      "status": "superseded",
+      "authority": "derived",
+      "uncertainty": "low",
+      "owner_id": "REA-O-MATSYNTH",
+      "source_ids": [
+        "REA-S-0049",
+        "REA-S-0050"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0006"
+      ],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Re-check the corrected height path and recapture relief; prior captures stay withdrawn.",
+      "target": {
+        "repo_path": "crates/foreplay-player/src/bin/fernbank_island/rt_proving_ground.rs",
+        "file_sha256": "88aa50bc45060153063aeba16a71afd0c594f60fadf481d65d5b0cbcd271ef33",
+        "crate": "foreplay-player",
+        "symbol": "MatsynthLayer::normalized_height_at",
+        "test_names": [
+          "matsynth_causal_tile_height_comes_from_material_height_not_roughness"
+        ],
+        "line_start": 1908,
+        "line_end": 1934
+      },
+      "superseded_by": "REA-E-0026"
+    },
+    {
+      "evidence_id": "REA-E-0026",
+      "family": "matsynth",
+      "row_refs": [
+        "M-01"
+      ],
+      "claim": "The Round 1 height fix makes normalized_height_at bilinearly sample self.material.height and normalise to its range; its doc comment says not to sample roughness as height. A regression test compares the 16x16 causal-tile heights against Material.height and asserts the fixture distinguishes the old roughness wiring.",
+      "disposition": "recorded_fix",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-MATSYNTH",
+      "source_ids": [
+        "REA-S-0051",
+        "REA-S-0052",
+        "REA-S-0050"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0006"
+      ],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Record the post-fix source-height error and slope correlation, and retract any remaining pre-fix relief claim.",
+      "target": {
+        "repo_path": "crates/foreplay-player/src/bin/fernbank_island/rt_proving_ground.rs",
+        "file_sha256": "88aa50bc45060153063aeba16a71afd0c594f60fadf481d65d5b0cbcd271ef33",
+        "crate": "foreplay-player",
+        "symbol": "MatsynthLayer::normalized_height_at",
+        "test_names": [
+          "matsynth_causal_tile_height_comes_from_material_height_not_roughness"
+        ],
+        "line_start": 1908,
+        "line_end": 1934
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0027",
+      "family": "matsynth",
+      "row_refs": [
+        "M-06"
+      ],
+      "claim": "The completion report records that MatSynth at its pinned revision (MPL-2.0) is a square-tile height-first generator: 120 presets (22 bark, 35 rock, 35 ground, 28 masonry), Material { n, size_m, albedo, height, rough }, normals from metric height, local horizon AO, masonry IDs and bake/micromesh proofs. Several proofs have no engine consumer.",
+      "disposition": "recorded_result",
+      "status": "partial",
+      "authority": "derived",
+      "uncertainty": "low",
+      "owner_id": "REA-O-MATSYNTH",
+      "source_ids": [
+        "REA-S-0053"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Retain this as a generator-strength finding, not a trim-sheet, texel-density or AAA-quality closure.",
+      "target": {
+        "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
+        "file_sha256": "cad21f53f456ba4ac09b918bddbf3221382be555626e8ae82bb21dc1b09fc02b",
+        "crate": null,
+        "symbol": "S6.1 what is real",
+        "test_names": [],
+        "line_start": 326,
+        "line_end": 326
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0028",
+      "family": "matsynth",
+      "row_refs": [
+        "M-03"
+      ],
+      "claim": "The completion report records the live causal path mapping 6-14 m tiles into 16x16 cells: rock at 14 m = 875 mm/texel, mud 10 m = 625 mm/texel, bark 6 m = 375 mm/texel, and 112.5 mm/texel at 1.8 m, against a rough 1-10 mm/texel hero range. This is one to three orders of magnitude too coarse for hero trim.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "derived",
+      "uncertainty": "low",
+      "owner_id": "REA-O-MATSYNTH",
+      "source_ids": [
+        "REA-S-0054"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0007"
+      ],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Compute per-triangle px/m from real UVs and world areas; target >=95% of triangles within +-5% of a chosen density and report exceptions.",
+      "target": {
+        "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
+        "file_sha256": "cad21f53f456ba4ac09b918bddbf3221382be555626e8ae82bb21dc1b09fc02b",
+        "crate": null,
+        "symbol": "S6.1 actual density",
+        "test_names": [],
+        "line_start": 330,
+        "line_end": 330
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0029",
+      "family": "matsynth",
+      "row_refs": [
+        "M-02",
+        "M-03"
+      ],
+      "claim": "TrimSheetSpec is a versioned data-only struct in foreplay-ir with format_version, asset_id, pixel and physical dimensions, optional target_px_per_m and ordered TrimSheetRegion records. The report records round 1 validation, UV-derived per-triangle texel-density contract and 12 passing tests; channel/mip metadata, seed-hash manifest, trim builder and artifact writer were not included at that point.",
+      "disposition": "partial_progress",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-MATSYNTH",
+      "source_ids": [
+        "REA-S-0055",
+        "REA-S-0056"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0007"
+      ],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Land channel/mip metadata, seed-hash manifest, the trim builder and artifact writer, then validate a real mesh UV set.",
+      "target": {
+        "repo_path": "crates/foreplay-ir/src/trim_sheet.rs",
+        "file_sha256": "5a0424c172686bde54bdd2e93db7b440d198aa2f1478a2ee13ab57a17eebf754",
+        "crate": "foreplay-ir",
+        "symbol": "TrimSheetSpec",
+        "test_names": [],
+        "line_start": 250,
+        "line_end": 281
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0030",
+      "family": "matsynth",
+      "row_refs": [
+        "M-02",
+        "M-05"
+      ],
+      "claim": "The baseline trim_sheet_manifest records a 3072x1536 atlas, 768 px/m (1.30 mm/texel), 12 regions, 4,718,592 covered pixels and 0 uncovered pixels. The completion report records all artifact SHA-256s match. It is a level-0 baseline only: no mip/gutter regeneration, POM or shadow bake, or external comparison is claimed.",
+      "disposition": "recorded_result",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-MATSYNTH",
+      "source_ids": [
+        "REA-S-0057",
+        "REA-S-0058",
+        "REA-S-0059"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Level-0 baseline only; add validated mip/gutter data and a real material render path before any relief or quality claim.",
+      "target": {
+        "repo_path": "docs/design/matsynth-trim-baseline-fixture/trim_sheet_manifest.json",
+        "file_sha256": "ca0750ec303d788a89751366c17ee3da91aae3649fd361473f002d3cda17f35d",
+        "crate": null,
+        "symbol": "atlas block evidence",
+        "test_names": [],
+        "line_start": 11,
+        "line_end": 20
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0031",
+      "family": "matsynth",
+      "row_refs": [
+        "M-05"
+      ],
+      "claim": "The mip/gutter audit records 12/12 regions with minimum border gap 0 px. The packed baseline has no safe cross-region bilinear sampling at any mip (padding >= 2^(M+1) fails for every region), and per-region mip tails are a CPU diagnostic, not a wired sampler.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "derived",
+      "uncertainty": "low",
+      "owner_id": "REA-O-MATSYNTH",
+      "source_ids": [
+        "REA-S-0060"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0008"
+      ],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Repack with the required gutter or wire per-region mip tails into the real sampler, then validate cross-chart bleed with a capture.",
+      "target": {
+        "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
+        "file_sha256": "cad21f53f456ba4ac09b918bddbf3221382be555626e8ae82bb21dc1b09fc02b",
+        "crate": null,
+        "symbol": "S6.8 round 8 gutter audit",
+        "test_names": [],
+        "line_start": 431,
+        "line_end": 431
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0032",
+      "family": "matsynth",
+      "row_refs": [
+        "G7"
+      ],
+      "claim": "The closure board records a dense-truth warning at the start of Wave C: height-regenerated normals fail the 6 degree p95 gate and T2/T3/T4 artefacts are absent. The board says no truth claim is allowed until a corrected or final-filter comparison exists.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "derived",
+      "uncertainty": "high",
+      "owner_id": "REA-O-MATSYNTH",
+      "source_ids": [
+        "REA-S-0061"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0006"
+      ],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Run a corrected or final-filter comparison, or record the limitation in the proof and plan without a truth claim.",
+      "target": {
+        "repo_path": "docs/design/continuum-tessera-closure-board.md",
+        "file_sha256": "0b6fe09df0088d07f259ff2934bb1d2cbbbec79d3fc842bbc245ca41ff4b2a0c",
+        "crate": null,
+        "symbol": "G7 dense-truth warning",
+        "test_names": [],
+        "line_start": 20,
+        "line_end": 20
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0033",
+      "family": "foil",
+      "row_refs": [
+        "M-04"
+      ],
+      "claim": "At pinned foil-core 0.2.0 (git rev 3a525785a23092b85a918e7f5a3b9a31217c319a) the report records an MIT licence, #![forbid(unsafe_code)], serde plus optional rayon and 70 passing local tests. The report calls foil a conditional GO for unwrap/density, not a trim-sheet system.",
+      "disposition": "recorded_result",
+      "status": "partial",
+      "authority": "derived",
+      "uncertainty": "low",
+      "owner_id": "REA-O-FOIL",
+      "source_ids": [
+        "REA-S-0062",
+        "REA-S-0063"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Adopt foil-core behind the engine adapter, add the MIT notice and keep the GPL Blender add-on outside runtime crates.",
+      "target": {
+        "repo_path": "Cargo.lock",
+        "file_sha256": "760582cb31a02a78611265f23e5ca64e9f17af714d2edf77f44ae774d98a9d42",
+        "crate": null,
+        "symbol": "foil-core 0.2.0",
+        "test_names": [],
+        "line_start": 1704,
+        "line_end": 1709
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0034",
+      "family": "foil",
+      "row_refs": [
+        "M-04"
+      ],
+      "claim": "The audit records a 4 m x 4 m, 128-triangle grid unwrapping to one 94.67% filled chart at 249.1 px/m with bit-identical repeat; Pack at 250 px/m succeeds while 300-512 px/m fail for 1-16 tiles because each island must fit wholly inside one 1024-grid tile. foil has no trim-band templates and its density CV is 0.0618 vs xatlas 0.0418.",
+      "disposition": "recorded_result",
+      "status": "open",
+      "authority": "derived",
+      "uncertainty": "low",
+      "owner_id": "REA-O-FOIL",
+      "source_ids": [
+        "REA-S-0062"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Use unwrap then Pack only when every chart is pre-cut to one tile; keep typed failure states and do not claim trim-band layout or uniform density.",
+      "target": {
+        "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
+        "file_sha256": "cad21f53f456ba4ac09b918bddbf3221382be555626e8ae82bb21dc1b09fc02b",
+        "crate": null,
+        "symbol": "foil conditional GO and measured limits",
+        "test_names": [],
+        "line_start": 334,
+        "line_end": 334
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0035",
+      "family": "foil",
+      "row_refs": [
+        "M-04"
+      ],
+      "claim": "foreplay-polyamour::uv_atlas exposes author_uv_unique_atlas and typed UvAtlasError including DensityDoesNotFit, UnsupportedPurpose and InputTooLarge; TrimSheetRepack is rejected. The report records 15 adapter tests passing and no foil types in the public API, and that the adapter is not yet wired to IR, EditorCommand, cook or a real bake.",
+      "disposition": "partial_progress",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-FOIL",
+      "source_ids": [
+        "REA-S-0064",
+        "REA-S-0065"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Wire the adapter into authoring/cook and run a real bake with a measured density contract; chart ids are diagnostic only, not persistent asset ids.",
+      "target": {
+        "repo_path": "crates/foreplay-polyamour/src/uv_atlas.rs",
+        "file_sha256": "2f98848a6961bd1c9d94db1b5019f93ee03fbbcab96b40c0878846eae80df3b7",
+        "crate": "foreplay-polyamour",
+        "symbol": "author_uv_unique_atlas",
+        "test_names": [],
+        "line_start": 253,
+        "line_end": 330
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0036",
+      "family": "foil",
+      "row_refs": [
+        "M-04"
+      ],
+      "claim": "The completion report records the licence constraints: MatSynth MPL-2.0, foil-core MIT (pin commit and add notice), foil Blender add-on GPL-3.0-or-later must not enter runtime crates, and no AC, Ubisoft, Epic or Houdini code or assets may be copied.",
+      "disposition": "constraint",
+      "status": "open",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-FOIL",
+      "source_ids": [
+        "REA-S-0066"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Keep the licence notice and pins in provenance records; review any external asset capture before it enters the repository.",
+      "target": {
+        "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
+        "file_sha256": "cad21f53f456ba4ac09b918bddbf3221382be555626e8ae82bb21dc1b09fc02b",
+        "crate": null,
+        "symbol": "S6.7 Licence and provenance",
+        "test_names": [],
+        "line_start": 419,
+        "line_end": 419
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0037",
+      "family": "ledger",
+      "row_refs": [
+        "G5"
+      ],
+      "claim": "The completion report cites Epic's Nanite and Niagara documentation for the statement that practical Nanite limits depend on instances, triangles, material complexity, output resolution and hardware. These URLs are recorded as external references only; this validator does not fetch them and no UE-baseline supersession claim is made.",
+      "disposition": "unverified",
+      "status": "unknown",
+      "authority": "inferred",
+      "uncertainty": "high",
+      "owner_id": "REA-O-LEDGER",
+      "source_ids": [
+        "REA-S-0067",
+        "REA-S-0068",
+        "REA-S-0069"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0010"
+      ],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Fetch and archive a dated, licence-reviewed snapshot with response hash before treating the URL text as verified evidence; otherwise keep it an external reference.",
+      "target": {
+        "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
+        "file_sha256": "cad21f53f456ba4ac09b918bddbf3221382be555626e8ae82bb21dc1b09fc02b",
+        "crate": null,
+        "symbol": "Epic Nanite/Niagara references",
+        "test_names": [],
+        "line_start": 198,
+        "line_end": 198
+      },
+      "superseded_by": null
+    }
+  ]
+}

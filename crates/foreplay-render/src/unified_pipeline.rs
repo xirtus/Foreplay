@@ -58,6 +58,7 @@ use crate::clustered_lighting::{
 };
 use crate::gpu_particles_advanced::{
     AdvancedParticleSimInput, AdvancedParticleSimOutput, AdvancedParticlesGpuRunner,
+    ParticleResidencyMetrics,
 };
 use crate::gpu_scratch::{
     CachedTexture2D, ComputeBinding, FNV1A_64_OFFSET, GpuAllocMetrics, GpuBufferPool, Texture2DKey,
@@ -3071,6 +3072,17 @@ impl UnifiedSceneRenderer {
         self.gpu.total_metrics()
     }
 
+    /// Cumulative instrumentation of the cached advanced-particle runner (`None` until a frame
+    /// carried `UnifiedRenderFrameInput::particles`). Distinguishes a resident seed from the
+    /// per-frame uploads/counter resets performed by the stateless oracle.
+    #[must_use]
+    pub fn particle_residency_metrics(&self) -> Option<ParticleResidencyMetrics> {
+        self.gpu
+            .particles_runner
+            .as_ref()
+            .map(AdvancedParticlesGpuRunner::residency_metrics)
+    }
+
     /// Borrow the GPU-resident cache holding G-buffer, depth, motion, and linear-HDR handles.
     #[inline]
     #[must_use]
@@ -3452,7 +3464,13 @@ impl UnifiedSceneRenderer {
                 let runner = self.gpu.particles_runner.get_or_insert_with(|| {
                     AdvancedParticlesGpuRunner::new(device, registry.native_wgpu_cache())
                 });
-                let p_out = runner.run(device, queue, part_in)?;
+                let p_out = if part_in.resident_state {
+                    // One authored initial state on the GPU: seed once, then step the resident
+                    // buffers in place (no per-frame particle/trail upload, no counter reset).
+                    runner.step_resident(device, queue, part_in)?
+                } else {
+                    runner.run(device, queue, part_in)?
+                };
                 let p_cnt = part_in.particles.len() as u32;
                 let cap = part_in.trail_capacity.clamp(2, 32);
                 let sections = part_in.ribbon_mesh.sections.clamp(1, cap - 1);

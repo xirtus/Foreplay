@@ -1,0 +1,168 @@
+{
+  "schema": "foreplay.rea-evidence-ledger.unknowns",
+  "schema_version": "1.0.0",
+  "records": [
+    {
+      "unknown_id": "REA-U-0001",
+      "question": "Which files belong to the full UE 5.9.0 CL 61469031 Nanite/Niagara source boundary, and what are their hashes? The report counts 61 Nanite shaders, 40 Nanite renderer files, 4,140 Niagara files, 551 NiagaraFluids files and 53/63 caching/Nanite files, but this seed does not enumerate or hash them.",
+      "status": "open",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Enumerate an authorized local UE 5.9.0 tree at CL 61469031; write path, line count, sha256 and disposition for every file in a committed manifest; do not commit UE source.",
+      "owner_id": "REA-O-LEDGER",
+      "claim_ids": [
+        "REA-E-0003"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0002",
+      "question": "No observed Tessera main-view runtime receipt exists: adapter/backend identity, actual API dispatch counts, GPU validation state, readback bytes and frame hashes for a real mesh through GPU cull, raster, resolve, present and a legacy control are unmeasured.",
+      "status": "open",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Run the chosen main-view Tessera slice on a named hardware adapter; attach command, adapter identity, dispatch counts, validation state and frame receipt.",
+      "owner_id": "REA-O-TESSERA",
+      "claim_ids": [
+        "REA-E-0005",
+        "REA-E-0006",
+        "REA-E-0007",
+        "REA-E-0010",
+        "REA-E-0011",
+        "REA-E-0012",
+        "REA-E-0024"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0003",
+      "question": "No observed persistent Continuum runtime plus renderer receipt exists: 100k/60 Hz GPU sim timing, steady-state zero readback, zero per-frame allocations and visible-pixel delta are unmeasured, and the unified particle input has no production producer.",
+      "status": "open",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Run the C-A slice; measure buffer writes, pipeline creation, map_and_wait and multi-step parity, and capture effect-off/on in the real unified view.",
+      "owner_id": "REA-O-CONTINUUM",
+      "claim_ids": [
+        "REA-E-0013",
+        "REA-E-0014",
+        "REA-E-0015",
+        "REA-E-0016",
+        "REA-E-0017",
+        "REA-E-0018",
+        "REA-E-0019"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0004",
+      "question": "VerificationReceipt exposes only suite_name, cases_executed and invariants_held; whether an absent GPU adapter can yield invariants_held=true and whether the new convergence-gates workflow has ever run are unproven.",
+      "status": "open",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Extend the receipt with adapter, skip reason, hardware flag and hashes; run the workflow on GitHub Actions and configure branch protection for job rea-evidence-ledger.",
+      "owner_id": "REA-O-VERIFICATION",
+      "claim_ids": [
+        "REA-E-0020",
+        "REA-E-0022",
+        "REA-E-0023"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0005",
+      "question": "The adaptive DGF exponent path is recorded only on the 8x8 grid (adaptive -7, 3.000 B/tri); a 1,000-mesh corpus with combined attribute-stream p99 bytes per triangle and quantised error has not been measured.",
+      "status": "open",
+      "severity": "medium",
+      "required_authority": "observed",
+      "next_probe": "Run a pinned 1,000-mesh corpus with combined DGF plus attribute streams and report p99 bytes per triangle, error and fallback counts.",
+      "owner_id": "REA-O-TESSERA",
+      "claim_ids": [
+        "REA-E-0008",
+        "REA-E-0009"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0006",
+      "question": "After the recorded height-lineage fix, corrected Gaussian relief is recorded as disagreeing with the HoloPrism reference (SSIM 0.8188, PSNR 17.36 dB), and height-regenerated normals are recorded as failing the 6 degree p95 gate with T2/T3/T4 absent.",
+      "status": "open",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Run a corrected/final-filter dense-truth comparison and record the open limitation; do not claim relief or height parity.",
+      "owner_id": "REA-O-MATSYNTH",
+      "claim_ids": [
+        "REA-E-0025",
+        "REA-E-0026",
+        "REA-E-0032"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0007",
+      "question": "Texel-density compliance is recorded only for authored atlas rectangles (12/12 at 768 px/m); no per-triangle UV-derived density report on a real baked mesh exists.",
+      "status": "open",
+      "severity": "medium",
+      "required_authority": "observed",
+      "next_probe": "Run the UV-density contract on a real mesh with UVs and report per-triangle p05, median, p95 and anisotropy.",
+      "owner_id": "REA-O-MATSYNTH",
+      "claim_ids": [
+        "REA-E-0028",
+        "REA-E-0029"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0008",
+      "question": "The 3072x1536 packed trim atlas has 0 px gutter for 12/12 regions and is unsafe for cross-region bilinear mip sampling; no consumer has validated a per-region mip-tail or repacked gutter with a real capture.",
+      "status": "open",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Repack with required padding or wire per-region mip tails into the real sampler and capture; verify no cross-chart bleed.",
+      "owner_id": "REA-O-MATSYNTH",
+      "claim_ids": [
+        "REA-E-0031"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0009",
+      "question": "This seed does not disposition every declared closure row: T-01..T-18, C-01..C-19, P-01..P-08 and M-01..M-13 are only sampled by the seeded claims; missing rows remain unknown rather than covered.",
+      "status": "open",
+      "severity": "medium",
+      "required_authority": "derived",
+      "next_probe": "Add one claim row per declared family row with owner, citation and unknown before claiming coverage.",
+      "owner_id": "REA-O-LEDGER",
+      "claim_ids": [
+        "REA-E-0001"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0010",
+      "question": "The two Epic documentation URLs are cited by the completion report but were not fetched or content-hashed by this validator; their exact text is an external reference, not ledger-verified evidence.",
+      "status": "open",
+      "severity": "low",
+      "required_authority": "observed",
+      "next_probe": "Fetch with an approved network snapshot, archive the URL response hash and date with licence review; keep it an external reference until then.",
+      "owner_id": "REA-O-LEDGER",
+      "claim_ids": [
+        "REA-E-0037"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0011",
+      "question": "The convergence-gates workflow is a repository file only: it was not executed by GitHub Actions in this session, and branch protection cannot be proven from repository contents.",
+      "status": "open",
+      "severity": "medium",
+      "required_authority": "observed",
+      "next_probe": "Push a branch, observe the rea-evidence-ledger check, then add it to branch protection required checks.",
+      "owner_id": "REA-O-LEDGER",
+      "claim_ids": [
+        "REA-E-0001",
+        "REA-E-0004"
+      ],
+      "resolution": null
+    }
+  ]
+}

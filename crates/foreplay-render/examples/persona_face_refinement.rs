@@ -645,18 +645,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // only authored sclera. Candidate: authored pupil + authored sclera
     // chroma, with the sclera RGB luminance scaled back to the v18 target
     // (our sclera_tint_rgb is a direct multiplier, unlike UE's tint input).
-    fn luma3(rgb: [f32; 3]) -> f32 {
-        0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
-    }
     let authored_sclera = eye_look.sclera_tint_rgb;
-    let v18_sclera = eye_look_v18.sclera_tint_rgb;
-    let v18_luma = luma3(v18_sclera);
-    let sclera_luma_gain = v18_luma / luma3(authored_sclera).max(1e-6);
-    let cal_sclera = [
-        authored_sclera[0] * sclera_luma_gain,
-        authored_sclera[1] * sclera_luma_gain,
-        authored_sclera[2] * sclera_luma_gain,
-    ];
+    let v18_luma = luma3(eye_look_v18.sclera_tint_rgb);
+    let (sclera_luma_gain, cal_sclera) =
+        calibrate_sclera_tint_to_luma(authored_sclera, eye_look_v18.sclera_tint_rgb);
     let eye_look_v38_pupil_only = PersonaEyeLookOverride {
         pupil_dilation: eye_look.pupil_dilation,
         ..eye_look_v18
@@ -3703,6 +3695,21 @@ fn look_iris_rgb(look: &MhpkgLookSpec) -> [f32; 3] {
     ]
 }
 
+/// Round 38 bounded sclera calibration: preserve the authored sclera tint
+/// chroma (R:G:B) but scale its Rec.709 luminance to the prior calibrated
+/// target. Our `sclera_tint_rgb` is a direct multiplier, whereas the UE tint
+/// input is not a direct screen-space gain, so absolute authored brightness
+/// is not comparable. Returns `(gain, calibrated_rgb)`.
+fn calibrate_sclera_tint_to_luma(authored: [f32; 3], target: [f32; 3]) -> (f32, [f32; 3]) {
+    let gain = luma3(target) / luma3(authored).max(1e-6);
+    let cal = [authored[0] * gain, authored[1] * gain, authored[2] * gain];
+    (gain, cal)
+}
+
+fn luma3(rgb: [f32; 3]) -> f32 {
+    0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+}
+
 /// Round 37 G4-4: transport the *authored* eye values (pupil dilation,
 /// limbal ring size/darkening, sclera tint, iris shadow-detail contrast) with
 /// the measured circular aperture and the round-14/18 geometry settings.
@@ -4479,5 +4486,16 @@ mod tests {
         assert!(uses_authored_teeth_atlas("eye-refined-v37-authored"));
         assert!(!uses_authored_teeth_atlas("eye-refined-v38-jaw-clay"));
         assert!(!uses_authored_teeth_atlas("eye-refined-v18"));
+    }
+    #[test]
+    fn round38_sclera_luma_calibration_preserves_chroma_and_gain() {
+        let authored = [0.878_124_9_f32, 0.837_268_05, 0.816_839_6];
+        let v18 = [0.55_f32, 0.47, 0.42];
+        let (gain, cal) = calibrate_sclera_tint_to_luma(authored, v18);
+        assert!((gain - 0.572_42).abs() < 2e-4);
+        assert!((luma3(cal) - luma3(v18)).abs() < 1e-5);
+        assert!((cal[0] / cal[1] - authored[0] / authored[1]).abs() < 1e-6);
+        assert!((cal[1] / cal[2] - authored[1] / authored[2]).abs() < 1e-6);
+        assert!(cal[0] > cal[1] && cal[1] > cal[2]);
     }
 }

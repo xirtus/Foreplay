@@ -1,0 +1,44 @@
+name: Convergence gates
+
+# Required-check candidate: mark the job "rea-evidence-ledger" as required in
+# branch protection. This workflow adds no GPU job; see
+# docs/ports/convergence/rea/README.md for the exact scope and caveats.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: convergence-gates-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rea-evidence-ledger:
+    name: REA evidence ledger (required)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate REA evidence ledger
+        run: python3 scripts/verify_rea_evidence_ledger.py
+      - name: Run ledger validator self-tests
+        run: python3 docs/ports/convergence/rea/test_ledger_validator.py
+      - name: Run deterministic gate wrapper
+        run: python3 docs/ports/convergence/rea/gate_wrapper.py --output "${{ runner.temp }}/rea-gate-receipt.json"
+      - name: Upload deterministic gate receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: rea-evidence-ledger-gate-receipt
+          path: ${{ runner.temp }}/rea-gate-receipt.json
+          if-no-files-found: error

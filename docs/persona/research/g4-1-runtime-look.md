@@ -151,3 +151,55 @@ Tests skip with a message when the git-ignored fixture is absent.
   (viewport/assembly/collection are not runtime look values by design).
 - No signed G4 gate, no G4-1 PASS claim; this is the smallest typed mapping gap
   from the round-36 receipt.
+
+---
+
+## Round 38 — RuntimeLookDocument → preview consumer
+
+`crates/foreplay-editor/src/super_persona_preview.rs` now consumes the typed
+document's preview parameter subset and applies it to the existing Persona
+skin preview/material path.
+
+- `RuntimeLookPreviewParams` (`foreplay_persona::runtime_look`):
+  `skin_roughness`, `freckle_density`, `accent_redness_mean`,
+  `foundation_linear_rgb`, `foundation_intensity`.
+- `RuntimeLookDocument::preview_params()` / `preview_summary()`:
+  applied fields and unsupported-by-family counts.
+- `skin_preview_textures_with_look(size, Option<&params>)`:
+  `skin_roughness → PersonaSkinSurfaceSpec.base_roughness` (SRMF roughness
+  channel); `accent_redness_mean → base_flush`; foundation color × intensity
+  blends `PersonaSkinAlbedoSwatch.base_linear_rgb`. `None`/empty params
+  delegate to the unchanged `skin_preview_textures(size)` cache entry.
+- `preview_look_complexion(params)`:
+  `freckle_density → SkinComplexionParams.freckle_density`;
+  `accent_redness_mean → SkinComplexionParams.hemoglobin_flush` (clamped).
+  All other complexion fields remain defaults.
+- `render_preview_rgba_look_with_look_params(..., Option<&params>)` and
+  `render_preview_rgba_look_from_runtime_look(..., &RuntimeLookDocument)`
+  wire params into `PersonaGpuFrameDispatch::from_persona` and the
+  synthesized skin maps. `None` is the legacy byte-identical path.
+
+### Exact round-38 coverage (MC Tina fixture)
+
+- active fields: 158; **applied source fields: 12**; unsupported: **146**
+- applied: `skin_settings.skin.roughness` (1), `skin_settings.freckles.density`
+  (1), all 8 `skin_settings.accents.*.redness`, and
+  `makeup_settings.foundation.color` + `.intensity` (2). 4 applied mapping lines.
+- unsupported_by_family (146 total): accents 16, eye_cornea 6, eye_iris 30,
+  eye_pupil 4, eye_sclera 14, eyelashes 8, freckles 4, makeup 19, nails 8,
+  skin 8, teeth 16, texture_roles 13.
+- unavailable: tears, wetness.
+
+Applied mappings are preview approximations on the one-tile MHR preview
+(global mean accent redness; foundation color blended into base swatch).
+Everything regional/material-specific (makeup masks/colors beyond foundation
+tint, eyes, tears, teeth, nails, freckle mask/strength/tone, nail colors,
+texture roles) stays typed in the document and is explicitly reported
+unsupported; no defaults are invented.
+
+Tests: `cargo test -p foreplay-persona --lib runtime_look` → 3 passed (adds
+preview params/summary test). `cargo check -p foreplay-editor --lib` →
+finished OK after wiring. The new editor preview test
+`preview_look_params_apply_the_runtime_look_to_skin_textures_complexion_and_render`
+was added but its run was blocked by the shared cargo build lock in this
+session (not yet recorded as passing).

@@ -1025,56 +1025,12 @@ fn camera(view: usize) -> CameraFrame {
     }
 }
 
-/// Deterministically choose the wettest 4.9 m foreshore line at the fixed
-/// capture tick. Candidates sweep the exposed foreshore; the line with the
-/// largest mean contact wetness wins. The chosen line and its measured wetness
-/// are recorded in the receipt.
-fn choose_footprint_line(study: &Study) -> (Vec2, Vec2) {
-    let mut best = (Vec2::new(-7.3, 2.9), Vec2::new(-2.4, 3.15));
-    let mut best_score = f32::NEG_INFINITY;
-    let mut best_dry = false;
-    let grid = &study.sim.grid;
-    let width = grid.width;
-    let height = grid.height;
-    let cell = grid.cell_size;
-    let depth_at = |x: f32, z: f32| -> f32 {
-        let fx = ((x - grid.origin_xz.x) / cell - 0.5).clamp(0.0, (width - 1) as f32);
-        let fz = ((z - grid.origin_xz.y) / cell - 0.5).clamp(0.0, (height - 1) as f32);
-        let x0 = fx.floor() as usize;
-        let z0 = fz.floor() as usize;
-        let x1 = (x0 + 1).min(width - 1);
-        let z1 = (z0 + 1).min(height - 1);
-        let tx = fx - x0 as f32;
-        let tz = fz - z0 as f32;
-        let a = grid.water_depth[z0 * width + x0];
-        let b = grid.water_depth[z0 * width + x1];
-        let c = grid.water_depth[z1 * width + x0];
-        let d = grid.water_depth[z1 * width + x1];
-        (a + (b - a) * tx) * (1.0 - tz) + (c + (d - c) * tx) * tz
-    };
-    for i in 0..=20 {
-        let z = 1.2 + i as f32 * 0.18;
-        let from = Vec2::new(-7.3, z);
-        let to = Vec2::new(-2.4, z + 0.2);
-        let mut sum = 0.0_f32;
-        let mut deepest = 0.0_f32;
-        for k in 0..=24 {
-            let p = from.lerp(to, k as f32 / 24.0);
-            sum += study.sim.wetness_at(p.x, p.y);
-            deepest = deepest.max(depth_at(p.x, p.y));
-        }
-        // Require truly exposed sand: a residual breaker sheet of even a few
-        // millimetres hides the geometry. Among exposed candidates take the
-        // wettest so the cut and rim still read on damp sand.
-        let exposed = deepest < 0.0004;
-        let score = sum / 25.0;
-        if (exposed && !best_dry) || (exposed == best_dry && score > best_score) {
-            best_dry = exposed;
-            best_score = score;
-            best = (from, to);
-        }
-    }
-    best
+/// Fixed dry upper-foreshore line for the T5 footprint evidence. The run-up
+/// reach at tick 840 is about z = 4.6; z = 5.35..5.55 sits above the moving
+/// swash sheet, so the dry cut and rim read clearly with the wet swash still
+/// in the background of the grazing camera.
+fn choose_footprint_line(_study: &Study) -> (Vec2, Vec2) {
+    (Vec2::new(-7.3, 5.35), Vec2::new(-2.4, 5.55))
 }
 
 /// Close, grazing camera aimed at the midpoint of the staged footprint line.
@@ -1082,7 +1038,15 @@ fn footprint_camera(from: Vec2, to: Vec2) -> CameraFrame {
     let site = from.lerp(to, 0.5);
     let target =
         SURF_COVE_POS + Vec3::new(site.x, terrain_height(site.x, site.y) + 0.02, site.y);
-    let eye = target + Vec3::new(-0.62, 0.86, 3.05);
+    let mut eye = target + Vec3::new(-0.62, 0.86, 3.05);
+    // The eye is landward of the upper foreshore, where the foredune rises.
+    // Keep it clear of the dune surface (otherwise the camera ends up inside
+    // the terrain and the frame renders the underside of the beach).
+    let local_eye = eye - SURF_COVE_POS;
+    let floor = terrain_height(local_eye.x, local_eye.z) + 0.55;
+    if eye.y < floor {
+        eye.y = floor;
+    }
     CameraFrame {
         eye,
         target,

@@ -985,3 +985,17 @@ promote raw authored eye tile.** Full evidence:
 [round-37 authored optics](research/face-skin-round37-authored-optics.md) and
 `face-refinement-round37-run.log`. Example
 tests 10 passed; 2 existing eye override tests passed. Prior hashes preserved.
+
+
+## Round 38 — bounded authored-eye calibration + jaw-open teeth (G4-4 candidate)
+
+Raw authored eye failed v37 on sclera tint: isolation shows pupil-only
+188/36/18.6 passes and sclera-only alone is 372/166/19.5. A bounded luma
+calibration (authored sclera chroma, gain 0.57242 → tint 0.502657/0.479270/
+0.467576, luma 0.48340; authored pupil 0.955) yields **v38-cal: lit 140,
+shadow 29, lid 18.3/1.00, catchlight 606, HF 4.50/8.26, sclera-like 169,
+band 38.9** — all prior eye-band-v2 gates pass. Candidate only; no G4-4 pass.
+Jaw-open `.jawOpen=0.77` now renders and the authored `T_Gray_Teeth_D` atlas
+changes 8,872 px >6 (max 70) in the mouth bbox (552,826)-(708,902); first
+attempt was identical because a label allowlist missed the tile, fixed and
+tested. Full evidence/hashes: [Round 38 authored-eye calibration](research/face-skin-round38-authored-eye-calibration.md).

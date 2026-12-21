@@ -505,6 +505,12 @@ pub struct AdvancedParticleSimInput {
     pub frame_index: u32,
     /// Opt-in synchronous CPU readback telemetry (`false` by default = zero per-frame CPU stall).
     pub debug_readback: bool,
+    /// When `true`, the cached unified-renderer consumer calls
+    /// [`AdvancedParticlesGpuRunner::step_resident`] instead of the stateless
+    /// [`AdvancedParticlesGpuRunner::run`] oracle. `particles` / `trail_ring` then carry the
+    /// authored **initial state**, uploaded once when the resident layout is seeded; later frames
+    /// upload only the per-step uniform/dynamics blocks and step the same GPU buffers in place.
+    pub resident_state: bool,
 }
 
 impl AdvancedParticleSimInput {
@@ -534,6 +540,7 @@ impl AdvancedParticleSimInput {
             child_cursor: 0,
             frame_index: 0,
             debug_readback: false,
+            resident_state: false,
         }
     }
 
@@ -541,6 +548,18 @@ impl AdvancedParticleSimInput {
     #[must_use]
     pub const fn with_debug_readback(mut self, enabled: bool) -> Self {
         self.debug_readback = enabled;
+        self
+    }
+
+    /// Mark this input as the seed of a persistent (GPU-resident) particle effect.
+    ///
+    /// The cached unified renderer then takes the stateful
+    /// [`AdvancedParticlesGpuRunner::step_resident`] path: the first frame uploads this initial
+    /// state, and later frames reuse the GPU-resident `pt_p` / `pt_tr` / `pt_cnt` buffers instead
+    /// of rewriting them from `self.particles`.
+    #[must_use]
+    pub const fn with_resident_state(mut self, enabled: bool) -> Self {
+        self.resident_state = enabled;
         self
     }
 }
@@ -1497,9 +1516,43 @@ pub fn step_advanced_particles_cpu(input: &AdvancedParticleSimInput) -> Advanced
     }
 }
 
+/// Cumulative instrumentation for the stateful (`step_resident`) particle path.
+///
+/// The counters make the persistence claim checkable: the stateless
+/// [`AdvancedParticlesGpuRunner::run`] oracle uploads the whole particle array and trail ring and
+/// zeroes the counters on every call, while
+/// [`AdvancedParticlesGpuRunner::step_resident`] performs those writes only when it seeds the
+/// resident state. `resident_steps` counts every resident dispatch (seed call included).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParticleResidencyMetrics {
+    /// Number of full `pt_p` CPU->GPU uploads (the whole particle array).
+    pub particle_state_uploads: u64,
+    /// Total bytes of those `pt_p` uploads.
+    pub particle_state_bytes_uploaded: u64,
+    /// Number of `pt_tr` (trail ring) CPU->GPU uploads.
+    pub trail_ring_uploads: u64,
+    /// Number of `pt_cnt` counter-buffer resets to zero.
+    pub counter_resets: u64,
+    /// Per-step uniform block (`pt_u`) uploads.
+    pub uniform_uploads: u64,
+    /// Resident-state seeds (first call, or particle count / trail layout changed).
+    pub resident_seeds: u64,
+    /// Dispatched resident steps (the seeding call counts as the first step).
+    pub resident_steps: u64,
+}
+
 /// Reusable cached GPU runner for Advanced Particles + Sub-Emitters + Ribbon Trails (0 allocs in steady state).
+///
+/// Two calling conventions share the same compiled pipelines and buffer pool:
+/// - [`Self::run`] / [`Self::run_with_readback`]: **stateless oracle**, re-uploads the whole
+///   `input.particles` / `input.trail_ring` state and resets the counters on every call (the
+///   behaviour existing callers and CPU-parity tests rely on).
+/// - [`Self::step_resident`] / [`Self::step_resident_with_readback`]: **stateful GPU-resident
+///   step**. The first call (the seed) uploads the authored initial state once; later calls only
+///   write the per-step uniform/dynamics blocks and dispatch the same in-place compute kernels,
+///   so `pt_p` / `pt_tr` / `pt_cnt` are neither re-uploaded nor zeroed.
 #[derive(Debug)]
-pub(crate) struct AdvancedParticlesGpuRunner {
+pub struct AdvancedParticlesGpuRunner {
     bgl: wgpu::BindGroupLayout,
     trail_bgl: wgpu::BindGroupLayout,
     step_pipe: wgpu::ComputePipeline,
@@ -1509,10 +1562,13 @@ pub(crate) struct AdvancedParticlesGpuRunner {
     trail_ring_scratch: Vec<[f32; 4]>,
     empty_events_scratch: Vec<GpuSpawnEvent>,
     has_dispatched: bool,
+    residency: ParticleResidencyMetrics,
+    /// `(particle_count, trail_capacity, ribbon_sections)` of the seeded resident state.
+    resident_layout: Option<(usize, u32, u32)>,
 }
 
 impl AdvancedParticlesGpuRunner {
-    pub(crate) fn new(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>) -> Self {
+    pub fn new(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>) -> Self {
         use ComputeBinding as B;
         let bgl = create_compute_bgl(
             device,
@@ -1565,11 +1621,19 @@ impl AdvancedParticlesGpuRunner {
             trail_ring_scratch: Vec::new(),
             empty_events_scratch: Vec::new(),
             has_dispatched: false,
+            residency: ParticleResidencyMetrics::default(),
+            resident_layout: None,
         }
     }
 
-    pub(crate) fn metrics(&self) -> GpuAllocMetrics {
+    pub fn metrics(&self) -> GpuAllocMetrics {
         self.pool.metrics()
+    }
+
+    /// Cumulative residency instrumentation (uploads, counter resets, resident steps).
+    #[must_use]
+    pub const fn residency_metrics(&self) -> ParticleResidencyMetrics {
+        self.residency
     }
 
     /// Direct read-only access to the GPU-resident particle storage buffer (`pt_p`).
@@ -1595,7 +1659,7 @@ impl AdvancedParticlesGpuRunner {
 
     /// Dispatch the 3-pass advanced GPU particle pipeline with ZERO mandatory CPU readback stalls
     /// unless `input.debug_readback` is explicitly set to `true`.
-    pub(crate) fn run(
+    pub fn run(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -1605,7 +1669,7 @@ impl AdvancedParticlesGpuRunner {
     }
 
     /// Explicitly opt into synchronous CPU readback telemetry (`map_and_wait_read_buffers`).
-    pub(crate) fn run_with_readback(
+    pub fn run_with_readback(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -1614,12 +1678,80 @@ impl AdvancedParticlesGpuRunner {
         self.run_inner(device, queue, input, true)
     }
 
+    /// **Stateful GPU-resident step** (no mandatory CPU readback).
+    ///
+    /// The first call for a given `(particle_count, trail_capacity, ribbon_sections)` layout is
+    /// the seed: the authored `input.particles` and `input.trail_ring` are uploaded once and the
+    /// counters are zeroed. Every later call uploads only the per-step uniform and dynamics
+    /// blocks (`pt_u`, attractors/colliders) and dispatches the same in-place compute kernels;
+    /// the particle state, trail ring and counters stay on the GPU and are never re-written from
+    /// the CPU. A changed layout (or a fresh runner) seeds again.
+    ///
+    /// The persistent path currently supports `sub_emitter == None` only: per-step sub-emitter
+    /// event consumption needs per-step counter semantics that this slice does not implement
+    /// (`run` / `run_with_readback` remain the sub-emitter parity oracle).
+    pub fn step_resident(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        input: &AdvancedParticleSimInput,
+    ) -> Result<AdvancedParticleSimOutput, RenderHardwareError> {
+        self.step_resident_inner(device, queue, input, false)
+    }
+
+    /// Stateful GPU-resident step with an explicit synchronous readback
+    /// (`map_and_wait_read_buffers`, for parity / determinism harnesses only).
+    pub fn step_resident_with_readback(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        input: &AdvancedParticleSimInput,
+    ) -> Result<AdvancedParticleSimOutput, RenderHardwareError> {
+        self.step_resident_inner(device, queue, input, true)
+    }
+
+    fn step_resident_inner(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        input: &AdvancedParticleSimInput,
+        readback: bool,
+    ) -> Result<AdvancedParticleSimOutput, RenderHardwareError> {
+        if input.sub_emitter.is_some() {
+            return Err(RenderHardwareError::Execution(
+                "step_resident: persistent sub-emitter event consumption is not implemented; use the stateless oracle".into(),
+            ));
+        }
+        let cap = input.trail_capacity.clamp(2, 32);
+        let sections = input.ribbon_mesh.sections.clamp(1, cap - 1);
+        let layout = (input.particles.len(), cap, sections);
+        let seed = self.resident_layout != Some(layout);
+        if seed {
+            self.resident_layout = Some(layout);
+            self.residency.resident_seeds += 1;
+        }
+        self.dispatch_inner(device, queue, input, readback, Some(seed))
+    }
+
     fn run_inner(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         input: &AdvancedParticleSimInput,
         readback: bool,
+    ) -> Result<AdvancedParticleSimOutput, RenderHardwareError> {
+        self.dispatch_inner(device, queue, input, readback, None)
+    }
+
+    /// Shared encoder for the stateless oracle (`resident = None`) and the stateful path
+    /// (`resident = Some(seed_this_call)`).
+    fn dispatch_inner(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        input: &AdvancedParticleSimInput,
+        readback: bool,
+        resident: Option<bool>,
     ) -> Result<AdvancedParticleSimOutput, RenderHardwareError> {
         let t0 = Instant::now();
         let u = input.to_uniforms();
@@ -1657,12 +1789,21 @@ impl AdvancedParticlesGpuRunner {
         let cnt_bytes = std::mem::size_of::<SimCounters>();
 
         let rw_src = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
+        // Stateless oracle and resident seed: rewrite the CPU-owned state. Resident non-seed
+        // step: only the small per-step parameter blocks below are uploaded.
+        let upload_state = !matches!(resident, Some(false));
         self.pool
             .write_pod(device, queue, "pt_u", &u, wgpu::BufferUsages::UNIFORM);
-        self.pool
-            .write_slice(device, queue, "pt_p", particles_slice, rw_src);
-        self.pool
-            .write_slice(device, queue, "pt_tr", &self.trail_ring_scratch, rw_src);
+        self.residency.uniform_uploads += 1;
+        if upload_state {
+            self.pool
+                .write_slice(device, queue, "pt_p", particles_slice, rw_src);
+            self.residency.particle_state_uploads += 1;
+            self.residency.particle_state_bytes_uploaded += p_bytes as u64;
+            self.pool
+                .write_slice(device, queue, "pt_tr", &self.trail_ring_scratch, rw_src);
+            self.residency.trail_ring_uploads += 1;
+        }
         self.pool.write_slice(
             device,
             queue,
@@ -1691,15 +1832,18 @@ impl AdvancedParticlesGpuRunner {
             &scalar_data,
             wgpu::BufferUsages::STORAGE,
         );
-        self.pool.write_slice(
-            device,
-            queue,
-            "pt_ev",
-            &self.empty_events_scratch,
-            wgpu::BufferUsages::STORAGE,
-        );
-        self.pool
-            .write_pod(device, queue, "pt_cnt", &SimCounters::default(), rw_src);
+        if upload_state {
+            self.pool.write_slice(
+                device,
+                queue,
+                "pt_ev",
+                &self.empty_events_scratch,
+                wgpu::BufferUsages::STORAGE,
+            );
+            self.pool
+                .write_pod(device, queue, "pt_cnt", &SimCounters::default(), rw_src);
+            self.residency.counter_resets += 1;
+        }
         self.pool.ensure_storage(
             device,
             "pt_ribbon",
@@ -1777,6 +1921,9 @@ impl AdvancedParticlesGpuRunner {
         }
         enc.submit(queue);
         self.has_dispatched = true;
+        if resident.is_some() {
+            self.residency.resident_steps += 1;
+        }
 
         if !readback {
             return Ok(AdvancedParticleSimOutput {

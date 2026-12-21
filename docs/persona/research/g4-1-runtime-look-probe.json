@@ -96,5 +96,40 @@
     "G4-2 channel contract",
     "G4-4 render receipt",
     "G4 pass"
-  ]
+  ],
+  "round38_preview_consumer": {
+    "params": [
+      "skin_roughness",
+      "freckle_density",
+      "accent_redness_mean",
+      "foundation_linear_rgb",
+      "foundation_intensity"
+    ],
+    "applied_source_fields": 12,
+    "applied": [
+      "skin_settings.skin.roughness",
+      "skin_settings.freckles.density",
+      "8x skin_settings.accents.*.redness",
+      "makeup_settings.foundation.color",
+      "makeup_settings.foundation.intensity"
+    ],
+    "unsupported_source_fields": 146,
+    "unsupported_by_family": {
+      "accents": 16,
+      "eye_cornea": 6,
+      "eye_iris": 30,
+      "eye_pupil": 4,
+      "eye_sclera": 14,
+      "eyelashes": 8,
+      "freckles": 4,
+      "makeup": 19,
+      "nails": 8,
+      "skin": 8,
+      "teeth": 16,
+      "texture_roles": 13
+    },
+    "consumer": "foreplay-editor super_persona_preview: skin_preview_textures_with_look, preview_look_complexion, render_preview_rgba_look_with_look_params, render_preview_rgba_look_from_runtime_look",
+    "legacy_default": "None/empty params delegates to unchanged skin_preview_textures cache and SkinComplexionParams::default",
+    "tests": "runtime_look 3 passed; editor lib check OK; editor preview look test added but run blocked by shared cargo lock"
+  }
 }

@@ -1,0 +1,311 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://foreplay.local/schemas/continuum-tessera-rea-ledger-1.0.0.json",
+  "title": "Foreplay continuum/tessera REA evidence ledger seed (ledger-local schema)",
+  "description": "Ledger-local citation records. These REA-E/REA-U ids are NOT REA exported ev_/unk_ evidence ids and must not be represented as such.",
+  "$defs": {
+    "repo_file_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_id", "kind", "disposition", "title", "pin",
+        "path", "line_start", "line_end", "sha256", "excerpt_sha256"
+      ],
+      "properties": {
+        "source_id": {"type": "string", "pattern": "^REA-S-[0-9]{4}$"},
+        "kind": {"const": "repo_file"},
+        "disposition": {"const": "read"},
+        "title": {"type": "string", "minLength": 3},
+        "note": {"type": "string", "minLength": 3},
+        "pin": {"const": "worktree"},
+        "path": {"type": "string", "minLength": 1},
+        "line_start": {"type": "integer", "minimum": 1},
+        "line_end": {"type": "integer", "minimum": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "excerpt_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "url_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_id", "kind", "disposition", "title", "url", "checked_at",
+        "retrieval", "note"
+      ],
+      "properties": {
+        "source_id": {"type": "string", "pattern": "^REA-S-[0-9]{4}$"},
+        "kind": {"const": "url"},
+        "disposition": {"const": "external_reference"},
+        "title": {"type": "string", "minLength": 3},
+        "url": {"type": "string", "pattern": "^https://"},
+        "checked_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+        "retrieval": {"const": "not_fetched"},
+        "note": {"type": "string", "minLength": 10}
+      }
+    },
+    "source": {
+      "oneOf": [
+        {"$ref": "#/$defs/repo_file_source"},
+        {"$ref": "#/$defs/url_source"}
+      ]
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo_path", "file_sha256", "crate", "symbol",
+        "test_names", "line_start", "line_end"
+      ],
+      "properties": {
+        "repo_path": {"type": "string", "minLength": 1},
+        "file_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "crate": {"type": ["string", "null"]},
+        "symbol": {"type": "string", "minLength": 1},
+        "test_names": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "line_start": {"type": "integer", "minimum": 1},
+        "line_end": {"type": "integer", "minimum": 1}
+      }
+    },
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evidence_id", "family", "row_refs", "claim", "disposition",
+        "status", "authority", "uncertainty", "owner_id", "source_ids",
+        "contradicting_source_ids", "unknown_ids", "gate_ids",
+        "closure_gate", "target"
+      ],
+      "properties": {
+        "evidence_id": {"type": "string", "pattern": "^REA-E-[0-9]{4}$"},
+        "family": {"enum": ["ledger", "tessera", "continuum", "verification", "matsynth", "foil"]},
+        "row_refs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^((T|C|P|M)-[0-9]{2}|G[1-9])$"}
+        },
+        "claim": {"type": "string", "minLength": 20},
+        "disposition": {
+          "enum": [
+            "confirmed_gap", "partial_progress", "recorded_fix",
+            "recorded_result", "constraint", "unverified"
+          ]
+        },
+        "status": {"enum": ["open", "partial", "closed", "verified", "unknown", "superseded"]},
+        "authority": {"enum": ["observed", "derived", "inferred"]},
+        "uncertainty": {"enum": ["low", "medium", "high"]},
+        "owner_id": {"type": "string", "pattern": "^REA-O-[A-Z0-9-]+$"},
+        "source_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^REA-S-[0-9]{4}$"}
+        },
+        "contradicting_source_ids": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^REA-S-[0-9]{4}$"}
+        },
+        "unknown_ids": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^REA-U-[0-9]{4}$"}
+        },
+        "gate_ids": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^REA-G-[0-9]{4}$"}
+        },
+        "closure_gate": {"type": "string", "minLength": 10},
+        "superseded_by": {"type": ["string", "null"], "pattern": "^REA-E-[0-9]{4}$"},
+        "note": {"type": "string", "minLength": 3},
+        "target": {"$ref": "#/$defs/target"}
+      }
+    },
+    "unknown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unknown_id", "question", "status", "severity", "required_authority",
+        "next_probe", "owner_id", "claim_ids", "resolution"
+      ],
+      "properties": {
+        "unknown_id": {"type": "string", "pattern": "^REA-U-[0-9]{4}$"},
+        "question": {"type": "string", "minLength": 20},
+        "status": {"enum": ["open", "investigating", "blocked", "resolved", "withdrawn"]},
+        "severity": {"enum": ["low", "medium", "high", "critical"]},
+        "required_authority": {"enum": ["observed", "derived", "inferred"]},
+        "next_probe": {"type": "string", "minLength": 10},
+        "owner_id": {"type": "string", "pattern": "^REA-O-[A-Z0-9-]+$"},
+        "claim_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^REA-E-[0-9]{4}$"}
+        },
+        "resolution": {"type": ["string", "null"]},
+        "note": {"type": "string", "minLength": 3}
+      }
+    },
+    "owner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owner_id", "name", "lane", "scope", "paths"],
+      "properties": {
+        "owner_id": {"type": "string", "pattern": "^REA-O-[A-Z0-9-]+$"},
+        "name": {"type": "string", "minLength": 3},
+        "lane": {"type": "string", "minLength": 1},
+        "scope": {"type": "string", "minLength": 10},
+        "paths": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "hardware": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["adapter", "backend", "device_type"],
+      "properties": {
+        "adapter": {"type": "string", "minLength": 1},
+        "backend": {"type": "string", "minLength": 1},
+        "device_type": {"type": "string", "minLength": 1}
+      }
+    },
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gate_id", "name", "kind", "status", "command", "claim_ids",
+        "required", "hardware_required", "hardware", "skip_reason", "receipt"
+      ],
+      "properties": {
+        "gate_id": {"type": "string", "pattern": "^REA-G-[0-9]{4}$"},
+        "name": {"type": "string", "minLength": 3},
+        "kind": {"enum": ["ledger_validation", "test", "runtime", "perf", "visual", "ci", "external_reference"]},
+        "status": {"enum": ["pass", "fail", "skipped-unavailable", "not-run"]},
+        "command": {"type": ["string", "null"]},
+        "claim_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^REA-E-[0-9]{4}$"}
+        },
+        "required": {"type": "boolean"},
+        "hardware_required": {"type": "boolean"},
+        "hardware": {
+          "oneOf": [
+            {"$ref": "#/$defs/hardware"},
+            {"type": "null"}
+          ]
+        },
+        "skip_reason": {"type": ["string", "null"]},
+        "receipt": {"type": "string", "minLength": 3},
+        "note": {"type": "string", "minLength": 3}
+      }
+    },
+    "file_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "record_count": {"type": "integer", "minimum": 0}
+      }
+    },
+    "manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema", "schema_version", "ledger_id", "title", "created", "scope",
+        "authority", "pin", "files", "coverage", "required_gate_ids", "ci"
+      ],
+      "properties": {
+        "schema": {"const": "foreplay.rea-evidence-ledger.manifest"},
+        "schema_version": {"const": "1.0.0"},
+        "ledger_id": {"type": "string", "minLength": 3},
+        "title": {"type": "string", "minLength": 10},
+        "created": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+        "scope": {"type": "string", "minLength": 20},
+        "authority": {"type": "string", "minLength": 20},
+        "pin": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository_base_commit", "repository_base_commit_short",
+            "worktree_clean_at_snapshot", "dirty_source_paths", "ue_reference"
+          ],
+          "properties": {
+            "repository_base_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+            "repository_base_commit_short": {"type": "string", "pattern": "^[0-9a-f]{7,12}$"},
+            "worktree_clean_at_snapshot": {"type": "boolean"},
+            "dirty_source_paths": {"type": "array", "items": {"type": "string", "minLength": 1}},
+            "ue_reference": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["version", "changelist", "branch", "present_in_repository"],
+              "properties": {
+                "version": {"type": "string", "minLength": 1},
+                "changelist": {"type": "string", "minLength": 1},
+                "branch": {"type": "string", "minLength": 1},
+                "present_in_repository": {"const": false}
+              }
+            }
+          }
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sources", "claims", "unknowns", "owners", "gates", "schema"],
+          "properties": {
+            "sources": {"$ref": "#/$defs/file_ref"},
+            "claims": {"$ref": "#/$defs/file_ref"},
+            "unknowns": {"$ref": "#/$defs/file_ref"},
+            "owners": {"$ref": "#/$defs/file_ref"},
+            "gates": {"$ref": "#/$defs/file_ref"},
+            "schema": {"$ref": "#/$defs/file_ref"}
+          }
+        },
+        "coverage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["family_min_claims", "required_row_refs", "full_row_ledger_complete"],
+          "properties": {
+            "family_min_claims": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["ledger", "tessera", "continuum", "verification", "matsynth", "foil"],
+              "properties": {
+                "ledger": {"type": "integer", "minimum": 1},
+                "tessera": {"type": "integer", "minimum": 1},
+                "continuum": {"type": "integer", "minimum": 1},
+                "verification": {"type": "integer", "minimum": 1},
+                "matsynth": {"type": "integer", "minimum": 1},
+                "foil": {"type": "integer", "minimum": 1}
+              }
+            },
+            "required_row_refs": {
+              "type": "array",
+              "minItems": 1,
+              "items": {"type": "string", "pattern": "^((T|C|P|M)-[0-9]{2}|G[1-9])$"}
+            },
+            "full_row_ledger_complete": {"const": false}
+          }
+        },
+        "required_gate_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^REA-G-[0-9]{4}$"}
+        },
+        "ci": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "workflow", "workflow_name", "required_job_name",
+            "validator", "wrapper", "validator_command", "wrapper_command"
+          ],
+          "properties": {
+            "workflow": {"type": "string", "minLength": 1},
+            "workflow_name": {"type": "string", "minLength": 1},
+            "required_job_name": {"type": "string", "minLength": 1},
+            "validator": {"type": "string", "minLength": 1},
+            "wrapper": {"type": "string", "minLength": 1},
+            "validator_command": {"type": "string", "minLength": 1},
+            "wrapper_command": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    }
+  }
+}
