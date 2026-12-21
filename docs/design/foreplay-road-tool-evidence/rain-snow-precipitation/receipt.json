@@ -1,0 +1,316 @@
+{
+  "adapter": "Apple M5",
+  "backend": "Metal",
+  "device_type": "IntegratedGpu",
+  "driver": "",
+  "fixed_time_s": 5.25,
+  "pass": "foreplay_render::precipitation::PrecipitationPass",
+  "render_order": "after opaque composite, before transparent water; depth-tested against main_depth with no depth write",
+  "resolution_px": [
+    1440,
+    900
+  ],
+  "shots": [
+    {
+      "active_counts": {
+        "rain": 0,
+        "snow": 0,
+        "snow_near_shell": 0
+      },
+      "camera": {
+        "eye_m": [
+          7.5,
+          2.85,
+          5.0
+        ],
+        "far_m": 280.0,
+        "near_m": 0.12,
+        "target_m": [
+          -2.5,
+          4.0,
+          -24.5
+        ],
+        "vertical_fov_deg": 53.0
+      },
+      "capture_wall_ms": 254.975709,
+      "draw_calls": 0,
+      "frame": "winter-snow-control.png",
+      "pixel_fingerprint_fnv1a64": "e0366bea12c6247f",
+      "season": "winter",
+      "snow_lod_counts_before_viewport_cull": {
+        "branch": 0,
+        "hero": 0,
+        "splat": 0,
+        "star": 0
+      },
+      "time_s": 5.25,
+      "weather": {
+        "max_rain_particles": 48000,
+        "max_snow_particles": 72000,
+        "rain_extent_m": 36.0,
+        "rain_intensity": 0.0,
+        "shutter_s": 0.020833334,
+        "snow_extent_m": 32.0,
+        "snow_intensity": 0.0,
+        "snow_near_extent_m": 5.0,
+        "snow_near_fraction": 0.08,
+        "wind_mps": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "active_counts": {
+        "rain": 0,
+        "snow": 68400,
+        "snow_near_shell": 5472
+      },
+      "camera": {
+        "eye_m": [
+          7.5,
+          2.85,
+          5.0
+        ],
+        "far_m": 280.0,
+        "near_m": 0.12,
+        "target_m": [
+          -2.5,
+          4.0,
+          -24.5
+        ],
+        "vertical_fov_deg": 53.0
+      },
+      "capture_wall_ms": 233.897416,
+      "draw_calls": 1,
+      "frame": "winter-snow.png",
+      "pixel_fingerprint_fnv1a64": "0a2acb3078f80b40",
+      "season": "winter",
+      "snow_lod_counts_before_viewport_cull": {
+        "branch": 2703,
+        "hero": 972,
+        "splat": 26312,
+        "star": 4240
+      },
+      "time_s": 5.25,
+      "weather": {
+        "max_rain_particles": 48000,
+        "max_snow_particles": 72000,
+        "rain_extent_m": 36.0,
+        "rain_intensity": 0.0,
+        "shutter_s": 0.020833334,
+        "snow_extent_m": 32.0,
+        "snow_intensity": 0.95,
+        "snow_near_extent_m": 5.0,
+        "snow_near_fraction": 0.08,
+        "wind_mps": [
+          4.2,
+          0.0,
+          2.05
+        ]
+      }
+    },
+    {
+      "active_counts": {
+        "rain": 0,
+        "snow": 68400,
+        "snow_near_shell": 5472
+      },
+      "camera": {
+        "eye_m": [
+          2.8,
+          2.84,
+          -7.9
+        ],
+        "far_m": 280.0,
+        "near_m": 0.12,
+        "target_m": [
+          -3.15,
+          3.15,
+          -22.9
+        ],
+        "vertical_fov_deg": 50.0
+      },
+      "capture_wall_ms": 160.53787499999999,
+      "draw_calls": 1,
+      "frame": "winter-snow-close.png",
+      "pixel_fingerprint_fnv1a64": "b37006c615aea180",
+      "season": "winter",
+      "snow_lod_counts_before_viewport_cull": {
+        "branch": 2886,
+        "hero": 1068,
+        "splat": 25446,
+        "star": 4584
+      },
+      "time_s": 5.25,
+      "weather": {
+        "max_rain_particles": 48000,
+        "max_snow_particles": 72000,
+        "rain_extent_m": 36.0,
+        "rain_intensity": 0.0,
+        "shutter_s": 0.020833334,
+        "snow_extent_m": 32.0,
+        "snow_intensity": 0.95,
+        "snow_near_extent_m": 5.0,
+        "snow_near_fraction": 0.08,
+        "wind_mps": [
+          4.2,
+          0.0,
+          2.05
+        ]
+      }
+    },
+    {
+      "active_counts": {
+        "rain": 10560,
+        "snow": 56160,
+        "snow_near_shell": 4493
+      },
+      "camera": {
+        "eye_m": [
+          2.8,
+          2.84,
+          -7.9
+        ],
+        "far_m": 280.0,
+        "near_m": 0.12,
+        "target_m": [
+          -3.15,
+          3.15,
+          -22.9
+        ],
+        "vertical_fov_deg": 50.0
+      },
+      "capture_wall_ms": 283.712083,
+      "draw_calls": 2,
+      "frame": "winter-sleet.png",
+      "pixel_fingerprint_fnv1a64": "f55c0ddf5cc3cccb",
+      "season": "winter",
+      "snow_lod_counts_before_viewport_cull": {
+        "branch": 2347,
+        "hero": 890,
+        "splat": 20918,
+        "star": 3767
+      },
+      "time_s": 5.25,
+      "weather": {
+        "max_rain_particles": 48000,
+        "max_snow_particles": 72000,
+        "rain_extent_m": 36.0,
+        "rain_intensity": 0.22,
+        "shutter_s": 0.020833334,
+        "snow_extent_m": 32.0,
+        "snow_intensity": 0.78,
+        "snow_near_extent_m": 5.0,
+        "snow_near_fraction": 0.08,
+        "wind_mps": [
+          4.2,
+          0.0,
+          2.05
+        ]
+      }
+    },
+    {
+      "active_counts": {
+        "rain": 0,
+        "snow": 0,
+        "snow_near_shell": 0
+      },
+      "camera": {
+        "eye_m": [
+          7.5,
+          2.85,
+          5.0
+        ],
+        "far_m": 280.0,
+        "near_m": 0.12,
+        "target_m": [
+          -2.5,
+          4.0,
+          -24.5
+        ],
+        "vertical_fov_deg": 53.0
+      },
+      "capture_wall_ms": 503.26916600000004,
+      "draw_calls": 0,
+      "frame": "summer-rain-control.png",
+      "pixel_fingerprint_fnv1a64": "ef815d038ec1b0ab",
+      "season": "summer",
+      "snow_lod_counts_before_viewport_cull": {
+        "branch": 0,
+        "hero": 0,
+        "splat": 0,
+        "star": 0
+      },
+      "time_s": 5.25,
+      "weather": {
+        "max_rain_particles": 48000,
+        "max_snow_particles": 72000,
+        "rain_extent_m": 36.0,
+        "rain_intensity": 0.0,
+        "shutter_s": 0.020833334,
+        "snow_extent_m": 32.0,
+        "snow_intensity": 0.0,
+        "snow_near_extent_m": 5.0,
+        "snow_near_fraction": 0.08,
+        "wind_mps": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "active_counts": {
+        "rain": 45600,
+        "snow": 0,
+        "snow_near_shell": 0
+      },
+      "camera": {
+        "eye_m": [
+          7.5,
+          2.85,
+          5.0
+        ],
+        "far_m": 280.0,
+        "near_m": 0.12,
+        "target_m": [
+          -2.5,
+          4.0,
+          -24.5
+        ],
+        "vertical_fov_deg": 53.0
+      },
+      "capture_wall_ms": 232.311667,
+      "draw_calls": 1,
+      "frame": "summer-rain.png",
+      "pixel_fingerprint_fnv1a64": "8058267776da03fc",
+      "season": "summer",
+      "snow_lod_counts_before_viewport_cull": {
+        "branch": 0,
+        "hero": 0,
+        "splat": 0,
+        "star": 0
+      },
+      "time_s": 5.25,
+      "weather": {
+        "max_rain_particles": 48000,
+        "max_snow_particles": 72000,
+        "rain_extent_m": 36.0,
+        "rain_intensity": 0.95,
+        "shutter_s": 0.020833334,
+        "snow_extent_m": 32.0,
+        "snow_intensity": 0.0,
+        "snow_near_extent_m": 5.0,
+        "snow_near_fraction": 0.08,
+        "wind_mps": [
+          3.8,
+          0.0,
+          1.75
+        ]
+      }
+    }
+  ],
+  "shutter_s": 0.020833334
+}

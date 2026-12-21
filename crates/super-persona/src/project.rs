@@ -13,6 +13,7 @@ use foreplay_persona::dna_v28::{
 };
 use foreplay_persona::dna_v28_eval::{DnaV28Capabilities, DnaV28ControlLayout, DnaV28Evaluator};
 use foreplay_persona::humanoit_macro::HumanoitMacroState;
+use foreplay_persona::provider_jobs::ProviderJobLedger;
 use foreplay_persona::mhpkg::{
     MhpkgArchiveIndex, MhpkgDnaStream, MhpkgError, MhpkgInspection, inspect_mhpkg,
 };
@@ -425,6 +426,14 @@ pub struct SuperPersonaProject {
     /// uses Humanoit's own defaults (`height=173`, others 0).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub humanoit_macro: Option<HumanoitMacroState>,
+    /// Optional topology-validated identity sculpt snapshot. Written only by
+    /// [`crate::SuperPersonaProgram::apply`] through the sculpt command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_sculpt: Option<super::program::SuperPersonaIdentitySculpt>,
+    /// Optional document-local provider job ledger. Written only by
+    /// [`crate::SuperPersonaProgram::apply`] through the provider job command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_job_ledger: Option<ProviderJobLedger>,
     #[serde(default)]
     pub identity: Option<MhpkgIdentityResolution>,
     #[serde(default)]
@@ -767,6 +776,8 @@ impl SuperPersonaProject {
             character_document: None,
             body_controls: None,
             humanoit_macro: None,
+            identity_sculpt: None,
+            provider_job_ledger: None,
             identity,
             face_dna,
             body_dna,

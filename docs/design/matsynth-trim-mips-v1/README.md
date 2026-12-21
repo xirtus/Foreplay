@@ -31,7 +31,7 @@ mip chain through level 6 (so no filter tap can reach another region):
 - roughness and AO: box-filtered
 - naive comparison: box-filtered normal vectors renormalised
 
-Files live under `mips/<region>/mip_<level>_{albedo,normal_from_height,normal_naive}.png`;
+Files live under `mips/<region>/mip_<level>_{albedo,normal_from_height,normal_naive,roughness}.png`;
 `index.html` shows the height-aware normal chain; `mip_audit_manifest.json` has every angle
 metric.
 

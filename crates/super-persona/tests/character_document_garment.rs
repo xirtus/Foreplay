@@ -6,14 +6,13 @@
 //! skinned garment GLB sidecar, with revisioned set/clear program commands.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use sha2::{Digest, Sha256};
 use super_persona::{
-    CharacterDocument, CharacterDocumentError, CharacterGarmentAttachment, CharacterSourceOrigin,
-    CharacterSourceProvenance, MAX_CHARACTER_GARMENT_GLB_BYTES, SuperPersonaCommand,
-    SuperPersonaError, SuperPersonaProgram,
+    CharacterDocument, CharacterDocumentError, CharacterSourceOrigin, CharacterSourceProvenance,
+    MAX_CHARACTER_GARMENT_GLB_BYTES, SuperPersonaCommand, SuperPersonaError, SuperPersonaProgram,
 };
 
 static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
@@ -193,10 +192,7 @@ fn validated_garment_attachment_checks_glb_bytes_bounds_and_roundtrips() {
         .with_revised_garment_attachment(attachment.clone())
         .unwrap();
     assert_eq!(attached.revision(), 1);
-    assert_eq!(
-        attached.garment_attachment("outfit_top"),
-        Some(&attachment)
-    );
+    assert_eq!(attached.garment_attachment("outfit_top"), Some(&attachment));
     assert_eq!(
         attached
             .with_revised_garment_attachment(attachment.clone())
@@ -232,9 +228,7 @@ fn validated_garment_attachment_checks_glb_bytes_bounds_and_roundtrips() {
         .unwrap();
     assert_eq!(both.revision(), 2);
     assert_eq!(both.garment_attachments().len(), 2);
-    let only_bottom = both
-        .with_removed_garment_attachment("outfit_top")
-        .unwrap();
+    let only_bottom = both.with_removed_garment_attachment("outfit_top").unwrap();
     assert_eq!(only_bottom.revision(), 3);
     assert!(only_bottom.garment_attachment("outfit_top").is_none());
     assert_eq!(only_bottom.garment_attachments().len(), 1);
@@ -337,7 +331,11 @@ fn program_garment_commands_validate_atomically_and_survive_undo_redo_reopen() {
         )
         .unwrap_err();
     assert!(matches!(missing_doc, SuperPersonaError::Validation(_)));
-    assert!(missing_doc.to_string().contains("no character document is attached"));
+    assert!(
+        missing_doc
+            .to_string()
+            .contains("no character document is attached")
+    );
     assert_eq!(program.revision(), 0);
     assert!(program.history().is_empty());
 
@@ -345,11 +343,13 @@ fn program_garment_commands_validate_atomically_and_survive_undo_redo_reopen() {
         .apply(0, attach(document.clone()), "user", Some("attach"))
         .unwrap();
     let base_digest = program.editable_digest().unwrap();
-    assert!(program
-        .character_document()
-        .unwrap()
-        .garment_attachments()
-        .is_empty());
+    assert!(
+        program
+            .character_document()
+            .unwrap()
+            .garment_attachments()
+            .is_empty()
+    );
 
     let set_top = program
         .apply(
@@ -362,10 +362,7 @@ fn program_garment_commands_validate_atomically_and_survive_undo_redo_reopen() {
         )
         .unwrap();
     assert_eq!(set_top.new_revision, 2);
-    assert_eq!(
-        set_top.changed_components,
-        vec!["character".to_string()]
-    );
+    assert_eq!(set_top.changed_components, vec!["character".to_string()]);
     assert_eq!(program.character_revision(), Some(1));
     assert_eq!(
         program
@@ -482,11 +479,13 @@ fn program_garment_commands_validate_atomically_and_survive_undo_redo_reopen() {
         .unwrap();
     assert_eq!(clear_top.new_revision, 4);
     assert_eq!(program.character_revision(), Some(3));
-    assert!(program
-        .character_document()
-        .unwrap()
-        .garment_attachment("outfit_top")
-        .is_none());
+    assert!(
+        program
+            .character_document()
+            .unwrap()
+            .garment_attachment("outfit_top")
+            .is_none()
+    );
     assert_eq!(
         program
             .character_document()
@@ -518,11 +517,13 @@ fn program_garment_commands_validate_atomically_and_survive_undo_redo_reopen() {
     assert_eq!(undo_top.new_revision, 7);
     assert_eq!(program.editable_digest().unwrap(), base_digest);
     assert_eq!(program.character_revision(), Some(0));
-    assert!(program
-        .character_document()
-        .unwrap()
-        .garment_attachments()
-        .is_empty());
+    assert!(
+        program
+            .character_document()
+            .unwrap()
+            .garment_attachments()
+            .is_empty()
+    );
     let redo_top = program.redo(7).unwrap();
     assert_eq!(redo_top.new_revision, 8);
     assert_eq!(program.editable_digest().unwrap(), top_digest);

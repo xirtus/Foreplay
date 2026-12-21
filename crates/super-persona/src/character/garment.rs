@@ -48,9 +48,10 @@ impl CharacterGarmentAttachment {
     pub fn validate(&self) -> Result<(), CharacterDocumentError> {
         if self.garment_id.is_empty()
             || self.garment_id.len() > MAX_GARMENT_ID_BYTES
-            || !self.garment_id.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
-            })
+            || !self
+                .garment_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
         {
             return Err(garment_error(
                 "garment id must be 1..=128 ASCII letters, digits, '.', '_' or '-'",
@@ -70,7 +71,9 @@ impl CharacterGarmentAttachment {
                 .bytes()
                 .all(|digit| digit.is_ascii_digit() || (b'a'..=b'f').contains(&digit))
         {
-            return Err(garment_error("garment sidecar sha256 must be lowercase hex"));
+            return Err(garment_error(
+                "garment sidecar sha256 must be lowercase hex",
+            ));
         }
         Ok(())
     }
@@ -271,8 +274,7 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, CharacterDocumentErr
 }
 
 fn validate_garment_glb(bytes: &[u8]) -> Result<(), CharacterDocumentError> {
-    if bytes.len() < MIN_GLB_BYTES as usize
-        || bytes.len() as u64 > MAX_CHARACTER_GARMENT_GLB_BYTES
+    if bytes.len() < MIN_GLB_BYTES as usize || bytes.len() as u64 > MAX_CHARACTER_GARMENT_GLB_BYTES
     {
         return Err(garment_error("garment GLB is outside its byte bounds"));
     }
@@ -425,7 +427,9 @@ fn validate_garment_glb(bytes: &[u8]) -> Result<(), CharacterDocumentError> {
                     || accessors[joints as usize]["type"].as_str() != Some("VEC4")
                     || accessors[weights as usize]["type"].as_str() != Some("VEC4")
                 {
-                    return Err(garment_error("garment skin attribute accessor types are invalid"));
+                    return Err(garment_error(
+                        "garment skin attribute accessor types are invalid",
+                    ));
                 }
                 found_skinned_triangle = true;
                 break 'meshes;

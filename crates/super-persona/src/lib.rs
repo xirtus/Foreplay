@@ -36,10 +36,10 @@ pub mod provider_http;
 pub mod wizard;
 
 pub use character::{
-    CHARACTER_DOCUMENT_SCHEMA, CharacterDocument, CharacterDocumentError, CharacterFacePose,
-    CharacterGarmentAttachment, CharacterGroomReceipt, CharacterSource, CharacterSourceOrigin,
-    CharacterSourceProvenance, MAX_CHARACTER_GARMENT_ATTACHMENTS,
-    MAX_CHARACTER_GARMENT_GLB_BYTES,
+    CHARACTER_DOCUMENT_SCHEMA, CharacterAnimationClip, CharacterDocument, CharacterDocumentError,
+    CharacterFacePose, CharacterGarmentAttachment, CharacterGroomReceipt, CharacterSource,
+    CharacterSourceOrigin, CharacterSourceProvenance, MAX_CHARACTER_ANIMATION_CLIPS,
+    MAX_CHARACTER_GARMENT_ATTACHMENTS, MAX_CHARACTER_GARMENT_GLB_BYTES,
 };
 pub use control_take::ControlTake;
 pub use controls::{CharacterControl, authored_morph_control};
@@ -47,7 +47,8 @@ pub use landmark_fit::fit_landmarks_to_proposal;
 
 pub use program::{
     CommitReceipt, SuperPersonaChange, SuperPersonaCommand, SuperPersonaEditLog,
-    SuperPersonaEditableState, SuperPersonaProgram, SuperPersonaRevisionRecord,
+    SuperPersonaEditableState, SuperPersonaExportReceipt, SuperPersonaIdentitySculpt,
+    SuperPersonaProgram, SuperPersonaRevisionRecord,
 };
 pub use rights::{
     RedistributionClass, RedistributableExport, RightsLedger, RightsPolicy, RightsPolicyError,

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Raindrops to Houdini perfection — image proofs</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1c282a;
+      --muted: #526064;
+      --paper: #f4f5f1;
+      --card: #fbfcf8;
+      --line: #c7d0cb;
+      --accent: #1d5265;
+      --water: #d9edf5;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      font: 1rem/1.65 system-ui, -apple-system, sans-serif;
+    }
+    main { width: min(1160px, calc(100% - 2rem)); margin: 0 auto; padding: 2.5rem 0 4rem; }
+    h1, h2 { line-height: 1.08; letter-spacing: -.035em; }
+    h1 { margin: 0 0 1rem; font: 500 clamp(2.5rem, 6vw, 4.8rem)/1.02 Georgia, serif; }
+    h2 { margin: 2.3rem 0 .75rem; font: 500 clamp(1.7rem, 3.4vw, 2.5rem)/1.15 Georgia, serif; }
+    h3 { margin: 1.4rem 0 .4rem; }
+    p, ul, ol { max-width: 82ch; }
+    a { color: var(--accent); text-underline-offset: .18em; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    header p { font-size: 1.08rem; }
+    .eyebrow { margin: 0 0 .55rem; color: var(--muted); font-size: .76rem; letter-spacing: .14em; text-transform: uppercase; }
+    .links { display: flex; flex-wrap: wrap; gap: .45rem 1.2rem; margin: 1rem 0 0; }
+    section { border-top: 1px solid var(--line); margin-top: 2.5rem; }
+    figure { margin: 1rem 0 1.5rem; }
+    figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); background: #101415; }
+    figure a img:hover { outline: 3px solid #91b8c7; outline-offset: 2px; }
+    figcaption { max-width: 92ch; margin: .55rem 0 0; color: var(--muted); font-size: .93rem; }
+    .proof-grid { display: grid; grid-template-columns: 1.25fr .9fr; gap: 1.25rem; align-items: start; }
+    .proof-grid figure { margin: 0; }
+    .proof-grid .detail { grid-column: 2; }
+    .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; margin: 1.25rem 0; }
+    .stat { padding: .95rem 1rem; background: var(--card); border: 1px solid var(--line); border-radius: .35rem; }
+    .stat strong { display: block; font: 600 1.65rem/1.1 Georgia, serif; }
+    .stat span { display: block; margin-top: .35rem; color: var(--muted); font-size: .83rem; }
+    table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-variant-numeric: tabular-nums; }
+    th, td { padding: .55rem .6rem .55rem 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    code { font: .92em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+    .callout { padding: .95rem 1.05rem; background: var(--water); border-left: 4px solid #397d96; max-width: 88ch; }
+    .small { color: var(--muted); font-size: .9rem; }
+    footer { border-top: 1px solid var(--line); margin-top: 2.8rem; padding-top: 1rem; color: var(--muted); font-size: .9rem; }
+    @media (max-width: 800px) {
+      .proof-grid { grid-template-columns: 1fr; }
+      .proof-grid .detail { grid-column: auto; }
+      .stats { grid-template-columns: 1fr 1fr; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">ENGINE R&amp;D · raindrop study · 2026-12-21</p>
+    <h1>Raindrops to Houdini perfection</h1>
+    <p>Shape, impact and a resolved liquid-lens LOD. This page is the image-proof companion to the full <a href="raindrop-houdini-perfection.md">raindrop report</a>; it is a design study, not a claim that the lens shader exists today.</p>
+    <p class="links">
+      <a href="raindrop-houdini-perfection.md">Full report + sources</a>
+      <a href="foreplay-road-tool-evidence/raindrop-study/README.md">Evidence captions</a>
+      <a href="foreplay-road-tool-evidence/raindrop-study/raindrop-houdini-probe.json">Probe JSON</a>
+      <a href="rain-snow-powder-realism.md">Live rain/snow report</a>
+    </p>
+  </header>
+
+  <section>
+    <h2>What the 5000 fps clip proves</h2>
+    <p>This is coloured water and milk dropping into a liquid pool, played 200× slower than real time. It is a topology reference (cavity → crown → jet → pinch-off → umbrella), not a rain-on-pavement reference and not a calibrated measurement.</p>
+    <figure>
+      <a href="foreplay-road-tool-evidence/raindrop-study/slowmo-5000fps-selected-phases.jpg">
+        <img src="foreplay-road-tool-evidence/raindrop-study/slowmo-5000fps-selected-phases.jpg" alt="Thirteen selected high-speed phases of a drop falling into a pink liquid pool">
+      </a>
+      <figcaption><strong>Row-major playback times:</strong> 43.0 (lab), 46.0 (free drop), 47.0 (first crater), 48.0 (crown), 50.0, 52.0, 58.0, 60.0 (jet), 62.0, 63.0, 64.0 (drop at jet tip), 65.0 (umbrella), 67.0 s. From the user-supplied <em>Droplet Collisions at 5000fps</em> clip; study stills only, not game assets.</figcaption>
+    </figure>
+    <div class="proof-grid">
+      <figure>
+        <a href="foreplay-road-tool-evidence/raindrop-study/slowmo-65s-umbrella.jpg">
+          <img src="foreplay-road-tool-evidence/raindrop-study/slowmo-65s-umbrella.jpg" alt="Thin umbrella sheet above a central water jet at 65 seconds of playback">
+        </a>
+        <figcaption>65 s playback: a thin umbrella sheet spreads from the jet. This is not a teardrop and not a single crown ring.</figcaption>
+      </figure>
+      <figure class="detail">
+        <a href="foreplay-road-tool-evidence/raindrop-study/rain-stock-splash-detail.png">
+          <img src="foreplay-road-tool-evidence/raindrop-study/rain-stock-splash-detail.png" alt="Real rain splashing on wet pavement, enlarged crop showing bright drops and short splash jets">
+        </a>
+        <figcaption>Real rain on wet pavement (stock clip, 4.25 s, cropped and enlarged). This is the ambient field: many tiny splash events and specular drops, mostly below the lens-tier threshold.</figcaption>
+      </figure>
+    </div>
+    <p class="small">The <a href="foreplay-road-tool-evidence/raindrop-study/README.md">stock clip</a> is used only to read the field character; the video file's name is not a licence review. The <a href="foreplay-road-tool-evidence/raindrop-study/rain-4k-montage-contact.jpg">4K montage contact sheet</a> provides wet leaf and window beads, not timing data.</p>
+  </section>
+
+  <section>
+    <h2>Numbers that gate the plan</h2>
+    <div class="stats" aria-label="Key raindrop measurements">
+      <div class="stat"><strong>0.77</strong><span>mean axis ratio (vertical/horizontal) for 4–4.25 mm drops; they oscillate and flatten at the base.</span></div>
+      <div class="stat"><strong>52.7°</strong><span>opposite environment ray seen at 0.95 R through a 1.333 spherical drop. It is a wide-angle, inverted lens.</span></div>
+      <div class="stat"><strong>328 px</strong><span>smear of a 4 mm drop at 0.5 m and 8.72 m/s at the live default 1/48 s shutter (53° capture FOV; 295 px at the 58° planning FOV): a streak, not a resolved lens.</span></div>
+      <div class="stat"><strong>2.00</strong><span>mean live rain drops in the 0.3–2.0 m view cone at 0.92 intensity, 53° capture FOV (2.47 at 58°). A near-lens LOD needs an explicitly biased partition.</span></div>
+      <div class="stat"><strong>1/2179 s</strong><span>shutter at which a 4 mm / 0.5 m drop smears one diameter. Lens tier: high-shutter / frozen-time only.</span></div>
+      <div class="stat"><strong>48,000</strong><span>current max rain particles; 0.947 drops/m³ at 36 m and 0.92 intensity. The earlier 100k / 2.14 m³ estimate is stale.</span></div>
+    </div>
+    <div class="callout"><strong>Rule:</strong> use the live streak in ordinary 1/48 s gameplay; enable the resolved lens only when projected diameter ≥ 3 px (hero ≥ 6 px), motion smear ≤ ~1.25 diameters, and DOF blur ≤ ~1 px. The lens changes light, not water.</div>
+  </section>
+
+  <section>
+    <h2>What to build next</h2>
+    <ol>
+      <li><strong>One field, two populations.</strong> Partition deterministic near-lens rain IDs; never a second rain source. A 512-candidate 0.3–2 m LOD is ~207× the physical density: label it visual only and keep it out of wetness/splash counts.</li>
+      <li><strong>Screen-space first proof.</strong> Spherical-cap/Gaussian billboard → height normal → 2–6 taps of blurred <code>opaque</code> plus <code>sampled_depth</code>. The existing <a href="../../crates/foreplay-player/src/bin/rainline/graphics.rs#L302">FrameTargets</a> already expose both textures; <code>opaque</code> has no mips, so add one shared blur/mip copy. Never sample the colour target being written.</li>
+      <li><strong>Shutter-gated LOD ladder.</strong> C0 &lt;3 px streak; C1 3–6 px soft lens; C2 ≥6 px spherical/oblate lens. Fade warp to zero at 3/6 px; high-shutter preview ≥1/2000 for the 4 mm / 0.5 m case. A 1/48 control must be pixel-identical to the current streak.</li>
+      <li><strong>Houdini reference is layered.</strong> Vellum fluid suits the 4 mm small-scale drop/crown/jet (particle, surface tension, 5–10 substeps); FLIP suits larger wet-film/pool cases and exports secondary foam/spray fields (1–2 substeps). Vellum cannot export secondary effects and the two solvers cannot interact. Extract curves/phases into an offline hero fixture; do not turn the whole rain field into a fluid solve.</li>
+      <li><strong>Splashes are an event layer.</strong> Use K = We·Oh⁻⁰·⁴ to gate: ~231 for 0.5 mm drizzle (no crown), ~2,078 for 1 mm (borderline), ~12,810 for 2 mm (splash). Do not use the wet-pool beauty sequence as the default dry-pavement event.</li>
+    </ol>
+    <p>Twelve-plus approach candidates (exact Snell lens, sky-probe refraction, depth ray-march, 3D/refractive Gaussian Splatting, instanced micro-meshes, full-screen warp, POP splash, COP ripple, etc.) and their no-go gates are in <a href="raindrop-houdini-perfection.md">the full report</a>.</p>
+  </section>
+
+  <section>
+    <h2>Evidence and limits</h2>
+    <p>All numbers above are reproducible from <a href="../../scripts/review/raindrop_houdini_probe.py"><code>scripts/review/raindrop_houdini_probe.py</code></a> and <a href="foreplay-road-tool-evidence/raindrop-study/raindrop-houdini-probe.json">the probe JSON</a>. The script reads the live rain constants from <a href="../../crates/foreplay-render/src/precipitation.rs">precipitation.rs</a>.</p>
+    <p>Not proven here: a lens shader, GPU cost, TAA behaviour, or a Houdini Vellum/FLIP solve. The 5000 fps clip has no scale bar or speed instrument; its on-screen 5000 fps / 200× claim is not in the 25 fps MP4 metadata. Full source list and gates: <a href="raindrop-houdini-perfection.md#sources">the report</a>.</p>
+  </section>
+
+  <footer>
+    Raindrop study · companion page to <a href="raindrop-houdini-perfection.md">raindrop-houdini-perfection.md</a> · image stills are research evidence only.
+  </footer>
+</main>
+</body>
+</html>

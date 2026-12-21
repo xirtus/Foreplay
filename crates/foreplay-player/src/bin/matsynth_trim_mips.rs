@@ -295,6 +295,10 @@ fn write_level_png(level: &Level, path: &Path, which: &str) -> Result<(), Box<dy
                     let p = level.naive_normal[i];
                     Rgb([((p[0] * 0.5 + 0.5) * 255.0 + 0.5) as u8, ((p[1] * 0.5 + 0.5) * 255.0 + 0.5) as u8, ((p[2] * 0.5 + 0.5) * 255.0 + 0.5) as u8])
                 }
+                "roughness" => {
+                    let c = (level.roughness[i].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                    Rgb([c, c, c])
+                }
                 _ => return Err("unknown level png kind".into()),
             };
             image.put_pixel(x, y, rgb);
@@ -357,6 +361,7 @@ fn build_region(
         write_level_png(&level, &dir.join(format!("{base_name}_albedo.png")), "albedo")?;
         write_level_png(&level, &dir.join(format!("{base_name}_normal_from_height.png")), "normal_from_height")?;
         write_level_png(&level, &dir.join(format!("{base_name}_normal_naive.png")), "normal_naive")?;
+        write_level_png(&level, &dir.join(format!("{base_name}_roughness.png")), "roughness")?;
         levels.push(json!({
             "level": l,
             "width": level.width,
@@ -368,6 +373,7 @@ fn build_region(
             "albedo": format!("mips/{region_id}/{base_name}_albedo.png"),
             "normal_from_height": format!("mips/{region_id}/{base_name}_normal_from_height.png"),
             "normal_naive": format!("mips/{region_id}/{base_name}_normal_naive.png"),
+            "roughness": format!("mips/{region_id}/{base_name}_roughness.png"),
         }));
         if l == max_mip { break; }
         let (new_albedo, nw, nh) = downsample_vec3(&level.albedo_linear, level.width, level.height, region.wrap_u, region.wrap_v)?;

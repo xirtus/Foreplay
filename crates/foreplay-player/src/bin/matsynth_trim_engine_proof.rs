@@ -9,8 +9,10 @@
 //!
 //! What this proves: the generated trim maps are accepted by the real engine
 //! material path and the normal/roughness maps change the real rendered pixels.
-//! What it does not prove: no imported AO (not supported by this path), no
-//! parallax/POM, mip/gutter, shadows, GI or performance claim.
+//! With `--mips <mips-v1-dir>` it also uploads the per-region height-aware mip
+//! chain through `ImportedImage::with_mip_levels` and captures the same small
+//! render with the chain off vs on. What it does not prove: no imported AO (not
+//! supported by this path), no POM, shadows, GI or performance claim.
 
 #![forbid(unsafe_code)]
 
@@ -35,12 +37,17 @@ matsynth_trim_engine_proof — real unified-renderer proof for a trim fixture
 
 USAGE:
     cargo run -p foreplay-player --bin matsynth_trim_engine_proof --locked -- \\
-        --fixture <dir> --out <dir> [--region <id>]...
+        --fixture <dir> --out <dir> [--mips <mips-v1-dir>]
+        [--render-width <px>] [--region <id>]...
 
     --fixture <dir>   Directory written by matsynth_trim_builder
     --out <dir>       Output directory (created if missing)
     --region <id>     Region id to render; repeat for several. Defaults to
                       trim_mid_medieval_blocks_05 and trim_bottom_cobblestone_01.
+    --mips <dir>      Optional matsynth_trim_mips output root. Uploads albedo,
+                      normal-from-height and roughness mip chains.
+    --render-width <px>  Output width (default 1024; use e.g. 192 with --mips
+                      to make the hardware sampler choose a minified mip).
 ";
 
 const DEFAULT_REGIONS: [&str; 2] = [
@@ -53,6 +60,15 @@ struct Args {
     fixture: PathBuf,
     out: PathBuf,
     regions: Vec<String>,
+    mips: Option<PathBuf>,
+    render_width: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+struct MipChain {
+    albedo: Vec<Vec<u8>>,
+    normal: Vec<Vec<u8>>,
+    roughness: Vec<Vec<u8>>,
 }
 
 #[derive(Clone, Debug)]
@@ -65,6 +81,7 @@ struct RegionCrop {
     albedo_rgba: Vec<u8>,
     normal_rgba: Vec<u8>,
     roughness_rgba: Vec<u8>,
+    mips: Option<MipChain>,
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -77,6 +94,8 @@ fn parse_args() -> Result<Args, String> {
     let mut fixture = None;
     let mut out = None;
     let mut regions = Vec::new();
+    let mut mips = None;
+    let mut render_width = 1024_u32;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -90,6 +109,14 @@ fn parse_args() -> Result<Args, String> {
             }
             "--out" => out = Some(PathBuf::from(args.next().ok_or("--out needs a path")?)),
             "--region" => regions.push(args.next().ok_or("--region needs an id")?),
+            "--mips" => mips = Some(PathBuf::from(args.next().ok_or("--mips needs a directory")?)),
+            "--render-width" => {
+                render_width = args
+                    .next()
+                    .ok_or("--render-width needs a number")?
+                    .parse::<u32>()
+                    .map_err(|_| "--render-width must be a positive integer")?;
+            }
             other => return Err(format!("unknown argument '{other}'\n{USAGE}")),
         }
     }
@@ -98,13 +125,17 @@ fn parse_args() -> Result<Args, String> {
     if regions.is_empty() {
         regions = DEFAULT_REGIONS.iter().map(|s| s.to_string()).collect();
     }
-    Ok(Args { fixture, out, regions })
+    if render_width == 0 {
+        return Err("--render-width must be positive".into());
+    }
+    Ok(Args { fixture, out, regions, mips, render_width })
 }
 
 fn load_region(
     fixture: &Path,
     spec: &TrimSheetSpec,
     region_id: &str,
+    mips_root: Option<&Path>,
 ) -> Result<RegionCrop, Box<dyn Error>> {
     let region = spec
         .regions
@@ -135,6 +166,55 @@ fn load_region(
             roughness_rgba.extend_from_slice(&[0, r, 0, 255]);
         }
     }
+    let mut mips = None;
+    if let Some(root) = mips_root {
+        let dir = root.join("mips").join(region_id);
+        let mut chain = MipChain::default();
+        let mut level = 1_u32;
+        loop {
+            let albedo_path = dir.join(format!("mip_{level}_albedo.png"));
+            if !albedo_path.exists() {
+                break;
+            }
+            let mw = (px.width >> level).max(1);
+            let mh = (px.height >> level).max(1);
+            let albedo_img = image::open(&albedo_path)?.to_rgb8();
+            let normal_img = image::open(dir.join(format!("mip_{level}_normal_from_height.png")))?.to_rgb8();
+            let roughness_img = image::open(dir.join(format!("mip_{level}_roughness.png")))?.to_luma8();
+            if albedo_img.dimensions() != (mw, mh)
+                || normal_img.dimensions() != (mw, mh)
+                || roughness_img.dimensions() != (mw, mh)
+            {
+                return Err(format!("mip {level} for {region_id} has wrong dimensions").into());
+            }
+            let mut albedo_rgba = Vec::with_capacity((mw * mh * 4) as usize);
+            for p in albedo_img.as_raw().chunks_exact(3) {
+                albedo_rgba.extend_from_slice(&[p[0], p[1], p[2], 255]);
+            }
+            chain.albedo.push(albedo_rgba);
+            // RGB8 -> RGBA8 (preserve raw normal components).
+            let mut normal_rgba = Vec::with_capacity((mw * mh * 4) as usize);
+            for p in normal_img.as_raw().chunks_exact(3) {
+                normal_rgba.extend_from_slice(&[p[0], p[1], p[2], 255]);
+            }
+            chain.normal.push(normal_rgba);
+            chain.roughness.push(
+                roughness_img
+                    .into_raw()
+                    .into_iter()
+                    .flat_map(|v| [0, v, 0, 255])
+                    .collect(),
+            );
+            level += 1;
+            if level > 12 {
+                return Err("mip chain exceeds the supported sanity bound".into());
+            }
+        }
+        if level == 1 {
+            return Err(format!("--mips supplied but no mip_1_albedo.png found for {region_id}").into());
+        }
+        mips = Some(chain);
+    }
     Ok(RegionCrop {
         id: region.id.clone(),
         width: px.width,
@@ -144,6 +224,7 @@ fn load_region(
         albedo_rgba,
         normal_rgba,
         roughness_rgba,
+        mips,
     })
 }
 
@@ -258,13 +339,27 @@ fn side_by_side(left: &RgbImage, right: &RgbImage) -> RgbImage {
     out
 }
 
+fn artifact_record(path: &Path, role: &str) -> Result<Value, Box<dyn Error>> {
+    let bytes = fs::read(path)?;
+    let dimensions = image::image_dimensions(path)?;
+    Ok(json!({
+        "role": role,
+        "file": path.file_name().and_then(|s| s.to_str()).unwrap_or_default(),
+        "width": dimensions.0,
+        "height": dimensions.1,
+        "bytes": bytes.len(),
+        "sha256": sha256(&bytes),
+    }))
+}
+
 fn render_region(
     device: &WgpuRenderDevice,
     renderer: &mut UnifiedSceneRenderer,
     crop: &RegionCrop,
     out: &Path,
+    requested_width: u32,
 ) -> Result<Value, Box<dyn Error>> {
-    let out_w = 1024_u32;
+    let out_w = requested_width;
     let out_h = ((out_w * crop.height + crop.width / 2) / crop.width).max(1);
     let camera = camera_for(crop, out_w, out_h);
     let mut input = UnifiedRenderFrameInput::new(out_w, out_h, camera);
@@ -307,22 +402,46 @@ fn render_region(
     let full_rgb = rgba8_to_rgb(&full.rgba8, out_w, out_h);
     side_by_side(&flat_rgb, &full_rgb).save(&comparison_path)?;
 
-    let mut artifacts = Vec::new();
-    for (role, path) in [
-        ("flat_albedo_only", &flat_path),
-        ("full_albedo_normal_roughness", &full_path),
-        ("comparison", &comparison_path),
-    ] {
-        let bytes = fs::read(path)?;
-        let dimensions = image::image_dimensions(path)?;
-        artifacts.push(json!({
-            "role": role,
-            "file": path.file_name().and_then(|s| s.to_str()).unwrap_or_default(),
-            "width": dimensions.0,
-            "height": dimensions.1,
-            "bytes": bytes.len(),
-            "sha256": sha256(&bytes),
-        }));
+    let mut artifacts = vec![
+        artifact_record(&flat_path, "flat_albedo_only")?,
+        artifact_record(&full_path, "full_albedo_normal_roughness")?,
+        artifact_record(&comparison_path, "comparison")?,
+    ];
+    let mut mip_record = Value::Null;
+    if let Some(chain) = &crop.mips {
+        let albedo = image_from_rgba(crop.width, crop.height, &crop.albedo_rgba)?
+            .with_mip_levels(chain.albedo.clone())
+            .ok_or("ImportedImage rejected the albedo mip chain")?;
+        let normal = image_from_rgba(crop.width, crop.height, &crop.normal_rgba)?
+            .with_mip_levels(chain.normal.clone())
+            .ok_or("ImportedImage rejected the normal mip chain")?;
+        let roughness = image_from_rgba(crop.width, crop.height, &crop.roughness_rgba)?
+            .with_mip_levels(chain.roughness.clone())
+            .ok_or("ImportedImage rejected the roughness mip chain")?;
+        input.imported_pbr_textures = vec![Some(Arc::new(ImportedPbrTextures {
+            albedo: Some(albedo),
+            normal: Some(normal),
+            roughness: Some(roughness),
+        }))];
+        let mip_full = renderer.render_frame(Some(device), &input)?;
+        if !mip_full.used_hardware_gpu {
+            return Err("unified renderer did not use the hardware GPU (mip chain)".into());
+        }
+        let mips_path = out.join(format!("engine_mips_on_{}.png", crop.id));
+        save_rgba(&mip_full.rgba8, out_w, out_h, &mips_path)?;
+        let mip_rgb = rgba8_to_rgb(&mip_full.rgba8, out_w, out_h);
+        let mips_comparison_path = out.join(format!("engine_mips_comparison_{}.png", crop.id));
+        side_by_side(&full_rgb, &mip_rgb).save(&mips_comparison_path)?;
+        artifacts.push(artifact_record(&mips_path, "full_with_mips")?);
+        artifacts.push(artifact_record(&mips_comparison_path, "mips_off_vs_on_comparison")?);
+        mip_record = json!({
+            "level_count": 1 + chain.albedo.len(),
+            "textures_with_mips": ["albedo", "normal_from_height", "roughness"],
+            "mip_filter": "trilinear imported-material sampler (mipmap_filter=Linear)",
+            "mips_off_vs_on_mean_abs_rgb_u8": mean_abs_rgb(&full.rgba8, &mip_full.rgba8),
+            "mips_off_vs_on_changed_pixels": changed_rgb_pixels(&full.rgba8, &mip_full.rgba8),
+            "mips_enabled_frame_total_ms": mip_full.total_frame_ms,
+        });
     }
     Ok(json!({
         "region_id": crop.id,
@@ -335,6 +454,7 @@ fn render_region(
         "flat_frame_total_ms": flat.total_frame_ms,
         "full_frame_total_ms": full.total_frame_ms,
         "used_hardware_gpu": full.used_hardware_gpu,
+        "mips": mip_record,
         "artifacts": artifacts,
     }))
 }
@@ -392,9 +512,25 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     let mut records = Vec::new();
     for id in &args.regions {
-        let crop = load_region(&args.fixture, &spec, id)?;
-        records.push(render_region(&device, &mut renderer, &crop, &args.out)?);
+        let crop = load_region(&args.fixture, &spec, id, args.mips.as_deref())?;
+        records.push(render_region(&device, &mut renderer, &crop, &args.out, args.render_width)?);
     }
+    let limitations = if args.mips.is_some() {
+        vec![
+            "One textured quad in the real unified renderer, not a full scene or mesh bake.",
+            "ImportedPbrTextures has no AO map: local AO is not part of this render.",
+            "Mip chains are per-region only; the packed atlas still has zero gutter and must not be sampled across regions.",
+            "No POM/parallax, anisotropic filtering, compressed textures, GI, shadow map, streaming or performance claim.",
+            "No comparison to external AAA references.",
+        ]
+    } else {
+        vec![
+            "One textured quad in the real unified renderer, not a full scene or mesh bake.",
+            "ImportedPbrTextures has no AO map: local AO is not part of this render.",
+            "No POM/parallax, mip/gutter chain, GI, shadow map, texture streaming or performance claim.",
+            "No comparison to external AAA references.",
+        ]
+    };
     let manifest = json!({
         "schema": "foreplay.matsynth_trim_engine_proof",
         "schema_version": 1,
@@ -414,14 +550,11 @@ fn run() -> Result<(), Box<dyn Error>> {
         "materials": {
             "flat": "ImportedPbrTextures albedo only",
             "full": "ImportedPbrTextures albedo + tangent normal + roughness (G)",
+            "with_mips": "same full material with per-region mip chains via ImportedImage::with_mip_levels",
         },
+        "mip_source": args.mips,
         "regions": records,
-        "limitations": [
-            "One textured quad in the real unified renderer, not a full scene or mesh bake.",
-            "ImportedPbrTextures has no AO map: local AO is not part of this render.",
-            "No POM/parallax, mip/gutter chain, GI, shadow map, texture streaming or performance claim.",
-            "No comparison to external AAA references.",
-        ],
+        "limitations": limitations,
     });
     fs::write(
         args.out.join("engine_proof_manifest.json"),
@@ -444,6 +577,15 @@ fn run() -> Result<(), Box<dyn Error>> {
              <p class=\"cap\">Left: albedo-only engine capture. Right: albedo + tangent normal + roughness. \
              No AO, POM, mip chain, GI or shadows in this proof.</p></div>"
         ));
+        if record["mips"].is_object() {
+            html.push_str(&format!(
+                "<div class=\"pair\"><h2>{id} — minified mip comparison</h2>\
+                 <img src=\"engine_mips_comparison_{id}.png\" alt=\"mip comparison\">\
+                 <p class=\"cap\">Left: full material with level-0 maps only. \
+                 Right: same shader with uploaded per-region height-aware mip chains (trilinear). \
+                 Small render width forces the sampler into a minified mip.</p></div>"
+            ));
+        }
     }
     fs::write(args.out.join("index.html"), html)?;
     Ok(())

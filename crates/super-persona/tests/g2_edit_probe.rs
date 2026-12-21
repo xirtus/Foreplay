@@ -14,11 +14,13 @@ use std::thread;
 use foreplay_persona::mhpkg::MhpkgInspection;
 use foreplay_persona::mhpkg_look::MhpkgLookSpec;
 use foreplay_persona::provider_jobs::{
-    CostEstimate, Operation, Provider, ProviderJobLedger, ProviderRequest,
+    CostEstimate, Operation, Provider, ProviderJobLedger, ProviderJobState, ProviderRequest,
 };
+use sha2::{Digest, Sha256};
 use super_persona::{
     CharacterDocument, RedistributionClass, RightsLedger, RightsPolicy, RightsRecord,
-    SuperPersonaCommand, SuperPersonaError, SuperPersonaProgram, SuperPersonaProject,
+    SuperPersonaCommand, SuperPersonaError, SuperPersonaIdentitySculpt, SuperPersonaProgram,
+    SuperPersonaProject,
 };
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -456,4 +458,127 @@ fn determinism_mismatch_and_unapproved_provider_job_are_typed_preconditions() {
     let error =
         SuperPersonaProgram::require_provider_job_approved(&ledger, "missing").unwrap_err();
     assert!(matches!(error, SuperPersonaError::Validation(_)), "{error:?}");
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[test]
+fn identity_sculpt_command_owns_typed_topology_rejection_atomically() {
+    let rest = vec![[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    let triangles = vec![[0_u32, 1, 2]];
+    let good = SuperPersonaIdentitySculpt {
+        rest: rest.clone(),
+        triangles: triangles.clone(),
+        sculpt_positions: rest.clone(),
+        sculpt_triangles: triangles.clone(),
+    };
+    let mut bad = good.clone();
+    bad.sculpt_triangles = vec![[2_u32, 1, 0]];
+
+    let mut program = SuperPersonaProgram::new_project("G2 topology command owner").unwrap();
+    let before = program.snapshot().clone();
+    let error = program
+        .apply(
+            0,
+            SuperPersonaCommand::SetIdentitySculpt { sculpt: bad },
+            "g2-probe",
+            Some("sculpt-next"),
+        )
+        .unwrap_err();
+    assert!(matches!(error, SuperPersonaError::TopologyMismatch(_)), "{error:?}");
+    assert_eq!(program.snapshot(), &before);
+    assert_eq!(program.revision(), 0);
+    assert!(program.history().is_empty());
+
+    // The rejected request id is not consumed by the successful command.
+    let receipt = program
+        .apply(
+            0,
+            SuperPersonaCommand::SetIdentitySculpt { sculpt: good.clone() },
+            "g2-probe",
+            Some("sculpt-next"),
+        )
+        .unwrap();
+    assert_eq!(receipt.new_revision, 1);
+    assert_eq!(receipt.changed_components, vec!["identity_sculpt".to_string()]);
+    assert_eq!(program.snapshot().identity_sculpt.as_ref(), Some(&good));
+
+    let undo = program.undo(1).unwrap();
+    assert_eq!(undo.new_revision, 2);
+    assert!(program.snapshot().identity_sculpt.is_none());
+    assert_eq!(program.editable_digest().unwrap(), before.editable_digest().unwrap());
+}
+
+#[test]
+fn provider_job_submission_command_owns_typed_job_not_approved_atomically() {
+    let exact_request = b"provider exact request bytes".to_vec();
+    let request = ProviderRequest {
+        provider: Provider::Meshy,
+        operation: Operation::Generate,
+        project: "g2-provider-command-owner".to_string(),
+        payload_digest: sha256_hex(&exact_request),
+        estimate: CostEstimate {
+            units: 1,
+            unit_name: "credits".to_string(),
+        },
+    };
+    let mut ledger = ProviderJobLedger::default();
+    ledger.draft("job-1", request).unwrap();
+
+    let mut program = SuperPersonaProgram::new_project("G2 provider command owner").unwrap();
+    let before = program.snapshot().clone();
+    let error = program
+        .apply(
+            0,
+            SuperPersonaCommand::BeginProviderJobSubmission {
+                ledger: ledger.clone(),
+                job_id: "job-1".to_string(),
+                exact_request: exact_request.clone(),
+            },
+            "g2-probe",
+            Some("job-next"),
+        )
+        .unwrap_err();
+    assert!(matches!(error, SuperPersonaError::JobNotApproved(_)), "{error:?}");
+    assert_eq!(program.snapshot(), &before);
+    assert_eq!(program.revision(), 0);
+    assert!(program.history().is_empty());
+
+    let review_digest = ledger.get("job-1").unwrap().review_digest();
+    ledger.approve("job-1", &review_digest).unwrap();
+    let receipt = program
+        .apply(
+            0,
+            SuperPersonaCommand::BeginProviderJobSubmission {
+                ledger: ledger.clone(),
+                job_id: "job-1".to_string(),
+                exact_request: exact_request.clone(),
+            },
+            "g2-probe",
+            Some("job-next"),
+        )
+        .unwrap();
+    assert_eq!(receipt.new_revision, 1);
+    assert_eq!(receipt.changed_components, vec!["provider_job_ledger".to_string()]);
+    assert!(matches!(
+        program
+            .snapshot()
+            .provider_job_ledger
+            .as_ref()
+            .unwrap()
+            .get("job-1")
+            .unwrap()
+            .state(),
+        ProviderJobState::Submitting
+    ));
+
+    let undo = program.undo(1).unwrap();
+    assert_eq!(undo.new_revision, 2);
+    assert!(program.snapshot().provider_job_ledger.is_none());
+    assert_eq!(program.editable_digest().unwrap(), before.editable_digest().unwrap());
 }

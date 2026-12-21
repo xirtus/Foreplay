@@ -504,3 +504,56 @@ fn program_rights_commands_undo_redo_roundtrip_and_export_gate() {
         Err(SuperPersonaError::RightsViolation(_))
     ));
 }
+
+#[test]
+fn export_character_document_operation_refuses_unknown_licence_then_passes_cleared_case() {
+    let fixture = Fixture::new();
+    let mut program = SuperPersonaProgram::new_project("Export operation rights").unwrap();
+
+    // No document: the actual export operation refuses before returning a receipt.
+    let error = program.export_character_document(&policy()).unwrap_err();
+    assert!(matches!(error, SuperPersonaError::RightsViolation(_)), "{error:?}");
+    assert_eq!(program.revision(), 0);
+
+    program
+        .apply(0, attach(fixture.create()), "user", Some("attach"))
+        .unwrap();
+    program
+        .apply(
+            1,
+            SuperPersonaCommand::SetCharacterRightsLedger {
+                ledger: good_ledger(),
+            },
+            "user",
+            Some("rights-good"),
+        )
+        .unwrap();
+    let before_export = program.snapshot().clone();
+    let receipt = program.export_character_document(&policy()).unwrap();
+    assert_eq!(receipt.asset_ids, vec!["assets/hero.glb".to_string()]);
+    assert_eq!(receipt.revision, 2);
+    assert_eq!(
+        receipt.canonical_digest,
+        program.snapshot().canonical_digest().unwrap()
+    );
+    // Export is pure: a successful export has no snapshot/revision side effect.
+    assert_eq!(program.snapshot(), &before_export);
+
+    program
+        .apply(
+            2,
+            SuperPersonaCommand::SetCharacterRightsLedger {
+                ledger: unknown_license_ledger(),
+            },
+            "user",
+            Some("rights-unknown"),
+        )
+        .unwrap();
+    let before_refused_export = program.snapshot().clone();
+    let error = program.export_character_document(&policy()).unwrap_err();
+    assert!(matches!(error, SuperPersonaError::RightsViolation(_)), "{error:?}");
+    assert!(error.to_string().contains("unknown licence"));
+    // The refusal is atomic and there is no partial export payload.
+    assert_eq!(program.snapshot(), &before_refused_export);
+    assert_eq!(program.revision(), 3);
+}

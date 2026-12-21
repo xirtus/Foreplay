@@ -21,6 +21,8 @@ pub struct ImportedImage {
     width: u32,
     height: u32,
     rgba: Vec<u8>,
+    /// Optional mip levels 1..N; level 0 is always `rgba`.
+    mip_levels: Vec<Vec<u8>>,
     packed_metallic_roughness: bool,
     blended_albedo: Option<bool>,
     anisotropy: Option<Box<ImportedAnisotropy>>,
@@ -38,11 +40,36 @@ impl ImportedImage {
                 width,
                 height,
                 rgba,
+                mip_levels: Vec::new(),
                 packed_metallic_roughness: false,
                 blended_albedo: None,
                 anisotropy: None,
                 source_uv_sampler: None,
             })
+    }
+
+    /// Mark a full RGBA8 mip chain, levels `1..N` (base level is `rgba`).
+    ///
+    /// Each level must be tightly packed RGBA8 at `max(1, width >> level) ×
+    /// max(1, height >> level)`. Returns `None` for a mismatched payload rather
+    /// than letting wgpu validation catch it later. The sampler used by the
+    /// imported-material path is trilinear when levels are present.
+    pub fn with_mip_levels(mut self, mip_levels: Vec<Vec<u8>>) -> Option<Self> {
+        for (index, level) in mip_levels.iter().enumerate() {
+            let shift = (index + 1) as u32;
+            let mw = (self.width >> shift).max(1);
+            let mh = (self.height >> shift).max(1);
+            if level.len() as u64 != u64::from(mw) * u64::from(mh) * 4 {
+                return None;
+            }
+        }
+        self.mip_levels = mip_levels;
+        Some(self)
+    }
+
+    /// Number of texture mip levels including the base level.
+    pub const fn mip_level_count(&self) -> u32 {
+        1 + self.mip_levels.len() as u32
     }
 
     /// Read glTF roughness from G and metalness from B with linear sampling.
@@ -78,6 +105,7 @@ impl ImportedPbrTextures {
             width: 1,
             height: 1,
             rgba: vec![255; 4],
+            mip_levels: Vec::new(),
             packed_metallic_roughness: false,
             blended_albedo: None,
             anisotropy: None,
@@ -156,6 +184,7 @@ impl ImportedMaterialLayout {
             address_mode_v: wgpu::AddressMode::Repeat,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
         let white = upload(
@@ -201,12 +230,13 @@ impl ImportedMaterialLayout {
     ) -> wgpu::BindGroup {
         let make = |image: &ImportedImage, format| {
             (image.width.max(image.height) <= device.limits().max_texture_dimension_2d).then(|| {
-                upload(
+                upload_with_mips(
                     device,
                     queue,
                     image.width,
                     image.height,
                     &image.rgba,
+                    &image.mip_levels,
                     format,
                 )
             })
@@ -225,21 +255,34 @@ impl ImportedMaterialLayout {
             .filter(|map| map.width.max(map.height) <= device.limits().max_texture_dimension_2d)
             .map(|map| {
                 // Legacy roughness-only maps had no defined metalness channel.
-                let rgba = if map.packed_metallic_roughness
-                    || map.rgba.iter().skip(2).step_by(4).all(|&blue| blue == 255)
-                {
+                let blue_is_clean = map.packed_metallic_roughness
+                    || map.rgba.iter().skip(2).step_by(4).all(|&blue| blue == 255);
+                let rgba = if blue_is_clean {
                     Cow::Borrowed(map.rgba.as_slice())
                 } else {
                     let mut rgba = map.rgba.clone();
                     rgba.iter_mut().skip(2).step_by(4).for_each(|blue| *blue = 255);
                     Cow::Owned(rgba)
                 };
-                upload(
+                let mip_levels = if blue_is_clean {
+                    map.mip_levels.clone()
+                } else {
+                    map.mip_levels
+                        .iter()
+                        .map(|level| {
+                            let mut rgba = level.clone();
+                            rgba.iter_mut().skip(2).step_by(4).for_each(|blue| *blue = 255);
+                            rgba
+                        })
+                        .collect()
+                };
+                upload_with_mips(
                     device,
                     queue,
                     map.width,
                     map.height,
                     &rgba,
+                    &mip_levels,
                     wgpu::TextureFormat::Rgba8Unorm,
                 )
             });
@@ -331,17 +374,36 @@ fn upload(
     rgba: &[u8],
     format: wgpu::TextureFormat,
 ) -> wgpu::TextureView {
+    upload_with_mips(device, queue, width, height, rgba, &[], format)
+}
+
+fn upload_with_mips(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    mip_levels: &[Vec<u8>],
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
+    let levels = 1 + mip_levels.len() as u32;
     let texture = create_texture_2d(
         device,
         "unified_imported_material",
         width,
         height,
         1,
-        1,
+        levels,
         format,
         wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
     );
     write_texture_2d(queue, &texture, 0, 0, width, height, width * 4, rgba);
+    for (index, level) in mip_levels.iter().enumerate() {
+        let level_index = (index + 1) as u32;
+        let mw = (width >> level_index).max(1);
+        let mh = (height >> level_index).max(1);
+        write_texture_2d(queue, &texture, level_index, 0, mw, mh, mw * 4, level);
+    }
     texture.create_view(&Default::default())
 }
 
@@ -395,4 +457,33 @@ fn bind(
             },
         ],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn imported_image_mip_chain_validates_level_dimensions() {
+        let width = 8;
+        let height = 4;
+        let base = vec![0_u8; (width * height * 4) as usize];
+        let levels = vec![
+            vec![0_u8; (4 * 2 * 4) as usize],
+            vec![0_u8; (2 * 1 * 4) as usize],
+            vec![0_u8; (1 * 1 * 4) as usize],
+        ];
+        let image = ImportedImage::new(width, height, base)
+            .expect("valid base image")
+            .with_mip_levels(levels)
+            .expect("valid mip chain");
+        assert_eq!(image.mip_level_count(), 4);
+    }
+
+    #[test]
+    fn imported_image_mip_chain_rejects_wrong_payload_size() {
+        let base = vec![0_u8; 8 * 4 * 4];
+        let image = ImportedImage::new(8, 4, base).expect("valid base image");
+        assert!(image.with_mip_levels(vec![vec![0_u8; 17]]).is_none());
+    }
 }

@@ -1,0 +1,129 @@
+{
+  "method": "same-camera/same-time zero-intensity control subtraction; 8-bit RGB absolute sum; blobs join within 2 px in both axes",
+  "pairs": [
+    {
+      "live": "winter-snow.png",
+      "control": "winter-snow-control.png",
+      "resolution_px": [
+        1440,
+        900
+      ],
+      "threshold_rgb_sum_abs": 20,
+      "connected_neighbourhood_px": 2,
+      "changed_pixels": 2951,
+      "components": 892,
+      "largest_component_px": 50,
+      "largest_components": [
+        {
+          "pixels": 50,
+          "bbox_px": [
+            1202,
+            106,
+            1210,
+            113
+          ]
+        },
+        {
+          "pixels": 49,
+          "bbox_px": [
+            367,
+            11,
+            374,
+            21
+          ]
+        },
+        {
+          "pixels": 48,
+          "bbox_px": [
+            447,
+            339,
+            455,
+            347
+          ]
+        },
+        {
+          "pixels": 48,
+          "bbox_px": [
+            193,
+            304,
+            200,
+            310
+          ]
+        },
+        {
+          "pixels": 46,
+          "bbox_px": [
+            1200,
+            5,
+            1207,
+            12
+          ]
+        }
+      ],
+      "max_channel_sum_delta": 691,
+      "mean_channel_sum_delta": 0.367
+    },
+    {
+      "live": "summer-rain.png",
+      "control": "summer-rain-control.png",
+      "resolution_px": [
+        1440,
+        900
+      ],
+      "threshold_rgb_sum_abs": 20,
+      "connected_neighbourhood_px": 2,
+      "changed_pixels": 7243,
+      "components": 1341,
+      "largest_component_px": 81,
+      "largest_components": [
+        {
+          "pixels": 81,
+          "bbox_px": [
+            8,
+            677,
+            88,
+            760
+          ]
+        },
+        {
+          "pixels": 68,
+          "bbox_px": [
+            337,
+            173,
+            357,
+            206
+          ]
+        },
+        {
+          "pixels": 65,
+          "bbox_px": [
+            625,
+            57,
+            655,
+            98
+          ]
+        },
+        {
+          "pixels": 42,
+          "bbox_px": [
+            650,
+            589,
+            672,
+            636
+          ]
+        },
+        {
+          "pixels": 38,
+          "bbox_px": [
+            98,
+            33,
+            127,
+            56
+          ]
+        }
+      ],
+      "max_channel_sum_delta": 377,
+      "mean_channel_sum_delta": 0.43
+    }
+  ]
+}

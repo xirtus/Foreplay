@@ -60,6 +60,7 @@
       <a href="https://github.com/xirtus/causeway/blob/main/docs/paved-road-plan.md">Paved road plan</a>
       <a href="#rainline-seasons">Rainline seasons and winter water</a>
       <a href="#snow-realism">Snow realism and clump breakup</a>
+      <a href="#rain-snow-precipitation">Live rain and snow precipitation</a>
       <a href="#rainline-snow-play">Plowing, boots, and playable snowman</a>
       <a href="#rainline-shared-snow">Drive, dig, throw, and build in one drift</a>
       <a href="#rainline-footprints">Playable footprints and slides</a>
@@ -98,6 +99,15 @@
       <figure><a href="foreplay-road-tool-evidence/rainline-snow-realism/ravine-winter.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-realism/ravine-winter.png" alt="Winter rocks and snow banks along the still-flowing Rainline creek"></a><figcaption>Winter ravine. Exposed stone and underlying terrain drive the deposit and shading.</figcaption></figure>
       <figure><a href="foreplay-road-tool-evidence/rainline-snow-realism/snow-rake.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-realism/snow-rake.png" alt="The upgraded snow surface and tread viewed just above ground level"></a><figcaption>Ground-height inspection of tread relief in the active patch.</figcaption></figure>
     </div>
+    <h3>Load-composable boot contact and material separation (2026-12-21)</h3>
+    <p>The shared field now compacts from the actual boot load and contact duration, not an effort scalar: the exponential response composes exactly when one contact is split into substeps. An ordinary plant uses 755 N over the 0.0374 m² sole; 18% of displaced powder/berm becomes a local collar outside the sole and the rest becomes packed snow. The material shader separates powder, packed, crust and wet weights and adds filtered crumb and slab relief. Native shared-snow verification still closes the mass ledger at −2.16 × 10⁻⁵ kg with the protected road support exact; 120 shared-field motion frames were captured. The remaining visible gap is body-volume immersion: the character can still intersect a deep shared drift.</p>
+    <figure><a href="foreplay-road-tool-evidence/rainline-snow-realism/packed-print-before-after-20261221.png"><img loading="lazy" src="foreplay-road-tool-evidence/rainline-snow-realism/packed-print-before-after-20261221.png" alt="Left: previous packed boot print. Right: load-composable compaction, local collar and stronger packed contrast"></a><figcaption>Left: previous packed print. Right: the load-composable compaction, local berm collar and material pass, captured from the same boot-print camera.</figcaption></figure>
+    <p class="files">
+      <a href="foreplay-road-tool-evidence/rainline-snow-realism/snow-contact-material-20261221.json">Contact/material evidence</a>
+      <a href="foreplay-road-tool-evidence/rainline-snow-realism/ravine-winter-material-20261221.png">Winter ravine material</a>
+      <a href="foreplay-road-tool-evidence/rainline-snow-realism/snow-rake-material-20261221.png">Rake relief</a>
+      <a href="foreplay-road-tool-evidence/rainline-snow-realism/shared-snow-walk-material-20261221.png">Shared-snow walk</a>
+    </p>
     <h3>Falling snow slab</h3>
     <p>A small bonded slab falls onto the actual terrace heightfield, fractures through its weak seams and settles under gravity. The native renderer reconstructs the surface from the simulated positions using finite density kernels. This experiment exercises a local volumetric event separately from the saved terrain contact field.</p>
     <div class="comparison">
@@ -159,6 +169,36 @@
       <a href="rainline-winter-next-waves.md">Twelve next experiments and their gates</a>
     </p>
     <p class="files"><a href="rainline-cinematic-snow-and-dirt.md">Cinematic snow and dirt research</a><a href="foreplay-road-tool-evidence/rainline-snow-realism/contact-and-compaction-audit.png">Boot geometry and compaction audit</a><a href="snow-realism-research.md">Baseline SideFX research and results</a><a href="foreplay-road-tool-evidence/rainline-snow-realism/receipt.json">Native measurements</a><a href="foreplay-road-tool-evidence/rainline-snow-realism/contact-profile.csv">Boot cut and rim cross sections</a><a href="foreplay-road-tool-evidence/rainline-snow-realism/impact-terrain.json">Impact collision heightfield</a></p>
+  </section>
+
+  <section aria-labelledby="rain-snow-precipitation">
+    <h2 id="rain-snow-precipitation">Live rain and snow precipitation</h2>
+    <p>The first live shared precipitation pass now renders falling snow and rain in Rainline, depth-tested against the scene with no depth write. Snow is a physically sized, camera-facing flake with a procedural sixfold folded SDF: a filtered subpixel splat, six-lobe star, branched dendrite and hero tier selected by its projected diameter. Rain samples a 0.5–5 mm drop distribution, follows the Gunn–Kinzer terminal-speed curve and turns the shutter exposure into a velocity-aligned streak. The weather is render state only; it adds or removes no snowpack mass.</p>
+    <p>These 1440 × 900 native Metal shots are the real Rainline world at a fixed time. Each active frame is paired with a zero-intensity capture from the same camera and time. The control subtraction reports 2,951 changed pixels in 892 blobs for snow and 7,243 changed pixels in 1,341 blobs for rain (RGB-sum threshold 20/765; <a href="foreplay-road-tool-evidence/rain-snow-precipitation/diff-analysis.json">diff-analysis.json</a>). These are footprint counts, not a particle count or a GPU-time measurement.</p>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rain-snow-precipitation/winter-snow-control.png"><img loading="lazy" src="foreplay-road-tool-evidence/rain-snow-precipitation/winter-snow-control.png" alt="Winter Rainline ravine with the precipitation pass at zero intensity"></a><figcaption>Winter control: zero-intensity weather at the fixed vista camera and time.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rain-snow-precipitation/winter-snow.png"><img loading="lazy" src="foreplay-road-tool-evidence/rain-snow-precipitation/winter-snow.png" alt="Winter Rainline ravine with falling snow rendered by the live shared pass"></a><figcaption>Live snow: 68,400 instances, with 5,472 in the 5 m near shell. Subpixel splats and resolved sixfold flakes share the same field.</figcaption></figure>
+    </div>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rain-snow-precipitation/winter-snow-close.png"><img loading="lazy" src="foreplay-road-tool-evidence/rain-snow-precipitation/winter-snow-close.png" alt="Closer winter creek view with snowflakes crossing the dark waterfall rock"></a><figcaption>Creek camera: the flakes read against the waterfall rock while remaining depth-occluded by the world.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rain-snow-precipitation/winter-snow-sixfold-detail.png"><img loading="lazy" src="foreplay-road-tool-evidence/rain-snow-precipitation/winter-snow-sixfold-detail.png" alt="A sixfold snowflake crop enlarged from the close winter capture"></a><figcaption>An 80 × 80 source crop, enlarged 6×: one readable sixfold crystal from the close shot.</figcaption></figure>
+    </div>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rain-snow-precipitation/summer-rain-control.png"><img loading="lazy" src="foreplay-road-tool-evidence/rain-snow-precipitation/summer-rain-control.png" alt="Summer Rainline ravine with the precipitation pass at zero intensity"></a><figcaption>Summer control: zero-intensity weather at the same camera and time as the rain shot.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rain-snow-precipitation/summer-rain.png"><img loading="lazy" src="foreplay-road-tool-evidence/rain-snow-precipitation/summer-rain.png" alt="Summer Rainline ravine with live falling rain and a 1/48 second shutter"></a><figcaption>Live rain: 45,600 drops sampled from 0.5–5 mm, with a 1/48 s shutter. Streak length and opacity follow the sampled speed and coverage.</figcaption></figure>
+    </div>
+    <div class="comparison">
+      <figure><a href="foreplay-road-tool-evidence/rain-snow-precipitation/winter-sleet.png"><img loading="lazy" src="foreplay-road-tool-evidence/rain-snow-precipitation/winter-sleet.png" alt="Winter creek view with the P rain toggle adding a smaller rain population to snow"></a><figcaption>Winter P toggle: snow 0.78 plus rain 0.22 on one shared weather snapshot.</figcaption></figure>
+      <figure><a href="foreplay-road-tool-evidence/rain-snow-precipitation/summer-rain-streak-detail.png"><img loading="lazy" src="foreplay-road-tool-evidence/rain-snow-precipitation/summer-rain-streak-detail.png" alt="An enlarged rain crop showing several differently sized velocity-aligned streaks"></a><figcaption>An 80 × 80 rain crop enlarged 6×: different streak lengths from the sampled drop distribution and exposure.</figcaption></figure>
+    </div>
+    <p>Nine precipitation tests pass, including a live wgpu render test that now checks a black target for actual lit snow pixels (415 lit pixels, brightest RGB sum 741). The receipt records 1440 × 900, Apple M5 / Metal, active counts, camera, LOD counts, image fingerprints and full-frame capture wall time. That wall time includes readback and is not the pass GPU cost. GPU timestamps and the near-drop liquid-lens refraction remain open.</p>
+    <p class="files">
+      <a href="foreplay-road-tool-evidence/rain-snow-precipitation/README.md">Capture notes and method</a>
+      <a href="foreplay-road-tool-evidence/rain-snow-precipitation/receipt.json">Native capture receipt</a>
+      <a href="foreplay-road-tool-evidence/rain-snow-precipitation/diff-analysis.json">Control-subtraction counts</a>
+      <a href="rain-snow-powder-realism.md">Rain and snow research and gates</a>
+      <a href="raindrop-houdini-perfection.md">Raindrop liquid-lens study</a>
+    </p>
   </section>
 
   <section aria-labelledby="rainline-snow-play">

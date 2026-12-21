@@ -44,7 +44,8 @@ The [rain/snow research report](../design/rain-snow-powder-realism.md) records
 the audit, measured sizing probe, 21 gated experiments, and the delivered
 first slice. The [native evidence](../design/foreplay-road-tool-evidence/rain-snow-precipitation/receipt.json)
 has 1440×900 winter snow, sleet, rain, zero-intensity controls and close
-flakes. Still open: near-drop liquid-lens refraction, mass-bearing
+flakes. Still open: near-drop liquid-lens refraction ([the raindrop study](../design/raindrop-houdini-perfection.md)),
+mass-bearing
 near-ground spindrift, compute/indirect clump LOD, body-volume snow immersion
 and a GPU timestamp measurement.
 

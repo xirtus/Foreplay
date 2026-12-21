@@ -2210,4 +2210,133 @@ mod tests {
         assert_eq!(p2.draw_calls_issued, 2);
         assert_eq!(caps1, caps2);
     }
+
+    #[test]
+    fn probe_dense_grid_bytes_per_triangle_by_exponent() {
+        let (nx, nz) = (8_u32, 8_u32);
+        let step_m = 0.0625_f32;
+        let mut positions = Vec::new();
+        for z in 0..=nz {
+            for x in 0..=nx {
+                let fx = x as f32 * step_m;
+                let fz = z as f32 * step_m;
+                let fy = ((fx * 3.1).sin() * (fz * 2.7).cos()) * 0.04;
+                positions.push([fx, fy, fz]);
+            }
+        }
+        let mut tris = Vec::new();
+        let stride = nx + 1;
+        for z in 0..nz {
+            for x in 0..nx {
+                let i00 = z * stride + x;
+                tris.push([i00, i00 + stride, i00 + 1]);
+                tris.push([i00 + 1, i00 + stride, i00 + stride + 1]);
+            }
+        }
+        for exponent in [-10_i8, -9, -8, -7, -6, -5, -4] {
+            let mut pool = DgfBlockPool::new();
+            let result = pool.push_meshlet(&positions, &tris, exponent);
+            eprintln!(
+                "exponent {exponent}: result {result:?}, blocks {}, bpt {:.3}",
+                pool.blocks.len(),
+                pool.bytes_per_triangle()
+            );
+        }
+        // Boustrophedon strip-style triangulation of the same 8x8 grid.
+        let cols = 9_u32;
+        let mut strip = Vec::new();
+        for r in 0..8_u32 {
+            if r % 2 == 0 {
+                for c in 0..8_u32 {
+                    let tl = r * cols + c;
+                    let tr = tl + 1;
+                    let bl = tl + cols;
+                    let br = bl + 1;
+                    if r > 0 && c == 0 {
+                        strip.push([tr, tl, bl]);
+                        strip.push([tr, bl, br]);
+                    } else {
+                        strip.push([tl, bl, tr]);
+                        strip.push([tr, bl, br]);
+                    }
+                }
+            } else {
+                for c in (0..8_u32).rev() {
+                    let tl = r * cols + c;
+                    let tr = tl + 1;
+                    let bl = tl + cols;
+                    let br = bl + 1;
+                    if c == 7 {
+                        strip.push([tr, tl, br]);
+                        strip.push([br, tl, bl]);
+                    } else {
+                        strip.push([br, tr, tl]);
+                        strip.push([br, tl, bl]);
+                    }
+                }
+            }
+        }
+        for exponent in [-10_i8, -9, -8] {
+            let mut pool = DgfBlockPool::new();
+            let result = pool.push_meshlet(&positions, &strip, exponent);
+            eprintln!(
+                "strip ordering {exponent}: result {result:?}, blocks {}, bpt {:.3}",
+                pool.blocks.len(),
+                pool.bytes_per_triangle()
+            );
+        }
+        fn greedy_order(src: &[[u32; 3]]) -> Vec<[u32; 3]> {
+            let mut adj: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
+            for (i, t) in src.iter().enumerate() {
+                for k in 0..3 {
+                    let (a, b) = (t[k], t[(k + 1) % 3]);
+                    adj.entry((a.min(b), a.max(b))).or_default().push(i);
+                }
+            }
+            let mut used = vec![false; src.len()];
+            let mut out = Vec::with_capacity(src.len());
+            for start in 0..src.len() {
+                if used[start] { continue; }
+                let mut cur = src[start];
+                used[start] = true;
+                out.push(cur);
+                loop {
+                    let mut next = None;
+                    'find: for k in 0..3 {
+                        let (a, b) = (cur[k], cur[(k + 1) % 3]);
+                        let key = (a.min(b), a.max(b));
+                        if let Some(list) = adj.get(&key) {
+                            for &j in list {
+                                if used[j] { continue; }
+                                let t = src[j];
+                                for r in 0..3 {
+                                    let rot = [t[r], t[(r + 1) % 3], t[(r + 2) % 3]];
+                                    let ok = (rot[0] == cur[1] && rot[1] == cur[2])
+                                        || (rot[0] == cur[0] && rot[1] == cur[2])
+                                        || (rot[0] == cur[2] && rot[1] == cur[1])
+                                        || (rot[0] == cur[2] && rot[1] == cur[0]);
+                                    if ok { next = Some((j, rot)); break 'find; }
+                                }
+                            }
+                        }
+                    }
+                    match next {
+                        Some((j, rot)) => { used[j] = true; out.push(rot); cur = rot; }
+                        None => break,
+                    }
+                }
+            }
+            out
+        }
+        let ordered = greedy_order(&tris);
+        for exponent in [-10_i8, -9, -8] {
+            let mut pool = DgfBlockPool::new();
+            let result = pool.push_meshlet(&positions, &ordered, exponent);
+            eprintln!(
+                "greedy ordering {exponent}: result {result:?}, blocks {}, bpt {:.3}",
+                pool.blocks.len(),
+                pool.bytes_per_triangle()
+            );
+        }
+    }
 }

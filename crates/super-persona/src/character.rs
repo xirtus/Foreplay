@@ -25,11 +25,12 @@ use thiserror::Error;
 
 use crate::rights::{RightsLedger, RightsLedgerError};
 
+mod animation;
 mod garment;
 mod groom;
+pub use animation::{CharacterAnimationClip, MAX_CHARACTER_ANIMATION_CLIPS};
 pub use garment::{
-    CharacterGarmentAttachment, MAX_CHARACTER_GARMENT_ATTACHMENTS,
-    MAX_CHARACTER_GARMENT_GLB_BYTES,
+    CharacterGarmentAttachment, MAX_CHARACTER_GARMENT_ATTACHMENTS, MAX_CHARACTER_GARMENT_GLB_BYTES,
 };
 pub use groom::GroomReceipt as CharacterGroomReceipt;
 
@@ -60,6 +61,8 @@ pub enum CharacterDocumentError {
     Groom(String),
     #[error("character garment: {0}")]
     Garment(String),
+    #[error("character animation: {0}")]
+    Animation(String),
     #[error("secondary motion: {0}")]
     SecondaryMotion(String),
     #[error("character provenance label is missing or too long")]
@@ -197,6 +200,10 @@ pub struct CharacterDocument {
     /// documents omit the field and reopen with an empty map.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     garments: BTreeMap<String, CharacterGarmentAttachment>,
+    /// Optional validated named animation clips of the source GLB, keyed by
+    /// exact glTF animation name. Older documents omit the field.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    animations: BTreeMap<String, CharacterAnimationClip>,
 }
 
 impl CharacterDocument {
@@ -300,6 +307,7 @@ impl CharacterDocument {
             rights_ledger: None,
             authored_groom,
             garments: BTreeMap::new(),
+            animations: BTreeMap::new(),
         };
         document.save(&path)?;
         Ok(document)
@@ -806,6 +814,7 @@ impl CharacterDocument {
             groom.verify_source(&self.source)?;
         }
         garment::validate_garment_map(&self.garments)?;
+        animation::validate_animation_map(&self.animations, &self.source)?;
         Ok(())
     }
 

@@ -131,6 +131,8 @@ fn current_editable_state(program: &SuperPersonaProgram) -> SuperPersonaEditable
         character_document: program.character_document().cloned(),
         body_controls: program.body_controls().cloned(),
         humanoit_macro: program.humanoit_macro().cloned(),
+        identity_sculpt: program.snapshot().identity_sculpt.clone(),
+        provider_job_ledger: program.snapshot().provider_job_ledger.clone(),
     }
 }
 
@@ -154,6 +156,12 @@ fn changed_components(
     }
     if before.humanoit_macro != after.humanoit_macro {
         changed.push("humanoit_macro".to_string());
+    }
+    if before.identity_sculpt != after.identity_sculpt {
+        changed.push("identity_sculpt".to_string());
+    }
+    if before.provider_job_ledger != after.provider_job_ledger {
+        changed.push("provider_job_ledger".to_string());
     }
     changed
 }
@@ -1341,7 +1349,11 @@ impl SuperPersonaSession {
             .filter(|part| {
                 matches!(
                     part.as_str(),
-                    "look" | "character" | "body_controls" | "humanoit_macro"
+                    "look"
+                        | "character"
+                        | "body_controls"
+                        | "humanoit_macro"
+                        | "identity_sculpt"
                 )
             })
             .cloned()
@@ -1375,6 +1387,8 @@ impl SuperPersonaSession {
         project.character_document = target.character_document;
         project.body_controls = target.body_controls;
         project.humanoit_macro = target.humanoit_macro;
+        project.identity_sculpt = target.identity_sculpt;
+        project.provider_job_ledger = target.provider_job_ledger;
         project.revision = new_revision;
         project.parent_revision = Some(previous_revision);
         project.edit_log.commands.push(record);

@@ -30,12 +30,12 @@ use foreplay_persona::identity_morph::{
     PersonaMorphError, validate_identity_sculpt_topology as validate_sculpt_topology,
 };
 use foreplay_persona::mhpkg_look::{MHPKG_LOOK_SCHEMA, MhpkgLookSpec};
-use foreplay_persona::provider_jobs::{ProviderJobLedger, ProviderJobState};
+use foreplay_persona::provider_jobs::{ProviderJobError, ProviderJobLedger, ProviderJobState};
 use serde::{Deserialize, Serialize};
 
 use crate::character::{
-    CharacterDocument, CharacterDocumentError, CharacterFacePose, CharacterGarmentAttachment,
-    CharacterGroomReceipt,
+    CharacterAnimationClip, CharacterDocument, CharacterDocumentError, CharacterFacePose,
+    CharacterGarmentAttachment, CharacterGroomReceipt,
 };
 use crate::project::{
     SUPER_PERSONA_PROJECT_FILE, SUPER_PERSONA_PROJECT_SCHEMA, SuperPersonaError,
@@ -180,6 +180,48 @@ pub enum SuperPersonaCommand {
     /// validation error (not a silent no-op); success advances the document
     /// revision by one. The sidecar file on disk is not deleted.
     ClearCharacterGarment { garment_id: String },
+    /// Adds or replaces one validated animation clip attachment on the
+    /// attached `CharacterDocument` through
+    /// [`CharacterDocument::with_revised_animation_clip`].
+    ///
+    /// Requires an attached CharacterDocument. Build the receipt with
+    /// [`CharacterDocument::validated_animation_clip`]: it pins a named glTF
+    /// animation of the document's source GLB by source SHA-256/byte count,
+    /// compact clip-definition digest and channel/sampler counts. The receipt
+    /// is re-validated for structure and source binding on commit. Adding or
+    /// replacing advances the document revision by one; an identical receipt
+    /// is an accepted program revision with no changed components.
+    SetCharacterAnimationClip { clip: CharacterAnimationClip },
+    /// Removes the named animation clip attachment from the attached
+    /// `CharacterDocument` through
+    /// [`CharacterDocument::with_removed_animation_clip`].
+    ///
+    /// Requires an attached CharacterDocument. An unknown `clip_name` is a
+    /// validation error (not a silent no-op); success advances the document
+    /// revision by one.
+    ClearCharacterAnimationClip { clip_name: String },
+    /// Stores a topology-validated identity sculpt snapshot on the project.
+    ///
+    /// The four arrays are validated through the real
+    /// `PersonaMorphSpace::add_sculpt` topology contract before commit: a
+    /// reordered/short triangle list returns typed
+    /// [`SuperPersonaError::TopologyMismatch`] and leaves the snapshot,
+    /// revision and history untouched. This is the mutating command owner of
+    /// the G2-3 wrong-topology precondition; it stores the authored snapshot
+    /// only (no geometry evaluation or skinning is implied).
+    SetIdentitySculpt { sculpt: SuperPersonaIdentitySculpt },
+    /// Advances a document-local provider-job ledger from Approved to
+    /// Submitting after checking the exact request bytes.
+    ///
+    /// Draft (or otherwise non-approved) jobs return typed
+    /// [`SuperPersonaError::JobNotApproved`] without mutating the program.
+    /// The command stores the updated ledger on the project, so the provider
+    /// state also participates in revisions, undo/redo and save/reopen.
+    BeginProviderJobSubmission {
+        ledger: ProviderJobLedger,
+        job_id: String,
+        exact_request: Vec<u8>,
+    },
 }
 
 /// The recorded kind of edit-log entry.
@@ -198,6 +240,16 @@ pub enum SuperPersonaChange {
     Redo {
         redone_revision: u64,
     },
+}
+
+/// Topology-validated identity sculpt snapshot stored by
+/// [`SuperPersonaCommand::SetIdentitySculpt`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SuperPersonaIdentitySculpt {
+    pub rest: Vec<[f32; 3]>,
+    pub triangles: Vec<[u32; 3]>,
+    pub sculpt_positions: Vec<[f32; 3]>,
+    pub sculpt_triangles: Vec<[u32; 3]>,
 }
 
 /// The mutable slice of a project covered by the current command set.
@@ -220,6 +272,14 @@ pub struct SuperPersonaEditableState {
     /// from `body_controls`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub humanoit_macro: Option<HumanoitMacroState>,
+    /// Topology-validated identity sculpt snapshot (see
+    /// [`SuperPersonaCommand::SetIdentitySculpt`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_sculpt: Option<SuperPersonaIdentitySculpt>,
+    /// Document-local provider job state advanced by
+    /// [`SuperPersonaCommand::BeginProviderJobSubmission`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_job_ledger: Option<ProviderJobLedger>,
 }
 
 /// Receipt returned by `apply`/`undo` and retained in the edit log for
@@ -236,6 +296,18 @@ pub struct CommitReceipt {
     pub warnings: Vec<String>,
     pub unresolved: Vec<String>,
     pub evidence_id: String,
+}
+
+/// Result of [`SuperPersonaProgram::export_character_document`]: the
+/// rights-gate-cleared asset ids plus the exact project revision and digest
+/// the export was allowed for. The operation returns no receipt/asset list
+/// when the policy refuses the ledger (typed `RightsViolation`), so a failed
+/// export has no payload to write.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuperPersonaExportReceipt {
+    pub revision: u64,
+    pub canonical_digest: String,
+    pub asset_ids: Vec<String>,
 }
 
 /// One append-only revision-ledger entry.
@@ -346,6 +418,8 @@ impl SuperPersonaProgram {
             character_document: None,
             body_controls: None,
             humanoit_macro: None,
+            identity_sculpt: None,
+            provider_job_ledger: None,
             identity: None,
             face_dna: None,
             body_dna: None,
@@ -471,14 +545,35 @@ impl SuperPersonaProgram {
         Ok(ledger.gate_redistributable_export(policy)?)
     }
 
+    /// Actual redistributable character export: refuses with typed
+    /// [`SuperPersonaError::RightsViolation`] when the attached document has
+    /// no cleared ledger (unknown licence, non-redistributable class, missing
+    /// document/ledger), and only on success returns the cleared asset ids
+    /// together with the exact revision and canonical digest authorized.
+    ///
+    /// Pure: no project state is changed and no bytes are written on either
+    /// path. The returned [`SuperPersonaExportReceipt`] is the payload a
+    /// caller may serialize; a failed call returns no payload.
+    pub fn export_character_document(
+        &self,
+        policy: &RightsPolicy,
+    ) -> Result<SuperPersonaExportReceipt, SuperPersonaError> {
+        let cleared = self.gate_character_redistributable_export(policy)?;
+        Ok(SuperPersonaExportReceipt {
+            revision: self.project.revision,
+            canonical_digest: self.project.canonical_digest()?,
+            asset_ids: cleared.asset_ids,
+        })
+    }
+
     /// Validates an identity sculpt's vertex order and triangle list against
     /// its body base before an anatomy/sculpt edit could be proposed.
     ///
     /// The real `PersonaMorphError::TopologyMismatch` precondition maps to
     /// [`SuperPersonaError::TopologyMismatch`]; other geometry/input errors
-    /// stay [`SuperPersonaError::Validation`]. (The current 13-command set
-    /// has no anatomy sculpt command yet; this is the typed precondition
-    /// owner for that family.)
+    /// stay [`SuperPersonaError::Validation`]. This is the shared validator
+    /// called by the mutating [`SuperPersonaCommand::SetIdentitySculpt`]
+    /// owner; it can also be used directly to check a proposal.
     pub fn validate_identity_sculpt_topology(
         rest: &[[f32; 3]],
         triangles: &[[u32; 3]],
@@ -906,6 +1001,53 @@ impl SuperPersonaProgram {
                         .map_err(character_validation_error)?,
                 );
             }
+            SuperPersonaCommand::SetCharacterAnimationClip { clip } => {
+                let current = before.character_document.as_ref().ok_or_else(|| {
+                    SuperPersonaError::Validation(
+                        "cannot set character animation clip: no character document is attached"
+                            .to_string(),
+                    )
+                })?;
+                after.character_document = Some(
+                    current
+                        .with_revised_animation_clip(clip.clone())
+                        .map_err(character_validation_error)?,
+                );
+            }
+            SuperPersonaCommand::ClearCharacterAnimationClip { clip_name } => {
+                let current = before.character_document.as_ref().ok_or_else(|| {
+                    SuperPersonaError::Validation(
+                        "cannot clear character animation clip: no character document is attached"
+                            .to_string(),
+                    )
+                })?;
+                after.character_document = Some(
+                    current
+                        .with_removed_animation_clip(clip_name)
+                        .map_err(character_validation_error)?,
+                );
+            }
+            SuperPersonaCommand::SetIdentitySculpt { sculpt } => {
+                Self::validate_identity_sculpt_topology(
+                    &sculpt.rest,
+                    &sculpt.triangles,
+                    &sculpt.sculpt_positions,
+                    &sculpt.sculpt_triangles,
+                )?;
+                after.identity_sculpt = Some(sculpt.clone());
+            }
+            SuperPersonaCommand::BeginProviderJobSubmission {
+                ledger,
+                job_id,
+                exact_request,
+            } => {
+                Self::require_provider_job_approved(ledger, job_id)?;
+                let mut submitted = ledger.clone();
+                submitted
+                    .begin_submission(job_id, exact_request)
+                    .map_err(provider_job_command_error)?;
+                after.provider_job_ledger = Some(submitted);
+            }
         }
         let new_revision = self
             .project
@@ -934,6 +1076,8 @@ impl SuperPersonaProgram {
         self.project.character_document = after.character_document;
         self.project.body_controls = after.body_controls;
         self.project.humanoit_macro = after.humanoit_macro;
+        self.project.identity_sculpt = after.identity_sculpt;
+        self.project.provider_job_ledger = after.provider_job_ledger;
         self.project.revision = new_revision;
         self.project.parent_revision = record.parent_revision;
         self.project.edit_log.commands.push(record);
@@ -1108,6 +1252,8 @@ fn restore_editable_state(project: &mut SuperPersonaProject, state: SuperPersona
     project.character_document = state.character_document;
     project.body_controls = state.body_controls;
     project.humanoit_macro = state.humanoit_macro;
+    project.identity_sculpt = state.identity_sculpt;
+    project.provider_job_ledger = state.provider_job_ledger;
 }
 
 fn reconstruct_history_stacks(
@@ -1204,6 +1350,17 @@ fn humanoit_macro_validation_error(error: HumanoitMacroError) -> SuperPersonaErr
     SuperPersonaError::Validation(format!("invalid humanoit macro: {error}"))
 }
 
+fn provider_job_command_error(error: ProviderJobError) -> SuperPersonaError {
+    match error {
+        ProviderJobError::InvalidTransition | ProviderJobError::ApprovalMismatch => {
+            SuperPersonaError::JobNotApproved(format!(
+                "provider job submission precondition failed: {error}"
+            ))
+        }
+        other => SuperPersonaError::Validation(format!("provider job submission failed: {other}")),
+    }
+}
+
 fn current_state(project: &SuperPersonaProject) -> SuperPersonaEditableState {
     SuperPersonaEditableState {
         title: project.title.clone(),
@@ -1211,6 +1368,8 @@ fn current_state(project: &SuperPersonaProject) -> SuperPersonaEditableState {
         character_document: project.character_document.clone(),
         body_controls: project.body_controls.clone(),
         humanoit_macro: project.humanoit_macro.clone(),
+        identity_sculpt: project.identity_sculpt.clone(),
+        provider_job_ledger: project.provider_job_ledger.clone(),
     }
 }
 
@@ -1258,6 +1417,12 @@ fn changed_components(
     if before.humanoit_macro != after.humanoit_macro {
         changed.push("humanoit_macro".to_string());
     }
+    if before.identity_sculpt != after.identity_sculpt {
+        changed.push("identity_sculpt".to_string());
+    }
+    if before.provider_job_ledger != after.provider_job_ledger {
+        changed.push("provider_job_ledger".to_string());
+    }
     changed
 }
 
@@ -1277,6 +1442,7 @@ fn build_receipt(
                 || *part == "character"
                 || *part == "body_controls"
                 || *part == "humanoit_macro"
+                || *part == "identity_sculpt"
         })
         .cloned()
         .collect();
