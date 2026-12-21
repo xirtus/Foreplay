@@ -180,6 +180,21 @@ documents remain the authority for their measurements.
   CLI/harness. Limits: named preset, not skeletal/skinned; missing groom/
   garment/animation/provenance-export families; no fresh G2 audit; round23
   receipt still G2-2 FAIL.
+- **Round25 G2-2 progress — not re-audited:** [super-persona-g2-2-round25.md](super-persona-g2-2-round25.md).
+  A document-carried optional `rights_ledger` (existing `RightsLedger`) adds
+  the provenance/rights command family: `RightsLedger::validate`
+  (non-empty/bounded asset id, map-key == record asset_id; unknown licences
+  stay stored for the gate), `CharacterDocument::rights_ledger` /
+  `with_revised_rights_ledger` / `publish_rights_ledger`,
+  `CharacterDocumentError::Rights`, and program commands
+  `SetCharacterRightsLedger` / `ClearCharacterRightsLedger`.
+  `gate_character_redistributable_export(policy)` runs the existing
+  `RightsPolicy` export gate over the attached document's ledger and returns
+  typed `RightsViolation` for unknown licences or missing doc/ledger. Covers
+  save/reopen, undo/redo, digest, stale/idempotent and atomic rejection (2
+  tests); CLI/harness still expose the original 13 commands. Remaining:
+  groom/garment/animation/export-policy families, CLI/harness coverage, fresh
+  G2 audit.
 - **Studio wgpu macro preview wired (round24):** persisted 29-control
   `program.humanoit_macro` → MhrStaticModel(18,439 LOD1) → GLB-order map19,455
   validated vs36,874 official triangles (max rest error8.57e-7m) →
@@ -215,7 +230,7 @@ Verified.
 
 | Layer | Current state | Gap to a Super Persona |
 | --- | --- | --- |
-| `super-persona` program / revisioned facade | **Verified library + adopted slices / Partial product.** `SuperPersonaProgram` has 13 CLI/harness commands plus two round-24 face-pose variants (15 total), monotonic revisions, stale-revision rejection, idempotency, atomic validation, persistent undo/redo stacks, editable content digest and edit-log persistence. All 13 pre-existing commands are reachable in the harness and CLI; 18 harness tools and 16 `program-*` CLI subcommands cover them. | Full look/groom/garment/clip/LOD/source and full skeletal pose families still missing (minimal face-pose presets exist); the two new commands have no CLI/harness tool yet. Not every authoring surface is program-driven; capability report, rights/source ledger and generic publish remain incomplete. |
+| `super-persona` program / revisioned facade | **Verified library + adopted slices / Partial product.** `SuperPersonaProgram` has 13 CLI/harness commands plus two round-24 face-pose variants and two round-25 rights-ledger variants (17 total), monotonic revisions, stale-revision rejection, idempotency, atomic validation, persistent undo/redo stacks, editable content digest and edit-log persistence. All 13 pre-existing commands are reachable in the harness and CLI; 18 harness tools and 16 `program-*` CLI subcommands cover them. | Full look/groom/garment/clip/LOD/source and full skeletal pose families still missing (minimal face-pose presets and a document rights ledger exist); the four new commands have no CLI/harness tool yet. Not every authoring surface is program-driven; export policy, notice/consent export packs and generic publish remain incomplete. |
 | Versioned project and CharacterDocument | **Verified foundation / Partial product.** `foreplay.super-persona/1` project + `foreplay.persona.character/1` GLB document, revision/history, verified source receipt, optional authored groom and optional validated 128-control `BodyControlState` (9 document tests). `PublishBodyControlsToCharacterDocument` explicitly publishes the program body snapshot into the document with undo/save; Player consumes it for the canonical MHR starter. | Still two document layers linked by an explicit publish command, not a single full source→editing→render→publish graph; no global rights/notice ledger; body-control consumption is canonical-starter only. |
 | MHPKG inventory, class plan, authored-look parse | **Verified (read-only).** 280 UAsset records, 22 classes, 2 DNA streams, 3 groom + 3 outfit bundles, 97 textures, typed look and identity resolution for MC Tina; 4-package comparative suite. | Other packages have only a single `MetaHumanCharacter` UAsset and no class DNA/groom/outfit; import is a plan/summary, not an editable asset graph. |
 | MHPKG texture taxonomy / material channel contract | **Verified for MC Tina reference.** SRMF R/G/B/A, Scatter, mask/animated-mask rules, runtime UI binding path; 97 texture roles. | Consume the contract through a generic material-layer compiler. The renderer still has partial channels and placeholder SRMF; no generic texture-role guarantee beyond evidence. |

@@ -19,6 +19,35 @@ has weather accumulation, wind redistribution, melt/refreeze, mass-conserving
 `carve_trench`, response evaluation and `WorldField` sync. It is a layer, not
 a licence to replace the pack in an existing scene.
 
+## Precipitation rendering: current gap
+
+The weather visuals are not yet a complete falling-precipitation system. The
+stateless `foreplay-render::atmosphere` rain/snow shader is pipeline-validated
+but has no live scene caller; its snow is a velocity-aligned 35 mm-wide ribbon.
+Fernbank's live sprite pass is rain-only, `hyper_shade.wgsl` has a screen-space
+approximation, and Rainline's rain toggle changes wetness and water state
+without drawing falling rain or snow. Do not read a Rainline winter capture as
+proof of a live snowflake renderer.
+
+The research pass in [Rain, snow, powder and standing in snow](../design/rain-snow-powder-realism.md)
+maps Houdini/SideFX MPM and POP workflows, Unreal's sprite and LOD practices,
+and the snow-physics literature onto the existing owners. The reproducible
+scale probe is:
+
+```sh
+python3 scripts/review/snow_precipitation_sizing.py
+```
+
+The first implementation target is one shared precipitation renderer with
+physically sized, pixel-footprint-filtered snowflake LOD, a near shape population
+and a separately budgeted near-ground wind layer. Keep the current scene's
+seasonal/shared snow field as depth and compaction owner; rendering a snowflake
+must never create or remove gameplay snow mass. The follow-up geometry/VFX
+audit is scoped in [the Niagara, Continuum, Nanite and Tessera REA plan](../design/niagara-continuum-nanite-tessera-rea-plan.md):
+it records the current live-path gaps (Continuum does not advance most of Tier 1;
+Tessera's frame plan is CPU; Rainline does not call either) before any new
+Niagara-class or Nanite-class work is proposed.
+
 ## Which owner?
 
 - **Rainline seasonal play:** use its authored seasonal pack, contact-trail

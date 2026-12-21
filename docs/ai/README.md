@@ -122,6 +122,13 @@ starters.
 - There are multiple water, snow and weather implementations in flight. A
   search result is not an ownership decision: use the table above and the
   subsystem guide's “use this” section.
+- **Continuum and Tessera are large code/test surfaces, not automatically live
+  player paths.** The default `ContinuumWorld` steps Tier 0 and VPFM but not
+  FLIP, Vellum, Houdini fluid or the GPU cloth tier; `TesseraClusterPipeline`'s
+  frame plan is CPU culling/skinning/workgraph evaluation. The combined
+  `MegawaveWorldRuntime` is currently a self-check/test route. Read the
+  [Niagara/Continuum/Nanite/Tessera REA plan](../design/niagara-continuum-nanite-tessera-rea-plan.md)
+  before claiming those systems affect the picture.
 - Design reports and HTML receipts often include proposed work next to
   completed work. The subsystem guides distinguish implemented APIs from ideas.
 

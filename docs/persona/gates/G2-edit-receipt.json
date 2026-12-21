@@ -3,17 +3,17 @@
   "gate": "G2",
   "gate_title": "Edit / revision",
   "spec": "docs/persona/super-persona.md section 5 G2, lines 662-674",
-  "round": 23,
-  "attempted_at_utc": "2026-12-21T10:26:13Z",
-  "recorded_at_utc": "2026-12-21T10:44:00Z",
+  "round": 25,
+  "attempted_at_utc": "2026-12-21T12:51:33Z",
+  "recorded_at_utc": "2026-12-21T13:37:00Z",
   "result": "fail",
   "signed": false,
-  "summary": "Round 23 re-audit: G2-1 PASS (round-22 file CAS/freshness still holds) and G2-4 now PASS after auditing the implemented Studio EditorCommand placement (2 placement tests; 31 Studio tests pass). G2-2 remains FAIL unchanged (no command families added this round). G2-3 remains FAIL but is now partially implemented: all six typed precondition variants exist and each has a real rejecting path with existing data. Only UnresolvedRefs on ReplaceLook (plus SourcePath -> UnsupportedCapability on AttachCharacterDocument) is command-level, atomic and tested; rights, identity topology, look-setting capability, digest mismatch and provider job approval expose typed facade precondition helpers but still need a mutating command family to own them. Overall G2 FAIL (2 of 4 bullets pass). Round-22 receipt preserved as G2-edit-receipt-round22.md/.json.",
+  "summary": "Round 25 re-audit on current snapshot. G2-1 PASS and G2-4 PASS remain. G2-2 moved but is still FAIL: editable_digest (SHA-256 of compact JSON minus top-level revision/parent_revision/edit_log) restores on undo; persistent program undo/redo stacks now support multi-step chain/replay/branch/stale tests; commands grew from 13 to 17: round-24 CharacterFacePose Set/Clear (minimal rig/pose named-preset example) and round-25 Set/ClearCharacterRightsLedger (minimal provenance/rights record). However groom, garments and animation have no command; source/import, anatomy/identity and look remain partial; provenance/export has only a rights ledger (no notice/export-policy/generic publish); the four new commands are not exposed in CLI/harness/Studio. G2-3 moved modestly but is still FAIL: six typed variants exist; UnresolvedRefs (ReplaceLook) and UnsupportedCapability (AttachCharacterDocument source scope) remain command-level; RightsViolation is now a state-backed export gate over a document rights ledger set through commands; TopologyMismatch, DeterminismMismatch and JobNotApproved remain helper-only and no mutating command owns them. Overall G2 FAIL (2 of 4 bullets PASS). Round-23 receipt preserved as G2-edit-receipt-round23.*.",
   "prior_attempt": {
-    "round": 22,
+    "round": 23,
     "result": "fail",
-    "receipt": "docs/persona/gates/G2-edit-receipt-round22.md",
-    "summary": "G2-1 PASS, G2-2/3/4 FAIL; G2-4 implementation existed in Studio but had not been re-audited."
+    "receipt": "docs/persona/gates/G2-edit-receipt-round23.md",
+    "summary": "G2-1 PASS; G2-4 PASS; G2-2 FAIL; G2-3 FAIL partial."
   },
   "named_tree": {
     "repo_path": "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine",
@@ -21,17 +21,17 @@
     "branch": "gemini-wip-2026-12-17",
     "worktree_dirty": true,
     "frozen": false,
-    "digest_at_2026-12-21T10:42:56Z": {
-      "sha256": "90bf5f1158d65551a3ef8776688363955e6ecc263f0806e25bebb5a5c7a1e739",
-      "paths": 4006,
-      "files": 3986,
-      "missing": 20,
-      "total_bytes": 671047118
+    "digest_at_2026-12-21T13:35:57Z": {
+      "sha256": "afc07bc0efb31ebe18292199b45fcf758b93565c5b3f8b90dc81ff3d9bf9e29a",
+      "paths": 3993,
+      "files": 3993,
+      "missing": 0,
+      "total_bytes": 671243571
     },
     "digest_algorithm": "sha256 over sorted bytes entries 'F\\0path\\0sha256hex(content)\\n' for files and 'missing\\0path\\n' for index paths missing on disk; all tracked + untracked non-ignored paths excluding docs/persona/gates/**",
     "cargo_lock_sha256": "fa120d91dd57137e8a89b2f76ff8239b2c9f77dca5e5154833469ebaebfddc88",
-    "concurrency_note": "Worktree not frozen; no non-gate file changed after the 10:42:56Z snapshot at the last check. Evidence binds to that digest.",
-    "digest_log": "docs/persona/gates/logs/G2-r23-tree-digest.txt"
+    "concurrency_note": "Worktree not frozen. The tree changed during the audit (round-25 rights-ledger commands/tests and docs appeared; an audit refresh changed generated files). Evidence binds to the final 13:35:57Z digest; the earlier 13:32:53Z digest 076228905a1eefbe... is preserved in logs/G2-r25-tree-digest.txt.",
+    "digest_log": "docs/persona/gates/logs/G2-r25-final-tree-digest.txt"
   },
   "environment": {
     "os": "macOS 27.0.1 (build 26A434)",
@@ -41,109 +41,133 @@
     "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
     "cargo": "cargo 1.96.0 (30a34c682 2026-05-25)"
   },
-  "changes_this_round": [
-    "crates/super-persona/src/project.rs: added typed SuperPersonaError variants TopologyMismatch(String), RightsViolation(String), UnsupportedCapability(String), UnresolvedRefs(String), DeterminismMismatch(String), JobNotApproved(String).",
-    "crates/super-persona/src/program.rs: ReplaceLook now validates the look's texture-override references against project.plan via unresolved_look_texture_warnings and returns typed UnresolvedRefs atomically when any are unresolved.",
-    "crates/super-persona/src/program.rs: added facade precondition owners gate_redistributable_export (RightsViolation via From<RightsPolicyError>), validate_identity_sculpt_topology (real PersonaMorphError::TopologyMismatch), check_look_setting_capability (UnsupportedCapability from LookImportReport), require_canonical_digest (DeterminismMismatch), require_provider_job_approved (JobNotApproved from ProviderJobState).",
-    "crates/super-persona/src/program.rs: character_validation_error now maps CharacterDocumentError::SourcePath to UnsupportedCapability (source-scope precondition) and SourceChanged to DeterminismMismatch; other errors remain Validation (existing tests unchanged).",
-    "crates/foreplay-persona/src/identity_morph.rs: added validate_identity_sculpt_topology array entry point backed by PersonaMorphSpace::new + add_sculpt, returning the real PersonaMorphError::TopologyMismatch.",
-    "crates/super-persona/src/rights.rs: impl From<RightsPolicyError> for SuperPersonaError -> RightsViolation (message preserved).",
-    "crates/super-persona/tests/g2_edit_probe.rs: added 6 tests (10 total) covering unresolved look rejection + valid retry, rights deny/allow, topology mismatch/valid, look unsupported capability, source-scope rejection, determinism mismatch and provider job approval."
+  "audited_changes_since_round23": [
+    "Round-24 editable_digest(): SuperPersonaProject::editable_digest / SuperPersonaProgram::editable_digest = SHA-256 of compact JSON with top-level revision, parent_revision and edit_log removed; canonical_digest() still covers all fields.",
+    "Round-24 persistent program undo/redo stacks rebuilt from the edit log on open; undo()/redo() create monotonic revisions, can_undo/can_redo, new command clears redo branch, CAS/freshness still apply; NothingToUndo/NothingToRedo; SuperPersonaChange::Redo.",
+    "Round-24 CharacterFacePose::{Neutral,Blink,Smile,JawOpen} on CharacterDocument plus SetCharacterFacePose/ClearCharacterFacePose commands (2 new variants; real 263-entry weights via PersonaFacePose).",
+    "Round-25 (also present on this snapshot) document-carried optional RightsLedger: RightsLedger::validate, CharacterDocument::rights_ledger / with_revised_rights_ledger / publish_rights_ledger / Rights error; commands SetCharacterRightsLedger and ClearCharacterRightsLedger; gate_character_redistributable_export(policy) reads the document ledger and returns typed RightsViolation.",
+    "Command enum is now 15 -> 17 variants (round24 +2 face pose, round25 +2 rights ledger); helper/precondition additions from round23 remain. New commands are core-only: 0 occurrences in program_cli.rs, super_persona_mcp.rs, super_persona_session.rs, persona_studio.rs."
   ],
   "bullets": [
     {
       "id": "G2-1",
       "requirement": "From Studio, the MCP live tools, the harness and a CLI all target the same project and the same revision; each valid command returns a CommitReceipt; two different writers with the same expected revision produce exactly one success and one StaleRevision with no mutation.",
       "status": "pass",
-      "evidence": "Round-22 file CAS/lock unchanged; round-23 re-run: program/CLI/g2 probe 37 passed, cross-surface probe 1 passed (Studio rev0 -> CLI rev1 -> harness rev1 -> open Studio stale apply/save typed StaleRevision with no file mutation -> fresh Studio rev1); G2 edit probe includes independent opens and two-thread concurrent saves (exactly one winner). G2-1 PASS holds.",
-      "log": "docs/persona/gates/logs/G2-r23-cross-surface-probe-20261221T1043Z.log"
+      "evidence": "Unchanged from round-22/23 and rechecked: round-25 cross-surface probe passed (Studio rev0 -> CLI rev1 -> harness sees rev1 -> open Studio stale apply/save rejected, state and file bytes unchanged after stale; fresh Studio sees rev1). Round-25 program suite includes 10 g2 probe tests including two-independent-opens and two-thread concurrent saves (exactly one winner); 42 passed, 0 failed.",
+      "log": "docs/persona/gates/logs/G2-r25-cross-surface-probe-20261221T1305Z.log"
     },
     {
       "id": "G2-2",
       "requirement": "A command from every command family in section 4.3 (at least a minimal valid example) survives save/reopen; undo restores the prior canonical digest; a redo/undo chain is replayable. Uncommitted preview controls never leak into publish.",
-      "status": "fail",
-      "evidence": "Unchanged: SuperPersonaCommand still has only 13 variants (no rig/pose, groom, garments, animation or provenance/export; source/import, anatomy/identity and look partial). Existing 13-command CLI roundtrip passes (37 program/CLI/probe tests), but undo still restores title only while full canonical_digest differs (revision/edit_log advanced), program lacks redo, and preview-derived no-leak test passes. No command families added this round (per instruction).",
-      "static_evidence_log": "docs/persona/gates/logs/G2-r21-surface-inventory.txt",
+      "status": "fail (moved: several subchecks now pass)",
+      "subchecks": [
+        {
+          "case": "every command family minimal valid example",
+          "status": "fail (3 families still absent; others partial)",
+          "evidence": "17 SuperPersonaCommand variants now: + CharacterFacePose Set/Clear (minimal named-preset rig/pose example) and + Set/ClearCharacterRightsLedger (minimal provenance/rights ledger record). Still missing entirely: groom, garments, animation. Partial: source/import (only AttachCharacterDocument), anatomy/identity (body controls + Humanoit macro only), look (whole ReplaceLook only). Provenance/export has only the rights ledger (no notice/consent, export policy or generic publish).",
+          "inventory_log": "docs/persona/gates/logs/G2-r25-inventory.txt"
+        },
+        {
+          "case": "existing/current command variants survive save/reopen",
+          "status": "pass",
+          "evidence": "program_editable_digest_redo 3 tests, character_document_face_pose 2 tests and character_document_rights 2 tests pass; 42+2 program/CLI/probe tests passed (full all-targets 83 passed/1 ignored). Face pose and rights ledger round-trip through program save/reopen; 13 older command family CLI roundtrip still passes."
+        },
+        {
+          "case": "undo restores the prior canonical digest",
+          "status": "pass via new editable_digest (content-equivalence digest)",
+          "evidence": "g2_edit_probe updated: undo restores editable_digest exactly; redo restores the after-change editable_digest; 3 program_editable_digest_redo tests independently recompute the digest (only top-level revision/parent_revision/edit_log excluded; character_document remains covered as a whole). The literal all-fields canonical_digest still changes with revision/ledger and is expected to; the gate's content-equivalence intent is now covered by editable_digest."
+        },
+        {
+          "case": "redo/undo chain is replayable",
+          "status": "pass for program-level state",
+          "evidence": "Program-level persistent undo_stack/redo_stack: undo then redo walks a 3-edit stack (revs 1-3 -> undo 4-6 -> reopen rev6 can_redo -> redo 7-9), bounds checked, stale CAS untouched, new accepted command clears redo branch, branch undo/redo and stacks survive a second reopen. Tests: undo_then_redo_walks_the_stack_restores_content_and_survives_reopen; redo_keeps_revision_cas_and_file_freshness; CharacterFacePose/Rights tests also exercise undo/redo."
+        },
+        {
+          "case": "uncommitted preview controls never leak into publish",
+          "status": "pass (unchanged)",
+          "evidence": "Derived Studio preview follows committed body_controls only, is not persisted, does not change revision/project bytes, and the attached document keeps the prior published state until explicit publish. Studio suite 33 passed; no uncommitted Super Persona state exists outside revisions."
+        }
+      ],
       "remaining_gaps": [
-        "add typed minimal SuperPersonaCommand variants for rig/pose, groom, garments, animation, provenance/export and complete the partial source/import, anatomy/identity, look families",
-        "add an editable-state canonical digest (or exclude the revision ledger) for the undo-digest clause",
-        "add program-level redo/replay over the ledger"
+        "Add typed minimal SuperPersonaCommand variants for groom, garments, animation and all still-partial families (source/import plan/override/remove; anatomy/identity measurements/locks/sculpt/asymmetry/blend; look per-field variants; provenance notice/export policy/generic publish).",
+        "Expose the 4 new commands (2 face pose, 2 rights ledger) in CLI/harness/Studio surfaces (currently core-only; 0 occurrences there).",
+        "The content digest is named editable_digest (canonical_digest remains all-fields); if the gate insists on that exact name for undo equality, alias/document it."
       ]
     },
     {
       "id": "G2-3",
       "requirement": "A command whose precondition is unmet (wrong topology, out of range, unresolved source, limited rights) is rejected atomically and leaves the last published revision usable.",
-      "status": "fail (partially implemented)",
-      "variants_added": ["TopologyMismatch", "RightsViolation", "UnsupportedCapability", "UnresolvedRefs", "DeterminismMismatch", "JobNotApproved"],
-      "wired_now": [
+      "status": "fail (partially implemented; RightsViolation now state-backed)",
+      "variants": ["TopologyMismatch", "RightsViolation", "UnsupportedCapability", "UnresolvedRefs", "DeterminismMismatch", "JobNotApproved"],
+      "wired": [
         {
           "variant": "UnresolvedRefs",
-          "path": "COMMAND-LEVEL: SuperPersonaCommand::ReplaceLook",
-          "evidence": "With a project.plan present, ReplaceLook calls unresolved_look_texture_warnings(plan, look); MC Tina look's unresolved /Engine/EngineResources/Black.Black override -> SuperPersonaError::UnresolvedRefs, snapshot/revision/history unchanged. Removing Body_Underwear_Mask makes the same look accepted at rev1. Test: replace_look_with_unresolved_texture_ref_is_typed_and_atomic (10-test g2 probe)."
+          "level": "command-level atomic",
+          "evidence": "ReplaceLook validates look texture overrides against project.plan; MC Tina external Black.Black override -> typed error, snapshot unchanged; removing Body_Underwear_Mask allows commit rev1. g2_edit_probe test passes."
         },
         {
           "variant": "UnsupportedCapability",
-          "path": "COMMAND-LEVEL: AttachCharacterDocument via CharacterDocumentError::SourcePath; HELPER: check_look_setting_capability",
-          "evidence": "CharacterDocument with relative_path '../escape.glb' -> AttachCharacterDocument returns UnsupportedCapability with snapshot unchanged/rev0/history empty. lookup report helper: freckles.density active -> Ok; eyes_settings -> UnsupportedCapability; unknown -> Validation. Tests: source_scope_rejection_is_typed_unsupported_capability_and_atomic, look_unsupported_setting_is_typed_unsupported_capability."
+          "level": "command-level (AttachCharacterDocument SourcePath source-scope) + helper check_look_setting_capability",
+          "evidence": "AttachCharacterDocument with CharacterDocument relative_path ../escape.glb -> typed error, snapshot unchanged; look helper maps LookImportReport unsupported fields (eyes_settings) -> typed; active freckles.density ok; unknown -> Validation. Tests pass."
         },
         {
           "variant": "RightsViolation",
-          "path": "HELPER (not yet called by a command): SuperPersonaProgram::gate_redistributable_export + From<RightsPolicyError>",
-          "evidence": "Cleared ledger returns asset ids; unknown licence and UserProjectOnly both return typed RightsViolation; policy/ledger remain the existing source of truth. Test: rights_gate_maps_policy_denial_to_typed_rights_violation. No provenance/export command exists to own this as a command precondition."
+          "level": "state-backed export precondition gate (commands set state, gate is separate query)",
+          "evidence": "Round-25: SetCharacterRightsLedger / ClearCharacterRightsLedger store a validated optional RightsLedger on CharacterDocument; gate_character_redistributable_export(policy) reads the current document's ledger and returns typed RightsViolation for no document/no ledger/unknown-licence/non-redistributable. New character_document_rights tests cover save/reopen, undo/redo, stale/idempotent, malformed-ledger atomic Validation rejection and gate follow-through. No mutating export command exists yet that atomically rejects with RightsViolation."
         },
         {
           "variant": "TopologyMismatch",
-          "path": "HELPER (not yet called by a command): SuperPersonaProgram::validate_identity_sculpt_topology -> foreplay_persona::identity_morph::validate_identity_sculpt_topology -> PersonaMorphError::TopologyMismatch",
-          "evidence": "Valid triangle topology passes; reordered triangle list and short sculpt both return typed TopologyMismatch. Test: identity_sculpt_topology_mismatch_is_typed. No anatomy/sculpt command exists to own this as a command precondition."
+          "level": "helper only",
+          "evidence": "validate_identity_sculpt_topology -> PersonaMorphSpace::add_sculpt returns typed TopologyMismatch for reordered triangles / short sculpt; valid passes. No anatomy/sculpt command exists to own it."
         },
         {
           "variant": "DeterminismMismatch",
-          "path": "HELPER: require_canonical_digest; plus SourceChanged mapping in character_validation_error",
-          "evidence": "correct canonical digest passes; all-zero expected -> typed DeterminismMismatch. Test: determinism_mismatch_and_unapproved_provider_job_are_typed_preconditions."
+          "level": "helper only",
+          "evidence": "require_canonical_digest(wrong) -> typed DeterminismMismatch; SourceChanged mapping in character_validation_error (not reachable via validate_in_memory)."
         },
         {
           "variant": "JobNotApproved",
-          "path": "HELPER: require_provider_job_approved(ProviderJobLedger, id)",
-          "evidence": "Draft job -> typed JobNotApproved; after ledger.approve -> Ok; missing job -> Validation. Test: determinism_mismatch_and_unapproved_provider_job_are_typed_preconditions."
+          "level": "helper only",
+          "evidence": "require_provider_job_approved: Draft job -> typed JobNotApproved; after approve passes; unknown -> Validation. No provider-job command exists."
         }
       ],
-      "existing_atomic_evidence": "Validation/out-of-range/missing-dependency atomic paths still pass (program suite 37 passed): invalid title, BodyControlState OutOfRange/invalid JSON, missing body-control publish leaves file bytes unchanged. Round-23 g2 probe adds atomic no-mutation checks for ReplaceLook unresolved look and source-scope attach.",
+      "existing_atomic_evidence": "Existing Validation/out-of-range/missing-dependency atomic tests (invalid title; BodyControlState OutOfRange; invalid JSON; missing body-control publish leaves bytes) still pass. New tests: g2_edit_probe 10; character_document_rights 2; full super-persona 83 passed/1 ignored.",
       "remaining_gaps": [
-        "No mutating command family yet owns TopologyMismatch, RightsViolation, DeterminismMismatch, JobNotApproved or look-setting UnsupportedCapability; these are facade precondition helpers only. Therefore the four named categories wrong topology (command), limited rights (command), unresolved source beyond ReplaceLook look refs, and out-of-range through a command still lack full command-level atomic reject tests.",
-        "Need anatomy/sculpt, provenance/export and provider-job commands (G2-2 families) to exercise topology, rights and job approval preconditions; add reject -> snapshot unchanged -> reopen last-good revision tests for each category."
+        "Only UnresolvedRefs and UnsupportedCapability (source-scope attach) are mutating-command-level precondition rejections with atomic no-mutation tests.",
+        "No mutating command family owns TopologyMismatch, DeterminismMismatch or JobNotApproved; still facade helpers only.",
+        "RightsViolation is now backed by a document-ledger state and an export gate, but there is no export command to atomically refuse; limited-rights refusal has no command-level reject->last-good-reopen test yet.",
+        "Out-of-range remains BodyControlError/Validation on the command input (invalid state cannot be constructed without deserialization); no specific typed SuperPersonaError variant/test through apply.",
+        "Need anatomy/sculpt, export and provider-job command families (G2-2) plus command-level reject->snapshot unchanged->reopen last-good tests for each category."
       ]
     },
     {
       "id": "G2-4",
       "requirement": "The source-of-truth invariant is tested: scene placement is an EditorCommand; no character mutation bypasses the facade.",
       "status": "pass",
-      "evidence": "Re-audited round-22 implementation: SuperPersonaSession::scene_placement_command builds EditorCommand::InsertNode with persona_document relative path + persona_document_revision; consume_super_persona_scene_placement dispatches through app.execute_command (normal journal); Studio tests 31 passed including super_persona_session::tests::scene_placement_command_pins_the_attached_character_document_revision and persona_studio::tests::studio_super_persona_scene_placement_is_editor_command_and_keeps_character_state. Tests verify scene build does not mutate scene/program, program snapshot and CharacterDocument bytes unchanged, undo/redo restores scene node only, external document path and unpublished revision refused, scene text roundtrips references.",
-      "log": "docs/persona/gates/logs/G2-r23-editor-super-persona-tests-20261221T1032Z.log",
-      "caveats": [
-        "character_document_path is session-memory only: after reopen re-attach the document before placement",
-        "only EditorCommand::InsertNode is used; legacy live Studio remains separate"
-      ]
+      "evidence": "Re-audited round-23 implementation, still present and passing: SuperPersonaSession::scene_placement_command builds EditorCommand::InsertNode with persona_document + persona_document_revision; consume_super_persona_scene_placement dispatches through app.execute_command; EditorCommand undo/redo restores scene only; program snapshot and CharacterDocument bytes unchanged; outside-scene-folder and unpublished-revision rejection. Round-25 Studio suite 33 passed including both placement tests.",
+      "log": "docs/persona/gates/logs/G2-r25-editor-super-persona-tests-20261221T1305Z.log",
+      "caveats": ["character_document_path is session-memory only: re-attach after reopen", "only EditorCommand::InsertNode; legacy live Studio remains separate"]
     }
   ],
   "failing_gaps": [
-    "G2-2: only 13 command variants; missing families; undo does not restore prior full canonical_digest; no program redo/replay.",
-    "G2-3: six typed variants and real owners now exist, but only ReplaceLook UnresolvedRefs (and AttachCharacterDocument SourcePath -> UnsupportedCapability) are command-level atomic preconditions; topology, rights, determinism and provider-job approval remain helper-only pending missing command families."
+    "G2-2: still missing groom, garments, animation; source/import, anatomy/identity, look are partial; provenance/export has only rights ledger; 4 new commands not exposed via CLI/harness/Studio.",
+    "G2-3: topology/determinism/job approval remain helper-only; rights is a state-backed export gate but no export command rejects atomically; only UnresolvedRefs and UnsupportedCapability attach are command-level.", "G2 overall: 2 of 4 bullets pass."
   ],
   "verification_runs": [
-    {"run": "G2-r23-super-persona-program-tests-20261221T1034Z", "command": "cargo test --locked -q -p super-persona --test program_revisions --test program_cli --test program_body_controls --test program_character_controls --test program_document_body_controls --test program_humanoit_macro --test g2_edit_probe", "result": "37 passed, 0 failed", "log": "docs/persona/gates/logs/G2-r23-super-persona-program-tests-20261221T1034Z.log"},
-    {"run": "G2-r23-editor-super-persona-tests-20261221T1032Z", "command": "cargo test --locked -q -p foreplay-editor --lib super_persona", "result": "31 passed, 0 failed (186 filtered)", "log": "docs/persona/gates/logs/G2-r23-editor-super-persona-tests-20261221T1032Z.log"},
-    {"run": "G2-r23-harness-super-persona-tests-20261221T1034Z", "command": "cargo test --locked -q -p foreplay-harness --lib super_persona", "result": "11 passed, 0 failed (86 filtered)", "log": "docs/persona/gates/logs/G2-r23-harness-super-persona-tests-20261221T1034Z.log"},
-    {"run": "G2-r23-super-persona-all-targets-20261221T1034Z", "command": "cargo test --locked -q -p super-persona --all-targets", "result": "76 passed, 0 failed, 1 ignored", "log": "docs/persona/gates/logs/G2-r23-super-persona-all-targets-20261221T1034Z.log"},
-    {"run": "G2-r23-cross-surface-probe-20261221T1043Z", "command": "cargo test --locked -q -p foreplay-editor --test g2_cross_surface_probe", "result": "1 passed, 0 failed", "log": "docs/persona/gates/logs/G2-r23-cross-surface-probe-20261221T1043Z.log"},
-    {"run": "G2-r23-foreplay-persona-identity-morph-20261221T1042Z", "command": "cargo test --locked -q -p foreplay-persona --lib identity_morph", "result": "1 passed, 0 failed (263 filtered)", "log": "docs/persona/gates/logs/G2-r23-foreplay-persona-identity-morph-20261221T1042Z.log"},
-    {"run": "G2-r23-audit-check-20261221T1043Z", "command": "python3 -B scripts/audit_super_persona_dependency_licenses.py --check", "result": "exit 0; dependency audit/SBOM up to date (3 files)", "log": "docs/persona/gates/logs/G2-r23-audit-check-20261221T1043Z.log"}
+    {"run": "G2-r25-super-persona-program-tests-20261221T1252Z", "command": "cargo test --locked -q -p super-persona --test program_revisions --test program_cli --test program_body_controls --test program_character_controls --test program_document_body_controls --test program_humanoit_macro --test program_editable_digest_redo --test character_document_face_pose --test g2_edit_probe", "result": "42 passed, 0 failed (includes g2 probe 10, digest/redo 3, face pose 2)", "log": "docs/persona/gates/logs/G2-r25-super-persona-program-tests-20261221T1252Z.log"},
+    {"run": "G2-r25-character-document-rights-20261221T1335Z", "command": "cargo test --locked -q -p super-persona --test character_document_rights", "result": "2 passed, 0 failed", "log": "docs/persona/gates/logs/G2-r25-character-document-rights-20261221T1335Z.log"},
+    {"run": "G2-r25-editor-super-persona-tests-20261221T1305Z", "command": "cargo test --locked -q -p foreplay-editor --lib super_persona", "result": "33 passed, 0 failed (187 filtered)", "log": "docs/persona/gates/logs/G2-r25-editor-super-persona-tests-20261221T1305Z.log"},
+    {"run": "G2-r25-harness-super-persona-tests-20261221T1305Z", "command": "cargo test --locked -q -p foreplay-harness --lib super_persona", "result": "11 passed, 0 failed (86 filtered)", "log": "docs/persona/gates/logs/G2-r25-harness-super-persona-tests-20261221T1305Z.log"},
+    {"run": "G2-r25-super-persona-all-targets-20261221T1312Z", "command": "cargo test --locked -q -p super-persona --all-targets", "result": "83 passed, 0 failed, 1 ignored", "log": "docs/persona/gates/logs/G2-r25-super-persona-all-targets-20261221T1312Z.log"},
+    {"run": "G2-r25-cross-surface-probe-20261221T1305Z", "command": "cargo test --locked -q -p foreplay-editor --test g2_cross_surface_probe", "result": "1 passed, 0 failed", "log": "docs/persona/gates/logs/G2-r25-cross-surface-probe-20261221T1305Z.log"},
+    {"run": "G2-r25-audit-refresh-20261221T1336Z", "command": "python3 -B scripts/audit_super_persona_dependency_licenses.py --write && --check", "result": "wrote 3 files; check exit 0", "log": "docs/persona/gates/logs/G2-r25-audit-refresh-20261221T1336Z.log"}
   ],
-  "static_evidence_log": "docs/persona/gates/logs/G2-r23-precondition-inventory.txt",
+  "static_evidence_log": "docs/persona/gates/logs/G2-r25-inventory.txt",
   "owner_signature": {
     "required": true,
     "present": false,
-    "candidate_receipt_id": "G2-r23-20261221T1044Z",
-    "binding_tree_snapshot_sha256": "90bf5f1158d65551a3ef8776688363955e6ecc263f0806e25bebb5a5c7a1e739",
-    "status": "G2 still FAIL: G2-1 PASS, G2-4 PASS (re-audited), G2-2 FAIL, G2-3 FAIL partially implemented"
+    "candidate_receipt_id": "G2-r25-20261221T1337Z",
+    "binding_tree_snapshot_sha256": "afc07bc0efb31ebe18292199b45fcf758b93565c5b3f8b90dc81ff3d9bf9e29a",
+    "status": "G2 still FAIL: G2-1 PASS, G2-4 PASS, G2-2 FAIL (advanced), G2-3 FAIL (partial)"
   }
 }

@@ -1217,7 +1217,7 @@
   "inputs": {
     "cargo_lock_package_count": 620,
     "cargo_lock_sha256": "fa120d91dd57137e8a89b2f76ff8239b2c9f77dca5e5154833469ebaebfddc88",
-    "metadata_bytes_sha256": "44048321b34550b6d441d71969c2f91912fd0779e6ca496c6fbccfa5fd2d690e",
+    "metadata_bytes_sha256": "8a2c56355744ad5ed3f6ecc8dfb1de18fe2e5310ded31ccb14ac1ab458b0562e",
     "metadata_command": "cargo metadata --locked --offline --all-features --format-version 1",
     "metadata_package_count": 620,
     "workspace_member_count": 30,

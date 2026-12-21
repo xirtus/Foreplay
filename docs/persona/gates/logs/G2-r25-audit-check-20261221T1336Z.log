@@ -1,0 +1,8 @@
+RUN G2-r25-audit-check-20261221T1336Z
+START 2026-12-21T13:35:43Z
+CMD python3 -B scripts/audit_super_persona_dependency_licenses.py --check
+STALE generated dependency audit/report files:
+  docs/persona/super-persona-release-dependency-audit.json
+Run python3 -B scripts/audit_super_persona_dependency_licenses.py --write
+EXIT 1
+END 2026-12-21T13:35:44Z
