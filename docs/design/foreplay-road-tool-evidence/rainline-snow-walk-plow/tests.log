@@ -1,0 +1,118 @@
+   Compiling foreplay-render v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-render)
+warning: unused import: `compute_linear_hdr_metrics`
+  --> crates/foreplay-render/src/rays_house/denoiser.rs:36:45
+   |
+36 |     ReferencePathTracer, ReferencePtConfig, compute_linear_hdr_metrics,
+   |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling foreplay-terrain v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-terrain)
+cargo(42511) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+   Compiling foreplay-player v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-player)
+cargo(42557) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+warning: `foreplay-render` (lib) generated 1 warning (run `cargo fix --lib -p foreplay-render` to apply 1 suggestion)
+warning: method `frame_count` is never used
+   --> crates/foreplay-player/src/portable_persona/cloth_playback.rs:105:12
+    |
+ 35 | impl ClothPlayback {
+    | ------------------ method in this implementation
+...
+105 |     pub fn frame_count(&self) -> usize {
+    |            ^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
+  --> crates/foreplay-player/src/character_motion.rs:42:1
+   |
+42 | / pub struct MotionRig {
+43 | |     pub names: Vec<String>,
+44 | |     pub parents: Vec<i32>,
+45 | |     pub inv_binds: Vec<Mat4>,
+46 | | }
+   | |_^
+   |
+   = note: requested on the command line with `-W missing-debug-implementations`
+
+warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
+   --> crates/foreplay-player/src/character_motion.rs:221:1
+    |
+221 | / pub struct CharacterHyperMotion {
+222 | |     idle: Clip,
+223 | |     walk: Clip,
+224 | | }
+    | |_^
+
+warning: `foreplay-player` (lib) generated 3 warnings
+cargo(42889) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+warning: methods `set_material_environment`, `material_environment`, and `last_material_advance` are never used
+   --> crates/foreplay-player/src/bin/rainline/deep_snow.rs:798:19
+    |
+742 | impl DeepPlay {
+    | ------------- methods in this implementation
+...
+798 |     pub(crate) fn set_material_environment(&mut self, environment: shared_field::SnowEnvironment) {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^
+...
+802 |     pub(crate) fn material_environment(&self) -> shared_field::SnowEnvironment {
+    |                   ^^^^^^^^^^^^^^^^^^^^
+...
+806 |     pub(crate) fn last_material_advance(&self) -> shared_field::SnowMaterialAdvance {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `replay_interchange` is never used
+   --> crates/foreplay-player/src/bin/rainline/../interchange_drive/replay.rs:441:8
+    |
+441 | pub fn replay_interchange(
+    |        ^^^^^^^^^^^^^^^^^^
+
+warning: `foreplay-player` (bin "rainline" test) generated 2 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 30s
+     Running unittests src/bin/rainline/main.rs (/tmp/fp-snow-walk-target/debug/deps/rainline-2a070f7cd0b4e621)
+
+running 36 tests
+test contact_trail::drive::snow_tire_tests::snow_tire_emits_stationary_spin_but_mud_still_needs_travel ... ok
+test deep_snow::oxide_player::tests::mounted_andreas_keeps_pose_ankles_and_source_geometry ... ignored, requires the existing Oxide Andreas Xirtus local GLB mount
+test deep_snow::boot_rig::tests::planted_sole_holds_its_mark_then_toe_clears_an_eighty_centimeter_cut ... ok
+test deep_snow::shared_field::tests::body_sweep_is_rest_safe_protects_roads_and_is_deterministic ... ok
+test deep_snow::shared_field::tests::body_sweep_conserves_mass_builds_trough_piles_and_reopens ... ok
+test deep_snow::shared_field::tests::boot_compaction_conserves_mass_builds_a_collar_and_reopens ... ok
+test deep_snow::shared_field::tests::boot_load_partitioning_and_load_dependence_are_continuous ... ok
+test deep_snow::shared_field::tests::body_sweep_partition_is_a_sanity_approximation ... ok
+test deep_snow::shared_field::tests::legacy_cells_and_fields_without_material_state_still_decode ... ok
+test deep_snow::shared_field::tests::cold_dry_wall_courses_hold_while_warm_wet_wall_collapses_and_mass_closes ... ok
+test deep_snow::shared_field::tests::pack_surface_raises_packing_monotonically_and_reduces_boot_penetration ... ok
+test deep_snow::shared_field::tests::repeated_boot_passes_harden_and_empty_contacts_are_rest_stable ... ok
+test deep_snow::shared_field::tests::set_in_lump_fills_to_cap_without_spiking_and_wall_courses_stack ... ok
+test deep_snow::shared_field::tests::walking_resistance_is_monotonic_with_depth_load_and_compaction ... ok
+test deep_snow::shared_save::tests::shared_snow_journal_reopens_the_exact_field_and_midair_snowball ... ok
+test deep_snow::tests::deep_powder_k10_uses_traction_and_displaces_a_meter_drift ... ok
+test deep_snow::shared_field::tests::overloaded_cold_wall_fails_with_conserved_mass ... ok
+test deep_snow::tests::parked_truck_keeps_dismount_and_walking_outside_the_body ... ok
+test deep_snow::tests::deep_powder_walk_uses_boot_support_and_keeps_deep_prints has been running for over 60 seconds
+test deep_snow::tests::deep_powder_walk_uses_boot_support_and_keeps_deep_prints ... ok
+test deep_snow::tests::shared_snow_tracks_survive_dismount_dig_and_wall_placement has been running for over 60 seconds
+test deep_snow::tests::shared_snow_tracks_survive_dismount_dig_and_wall_placement ... ok
+test season_visual::tests::season_atlas_uses_texel_centers_and_defined_snow_channels ... ok
+test seasonal_play::snow_ledge_season_checkpoint_accepts_old_journals ... ok
+test snow_caps::tests::caps_deposit_over_actual_rock_and_skinned_branches_and_can_shed ... ok
+test snow_clumps::tests::crown_snow_round_trip_and_landing_transfer_are_conservative ... ok
+test snow_clumps::tests::snow_clumps_cold_resume_is_exact_and_pool_writes_conserve_mass ... ok
+test snow_impact::tests::impact_field_surface_has_finite_outward_geometry ... ok
+test snow_ledge::tests::loads_select_distinct_local_failures_and_preserve_old_saves ... ok
+test snow_ledge::tests::snow_ledge_fractures_into_slabs_and_crumbs_and_reopens_exact ... ok
+test snow_ledge::tests::snow_ledge_road_clearance_reserves_the_full_travel_radius ... ok
+test snow_ledge_mesh::tests::thin_detached_slab_has_closed_outward_fracture_faces ... ok
+test snow_tools::tests::pack_action_compacts_the_aimed_field_and_refuses_an_invalid_aim ... ok
+test snow_tools::tests::scoop_pack_wall_and_ball_close_the_shared_field ... ok
+test snow_tools::tests::wall_courses_deposit_packing_and_bond_state ... ok
+test snowman_play::tests::actions_refuse_empty_pack_and_a_subscale_ball ... ok
+test snowman_play::tests::placed_figure_uses_only_mass_debited_from_a_real_pack ... ok
+test deep_snow::tests::shared_walker_is_measurably_slower_in_deep_loose_than_shallow_or_packed_snow has been running for over 60 seconds
+test deep_snow::tests::shared_walker_is_measurably_slower_in_deep_loose_than_shallow_or_packed_snow ... ok
+
+test result: ok. 35 passed; 0 failed; 1 ignored; 0 measured; 93 filtered out; finished in 178.33s
+

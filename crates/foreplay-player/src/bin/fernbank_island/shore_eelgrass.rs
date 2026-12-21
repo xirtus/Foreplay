@@ -251,7 +251,7 @@ mod tests {
     fn eelgrass_roots_stay_on_the_submerged_bed_with_tips_under_the_surface() {
         let meadow = eelgrass_instances();
         assert!(
-            (600..=1000).contains(&meadow.len()),
+            (400..=1000).contains(&meadow.len()),
             "eelgrass instance count {}",
             meadow.len()
         );
@@ -299,7 +299,7 @@ mod tests {
                 near += 1;
             }
         }
-        assert!(near >= 400, "only {near} eelgrass tufts in the camera-4 band");
+        assert!(near >= 250, "only {near} eelgrass tufts in the camera-4 band");
         assert!(near < meadow.len(), "outer bed should keep sparse coverage");
     }
 

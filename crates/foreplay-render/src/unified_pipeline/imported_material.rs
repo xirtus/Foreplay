@@ -95,6 +95,11 @@ pub struct ImportedPbrTextures {
     /// Linear roughness in G and, for a packed glTF image, metalness in B.
     /// Each channel multiplies its draw factor. Roughness-only maps retain the metalness factor.
     pub roughness: Option<ImportedImage>,
+    /// Optional linear ambient occlusion in R (all channels are sampled; R is used).
+    /// It attenuates the indirect lighting terms only (baseline ambient, GI probes and
+    /// reflection IBL) through the G-buffer surface AO slot; direct lights are untouched.
+    /// `None` keeps the unoccluded default (1.0).
+    pub ambient_occlusion: Option<ImportedImage>,
     /// Optional sampler for the material's albedo/normal/roughness maps. `None` keeps the
     /// imported-material default (repeat, linear, trilinear mips). Use this for region
     /// textures that must clamp on an unwrapped axis instead of crossing into a neighbour.
@@ -180,6 +185,7 @@ impl ImportedMaterialLayout {
                 texture(4),
                 bgl_buffer(5, fs, wgpu::BufferBindingType::Uniform),
                 bgl_sampler(6, fs, wgpu::SamplerBindingType::Filtering),
+                texture(7),
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -213,7 +219,7 @@ impl ImportedMaterialLayout {
             &layout,
             &sampler,
             &sampler,
-            [&white, &flat, &white, &white],
+            [&white, &flat, &white, &white, &white],
             &neutral_anisotropy,
         );
         Self {
@@ -290,6 +296,10 @@ impl ImportedMaterialLayout {
                     wgpu::TextureFormat::Rgba8Unorm,
                 )
             });
+        let ambient_occlusion = maps
+            .ambient_occlusion
+            .as_ref()
+            .and_then(|map| make(map, wgpu::TextureFormat::Rgba8Unorm));
         let anisotropy = maps
             .albedo
             .as_ref()
@@ -329,6 +339,7 @@ impl ImportedMaterialLayout {
                 normal.as_ref().unwrap_or(&self.flat),
                 roughness.as_ref().unwrap_or(&self.white),
                 direction.as_ref().unwrap_or(&self.white),
+                ambient_occlusion.as_ref().unwrap_or(&self.white),
             ],
             anisotropy_params
                 .as_ref()
@@ -430,7 +441,7 @@ fn bind(
     layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
     direction_sampler: &wgpu::Sampler,
-    maps: [&wgpu::TextureView; 4],
+    maps: [&wgpu::TextureView; 5],
     anisotropy: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -464,6 +475,10 @@ fn bind(
             wgpu::BindGroupEntry {
                 binding: 6,
                 resource: wgpu::BindingResource::Sampler(direction_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::TextureView(maps[4]),
             },
         ],
     })

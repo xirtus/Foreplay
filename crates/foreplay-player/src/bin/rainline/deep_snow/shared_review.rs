@@ -90,8 +90,9 @@ impl WalkPlowProof {
                     self.resistance_min_speed_scale.min(resistance.speed_scale);
             }
             self.resistance_samples += 1;
-            self.resistance_max_drag_force_n =
-                self.resistance_max_drag_force_n.max(resistance.drag_force_n);
+            self.resistance_max_drag_force_n = self
+                .resistance_max_drag_force_n
+                .max(resistance.drag_force_n);
             self.resistance_max_penetration_m = self
                 .resistance_max_penetration_m
                 .max(resistance.penetration_m);
@@ -121,8 +122,7 @@ impl WalkPlowProof {
                 }
                 max_rim_rise = max_rim_rise.max(after.berm_at(point) - before.berm_at(point));
                 max_packed_rise = max_packed_rise.max(
-                    after.material_sample(point).packed_m
-                        - before.material_sample(point).packed_m,
+                    after.material_sample(point).packed_m - before.material_sample(point).packed_m,
                 );
             }
         }
@@ -385,19 +385,17 @@ pub(crate) fn capture_shared(out: &Path, motion: bool) -> Proof<()> {
         "shared-rut.png",
     )?;
     take.still(lane.rut_view(), "walk-plow-after.png")?;
-    let walk_plow_initial = take.walk_plow.summary(
-        &field_before_walk,
-        &take.scene.truck.field,
-        lane,
-    );
+    let walk_plow_initial =
+        take.walk_plow
+            .summary(&field_before_walk, &take.scene.truck.field, lane);
     if walk_plow_initial["body_sweep_calls"].as_u64().unwrap_or(0) == 0
         || walk_plow_initial["body_removed_kg"].as_f64().unwrap_or(0.0) <= 0.0
-        || walk_plow_initial["max_surface_drop_m"].as_f64().unwrap_or(0.0) < 0.05
+        || walk_plow_initial["max_surface_drop_m"]
+            .as_f64()
+            .unwrap_or(0.0)
+            < 0.05
     {
-        return Err(format!(
-            "the walk-through-snow plow gate failed: {walk_plow_initial}"
-        )
-        .into());
+        return Err(format!("the walk-through-snow plow gate failed: {walk_plow_initial}").into());
     }
     let before_dig = take.scene.truck.field.berm_kg();
     for _ in 0..4 {

@@ -506,13 +506,7 @@ impl Field {
     }
 
     /// Mass-weighted blend of a placement's state into one cell's placed mass.
-    fn add_placed_material(
-        &mut self,
-        i: usize,
-        kg: f64,
-        density: f32,
-        placement: &SnowPlacement,
-    ) {
+    fn add_placed_material(&mut self, i: usize, kg: f64, density: f32, placement: &SnowPlacement) {
         if kg <= 0.0 || !kg.is_finite() {
             return;
         }
@@ -528,8 +522,8 @@ impl Field {
             (f64::from(cell.packing) * old_share + f64::from(placement.packing) * new_share) as f32;
         cell.bond =
             (f64::from(cell.bond) * old_share + f64::from(placement.bond) * new_share) as f32;
-        cell.wetness = (f64::from(cell.wetness) * old_share
-            + f64::from(placement.wetness) * new_share) as f32;
+        cell.wetness =
+            (f64::from(cell.wetness) * old_share + f64::from(placement.wetness) * new_share) as f32;
         cell.placed_kg = total;
         cell.placed_m += kg / (f64::from(density) * AREA_M2);
         cell.age_s = 0.0;
@@ -597,9 +591,8 @@ impl Field {
             let placed_volume = cell.placed_kg / (f64::from(PACKED_DENSITY) * AREA_M2);
             let squeezed = (cell.placed_m - placed_volume).max(0.0) * fraction;
             cell.placed_m -= squeezed;
-            let has_material = moved > 0.0
-                || squeezed > 0.0
-                || column_mass_kg(cell, snow_depth) > MIN_MASS_KG;
+            let has_material =
+                moved > 0.0 || squeezed > 0.0 || column_mass_kg(cell, snow_depth) > MIN_MASS_KG;
             if !has_material {
                 if moved > 0.0 {
                     cell.packing = 0.0;
@@ -856,8 +849,7 @@ impl Field {
                 }
             }
             if cell.packing < 1.0 {
-                let rate = SETTLING_RATE_PER_S
-                    * (0.35 + 0.65 * cell.wetness + 0.35 * cell.bond);
+                let rate = SETTLING_RATE_PER_S * (0.35 + 0.65 * cell.wetness + 0.35 * cell.bond);
                 cell.packing += (1.0 - cell.packing) * (1.0 - (-rate * dt).exp());
             }
             cell.age_s = (cell.age_s + dt).min(65535.0);
@@ -939,8 +931,7 @@ impl Field {
                     + f64::from(source.packing) * new_share)
                     as f32;
                 target.bond = (f64::from(before.bond) * old_share
-                    + f64::from(source.bond) * new_share)
-                    as f32;
+                    + f64::from(source.bond) * new_share) as f32;
                 target.wetness = (f64::from(before.wetness) * old_share
                     + f64::from(source.wetness) * new_share)
                     as f32;
@@ -1184,8 +1175,8 @@ impl Field {
             if column_mass_kg(cell, snow_depth) > MIN_MASS_KG {
                 // A real boot load advances the same packing history that the
                 // spatial Pack action and wall courses use.
-                cell.packing = (f64::from(cell.packing)
-                    + (1.0 - f64::from(cell.packing)) * fraction) as f32;
+                cell.packing =
+                    (f64::from(cell.packing) + (1.0 - f64::from(cell.packing)) * fraction) as f32;
                 let bond_floor = 0.25 + 0.35 * cell.packing;
                 if cell.bond < bond_floor {
                     cell.bond += (bond_floor - cell.bond) * fraction as f32;
@@ -1247,12 +1238,9 @@ impl Field {
         }
         let direction = delta.normalize_or(heading.normalize_or(Vec2::Y));
         let across = Vec2::new(direction.y, -direction.x);
-        let samples = (length / BODY_SWEEP_SAMPLE_SPACING_M)
-            .ceil()
-            .max(1.0) as u32;
+        let samples = (length / BODY_SWEEP_SAMPLE_SPACING_M).ceil().max(1.0) as u32;
         let step_len = length / samples as f32;
-        let dose =
-            (1.0 - (-step_len / BODY_SWEEP_EROSION_LENGTH_M).exp()).clamp(0.0, 1.0);
+        let dose = (1.0 - (-step_len / BODY_SWEEP_EROSION_LENGTH_M).exp()).clamp(0.0, 1.0);
         let mut receipt = BodySweepReceipt {
             samples,
             swept_length_m: length,
@@ -1267,18 +1255,10 @@ impl Field {
             if !self.contains(center) {
                 continue;
             }
-            let loose_weights = self.body_pile_weights(
-                center,
-                direction,
-                across,
-                BODY_SWEEP_LOOSE_SIGMA_M,
-            );
-            let packed_weights = self.body_pile_weights(
-                center,
-                direction,
-                across,
-                BODY_SWEEP_PACKED_SIGMA_M,
-            );
+            let loose_weights =
+                self.body_pile_weights(center, direction, across, BODY_SWEEP_LOOSE_SIGMA_M);
+            let packed_weights =
+                self.body_pile_weights(center, direction, across, BODY_SWEEP_PACKED_SIGMA_M);
             if loose_weights.is_empty() || packed_weights.is_empty() {
                 continue;
             }
@@ -1376,12 +1356,7 @@ impl Field {
 
     /// Cells in the body's elliptical footprint, with their smooth radial
     /// weight. This is the cut footprint, not the pile footprint.
-    fn body_donor_nodes(
-        &self,
-        center: Vec2,
-        direction: Vec2,
-        across: Vec2,
-    ) -> Vec<(usize, f32)> {
+    fn body_donor_nodes(&self, center: Vec2, direction: Vec2, across: Vec2) -> Vec<(usize, f32)> {
         let local = self.lane.local(center);
         let grid = ((local - OFFSET) / CELL).floor().as_ivec2();
         let span = (BODY_SWEEP_HALF_LENGTH_M / CELL).ceil() as i32 + 1;
@@ -1391,8 +1366,7 @@ impl Field {
                 let q = OFFSET + Vec2::new(x as f32, z as f32) * CELL;
                 let point = self.lane.point(q.x, q.y);
                 let weight = body_footprint_weight(point, center, direction, across);
-                if weight <= 0.0005
-                    || !road::clears_causeway(point, BODY_SWEEP_HALF_WIDTH_M + CELL)
+                if weight <= 0.0005 || !road::clears_causeway(point, BODY_SWEEP_HALF_WIDTH_M + CELL)
                 {
                     continue;
                 }
@@ -1430,9 +1404,7 @@ impl Field {
             )
             .expect("body pile Gaussian has finite positive scales")
         });
-        let reach = BODY_SWEEP_FRONT_OFFSET_M.max(BODY_SWEEP_SIDE_OFFSET_M)
-            + 3.0 * sigma_m
-            + CELL;
+        let reach = BODY_SWEEP_FRONT_OFFSET_M.max(BODY_SWEEP_SIDE_OFFSET_M) + 3.0 * sigma_m + CELL;
         let local = self.lane.local(center);
         let grid = ((local - OFFSET) / CELL).floor().as_ivec2();
         let span = (reach / CELL).ceil() as i32;
@@ -1449,10 +1421,7 @@ impl Field {
                 let sample = Vec3::new(point.x, 0.0, point.y);
                 let mut weight = 0.0;
                 for (k, kernel) in kernels.iter().enumerate() {
-                    weight += shares[k]
-                        * kernel
-                            .weight_within_three_sigma(sample)
-                            .unwrap_or(0.0);
+                    weight += shares[k] * kernel.weight_within_three_sigma(sample).unwrap_or(0.0);
                 }
                 if weight > 1.0e-10 {
                     nodes.push((x as usize * COLS + z as usize, weight));
@@ -1464,11 +1433,7 @@ impl Field {
 
     /// Compute the transient PowderSnow response used by the walker's speed
     /// limiter. The `WorldFieldCell32` here exists only for this evaluation.
-    pub(crate) fn walk_resistance(
-        &self,
-        point: Vec2,
-        load_n: f32,
-    ) -> Option<SnowWalkResistance> {
+    pub(crate) fn walk_resistance(&self, point: Vec2, load_n: f32) -> Option<SnowWalkResistance> {
         if !point.is_finite() || !load_n.is_finite() || load_n <= 0.0 || !self.contains(point) {
             return None;
         }
@@ -1508,8 +1473,7 @@ impl Field {
             .clamp(0.0, load_n * 0.9);
         let depth01 = (snow_depth_m / 0.85).clamp(0.0, 1.0);
         let drag_ratio = (drag_force_n / load_n).clamp(0.0, 1.0);
-        let depth_drag =
-            0.68 * depth01 * (0.72 + 0.28 * looseness) + 0.18 * drag_ratio;
+        let depth_drag = 0.68 * depth01 * (0.72 + 0.28 * looseness) + 0.18 * drag_ratio;
         let speed_scale = (1.0 - depth_drag).clamp(0.28, 1.0);
         Some(SnowWalkResistance {
             load_n,
@@ -1561,12 +1525,7 @@ fn column_depth(cell: &Cell, snow: f32) -> f32 {
 }
 
 /// Smooth elliptical body footprint: 1 at the core, 0 at the outline.
-fn body_footprint_weight(
-    point: Vec2,
-    center: Vec2,
-    direction: Vec2,
-    across: Vec2,
-) -> f32 {
+fn body_footprint_weight(point: Vec2, center: Vec2, direction: Vec2, across: Vec2) -> f32 {
     let delta = point - center;
     let along = delta.dot(direction) / BODY_SWEEP_HALF_LENGTH_M;
     let side = delta.dot(across) / BODY_SWEEP_HALF_WIDTH_M;
@@ -1885,9 +1844,17 @@ mod tests {
         assert_no_negative_depth(&field);
 
         let revision = field.revision();
-        assert!(field.pack_surface(point, 0.01, PLAYER_WEIGHT_N, 60.0).is_none());
+        assert!(
+            field
+                .pack_surface(point, 0.01, PLAYER_WEIGHT_N, 60.0)
+                .is_none()
+        );
         assert!(field.pack_surface(point, 0.30, 0.0, 60.0).is_none());
-        assert!(field.pack_surface(point, 0.30, PLAYER_WEIGHT_N, f32::NAN).is_none());
+        assert!(
+            field
+                .pack_surface(point, 0.30, PLAYER_WEIGHT_N, f32::NAN)
+                .is_none()
+        );
         assert_eq!(field.revision(), revision);
     }
 
@@ -1992,9 +1959,7 @@ mod tests {
         assert!(receipt.samples >= 17);
         assert!(receipt.removed_kg > 5.0);
         assert!(receipt.powder_kg > 0.0 && receipt.rim_kg > 0.0);
-        assert!(
-            (receipt.removed_kg - receipt.rim_kg - receipt.packed_deposit_kg).abs() < 1.0e-8
-        );
+        assert!((receipt.removed_kg - receipt.rim_kg - receipt.packed_deposit_kg).abs() < 1.0e-8);
         let after = snow.mass_breakdown();
         assert!(
             (after.total() - total).abs() < 1.0e-5,
@@ -2039,8 +2004,7 @@ mod tests {
         // Below the supporting mattress the body does not dig a hole.
         let shallow = lane.point(0.8, 0.0);
         assert!(
-            snow
-                .body_sweep(shallow, lane.point(0.95, 0.0), lane.forward, 2.75)
+            snow.body_sweep(shallow, lane.point(0.95, 0.0), lane.forward, 2.75)
                 .removed_kg
                 < 1.0e-9
         );
@@ -2051,8 +2015,18 @@ mod tests {
             .map(|p| snow.support_at(p.xz()))
             .collect();
         let mut twin = Field::new(lane);
-        let a = snow.body_sweep(lane.point(3.45, 0.0), lane.point(5.0, 0.0), lane.forward, 2.75);
-        let b = twin.body_sweep(lane.point(3.45, 0.0), lane.point(5.0, 0.0), lane.forward, 2.75);
+        let a = snow.body_sweep(
+            lane.point(3.45, 0.0),
+            lane.point(5.0, 0.0),
+            lane.forward,
+            2.75,
+        );
+        let b = twin.body_sweep(
+            lane.point(3.45, 0.0),
+            lane.point(5.0, 0.0),
+            lane.forward,
+            2.75,
+        );
         assert_eq!(a, b);
         assert_eq!(
             serde_json::to_value(&snow).unwrap(),
@@ -2064,7 +2038,12 @@ mod tests {
             .map(|p| twin.support_at(p.xz()))
             .collect();
         assert_eq!(road_support, after_road);
-        assert!(road::route().unwrap().iter().all(|p| !twin.contains(p.xz())));
+        assert!(
+            road::route()
+                .unwrap()
+                .iter()
+                .all(|p| !twin.contains(p.xz()))
+        );
     }
 
     #[test]

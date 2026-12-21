@@ -146,6 +146,27 @@ Completed captures, the public test/capture receipt, detail crops and
 `diff-analysis.json` live under
 [the rain and snow precipitation evidence](../../../../../docs/design/foreplay-road-tool-evidence/rain-snow-precipitation/).
 
+### High-shutter near-drop lens preview
+
+`--capture-rain-lens OUTPUT_DIR` exercises the first near-drop liquid-lens
+slice. It is a presentation-only screen-space partition of the same
+deterministic 0.5–5 mm rain ids, with a 3 px soft-lens → 6 px hero diameter
+gate and a 1.25-diameter shutter-smear gate. Default lens settings are off;
+the default 1/48 s path remains the ordinary streak.
+
+```sh
+cargo run --locked -p foreplay-player --bin rainline -- --capture-rain-lens /tmp/rainline-rain-lens
+```
+
+The command writes six 1440 × 900 shots at the summer creek view: 1/48 s
+streak control and gate-closed control, 1/2000 s hero and hero-control, and
+1/4000 s field and field-control. The hero shot aims candidate 563 across a
+leaf/sky edge; its detail crops and the receipt are in
+[the raindrop-lens evidence](../../../../../docs/design/foreplay-road-tool-evidence/raindrop-lens/).
+The seam samples the resolved opaque colour and depth targets (so no
+transparent water/falls and no TAA yet); see
+[the implementation notes](../../../../../docs/design/raindrop-lens-implementation.md).
+
 ## East timber mud trail
 
 Press **M** to walk the east timber terrace. Press **V** to start or leave

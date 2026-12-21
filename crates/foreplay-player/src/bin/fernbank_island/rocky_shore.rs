@@ -105,7 +105,6 @@ impl Study {
         bed.bind_grid(&sim.grid)
             .map_err(|err| format!("shore bed grid: {err}"))?;
 
-        let pitch = sim.grid.cell_size;
         let mut xs: Vec<_> = (0..sim.grid.width)
             .map(|x| sim.grid.cell_world_center(x, 0).x)
             .collect();
@@ -1571,7 +1570,8 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
         footprint_view,
         weather,
     )?;
-    let footprint_staging = stage_footprint_trail(&mut study, study.sim.tick);
+    let footprint_tick = study.sim.tick;
+    let footprint_staging = stage_footprint_trail(&mut study, footprint_tick);
     capture_frame(
         out,
         "10-footprint-bed.png",

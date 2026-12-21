@@ -1,0 +1,685 @@
+{
+  "average_rut_cut_m": 0.6707351,
+  "baseline_wall_clearance_m": 0.3545637,
+  "berm_after_truck_kg": 704.4504800322993,
+  "berm_dug_in_first_pass_kg": 11.716676790236306,
+  "boot_contacts_to_berm": 7,
+  "character": "Oxide Andreas Xirtus",
+  "final_field": {
+    "berm_kg": 700.7942745705038,
+    "bow_kg": 0.0,
+    "packed_kg": 212.89245697801448,
+    "placed_kg": 30.541311118705003,
+    "powder_kg": 2031.8042564332563
+  },
+  "fps": 8,
+  "frames": [
+    {
+      "file": "frame-0000.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 15
+    },
+    {
+      "file": "frame-0001.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 30
+    },
+    {
+      "file": "frame-0002.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 45
+    },
+    {
+      "file": "frame-0003.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 60
+    },
+    {
+      "file": "frame-0004.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 75
+    },
+    {
+      "file": "frame-0005.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 90
+    },
+    {
+      "file": "frame-0006.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 105
+    },
+    {
+      "file": "frame-0007.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 120
+    },
+    {
+      "file": "frame-0008.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 135
+    },
+    {
+      "file": "frame-0009.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 150
+    },
+    {
+      "file": "frame-0010.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 165
+    },
+    {
+      "file": "frame-0011.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 180
+    },
+    {
+      "file": "frame-0012.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 195
+    },
+    {
+      "file": "frame-0013.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 210
+    },
+    {
+      "file": "frame-0014.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 225
+    },
+    {
+      "file": "frame-0015.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 240
+    },
+    {
+      "file": "frame-0016.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 255
+    },
+    {
+      "file": "frame-0017.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 270
+    },
+    {
+      "file": "frame-0018.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 285
+    },
+    {
+      "file": "frame-0019.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 300
+    },
+    {
+      "file": "frame-0020.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 315
+    },
+    {
+      "file": "frame-0021.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 330
+    },
+    {
+      "file": "frame-0022.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 345
+    },
+    {
+      "file": "frame-0023.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 360
+    },
+    {
+      "file": "frame-0024.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 375
+    },
+    {
+      "file": "frame-0025.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 390
+    },
+    {
+      "file": "frame-0026.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 405
+    },
+    {
+      "file": "frame-0027.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 420
+    },
+    {
+      "file": "frame-0028.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 435
+    },
+    {
+      "file": "frame-0029.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 450
+    },
+    {
+      "file": "frame-0030.png",
+      "phase": "K10 plows the shared drift",
+      "tick": 465
+    },
+    {
+      "file": "frame-0031.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 480
+    },
+    {
+      "file": "frame-0032.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 495
+    },
+    {
+      "file": "frame-0033.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 510
+    },
+    {
+      "file": "frame-0034.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 525
+    },
+    {
+      "file": "frame-0035.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 540
+    },
+    {
+      "file": "frame-0036.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 555
+    },
+    {
+      "file": "frame-0037.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 570
+    },
+    {
+      "file": "frame-0038.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 585
+    },
+    {
+      "file": "frame-0039.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 600
+    },
+    {
+      "file": "frame-0040.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 615
+    },
+    {
+      "file": "frame-0041.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 630
+    },
+    {
+      "file": "frame-0042.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 645
+    },
+    {
+      "file": "frame-0043.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 660
+    },
+    {
+      "file": "frame-0044.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 675
+    },
+    {
+      "file": "frame-0045.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 690
+    },
+    {
+      "file": "frame-0046.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 705
+    },
+    {
+      "file": "frame-0047.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 720
+    },
+    {
+      "file": "frame-0048.png",
+      "phase": "Andreas steps down and walks around the K10",
+      "tick": 735
+    },
+    {
+      "file": "frame-0049.png",
+      "phase": "Andreas walks into the K10 rut",
+      "tick": 750
+    },
+    {
+      "file": "frame-0050.png",
+      "phase": "Andreas walks into the K10 rut",
+      "tick": 765
+    },
+    {
+      "file": "frame-0051.png",
+      "phase": "Andreas walks into the K10 rut",
+      "tick": 780
+    },
+    {
+      "file": "frame-0052.png",
+      "phase": "Andreas walks into the K10 rut",
+      "tick": 795
+    },
+    {
+      "file": "frame-0053.png",
+      "phase": "Andreas walks into the K10 rut",
+      "tick": 810
+    },
+    {
+      "file": "frame-0054.png",
+      "phase": "Andreas walks into the K10 rut",
+      "tick": 825
+    },
+    {
+      "file": "frame-0055.png",
+      "phase": "Andreas walks in the same rut",
+      "tick": 840
+    },
+    {
+      "file": "frame-0056.png",
+      "phase": "Andreas walks in the same rut",
+      "tick": 855
+    },
+    {
+      "file": "frame-0057.png",
+      "phase": "Dig snow from the K10 berm",
+      "tick": 870
+    },
+    {
+      "file": "frame-0058.png",
+      "phase": "Dig snow from the K10 berm",
+      "tick": 885
+    },
+    {
+      "file": "frame-0059.png",
+      "phase": "Dig snow from the K10 berm",
+      "tick": 900
+    },
+    {
+      "file": "frame-0060.png",
+      "phase": "Dig snow from the K10 berm",
+      "tick": 915
+    },
+    {
+      "file": "frame-0061.png",
+      "phase": "Throw packed snow back onto the field",
+      "tick": 930
+    },
+    {
+      "file": "frame-0062.png",
+      "phase": "Throw packed snow back onto the field",
+      "tick": 945
+    },
+    {
+      "file": "frame-0063.png",
+      "phase": "Throw packed snow back onto the field",
+      "tick": 960
+    },
+    {
+      "file": "frame-0064.png",
+      "phase": "Throw packed snow back onto the field",
+      "tick": 975
+    },
+    {
+      "file": "frame-0065.png",
+      "phase": "Throw packed snow back onto the field",
+      "tick": 990
+    },
+    {
+      "file": "frame-0066.png",
+      "phase": "Throw packed snow back onto the field",
+      "tick": 1005
+    },
+    {
+      "file": "frame-0067.png",
+      "phase": "Throw packed snow back onto the field",
+      "tick": 1020
+    },
+    {
+      "file": "frame-0068.png",
+      "phase": "Throw packed snow back onto the field",
+      "tick": 1035
+    },
+    {
+      "file": "frame-0069.png",
+      "phase": "Throw packed snow back onto the field",
+      "tick": 1050
+    },
+    {
+      "file": "frame-0070.png",
+      "phase": "Throw packed snow back onto the field",
+      "tick": 1065
+    },
+    {
+      "file": "frame-0071.png",
+      "phase": "Build a wall with packed berm snow",
+      "tick": 1080
+    },
+    {
+      "file": "frame-0072.png",
+      "phase": "Build a wall with packed berm snow",
+      "tick": 1095
+    },
+    {
+      "file": "frame-0073.png",
+      "phase": "Build a wall with packed berm snow",
+      "tick": 1110
+    },
+    {
+      "file": "frame-0074.png",
+      "phase": "Build a wall with packed berm snow",
+      "tick": 1125
+    },
+    {
+      "file": "frame-0075.png",
+      "phase": "Build a wall with packed berm snow",
+      "tick": 1140
+    },
+    {
+      "file": "frame-0076.png",
+      "phase": "Build a wall with packed berm snow",
+      "tick": 1155
+    },
+    {
+      "file": "frame-0077.png",
+      "phase": "Build a wall with packed berm snow",
+      "tick": 1170
+    },
+    {
+      "file": "frame-0078.png",
+      "phase": "Build a wall with packed berm snow",
+      "tick": 1185
+    },
+    {
+      "file": "frame-0079.png",
+      "phase": "Carry more snow to the snowman site",
+      "tick": 1200
+    },
+    {
+      "file": "frame-0080.png",
+      "phase": "Carry more snow to the snowman site",
+      "tick": 1215
+    },
+    {
+      "file": "frame-0081.png",
+      "phase": "Carry more snow to the snowman site",
+      "tick": 1230
+    },
+    {
+      "file": "frame-0082.png",
+      "phase": "Carry more snow to the snowman site",
+      "tick": 1245
+    },
+    {
+      "file": "frame-0083.png",
+      "phase": "Carry more snow to the snowman site",
+      "tick": 1260
+    },
+    {
+      "file": "frame-0084.png",
+      "phase": "Carry more snow to the snowman site",
+      "tick": 1275
+    },
+    {
+      "file": "frame-0085.png",
+      "phase": "Carry more snow to the snowman site",
+      "tick": 1290
+    },
+    {
+      "file": "frame-0086.png",
+      "phase": "Carry more snow to the snowman site",
+      "tick": 1305
+    },
+    {
+      "file": "frame-0087.png",
+      "phase": "Carry more snow to the snowman site",
+      "tick": 1320
+    },
+    {
+      "file": "frame-0088.png",
+      "phase": "Carry more snow to the snowman site",
+      "tick": 1335
+    },
+    {
+      "file": "frame-0089.png",
+      "phase": "Carry more snow to the snowman site",
+      "tick": 1350
+    },
+    {
+      "file": "frame-0090.png",
+      "phase": "Carry more snow to the snowman site",
+      "tick": 1365
+    },
+    {
+      "file": "frame-0091.png",
+      "phase": "Carry more snow to the snowman site",
+      "tick": 1380
+    },
+    {
+      "file": "frame-0092.png",
+      "phase": "Dig and pack the next snowman piece",
+      "tick": 1395
+    },
+    {
+      "file": "frame-0093.png",
+      "phase": "Dig and pack the next snowman piece",
+      "tick": 1410
+    },
+    {
+      "file": "frame-0094.png",
+      "phase": "Dig and pack the next snowman piece",
+      "tick": 1425
+    },
+    {
+      "file": "frame-0095.png",
+      "phase": "Dig and pack the next snowman piece",
+      "tick": 1440
+    },
+    {
+      "file": "frame-0096.png",
+      "phase": "Stack the snowman from shared snow",
+      "tick": 1455
+    },
+    {
+      "file": "frame-0097.png",
+      "phase": "Stack the snowman from shared snow",
+      "tick": 1470
+    },
+    {
+      "file": "frame-0098.png",
+      "phase": "Stack the snowman from shared snow",
+      "tick": 1485
+    },
+    {
+      "file": "frame-0099.png",
+      "phase": "Dig and pack the next snowman piece",
+      "tick": 1500
+    },
+    {
+      "file": "frame-0100.png",
+      "phase": "Dig and pack the next snowman piece",
+      "tick": 1515
+    },
+    {
+      "file": "frame-0101.png",
+      "phase": "Stack the snowman from shared snow",
+      "tick": 1530
+    },
+    {
+      "file": "frame-0102.png",
+      "phase": "Stack the snowman from shared snow",
+      "tick": 1545
+    },
+    {
+      "file": "frame-0103.png",
+      "phase": "Stack the snowman from shared snow",
+      "tick": 1560
+    },
+    {
+      "file": "frame-0104.png",
+      "phase": "Stack the snowman from shared snow",
+      "tick": 1575
+    },
+    {
+      "file": "frame-0105.png",
+      "phase": "Stack the snowman from shared snow",
+      "tick": 1590
+    },
+    {
+      "file": "frame-0106.png",
+      "phase": "Stack the snowman from shared snow",
+      "tick": 1605
+    },
+    {
+      "file": "frame-0107.png",
+      "phase": "Snowman, finished in the shared drift",
+      "tick": 1620
+    },
+    {
+      "file": "frame-0108.png",
+      "phase": "Snowman, finished in the shared drift",
+      "tick": 1635
+    },
+    {
+      "file": "frame-0109.png",
+      "phase": "Snowman, finished in the shared drift",
+      "tick": 1650
+    },
+    {
+      "file": "frame-0110.png",
+      "phase": "Snowman, finished in the shared drift",
+      "tick": 1665
+    },
+    {
+      "file": "frame-0111.png",
+      "phase": "Snowman, finished in the shared drift",
+      "tick": 1680
+    }
+  ],
+  "initial_field_kg": 3082.726770305658,
+  "left_in_inventory_kg": 0.0,
+  "npcs": 0,
+  "placed_wall_clearance_m": -0.39703736,
+  "residual_kg": -0.00001639725245183854,
+  "resolution": [
+    960,
+    600
+  ],
+  "road_stations": 144,
+  "road_support_exact": true,
+  "rut_across_m": 0.7,
+  "snowman_kg": 106.69448760243061,
+  "snowman_pieces": 3,
+  "tools": {
+    "field_bond": 0.50972444,
+    "field_compacted_m3": 0.1025148964948526,
+    "field_pack_count": 14,
+    "field_pack_kg": 397.38569181814375,
+    "field_pack_work_j": 840.0,
+    "field_packing": 0.8906765,
+    "figure_feed_kg": 106.69448760243061,
+    "flight_kg": 0.0,
+    "impact_xz_m": [
+      26.157152,
+      26.809217
+    ],
+    "landed_kg": 0.4499674625226987,
+    "landing_bond": 0.3,
+    "landing_packing": 0.78,
+    "landing_wetness": 0.0,
+    "loose_kg": 0.0,
+    "packed_kg": 0.0,
+    "packed_process_kg": 137.1444550649533,
+    "scooped_kg": 137.14445506495335,
+    "throw_count": 1,
+    "thrown_kg": 0.45,
+    "wall_bond": 0.74422264,
+    "wall_kg": 30.000000000000004,
+    "wall_packing": 0.8462954,
+    "wall_placements": 5,
+    "wall_wetness": 0.0,
+    "wall_xz_m": [
+      27.981016,
+      30.940325
+    ]
+  },
+  "truck_exit_station_m": 9.0659485,
+  "truck_field": {
+    "berm_kg": 704.4504800322993,
+    "bow_kg": 0.09134365618228912,
+    "packed_kg": 178.09483040409174,
+    "placed_kg": 0.0,
+    "powder_kg": 2200.0901375691387
+  },
+  "walk_plow": {
+    "body_berm_kg": 0.00009645666521367578,
+    "body_max_cut_depth_m": 0.018393219,
+    "body_max_pile_rise_m": 0.0007564865,
+    "body_packed_deposit_kg": 0.00001550004117536508,
+    "body_packed_kg": 0.00001550004117536508,
+    "body_pile_mass_kg": 43.820679619405865,
+    "body_powder_kg": 43.82056766269944,
+    "body_removed_kg": 43.820679619405865,
+    "body_rim_kg": 43.82066411936469,
+    "body_sweep_calls": 353,
+    "body_sweep_cell_touches": 8935,
+    "body_swept_distance_m": 3.819328,
+    "deepest_resistance": {
+      "bearing_strength_pa": 722.69275,
+      "card_sinkage_m": 0.22793823,
+      "compaction": 0.0064977575,
+      "drag_force_n": 245.06027,
+      "friction_mu": 0.34088227,
+      "load_n": 755.0,
+      "looseness": 0.99350226,
+      "moisture": 0.0,
+      "penetration_m": 0.80769515,
+      "snow_depth_m": 1.0320148,
+      "speed_scale": 0.28
+    },
+    "field_mass_delta_kg": -7.402942173939664e-6,
+    "max_packed_rise_m": 0.23532096,
+    "max_rim_rise_m": 0.12864359,
+    "max_surface_drop_at_m": [
+      29.688246,
+      32.75033
+    ],
+    "max_surface_drop_m": 0.80258274,
+    "method": "swept 0.42 x 0.64 m elliptical body volume; wide normalized Gaussian to rim_m, tight normalized Gaussian to packed_m",
+    "resistance_max_compaction": 0.26184702,
+    "resistance_max_depth_m": 1.0320148,
+    "resistance_max_drag_force_n": 245.87073,
+    "resistance_max_penetration_m": 0.81135446,
+    "resistance_min_speed_scale": 0.28,
+    "resistance_samples": 377,
+    "speed_at_deepest_mps": 0.7699999,
+    "walked_distance_m": 12.712824
+  },
+  "walker_rut_sample_m": [
+    28.597878,
+    6.1736054,
+    32.34036
+  ],
+  "wall_blocks_walk": true,
+  "wall_rise_m": 0.40602875,
+  "wall_surface_m": 5.005525
+}

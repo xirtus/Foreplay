@@ -1385,7 +1385,11 @@ mod tests {
 
         let mut deep = Field::new(lane);
         let deep_start = lane.point(3.6, 0.0);
-        let mut eye = Vec3::new(deep_start.x, deep.support_at(deep_start) + 1.68, deep_start.y);
+        let mut eye = Vec3::new(
+            deep_start.x,
+            deep.support_at(deep_start) + 1.68,
+            deep_start.y,
+        );
         let mut walker = Walking::default();
         let mut deep_speed = 0.0f32;
         let mut deep_cut = 0.0f64;
@@ -1416,7 +1420,11 @@ mod tests {
                 ));
             }
         }
-        let mut eye = Vec3::new(deep_start.x, packed.support_at(deep_start) + 1.68, deep_start.y);
+        let mut eye = Vec3::new(
+            deep_start.x,
+            packed.support_at(deep_start) + 1.68,
+            deep_start.y,
+        );
         let mut walker = Walking::default();
         let mut packed_speed = 0.0f32;
         for _ in 0..24 {

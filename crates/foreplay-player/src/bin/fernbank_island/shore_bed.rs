@@ -527,7 +527,8 @@ impl ShoreBed {
                         for bx in 0..per {
                             let column = cx * per + bx;
                             let row = cz * per + bz;
-                            self.solid[self.index(column, row)] = true;
+                            let index = self.index(column, row);
+                            self.solid[index] = true;
                         }
                     }
                     // A solid bed cell must never carry an edit.
@@ -827,6 +828,7 @@ impl ShoreBed {
         let mut eroded = 0.0_f64;
         let mut deposited = 0.0_f64;
         let mut rock_scour = 0.0_f64;
+        let volume_at_start = self.integrated_volume_m3();
         for cz in 0..ch {
             for cx in 0..cw {
                 let index = cz * cw + cx;
@@ -882,7 +884,12 @@ impl ShoreBed {
                 if target_volume <= 0.0 {
                     continue;
                 }
+                let before_erode = self.integrated_volume_m3();
                 let removed = self.erode_coarse(cx, cz, target_volume, per);
+                let after_erode = self.integrated_volume_m3();
+                if tick == 1 && debug_volume_probe() && ((before_erode - after_erode) - removed).abs() > 1e-9 {
+                    eprintln!("erode mismatch at ({cx},{cz}) removed {removed} field {}", before_erode - after_erode);
+                }
                 if removed <= 0.0 {
                     continue;
                 }
@@ -892,12 +899,28 @@ impl ShoreBed {
                 }
                 for &(target, weight) in &valid[..valid_count] {
                     let share = removed * f64::from(weight / weight_sum);
-                    deposited +=
-                        self.deposit_coarse(target % cw, target / cw, share, per);
+                    let before_deposit = self.integrated_volume_m3();
+                    let stored = self.deposit_coarse(target % cw, target / cw, share, per);
+                    let after_deposit = self.integrated_volume_m3();
+                    if tick == 1 && debug_volume_probe() && ((after_deposit - before_deposit) - stored).abs() > 1e-9 {
+                        eprintln!("deposit mismatch ({target}) want {share} stored {stored} field {}", after_deposit - before_deposit);
+                    }
+                    deposited += stored;
                 }
             }
         }
 
+        let volume_after_flow = self.integrated_volume_m3();
+        if tick == 1 && crate::shore_bed::debug_volume_probe() {
+            eprintln!(
+                "step_water tick1 field delta {} (after-flow {}, before {}) eroded {} deposited {}",
+                volume_after_flow - volume_at_start,
+                volume_after_flow,
+                volume_at_start,
+                eroded,
+                deposited
+            );
+        }
         let avalanche_moved = self.avalanche_sweep(AVALANCHE_TAN);
         self.ledger.flow_eroded_m3 += eroded;
         self.ledger.flow_deposited_m3 += deposited;
@@ -1117,6 +1140,11 @@ fn boot_signed_distance(along: f32, across: f32) -> f32 {
     fore.min(heel)
 }
 
+#[cfg(test)]
+fn debug_volume_probe() -> bool { std::env::var_os("SHORE_BED_DEBUG").is_some() }
+#[cfg(not(test))]
+fn debug_volume_probe() -> bool { false }
+
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -1237,7 +1265,8 @@ mod tests {
         assert!(toe < heel - 0.002, "toe {toe} heel {heel}");
 
         let snap = bed.snapshot();
-        let mut restored = bed();
+        let mut restored = ShoreBed::new_for_shore(super::super::rocky_shore_sim::bed_height)
+            .expect("snapshot fixture");
         restored.restore(snap.clone()).expect("snapshot restores");
         assert_eq!(restored.state_hash(), bed.state_hash());
         assert_eq!(restored.snapshot(), snap);
@@ -1321,9 +1350,19 @@ mod tests {
         assert!(cut_before > 0.010);
 
         let mut saw_erosion = false;
+        let mut previous = bed.integrated_volume_m3();
         for tick in 1..=480_u32 {
             bed.step_water(&mut grid, 1.0 / 60.0, tick).expect("flow step");
             saw_erosion |= bed.ledger().flow_eroded_m3 > 0.0;
+            let nowv = bed.integrated_volume_m3();
+            if (nowv - previous - (bed.ledger().flow_deposited_m3 - bed.ledger().flow_eroded_m3
+                - (bed.ledger().flow_deposited_m3 - bed.ledger().flow_eroded_m3)))
+                .abs() > 1e-9
+            {
+                eprintln!("tick {tick}: integrated delta {} ledger {:?}", nowv - previous, bed.ledger());
+                break;
+            }
+            previous = nowv;
         }
         assert!(saw_erosion, "flow fixture never transported bed material");
         let cut_after = -bed.sample_delta(center.x, center.y);
@@ -1340,6 +1379,11 @@ mod tests {
                 <= 1e-9 + 1e-6 * ledger.flow_eroded_m3
         );
         let closure = bed.closure_error_m3();
+        eprintln!(
+            "FLOW LEDGER {:?} integrated {} closure {closure}",
+            ledger,
+            bed.integrated_volume_m3()
+        );
         assert!(
             closure.abs() <= 1e-6 + 1e-3 * ledger.flow_eroded_m3.max(ledger.stamp_cut_m3),
             "closure {closure}"
@@ -1402,7 +1446,7 @@ mod tests {
             .delta()
             .iter()
             .zip(&solid_mask)
-            .filter(|(_, &s)| s)
+            .filter(|(_, s)| **s)
             .map(|(d, _)| *d)
             .collect();
         assert!(solid_before.iter().all(|&d| d == 0.0));
@@ -1496,7 +1540,8 @@ mod tests {
         assert!(a.delta().iter().all(|d| d.is_finite()));
 
         let snapshot = a.snapshot();
-        let mut restored = bed();
+        let mut restored = ShoreBed::new_for_shore(super::super::rocky_shore_sim::bed_height)
+            .expect("restore fixture");
         restored.restore(snapshot.clone()).expect("restore");
         assert_eq!(restored.state_hash(), a.state_hash());
         // Snapshot dims must match.
@@ -1509,7 +1554,7 @@ mod tests {
         let mut bed = bed();
         let mut grid = fixture_grid();
         bed.bind_grid(&grid).expect("bind");
-        let center = Vec2::new(-2.05, 2.05);
+        let center = Vec2::new(-2.2, 2.2);
         let _ = wet_bed_stamp(&mut bed, center, 0.9);
         bed.sync_grid_bed(&mut grid);
         let column = ((center.x - grid.origin_xz.x) / grid.cell_size) as usize;
