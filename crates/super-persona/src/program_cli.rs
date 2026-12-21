@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    CharacterDocument, CharacterFacePose, CharacterGroomReceipt, CommitReceipt, RightsLedger,
-    SuperPersonaChange, SuperPersonaCommand, SuperPersonaProgram,
+    CharacterDocument, CharacterFacePose, CharacterGarmentAttachment, CharacterGroomReceipt,
+    CommitReceipt, RightsLedger, SuperPersonaChange, SuperPersonaCommand, SuperPersonaProgram,
 };
 
 /// The editing options accepted by the `program-*` commands.
@@ -164,6 +164,18 @@ pub enum ProgramCliCommand {
         expected: u64,
         options: MutationOptions,
     },
+    SetCharacterGarment {
+        path: PathBuf,
+        expected: u64,
+        garment: CharacterGarmentAttachment,
+        options: MutationOptions,
+    },
+    ClearCharacterGarment {
+        path: PathBuf,
+        expected: u64,
+        garment_id: String,
+        options: MutationOptions,
+    },
     Undo {
         path: PathBuf,
         expected: u64,
@@ -250,6 +262,8 @@ pub fn is_program_command(command: &str) -> bool {
             | "program-clear-character-rights-ledger"
             | "program-set-character-authored-groom"
             | "program-clear-character-authored-groom"
+            | "program-set-character-garment"
+            | "program-clear-character-garment"
             | "program-undo"
     )
 }
@@ -442,6 +456,20 @@ pub fn parse_character_groom_json(text: &str) -> Result<CharacterGroomReceipt, S
         .map_err(|error| format!("invalid character groom JSON: {error}"))?;
     serde_json::from_value(value)
         .map_err(|error| format!("invalid CharacterGroomReceipt JSON: {error}"))
+}
+
+/// Parses a typed `CharacterGarmentAttachment` JSON object. The attachment
+/// struct denies unknown fields, and its structural validator (garment id,
+/// portable `.glb` relative path, digest/length bounds) runs before apply.
+pub fn parse_character_garment_json(text: &str) -> Result<CharacterGarmentAttachment, String> {
+    let value: Value = serde_json::from_str(text)
+        .map_err(|error| format!("invalid character garment JSON: {error}"))?;
+    let attachment: CharacterGarmentAttachment = serde_json::from_value(value)
+        .map_err(|error| format!("invalid CharacterGarmentAttachment JSON: {error}"))?;
+    attachment
+        .validate()
+        .map_err(|error| format!("invalid CharacterGarmentAttachment: {error}"))?;
+    Ok(attachment)
 }
 
 /// Strict parser for a canonical serialized [`RightsLedger`]:
@@ -772,6 +800,39 @@ pub fn parse_program_cli_args(args: &[String]) -> Result<ProgramCliCommand, Stri
                 options,
             },
         ),
+        "program-set-character-garment" => {
+            let (positional, options) = parse_options(&args[1..], true, command)?;
+            let [path, expected, garment] = positional.as_slice() else {
+                return Err(
+                    "usage: super-persona program-set-character-garment <project.json> <expected-revision> '<garment-json>' [--json] [--actor <name>] [--request-id <id>]"
+                        .to_string(),
+                );
+            };
+            Ok(ProgramCliCommand::SetCharacterGarment {
+                path: PathBuf::from(path),
+                expected: parse_expected(expected)?,
+                garment: parse_character_garment_json(garment)?,
+                options,
+            })
+        }
+        "program-clear-character-garment" => {
+            let (positional, options) = parse_options(&args[1..], true, command)?;
+            let [path, expected, garment_id] = positional.as_slice() else {
+                return Err(
+                    "usage: super-persona program-clear-character-garment <project.json> <expected-revision> <garment-id> [--json] [--actor <name>] [--request-id <id>]"
+                        .to_string(),
+                );
+            };
+            if garment_id.is_empty() {
+                return Err("garment id must not be empty".to_string());
+            }
+            Ok(ProgramCliCommand::ClearCharacterGarment {
+                path: PathBuf::from(path),
+                expected: parse_expected(expected)?,
+                garment_id: garment_id.clone(),
+                options,
+            })
+        }
         "program-undo" => {
             let (positional, options) = parse_options(&args[1..], false, command)?;
             let [path, expected] = positional.as_slice() else {
@@ -1215,6 +1276,30 @@ pub fn execute_program_cli_command(command: ProgramCliCommand) -> Result<String,
             expected,
             SuperPersonaCommand::ClearCharacterAuthoredGroom,
             "program-clear-character-authored-groom",
+            &options,
+        ),
+        ProgramCliCommand::SetCharacterGarment {
+            path,
+            expected,
+            garment,
+            options,
+        } => open_and_commit(
+            &path,
+            expected,
+            SuperPersonaCommand::SetCharacterGarment { garment },
+            "program-set-character-garment",
+            &options,
+        ),
+        ProgramCliCommand::ClearCharacterGarment {
+            path,
+            expected,
+            garment_id,
+            options,
+        } => open_and_commit(
+            &path,
+            expected,
+            SuperPersonaCommand::ClearCharacterGarment { garment_id },
+            "program-clear-character-garment",
             &options,
         ),
         ProgramCliCommand::Undo {

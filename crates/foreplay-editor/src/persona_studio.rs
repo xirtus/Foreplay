@@ -19,7 +19,9 @@ use foreplay_persona::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, mpsc};
-use super_persona::{CharacterFacePose, CharacterGroomReceipt, CommitReceipt, RightsLedger};
+use super_persona::{
+    CharacterFacePose, CharacterGarmentAttachment, CharacterGroomReceipt, CommitReceipt, RightsLedger,
+};
 
 use crate::super_persona_preview::{
     self, PreviewLook, SuperPersonaMacroPreview, SuperPersonaPreview, locate_local_mhr_starter,
@@ -79,6 +81,38 @@ fn humanoit_macro_summary(state: &HumanoitMacroState) -> String {
         parts.push(format!("+{} more", count - parts.len()));
     }
     format!("Humanoit macro — {count} override(s): {}", parts.join(", "))
+}
+
+/// Concise Studio summary of the attached CharacterDocument garment receipts:
+/// garment id, relative `.glb` path, byte count and SHA-256 (first 3, then
+/// `+N more`).
+fn character_garment_summary(
+    garments: Option<&std::collections::BTreeMap<String, CharacterGarmentAttachment>>,
+) -> String {
+    let Some(garments) = garments else {
+        return "No CharacterDocument attached.".to_string();
+    };
+    if garments.is_empty() {
+        return "No garment attachments.".to_string();
+    }
+    let mut parts: Vec<String> = garments
+        .iter()
+        .take(3)
+        .map(|(id, garment)| {
+            format!(
+                "{id} → {} ({} B, sha256 {})",
+                garment.relative_path, garment.bytes, garment.sha256
+            )
+        })
+        .collect();
+    if garments.len() > parts.len() {
+        parts.push(format!("+{} more", garments.len() - parts.len()));
+    }
+    format!(
+        "Garment attachments — {}: {}",
+        garments.len(),
+        parts.join("; ")
+    )
 }
 
 /// Concise Studio summary of the attached CharacterDocument authored-groom
@@ -512,6 +546,11 @@ pub struct PersonaStudioPanel {
     /// `.pgdraw` authored-groom curve packet path relative to the
     /// CharacterDocument folder, for `SetCharacterAuthoredGroom`.
     pub super_persona_groom_curves_input: String,
+    /// Garment id (map key) for `SetCharacterGarment` / `ClearCharacterGarment`.
+    pub super_persona_garment_id_input: String,
+    /// `.glb` garment sidecar path relative to the CharacterDocument folder,
+    /// for `SetCharacterGarment`.
+    pub super_persona_garment_glb_input: String,
     /// Text contents of the Studio's local MHR preview-base GLB path field.
     pub super_persona_base_input: String,
     /// Whether the Studio renders the procedural skin look (albedo + normal +
@@ -1381,6 +1420,8 @@ impl PersonaStudioPanel {
             super_persona_rights_ledger_input: String::new(),
             super_persona_groom_binding_input: String::new(),
             super_persona_groom_curves_input: String::new(),
+            super_persona_garment_id_input: String::new(),
+            super_persona_garment_glb_input: String::new(),
             super_persona_base_input: String::new(),
             super_persona_preview_skin: false,
             super_persona_preview_ui: SuperPersonaPreviewUi::default(),
@@ -1574,6 +1615,30 @@ impl PersonaStudioPanel {
         &mut self,
     ) -> Result<CommitReceipt, String> {
         let result = self.super_persona.clear_character_authored_groom();
+        self.finish_super_persona_command(result)
+    }
+
+    /// Validates the `garment_id` + `.glb` path (relative to the attached
+    /// CharacterDocument folder) through
+    /// `CharacterDocument::validated_garment_attachment`, dispatches
+    /// `SetCharacterGarment` with the validated receipt, then saves.
+    pub fn set_super_persona_character_garment(
+        &mut self,
+        garment_id: &str,
+        garment_glb_relative_path: &str,
+    ) -> Result<CommitReceipt, String> {
+        let result = self
+            .super_persona
+            .set_character_garment(garment_id, garment_glb_relative_path);
+        self.finish_super_persona_command(result)
+    }
+
+    /// Dispatches `SuperPersonaCommand::ClearCharacterGarment { garment_id }`.
+    pub fn clear_super_persona_character_garment(
+        &mut self,
+        garment_id: &str,
+    ) -> Result<CommitReceipt, String> {
+        let result = self.super_persona.clear_character_garment(garment_id);
         self.finish_super_persona_command(result)
     }
 
@@ -2247,6 +2312,50 @@ impl PersonaStudioPanel {
         ui.label(
             RichText::new(character_authored_groom_summary(
                 self.super_persona.character_authored_groom(),
+            ))
+            .small()
+            .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+        );
+
+        ui.separator();
+        ui.label(
+            RichText::new("Character garments (.glb)")
+                .strong()
+                .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+        );
+        ui.horizontal(|ui| {
+            ui.label("Garment id");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.super_persona_garment_id_input)
+                    .hint_text("coat"),
+            );
+            ui.label("Garment .glb");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.super_persona_garment_glb_input)
+                    .hint_text("Garments/Coat.glb (relative to the CharacterDocument file)"),
+            );
+        });
+        let has_garment = self
+            .super_persona
+            .character_garments()
+            .is_some_and(|garments| !garments.is_empty());
+        ui.horizontal(|ui| {
+            if ui.button("Set validated garment").clicked() {
+                let garment_id = self.super_persona_garment_id_input.trim().to_owned();
+                let glb = self.super_persona_garment_glb_input.trim().to_owned();
+                let _ = self.set_super_persona_character_garment(&garment_id, &glb);
+            }
+            if ui
+                .add_enabled(has_garment, egui::Button::new("Clear garment"))
+                .clicked()
+            {
+                let garment_id = self.super_persona_garment_id_input.trim().to_owned();
+                let _ = self.clear_super_persona_character_garment(&garment_id);
+            }
+        });
+        ui.label(
+            RichText::new(character_garment_summary(
+                self.super_persona.character_garments(),
             ))
             .small()
             .color(STUDIO_OBSIDIAN_TEXT_MUTED),
@@ -4718,6 +4827,229 @@ mod tests {
             3,
             "clear is auto-saved as well"
         );
+
+        assert!(!panel.session.can_undo());
+        assert_eq!(panel.session.archetype.body.measurements.height_cm, live_height);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    /// A small, structurally valid, self-contained glTF 2.0 garment GLB with
+    /// one skinned triangle (POSITION / JOINTS_0 / WEIGHTS_0 / indices in an
+    /// embedded BIN buffer).
+    fn studio_garment_glb() -> Vec<u8> {
+        let positions: Vec<f32> = vec![0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5, 0.0];
+        let joints: Vec<u16> = vec![0; 12];
+        let weights: Vec<f32> = vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+        let indices: Vec<u16> = vec![0, 1, 2];
+        let mut bin = Vec::new();
+        for value in &positions {
+            bin.extend(value.to_le_bytes());
+        }
+        for value in &joints {
+            bin.extend(value.to_le_bytes());
+        }
+        for value in &weights {
+            bin.extend(value.to_le_bytes());
+        }
+        for value in &indices {
+            bin.extend(value.to_le_bytes());
+        }
+        let buffer_bytes = bin.len() as u32;
+        while bin.len() % 4 != 0 {
+            bin.push(0);
+        }
+        let json = serde_json::json!({
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"mesh": 0, "skin": 0}, {"name": "joint"}],
+            "skins": [{"joints": [1]}],
+            "meshes": [{
+                "name": "Garment",
+                "primitives": [{
+                    "attributes": {"POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2},
+                    "indices": 3,
+                    "mode": 4
+                }]
+            }],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                 "min": [0.0, 0.0, 0.0], "max": [0.5, 0.5, 0.0]},
+                {"bufferView": 1, "componentType": 5123, "count": 3, "type": "VEC4"},
+                {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4"},
+                {"bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR"}
+            ],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+                {"buffer": 0, "byteOffset": 36, "byteLength": 24},
+                {"buffer": 0, "byteOffset": 60, "byteLength": 48},
+                {"buffer": 0, "byteOffset": 108, "byteLength": 6}
+            ],
+            "buffers": [{"byteLength": buffer_bytes}]
+        });
+        let mut json = serde_json::to_vec(&json).unwrap();
+        while json.len() % 4 != 0 {
+            json.push(b' ');
+        }
+        let total = 12 + 8 + json.len() + 8 + bin.len();
+        let mut bytes = b"glTF".to_vec();
+        bytes.extend(2_u32.to_le_bytes());
+        bytes.extend((total as u32).to_le_bytes());
+        bytes.extend((json.len() as u32).to_le_bytes());
+        bytes.extend(b"JSON");
+        bytes.extend(json);
+        bytes.extend((bin.len() as u32).to_le_bytes());
+        bytes.extend(b"BIN\0");
+        bytes.extend(bin);
+        bytes
+    }
+
+    fn write_studio_garment(dir: &Path, relative: &str) -> std::path::PathBuf {
+        let path = dir.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, studio_garment_glb()).unwrap();
+        path
+    }
+
+    #[test]
+    fn studio_super_persona_garment_ui_roundtrips_headlessly() {
+        use super_persona::SuperPersonaProgram;
+
+        let dir = std::env::temp_dir().join(format!(
+            "foreplay-editor-studio-garment-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = SuperPersonaProgram::new_project("Studio Garment Project")
+            .unwrap()
+            .save(&dir)
+            .unwrap();
+        let document_path = studio_character_document_fixture(&dir);
+
+        let mut panel = PersonaStudioPanel::new("GarmentHero");
+        let live_height = panel.session.archetype.body.measurements.height_cm;
+        panel.open_super_persona_project(&file).unwrap();
+        panel
+            .attach_super_persona_character_document(&document_path)
+            .unwrap();
+        assert_eq!(panel.super_persona.revision(), Some(1));
+        assert!(panel.super_persona.character_garments().unwrap().is_empty());
+        assert_eq!(
+            character_garment_summary(panel.super_persona.character_garments()),
+            "No garment attachments."
+        );
+
+        // Missing sidecar: error status, no revision.
+        let error = panel
+            .set_super_persona_character_garment("coat", "Garments/Coat.glb")
+            .unwrap_err();
+        assert!(
+            error.contains("could not validate garment attachment"),
+            "{error}"
+        );
+        assert_eq!(panel.super_persona.revision(), Some(1));
+        assert!(
+            panel
+                .last_status
+                .as_deref()
+                .unwrap_or_default()
+                .contains("could not validate garment attachment"),
+            "{:?}",
+            panel.last_status
+        );
+
+        let glb_path = write_studio_garment(&dir, "Garments/Coat.glb");
+        let glb_bytes = std::fs::read(&glb_path).unwrap();
+        panel.super_persona_garment_id_input = "coat".to_string();
+        panel.super_persona_garment_glb_input = "Garments/Coat.glb".to_string();
+        let garment_id = panel.super_persona_garment_id_input.clone();
+        let glb_input = panel.super_persona_garment_glb_input.clone();
+        let receipt = panel
+            .set_super_persona_character_garment(&garment_id, &glb_input)
+            .unwrap();
+        assert_eq!(receipt.new_revision, 2);
+        assert_eq!(receipt.changed_components, vec!["character".to_string()]);
+        let attachment = panel.super_persona.character_garment("coat").unwrap().clone();
+        assert_eq!(attachment.relative_path, "Garments/Coat.glb");
+        assert_eq!(attachment.bytes, glb_bytes.len() as u64);
+        let summary = character_garment_summary(panel.super_persona.character_garments());
+        assert!(summary.contains("coat"), "{summary}");
+        assert!(summary.contains("Garments/Coat.glb"), "{summary}");
+        assert!(summary.contains(&format!("{} B", glb_bytes.len())), "{summary}");
+        assert!(summary.contains(&attachment.sha256), "{summary}");
+
+        // Auto-save committed the revision and the attachment receipt.
+        let autosaved = SuperPersonaProgram::open(&file).unwrap();
+        assert_eq!(autosaved.revision(), 2);
+        assert_eq!(
+            autosaved
+                .character_document()
+                .unwrap()
+                .garment_attachment("coat")
+                .unwrap()
+                .sha256,
+            attachment.sha256
+        );
+
+        // Headless draw with the garment fields and receipt summary populated.
+        panel.select_tab(PersonaStudioTab::Body);
+        let ctx = egui::Context::default();
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| panel.draw(ui));
+        assert!(!frame.shapes.is_empty());
+        frame.textures_delta.clear();
+
+        // Outside-folder and absolute paths are rejected atomically.
+        let outside = dir.parent().unwrap().join(format!(
+            "outside-studio-garment-{}-{}.glb",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&outside, &glb_bytes).unwrap();
+        let escaped = format!("../{}", outside.file_name().unwrap().to_string_lossy());
+        let error = panel
+            .set_super_persona_character_garment("escaped", &escaped)
+            .unwrap_err();
+        assert!(error.contains("under the document folder"), "{error}");
+        let error = panel
+            .set_super_persona_character_garment("coat", glb_path.to_string_lossy().as_ref())
+            .unwrap_err();
+        assert!(error.contains("must be relative"), "{error}");
+        assert_eq!(panel.super_persona.revision(), Some(2));
+        assert!(panel.super_persona.character_garment("coat").is_some());
+        let _ = std::fs::remove_file(&outside);
+
+        // Unknown id on clear is a typed error, not a silent no-op.
+        let error = panel.clear_super_persona_character_garment("unknown").unwrap_err();
+        assert!(error.contains("is not attached"), "{error}");
+        assert_eq!(panel.super_persona.revision(), Some(2));
+
+        let cleared = panel.clear_super_persona_character_garment("coat").unwrap();
+        assert_eq!(cleared.new_revision, 3);
+        assert!(
+            panel
+                .super_persona
+                .character_garments()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            character_garment_summary(panel.super_persona.character_garments()),
+            "No garment attachments."
+        );
+        assert_eq!(
+            SuperPersonaProgram::open(&file).unwrap().revision(),
+            3,
+            "clear is auto-saved as well"
+        );
+        assert!(glb_path.exists(), "clear does not delete the garment sidecar");
 
         assert!(!panel.session.can_undo());
         assert_eq!(panel.session.archetype.body.measurements.height_cm, live_height);

@@ -1,6 +1,6 @@
 # Niagara, Continuum, Nanite and Tessera: REA plan
 
-**Status:** ENGINE R&D planning document · 2026-12-21. This plans a read-only REA/source-audit pass for a follow-up agent. It does not start a renderer rewrite. The visual target it serves is in [Rain, snow, powder and standing in snow](rain-snow-powder-realism.md).
+**Status:** ENGINE R&D planning document · 2026-12-21. This plans a read-only REA/source-audit pass for a follow-up agent. It does not start a renderer rewrite. The visual target it serves is in [Rain, snow, powder and standing in snow](rain-snow-powder-realism.md). The completed result is [the source and live-path audit](niagara-continuum-nanite-tessera-rea-audit.md).
 
 ## The finding that frames the whole investigation
 

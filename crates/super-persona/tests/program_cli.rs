@@ -119,6 +119,77 @@ fn write_valid_authored_groom(document_path: &Path) {
     fs::write(directory.join("Hair.pgdraw"), curves).expect("write curves");
 }
 
+
+fn garment_glb() -> Vec<u8> {
+    let positions: Vec<f32> = vec![0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5, 0.0];
+    let joints: Vec<u16> = vec![0; 12];
+    let weights: Vec<f32> = vec![
+        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+    ];
+    let indices: Vec<u16> = vec![0, 1, 2];
+    let mut bin = Vec::new();
+    for value in &positions {
+        bin.extend(value.to_le_bytes());
+    }
+    for value in &joints {
+        bin.extend(value.to_le_bytes());
+    }
+    for value in &weights {
+        bin.extend(value.to_le_bytes());
+    }
+    for value in &indices {
+        bin.extend(value.to_le_bytes());
+    }
+    let buffer_bytes = bin.len() as u32;
+    while bin.len() % 4 != 0 {
+        bin.push(0);
+    }
+    let json = serde_json::json!({
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0, "skin": 0}, {"name": "joint"}],
+        "skins": [{"joints": [1]}],
+        "meshes": [{
+            "name": "Garment",
+            "primitives": [{
+                "attributes": {"POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2},
+                "indices": 3,
+                "mode": 4
+            }]
+        }],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+             "min": [0.0, 0.0, 0.0], "max": [0.5, 0.5, 0.0]},
+            {"bufferView": 1, "componentType": 5123, "count": 3, "type": "VEC4"},
+            {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4"},
+            {"bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR"}
+        ],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+            {"buffer": 0, "byteOffset": 36, "byteLength": 24},
+            {"buffer": 0, "byteOffset": 60, "byteLength": 48},
+            {"buffer": 0, "byteOffset": 108, "byteLength": 6}
+        ],
+        "buffers": [{"byteLength": buffer_bytes}]
+    });
+    let mut json = serde_json::to_vec(&json).unwrap();
+    while json.len() % 4 != 0 {
+        json.push(b' ');
+    }
+    let total = 12 + 8 + json.len() + 8 + bin.len();
+    let mut bytes = b"glTF".to_vec();
+    bytes.extend(2_u32.to_le_bytes());
+    bytes.extend((total as u32).to_le_bytes());
+    bytes.extend((json.len() as u32).to_le_bytes());
+    bytes.extend(b"JSON");
+    bytes.extend(json);
+    bytes.extend((bin.len() as u32).to_le_bytes());
+    bytes.extend(b"BIN\0");
+    bytes.extend(bin);
+    bytes
+}
+
 #[test]
 fn program_show_set_title_json_receipt_and_cli_errors() {
     let temp = TempDir::new("title");
@@ -785,6 +856,8 @@ fn program_cli_help_lists_all_program_subcommands_and_parses_usage() {
         "program-clear-character-rights-ledger",
         "program-set-character-authored-groom",
         "program-clear-character-authored-groom",
+        "program-set-character-garment",
+        "program-clear-character-garment",
         "program-undo",
     ] {
         assert!(help.contains(command), "--help missing {command}");
@@ -1033,5 +1106,141 @@ fn program_round24_to_26_character_commands_cli_roundtrip() {
             .expect("reopened authored groom")
             .binding_relative_path(),
         "Hair.pgbind"
+    );
+}
+
+#[test]
+fn program_character_garment_cli_roundtrip() {
+    let temp = TempDir::new("garment");
+    let character_dir = temp.path.join("character");
+    fs::create_dir_all(&character_dir).unwrap();
+    let glb_path = character_dir.join("Hero.glb");
+    fs::write(
+        &glb_path,
+        glb(br#"{"asset":{"version":"2.0"},"extras":{"tone":"cli-garment"}}"#),
+    )
+    .unwrap();
+    let document_path = character_dir.join("Hero.persona.json");
+    let document = CharacterDocument::create(
+        &document_path,
+        &glb_path,
+        CharacterSourceProvenance {
+            origin: CharacterSourceOrigin::Humanoit,
+            label: "CLI garment character".into(),
+        },
+    )
+    .unwrap();
+    let garment_dir = character_dir.join("Outfits");
+    fs::create_dir_all(&garment_dir).unwrap();
+    let garment_path = garment_dir.join("Top.glb");
+    fs::write(&garment_path, garment_glb()).unwrap();
+    let attachment = document
+        .validated_garment_attachment(&document_path, "outfit_top", &garment_path)
+        .unwrap();
+    let garment_json = serde_json::to_string(&attachment).unwrap();
+
+    let path = save_new_program(&temp.path, "Garment CLI");
+    let path_str = path.to_str().unwrap();
+    let document_str = document_path.to_str().unwrap();
+
+    let attached = succeed_json(&strings(&[
+        "program-attach-character",
+        path_str,
+        "0",
+        document_str,
+        "--json",
+    ]));
+    assert_eq!(attached["receipt"]["new_revision"].as_u64(), Some(1));
+
+    let set = succeed_json(&strings(&[
+        "program-set-character-garment",
+        path_str,
+        "1",
+        &garment_json,
+        "--json",
+        "--request-id",
+        "garment-cli-1",
+    ]));
+    assert_eq!(set["command"], "program-set-character-garment");
+    assert_eq!(set["receipt"]["new_revision"].as_u64(), Some(2));
+    assert_eq!(
+        set["program"]["character_document"]["garments"]["outfit_top"]["garment_id"],
+        "outfit_top"
+    );
+    assert_eq!(
+        set["program"]["character_document"]["garments"]["outfit_top"]["relative_path"],
+        "Outfits/Top.glb"
+    );
+
+    let replay = succeed_json(&strings(&[
+        "program-set-character-garment",
+        path_str,
+        "1",
+        &garment_json,
+        "--json",
+        "--request-id",
+        "garment-cli-1",
+    ]));
+    assert_eq!(replay["receipt"], set["receipt"]);
+    assert_eq!(replay["program"]["revision"].as_u64(), Some(2));
+
+    let before_invalid = fs::read(&path).unwrap();
+    let mut invalid: Value = serde_json::from_str(&garment_json).unwrap();
+    invalid["bogus"] = serde_json::json!(true);
+    let invalid = cli(&strings(&[
+        "program-set-character-garment",
+        path_str,
+        "2",
+        &serde_json::to_string(&invalid).unwrap(),
+        "--json",
+    ]));
+    assert!(!invalid.status.success());
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr)
+            .contains("invalid CharacterGarmentAttachment JSON")
+    );
+    assert_eq!(fs::read(&path).unwrap(), before_invalid);
+
+    let cleared = succeed_json(&strings(&[
+        "program-clear-character-garment",
+        path_str,
+        "2",
+        "outfit_top",
+        "--json",
+    ]));
+    assert_eq!(cleared["command"], "program-clear-character-garment");
+    assert_eq!(cleared["receipt"]["new_revision"].as_u64(), Some(3));
+    assert!(cleared["program"]["character_document"]["garments"].is_null());
+
+    let before_missing = fs::read(&path).unwrap();
+    let missing = cli(&strings(&[
+        "program-clear-character-garment",
+        path_str,
+        "3",
+        "outfit_top",
+        "--json",
+    ]));
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("is not attached"));
+    assert_eq!(fs::read(&path).unwrap(), before_missing);
+
+    let undo = succeed_json(&strings(&["program-undo", path_str, "3", "--json"]));
+    assert_eq!(undo["receipt"]["new_revision"].as_u64(), Some(4));
+    assert_eq!(
+        undo["program"]["character_document"]["garments"]["outfit_top"]["garment_id"],
+        "outfit_top"
+    );
+
+    let reopened = SuperPersonaProgram::open(&path).unwrap();
+    assert_eq!(reopened.revision(), 4);
+    assert_eq!(reopened.history().len(), 4);
+    let reopened_document = reopened.character_document().expect("reopened document");
+    assert_eq!(reopened_document.garment_attachments().len(), 1);
+    assert_eq!(
+        reopened_document
+            .garment_attachment("outfit_top")
+            .expect("reopened garment")
+            .relative_path,
+        "Outfits/Top.glb"
     );
 }

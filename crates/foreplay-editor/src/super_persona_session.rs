@@ -30,9 +30,9 @@ use foreplay_persona::body_controls::{BodyControlId, BodyControlState, BodyContr
 use foreplay_persona::humanoit_macro::HumanoitMacroState;
 use foreplay_persona::mhpkg_look::MhpkgLookSpec;
 use super_persona::{
-    CharacterDocument, CharacterFacePose, CharacterGroomReceipt, CommitReceipt, RightsLedger,
-    SUPER_PERSONA_PROJECT_FILE, SuperPersonaChange, SuperPersonaCommand,
-    SuperPersonaEditableState, SuperPersonaProgram, SuperPersonaProject,
+    CharacterDocument, CharacterFacePose, CharacterGarmentAttachment, CharacterGroomReceipt,
+    CommitReceipt, RightsLedger, SUPER_PERSONA_PROJECT_FILE, SuperPersonaChange,
+    SuperPersonaCommand, SuperPersonaEditableState, SuperPersonaProgram, SuperPersonaProject,
     SuperPersonaRevisionRecord,
 };
 
@@ -896,6 +896,124 @@ impl SuperPersonaSession {
     /// Dispatches `SuperPersonaCommand::ClearCharacterAuthoredGroom`.
     pub fn clear_character_authored_groom(&mut self) -> Result<CommitReceipt, String> {
         self.apply(SuperPersonaCommand::ClearCharacterAuthoredGroom, None)
+    }
+
+    /// All validated garment attachments on the attached CharacterDocument by
+    /// garment id, if a document is attached.
+    #[must_use]
+    pub fn character_garments(
+        &self,
+    ) -> Option<&BTreeMap<String, CharacterGarmentAttachment>> {
+        self.program
+            .as_ref()
+            .and_then(|program| program.character_document())
+            .map(CharacterDocument::garment_attachments)
+    }
+
+    /// One validated garment attachment by garment id.
+    #[must_use]
+    pub fn character_garment(&self, garment_id: &str) -> Option<&CharacterGarmentAttachment> {
+        self.program
+            .as_ref()
+            .and_then(|program| program.character_document())
+            .and_then(|document| document.garment_attachment(garment_id))
+    }
+
+    /// Validates one garment GLB sidecar through
+    /// [`CharacterDocument::validated_garment_attachment`] and dispatches
+    /// `SuperPersonaCommand::SetCharacterGarment` with the resulting receipt.
+    ///
+    /// The path is **relative to the attached CharacterDocument's folder** (the
+    /// document file must have been attached through
+    /// `attach_character_document`). Validation reads the actual GLB bytes,
+    /// requires the canonical sidecar to resolve inside the document folder,
+    /// checks the skinned-triangle garment GLB structure and garment-id syntax,
+    /// then pins relative path, SHA-256 and byte count. Any failure returns an
+    /// error and leaves the program revision, document and ledger unchanged.
+    /// No files are written.
+    pub fn set_character_garment(
+        &mut self,
+        garment_id: &str,
+        garment_glb_relative_path: &str,
+    ) -> Result<CommitReceipt, String> {
+        let Some(program) = self.program.as_ref() else {
+            let message = "no Super Persona project is open".to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        };
+        let Some(document) = program.character_document().cloned() else {
+            let message = "no CharacterDocument is attached".to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        };
+        let Some(document_file) = self.character_document_path.clone() else {
+            let message =
+                "attach the CharacterDocument from its file before setting a garment".to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        };
+        let garment_id = garment_id.trim();
+        let garment_glb_relative_path = garment_glb_relative_path.trim();
+        if garment_id.is_empty() {
+            let message = "enter a garment id".to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        }
+        if garment_glb_relative_path.is_empty() {
+            let message =
+                "enter a .glb path relative to the CharacterDocument folder".to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        }
+        let garment_path = Path::new(garment_glb_relative_path);
+        if garment_path.is_absolute() {
+            let message =
+                "garment .glb path must be relative to the CharacterDocument folder".to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        }
+        let Some(base) = document_file.parent() else {
+            let message = "the CharacterDocument path has no folder for garment sidecars"
+                .to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        };
+        let attachment = match document.validated_garment_attachment(
+            &document_file,
+            garment_id,
+            &base.join(garment_path),
+        ) {
+            Ok(attachment) => attachment,
+            Err(error) => {
+                let message = format!("could not validate garment attachment: {error}");
+                self.last_error = Some(message.clone());
+                return Err(message);
+            }
+        };
+        self.apply(
+            SuperPersonaCommand::SetCharacterGarment {
+                garment: attachment,
+            },
+            None,
+        )
+    }
+
+    /// Dispatches `SuperPersonaCommand::ClearCharacterGarment { garment_id }`.
+    /// An unknown id is a program validation error; the sidecar file is not
+    /// deleted.
+    pub fn clear_character_garment(&mut self, garment_id: &str) -> Result<CommitReceipt, String> {
+        let garment_id = garment_id.trim();
+        if garment_id.is_empty() {
+            let message = "enter a garment id to clear".to_string();
+            self.last_error = Some(message.clone());
+            return Err(message);
+        }
+        self.apply(
+            SuperPersonaCommand::ClearCharacterGarment {
+                garment_id: garment_id.to_string(),
+            },
+            None,
+        )
     }
 
     /// The on-disk CharacterDocument file last attached through
@@ -3154,5 +3272,254 @@ mod tests {
         let redo = session.redo().unwrap();
         assert_eq!(redo.new_revision, 8);
         assert!(session.character_authored_groom().is_some());
+    }
+
+
+    /// A small, structurally valid, self-contained glTF 2.0 garment GLB with
+    /// one skinned triangle (POSITION / JOINTS_0 / WEIGHTS_0 / indices in an
+    /// embedded BIN buffer) — the same fixture shape as the super-persona
+    /// garment test.
+    fn studio_garment_glb() -> Vec<u8> {
+        let positions: Vec<f32> = vec![0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5, 0.0];
+        let joints: Vec<u16> = vec![0; 12];
+        let weights: Vec<f32> = vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+        let indices: Vec<u16> = vec![0, 1, 2];
+        let mut bin = Vec::new();
+        for value in &positions {
+            bin.extend(value.to_le_bytes());
+        }
+        for value in &joints {
+            bin.extend(value.to_le_bytes());
+        }
+        for value in &weights {
+            bin.extend(value.to_le_bytes());
+        }
+        for value in &indices {
+            bin.extend(value.to_le_bytes());
+        }
+        let buffer_bytes = bin.len() as u32;
+        while bin.len() % 4 != 0 {
+            bin.push(0);
+        }
+        let json = serde_json::json!({
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"mesh": 0, "skin": 0}, {"name": "joint"}],
+            "skins": [{"joints": [1]}],
+            "meshes": [{
+                "name": "Garment",
+                "primitives": [{
+                    "attributes": {"POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2},
+                    "indices": 3,
+                    "mode": 4
+                }]
+            }],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                 "min": [0.0, 0.0, 0.0], "max": [0.5, 0.5, 0.0]},
+                {"bufferView": 1, "componentType": 5123, "count": 3, "type": "VEC4"},
+                {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4"},
+                {"bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR"}
+            ],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+                {"buffer": 0, "byteOffset": 36, "byteLength": 24},
+                {"buffer": 0, "byteOffset": 60, "byteLength": 48},
+                {"buffer": 0, "byteOffset": 108, "byteLength": 6}
+            ],
+            "buffers": [{"byteLength": buffer_bytes}]
+        });
+        let mut json = serde_json::to_vec(&json).unwrap();
+        while json.len() % 4 != 0 {
+            json.push(b' ');
+        }
+        let total = 12 + 8 + json.len() + 8 + bin.len();
+        let mut bytes = b"glTF".to_vec();
+        bytes.extend(2_u32.to_le_bytes());
+        bytes.extend((total as u32).to_le_bytes());
+        bytes.extend((json.len() as u32).to_le_bytes());
+        bytes.extend(b"JSON");
+        bytes.extend(json);
+        bytes.extend((bin.len() as u32).to_le_bytes());
+        bytes.extend(b"BIN\0");
+        bytes.extend(bin);
+        bytes
+    }
+
+    fn write_studio_garment(dir: &Path, relative: &str) -> PathBuf {
+        let path = dir.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, studio_garment_glb()).unwrap();
+        path
+    }
+
+    #[test]
+    fn character_garment_commands_round_trip_with_validation() {
+        let (dir, file) = saved_project("garment");
+        let document_path = studio_character_document(&dir.path);
+        let mut session = SuperPersonaSession::open(&file).unwrap();
+
+        let error = session
+            .set_character_garment("coat", "Garments/Coat.glb")
+            .unwrap_err();
+        assert!(
+            error.contains("no CharacterDocument is attached"),
+            "{error}"
+        );
+        assert_eq!(session.revision(), Some(0));
+        assert!(session.character_garments().is_none());
+
+        session.attach_character_document(&document_path).unwrap();
+        assert_eq!(session.revision(), Some(1));
+        assert_eq!(session.character_garments().unwrap().len(), 0);
+
+        let error = session
+            .set_character_garment("", "Garments/Coat.glb")
+            .unwrap_err();
+        assert!(error.contains("enter a garment id"), "{error}");
+        let error = session.set_character_garment("coat", "  ").unwrap_err();
+        assert!(error.contains("enter a .glb path"), "{error}");
+        let error = session
+            .set_character_garment("coat", "Garments/Coat.glb")
+            .unwrap_err();
+        assert!(
+            error.contains("could not validate garment attachment"),
+            "{error}"
+        );
+        assert_eq!(session.revision(), Some(1));
+
+        let glb_path = write_studio_garment(&dir.path, "Garments/Coat.glb");
+        let glb_bytes = fs::read(&glb_path).unwrap();
+        let error = session
+            .set_character_garment("bad id", "Garments/Coat.glb")
+            .unwrap_err();
+        assert!(error.contains("garment id must be"), "{error}");
+        assert_eq!(session.revision(), Some(1));
+
+        let receipt = session
+            .set_character_garment("coat", "Garments/Coat.glb")
+            .unwrap();
+        assert_eq!(receipt.new_revision, 2);
+        assert_eq!(receipt.changed_components, vec!["character".to_string()]);
+        let attachment = session.character_garment("coat").unwrap().clone();
+        assert_eq!(attachment.garment_id, "coat");
+        assert_eq!(attachment.relative_path, "Garments/Coat.glb");
+        assert_eq!(attachment.bytes, glb_bytes.len() as u64);
+        assert_eq!(attachment.sha256.len(), 64);
+        assert!(
+            attachment
+                .sha256
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit())
+        );
+        assert_eq!(
+            session
+                .program()
+                .unwrap()
+                .character_document()
+                .unwrap()
+                .revision(),
+            1
+        );
+
+        let same = session
+            .set_character_garment(" coat ", " Garments/Coat.glb ")
+            .unwrap();
+        assert_eq!(same.new_revision, 3);
+        assert!(same.changed_components.is_empty());
+
+        write_studio_garment(&dir.path, "Garments/Boots.glb");
+        let second = session
+            .set_character_garment("boots", "Garments/Boots.glb")
+            .unwrap();
+        assert_eq!(second.new_revision, 4);
+        assert_eq!(second.changed_components, vec!["character".to_string()]);
+        assert_eq!(session.character_garments().unwrap().len(), 2);
+        assert_eq!(
+            session
+                .program()
+                .unwrap()
+                .character_document()
+                .unwrap()
+                .revision(),
+            2
+        );
+
+        // A non-GLB / non-skinned file inside the folder is rejected atomically.
+        let invalid_path = dir.path.join("Garments/Plain.glb");
+        fs::write(&invalid_path, b"not a real garment glb").unwrap();
+        let error = session
+            .set_character_garment("plain", "Garments/Plain.glb")
+            .unwrap_err();
+        assert!(
+            error.contains("could not validate garment attachment"),
+            "{error}"
+        );
+        assert_eq!(session.revision(), Some(4));
+        assert_eq!(session.character_garments().unwrap().len(), 2);
+
+        // Absolute and outside-folder paths never reach the program.
+        let error = session
+            .set_character_garment("boots", glb_path.to_string_lossy().as_ref())
+            .unwrap_err();
+        assert!(error.contains("must be relative"), "{error}");
+        let outside = dir.path.parent().unwrap().join(format!(
+            "outside-garment-{}-{}.glb",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::write(&outside, &glb_bytes).unwrap();
+        let escaped = format!("../{}", outside.file_name().unwrap().to_string_lossy());
+        let error = session
+            .set_character_garment("escaped", &escaped)
+            .unwrap_err();
+        assert!(error.contains("under the document folder"), "{error}");
+        assert_eq!(session.revision(), Some(4));
+        let _ = fs::remove_file(&outside);
+
+        // Clearing an unknown id is a typed validation error (no silent no-op).
+        let error = session.clear_character_garment("unknown").unwrap_err();
+        assert!(error.contains("is not attached"), "{error}");
+        assert_eq!(session.revision(), Some(4));
+
+        let cleared = session.clear_character_garment("coat").unwrap();
+        assert_eq!(cleared.new_revision, 5);
+        assert_eq!(cleared.changed_components, vec!["character".to_string()]);
+        assert!(session.character_garment("coat").is_none());
+        assert!(session.character_garment("boots").is_some());
+        assert!(glb_path.exists(), "clear does not delete the sidecar file");
+        let error = session.clear_character_garment("coat").unwrap_err();
+        assert!(error.contains("is not attached"), "{error}");
+        assert_eq!(session.revision(), Some(5));
+        assert_eq!(
+            session
+                .program()
+                .unwrap()
+                .character_document()
+                .unwrap()
+                .revision(),
+            3
+        );
+
+        session.save().unwrap();
+        let reloaded = SuperPersonaProgram::open(&file).unwrap();
+        assert_eq!(reloaded.revision(), 5);
+        let document = reloaded.character_document().unwrap();
+        assert!(document.garment_attachment("coat").is_none());
+        let boots = document.garment_attachment("boots").unwrap();
+        assert_eq!(boots.relative_path, "Garments/Boots.glb");
+        assert_eq!(boots.sha256, attachment.sha256);
+
+        // Whole-state undo brings the cleared garment back; redo clears it.
+        let undo = session.undo().unwrap();
+        assert_eq!(undo.new_revision, 6);
+        assert!(session.character_garment("coat").is_some());
+        let redo = session.redo().unwrap();
+        assert_eq!(redo.new_revision, 7);
+        assert!(session.character_garment("coat").is_none());
     }
 }

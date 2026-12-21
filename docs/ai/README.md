@@ -127,8 +127,10 @@ starters.
   FLIP, Vellum, Houdini fluid or the GPU cloth tier; `TesseraClusterPipeline`'s
   frame plan is CPU culling/skinning/workgraph evaluation. The combined
   `MegawaveWorldRuntime` is currently a self-check/test route. Read the
-  [Niagara/Continuum/Nanite/Tessera REA plan](../design/niagara-continuum-nanite-tessera-rea-plan.md)
-  before claiming those systems affect the picture.
+  [Niagara/Continuum/Nanite/Tessera audit](../design/niagara-continuum-nanite-tessera-rea-audit.md)
+  before claiming those systems affect the picture. The audit found Continuum's
+  Tier 0 GPU path reads back about 7.12 MiB per step, Tessera is CPU-only and
+  `fluid_flux_v2` is the one live GPU-consumed Nanite-family path.
 - Design reports and HTML receipts often include proposed work next to
   completed work. The subsystem guides distinguish implemented APIs from ideas.
 

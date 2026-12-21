@@ -9,9 +9,9 @@ python3 -B scripts/audit_super_persona_dependency_licenses.py --check
 
 This is a license-expression inventory and engineering alert, not legal advice or a compatibility opinion.
 
-- `Cargo.lock` SHA-256: `fa120d91dd57137e8a89b2f76ff8239b2c9f77dca5e5154833469ebaebfddc88`
+- `Cargo.lock` SHA-256: `760582cb31a02a78611265f23e5ca64e9f17af714d2edf77f44ae774d98a9d42`
 - Input command: `cargo metadata --locked --offline --all-features --format-version 1`
-- Resolved packages: **620**; workspace members: **30**; third-party: **590**
+- Resolved packages: **625**; workspace members: **30**; third-party: **595**
 - CycloneDX SBOM: [`super-persona-release-sbom.cdx.json`](super-persona-release-sbom.cdx.json)
 - Machine-readable audit: [`super-persona-release-dependency-audit.json`](super-persona-release-dependency-audit.json)
 
@@ -38,11 +38,11 @@ A package is in a scope when it is reachable from that workspace member in the r
 
 | Scope | Packages | Workspace members | Third-party |
 | --- | ---: | ---: | ---: |
-| `workspace` | 620 | 30 | 590 |
+| `workspace` | 625 | 30 | 595 |
 | `super-persona` | 250 | 4 | 246 |
 | `foreplay-persona` | 212 | 3 | 209 |
-| `foreplay-player` | 513 | 23 | 490 |
-| `foreplay-editor` | 618 | 29 | 589 |
+| `foreplay-player` | 518 | 23 | 495 |
+| `foreplay-editor` | 623 | 29 | 594 |
 
 ### Runtime-root direction checks
 
@@ -52,7 +52,7 @@ MPL runtime roots checked: `super-persona`, `foreplay-persona`, `foreplay-player
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `super-persona` | 250 | 0 | 0 | 1 | 1 | 0 |
 | `foreplay-persona` | 212 | 0 | 0 | 1 | 1 | 0 |
-| `foreplay-player` | 513 | 1 | 1 | 1 | 2 | 0 |
+| `foreplay-player` | 518 | 1 | 1 | 1 | 2 | 0 |
 
 - `super-persona` has no third-party package without a preferred code-license option in this grouping.
 - `foreplay-persona` has no third-party package without a preferred code-license option in this grouping.
@@ -107,8 +107,8 @@ MPL runtime roots checked: `super-persona`, `foreplay-persona`, `foreplay-player
 
 | License ID | Packages containing the ID | Group |
 | --- | ---: | --- |
-| `MIT` | 509 | permissive_style |
-| `Apache-2.0` | 427 | permissive_style |
+| `MIT` | 514 | permissive_style |
+| `Apache-2.0` | 431 | permissive_style |
 | `MPL-2.0` | 37 | weak_copyleft |
 | `Zlib` | 29 | permissive_style |
 | `Unicode-3.0` | 19 | permissive_style |
@@ -133,8 +133,8 @@ The count is package occurrences anywhere in an OR expression, not a selected li
 
 | Expression | Packages | Preferred option available | Notes |
 | --- | ---: | --- | --- |
-| `MIT OR Apache-2.0` | 268 | yes | — |
-| `MIT` | 108 | yes | — |
+| `MIT OR Apache-2.0` | 272 | yes | — |
+| `MIT` | 109 | yes | — |
 | `Apache-2.0 OR MIT` | 51 | yes | — |
 | `MPL-2.0` | 37 | yes | — |
 | `Apache-2.0` | 26 | yes | — |

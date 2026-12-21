@@ -6188,6 +6188,118 @@
       "version": "1.2.0"
     },
     {
+      "bom-ref": "pkg:cargo/crossbeam-deque@0.8.8",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "name": "crossbeam-deque",
+      "properties": [
+        {
+          "name": "foreplay:workspace_member",
+          "value": "false"
+        },
+        {
+          "name": "foreplay:third_party",
+          "value": "true"
+        },
+        {
+          "name": "foreplay:license_source",
+          "value": "Cargo.toml package.license"
+        },
+        {
+          "name": "foreplay:preferred_license_choice",
+          "value": "Apache-2.0"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "foreplay-editor"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "foreplay-player"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "workspace"
+        },
+        {
+          "name": "foreplay:preferred_license_options",
+          "value": "Apache-2.0 | MIT"
+        },
+        {
+          "name": "foreplay:source",
+          "value": "registry+https://github.com/rust-lang/crates.io-index"
+        }
+      ],
+      "purl": "pkg:cargo/crossbeam-deque@0.8.8",
+      "type": "library",
+      "version": "0.8.8"
+    },
+    {
+      "bom-ref": "pkg:cargo/crossbeam-epoch@0.9.21",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "name": "crossbeam-epoch",
+      "properties": [
+        {
+          "name": "foreplay:workspace_member",
+          "value": "false"
+        },
+        {
+          "name": "foreplay:third_party",
+          "value": "true"
+        },
+        {
+          "name": "foreplay:license_source",
+          "value": "Cargo.toml package.license"
+        },
+        {
+          "name": "foreplay:preferred_license_choice",
+          "value": "Apache-2.0"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "foreplay-editor"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "foreplay-player"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "workspace"
+        },
+        {
+          "name": "foreplay:preferred_license_options",
+          "value": "Apache-2.0 | MIT"
+        },
+        {
+          "name": "foreplay:source",
+          "value": "registry+https://github.com/rust-lang/crates.io-index"
+        }
+      ],
+      "purl": "pkg:cargo/crossbeam-epoch@0.9.21",
+      "type": "library",
+      "version": "0.9.21"
+    },
+    {
       "bom-ref": "pkg:cargo/crossbeam-queue@0.3.14",
       "hashes": [
         {
@@ -9210,6 +9322,56 @@
       "purl": "pkg:cargo/fnv@1.0.7",
       "type": "library",
       "version": "1.0.7"
+    },
+    {
+      "bom-ref": "pkg:cargo/foil-core@0.2.0",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "name": "foil-core",
+      "properties": [
+        {
+          "name": "foreplay:workspace_member",
+          "value": "false"
+        },
+        {
+          "name": "foreplay:third_party",
+          "value": "true"
+        },
+        {
+          "name": "foreplay:license_source",
+          "value": "Cargo.toml package.license"
+        },
+        {
+          "name": "foreplay:preferred_license_choice",
+          "value": "MIT"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "foreplay-editor"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "foreplay-player"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "workspace"
+        },
+        {
+          "name": "foreplay:preferred_license_options",
+          "value": "MIT"
+        },
+        {
+          "name": "foreplay:source",
+          "value": "git+https://github.com/codepawl/foil?rev=3a525785a23092b85a918e7f5a3b9a31217c319a#3a525785a23092b85a918e7f5a3b9a31217c319a"
+        }
+      ],
+      "purl": "pkg:cargo/foil-core@0.2.0",
+      "type": "library",
+      "version": "0.2.0"
     },
     {
       "bom-ref": "pkg:cargo/foldhash@0.2.0",
@@ -22902,6 +23064,118 @@
       "purl": "pkg:cargo/rawpointer@0.2.1",
       "type": "library",
       "version": "0.2.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/rayon@1.12.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "name": "rayon",
+      "properties": [
+        {
+          "name": "foreplay:workspace_member",
+          "value": "false"
+        },
+        {
+          "name": "foreplay:third_party",
+          "value": "true"
+        },
+        {
+          "name": "foreplay:license_source",
+          "value": "Cargo.toml package.license"
+        },
+        {
+          "name": "foreplay:preferred_license_choice",
+          "value": "Apache-2.0"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "foreplay-editor"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "foreplay-player"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "workspace"
+        },
+        {
+          "name": "foreplay:preferred_license_options",
+          "value": "Apache-2.0 | MIT"
+        },
+        {
+          "name": "foreplay:source",
+          "value": "registry+https://github.com/rust-lang/crates.io-index"
+        }
+      ],
+      "purl": "pkg:cargo/rayon@1.12.0",
+      "type": "library",
+      "version": "1.12.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/rayon-core@1.13.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "name": "rayon-core",
+      "properties": [
+        {
+          "name": "foreplay:workspace_member",
+          "value": "false"
+        },
+        {
+          "name": "foreplay:third_party",
+          "value": "true"
+        },
+        {
+          "name": "foreplay:license_source",
+          "value": "Cargo.toml package.license"
+        },
+        {
+          "name": "foreplay:preferred_license_choice",
+          "value": "Apache-2.0"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "foreplay-editor"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "foreplay-player"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "workspace"
+        },
+        {
+          "name": "foreplay:preferred_license_options",
+          "value": "Apache-2.0 | MIT"
+        },
+        {
+          "name": "foreplay:source",
+          "value": "registry+https://github.com/rust-lang/crates.io-index"
+        }
+      ],
+      "purl": "pkg:cargo/rayon-core@1.13.0",
+      "type": "library",
+      "version": "1.13.0"
     },
     {
       "bom-ref": "pkg:cargo/read-fonts@0.37.0",
@@ -36952,6 +37226,19 @@
     },
     {
       "dependsOn": [
+        "pkg:cargo/crossbeam-epoch@0.9.21",
+        "pkg:cargo/crossbeam-utils@0.8.23"
+      ],
+      "ref": "pkg:cargo/crossbeam-deque@0.8.8"
+    },
+    {
+      "dependsOn": [
+        "pkg:cargo/crossbeam-utils@0.8.23"
+      ],
+      "ref": "pkg:cargo/crossbeam-epoch@0.9.21"
+    },
+    {
+      "dependsOn": [
         "pkg:cargo/crossbeam-utils@0.8.23"
       ],
       "ref": "pkg:cargo/crossbeam-queue@0.3.14"
@@ -37325,6 +37612,13 @@
       "ref": "pkg:cargo/fnv@1.0.7"
     },
     {
+      "dependsOn": [
+        "pkg:cargo/rayon@1.12.0",
+        "pkg:cargo/serde@1.0.229"
+      ],
+      "ref": "pkg:cargo/foil-core@0.2.0"
+    },
+    {
       "dependsOn": [],
       "ref": "pkg:cargo/foldhash@0.2.0"
     },
@@ -37674,6 +37968,7 @@
         "pkg:cargo/pollster@1.0.1",
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/sha2@0.10.9",
         "pkg:cargo/super-persona@1.1.0",
         "pkg:cargo/thiserror@2.0.21",
         "pkg:cargo/wgpu@30.0.2",
@@ -37685,6 +37980,7 @@
       "dependsOn": [
         "pkg:cargo/bevy_math@0.20.1",
         "pkg:cargo/bytemuck@1.25.2",
+        "pkg:cargo/foil-core@0.2.0",
         "pkg:cargo/foreplay-core@1.1.0",
         "pkg:cargo/foreplay-ir@1.1.0",
         "pkg:cargo/foreplay-persona@1.1.0",
@@ -39419,6 +39715,20 @@
     {
       "dependsOn": [],
       "ref": "pkg:cargo/rawpointer@0.2.1"
+    },
+    {
+      "dependsOn": [
+        "pkg:cargo/either@1.19.0",
+        "pkg:cargo/rayon-core@1.13.0"
+      ],
+      "ref": "pkg:cargo/rayon@1.12.0"
+    },
+    {
+      "dependsOn": [
+        "pkg:cargo/crossbeam-deque@0.8.8",
+        "pkg:cargo/crossbeam-utils@0.8.23"
+      ],
+      "ref": "pkg:cargo/rayon-core@1.13.0"
     },
     {
       "dependsOn": [
@@ -41167,7 +41477,7 @@
       },
       {
         "name": "foreplay:cargo_lock_sha256",
-        "value": "fa120d91dd57137e8a89b2f76ff8239b2c9f77dca5e5154833469ebaebfddc88"
+        "value": "760582cb31a02a78611265f23e5ca64e9f17af714d2edf77f44ae774d98a9d42"
       },
       {
         "name": "foreplay:not_legal_advice",
@@ -41175,11 +41485,11 @@
       },
       {
         "name": "foreplay:package_count",
-        "value": "620"
+        "value": "625"
       }
     ]
   },
-  "serialNumber": "urn:uuid:c72a4c24-ab48-52c7-b5cc-f0c9236bbda0",
+  "serialNumber": "urn:uuid:cc2080ce-ed5d-5e31-8595-dd106e68cf26",
   "specVersion": "1.5",
   "version": 1
 }

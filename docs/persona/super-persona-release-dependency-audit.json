@@ -1215,11 +1215,11 @@
     }
   ],
   "inputs": {
-    "cargo_lock_package_count": 620,
-    "cargo_lock_sha256": "fa120d91dd57137e8a89b2f76ff8239b2c9f77dca5e5154833469ebaebfddc88",
-    "metadata_bytes_sha256": "8a2c56355744ad5ed3f6ecc8dfb1de18fe2e5310ded31ccb14ac1ab458b0562e",
+    "cargo_lock_package_count": 625,
+    "cargo_lock_sha256": "760582cb31a02a78611265f23e5ca64e9f17af714d2edf77f44ae774d98a9d42",
+    "metadata_bytes_sha256": "5a5f062550f2944764b308435be8beefc42dffb32fcb8ad974251c5a2926282d",
     "metadata_command": "cargo metadata --locked --offline --all-features --format-version 1",
-    "metadata_package_count": 620,
+    "metadata_package_count": 625,
     "workspace_member_count": 30,
     "workspace_version": "1.1.0"
   },
@@ -1269,7 +1269,7 @@
         "accesskit_windows"
       ],
       "expression": "MIT OR Apache-2.0",
-      "packages": 268
+      "packages": 272
     },
     {
       "all_workspace_members": false,
@@ -1302,7 +1302,7 @@
         "calloop-wayland-source"
       ],
       "expression": "MIT",
-      "packages": 108
+      "packages": 109
     },
     {
       "all_workspace_members": false,
@@ -2453,7 +2453,7 @@
   ],
   "license_id_counts": {
     "0BSD": 1,
-    "Apache-2.0": 427,
+    "Apache-2.0": 431,
     "BSD-2-Clause": 4,
     "BSD-3-Clause": 9,
     "BSL-1.0": 2,
@@ -2463,7 +2463,7 @@
     "GPL-3.0-only": 7,
     "ISC": 9,
     "LGPL-2.1-or-later": 2,
-    "MIT": 509,
+    "MIT": 514,
     "MIT-0": 3,
     "MPL-2.0": 37,
     "OFL-1.1": 1,
@@ -2599,8 +2599,8 @@
         }
       ],
       "gpl_workspace_crates": [],
-      "packages": 513,
-      "third_party": 490
+      "packages": 518,
+      "third_party": 495
     },
     "super-persona": {
       "external_font_or_special_license_review": [],
@@ -2656,9 +2656,9 @@
         "ISC": 5,
         "ISC AND (Apache-2.0 OR ISC)": 1,
         "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)": 1,
-        "MIT": 108,
+        "MIT": 109,
         "MIT / Apache-2.0": 1,
-        "MIT OR Apache-2.0": 268,
+        "MIT OR Apache-2.0": 272,
         "MIT OR Apache-2.0 OR LGPL-2.1-or-later": 2,
         "MIT OR Apache-2.0 OR Zlib": 6,
         "MIT OR Zlib OR Apache-2.0": 2,
@@ -2670,8 +2670,8 @@
         "Zlib": 3,
         "Zlib OR Apache-2.0 OR MIT": 18
       },
-      "packages": 618,
-      "third_party": 589,
+      "packages": 623,
+      "third_party": 594,
       "workspace_members": 29
     },
     "foreplay-persona": {
@@ -2727,8 +2727,8 @@
         "ISC": 5,
         "ISC AND (Apache-2.0 OR ISC)": 1,
         "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)": 1,
-        "MIT": 82,
-        "MIT OR Apache-2.0": 238,
+        "MIT": 83,
+        "MIT OR Apache-2.0": 242,
         "MIT OR Apache-2.0 OR LGPL-2.1-or-later": 2,
         "MIT OR Apache-2.0 OR Zlib": 6,
         "MIT OR Zlib OR Apache-2.0": 2,
@@ -2739,8 +2739,8 @@
         "Zlib": 3,
         "Zlib OR Apache-2.0 OR MIT": 16
       },
-      "packages": 513,
-      "third_party": 490,
+      "packages": 518,
+      "third_party": 495,
       "workspace_members": 23
     },
     "super-persona": {
@@ -2805,9 +2805,9 @@
         "ISC": 5,
         "ISC AND (Apache-2.0 OR ISC)": 1,
         "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)": 1,
-        "MIT": 108,
+        "MIT": 109,
         "MIT / Apache-2.0": 1,
-        "MIT OR Apache-2.0": 268,
+        "MIT OR Apache-2.0": 272,
         "MIT OR Apache-2.0 OR LGPL-2.1-or-later": 2,
         "MIT OR Apache-2.0 OR Zlib": 6,
         "MIT OR Zlib OR Apache-2.0": 2,
@@ -2819,8 +2819,8 @@
         "Zlib": 3,
         "Zlib OR Apache-2.0 OR MIT": 18
       },
-      "packages": 620,
-      "third_party": 590,
+      "packages": 625,
+      "third_party": 595,
       "workspace_members": 30
     }
   },

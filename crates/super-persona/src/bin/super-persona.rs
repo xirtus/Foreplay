@@ -29,6 +29,8 @@
 //! super-persona program-clear-character-rights-ledger <project.json> <expected-revision>
 //! super-persona program-set-character-authored-groom <project.json> <expected-revision> '<groom-json>'
 //! super-persona program-clear-character-authored-groom <project.json> <expected-revision>
+//! super-persona program-set-character-garment <project.json> <expected-revision> '<garment-json>'
+//! super-persona program-clear-character-garment <project.json> <expected-revision> <garment-id>
 //! super-persona program-undo <project.json> <expected-revision>
 //! super-persona evaluate-humanoit-macro <document.persona.json> [--rig <rig.npz>] [--lod1 <lod1.npz>] [--obj <out.obj>] [--uv-split-obj <out.obj>] [--expect-vertex-sha256 <hex>]
 //! ```
@@ -78,6 +80,8 @@ usage:
   super-persona program-clear-character-rights-ledger <project.json> <expected-revision> [--json] [--actor <name>] [--request-id <id>]
   super-persona program-set-character-authored-groom <project.json> <expected-revision> '<groom-json>' [--json] [--actor <name>] [--request-id <id>]
   super-persona program-clear-character-authored-groom <project.json> <expected-revision> [--json] [--actor <name>] [--request-id <id>]
+  super-persona program-set-character-garment <project.json> <expected-revision> '<garment-json>' [--json] [--actor <name>] [--request-id <id>]
+  super-persona program-clear-character-garment <project.json> <expected-revision> <garment-id> [--json] [--actor <name>] [--request-id <id>]
   super-persona program-undo <project.json> <expected-revision> [--json]
   super-persona evaluate-humanoit-macro <document.persona.json> [--rig <rig.npz>] [--lod1 <lod1.npz>] [--obj <out.obj>] [--uv-split-obj <out.obj>] [--expect-vertex-sha256 <hex>] [--expect-quantized-sha256 <hex>]
 ";

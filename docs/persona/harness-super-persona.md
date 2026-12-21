@@ -1,12 +1,11 @@
 # Harness / MCP Super Persona program surface
 
-Status: additive round-27 surface. `foreplay-harness` now exposes all nineteen
-current `SuperPersonaProgram` commands through 24 `super_persona_*` tools.
-Round 16 added CLI parity for the original thirteen commands; round 27 extends
-the `super-persona program-*` CLI with the six round-24/25/26 character
-commands, so 22 `program-*` subcommands cover all nineteen commands (plus
-show/undo and the single-body-control convenience). `foreplay-harness` now
-depends on
+Status: additive round-30 surface. `foreplay-harness` now exposes all
+twenty-one current `SuperPersonaProgram` commands through 26
+`super_persona_*` tools. The `super-persona program-*` CLI has 24 subcommands
+covering all twenty-one commands (plus show/undo and the single-body-control
+convenience); round 30 adds the garment set/clear pair to harness and CLI.
+`foreplay-harness` now depends on
 `super-persona` (MPL-2.0) and exposes the revisioned
 `SuperPersonaProgram` through JSON-RPC and MCP tools. The legacy
 `persona_inspect` / `persona_command` surface
@@ -26,7 +25,7 @@ Every method below is available both as:
 - an MCP tool advertised by `tools/list` under the bare name and callable via
   `tools/call` (`{"name": "super_persona_show", "arguments": {...}}`).
 
-`tools/list` advertises these 24 tools:
+`tools/list` advertises these 26 tools:
 
 | Method | Required params | Optional params |
 | --- | --- | --- |
@@ -52,16 +51,19 @@ Every method below is available both as:
 | `super_persona_clear_character_rights_ledger` | `path`, `expected_revision` | `actor`, `request_id` |
 | `super_persona_set_character_authored_groom` | `path`, `expected_revision`, `groom` | `actor`, `request_id` |
 | `super_persona_clear_character_authored_groom` | `path`, `expected_revision` | `actor`, `request_id` |
+| `super_persona_set_character_garment` | `path`, `expected_revision`, `garment` | `actor`, `request_id` |
+| `super_persona_clear_character_garment` | `path`, `expected_revision`, `garment_id` | `actor`, `request_id` |
 | `super_persona_undo` | `path`, `expected_revision` | — |
 | `super_persona_save` | `path` | `expected_revision` |
 
-Together these cover all nineteen current `SuperPersonaCommand` variants plus
-show/save. `SetBodyControls` and `SetCharacterControls` each have a
+Together these cover all twenty-one current `SuperPersonaCommand` variants
+plus show/save. `SetBodyControls` and `SetCharacterControls` each have a
 single-control convenience method and a complete-map method; `undo` is the
 program's linear undo. The Humanoit 29-control macro state is separate from
 the 128-control `body_controls` registry; neither overwrites the other. Face
-pose (`CharacterFacePose`), the per-document rights ledger and the authored
-groom receipt are embedded inside the attached `CharacterDocument`.
+pose (`CharacterFacePose`), the per-document rights ledger, the authored groom
+receipt and validated garment attachments are embedded inside the attached
+`CharacterDocument`.
 
 Unknown parameters are rejected. Every call is stateless at the harness level:
 it opens the saved project with `SuperPersonaProgram::open`, runs at most one
@@ -542,6 +544,55 @@ is an accepted program revision with no changed components. Response is the
 common mutation response with `command:
 "super_persona_clear_character_authored_groom"`.
 
+### `super_persona_set_character_garment`
+
+Params:
+
+```json
+{
+  "path": "<abs path>",
+  "expected_revision": 7,
+  "garment": {
+    "garment_id": "outfit_top",
+    "relative_path": "Outfits/Top.glb",
+    "sha256": "…",
+    "bytes": 2048
+  },
+  "actor": "optional actor",
+  "request_id": "optional idempotency key"
+}
+```
+
+`garment` is parsed as a typed `CharacterGarmentAttachment` (serde
+`deny_unknown_fields`) and validated before apply: garment ids are 1..=128
+ASCII letters/digits/`.`/`_`/`-`; `relative_path` is a portable `.glb` path
+under the document folder; `sha256` is 64 lowercase hex characters; `bytes`
+is 20..=64 MiB. The program re-validates the attachment against the attached
+CharacterDocument (including the `validated_garment_attachment` GLB sidecar
+rules) and applies `SetCharacterGarment`, which inserts or replaces the named
+garment map entry. Requires an attached character document. Response is the
+common mutation response with `changed_components` including `character`.
+
+### `super_persona_clear_character_garment`
+
+Params:
+
+```json
+{
+  "path": "<abs path>",
+  "expected_revision": 8,
+  "garment_id": "outfit_top",
+  "actor": "optional actor",
+  "request_id": "optional idempotency key"
+}
+```
+
+Applies `ClearCharacterGarment` to the attached `CharacterDocument` and
+removes the named garment entry; it does not delete the GLB sidecar from disk.
+An unknown `garment_id` is a validation error (`garment '…' is not attached`),
+not a no-op. Response is the common mutation response with
+`command: "super_persona_clear_character_garment"`.
+
 ### `super_persona_undo`
 
 Params: `{ "path": "<abs path>", "expected_revision": 1 }`.
@@ -621,7 +672,7 @@ Not provided by this surface: a generic `super_persona_command` escape hatch,
 a redistributable-export gate or publish-release flow (the per-document rights
 ledger data commands are exposed, but no tool evaluates the export
 precondition), job/provider flows, or a persistent open-project session id.
-All nineteen current program command variants are covered by the methods
+All twenty-one current program command variants are covered by the methods
 above. `super_persona_show` still reports whatever look or character_document
 is already embedded in the project.
 
@@ -641,7 +692,7 @@ is already embedded in the project.
   concern.
 - Rights-ledger export gating/publish-release, job/provider flows, preview
   overlays, and scene/render consumption of project body/macro state are not
-  part of this slice. All nineteen current typed `SuperPersonaCommand`
+  part of this slice. All twenty-one current typed `SuperPersonaCommand`
   variants are exposed; an arbitrary-command passthrough remains unavailable.
 - The legacy `persona_inspect` / `persona_command` semantics and session state
   are intentionally unchanged; they do not observe or mutate
@@ -654,14 +705,15 @@ is already embedded in the project.
 
 - `crates/foreplay-harness/src/super_persona_mcp.rs` unit tests: outside-root
   and relative-path rejection, symlink escape rejection, unknown parameter /
-  missing revision rejection, schema coverage for all 24 methods, character
+  missing revision rejection, schema coverage for all 26 methods, character
   document attachment/control/publish/reset/clear lifecycle, character
   document path confinement and tampered-source rejection, typed
   `ReplaceLook` round-trip when the optional reference fixture is present,
   Humanoit macro set/reset/clear/publish/undo/reload plus typed validation,
   face-pose/rights-ledger set/clear/undo/reload with strict ledger JSON
   rejection cases, and authored-groom set/replay/invalid-field/source-mismatch/
-  clear/undo/reload coverage.
+  clear/undo/reload coverage, plus garment attachment set/replay/invalid-field/
+  missing-id/clear/undo/reload coverage.
 - `crates/foreplay-harness/src/rpc.rs`
   `rpc_super_persona_program_roundtrip_conflict_undo_and_reload`: starts a
   `HarnessSession`, checks `tools/list`, applies a body control, replays the
@@ -671,7 +723,7 @@ is already embedded in the project.
   outside-root path.
 - `crates/foreplay-harness/src/rpc.rs`
   `rpc_super_persona_character_document_and_body_lifecycle_tools`: checks all
-  24 advertised tools, attaches a real `.persona.json` via
+  26 advertised tools, attaches a real `.persona.json` via
   `CharacterDocument::open`, edits single and complete character control maps,
   publishes body controls, resets and clears body controls, clears the
   character document, reloads the project, and verifies revision 8.
@@ -690,6 +742,11 @@ is already embedded in the project.
   `rpc_super_persona_authored_groom_tools`: attaches a document, sets a
   validated `CharacterGroomReceipt` through MCP `tools/call`, rejects an
   unknown receipt field, clears/restores through undo, and reloads at
+  revision 4.
+- `crates/foreplay-harness/src/rpc.rs`
+  `rpc_super_persona_garment_tools`: attaches a document, sets a validated
+  `CharacterGarmentAttachment` through MCP `tools/call`, rejects an unknown
+  attachment field, clears and restores through undo, and reloads at
   revision 4.
 
 Run with:

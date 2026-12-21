@@ -19,34 +19,44 @@ has weather accumulation, wind redistribution, melt/refreeze, mass-conserving
 `carve_trench`, response evaluation and `WorldField` sync. It is a layer, not
 a licence to replace the pack in an existing scene.
 
-## Precipitation rendering: current gap
+## Precipitation rendering: first slice delivered
 
-The weather visuals are not yet a complete falling-precipitation system. The
-stateless `foreplay-render::atmosphere` rain/snow shader is pipeline-validated
-but has no live scene caller; its snow is a velocity-aligned 35 mm-wide ribbon.
-Fernbank's live sprite pass is rain-only, `hyper_shade.wgsl` has a screen-space
-approximation, and Rainline's rain toggle changes wetness and water state
-without drawing falling rain or snow. Do not read a Rainline winter capture as
-proof of a live snowflake renderer.
-
-The research pass in [Rain, snow, powder and standing in snow](../design/rain-snow-powder-realism.md)
-maps Houdini/SideFX MPM and POP workflows, Unreal's sprite and LOD practices,
-and the snow-physics literature onto the existing owners. The reproducible
-scale probe is:
+The live shared renderer is `foreplay_render::precipitation::PrecipitationPass`.
+It is a wgpu 30 pass with two depth-tested instanced draws (snow and rain),
+placed after the opaque composite and before transparent water, no depth write
+and no gameplay mass authority. Snow uses camera-facing quads, deterministic
+per-particle size/habit/terminal speed/flutter and a sixfold folded SDF
+(subpixel splat, star/plate, branched dendrite, hero) with a near candidate
+shell. Rain uses a 0.5–5 mm sampled size distribution, the Atlas/Gunn–Kinzer
+terminal-speed curve, explicit shutter exposure and coverage-preserving
+streaks. Rainline maps winter to snow, P to rain (winter sleet is mixed) and
+deep snow to snow. The older `foreplay-render::atmosphere` stateless shader is
+now a legacy validation path, not the live scene renderer; Fernbank's rain-only
+sprite pass and `hyper_shade.wgsl`'s screen-space layers are also not this pass.
 
 ```sh
+target/debug/rainline --capture-precipitation /tmp/rainline-precipitation
+cargo test --locked -p foreplay-render --lib precipitation
 python3 scripts/review/snow_precipitation_sizing.py
 ```
 
-The first implementation target is one shared precipitation renderer with
-physically sized, pixel-footprint-filtered snowflake LOD, a near shape population
-and a separately budgeted near-ground wind layer. Keep the current scene's
-seasonal/shared snow field as depth and compaction owner; rendering a snowflake
-must never create or remove gameplay snow mass. The follow-up geometry/VFX
-audit is scoped in [the Niagara, Continuum, Nanite and Tessera REA plan](../design/niagara-continuum-nanite-tessera-rea-plan.md):
-it records the current live-path gaps (Continuum does not advance most of Tier 1;
-Tessera's frame plan is CPU; Rainline does not call either) before any new
-Niagara-class or Nanite-class work is proposed.
+The [rain/snow research report](../design/rain-snow-powder-realism.md) records
+the audit, measured sizing probe, 21 gated experiments, and the delivered
+first slice. The [native evidence](../design/foreplay-road-tool-evidence/rain-snow-precipitation/receipt.json)
+has 1440×900 winter snow, sleet, rain, zero-intensity controls and close
+flakes. Still open: near-drop liquid-lens refraction, mass-bearing
+near-ground spindrift, compute/indirect clump LOD, body-volume snow immersion
+and a GPU timestamp measurement.
+
+Keep the current scene's seasonal/shared snow field as depth and compaction
+owner; rendering a snowflake must never create or remove gameplay snow mass.
+The [Niagara/Continuum/Nanite/Tessera audit](../design/niagara-continuum-nanite-tessera-rea-audit.md)
+records the live-path evidence behind the current choices: Continuum's unified
+world does not advance most of Tier 1 and its Tier 0 GPU path reads back about
+7.12 MiB per step; Tessera's frame plan is CPU and Rainline does not call
+either; the live `fluid_flux_v2` cluster-cull path is the exception. Do not
+describe those libraries as the source of the snow capture until a caller path
+reaches a draw or a physics receipt.
 
 ## Which owner?
 

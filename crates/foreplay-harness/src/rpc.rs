@@ -3467,6 +3467,8 @@ mod tests {
             "super_persona_clear_character_rights_ledger",
             "super_persona_set_character_authored_groom",
             "super_persona_clear_character_authored_groom",
+            "super_persona_set_character_garment",
+            "super_persona_clear_character_garment",
             "super_persona_undo",
             "super_persona_save",
         ] {
@@ -3477,7 +3479,7 @@ mod tests {
                 .iter()
                 .filter(|name| name.starts_with("super_persona_"))
                 .count(),
-            24
+            26
         );
 
         // Attach through MCP tools/call, then mutate via direct JSON-RPC.
@@ -4256,6 +4258,252 @@ mod tests {
                 .expect("reloaded authored groom")
                 .binding_relative_path(),
             "Hair.pgbind"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rpc_super_persona_garment_tools() {
+        fn glb(json: &[u8]) -> Vec<u8> {
+            let json_len = json.len().next_multiple_of(4);
+            let mut bytes = b"glTF".to_vec();
+            bytes.extend(2_u32.to_le_bytes());
+            bytes.extend((20 + json_len as u32).to_le_bytes());
+            bytes.extend((json_len as u32).to_le_bytes());
+            bytes.extend(b"JSON");
+            bytes.extend(json);
+            bytes.resize(20 + json_len, b' ');
+            bytes
+        }
+        fn garment_glb() -> Vec<u8> {
+            let positions: Vec<f32> = vec![0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5, 0.0];
+            let joints: Vec<u16> = vec![0; 12];
+            let weights: Vec<f32> = vec![
+                1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+            ];
+            let indices: Vec<u16> = vec![0, 1, 2];
+            let mut bin = Vec::new();
+            for value in &positions {
+                bin.extend(value.to_le_bytes());
+            }
+            for value in &joints {
+                bin.extend(value.to_le_bytes());
+            }
+            for value in &weights {
+                bin.extend(value.to_le_bytes());
+            }
+            for value in &indices {
+                bin.extend(value.to_le_bytes());
+            }
+            let buffer_bytes = bin.len() as u32;
+            while bin.len() % 4 != 0 {
+                bin.push(0);
+            }
+            let json = serde_json::json!({
+                "asset": {"version": "2.0"},
+                "scene": 0,
+                "scenes": [{"nodes": [0]}],
+                "nodes": [{"mesh": 0, "skin": 0}, {"name": "joint"}],
+                "skins": [{"joints": [1]}],
+                "meshes": [{
+                    "name": "Garment",
+                    "primitives": [{
+                        "attributes": {"POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2},
+                        "indices": 3,
+                        "mode": 4
+                    }]
+                }],
+                "accessors": [
+                    {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                     "min": [0.0, 0.0, 0.0], "max": [0.5, 0.5, 0.0]},
+                    {"bufferView": 1, "componentType": 5123, "count": 3, "type": "VEC4"},
+                    {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4"},
+                    {"bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR"}
+                ],
+                "bufferViews": [
+                    {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+                    {"buffer": 0, "byteOffset": 36, "byteLength": 24},
+                    {"buffer": 0, "byteOffset": 60, "byteLength": 48},
+                    {"buffer": 0, "byteOffset": 108, "byteLength": 6}
+                ],
+                "buffers": [{"byteLength": buffer_bytes}]
+            });
+            let mut json = serde_json::to_vec(&json).expect("garment JSON");
+            while json.len() % 4 != 0 {
+                json.push(b' ');
+            }
+            let total = 12 + 8 + json.len() + 8 + bin.len();
+            let mut bytes = b"glTF".to_vec();
+            bytes.extend(2_u32.to_le_bytes());
+            bytes.extend((total as u32).to_le_bytes());
+            bytes.extend((json.len() as u32).to_le_bytes());
+            bytes.extend(b"JSON");
+            bytes.extend(json);
+            bytes.extend((bin.len() as u32).to_le_bytes());
+            bytes.extend(b"BIN\0");
+            bytes.extend(bin);
+            bytes
+        }
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "foreplay_harness_super_persona_garment_rpc_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let project_dir = root.join("project");
+        std::fs::create_dir_all(&project_dir).expect("create project directory");
+        super_persona::SuperPersonaProgram::new_project("Garment harness")
+            .expect("seed project")
+            .save(&project_dir)
+            .expect("save seed project");
+        let source = root.join("fixture/Assets/Hero GLB.glb");
+        std::fs::create_dir_all(source.parent().expect("source parent")).expect("asset dir");
+        std::fs::write(
+            &source,
+            glb(br#"{"asset":{"version":"2.0"},"extras":{"tone":"a"}}"#),
+        )
+        .expect("write GLB");
+        let document_path = root.join("fixture/Hero.persona.json");
+        let document = super_persona::CharacterDocument::create(
+            &document_path,
+            &source,
+            super_persona::CharacterSourceProvenance {
+                origin: super_persona::CharacterSourceOrigin::Humanoit,
+                label: "Harness garment RPC fixture".into(),
+            },
+        )
+        .expect("create character document");
+        let garment_dir = root.join("fixture/Outfits");
+        std::fs::create_dir_all(&garment_dir).expect("garment dir");
+        let garment_path = garment_dir.join("Top.glb");
+        std::fs::write(&garment_path, garment_glb()).expect("write garment GLB");
+        let attachment = document
+            .validated_garment_attachment(&document_path, "outfit_top", &garment_path)
+            .expect("validated garment attachment");
+        let garment_json = serde_json::to_value(&attachment).expect("serialize garment");
+        let mut session = HarnessSession::new(IrScene::new("SuperPersona garment tools"));
+        session
+            .super_persona
+            .add_allowed_root(&root)
+            .expect("allowed root");
+        let path = project_dir.display().to_string();
+        let document = document_path.display().to_string();
+
+        let listed = rpc_call(&mut session, 800, "tools/list", json!({}));
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .expect("tools array")
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        for expected in [
+            "super_persona_set_character_garment",
+            "super_persona_clear_character_garment",
+        ] {
+            assert!(names.contains(&expected), "tools/list missing '{expected}'");
+        }
+
+        let attached = rpc_call(
+            &mut session,
+            801,
+            "super_persona_attach_character_document",
+            json!({
+                "path": path,
+                "expected_revision": 0,
+                "character_document_path": document
+            }),
+        );
+        assert_eq!(attached["result"]["receipt"]["new_revision"], 1);
+
+        let set = rpc_call(
+            &mut session,
+            802,
+            "tools/call",
+            json!({
+                "name": "super_persona_set_character_garment",
+                "arguments": {
+                    "path": path,
+                    "expected_revision": 1,
+                    "garment": garment_json,
+                    "request_id": "rpc-garment-1"
+                }
+            }),
+        );
+        let set = &set["result"]["structuredContent"];
+        assert_eq!(set["success"], true);
+        assert_eq!(set["receipt"]["new_revision"], 2);
+        assert_eq!(
+            set["program"]["character_document"]["garments"]["outfit_top"]["garment_id"],
+            "outfit_top"
+        );
+        assert_eq!(
+            set["program"]["character_document"]["garments"]["outfit_top"]["relative_path"],
+            "Outfits/Top.glb"
+        );
+
+        let mut invalid_garment = serde_json::to_value(&attachment).expect("serialize garment");
+        invalid_garment["bogus"] = json!(true);
+        let invalid = rpc_call(
+            &mut session,
+            803,
+            "super_persona_set_character_garment",
+            json!({
+                "path": path,
+                "expected_revision": 2,
+                "garment": invalid_garment
+            }),
+        );
+        assert!(
+            invalid["error"]["message"]
+                .as_str()
+                .expect("invalid garment error")
+                .contains("invalid CharacterGarmentAttachment JSON"),
+            "unexpected invalid garment response: {invalid}"
+        );
+
+        let cleared = rpc_call(
+            &mut session,
+            804,
+            "super_persona_clear_character_garment",
+            json!({
+                "path": path,
+                "expected_revision": 2,
+                "garment_id": "outfit_top"
+            }),
+        );
+        assert_eq!(cleared["result"]["receipt"]["new_revision"], 3);
+        assert!(cleared["result"]["program"]["character_document"]["garments"].is_null());
+
+        let undo = rpc_call(
+            &mut session,
+            805,
+            "super_persona_undo",
+            json!({"path": path, "expected_revision": 3}),
+        );
+        assert_eq!(undo["result"]["receipt"]["new_revision"], 4);
+        assert_eq!(
+            undo["result"]["program"]["character_document"]["garments"]["outfit_top"]["garment_id"],
+            "outfit_top"
+        );
+
+        let reloaded = super_persona::SuperPersonaProgram::open(&project_dir).expect("reload");
+        assert_eq!(reloaded.revision(), 4);
+        assert_eq!(reloaded.history().len(), 4);
+        let reloaded_document = reloaded
+            .character_document()
+            .expect("reloaded document");
+        assert_eq!(reloaded_document.garment_attachments().len(), 1);
+        assert_eq!(
+            reloaded_document
+                .garment_attachment("outfit_top")
+                .expect("reloaded garment")
+                .relative_path,
+            "Outfits/Top.glb"
         );
 
         let _ = std::fs::remove_dir_all(&root);

@@ -26,7 +26,8 @@ use foreplay_persona::mhpkg_look::MhpkgLookSpec;
 use serde_json::{Map, Value, json};
 use super_persona::program_cli::{
     ProgramSummary, parse_body_controls_json, parse_character_face_pose,
-    parse_character_groom_json, parse_humanoit_macro_json, parse_rights_ledger_json,
+    parse_character_garment_json, parse_character_groom_json, parse_humanoit_macro_json,
+    parse_rights_ledger_json,
 };
 use super_persona::{
     CharacterDocument, CommitReceipt, SUPER_PERSONA_PROJECT_FILE, SuperPersonaChange,
@@ -44,7 +45,7 @@ fn default_allowed_root() -> PathBuf {
     std::env::temp_dir().join("foreplay_harness_super_persona")
 }
 
-const METHODS: [&str; 24] = [
+const METHODS: [&str; 26] = [
     "super_persona_show",
     "super_persona_set_title",
     "super_persona_replace_look",
@@ -67,6 +68,8 @@ const METHODS: [&str; 24] = [
     "super_persona_clear_character_rights_ledger",
     "super_persona_set_character_authored_groom",
     "super_persona_clear_character_authored_groom",
+    "super_persona_set_character_garment",
+    "super_persona_clear_character_garment",
     "super_persona_undo",
     "super_persona_save",
 ];
@@ -467,6 +470,33 @@ pub fn schemas() -> Vec<Value> {
         }),
         &["groom"],
     );
+    let character_garment_schema = mutation(
+        json!({
+            "garment": {
+                "type": "object",
+                "description": "Typed CharacterGarmentAttachment JSON. The attachment denies unknown fields; structural validation requires a stable garment id, portable relative .glb path, lowercase sha256 and bounded byte count.",
+                "properties": {
+                    "garment_id": {"type": "string", "minLength": 1},
+                    "relative_path": {"type": "string", "minLength": 1},
+                    "sha256": {"type": "string", "minLength": 64, "maxLength": 64},
+                    "bytes": {"type": "integer", "minimum": 20, "maximum": 67108864}
+                },
+                "required": ["garment_id", "relative_path", "sha256", "bytes"],
+                "additionalProperties": false
+            }
+        }),
+        &["garment"],
+    );
+    let clear_character_garment_schema = mutation(
+        json!({
+            "garment_id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Stable garment id to remove; it must be attached to the CharacterDocument."
+            }
+        }),
+        &["garment_id"],
+    );
     let simple_schema = || mutation(json!({}), &[]);
     vec![
         json!({
@@ -584,6 +614,16 @@ pub fn schemas() -> Vec<Value> {
             "name": "super_persona_clear_character_authored_groom",
             "description": "Apply one revision-checked ClearCharacterAuthoredGroom command removing the attached CharacterDocument's authored-groom receipt, and persist the project.",
             "inputSchema": simple_schema()
+        }),
+        json!({
+            "name": "super_persona_set_character_garment",
+            "description": "Apply one revision-checked SetCharacterGarment command attaching or replacing a validated CharacterGarmentAttachment on the attached CharacterDocument, and persist the project.",
+            "inputSchema": character_garment_schema
+        }),
+        json!({
+            "name": "super_persona_clear_character_garment",
+            "description": "Apply one revision-checked ClearCharacterGarment command removing the named attached garment from the CharacterDocument, and persist the project.",
+            "inputSchema": clear_character_garment_schema
         }),
         json!({
             "name": "super_persona_undo",
@@ -1377,6 +1417,70 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 request_id.as_deref(),
             )
         }
+        "super_persona_set_character_garment" => {
+            allow_keys(
+                method,
+                object,
+                &[
+                    "path",
+                    "expected_revision",
+                    "garment",
+                    "actor",
+                    "request_id",
+                ],
+            )?;
+            let raw_path = required_string(method, object, "path")?;
+            let expected = required_revision(method, object)?;
+            let garment_value = object
+                .get("garment")
+                .ok_or_else(|| format!("{method}: missing 'garment'"))?;
+            let garment = parse_character_garment_json(&garment_value.to_string())
+                .map_err(|error| format!("{method}: {error}"))?;
+            let actor = optional_actor(method, object)?;
+            let request_id = optional_request_id(method, object)?;
+            let path = state.resolve_project_file(method, &raw_path)?;
+            let mut program =
+                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+            apply_and_save(
+                method,
+                &path,
+                &mut program,
+                expected,
+                SuperPersonaCommand::SetCharacterGarment { garment },
+                &actor,
+                request_id.as_deref(),
+            )
+        }
+        "super_persona_clear_character_garment" => {
+            allow_keys(
+                method,
+                object,
+                &[
+                    "path",
+                    "expected_revision",
+                    "garment_id",
+                    "actor",
+                    "request_id",
+                ],
+            )?;
+            let raw_path = required_string(method, object, "path")?;
+            let expected = required_revision(method, object)?;
+            let garment_id = required_string(method, object, "garment_id")?;
+            let actor = optional_actor(method, object)?;
+            let request_id = optional_request_id(method, object)?;
+            let path = state.resolve_project_file(method, &raw_path)?;
+            let mut program =
+                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+            apply_and_save(
+                method,
+                &path,
+                &mut program,
+                expected,
+                SuperPersonaCommand::ClearCharacterGarment { garment_id },
+                &actor,
+                request_id.as_deref(),
+            )
+        }
         "super_persona_undo" => {
             allow_keys(method, object, &["path", "expected_revision"])?;
             let raw_path = required_string(method, object, "path")?;
@@ -1516,6 +1620,75 @@ mod tests {
         fs::write(&binding_file, binding).expect("write binding sidecar");
         fs::write(&curves_file, curves).expect("write curves sidecar");
         (binding_file, curves_file)
+    }
+
+    /// Small structurally valid self-contained skinned garment GLB.
+    fn garment_glb_bytes() -> Vec<u8> {
+        let positions: Vec<f32> = vec![0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5, 0.0];
+        let joints: Vec<u16> = vec![0; 12];
+        let weights: Vec<f32> = vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+        let indices: Vec<u16> = vec![0, 1, 2];
+        let mut bin = Vec::new();
+        for value in &positions {
+            bin.extend(value.to_le_bytes());
+        }
+        for value in &joints {
+            bin.extend(value.to_le_bytes());
+        }
+        for value in &weights {
+            bin.extend(value.to_le_bytes());
+        }
+        for value in &indices {
+            bin.extend(value.to_le_bytes());
+        }
+        let buffer_bytes = bin.len() as u32;
+        while bin.len() % 4 != 0 {
+            bin.push(0);
+        }
+        let json = serde_json::json!({
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"mesh": 0, "skin": 0}, {"name": "joint"}],
+            "skins": [{"joints": [1]}],
+            "meshes": [{
+                "name": "Garment",
+                "primitives": [{
+                    "attributes": {"POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2},
+                    "indices": 3,
+                    "mode": 4
+                }]
+            }],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                 "min": [0.0, 0.0, 0.0], "max": [0.5, 0.5, 0.0]},
+                {"bufferView": 1, "componentType": 5123, "count": 3, "type": "VEC4"},
+                {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4"},
+                {"bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR"}
+            ],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+                {"buffer": 0, "byteOffset": 36, "byteLength": 24},
+                {"buffer": 0, "byteOffset": 60, "byteLength": 48},
+                {"buffer": 0, "byteOffset": 108, "byteLength": 6}
+            ],
+            "buffers": [{"byteLength": buffer_bytes}]
+        });
+        let mut json = serde_json::to_vec(&json).expect("serialize garment glTF JSON");
+        while json.len() % 4 != 0 {
+            json.push(b' ');
+        }
+        let total = 12 + 8 + json.len() + 8 + bin.len();
+        let mut bytes = b"glTF".to_vec();
+        bytes.extend(2_u32.to_le_bytes());
+        bytes.extend((total as u32).to_le_bytes());
+        bytes.extend((json.len() as u32).to_le_bytes());
+        bytes.extend(b"JSON");
+        bytes.extend(json);
+        bytes.extend((bin.len() as u32).to_le_bytes());
+        bytes.extend(b"BIN\0");
+        bytes.extend(bin);
+        bytes
     }
 
     fn temp_dir(label: &str) -> PathBuf {
@@ -2304,6 +2477,196 @@ mod tests {
                 .expect("reloaded authored groom")
                 .binding_relative_path(),
             "Hair.pgbind"
+        );
+    }
+
+    #[test]
+    fn character_garment_commands_roundtrip() {
+        let allowed = temp_dir("character_garment");
+        let project_dir = allowed.join("project");
+        fs::create_dir_all(&project_dir).expect("project dir");
+        SuperPersonaProgram::new_project("Character garment")
+            .expect("new project")
+            .save(&project_dir)
+            .expect("save project");
+        let document_path = character_fixture(&allowed);
+        let garment_dir = allowed.join("Outfits");
+        fs::create_dir_all(&garment_dir).expect("garment dir");
+        let garment_path = garment_dir.join("Top.glb");
+        fs::write(&garment_path, garment_glb_bytes()).expect("write garment GLB");
+        let document = CharacterDocument::open(&document_path).expect("open document");
+        let attachment = document
+            .validated_garment_attachment(&document_path, "outfit_top", &garment_path)
+            .expect("validated garment attachment");
+        let garment_json = serde_json::to_value(&attachment).expect("serialize garment");
+        let state = SuperPersonaMcp::with_allowed_roots(vec![allowed.clone()]);
+        let path = project_dir.display().to_string();
+        let document_string = document_path.display().to_string();
+
+        let no_document = dispatch(
+            &state,
+            "super_persona_set_character_garment",
+            &json!({
+                "path": path,
+                "expected_revision": 0,
+                "garment": garment_json
+            }),
+        )
+        .expect_err("garment needs an attached character document");
+        assert!(
+            no_document.contains("no character document is attached"),
+            "{no_document}"
+        );
+
+        let attached = dispatch(
+            &state,
+            "super_persona_attach_character_document",
+            &json!({
+                "path": path,
+                "expected_revision": 0,
+                "character_document_path": document_string
+            }),
+        )
+        .expect("attach character document");
+        assert_eq!(attached["receipt"]["new_revision"], 1);
+
+        let set = dispatch(
+            &state,
+            "super_persona_set_character_garment",
+            &json!({
+                "path": path,
+                "expected_revision": 1,
+                "garment": garment_json,
+                "actor": "garment-test",
+                "request_id": "garment-set-1"
+            }),
+        )
+        .expect("set character garment");
+        assert_eq!(set["receipt"]["new_revision"], 2);
+        assert_eq!(set["receipt"]["changed_components"], json!(["character"]));
+        assert_eq!(
+            set["program"]["character_document"]["garments"]["outfit_top"]["garment_id"],
+            "outfit_top"
+        );
+        assert_eq!(
+            set["program"]["character_document"]["garments"]["outfit_top"]["relative_path"],
+            "Outfits/Top.glb"
+        );
+        assert_eq!(set["program"]["character_document"]["revision"], 1);
+
+        let replay = dispatch(
+            &state,
+            "super_persona_set_character_garment",
+            &json!({
+                "path": path,
+                "expected_revision": 1,
+                "garment": serde_json::to_value(&attachment).expect("serialize garment"),
+                "actor": "garment-test",
+                "request_id": "garment-set-1"
+            }),
+        )
+        .expect("replay character garment");
+        assert_eq!(replay["receipt"], set["receipt"]);
+        assert_eq!(replay["program"]["revision"], 2);
+
+        let mut unknown_field = serde_json::to_value(&attachment).expect("serialize garment");
+        unknown_field["bogus"] = json!(true);
+        let invalid = dispatch(
+            &state,
+            "super_persona_set_character_garment",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "garment": unknown_field
+            }),
+        )
+        .expect_err("unknown garment field must be rejected");
+        assert!(
+            invalid.contains("invalid CharacterGarmentAttachment JSON"),
+            "{invalid}"
+        );
+
+        let mut invalid_id = serde_json::to_value(&attachment).expect("serialize garment");
+        invalid_id["garment_id"] = json!("bad id!");
+        let invalid_id = dispatch(
+            &state,
+            "super_persona_set_character_garment",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "garment": invalid_id
+            }),
+        )
+        .expect_err("invalid garment id must be rejected");
+        assert!(
+            invalid_id.contains("invalid CharacterGarmentAttachment"),
+            "{invalid_id}"
+        );
+
+        let missing_id = dispatch(
+            &state,
+            "super_persona_clear_character_garment",
+            &json!({"path": path, "expected_revision": 2}),
+        )
+        .expect_err("missing garment_id must be rejected");
+        assert!(missing_id.contains("missing 'garment_id'"), "{missing_id}");
+
+        let cleared = dispatch(
+            &state,
+            "super_persona_clear_character_garment",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "garment_id": "outfit_top"
+            }),
+        )
+        .expect("clear character garment");
+        assert_eq!(cleared["receipt"]["new_revision"], 3);
+        assert!(cleared["program"]["character_document"]["garments"].is_null());
+
+        let missing_attachment = dispatch(
+            &state,
+            "super_persona_clear_character_garment",
+            &json!({
+                "path": path,
+                "expected_revision": 3,
+                "garment_id": "outfit_top"
+            }),
+        )
+        .expect_err("clearing an unknown garment must fail");
+        assert!(
+            missing_attachment.contains("is not attached"),
+            "{missing_attachment}"
+        );
+        let after_failures = dispatch(&state, "super_persona_show", &json!({"path": path}))
+            .expect("show after failed garment clears");
+        assert_eq!(after_failures["program"]["revision"], 3);
+
+        let undo = dispatch(
+            &state,
+            "super_persona_undo",
+            &json!({"path": path, "expected_revision": 3}),
+        )
+        .expect("undo garment clear");
+        assert_eq!(undo["receipt"]["new_revision"], 4);
+        assert_eq!(
+            undo["program"]["character_document"]["garments"]["outfit_top"]["garment_id"],
+            "outfit_top"
+        );
+
+        let reloaded = SuperPersonaProgram::open(&project_dir).expect("reload project");
+        assert_eq!(reloaded.revision(), 4);
+        assert_eq!(reloaded.history().len(), 4);
+        let reloaded_document = reloaded
+            .character_document()
+            .expect("reloaded character document");
+        assert_eq!(reloaded_document.garment_attachments().len(), 1);
+        assert_eq!(
+            reloaded_document
+                .garment_attachment("outfit_top")
+                .expect("reloaded garment")
+                .relative_path,
+            "Outfits/Top.glb"
         );
     }
 

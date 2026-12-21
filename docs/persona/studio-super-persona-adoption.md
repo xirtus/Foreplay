@@ -1,13 +1,18 @@
-# Studio ↔ Super Persona adoption (round 27)
+# Studio ↔ Super Persona adoption (round 30)
 
-**Snapshot:** 2026-12-21 (round 22). Scope: the Persona Studio Body tab's
-`SuperPersonaProgram` authoring path exposes **all 13 program commands**: the 9
-from round 11 (`SetTitle`, `ReplaceLook`, `AttachCharacterDocument`,
+**Snapshot:** 2026-12-21 (round 30). Scope: the Persona Studio Body tab's
+`SuperPersonaProgram` authoring path exposes **all 21 program commands**: the
+original 13 (`SetTitle`, `ReplaceLook`, `AttachCharacterDocument`,
 `SetCharacterControls`, `ClearCharacterDocument`, `SetBodyControls`,
 `ResetBodyControls`, `ClearBodyControls`,
-`PublishBodyControlsToCharacterDocument`) plus the 4 persisted **Humanoit
-29-control body macro** commands (`SetHumanoitMacro`, `ResetHumanoitMacro`,
-`ClearHumanoitMacro`, `PublishHumanoitMacroToCharacterDocument`). The 128-control
+`PublishBodyControlsToCharacterDocument`, plus the 4 persisted **Humanoit
+29-control body macro** commands `SetHumanoitMacro`, `ResetHumanoitMacro`,
+`ClearHumanoitMacro`, `PublishHumanoitMacroToCharacterDocument`), the 4 round-26
+commands (**CharacterFacePose** set from four named presets / clear and
+**CharacterDocument rights-ledger** set / clear), the 2 round-27 **authored
+groom** commands (`.pgbind`/`.pgdraw` relative paths, set/clear), and the 2
+round-30 **garment** commands (`SetCharacterGarment` / `ClearCharacterGarment`
+with a garment id and `.glb` relative path). The 128-control
 `BodyControlRegistry` surface is unchanged: grouped, side-aware, searchable
 sliders with ledger-based undo/redo. Round 22 adds the G2-4 **scene placement**
 path: Studio places a character by emitting an `EditorCommand::InsertNode` that
@@ -15,12 +20,7 @@ pins the attached `CharacterDocument` revision (`persona_document` +
 `persona_document_revision`), undoable through the normal EditorCommand journal.
 Round 23 replaces Studio's body-only history with **whole editable-state
 undo/redo** (title, look, CharacterDocument, character controls, body controls,
-Humanoit macro) committed through the program ledger. Round 26 adds the other
-4 service commands (17 total): **CharacterFacePose** set (four named presets
-dropdown) / clear and **CharacterDocument rights-ledger** set (JSON path or
-inline JSON) / clear. Round 27 adds the last 2: validated **authored groom**
-(`.pgbind`/`.pgdraw` relative paths, set/clear) — **all 19**
-`SuperPersonaCommand` variants are now reachable from Studio. This is component
+Humanoit macro) committed through the program ledger. This is component
 evidence, not a G0–G8 gate receipt. No harness or renderer consumption is added
 by this slice.
 
@@ -154,6 +154,34 @@ display.
        revision, document and ledger unchanged. An identical receipt is an
        accepted revision with no changed components/document bump; a new
        receipt advances the document's own revision.
+   - **Character garments (.glb)** subsection:
+     - `Garment id` TextEdit (`super_persona_garment_id_input`) and `Garment
+       .glb` TextEdit (`super_persona_garment_glb_input`): garment slot id
+       (1..=128 ASCII letters, digits, `.`, `_`, `-`) and the `.glb` sidecar
+       path **relative to the attached CharacterDocument file's folder**.
+       **Set validated garment** → `set_super_persona_character_garment` →
+       `SuperPersonaSession::set_character_garment` → resolves the path against
+       the recorded document file and calls
+       `CharacterDocument::validated_garment_attachment(document_file,
+       garment_id, garment_glb)` (reads the actual bytes, requires the sidecar
+       under the document folder as a portable `.glb`, validates the
+       self-contained skinned-triangle GLB and the id) →
+       `SuperPersonaCommand::SetCharacterGarment { garment:
+       CharacterGarmentAttachment }`. **Clear garment** (enabled when any
+       garment is attached) → `ClearCharacterGarment { garment_id }` using the
+       id field; an unknown id is a typed Validation error, not a silent
+       no-op, and the sidecar file is not deleted. Summary line from
+       `character_garment_summary`: `Garment attachments — {n}: {id} → {path}
+       ({bytes} B, sha256 {hex}); …` (first 3 then `+N more`), `No garment
+       attachments.` or `No CharacterDocument attached.`
+     - Requires an attached CharacterDocument and its recorded file path (else
+       error, no revision). Empty id/path and absolute paths are rejected up
+       front; relative escapes, missing files, malformed/non-skinned GLBs and
+       out-of-bounds files fail inside `validated_garment_attachment` with an
+       error setting `last_error` and no revision/document/ledger change. An
+       identical receipt is an accepted revision with no changed
+       components/document bump; adding/replacing a garment advances the
+       document's own revision.
    - **Humanoit macro** subsection (`Humanoit macro
      (foreplay.persona.humanoit-body-macro/1)`):
      - `Humanoit macro JSON` path TextEdit (`super_persona_humanoit_macro_input`)
@@ -238,8 +266,10 @@ display.
 | `ClearCharacterRightsLedger` | **Clear rights ledger** |
 | `SetCharacterAuthoredGroom` | `Binding .pgbind` + `Curves .pgdraw` relative fields + **Set validated groom** |
 | `ClearCharacterAuthoredGroom` | **Clear groom** |
+| `SetCharacterGarment` | `Garment id` + `Garment .glb` relative fields + **Set validated garment** |
+| `ClearCharacterGarment` | **Clear garment** (using the `Garment id` field) |
 
-All 19 `SuperPersonaCommand` variants now have a Studio UI path.
+All 21 `SuperPersonaCommand` variants now have a Studio UI path.
 
 ### Undo/redo (revision-ledger based, whole editable state — round 23)
 
@@ -285,9 +315,9 @@ SetBodyControls, ResetBodyControls, ClearBodyControls, SetHumanoitMacro,
 ResetHumanoitMacro, ClearHumanoitMacro, PublishHumanoitMacroToCharacterDocument,
 SetCharacterFacePose, ClearCharacterFacePose, SetCharacterRightsLedger,
 ClearCharacterRightsLedger, SetCharacterAuthoredGroom,
-ClearCharacterAuthoredGroom}` plus `SuperPersonaProgram::{open, save, apply}`.
-All 19 commands are reachable from Studio; `SuperPersonaProgram::undo` is not
-called by Studio.
+ClearCharacterAuthoredGroom, SetCharacterGarment, ClearCharacterGarment}` plus
+`SuperPersonaProgram::{open, save, apply}`. All 21 commands are reachable from
+Studio; `SuperPersonaProgram::undo` is not called by Studio.
 
 ### G2-4 scene placement — EditorCommand source of truth (round 22)
 
@@ -378,10 +408,10 @@ called by Studio.
   published externally or the document is re-attached at the on-disk revision.
   Placement is InsertNode only; node removal/movement is the editor's normal
   undo/journal or other EditorCommands, not a Super Persona command.
-- **Undo scope (round 23, applies to round 27):** Studio undo/redo restores the
+- **Undo scope (round 23, applies to round 30):** Studio undo/redo restores the
   **whole editable state** (title, look, CharacterDocument + character controls
-  + face pose + rights ledger + authored groom, body controls, Humanoit macro)
-  as new ledger revisions. Residual: full `canonical_digest()` still advances with
+  + face pose + rights ledger + authored groom + garment attachments, body
+  controls, Humanoit macro) as new ledger revisions. Residual: full `canonical_digest()` still advances with
   revision/parent/edit_log metadata; no content digest exists. The editor
   `EditorCommand` scene journal is a separate undo stack (scene placement undo
   is not part of Super Persona undo).
@@ -397,6 +427,13 @@ called by Studio.
   `attach_character_document` (not persisted in the project). Editing a
   sidecar after a successful set leaves the pinned receipt until re-set (and
   scene verification will fail); Studio does not watch files.
+- **Garment depth (round 30):** Studio validates and pins garment GLB receipts
+  only; it does not render garments, generate/edit `.glb` files, or delete
+  sidecars on clear. The summary lists at most 3 attachments then `+N more`;
+  there is no per-garment list widget or verified-render path from Studio.
+  Validation needs the document file path recorded by `attach_character_document`
+  (not persisted); changing a sidecar on disk after a successful set leaves the
+  pinned receipt until re-set.
 - **No request-id idempotency from UI:** the UI passes `None` for request ids, so
   a retried click becomes a new revision; only the CLI/harness paths use
   request ids.
@@ -418,18 +455,18 @@ called by Studio.
 
 ## Evidence
 
-Commands run (repository root, 2026-12-21 ~08:08–08:30 CST):
+Commands run (repository root, 2026-12-21 ~09:42–10:05 CST):
 
 ```text
 cargo test -p foreplay-editor --lib super_persona_session
-    test result: ok. 17 passed; 0 failed; 0 ignored   (207 filtered out)
+    test result: ok. 18 passed; 0 failed; 0 ignored   (208 filtered out)
 cargo test -p foreplay-editor --lib persona_studio
-    test result: ok. 38 passed; 0 failed; 3 ignored   (183 filtered out)
+    test result: ok. 39 passed; 0 failed; 3 ignored   (184 filtered out)
 cargo test -p foreplay-editor --lib persona
-    test result: ok. 72 passed; 0 failed; 7 ignored   (145 filtered out)
+    test result: ok. 74 passed; 0 failed; 7 ignored   (145 filtered out)
 ```
 
-No super-persona crate change was made in round 27; the super-persona suite was
+No super-persona crate change was made in round 30; the super-persona suite was
 not rerun this round (editor-side consumption tests only).
 
 `BodyControlRegistry::len()` was 128 at that run (the 115 base controls plus the
@@ -438,7 +475,31 @@ registry length, not a hard-coded count. The 1 ignored `super-persona` test is
 the fixture-gated `humanoit_handoff` case. These are component results, not a
 G0–G8 gate receipt.
 
-Round-27 tests:
+Round-30 tests:
+
+- `super_persona_session::tests::character_garment_commands_round_trip_with_validation`
+  — no document rejected; empty id/path, missing sidecar and invalid id
+  (`bad id`) rejected at rev 1; valid `coat` + `Garments/Coat.glb` → rev 2,
+  changed `character`, receipt relative path/sha256/byte count, document rev
+  1; trimmed identical set → rev 3 no changed components; second garment
+  `boots` → rev 4; non-GLB file rejected atomically; absolute path and
+  `../` outside-folder path rejected at rev 4; clear unknown id → "is not
+  attached"; clear `coat` → rev 5, sidecar file still exists, doc rev 3;
+  save/reopen rev 5 with `boots` only; undo → rev 6 restores `coat`, redo →
+  rev 7 removes it.
+- `persona_studio::tests::studio_super_persona_garment_ui_roundtrips_headlessly`
+  — missing sidecar → error status + no revision; fields set to `coat` +
+  `Garments/Coat.glb` → rev 2, summary contains id, path, `{bytes} B` and the
+  SHA-256; file auto-saved (reload shows rev 2 + attachment); headless Body-tab
+  draw with fields and summary populated; outside/absolute paths rejected at
+  rev 2 with the receipt retained; clearing unknown id errors; clear `coat` →
+  rev 3 auto-saved, summary `No garment attachments.`, sidecar file still on
+  disk; legacy PersonaMcpSession untouched.
+- All prior 13-command, face-pose/rights (round 26), authored-groom (round 27),
+  placement (round 22) and whole-state undo (round 23) tests remain unchanged
+  and pass.
+
+Round-27 tests (preserved):
 
 - `super_persona_session::tests::character_authored_groom_commands_round_trip_with_validation`
   — no document rejected; attach → missing sidecars/empty field rejected at rev
@@ -588,6 +649,24 @@ Round-5 tests (preserved):
   multi-control session undo/redo/reload, symmetry policy, single-control
   receipt/idempotency, stale rejection, reset-is-a-new-revision, and the
   MHR-preview tests added by the preview slice.
+
+## Files changed (round 30)
+
+- `crates/foreplay-editor/src/super_persona_session.rs`:
+  `character_garments()`, `character_garment(id)`, `set_character_garment(id,
+  glb_relative_path)` (relative path resolved against the recorded document
+  file; `CharacterDocument::validated_garment_attachment`; program
+  `SetCharacterGarment`), `clear_character_garment(id)`; garment GLB fixture
+  + session test.
+- `crates/foreplay-editor/src/persona_studio.rs`:
+  `super_persona_garment_id_input` / `super_persona_garment_glb_input` fields,
+  `set_super_persona_character_garment` /
+  `clear_super_persona_character_garment` panel methods,
+  `character_garment_summary`, the "Character garments (.glb)" UI block
+  (id + path fields, Set validated garment / Clear garment, receipt summary),
+  and the headless panel test.
+- `docs/persona/studio-super-persona-adoption.md` (this file).
+- No harness/super-persona core edits.
 
 ## Files changed (round 27)
 
