@@ -1,4 +1,4 @@
-# Learned character animation (plan + stage 1)
+# Learned character animation (plan, stage 1 and the body driver)
 
 Goal: characters that walk, turn, start, stop and react like people, learned
 from the motion we have, running live in Foreplay on every body Genny makes.
@@ -29,7 +29,7 @@ That combination is the aim.
 
 ## Design (stages)
 
-1. **Motion matching on our own database** (this PR, crate `foreplay-motion`).
+1. **Motion matching on our own database** (done, crate `foreplay-motion`).
    Every frame of every clip becomes a feature row (feet, hips velocity, the
    next second of path and heading), plus mirrored copies. The game's wish
    becomes a predicted path through critically damped springs. Every 0.1 s
@@ -42,7 +42,7 @@ That combination is the aim.
    projector, as in Learned Motion Matching) plus a phase manifold so poses
    between clips are invented rather than copied; a few hundred KB per
    character, CPU only. Trainer written in Rust.
-3. **Any body**: retarget once to Genny's skeleton, then correct per body
+3. **Any body** (first part done): drive Genny's skeleton, then correct per body
    (leg length, hip width, mass from Genny's tissue) with IK and stride
    warping, so a tall heavy person and a small light one move differently
    from the same model.
@@ -66,6 +66,7 @@ That combination is the aim.
 ```
 cargo run --release -p foreplay-motion --example clip_study -- BVH_DIR > study.tsv
 cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR
+cargo run --release -p foreplay-motion --example walk_turn_stop -- own OUT_DIR
 ```
 
 `clip_study` prints speed, cadence, stride, contact share, the source's own
@@ -84,6 +85,67 @@ The baseline is a looping-clip controller built on the same clips and
 skeleton. It stands in for how `foreplay-people` moves today; it is not that
 code.
 
-Missing: walking starts and walking turns (the test clips only turn on the
-spot, so a turn stops, pivots and walks on), stepping when the body turns
-over planted feet, slopes, and the retarget to Genny's skeleton.
+### Grown clips (`grow.rs`)
+
+Recorded sets rarely hold every start and turn, and a matcher can only pick
+what is there. `Gait::grow` makes them from one steady gait: it plans a new
+path, sets footprints where that path needs them, moves each foot from print
+to print with the recorded swing, leans the body into the turn, lets the head
+lead, and joins body and feet with leg IK. A short run is first looped from
+its best stride. One walk and one run give 66 clips (starts in nine
+directions, turns up to 180 degrees on either foot, bends, stops, slow and
+fast), 132 with mirrors. Grown clips belong to the clip they grew from: same
+licence, never committed.
+
+Grown starts, stops and turns carry a small extra cost in the search
+(`Database::prefer_steady`): the first second of a stop looks just like a
+steady walk, and without the cost a long walk keeps slipping into one.
+
+### Our own motion (`own.rs`)
+
+`own::database(&Style)` needs no motion files: a stand, a walk and a run
+written as footsteps (heel strike, flat, roll over the ball, swing), hips
+riding over them, spine, arms and head answering, then grown into starts,
+stops and turns. `Style` sets pace, bounce, hip sway, arm swing, lean and more;
+default, relaxed, confident and tired are ready made. A library builds in
+under 0.1 s and is shared by any number of people. The numbers are hand-set,
+not fitted to anyone's clips, so this motion is free to ship.
+
+### In a game
+
+```rust
+let library = MotionLibrary::own(&Style::confident()); // once, on a worker
+let mut mover = Mover::new(&library, &person, pos, yaw).unwrap();
+// every frame, after the game moved the person:
+mover.follow(pos, yaw, velocity, dt);
+let skin = person.pose(&mover.pose(ground_height))?;
+```
+
+The island's passers-by (`foreplay-showcase`, plugin `persona-people`) use it.
+
+### Any body (`body.rs`)
+
+`BodyDriver` puts the pose on another skeleton each frame. `GENNY` maps it to
+`foreplay-anatomy`, so every `foreplay-people` person can be driven: joint
+turns are copied from T-pose to T-pose, vertebrae share the bend, ankles go
+exactly to the motion's pinned feet, and soles stay on the floor. Scale the
+database by `leg_ratio` first, so strides fit the person. Genny people's toes
+now bend at the ball of the foot, so heels can lift.
+
+### Measured on a Genny person
+
+Same 19 s wish script, same 28 recorded clips (with mirrors), slide measured
+at the person's ankles:
+
+| | looping clips | matcher, recorded clips | matcher + grown clips |
+|---|---|---|---|
+| planted-foot slide, cm/s | 33.8 | 13.9 | 5.2 |
+| planted frames that slide over 1 cm | 27 % | 12 % | 5 % |
+| mean lag behind the wish, cm | 0 (by construction) | 20 | 15 |
+
+Search takes about 0.4 ms (18,132 rows, brute force) every third frame; a
+tree or the learned stage 2 is needed before crowds use it.
+
+Missing: slopes and stairs, stepping when the body turns on the spot over
+planted feet, relaxed fingers (Genny's hand skin follows one bone), motion
+that differs by mass and age, and wiring to the playable character.

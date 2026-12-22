@@ -17,18 +17,9 @@ pub const RHO_PACK: f32 = 1720.0;
 
 // ---- material laws (sources in research.md) ----
 /// Pore saturation at height `z` above the water table: van Genuchten drying curve fitted at
-/// Noordwijk beach (alpha 3.5 /m, n 4.5, residual 0.03 of the pores).
-#[inline(always)]
-pub fn retention(z: f32) -> f32 {
-    if z <= 0.0 {
-        return 1.0;
-    }
-    if z > 1.6 {
-        return 0.03;
-    }
-    let a = (3.5 * z).dpowf(4.5);
-    0.03 + 0.97 / (1.0 + a).dpowf(0.7778)
-}
+/// Noordwijk beach (alpha 3.5 /m, n 4.5, residual 0.03 of the pores). Lives in the shared
+/// wetness model now, the same curve bit for bit.
+pub use foreplay_wetness::retention;
 /// Capillary cohesion in kPa against saturation: a plateau with a cliff at each end.
 #[inline(always)]
 pub fn cohesion(s: f32) -> f32 {

@@ -52,6 +52,8 @@ pub struct Outfit {
     pub sleeves: Sleeves,
     pub legs: Legs,
     pub hair: Hair,
+    /// No shoes: the feet show, with toes and nails.
+    pub barefoot: bool,
 }
 
 fn srgb(c: u32) -> [f32; 3] {
@@ -99,6 +101,7 @@ impl Outfit {
                 (false, h) if h < 0.92 => Hair::Short,
                 _ => Hair::Long,
             },
+            barefoot: false,
         }
     }
 
@@ -164,7 +167,11 @@ impl Outfit {
                     || has("subtalar")
                     || has("transversetarsal")
                 {
-                    return Region::Shoes;
+                    return if self.barefoot {
+                        Region::Skin
+                    } else {
+                        Region::Shoes
+                    };
                 }
                 if has("lowleg") {
                     return match self.legs {

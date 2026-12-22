@@ -159,6 +159,8 @@ fn main() {
         melanin: params.melanin,
         seed: params.seed,
         freckles: params.freckles,
+        flush: params.flush,
+        lip_colour: params.lip_colour,
         wrinkles: Wrinkles::default(),
     };
     let with = |w: Wrinkles| SkinLook {

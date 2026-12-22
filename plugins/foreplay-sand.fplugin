@@ -2,7 +2,7 @@
   "id": "foreplay-sand",
   "name": "Wet sand you can walk on, dig, drip and build with",
   "category": "physics",
-  "summary": "A wet sand shoreline with one mass ledger: live shallow-water waves over a water table, sand that soaks, drains and takes footprints, MLS-MPM flowing sand, drips, spade and bucket, castles the tide takes. The surfer is a Genny person (foreplay-people scan body) on the walker's bones.",
+  "summary": "A wet sand shoreline with one mass ledger: live shallow-water waves over a water table, sand that soaks, drains and takes footprints, MLS-MPM flowing sand, drips, spade and bucket, castles the tide takes, a big rolled ball for a sand man (the shared lattice Roller). Wetting and drying use the shared foreplay-wetness numbers. The surfer is a Genny person (foreplay-people scan body) on the walker's bones.",
   "status": "experimental",
   "crate": "foreplay-sand",
   "paths": [
@@ -16,14 +16,15 @@
   ],
   "used_by": [],
   "controls": {
-    "1 to 4": "hands, spade, bucket, drip",
-    "Right mouse / R": "scoop, fill the bucket",
-    "Left mouse / E": "throw, cut, turn the bucket out, drip",
+    "1 to 5": "hands, spade, bucket, drip, big ball",
+    "Right mouse / R": "scoop, fill the bucket, start a big ball",
+    "Left mouse / E": "throw, cut, turn the bucket out, drip, set the ball down or stack it",
     "F / N / G / B": "pack, set down, smooth, cut an arch",
     "Enter": "let the tide in"
   },
   "depends": [
-    "persona-people"
+    "persona-people",
+    "wetness"
   ],
   "tags": [
     "sandbox",

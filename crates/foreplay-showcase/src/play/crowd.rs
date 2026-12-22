@@ -19,7 +19,7 @@ use super::{DynDraw, TexturedDraw};
 use crate::layout::Layout;
 use crate::mesh::{mat, Mesh, Vertex};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
-use foreplay_people::Motion;
+use foreplay_people::{MotionLibrary, Mover, Person, Style};
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use std::sync::{mpsc, Arc};
 
@@ -76,7 +76,7 @@ pub struct Crowd {
     pub walkers: Vec<Walker>,
     /// Persona people bodies (plugin `persona-people`), built on a worker.
     people: Vec<Option<PersonBody>>,
-    people_rx: Option<mpsc::Receiver<(usize, foreplay_people::Person)>>,
+    people_rx: Option<mpsc::Receiver<(usize, PersonBody)>>,
     heroes: Vec<Option<Hero>>,
     lods: Vec<Option<Lod>>,
     rx: Option<mpsc::Receiver<(usize, Hero)>>,
@@ -161,9 +161,12 @@ impl Crowd {
         std::thread::Builder::new()
             .name("crowd-people".into())
             .spawn(move || {
+                // A few ways of walking, shared between people.
+                let styles = [Style::default(), Style::confident(), Style::relaxed()].map(|s| MotionLibrary::own(&s));
                 for i in 0..n {
-                    let Ok(p) = foreplay_people::Person::random(seed.wrapping_mul(1_000_003).wrapping_add(i as u64)) else { continue };
-                    if tx.send((i, p)).is_err() {
+                    let Ok(person) = Person::random(seed.wrapping_mul(1_000_003).wrapping_add(i as u64)) else { continue };
+                    let Some(mover) = Mover::new(&styles[i % styles.len()], &person, [0.0; 3], 0.0) else { continue };
+                    if tx.send((i, PersonBody { person, mover, last_t: None })).is_err() {
                         break;
                     }
                 }
@@ -274,7 +277,7 @@ impl Crowd {
                 let got = if wait && self.people.iter().any(Option::is_none) { rx.recv().ok() } else { rx.try_recv().ok() };
                 let Some((i, p)) = got else { break };
                 if let Some(slot) = self.people.get_mut(i) {
-                    *slot = Some(PersonBody { person: p, clock: 0.0, last_t: None });
+                    *slot = Some(p);
                 }
             }
         }
@@ -304,14 +307,16 @@ impl Crowd {
                 let a = w.anim();
                 let dt = pb.last_t.map_or(0.0, |l| (t - l).clamp(0.0, 0.25));
                 pb.last_t = Some(t);
-                let motion = if a.speed > 0.2 { Motion::Walk } else { Motion::Idle };
-                // cadence follows ground speed so feet do not slide
-                pb.clock += if motion == Motion::Walk { dt * a.speed / Motion::Walk.speed(pb.person.height_m) } else { dt };
+                pb.mover.follow(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt);
                 let model = Mat4::from_rotation_translation(Quat::from_rotation_y(a.yaw), a.pos);
                 if self.lods[i].is_none() || (self.frame + i as u64) % every == 0 {
-                    let Ok(skin) = pb.person.animate(motion, pb.clock) else { continue };
+                    // The pose is in the world; keep the mesh near its own origin.
+                    let mut pose = pb.mover.pose(0.0);
+                    pose.root_translation[0] -= a.pos.x;
+                    pose.root_translation[2] -= a.pos.z;
+                    let Ok(skin) = pb.person.pose(&pose) else { continue };
                     let mesh = Arc::new(person_mesh(&pb.person, &skin));
-                    let draws = vec![DynDraw { mesh, model }];
+                    let draws = vec![DynDraw { mesh, model: Mat4::from_translation(a.pos) }];
                     out.extend(draws.iter().cloned());
                     self.lods[i] = Some(Lod { draws, textured: Vec::new(), at: (a.pos, a.yaw) });
                 } else if let Some(l) = &self.lods[i] {
@@ -346,14 +351,13 @@ impl Crowd {
 }
 
 struct PersonBody {
-    person: foreplay_people::Person,
-    /// Motion clock, seconds (advances with walking speed).
-    clock: f32,
+    person: Person,
+    mover: Mover,
     last_t: Option<f32>,
 }
 
 /// Island mesh for a posed person (vertex colours = skin, clothes, hair).
-fn person_mesh(p: &foreplay_people::Person, skin: &[[f32; 3]]) -> Mesh {
+fn person_mesh(p: &Person, skin: &[[f32; 3]]) -> Mesh {
     let m = p.mesh(skin);
     let vertices = (0..m.positions.len())
         .map(|i| {
@@ -398,7 +402,7 @@ mod tests {
         let rx = c.people_rx.take().unwrap();
         for _ in 0..CROWD {
             let (i, p) = rx.recv().unwrap();
-            c.people[i] = Some(PersonBody { person: p, clock: 0.0, last_t: None });
+            c.people[i] = Some(p);
         }
         for _ in 0..240 {
             c.step(1.0 / 120.0, &world, &[]);

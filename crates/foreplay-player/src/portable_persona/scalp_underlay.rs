@@ -27,11 +27,11 @@ pub(super) const UNDERLAY_ENV: &str = "FOREPLAY_PERSONA_SCALP_UNDERLAY";
 /// Optional `r,g,b` sRGB override for the underlay colour.
 pub(super) const UNDERLAY_RGB_ENV: &str = "FOREPLAY_PERSONA_SCALP_UNDERLAY_RGB";
 
-/// Roots are about 1 mm apart on the Tina groom; 4 mm gathers ~50 at full
-/// density and a handful at the hairline.
-const RADIUS_M: f32 = 0.004;
+/// 7 mm gathers enough roots and strand points to cover a sparse fringe
+/// without leaving a painted edge.
+const RADIUS_M: f32 = 0.007;
 /// Root and strand-point count within `RADIUS_M` that reads as full coverage.
-const FULL_COUNT: f32 = 40.0;
+const FULL_COUNT: f32 = 100.0;
 /// How far the underlay replaces the skin at full density.
 const STRENGTH: f32 = 0.92;
 
@@ -111,11 +111,12 @@ fn override_rgb() -> Option<[u8; 3]> {
 /// Shadowed-hair colour for the underlay, as sRGB8. The strand shader's
 /// melanin model has no closed form for "what colour does this groom read
 /// as", so the value is measured: the median of shadowed hair pixels in a
-/// Hero close-up of Tina with the Round-15 look is about (118, 88, 66).
+/// Hero close-up of Tina (THICK look, self-shadowed) is about (150, 110, 70);
+/// the underlay uses 85 % of it, (128, 94, 60).
 /// It follows the look's hue tint; `FOREPLAY_PERSONA_SCALP_UNDERLAY_RGB`
 /// overrides it per groom.
 fn underlay_rgb(look: &AuthoredGroomLook) -> [u8; 3] {
-    const MEASURED_ROUND15: [f32; 3] = [118.0, 88.0, 66.0];
+    const MEASURED_ROUND15: [f32; 3] = [128.0, 94.0, 60.0];
     let base = AuthoredGroomLook::ROUND15.tint_rgb;
     std::array::from_fn(|channel| {
         let hue = look.tint_rgb[channel] / base[channel].max(1e-3);

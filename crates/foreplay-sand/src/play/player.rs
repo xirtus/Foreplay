@@ -33,6 +33,8 @@ pub enum Tool {
     Spade,
     Bucket,
     Drip,
+    /// roll a big ball over damp sand, set it down, stack the next
+    Roller,
 }
 #[derive(Clone, Copy, Debug, Default)]
 enum Dig {
@@ -96,6 +98,8 @@ pub struct You {
     crouch: f32,
     spade: Doing<Dig>,
     pail: Doing<Pail>,
+    /// the button that started or set the rolled ball is still down
+    roll_lock: bool,
     /// true speed over the ground
     pub speed: f32,
     /// bent low over the work
@@ -158,6 +162,9 @@ impl Play {
             let kg = s.take(st);
             st.burst(p, Vec3::Y * 0.2, kg, 0.07, 0.4, wet, Vec3::Y);
         }
+        if self.you.tool == Tool::Roller && self.rolling.r.on {
+            self.rolling.set(st, None);
+        }
         self.you.tool = t;
         s.show(st, t == Tool::Spade);
         self.bucket.show(st, t == Tool::Bucket);
@@ -211,6 +218,10 @@ impl Play {
         }
         if you.tool == Tool::Bucket && self.bucket.kg > 1.0 {
             sp *= 0.8;
+        }
+        if you.tool == Tool::Roller && self.rolling.r.on {
+            // a ball of packed sand is heavy to push
+            sp *= 0.42 / (1.0 + self.rolling.r.kg / 40.0);
         }
         sp *= (1.0 - 0.22 * loose) / (1.0 + 5.5 * wade);
         if go {
@@ -387,6 +398,10 @@ impl Play {
                 o.hold = Some(self.with_bucket(dt, i));
                 seen(self, 0.86, 0.112)
             }
+            Tool::Roller => {
+                o.hold = Some(self.rolling_ball(dt, i));
+                (!self.rolling.r.on).then(|| self.dig_point())
+            }
             Tool::Drip => {
                 self.dripping(dt, i, &mut o);
                 (!self.you.drip_to)
@@ -403,6 +418,48 @@ impl Play {
             self.you.recoil = 1.0;
             let d = lob(t.p, to, t.speed) + self.you.vel * 0.5;
             self.balls.throw(&mut self.st, t.p, d, t.loose);
+        }
+    }
+
+    // ---- a big rolled ball ----
+    /// Right button starts a ball from the damp sand ahead; walking pushes it and it grows where the
+    /// sand packs; left button sets it down, on top of built sand if you look at some.
+    fn rolling_ball(&mut self, dt: f32, i: &Input) -> Hold {
+        let f = self.you.fwd();
+        let mut lock = self.you.roll_lock;
+        if !i.fire && !i.scoop {
+            lock = false;
+        }
+        if !lock && i.scoop && !self.rolling.r.on {
+            lock = true;
+            let at = self.within(self.dig_point().p, 0.75);
+            if self.st.s.wetness(at.x, at.z) < 0.08 {
+                self.say("Dry sand will not roll into a ball: find damp sand nearer the sea.");
+            } else {
+                self.rolling.start(&mut self.st, at);
+                self.say(
+                    "Walk to push it: it grows where the sand packs. Left button sets it down.",
+                );
+            }
+        } else if !lock && i.fire && self.rolling.r.on {
+            lock = true;
+            let r = self.rolling.r.r;
+            let top = self.look(2.4).filter(|h| h.built && r < 0.42).map(|h| h.p);
+            self.rolling.set(&mut self.st, top);
+            self.st.hear(Sound::Slump(0.5));
+        }
+        self.you.roll_lock = lock;
+        if !self.rolling.r.on {
+            return Hold::default();
+        }
+        let t = self.body.pos + f * (0.42 + self.rolling.r.r);
+        self.rolling.push(&mut self.st, t, dt);
+        let [r, l] = self.rolling.hold(f);
+        Hold {
+            r: Some(r),
+            l: Some(l),
+            rate: 1.0,
+            curl: None,
         }
     }
 

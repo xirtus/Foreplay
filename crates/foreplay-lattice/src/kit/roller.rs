@@ -2,14 +2,11 @@
 //! A big ball rolled across the ground: it picks up a strip as wide as where it touches, but only
 //! where the stuff will pack. Set down, it becomes built, so a smaller one can go on top: that is how
 //! a snowman, or a sand one, is made. Works on any [`Ground`].
+use super::c3;
 use crate::ground::Ground;
-use crate::util::{V3, clamp, v3};
+use crate::util::{clamp, v3};
 use crate::volume::{Blob, Mesh};
 use bevy_math::{Mat3, Quat, Vec3};
-
-fn c3(v: Vec3) -> V3 {
-    v3(v.x, v.y, v.z)
-}
 
 /// The ball slot the roller grows in; the snow's hands use 0, 1 and 5 to 12.
 pub const ROLL: usize = 2;
@@ -118,6 +115,7 @@ impl Roller {
                     w,
                     step * 0.75,
                     y - th * coh,
+                    0.004,
                     0.03,
                 )
             } else {
@@ -125,7 +123,7 @@ impl Roller {
             };
             let keep = got * clamp(coh * 1.1, 0.0, 1.0);
             if got - keep > 0.0 {
-                s.spill(self.p.x, self.p.z, got - keep, 0.1, 0.1);
+                s.spill(self.p.x, self.p.z, got - keep, 0.1, 0.1, 0.0);
             }
             let inv = self.q.inverse();
             if keep > 0.0 && self.r < 0.62 {

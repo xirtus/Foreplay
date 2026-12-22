@@ -4,6 +4,7 @@ mod animation;
 mod cloth_playback;
 mod glb;
 mod groom;
+mod face_hair;
 mod hairline_fuzz;
 mod preview;
 mod regional_normals;
@@ -692,7 +693,12 @@ fn stage_instance(
     let groom = authored_groom
         .zip(staged.scalp)
         .map(|(groom, scalp)| {
-            groom::PortableGroom::new(groom, scalp, &staged.draws[scalp.draw].item)
+            let eye_edges: Vec<_> = staged
+                .eye_edge_draws
+                .iter()
+                .map(|&draw| &staged.draws[draw].item)
+                .collect();
+            groom::PortableGroom::new(groom, scalp, &staged.draws[scalp.draw].item, &eye_edges)
         })
         .transpose()?;
     if let Some(groom) = &groom

@@ -40,6 +40,8 @@ struct SkinLook {
     brow_raise: f32,
     frown: f32,
     squint: f32,
+    flush: f32,
+    lip_colour: f32,
 }
 
 struct Light {
@@ -367,6 +369,8 @@ fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
     mel += 0.04 * r.lids;
     blood += 0.1 * smoothstep_r(0.1, 0.6, fbm(p * 0.45 + vec3<f32>(9.0), 3u, look.seed ^ 0x7au))
         * (r.cheeks + r.nose + 0.4) * r.face;
+    blood += look.flush * (0.2 * r.face + 0.9 * r.cheeks + 1.3 * r.nose + 1.0 * r.lids + 0.5 * r.ears)
+        * (0.75 + 0.5 * fbm(p * 1.1 + vec3<f32>(4.0), 2u, look.seed ^ 0xf1u));
     if (look.freckles > 0.0 && r.face > 0.0) {
         let sun = (1.2 * r.nose + r.cheeks + 0.25 * r.forehead) * r.face * (1.0 - r.lips) * (1.0 - r.lids);
         let cluster = smoothstep_r(-0.15, 0.45, fbm(p * 0.6 + vec3<f32>(5.0), 2u, look.seed ^ 0xf3edu));
@@ -375,7 +379,7 @@ fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
         let keep = smoothstep_r(1.0 - look.freckles * zone * 0.75, 1.0, w.y);
         let size = 0.18 + 0.22 * fract(w.y * 17.0);
         let spot = smoothstep_r(size, size * 0.3, w.x) * keep;
-        mel += spot * (0.4 + 0.5 * fract(w.y * 7.0));
+        mel += spot * (0.12 + 0.28 * fract(w.y * 7.0));
     }
     {
         let w = worley(p / 1.7, look.seed ^ 0x301eu);
@@ -385,13 +389,15 @@ fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
     }
     var c = chromophore_albedo(mel, blood);
     c *= mix(vec3<f32>(1.0), vec3<f32>(0.9, 0.86, 0.92), r.lids * 0.5);
+    c *= mix(vec3<f32>(1.0), vec3<f32>(0.72, 0.6, 0.64), min(r.lids * look.flush, 1.0));
     let stubble = r.beard * smoothstep_r(0.55, 1.0, look.sex_spectrum);
     if (stubble > 0.0) {
         let dots = smoothstep_r(0.35, 0.1, worley(p / 0.045, look.seed ^ 0xbea7u).x);
         c *= mix(vec3<f32>(1.0), vec3<f32>(0.72, 0.74, 0.8), stubble * (0.55 + 0.45 * dots));
     }
     if (r.lips > 0.0) {
-        let lip = chromophore_albedo(mel * 0.85 + 0.15, 1.05) * vec3<f32>(0.78, 0.62, 0.68);
+        let lip = chromophore_albedo(mel * 0.85 + 0.15, 1.05) * vec3<f32>(0.78, 0.62, 0.68)
+            * mix(vec3<f32>(1.0), vec3<f32>(1.02, 0.42, 0.48), look.lip_colour);
         c = mix(c, lip, r.lips);
     }
     c *= 1.0 - skin_cavity(p, r, look);

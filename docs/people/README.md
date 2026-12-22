@@ -46,11 +46,19 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
 - `shapely_person`: about 0.65 s more (tape-measure fit); build on a worker thread.
 - Pose + skin 18,439 vertices: 0.13 ms; render mesh 0.25 ms (`people_bench`).
 
+## Hands and feet
+
+`Person::mesh` replaces the scan's smooth gloves with hands that have knuckles, tendons and nails
+(`Person::real_hands`, on by default; turn it off for far crowds). Set `Outfit::barefoot` for feet with
+real toes instead of shoes. Both ride on the body, so they fit every shape and pose. They come from
+Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook_hands_feet`, then
+`scripts/people/cook_hands_feet.py`, which writes `crates/foreplay-people/data/hands_feet.fphf`.
+
 ## Known gaps
 - Eyeballs, lashes and brows come from Persona (`people_face`); the game crowd draw path does not use
   them yet. No teeth or tongue.
 - No real hair, clothes, or textures yet: `skin_albedo` is a flat tone stand-in for Matsynth skin.
-- Hands are MHR's smooth glove; fingers follow one Genny carpal bone.
+- Fingers follow one Genny carpal bone, so hands stay open in every pose.
 - Face muscles are a linear control layer on learned shapes; a physical face-muscle simulation is next.
 
 ## In games
@@ -70,7 +78,10 @@ let rosa = cast_person(cast_member("Rosa").unwrap())?;   // a posable `Person`
 ```
 
 The "cavepeople" set: Rosa, Marina, Violet, Lime, Peony, Azure, Jade (women), Basil, Sol, Cobalt, Clover, Amber,
-Ember (men). `people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else: each
+Ember (men). The "neighbours" set is truer to life (`NEIGHBOURS`: Iris, Freya, Naomi, Mei, Marco, Theo, Kofi, Jun), with
+fuller brows, flushed skin and dark roots; those settings are each member's `Groom`.
+
+`people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else: each
 person mixes two of the `FACE_LOOKS` (soft, striking; strong, lean, rugged) and adds their own
 variation. That table is the only place that sets the style of generated faces, so a look can be
 changed or removed there without touching code. The looks are slider values on our own head; no

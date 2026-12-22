@@ -49,6 +49,7 @@ fn every_tool_works_and_no_sand_goes_missing() {
     let mut i = Input::default();
     let (mut spade, mut bucket, mut behind) = (0.0f32, 0.0f32, 0.0f32);
     let mut tower = false;
+    let (mut ball, mut built) = (0.0f32, 0.0f32);
     for n in 0..=tour::LAST {
         tour::cue(n, &mut b.play_mut(), &mut i);
         b.frame(STEP, &i);
@@ -57,6 +58,10 @@ fn every_tool_works_and_no_sand_goes_missing() {
         spade = spade.max(p.spade.kg);
         bucket = bucket.max(p.bucket.kg);
         tower |= p.st.s.built() > 5.0;
+        ball = ball.max(p.rolling.r.kg);
+        if n == 1820 {
+            built = p.st.s.built();
+        }
         if p.camera == Camera::Third {
             behind = behind.max((p.st.c.eye - p.eye.0).length());
         }
@@ -74,6 +79,13 @@ fn every_tool_works_and_no_sand_goes_missing() {
     assert!(
         spade > 3.0 && bucket > 5.0 && tower,
         "{spade} {bucket} {tower}"
+    );
+    // the big ball grew on damp sand, and both balls of the sand man went in as built sand
+    let p = b.play();
+    let gain = p.st.s.built() - built;
+    assert!(
+        ball > 5.0 && gain > ball * 1.5,
+        "ball {ball} kg, built {gain} kg more"
     );
     // drips stand on the beach by now, and still the camera finds its place behind you
     assert!(behind > 2.0, "{behind}");

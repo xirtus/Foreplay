@@ -203,7 +203,9 @@ fn shade_skin_px(
             } else {
                 // Dense hair darkens the scalp it grows from.
                 let w: f32 = (0..3).map(|k| s.hair_cover[t[k] as usize] * b[k]).sum();
-                a.lerp(s.params.hair_colour * 0.7, 0.8 * w)
+                let scalp = (s.params.hair_colour * 0.7)
+                    .lerp(Vec3::new(0.05, 0.036, 0.03), 0.8 * s.params.dark_roots);
+                a.lerp(scalp, 0.8 * w)
             }
         },
         roughness: if s.top.is_some() && on_face && knit(rest) > 0.0 {
@@ -389,6 +391,7 @@ fn draw_hair(
         let t1 = (k + 1) as f32 / (n - 1) as f32;
         let wid = |t: f32| st.strand.root_width + (st.strand.tip_width - st.strand.root_width) * t;
         let pm = (pa + pb) * 0.5;
+        let colour = st.colour_at((pm - pts[0]).length());
         // Each fibre tilts a little differently (cuticle and twist), which
         // breaks the highlight into strands.
         let jit = {
@@ -412,10 +415,10 @@ fn draw_hair(
                 .as_ref()
                 .map_or(1.0, |m| m.visibility(pm, 0.002, 1));
             let through = if li == 0 { tk } else { 0.35 + 0.65 * tsky };
-            c += shade_hair(tang, v, l.dir, l.colour, head * through, st.colour);
+            c += shade_hair(tang, v, l.dir, l.colour, head * through, colour);
         }
         // Sky and bounce inside the hair volume.
-        c += st.colour.powf(0.8) * studio_sky(Vec3::Y) * (0.25 + 0.75 * tsky) * 0.6;
+        c += colour.powf(0.8) * studio_sky(Vec3::Y) * (0.25 + 0.75 * tsky) * 0.6;
         Some(Seg {
             a,
             b,
@@ -585,6 +588,7 @@ fn main() {
         .as_ref()
         .map(|p| Vec3::from(p.outfit.top))
         .or(cast.map(|c| Vec3::from(c.top)));
+    let mut low_key = false;
     let mut cc0 = cast.map_or(0.0, |c| c.sculpted_head);
     for (k, v) in &over {
         match k.as_str() {
@@ -593,6 +597,7 @@ fn main() {
                 params.sculpt = look_sculpt(l, 1.0);
                 cc0 = l.sculpted_head;
             }
+            "light" => low_key = v == "low",
             "cc0" => cc0 = v.parse().unwrap_or(0.0),
             "top_rgb" => {
                 let c: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
@@ -623,6 +628,11 @@ fn main() {
             "frown" => params.frown = v.parse().unwrap_or(0.0),
             "squint" => params.squint = v.parse().unwrap_or(0.0),
             "freckles" => params.freckles = v.parse().unwrap_or(0.0),
+            "brows" => params.brow_fullness = v.parse().unwrap_or(0.0),
+            "lashes" => params.lash_fullness = v.parse().unwrap_or(0.0),
+            "flush" => params.flush = v.parse().unwrap_or(0.0),
+            "lip_colour" => params.lip_colour = v.parse().unwrap_or(0.0),
+            "dark_roots" => params.dark_roots = v.parse().unwrap_or(0.0),
             "stubble" => params.stubble = v.parse().unwrap_or(0.0),
             "jaw" => params.jaw_open = v.parse().unwrap_or(0.0),
             "lips_part" => params.lips_part = v.parse().unwrap_or(0.0),
@@ -797,15 +807,17 @@ fn main() {
         }
         let mut strands: Vec<(HairStrand, Vec3)> = Vec::new();
         for l in r.lashes(&scene.pos, &scene.nrm, &eyes, params.seed) {
-            let l = l.shortened(lash_length(params.sex_spectrum));
+            let l = l.shortened(lash_length(params.sex_spectrum))
+                .thickened(1.0 + 0.6 * params.lash_fullness);
             strands.push((l, Vec3::new(0.012, 0.009, 0.007)));
         }
         for b in r.stubble(&scene.pos, &scene.nrm, &params) {
             strands.push((b, brow_colour(params.hair_colour)));
         }
+        let brow = brow_colour(params.hair_colour) * (1.0 - 0.4 * params.brow_fullness);
         for b in r.brows(&scene.pos, &scene.nrm, &params, &eyes) {
             // Brows are darker than the hair, and dyed hair keeps natural brows.
-            strands.push((b, brow_colour(params.hair_colour)));
+            strands.push((b, brow));
         }
         scene.eyes = eyes.into_iter().collect();
         scene.strands = strands;
@@ -818,6 +830,7 @@ fn main() {
                 grey: ((params.age_years - 45.0) / 30.0).clamp(0.0, 0.8),
                 part: if params.sex_spectrum > 0.5 { 0.6 } else { 0.3 },
                 strands: n_strands,
+                dark_roots: params.dark_roots,
                 seed: params.seed,
             };
             let t0 = std::time::Instant::now();
@@ -854,6 +867,13 @@ fn main() {
         (head_c - Vec3::Y * 0.1, 0.36)
     };
     let mut lights = portrait_lights();
+    if low_key {
+        // A lower, more sculpting studio setup than the bright default.
+        lights[0].dir = Vec3::new(-0.7, 0.6, 0.5).normalize();
+        lights[0].colour = Vec3::new(1.0, 0.95, 0.88) * 0.85;
+        lights[1].colour *= 0.55;
+        lights[2].colour *= 1.3;
+    }
     let mut mouth_ao = vec![1.0_f32; scene.mouth.positions.len()];
     for l in &mut lights {
         l.shadow = Some(DepthMap::build(&all_pos, &all_tris, l.dir, sc, half, 3072));
@@ -936,6 +956,8 @@ fn main() {
         melanin: params.melanin,
         seed: params.seed,
         freckles: params.freckles,
+        flush: params.flush,
+        lip_colour: params.lip_colour,
         wrinkles: foreplay_persona::face_detail::Wrinkles {
             smile: params.smile,
             brow_raise: params.brow_raise,

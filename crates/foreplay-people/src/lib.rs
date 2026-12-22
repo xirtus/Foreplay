@@ -39,13 +39,17 @@
 #![forbid(unsafe_code)]
 
 pub mod basis;
+pub mod extremities;
 pub mod face;
 pub mod motion;
+pub mod mover;
 pub mod outfit;
 pub mod person;
 
 pub use face::{Expression, FaceMuscles};
 pub use foreplay_anatomy::pose::PoseSpec;
+pub use foreplay_motion::own::Style;
 pub use motion::Motion;
+pub use mover::{MotionLibrary, Mover};
 pub use outfit::{Hair, Legs, Outfit, Region, Sleeves};
 pub use person::{Person, PersonError, PersonMesh, PersonRecipe};

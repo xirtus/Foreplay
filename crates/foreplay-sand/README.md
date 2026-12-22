@@ -17,7 +17,7 @@ comes for your flag.
 | Key | Does |
 | --- | --- |
 | WASD, Shift, Space, Q | walk, run, jump, crouch |
-| 1 to 4 | hands, spade, bucket, drip |
+| 1 to 5 | hands, spade, bucket, drip, big ball |
 | Right mouse or R | scoop, fill the bucket, lay the spade's load down |
 | Left mouse or E | throw, cut and toss, turn the bucket out, drip |
 | F, N, G, B | pack the handful, set it down, smooth, cut an arch |

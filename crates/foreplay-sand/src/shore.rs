@@ -1539,13 +1539,19 @@ impl foreplay_lattice::ground::Ground for Shore {
         hw: f32,
         hl: f32,
         ybot: f32,
+        _clear: f32,
         wander: f32,
     ) -> f32 {
         self.carve_quad(x, z, yaw, hw, hl, ybot, wander)
     }
-    fn spill(&mut self, x: f32, z: f32, kg: f32, sx: f32, sz: f32) {
+    fn spill(&mut self, x: f32, z: f32, kg: f32, sx: f32, sz: f32, pack: f32) {
         let wet = self.f.wetness(x, z);
-        self.deposit(x, z, kg, sx, sz, 0.0, wet, 1.0, 0.5);
+        let (loose, lump) = if pack > 0.0 {
+            (1.0 - 0.2 * pack, 0.5 + 0.3 * pack)
+        } else {
+            (1.0, 0.5)
+        };
+        self.deposit(x, z, kg, sx, sz, 0.0, wet, loose, lump);
     }
     /// The snow's load in kPa, as how far toward packed the skin is pressed.
     fn press(&mut self, x: f32, z: f32, r: f32, kpa: f32, flat: f32) -> f32 {
@@ -1579,5 +1585,32 @@ impl foreplay_lattice::ground::Ground for Shore {
     }
     fn rng(&mut self) -> &mut Rng {
         &mut self.d.rng
+    }
+    /// Sand goes by its own wetness where it lands; `rho` is the snow's and is not needed.
+    fn burst(&mut self, p: V3, v: V3, kg: f32, r: f32, spread: f32, _rho: f32, n: V3) {
+        let wet = self.wetness(p.x, p.z);
+        Shore::burst(
+            self, p.x, p.y, p.z, v.x, v.y, v.z, kg, r, spread, wet, n.x, n.y, n.z,
+        );
+    }
+    fn build_blob(&mut self, b: &Blob, k: f32, kg: f32) -> f32 {
+        let wet = self.wetness(b.c.x, b.c.z);
+        self.lump = *b;
+        self.world_add(k, kg, wet)
+    }
+    fn dig_built(&mut self, b: &Blob, k: f32) -> f32 {
+        self.lump = *b;
+        self.world_sub(k)
+    }
+    fn built_rho(&self) -> f32 {
+        self.w.rho
+    }
+    fn mpm_wake(&mut self, c: V3, dx: f32) -> usize {
+        Shore::mpm_wake(self, c.x, c.y, c.z, dx)
+    }
+    /// Sand packs by its wetness, not by how hard it was thrown together.
+    fn mpm_ball(&mut self, b: usize, c: V3, r: f32, kg: f32, v: V3, _pack: f32) {
+        let wet = self.wetness(c.x, c.z);
+        Shore::mpm_ball(self, b, c.x, c.y, c.z, r, kg, v.x, v.y, v.z, wet);
     }
 }

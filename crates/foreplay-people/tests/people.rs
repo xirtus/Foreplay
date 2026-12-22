@@ -49,7 +49,7 @@ fn crowd_differs_and_motion_is_finite() {
         }
         let mesh = p.mesh(&p.animate(Motion::Walk, 0.3).unwrap());
         assert_eq!(mesh.positions.len(), mesh.uvs.len());
-        assert_eq!(mesh.indices.len(), 36_874 * 3);
+        assert!(mesh.indices.len() > 36_874 * 3);
     }
 }
 
@@ -113,5 +113,117 @@ fn heads_are_adult_sized() {
         let low = skin.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
         let heads = (top - low) / (top - skin[chin][1]);
         assert!((7.0..8.0).contains(&heads), "{heads} heads tall");
+    }
+}
+
+#[test]
+fn movers_keep_planted_feet_still_and_stay_with_the_game() {
+    use foreplay_people::{MotionLibrary, Mover, PersonRecipe, Style};
+    for style in [
+        Style::default(),
+        Style::relaxed(),
+        Style::confident(),
+        Style::tired(),
+    ] {
+        let t0 = std::time::Instant::now();
+        let library = MotionLibrary::own(&style);
+        eprintln!("library {:?}", t0.elapsed());
+        for person in [
+            PersonRecipe::woman(3, 1.58, 55.0),
+            PersonRecipe::man(4, 1.92, 90.0),
+        ] {
+            let person = Person::new(&person).unwrap();
+            let mut m = Mover::new(&library, &person, [5.0, 0.0, -3.0], 0.4).unwrap();
+            let (dt, mut pos, mut yaw, mut speed) =
+                (1.0f32 / 60.0, [5.0f32, 0.0, -3.0], 0.4f32, 0.0f32);
+            let (mut slide, mut planted, mut last) = (0.0f32, 0.0f32, m.feet());
+            for i in 0..60 * 14 {
+                let t = i as f32 * dt;
+                // Stand, walk, bend round to the left, run, stop.
+                let want = if t < 1.0 || t > 11.0 {
+                    0.0
+                } else if t < 8.0 {
+                    1.3
+                } else {
+                    3.6
+                };
+                speed += (want - speed) * (1.0 - (-4.0 * dt).exp());
+                yaw += if (4.0..5.0).contains(&t) {
+                    1.5 * dt
+                } else {
+                    0.0
+                };
+                let vel = [yaw.sin() * speed, 0.0, yaw.cos() * speed];
+                pos = [pos[0] + vel[0] * dt, 0.0, pos[2] + vel[2] * dt];
+                m.follow(pos, yaw, vel, dt);
+                let feet = m.feet();
+                for k in 0..2 {
+                    let gone = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).hypot(a[2] - b[2]);
+                    let b = feet[k].ankle;
+                    if last[k].stands && feet[k].stands {
+                        // Rolling over heel or ball moves one, never both.
+                        slide += gone(last[k].ankle, b).min(gone(last[k].ball, feet[k].ball));
+                        planted += dt;
+                    }
+                    assert!(
+                        b[1] > 0.0 && (b[0] - pos[0]).hypot(b[2] - pos[2]) < 1.6,
+                        "foot lost at {t}: {b:?} vs {pos:?}"
+                    );
+                }
+                last = feet;
+            }
+            let rate = slide / planted * 100.0;
+            eprintln!("slide {rate:.1} cm/s");
+            assert!(rate < 8.0, "planted feet slide {rate:.1} cm/s");
+            let skin = person.pose(&m.pose(0.0)).unwrap();
+            let low = skin.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+            assert!(low.abs() < 0.03, "soles at {low}");
+        }
+    }
+}
+
+#[test]
+fn real_hands_and_feet_follow_every_body_and_pose() {
+    use foreplay_people::extremities::{self, LimbEnd};
+    let parts = extremities::builtin();
+    assert_eq!(parts.iter().filter(|e| e.end == LimbEnd::Hand).count(), 2);
+    assert_eq!(parts.iter().filter(|e| e.end == LimbEnd::Foot).count(), 2);
+    for r in [
+        PersonRecipe::woman(3, 1.5, 48.0),
+        PersonRecipe::man(5, 1.95, 120.0),
+    ] {
+        let mut p = Person::new(&r).unwrap();
+        for m in [Motion::Idle, Motion::Run] {
+            let skin = p.animate(m, 0.2).unwrap();
+            for e in parts {
+                // Every new vertex stays close to the glove or sock it replaces.
+                let hidden: Vec<[f32; 3]> = e
+                    .hidden
+                    .iter()
+                    .map(|&t| skin[p.triangles()[t as usize][0] as usize])
+                    .collect();
+                let (pos, nrm) = e.place(&skin);
+                for (q, n) in pos.iter().zip(&nrm).step_by(7) {
+                    let d = hidden
+                        .iter()
+                        .map(|h| (0..3).map(|k| (h[k] - q[k]).powi(2)).sum::<f32>())
+                        .fold(f32::MAX, f32::min)
+                        .sqrt();
+                    assert!(d < 0.03, "{:?} vertex {d} m from the body", e.end);
+                    let l: f32 = n.iter().map(|v| v * v).sum();
+                    assert!((l - 1.0).abs() < 1e-3);
+                }
+            }
+        }
+        // Feet show only without shoes; switched off, the scan mesh comes back.
+        let skin = p.rest_skin();
+        let shod = p.mesh(&skin).positions.len();
+        let mut o = p.outfit.clone();
+        o.barefoot = true;
+        p.set_outfit(o);
+        assert!(p.mesh(&skin).positions.len() > shod);
+        p.outfit.barefoot = false;
+        p.real_hands = false;
+        assert_eq!(p.mesh(&skin).indices.len(), 36_874 * 3);
     }
 }

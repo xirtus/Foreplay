@@ -5,6 +5,7 @@
 //! [`PersonRecipe`] -> [`Person`]: a realistic, rigged, posable human.
 
 use crate::basis::Basis;
+use crate::extremities::{self, LimbEnd};
 use crate::face::{FaceMuscles, MHR_EXPRESSIONS};
 use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
@@ -236,6 +237,9 @@ pub struct Person {
     pub height_m: f32,
     /// Painted-on clothes and hair (change it, then call [`Person::set_outfit`]).
     pub outfit: Outfit,
+    /// Hands with knuckles, tendons and nails in [`Person::mesh`] (on by
+    /// default); off gives the scan's smooth gloves, for far-away crowds.
+    pub real_hands: bool,
     regions: Vec<Region>,
     /// Rest skin -> Genny space scale (head uses it for expressions).
     head_scale: f32,
@@ -249,11 +253,16 @@ struct SeamSplit {
     source: Vec<u32>,
     uvs: Vec<[f32; 2]>,
     indices: Vec<u32>,
+    /// One texture point per source vertex.
+    uv_of: Vec<[f32; 2]>,
 }
 
 fn seam_split(b: &Basis) -> SeamSplit {
     let mut map = std::collections::HashMap::new();
-    let mut s = SeamSplit::default();
+    let mut s = SeamSplit {
+        uv_of: vec![[0.0; 2]; b.base.len()],
+        ..SeamSplit::default()
+    };
     for (t, ut) in b.triangles.iter().zip(&b.uv_triangles) {
         for k in 0..3 {
             let key = (t[k], ut[k]);
@@ -266,6 +275,9 @@ fn seam_split(b: &Basis) -> SeamSplit {
             });
             s.indices.push(id);
         }
+    }
+    for (&v, &uv) in s.source.iter().zip(&s.uvs) {
+        s.uv_of[v as usize] = uv;
     }
     s
 }
@@ -407,6 +419,7 @@ impl Person {
         Ok(Person {
             recipe: *recipe,
             outfit,
+            real_hands: true,
             regions,
             body_coefficients: body_c,
             head_coefficients: head_c,
@@ -551,16 +564,50 @@ impl Person {
             let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-12);
             *v = [v[0] / l, v[1] / l, v[2] / l];
         }
-        PersonMesh {
-            positions: self.seam.source.iter().map(|&s| skin[s as usize]).collect(),
-            normals: self.seam.source.iter().map(|&s| n[s as usize]).collect(),
+        let colors = self.vertex_colors();
+        let source = &self.seam.source;
+        let mut m = PersonMesh {
+            positions: source.iter().map(|&s| skin[s as usize]).collect(),
+            normals: source.iter().map(|&s| n[s as usize]).collect(),
             uvs: self.seam.uvs.clone(),
-            colors: {
-                let c = self.vertex_colors();
-                self.seam.source.iter().map(|&s| c[s as usize]).collect()
-            },
-            indices: self.seam.indices.clone(),
+            colors: source.iter().map(|&s| colors[s as usize]).collect(),
+            indices: Vec::new(),
+        };
+        let parts: Vec<_> = extremities::builtin()
+            .iter()
+            .filter(|e| match e.end {
+                LimbEnd::Hand => self.real_hands,
+                LimbEnd::Foot => self.outfit.barefoot,
+            })
+            .collect();
+        let mut hidden = vec![false; tris.len()];
+        for &t in parts.iter().flat_map(|e| &e.hidden) {
+            hidden[t as usize] = true;
         }
+        m.indices = self
+            .seam
+            .indices
+            .chunks_exact(3)
+            .zip(&hidden)
+            .filter(|(_, h)| !**h)
+            .flat_map(|(t, _)| t.iter().copied())
+            .collect();
+        for e in parts {
+            let first = m.positions.len() as u32;
+            let (p, n) = e.place(skin);
+            m.positions.extend(p);
+            m.normals.extend(n);
+            for ((&v, &nail), c) in e.nearest.iter().zip(&e.nail).zip(e.blend_colors(&colors)) {
+                m.uvs.push(self.seam.uv_of[v as usize]);
+                // Nail plates are a little lighter and pinker than the skin.
+                let tint = [1.12, 1.02, 1.06];
+                m.colors
+                    .push([0, 1, 2].map(|k| c[k] * (1.0 + (tint[k] - 1.0) * nail)));
+            }
+            m.indices
+                .extend(e.triangles.iter().flatten().map(|i| i + first));
+        }
+        m
     }
 
     /// Triangles of the welded skin (same vertex order as [`Person::skin`]).

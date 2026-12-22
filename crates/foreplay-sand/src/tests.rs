@@ -558,3 +558,105 @@ fn a_sand_ball_rolls_grows_and_stacks() {
     println!("books drift {drift:.4} kg");
     assert!(drift.abs() < 0.05, "{drift}");
 }
+
+#[test]
+fn the_shared_shovel_digs_heaves_and_lays_sand() {
+    use bevy_math::Vec3;
+    use foreplay_lattice::ground::Ground;
+    use foreplay_lattice::kit::Shovel;
+    let mut s = fresh();
+    still(&mut s);
+    // the deepest damp sand above the water
+    let mut best = (-1.0f32, 0.0f32, 0.0f32);
+    for i in 0..40 {
+        for j in 0..40 {
+            let (x, z) = (-6.0 + i as f32 * 0.3, -6.0 + j as f32 * 0.3);
+            let p = s.packs(x, z) - 3.0 * s.water_depth(x, z) + s.f.depth(x, z).min(0.4);
+            if p > best.0 {
+                best = (p, x, z);
+            }
+        }
+    }
+    let (_, x, z) = best;
+    let m0 = s.ledger().total;
+    let mut sh = Shovel::new(&mut *s, crate::field::RHO_LOOSE);
+    sh.out = true;
+    let f = Vec3::Z;
+    let at = Vec3::new(x, s.surf(x, z), z);
+    let eye = at - f * 1.05 + Vec3::Y * 1.6;
+    let mut sounds = vec![];
+    let dt = 1.0 / 60.0;
+    let mut frame = |s: &mut Shore, sh: &mut Shovel, fire: bool, lay: bool, to: Vec3| {
+        sh.work(
+            s,
+            dt,
+            fire,
+            lay,
+            eye,
+            f,
+            |_| Some((to, false)),
+            f,
+            Vec3::ZERO,
+            &mut sounds,
+        );
+    };
+    // cut a load
+    frame(&mut s, &mut sh, true, false, at);
+    for _ in 0..50 {
+        frame(&mut s, &mut sh, false, false, at);
+    }
+    let got = sh.kg;
+    println!("cut {got:.2} kg at {x} {z}, depth {:.2}", s.f.depth(x, z));
+    assert!(got > 1.0, "a spade of sand is kilograms: {got}");
+    // lay it down as a block a step ahead
+    let built0 = s.built();
+    let to = Vec3::new(x + 0.6, s.surf(x + 0.6, z + 0.4), z + 0.4);
+    frame(&mut s, &mut sh, false, true, to);
+    for _ in 0..40 {
+        frame(&mut s, &mut sh, false, false, to);
+    }
+    assert!(sh.kg == 0.0 && s.built() > built0, "laid as built sand");
+    // cut again and throw it
+    frame(&mut s, &mut sh, true, false, at);
+    for _ in 0..50 {
+        frame(&mut s, &mut sh, false, false, at);
+    }
+    let again = sh.kg;
+    assert!(again > 0.4, "{again}");
+    frame(&mut s, &mut sh, true, false, at);
+    for _ in 0..30 {
+        frame(&mut s, &mut sh, false, false, at);
+        s.step(dt, 4);
+    }
+    assert!(sh.kg == 0.0, "heaved");
+    for _ in 0..240 {
+        s.step(dt, 4);
+    }
+    let drift = s.ledger().total - m0;
+    println!("books drift {drift:.4} kg");
+    assert!(drift.abs() < 0.05, "{drift}");
+}
+
+#[test]
+fn the_shared_igloo_rises_as_a_sand_fort() {
+    use bevy_math::Vec3;
+    use foreplay_lattice::kit::Igloo;
+    let mut s = fresh();
+    still(&mut s);
+    let (x, z) = (-6.0, 1.5);
+    let m0 = s.ledger().total;
+    let mut g = Igloo::new(&mut *s, x, z, 0.0);
+    let drift = s.ledger().total - m0;
+    println!("{} blocks, floor cleared, books drift {drift:.4} kg", g.blocks.len());
+    assert!(g.blocks.len() > 30, "a full dome is planned");
+    // grams of rounding on all that is moved: the same bound as the sand tour
+    assert!(drift.abs() < 0.12, "the floor is heaped round, not lost: {drift}");
+    let (eye, f) = (Vec3::new(x, g.c.y + 1.6, z - 3.0), Vec3::Z);
+    let mut frames = 0;
+    while !g.done() && frames < 20000 {
+        g.carry(1.0 / 60.0, frames % 2 == 0, eye, f);
+        frames += 1;
+    }
+    assert!(g.done(), "every block seated in {frames} frames");
+    assert!(!g.seated_mesh().i.is_empty());
+}
