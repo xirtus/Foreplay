@@ -386,13 +386,14 @@ impl Play {
             go: clamp(self.body.vel.length() / 3.5, 0.0, 1.0),
             stride: self.stride,
             hold: None,
+            hold_right: None,
         };
         let free = !self.arms.busy();
         if i.roll && free {
             self.toggle_roll();
         }
         if self.roller.on {
-            m.hold = self.push_roller(dt);
+            [m.hold_right, m.hold] = self.push_roller(dt).map(Some);
             return self.hands_follow(dt, m);
         }
         let first = i.fire && !self.arms.has();
@@ -491,14 +492,14 @@ impl Play {
             self.events.push(Event::Scoop(0.8));
         }
     }
-    /// Keep the ball just ahead of you; returns where the left palm rests on it.
-    fn push_roller(&mut self, dt: f32) -> Option<(Vec3, Vec3, Vec3)> {
+    /// Keep the ball just ahead of you; returns where the right and left palms rest on it.
+    fn push_roller(&mut self, dt: f32) -> [(Vec3, Vec3, Vec3); 2] {
         let f = self.ahead_flat();
-        let t = self.body.pos + f * (0.55 + self.roller.r);
+        let t = self.body.pos + f * (0.42 + self.roller.r);
         let (dx, dz) = (t.x - self.roller.p.x, t.y - self.roller.p.z);
         self.roller.roll(&mut self.snow, dx, dz, dt);
         let a = Vec3::new(f.x, 0.0, f.y);
-        Some(self.roller.hands(a)[1])
+        self.roller.hands(a)
     }
     /// Straight ahead along the ground, as (x, z).
     fn ahead_flat(&self) -> Vec2 {

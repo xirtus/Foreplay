@@ -223,3 +223,32 @@ fn a_rolled_ball_grows_and_stacks_into_a_snowman() {
         top.y
     );
 }
+
+#[test]
+fn both_palms_stay_on_a_rolled_ball() {
+    let mut p = Play::new(Detail::BROWSER, -2.0);
+    (p.yaw, p.pitch) = (2.4, -0.3);
+    let mut i = Input {
+        roll: true,
+        ..Default::default()
+    };
+    wait(&mut p, 1, i);
+    i.roll = false;
+    let mut worst: f32 = 0.0;
+    for n in 0..240 {
+        // walk, stop, turn, look up and down
+        i.walk = Vec2::new(if n % 80 < 60 { 1.0 } else { 0.0 }, 0.0);
+        p.yaw += (n as f32 * 0.05).sin() * 0.012;
+        p.pitch = -0.3 - 0.4 * (n as f32 * 0.03).sin().abs();
+        p.update(1.0 / 60.0, &i);
+        if n < 30 {
+            continue; // hands on their way to the ball
+        }
+        for h in [&p.arms.right, &p.arms.left] {
+            let gap = (h.palm(glove::SKIN, 0.075) - p.roller.p).length() - p.roller.r;
+            worst = worst.max(gap.abs());
+        }
+    }
+    println!("palms within {:.1} cm of the ball's skin", worst * 100.0);
+    assert!(worst < 0.03, "palms {:.1} cm off the ball", worst * 100.0);
+}
