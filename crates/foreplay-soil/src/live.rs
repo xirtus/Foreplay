@@ -135,7 +135,7 @@ fn prototype(kind: Kind, two_sided: bool, lods: &[Mesh]) -> ScatterPrototype {
         Kind::Ground => [0.0; 4],
         Kind::Moss => [120.0, 44.0, 2.0, 1.0],
         Kind::Clod => [140.0, 48.0, 16.0, 2.0],
-        Kind::Stone => [320.0, 120.0, 32.0, 2.0],
+        Kind::Stone => [420.0, 150.0, 40.0, 2.0],
         _ => [140.0, 48.0, 2.0, 1.0],
     };
     let last = lods.len() - 1;
