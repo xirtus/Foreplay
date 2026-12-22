@@ -413,6 +413,8 @@ fn render_region(
             crop.height,
             &crop.roughness_rgba,
         )?),
+        // This proof compares albedo/normal/roughness only; no AO map, as before AO existed.
+        ambient_occlusion: None,
         uv_sampler: Some(region_sampler(crop.wrap_u, crop.wrap_v)),
     };
     input.imported_pbr_textures = vec![Some(Arc::new(full_maps))];
@@ -450,6 +452,7 @@ fn render_region(
             albedo: Some(albedo),
             normal: Some(normal),
             roughness: Some(roughness),
+            ambient_occlusion: None,
             uv_sampler: Some(region_sampler(crop.wrap_u, crop.wrap_v)),
         }))];
         let mip_full = renderer.render_frame(Some(device), &input)?;
