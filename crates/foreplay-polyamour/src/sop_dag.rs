@@ -218,6 +218,11 @@ impl SopCache {
         self.entries.len()
     }
 
+    /// Whether a result is cached, without counting as a use for eviction.
+    pub fn contains(&self, hash: &MerkleHash) -> bool {
+        self.entries.contains_key(hash)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
