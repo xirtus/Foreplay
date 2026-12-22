@@ -20,6 +20,7 @@ members = [
     "crates/foreplay-motion",
     "crates/foreplay-terrain",
     "crates/foreplay-lattice",
+    "crates/foreplay-tessera-scatter",
     "crates/foreplay-snow",
     "crates/foreplay-sand",
     "crates/foreplay-raindrops",

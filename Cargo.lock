@@ -2368,6 +2368,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-tessera-scatter"
+version = "1.1.0"
+dependencies = [
+ "bytemuck",
+ "image",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-threejs"
 version = "1.1.0"
 dependencies = [
