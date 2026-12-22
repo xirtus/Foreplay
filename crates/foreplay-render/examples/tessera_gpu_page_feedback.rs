@@ -320,6 +320,20 @@ fn receipt_json(r: &HostPageFaultReceipt) -> String {
     )
 }
 
+fn dispatch_json(
+    d: &foreplay_render::nanite_compressed_visbuf::HardwareCompressedVisBufDispatchCounts,
+) -> String {
+    format!(
+        "{{\"clear\": {}, \"raster\": {}, \"finalize\": {}, \"shade\": {}, \"composite_vertices\": {}, \"composite_instances\": {}}}",
+        u32_array(&d.clear_workgroups),
+        u32_array(&d.raster_workgroups),
+        u32_array(&d.finalize_workgroups),
+        u32_array(&d.shade_workgroups),
+        d.composite_vertices,
+        d.composite_instances
+    )
+}
+
 // ============================================================================
 // VisBuf helpers
 // ============================================================================
@@ -788,6 +802,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         stream.load_page(page, &mut [])?;
     }
     let initial_resident = resident_page_ids(&stream);
+    let initial_used_vram_bytes = stream.pool().used_vram_bytes();
+    let budget_vram_bytes = stream.pool().budget().max_vram_bytes;
     if initial_resident.is_empty() {
         return Err("initial resident subset is empty".into());
     }
@@ -811,7 +827,6 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut converged = false;
     let mut reload_converged = false;
     let mut first_missing_page: Option<u32> = None;
-    let mut total_service_receipts = HostPageFaultReceipt::default();
     let mut total_payload_bytes_read = 0u64;
     let mut total_pages_loaded = 0usize;
     let mut total_pages_evicted = 0usize;
@@ -905,17 +920,6 @@ fn run() -> Result<(), Box<dyn Error>> {
         let requests = stream.fault_requests_for_pages(&miss_sorted)?;
         let receipt = stream.service_page_faults(&requests, &mut [], args.max_loads_per_frame)?;
         let resident_after = resident_page_ids(&stream);
-        total_service_receipts.faults_received += receipt.faults_received;
-        total_service_receipts.unique_fault_pages += receipt.unique_fault_pages;
-        total_service_receipts.pages_requested += receipt.pages_requested;
-        total_service_receipts.pages_loaded += receipt.pages_loaded;
-        total_service_receipts.pages_reloaded += receipt.pages_reloaded;
-        total_service_receipts.pages_already_resident += receipt.pages_already_resident;
-        total_service_receipts.pages_evicted += receipt.pages_evicted;
-        total_service_receipts.payload_bytes_read += receipt.payload_bytes_read;
-        total_service_receipts.payload_bytes_evicted += receipt.payload_bytes_evicted;
-        total_service_receipts.hash_checks_passed += receipt.hash_checks_passed;
-        total_service_receipts.deferred_fault_pages += receipt.deferred_fault_pages;
         total_payload_bytes_read += receipt.payload_bytes_read;
         total_pages_loaded += receipt.pages_loaded;
         total_pages_evicted += receipt.pages_evicted;
@@ -1118,12 +1122,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         miss_pass.max_requests() * 4);
 
     let _ = writeln!(r, "  \"initial_residency\": {{\"kind\": \"host bootstrap only (before the first GPU frame)\", \"slot_budget\": {}, \"initial_pages_loaded_by_host\": {}, \"initial_resident_pages\": {}, \"used_vram_bytes\": {}, \"budget_vram_bytes\": {}}},",
-        slot_budget, u32_array(&initial_load_pages), u32_array(&initial_resident), stream.pool().used_vram_bytes(), stream.pool().budget().max_vram_bytes);
+        slot_budget, u32_array(&initial_load_pages), u32_array(&initial_resident), initial_used_vram_bytes, budget_vram_bytes);
 
     let _ = writeln!(r, "  \"all_resident_reference\": {{");
     let _ = writeln!(r, "    \"kind\": \"identity packed pool + GPU-cull-selected identity work items; no page round-trip\",");
     let _ = writeln!(r, "    \"selected_clusters\": {}, \"work_item_count\": {}, \"covered_pixels\": {}, \"total_pixels\": {}, \"covered_fraction\": {:.6}, \"interior_holes\": {},", selected_clusters.len(), canonical_work_items.len(), reference_covered, total_pixels, reference_covered as f64 / total_pixels as f64, reference_holes);
     let _ = writeln!(r, "    \"digests\": {},", digests_json(&reference_digests));
+    let _ = writeln!(r, "    \"dispatch\": {},", dispatch_json(&reference.dispatch));
     let _ = writeln!(r, "    \"page_pixel_ownership\": {}, \"render_build_ms\": {:.3}, \"png\": \"reference_all_resident.png\"", u64_array(&page_pixels), reference.build_ms);
     let _ = writeln!(r, "  }},");
 
@@ -1145,8 +1150,32 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     let _ = writeln!(r, "  ],");
 
-    let _ = writeln!(r, "  \"convergence\": {{\"converged\": true, \"frame\": {}, \"frames_considered\": {}, \"total_gpu_requested_pages\": {}, \"total_pages_loaded\": {}, \"total_payload_bytes_read\": {}, \"total_pages_evicted\": {}, \"first_missing_page\": {}, \"initial_covered_pixels\": {}, \"final_covered_pixels\": {}, \"final_digest_equal_reference\": true}},",
-        convergence_frame, frames.len(), total_service_receipts.faults_received, total_pages_loaded, total_payload_bytes_read, total_pages_evicted,
+    let pre_evict_frames: Vec<&FrameRecord> = frames
+        .iter()
+        .filter(|f| f.phase == "initial_load")
+        .collect();
+    let conv_faults: usize = pre_evict_frames
+        .iter()
+        .filter_map(|f| f.receipt.as_ref())
+        .map(|r| r.faults_received)
+        .sum();
+    let conv_loaded: usize = pre_evict_frames
+        .iter()
+        .filter_map(|f| f.receipt.as_ref())
+        .map(|r| r.pages_loaded)
+        .sum();
+    let conv_read: u64 = pre_evict_frames
+        .iter()
+        .filter_map(|f| f.receipt.as_ref())
+        .map(|r| r.payload_bytes_read)
+        .sum();
+    let conv_evicted: usize = pre_evict_frames
+        .iter()
+        .filter_map(|f| f.receipt.as_ref())
+        .map(|r| r.pages_evicted)
+        .sum();
+    let _ = writeln!(r, "  \"convergence\": {{\"converged\": true, \"frame\": {}, \"frames_to_convergence\": {}, \"frames_considered\": {}, \"total_gpu_requested_pages\": {}, \"total_pages_loaded\": {}, \"total_payload_bytes_read\": {}, \"total_pages_evicted\": {}, \"first_missing_page\": {}, \"initial_covered_pixels\": {}, \"final_covered_pixels\": {}, \"final_digest_equal_reference\": true}},",
+        convergence_frame, convergence_frame + 1, frames.len(), conv_faults, conv_loaded, conv_read, conv_evicted,
         first_missing_page.map(|p| p as i64).unwrap_or(-1),
         frames.first().map(|f| f.comparison.covered).unwrap_or(0),
         frames.iter().find(|f| f.phase == "initial_load" && f.comparison.matched_reference).map(|f| f.comparison.covered).unwrap_or(0));

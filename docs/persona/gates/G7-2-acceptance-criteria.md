@@ -118,3 +118,49 @@ predeclared, same-metric threshold that makes “no visible gap” testable.
   the above succeeds. If a tier's groom reduction instead makes an actual
   visible hole at its distance, retain a partial groom proxy/budget so the
   comparison passes — that choice is evidence-driven, not mandated.
+
+## Round 57 — authoritative “shipping resolution / FOV / camera” sources
+
+There is **no hard-coded 1920×1080 shipping constant** in the Player. Use the
+real Player render path, not the square Studio preview:
+
+- **Window size:** `crates/foreplay-player/src/main.rs` lines 874–887 choose
+  the initial logical size: mounted scene profile **1280×720**, Oxide/trial
+  1280×720, temple 1152×648, generic fallback 800×600. `WindowEvent::Resized`
+  (lines 1202–1208) updates the presenter to the actual surface size. Record
+  the observed rendered pixel width×height (and scale factor) in the contract.
+  **A canonical deterministic G7-2 contract can use 1280×720** (mounted
+  Player default), and may *also* declare 1920×1080 as a fixed target capture.
+  Either is acceptable as a declared test target; do not call 1920×1080 the
+  source default—it is not.
+- **Camera/FOV:** `crates/foreplay-player/src/runtime.rs:1040–1066`
+  (`PlayerRuntime::unified_scene_input(width,height)`) computes aspect from
+  the passed width/height. It starts with `PerspectiveCamera3D(position
+  (0,5,10), fov_y 60°, aspect)`, looks at origin, then uses the active scene's
+  first `Camera3D` node: `position`, `target`, `fov` (default 60°, clamped
+  15–120°). That `.fscn` camera is the authoritative G7-2 camera; record the
+  actual Camera3D position/target/vertical-FOV. If no Camera3D exists,
+  record the documented default. Tier distance = camera position after
+  `look_at` to the instance placement origin.
+- **Not authoritative:** `--persona-source` Studio preview uses
+  `PREVIEW_SIZE=512` square (`foreplay-editor/src/persona_studio/source_intake.rs:49`),
+  view angles Studio `[18,4]` / Front `[0,0]` / Profile `[90,0]` and its own
+  bounds-based `render_persona_*_view_rgba` camera (not
+  `PlayerRuntime::unified_scene_input`; see lines 2494–2510). Its 512² frame is
+  a preview tile, not a shipping-resolution Player capture. Round56's
+  `512×6/d` downscale is relative normalization only (no projection metadata);
+  it is useful as a sanity check, not the required actual Player receipt.
+
+## Round 57 pre-review of the round56 “proposed tolerance”
+
+The round56 proposed rule (hair-mask IoU ≥ 0.98 **and** symdiff ≤ 1 % of mask
+union at boundary screen size) is **not a qualifying predeclared contract**:
+it is labelled after-the-measurement “proposed … NOT owner accepted”, has no
+committed-before-capture timestamp, no camera/FOV metadata, and normalizes by
+an assumed 6 m→512² mapping instead of actual Player projection. It also
+anchors hair to Hero, effectively forbidding the intended groom reduction:
+measured Hero→Near .904019, Near→Crowd .912888, Crowd→Impostor 0 all fail it.
+Keep it as an informal sanity check only. Before the next capture, commit a
+contract using the real camera/FOV/window above and both full-character and
+gap metrics; choose budget/threshold honestly (if hair must remain near the
+Hero silhouette, retain a partial groom proxy rather than 0 at Impostor).

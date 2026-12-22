@@ -1,9 +1,9 @@
-# G7 — Scene / Player / Agent — round 56 criterion-clarification receipt
+# G7 — Scene / Player / Agent — round 57 criterion/source clarification receipt
 
 - **Spec:** [super-persona.md §5 G7](../super-persona.md#g7--scene--player--agent).
-- **Attempted:** 2026-12-22T08:12:21Z; recorded 08:18:00Z.
+- **Attempted:** 2026-12-22T08:20:13Z; recorded 08:27:00Z.
 - **Result:** **G7 still FAIL — 3 PASS / 1 FAIL** (gate unchanged). G7-1 PASS, G7-3 PASS, G7-4 PASS; G7-2 FAIL. No candidate; no G8. G6 remains FAIL 2/4.
-- **Snapshot:** HEAD `1aedb582e24f1346a5d8605da147e1e6a0f750a4`, clean-tree digest `ca13976cd89b38235b79ea31cf9e54ff9129cf6a025fb897119c10fd20875021` at 08:12:52Z (5,392 files / 941,235,697 B). Six unrelated dirty files excluded. Prior: [round 54](G7-scene-player-agent-receipt-round54.md).
+- **Snapshot:** HEAD `e0fb57b28b0dea11de1fcb02228cccce613817a3`, clean-tree digest `2f0008cec7b46332b3892327c3649aabccdb5844f965ea9311397962cb1348e0` at 08:22:57Z (5,395 files / 941,463,964 B). Three unrelated dirty files excluded. Prior: [round 56](G7-scene-player-agent-receipt-round56.md).
 - **G7-2 criteria:** [G7-2-acceptance-criteria.md](G7-2-acceptance-criteria.md).
 
 ## G7-1 / G7-3 / G7-4 — PASS (retained)
@@ -58,3 +58,30 @@ one.
 Round56 is criterion clarification only: no new captures, no suite rerun.
 Current statuses remain from the round54 evidence review. No G7 candidate; no G8.
 Digest: [G7-scene-player-agent-r56-tree-digest.txt](logs/G7-scene-player-agent-r56-tree-digest.txt).
+
+
+## Round 57 — authoritative “shipping resolution/FOV/camera” source
+
+- **Window size:** `crates/foreplay-player/src/main.rs:874–887` — mounted scene
+  profile default **1280×720** (Oxide/trial 1280×720, temple 1152×648, generic
+  fallback 800×600); `WindowEvent::Resized` at 1202–1208 passes actual surface
+  size to the presenter. Record actual rendered pixel width×height. 1920×1080
+  may be a declared fixed target capture, but it is **not** a code default.
+- **Camera/FOV:** `crates/foreplay-player/src/runtime.rs:1040–1066`
+  (`unified_scene_input(width,height)`) uses actual width/height aspect and
+  starts from `PerspectiveCamera3D(position (0,5,10), fov_y 60°, aspect)`.
+  If the active scene has a `Camera3D` node, it uses that node's
+  `position`/`target`/`fov` (default 60°, clamped 15–120°). Record the actual
+  scene Camera3D values. Tier distance is camera position after look-at to the
+  instance placement origin. No Camera3D → documented default.
+- **Not authoritative:** `--persona-source` Studio preview is
+  `PREVIEW_SIZE=512` (`source_intake.rs:49`), angles Studio [18,4] / Front
+  [0,0] / Profile [90,0], own bounds-based render camera (2494–2510). Round56's
+  `512×6/d` normalization has no projection metadata and is not a Player
+  receipt.
+
+**Pre-review of round56 proposed tolerance:** hair-mask IoU≥.98 + symdiff≤1% is
+**not a qualifying contract** — labelled post-measurement and NOT owner
+accepted, not committed-before-capture, no camera/FOV metadata, and it
+effectively forbids groom LOD (fails .904019/.912888/0). Keep as sanity check
+only. No new contract/capture delivered round57; G7-2 remains FAIL.

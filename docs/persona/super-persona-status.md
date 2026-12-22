@@ -1,8 +1,8 @@
 # Super Persona status
 
-**Snapshot:** 2026-12-22 **02:18 CST**, round-56 status refresh (after round55 G4
-eye maps still3/4 and G7 round56 criterion-clarification receipt; gate unchanged
-FAIL3 PASS/1FAIL;G6 2/4,G5 1/4). [super-persona.md](super-persona.md) is the target specification;
+**Snapshot:** 2026-12-22 **02:20 CST**, round-57 status refresh (no new gate
+receipt;round56 G7-2 distance criteria remain current;G4 round55 eye maps still
+3/4,G7 gate unchanged FAIL3 PASS/1FAIL;G6 2/4,G5 1/4). [super-persona.md](super-persona.md) is the target specification;
 [super-persona-gap-audit.md](super-persona-gap-audit.md) is the gap register.
 Counts are reported evidence; this docs-only refresh did not re-run suites.
 Gate receipts were not modified. “Verified” is component evidence, not a

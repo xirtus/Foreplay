@@ -30,6 +30,7 @@
 //!       --out docs/design/tessera-gpu-driven-mainview-v1
 
 #![forbid(unsafe_code)]
+#![recursion_limit = "256"]
 
 use std::error::Error;
 use std::fs;
@@ -830,7 +831,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let (Some(wgpu_device), Some(queue)) = (device.device(), device.queue()) else {
         return Err("no live wgpu device/queue".into());
     };
-    let time_sec = f64::from(app.session.tree.tick_count) as f32 / 60.0;
+    let time_sec = app.session.tree.tick_count as f32 / 60.0;
 
     // ---- steady-state window: draw-only, no presentation copy, no readbacks ------------
     for _ in 0..args.warmup {
@@ -1056,6 +1057,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         "schema": "foreplay.tessera_gpu_driven_mainview.v1",
         "date": "2026-12-22",
         "mode": "ENGINE R&D / Track X / Wave J G3s (GPU-driven hierarchical visbuf editor main view)",
+        "build_profile": if cfg!(debug_assertions) { "debug" } else { "release" },
         "app_view_receipt": true,
         "desktop_window_screenshot": false,
         "all_checks_pass": all_checks_pass,

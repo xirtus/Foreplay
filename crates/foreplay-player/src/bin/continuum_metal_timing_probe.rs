@@ -124,10 +124,9 @@ fn print_records(tag: &str, boundary: u64, device: &wgpu::Device) {
     eprintln!("=== {tag}: settled={settled} records={} ===", recs.len());
     for r in &recs {
         eprintln!(
-            "seq={} label={:?} created_label={:?} start={:.6} end={:.6} dur_ms={:.6} kernel_ms={:.6} status={:?} completed={} err={:?} creation_start={} creation_end={}",
-            r.seq, r.label, r.label_at_creation, r.gpu_start_s, r.gpu_end_s, r.gpu_duration_ms(),
-            r.kernel_duration_ms(), r.final_status, r.completed_callback, r.error,
-            r.creation_gpu_start_s, r.creation_gpu_end_s
+            "seq={} label={:?} start={:.9} end={:.9} dur_ms={:.6} kernel_start={:.9} kernel_end={:.9} kernel_ms={:.6} status={:?}",
+            r.seq, r.label, r.gpu_start_s, r.gpu_end_s, r.gpu_duration_ms(),
+            r.kernel_start_s, r.kernel_end_s, r.kernel_duration_ms(), r.final_status
         );
     }
 }
@@ -137,6 +136,33 @@ fn main() {
     let device = gpu.device().expect("device").clone();
     let queue = gpu.queue().expect("queue").clone();
     eprintln!("adapter: {:?}", gpu.adapter().map(|a| a.get_info()));
+
+    let adapters = pollster::block_on(gpu.instance().enumerate_adapters(wgpu::Backends::all()));
+    eprintln!("enumerated adapters: {}", adapters.len());
+    for (i, a) in adapters.iter().enumerate() {
+        eprintln!("  adapter[{i}]: {:?}", a.get_info());
+    }
+
+    eprintln!(
+        "enabled_backend_features={:?}",
+        wgpu::Instance::enabled_backend_features()
+    );
+    {
+        let vi = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let va = pollster::block_on(vi.enumerate_adapters(wgpu::Backends::VULKAN));
+        eprintln!("explicit vulkan adapters: {}", va.len());
+        for a in &va {
+            eprintln!("  vulkan adapter: {:?}", a.get_info());
+        }
+        let r = pollster::block_on(vi.request_adapter(&wgpu::RequestAdapterOptions::default()));
+        eprintln!(
+            "explicit vulkan request_adapter: {:?}",
+            r.as_ref().map(|a| a.get_info()).map_err(|e| e.to_string())
+        );
+    }
 
     let info = mt::install_metal_command_buffer_timing(&queue).expect("install hook");
     eprintln!("installed: {info:?}");

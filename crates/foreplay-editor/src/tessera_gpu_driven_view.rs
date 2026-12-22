@@ -33,9 +33,9 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use bevy_math::{Mat4, Vec3};
+use bevy_math::Vec3;
 use eframe::wgpu;
-use foreplay_render::gpu_visbuf_3dgs_sr::{GpuVisBufInstance, GpuVisBufVertex};
+use foreplay_render::gpu_visbuf_3dgs_sr::GpuVisBufInstance;
 use foreplay_render::nanite_cluster_codec::{
     ClusterEncodeOptions, ClusterVertexProfile, GlobalGridSnap, PackedClusterPool,
 };
@@ -815,6 +815,7 @@ fn read_texture_rgba8(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy_math::Mat4;
     use foreplay_render::nanite_compressed_visbuf::GpuCompressedClusterWorkItem;
     use foreplay_render::PerspectiveCamera3D;
 

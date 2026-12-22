@@ -1,0 +1,312 @@
+{
+  "adapter": {
+    "adapter_summary": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "is_hardware_accelerated_report": true,
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "all_checks_pass": true,
+  "app_view_receipt": true,
+  "build_profile": "debug",
+  "chosen_view_path": {
+    "app": "foreplay-editor",
+    "draw_path_cpu_selection_uploads": 0,
+    "draw_path_readbacks": 0,
+    "render_fn": "Viewport3dResidentState::render_tessera_gpu_driven_frame -> TesseraGpuDrivenViewState::render_frame -> submit_draw: NaniteClusterHierarchyCullerGpu::encode_cull + HardwareCompressedVisBufRenderer::encode_gpu_driven_frame + composite_into_view in ONE command encoder/submit",
+    "ui": "tabs::viewport_3d::show -> draw_tessera_gpu_driven_viewport",
+    "view_mode": "ViewMode3D::TesseraVisBufGpuDriven",
+    "view_mode_combo_label": "Tessera VisBuf (GPU-driven hierarchy)"
+  },
+  "date": "2026-12-22",
+  "desktop_window_screenshot": false,
+  "dispatch": {
+    "count_formula": "cull dispatches + produce 1 + clear 1 + indirect raster 1 + finalize 1 + indirect HW fallback 1 + shade 1",
+    "culler_buffer_bytes": 1092,
+    "culler_buffer_count": 12,
+    "hierarchy_cull": {
+      "dispatches_per_frame": 2,
+      "grid": "static per-LOD frontier capacity (not yet indirect)",
+      "schedule_top_down": [
+        {
+          "lod_level": 1,
+          "workgroups": 1
+        },
+        {
+          "lod_level": 0,
+          "workgroups": 1
+        }
+      ],
+      "total_workgroups_per_cull": 2
+    },
+    "produce": {
+      "dispatches_per_frame": 1,
+      "grid": "static ceil(max_selected_draws/64) capacity grid; threads beyond GPU selected count early-out",
+      "work_item_capacity": 5,
+      "workgroup_size": 64,
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    "total_compute_dispatches_per_frame": 8,
+    "visbuf": {
+      "clear_workgroups": [
+        2400,
+        1,
+        1
+      ],
+      "composite_instances": 1,
+      "composite_vertices": 3,
+      "finalize_workgroups": [
+        1,
+        1,
+        1
+      ],
+      "hw_fallback_args_readback": [
+        0,
+        0,
+        1
+      ],
+      "hw_fallback_indirect": true,
+      "raster_args_readback": [
+        4,
+        1,
+        1
+      ],
+      "raster_indirect": true,
+      "raster_workgroups_capacity_grid": [
+        5,
+        1,
+        1
+      ],
+      "shade_workgroups": [
+        64,
+        38,
+        1
+      ]
+    }
+  },
+  "legacy_control": {
+    "both_pixels": 25099,
+    "coverage_iou_vs_legacy": 0.9998406564952396,
+    "depth_mean_abs_ndc": 2.005975689753683e-6,
+    "depth_p95_abs_ndc": 0.00000423193,
+    "note": "the hierarchical cut selects its own LODs (see selected_clusters_by_lod), so coverage/depth vs the flat LOD0 legacy control are reported, not required equal",
+    "only_gpu_driven_pixels": 1,
+    "only_legacy_pixels": 3,
+    "path": "Viewport3dResidentState::render_legacy_control_frame (UnifiedSceneRenderer, uncompressed HardwareDrawItem3D)",
+    "used_hardware_gpu": true
+  },
+  "limits": [
+    "Headless egui editor-UI capture; no on-screen desktop window was opened/screenshotted.",
+    "This new mode presents through the editor's existing CPU presentation copy (bridge texture -> ColorImage -> egui TextureHandle); zero-copy egui present is not wired for this mode.",
+    "Single shared DAG geometry per view: all viewport draw items must have identical vertex/index data (then each draw item is one instance). Multi-mesh hierarchy traversal is not implemented by NaniteClusterHierarchyCullerGpu.",
+    "Hierarchy cull dispatch grid is the static per-level frontier capacity, not indirect; the produce pass uses its static capacity grid with GPU early-out; only the SW raster dispatch is GPU-count indirect.",
+    "No Hi-Z occlusion, no streaming, no skinning, no GPU frame time (host encode+submit wall only).",
+    "Sphere pole-cap winding issue inherited from the source primitive: both visbuf and legacy controls cull those caps.",
+    "Verification readbacks (cull selection, produced work items, frame, composite texture) happen after the frame loop and steady window; they are not part of the draw path.",
+    "T-01 remains open (no 1M-triangle gate / second backend / frame-time parity)."
+  ],
+  "mode": "ENGINE R&D / Track X / Wave J G3s (GPU-driven hierarchical visbuf editor main view)",
+  "oracle": {
+    "all_exact": true,
+    "composite_texture_equals_output_frame": true,
+    "covered_fraction_gpu": 0.16341145833333334,
+    "covered_pixels_gpu": 25100,
+    "covered_pixels_oracle": 25100,
+    "cpu_oracle_built_from": "verification-only readbacks: sorted (instance, cluster) keys -> TesseraDagVisBufSelection::from_dag_selection_with_options -> HardwareCompressedVisBufPipeline::execute",
+    "depth_hash_gpu": "0xd6d02c51870361a7",
+    "depth_hash_oracle": "0xd6d02c51870361a7",
+    "depth_mismatch_pixels": 0,
+    "identity_hash_gpu": "0x091950b8011483d1",
+    "identity_hash_oracle": "0x091950b8011483d1",
+    "identity_mismatch_pixels": 0,
+    "oracle_clusters_per_lod": [
+      4,
+      0
+    ],
+    "oracle_index_count": 504,
+    "oracle_selected_clusters": 4,
+    "raw_payload_equal": true,
+    "raw_work_item_indices_equal": true,
+    "rgba8_hash_gpu": "0x0b5bdccf64de7fe1",
+    "rgba8_hash_oracle": "0x0b5bdccf64de7fe1",
+    "rgba8_mismatch_pixels": 0,
+    "sw_clusters_equal": true,
+    "sw_triangles_equal": true
+  },
+  "scene": {
+    "camera": {
+      "aspect_ratio": 1.7066667,
+      "eye": [
+        2.7213473,
+        1.0343207,
+        -1.9427943
+      ],
+      "far": 1000.0,
+      "fov_y_radians": 0.9075712,
+      "near": 0.1,
+      "view_proj_cols": [
+        -0.43103832,
+        -1.0588719,
+        -0.7776052,
+        -0.7775275,
+        -0.62043273,
+        1.6478516,
+        -0.2955496,
+        -0.29552007,
+        -0.9340826,
+        -0.60590595,
+        0.5551396,
+        0.55508417,
+        7.234279e-7,
+        4.557467e-7,
+        3.4003394,
+        3.4999998
+      ]
+    },
+    "counts": {
+      "dag_clusters": 5,
+      "dag_clusters_per_lod": [
+        4,
+        1
+      ],
+      "dag_edges": 4,
+      "dag_leaves": 4,
+      "dag_lod_count": 2,
+      "dag_roots": 1,
+      "dag_total_cluster_triangles": 296,
+      "dag_triangles_per_lod": [
+        168,
+        128
+      ],
+      "draw_items": 1,
+      "instances": 1,
+      "source_triangles": 168,
+      "source_vertices": 504
+    },
+    "dag": {
+      "builder": "ClusterDagBuilder::try_build_with_diagnostics(ClusterBuildConfig::default(), editor mesh positions/normals/uvs/indices)",
+      "diagnostics": {
+        "groups_attempted": 1,
+        "groups_simplified": 1,
+        "pair_fallback_groups": 0,
+        "pair_fallbacks_simplified": 0,
+        "parent_links": 4,
+        "pass_through_parents": 0
+      },
+      "stats_cluster_count": 5,
+      "stats_edge_count": 4,
+      "stats_leaf_count": 4,
+      "stats_leaves_by_lod": [
+        4,
+        0
+      ],
+      "stats_max_children_per_parent": 4,
+      "stats_nodes_by_lod": [
+        4,
+        1
+      ],
+      "stats_root_count": 1,
+      "stats_roots_by_lod": [
+        0,
+        1
+      ],
+      "validated": true
+    },
+    "draw_only_frames": 19,
+    "frames_rendered": 25,
+    "height": 300,
+    "identity_pool": {
+      "compressed_geometry_bytes": 10336,
+      "compression_ratio": 2.9907120743034055,
+      "equivalent_uncompressed_bytes": 30912,
+      "global_grid_snap_exponent": -12,
+      "headers": 5,
+      "index_words": 224,
+      "note": "static geometry asset: every DAG cluster at every LOD encoded once (identity indexed); the CPU work-item list returned by the bridge was discarded, never uploaded",
+      "profile": "HighPrecision16B",
+      "uncompressed_vertex_buffer_bytes": 0,
+      "vertex_words": 2280
+    },
+    "mesh_source": "foreplay_polyamour::primitive_uv_sphere(1.0, 12, 8) via viewport_3d::resolve_node_hardware_draw_item",
+    "node": "TesseraGpuDrivenSphere (MeshInstance3D, polyamour_primitive = Sphere)",
+    "presentation_readbacks": 6,
+    "scene_digest": 18338932727357898925,
+    "ui_frames": 6,
+    "view_builds": 1,
+    "viewport_draw_items": 1,
+    "width": 512
+  },
+  "schema": "foreplay.tessera_gpu_driven_mainview.v1",
+  "selection": {
+    "cpu_selected_ids_uploaded": 0,
+    "cull_overflow": 0,
+    "cull_selected_count": 4,
+    "frontier_len": [
+      4,
+      1
+    ],
+    "nodes_visited": 5,
+    "produce_pass_reads": "culler visible_draws + atomic cull_state buffers directly (GPU)",
+    "produced_count": 4,
+    "produced_overflow": 0,
+    "produced_work_items_match_readback_visible_records_slot_for_slot": true,
+    "raster_dispatch_args": [
+      4,
+      1,
+      1
+    ],
+    "selected_clusters_by_lod": [
+      4,
+      0
+    ],
+    "selected_triangles": 168
+  },
+  "steady_state": {
+    "cpu_encode_submit": {
+      "max_ms": 68.78137500000001,
+      "median_ms": 14.250375,
+      "min_ms": 1.4569999999999999,
+      "p95_ms": 68.78137500000001,
+      "samples": 16,
+      "what": "host wall around encode+submit of one GPU-driven frame (cull + produce + clear + indirect raster + finalize + indirect HW fallback + shade + composite); NOT GPU frame time"
+    },
+    "hal_delta": {
+      "bind_group_layouts": 0,
+      "bind_groups": 0,
+      "buffer_memory": 0,
+      "buffers": 0,
+      "command_encoders": 0,
+      "compute_pipelines": 0,
+      "memory_allocations": 0,
+      "pipeline_layouts": 0,
+      "render_pipelines": 0,
+      "shader_modules": 0,
+      "texture_memory": 0,
+      "texture_views": 0,
+      "textures": 0
+    },
+    "measured_frames": 16,
+    "mode": "render_frame_gpu_only (GPU-driven draw path only; no presentation copy, no readbacks)",
+    "readbacks_in_window": 0,
+    "resource_delta_sum": 0,
+    "warmup_frames": 3,
+    "zero_resource_allocations": true
+  },
+  "t01_closed": false,
+  "validation": {
+    "creation_error": null,
+    "creation_scope_popped": true,
+    "per_frame_error": null,
+    "per_frame_scopes": 24,
+    "pixel_error_threshold": 1.0,
+    "whole_loop_error": null
+  }
+}

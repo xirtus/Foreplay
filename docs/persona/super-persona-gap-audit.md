@@ -1,8 +1,8 @@
 # Super Persona gap audit
 
-**Snapshot:** 2026-12-22 **02:18 CST**, round-56 status refresh (after G7
-round56 criterion-clarification receipt,gate still3/4;round55 G4 eye maps still
-3/4;no candidate;G6 2/4;G5 1/4). This
+**Snapshot:** 2026-12-22 **02:20 CST**, round-57 status refresh (no new gate
+receipt;round56 G7-2 distance criteria remain current;G7 gate unchanged3/4;
+G4 round55 eye maps still3/4;no candidate;G6 2/4;G5 1/4). This
 is the gap register for [super-persona.md](super-persona.md);
 [super-persona-status.md](super-persona-status.md) is the one-page state.
 Counts are reported evidence; this docs-only refresh did not re-run suites.

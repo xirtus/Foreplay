@@ -1451,10 +1451,31 @@ struct HwRenderFragmentOutput {
     @location(2) work_item: u32,
 };
 
-// Hardware coverage attachments: depth bits, VisBuffer payload, work-item index.
-@group(1) @binding(0) var hw_render_depth_tex: texture_2d<u32>;
-@group(1) @binding(1) var hw_render_payload_tex: texture_2d<u32>;
-@group(1) @binding(2) var hw_render_work_item_tex: texture_2d<u32>;
+// Read-only view of the routing header + `hw_cluster_queue` (same bytes as
+// `GpuCompressedRoutingBuffer`, but without atomics so the vertex stage needs no
+// VERTEX_WRITABLE_STORAGE feature). Bound at group(1) binding 0 for the RenderPass pipeline.
+struct HwQueueReadView {
+    hw_vertex_count: u32,
+    hw_instance_count: u32,
+    hw_first_vertex: u32,
+    hw_first_instance: u32,
+    sw_clusters_count: u32,
+    hw_clusters_count: u32,
+    sw_triangles_count: u32,
+    hw_triangles_count: u32,
+    sw_pixels_written: u32,
+    culled_triangles_count: u32,
+    contested_pixels_count: u32,
+    hw_queue_overflow_count: u32,
+    hw_cluster_queue: array<u32>,
+};
+@group(1) @binding(0) var<storage, read> hw_queue: HwQueueReadView;
+
+// Hardware coverage attachments (merge compute pass, group(1) bindings 1..3): depth bits,
+// VisBuffer payload, work-item index.
+@group(1) @binding(1) var hw_render_depth_tex: texture_2d<u32>;
+@group(1) @binding(2) var hw_render_payload_tex: texture_2d<u32>;
+@group(1) @binding(3) var hw_render_work_item_tex: texture_2d<u32>;
 
 @vertex
 fn vs_compressed_hw_cluster(
@@ -1471,7 +1492,7 @@ fn vs_compressed_hw_cluster(
 
     // DrawIndirectArgs.instance_count is min(hw_clusters_count, capacity): one instance = one
     // queued cluster slot. DrawIndirectArgs.vertex_count is max_cluster_tris * 3.
-    let work_item_idx = routing_buf.hw_cluster_queue[slot];
+    let work_item_idx = hw_queue.hw_cluster_queue[slot];
     let item = work_items[work_item_idx];
     let header = cluster_headers[item.cluster_id];
     let tri_local = vertex_index / 3u;
@@ -1482,10 +1503,6 @@ fn vs_compressed_hw_cluster(
     let omm_empty = omm_enabled && item._pad0 == 0u && item._pad1 == 0u;
     if (tri_local >= tri_count || omm_empty) {
         return out;
-    }
-
-    if (corner == 0u) {
-        atomicAdd(&hw_queue_counters[2], 1u);
     }
 
     let tri_idx = unpack_cluster_triangle_indices(header, tri_local);
@@ -1558,9 +1575,12 @@ fn cs_compressed_hw_render_pass_merge(@builtin(global_invocation_id) gid: vec3<u
         );
         atomicStore(&hw_queue_counters[0], hw_active);
         atomicStore(&hw_queue_counters[1], atomicLoad(&routing_buf.hw_triangles_count));
+        // RenderPass: triangles submitted to the vertex shader / hardware rasterizer (the
+        // compute fallback's "rasterized" count instead counts triangles surviving clipping).
+        atomicStore(&hw_queue_counters[2], atomicLoad(&routing_buf.hw_triangles_count));
     }
     let coord = vec2<i32>(i32(idx % w_u), i32(idx / w_u));
-    let hw_depth = textureLoad(hw_render_depth_tex, coord, 0);
+    let hw_depth = textureLoad(hw_render_depth_tex, coord, 0).x;
     if (hw_depth == 0u) {
         return;
     }
@@ -1569,11 +1589,11 @@ fn cs_compressed_hw_render_pass_merge(@builtin(global_invocation_id) gid: vec3<u
         atomicStore(&screen_depth_atomic[idx], hw_depth);
         atomicStore(
             &screen_payload_atomic[idx],
-            textureLoad(hw_render_payload_tex, coord, 0),
+            textureLoad(hw_render_payload_tex, coord, 0).x,
         );
         atomicStore(
             &screen_work_item_atomic[idx],
-            textureLoad(hw_render_work_item_tex, coord, 0),
+            textureLoad(hw_render_work_item_tex, coord, 0).x,
         );
         atomicAdd(&hw_queue_counters[3], 1u);
         if (sw_depth != 0u) {
@@ -2406,13 +2426,10 @@ impl HardwareCompressedVisBufPipeline {
             count: None,
         };
 
-        // The G3p vertex-pulling RenderPass shares the *same* bind group as the compute
-        // rasterizer, so every entry's visibility must include VERTEX (and FRAGMENT for the
-        // shared `cs_compressed_hw_render_pass_merge` compute pipeline). wgpu requires exact
-        // visibility equality between a bind group's layout and the pipeline's layout.
-        let all_stages = wgpu::ShaderStages::COMPUTE
-            | wgpu::ShaderStages::VERTEX
-            | wgpu::ShaderStages::FRAGMENT;
+        // Compute-only visibility. The G3p vertex-pulling RenderPass uses its own read-only
+        // `hw_render_bgl` (a read-write storage entry visible to VERTEX would require the
+        // VERTEX_WRITABLE_STORAGE feature; the G3j fallback and the merge pass are compute).
+        let all_stages = wgpu::ShaderStages::COMPUTE;
         let raster_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("nanite_compressed_raster_bgl"),
             entries: &[
@@ -2883,6 +2900,15 @@ impl HardwareCompressedVisBufPipeline {
                 width,
                 height,
                 &self.raster_bgl,
+                &raster_uniform_buf,
+                [
+                    &items_buf,
+                    &headers_buf,
+                    &packed_verts_buf,
+                    &packed_idxs_buf,
+                    &insts_buf,
+                ],
+                &routing_buf,
             )),
         };
 
@@ -3116,6 +3142,8 @@ impl HardwareCompressedVisBufPipeline {
 struct HwRenderPassState {
     render_pipeline: wgpu::RenderPipeline,
     merge_pipeline: wgpu::ComputePipeline,
+    hw_render_bg: wgpu::BindGroup,
+    hw_queue_bg: wgpu::BindGroup,
     merge_texture_bg: wgpu::BindGroup,
     _depth_texture: wgpu::Texture,
     depth_view: wgpu::TextureView,
@@ -3131,6 +3159,9 @@ impl HwRenderPassState {
         width: u32,
         height: u32,
         raster_bgl: &wgpu::BindGroupLayout,
+        raster_uniform_buf: &wgpu::Buffer,
+        raster_bindings_1_to_5: [&wgpu::Buffer; 5],
+        routing_buf: &wgpu::Buffer,
     ) -> Self {
         // Reuse the whole SW raster WGSL module (bindings, compressed decode helpers, deform,
         // OMM, payload packing) and append the vertex-pulling / merge entry points.
@@ -3141,9 +3172,131 @@ impl HwRenderPassState {
             ),
         });
 
+        // The vertex-pulling RenderPass reads the same buffers as the compute rasterizer but
+        // only through read-only storage / uniform bindings. Using the compute raster BGL
+        // directly would make its read-write entries visible to VERTEX, which requires the
+        // VERTEX_WRITABLE_STORAGE feature; a dedicated read-only layout needs no feature.
+        let vertex_only = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
+        let hw_render_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nanite_compressed_hw_render_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: vertex_only,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: vertex_only,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: vertex_only,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: vertex_only,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: vertex_only,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: vertex_only,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let hw_queue_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nanite_compressed_hw_render_queue_bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let hw_render_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_compressed_hw_render_bg"),
+            layout: &hw_render_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: raster_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: raster_bindings_1_to_5[0].as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: raster_bindings_1_to_5[1].as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: raster_bindings_1_to_5[2].as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: raster_bindings_1_to_5[3].as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: raster_bindings_1_to_5[4].as_entire_binding(),
+                },
+            ],
+        });
+        let hw_queue_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_compressed_hw_render_queue_bg"),
+            layout: &hw_queue_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: routing_buf.as_entire_binding(),
+            }],
+        });
+
         let render_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("nanite_compressed_hw_render_pass_pl"),
-            bind_group_layouts: &[Some(raster_bgl)],
+            bind_group_layouts: &[Some(&hw_render_bgl), Some(&hw_queue_bgl)],
             immediate_size: 0,
         });
         let color_target = || {
@@ -3230,7 +3383,8 @@ impl HwRenderPassState {
 
         let merge_texture_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("nanite_compressed_hw_render_merge_texture_bgl"),
-            entries: &[0u32, 1, 2].map(|binding| wgpu::BindGroupLayoutEntry {
+            // Bindings 1..3: binding 0 of group(1) is the vertex-stage read-only routing view.
+            entries: &[1u32, 2, 3].map(|binding| wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: wgpu::ShaderStages::COMPUTE,
                 ty: wgpu::BindingType::Texture {
@@ -3246,15 +3400,15 @@ impl HwRenderPassState {
             layout: &merge_texture_bgl,
             entries: &[
                 wgpu::BindGroupEntry {
-                    binding: 0,
+                    binding: 1,
                     resource: wgpu::BindingResource::TextureView(&color_views[0]),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 1,
+                    binding: 2,
                     resource: wgpu::BindingResource::TextureView(&color_views[1]),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 2,
+                    binding: 3,
                     resource: wgpu::BindingResource::TextureView(&color_views[2]),
                 },
             ],
@@ -3283,6 +3437,8 @@ impl HwRenderPassState {
         Self {
             render_pipeline,
             merge_pipeline,
+            hw_render_bg,
+            hw_queue_bg,
             merge_texture_bg,
             _depth_texture: depth_texture,
             depth_view,
@@ -3366,7 +3522,8 @@ impl HwRenderPassState {
                 multiview_mask: None,
             });
             pass.set_pipeline(&self.render_pipeline);
-            pass.set_bind_group(0, raster_bg, &[]);
+            pass.set_bind_group(0, &self.hw_render_bg, &[]);
+            pass.set_bind_group(1, &self.hw_queue_bg, &[]);
             pass.draw_indirect(&self.draw_indirect_buf, 0);
         }
         {
@@ -4329,6 +4486,15 @@ impl HardwareCompressedVisBufRenderer {
                 self.width,
                 self.height,
                 &self.pipeline.raster_bgl,
+                &self.raster_uniform_buf,
+                [
+                    &self.items_buf,
+                    &self.headers_buf,
+                    &self.packed_verts_buf,
+                    &self.packed_idxs_buf,
+                    &self.insts_buf,
+                ],
+                &self.routing_buf,
             ));
         }
     }
@@ -6235,6 +6401,7 @@ mod tests {
         let mut only_fallback = 0usize;
         let mut payload_equal = 0usize;
         let mut payload_diff = 0usize;
+        let mut work_item_diff = 0usize;
         let mut depth_abs_sum = 0.0f64;
         let mut depth_max = 0.0f32;
         for i in 0..total {
@@ -6247,6 +6414,9 @@ mod tests {
                         payload_equal += 1;
                     } else {
                         payload_diff += 1;
+                    }
+                    if hw.work_item_indices[i] != fallback.work_item_indices[i] {
+                        work_item_diff += 1;
                     }
                     let d = (f32::from_bits(hw.depth_bits[i]) - f32::from_bits(fallback.depth_bits[i])).abs();
                     depth_abs_sum += d as f64;
@@ -6275,6 +6445,9 @@ mod tests {
             payload_diff, 0,
             "RenderPass and compute fallback disagree on VisBuffer payloads"
         );
-        assert_eq!(hw.work_item_indices, fallback.work_item_indices);
+        assert_eq!(
+            work_item_diff, 0,
+            "RenderPass and compute fallback disagree on the covered pixels' work-item index"
+        );
     }
 }
