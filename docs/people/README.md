@@ -50,7 +50,9 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
 
 `Person::mesh` replaces the scan's smooth gloves with hands that have knuckles, tendons and nails
 (`Person::real_hands`, on by default; turn it off for far crowds). Set `Outfit::barefoot` for feet with
-real toes instead of shoes. Both ride on the body, so they fit every shape and pose. They come from
+real toes instead of shoes. Both ride on the body, so they fit every shape and pose.
+The fingers bend with Genny's finger bones: every built-in motion has relaxed hands, and
+`motion::curl_fingers(&mut pose, amount)` closes them (1 = a loose fist). They come from
 Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook_hands_feet`, then
 `scripts/people/cook_hands_feet.py`, which writes `crates/foreplay-people/data/hands_feet.fphf`.
 
@@ -58,12 +60,12 @@ Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook
 - Eyeballs, lashes and brows come from Persona (`people_face`); the game crowd draw path does not use
   them yet. No teeth or tongue.
 - No real hair, clothes, or textures yet: `skin_albedo` is a flat tone stand-in for Matsynth skin.
-- Fingers follow one Genny carpal bone, so hands stay open in every pose.
 - Face muscles are a linear control layer on learned shapes; a physical face-muscle simulation is next.
 
 ## In games
 - `fpkit new` projects get plugin `persona-people` (tag `sandbox`); the island showcase then turns its
-  passers-by into Persona people (`play/crowd.rs`, `Crowd::use_persona_people`). Without a plugin
+  passers-by into Persona people (`play/crowd.rs`, `Crowd::use_persona_people`) and the player into
+  one of the cast (`play/people.rs`: `PLAYER`, `TOWN`). Without a plugin
   list the showcase keeps its imported townsfolk models.
 - Standalone copy (GPL-3, with the GPU tissue solver as `genny-tissue`): github.com/xirtus/genny.
 
@@ -78,11 +80,14 @@ let rosa = cast_person(cast_member("Rosa").unwrap())?;   // a posable `Person`
 ```
 
 The "cavepeople" set: Rosa, Marina, Violet, Lime, Peony, Azure, Jade (women), Basil, Sol, Cobalt, Clover, Amber,
-Ember (men). `people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else: each
-person mixes two of the `FACE_LOOKS` (soft, striking; strong, lean, rugged) and adds their own
-variation. That table is the only place that sets the style of generated faces, so a look can be
-changed or removed there without touching code. The looks are slider values on our own head; no
-outside mesh, texture or morph data is in them.
+Ember (men), are soft and cartoonish on purpose. The "first real" set (`FIRST_REAL`: Iris, Freya, Naomi,
+Mei, Alma, Wren, Marco, Theo, Kofi, Jun, Dorian, Ellis) is the first true-to-life generation, kept as it is.
+The "real" set (`REAL`: Nova, Sky, Amara, Yuki, Luca, Finn, Kwame, Ren) is the newest: wider eyes with a low
+inner corner, clustered lashes, and each person's own brows, features and make-up (their `Groom`).
+
+`people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else: each person mixes the two
+`face_form::REAL_FORMS` of their sex and adds their own variation and brows. The forms are weights of our own
+learned head plus `FaceSculpt` slider values; no outside mesh, texture or morph data is in them.
 
 See a face in the portrait renderer (`--cast NAME`, `--person SEED [--expr smile]` or `--look NAME`):
 

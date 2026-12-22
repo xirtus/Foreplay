@@ -186,6 +186,7 @@ impl SopPresetTemplate {
                 SopOp::AutoUv {
                     scale: 1.0,
                     padding: 0.04,
+                    mode: Default::default(),
                 },
             ),
             Self::PolyReduceHalf => (
@@ -376,6 +377,7 @@ fn build_default_sop_and_fhda() -> (
         SopOp::AutoUv {
             scale: 1.0,
             padding: 0.04,
+            mode: Default::default(),
         },
     );
 
@@ -591,11 +593,17 @@ fn count_ast_ops(stmts: &[Stmt]) -> usize {
                 body,
             } => {
                 total += 1
-                    + count_ast_ops(&[*init.clone()])
+                    + count_ast_ops(init)
                     + count_expr(cond)
-                    + count_ast_ops(&[*step.clone()])
+                    + count_ast_ops(step)
                     + count_ast_ops(body);
             }
+            Stmt::Block(body) | Stmt::Group(body) | Stmt::Function { body, .. } => {
+                total += count_ast_ops(body);
+            }
+            Stmt::Break | Stmt::Continue => total += 1,
+            Stmt::Return(value) => total += 1 + value.as_ref().map_or(0, count_expr),
+            Stmt::At { .. } => {}
             Stmt::ExprStmt(e) => total += count_expr(e),
         }
     }
@@ -1325,8 +1333,7 @@ fn render_sop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         let is_cached = app
             .mandala_graph_state
             .sop_cache
-            .entries
-            .contains_key(&merkle);
+            .contains(&merkle);
 
         let border_col = if node.flags.display {
             CHROMA_GOLD_POLYAMOUR

@@ -25,7 +25,9 @@
 //!
 //! All kernels are deterministic: ordered containers only, no hashing, no threads.
 
-use crate::geo_detail::{AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, GeoPrimKind};
+use crate::geo_detail::{
+    AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, GeoPrimKind, GroupDomain,
+};
 use bevy_math::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -563,6 +565,18 @@ fn station_attrs(
             lerp_column(d, di, s, a, b, st.t, rule);
         }
     }
+    let near = if st.t < 0.5 { a } else { b };
+    for (name, grp) in &src.point_groups {
+        out.set_group_member(GroupDomain::Point, name, di, grp.contains(near));
+    }
+}
+
+/// Gives output primitive `prim` the primitive groups of the curve it was made from.
+fn curve_groups(out: &mut GeoDetail, src: &GeoDetail, curve: &SourceCurve, prim: usize) {
+    for (name, grp) in &src.prim_groups {
+        let member = grp.contains(curve.prim as usize);
+        out.set_group_member(GroupDomain::Prim, name, prim, member);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -633,6 +647,7 @@ pub fn resample(src: &GeoDetail, p: &ResampleParams) -> GeoDetail {
                 d.copy_from(prim, s, curve.prim as usize);
             }
         }
+        curve_groups(&mut out, src, &curve, prim);
     }
     out
 }
@@ -1163,6 +1178,7 @@ pub fn sweep(
                     d.copy_from(prim, s, curve.prim as usize);
                 }
             }
+            curve_groups(&mut out, spine, &curve, prim);
             if let Some(AttrColumn::U32(c)) = out.prim_attrs.get_mut("smooth") {
                 c.set(prim, u32::from(smooth && !g.cap_prims.contains(&prim)));
             }

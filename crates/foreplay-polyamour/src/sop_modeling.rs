@@ -316,7 +316,7 @@ pub(crate) fn half_edges(polys: &[Poly]) -> HalfEdges {
     he
 }
 
-fn single(he: &HalfEdges, a: u32, b: u32) -> Option<(usize, usize)> {
+pub(crate) fn single(he: &HalfEdges, a: u32, b: u32) -> Option<(usize, usize)> {
     match he.get(&(a, b)) {
         Some(v) if v.len() == 1 => Some(v[0]),
         _ => None,
@@ -324,12 +324,12 @@ fn single(he: &HalfEdges, a: u32, b: u32) -> Option<(usize, usize)> {
 }
 
 /// An edge is manifold when it has exactly one half-edge in each direction.
-fn is_manifold_edge(he: &HalfEdges, a: u32, b: u32) -> bool {
+pub(crate) fn is_manifold_edge(he: &HalfEdges, a: u32, b: u32) -> bool {
     single(he, a, b).is_some() && single(he, b, a).is_some()
 }
 
 /// Corners of each point: point -> sorted list of `(poly, corner)`.
-fn point_corners(polys: &[Poly], point_count: usize) -> Vec<Vec<(usize, usize)>> {
+pub(crate) fn point_corners(polys: &[Poly], point_count: usize) -> Vec<Vec<(usize, usize)>> {
     let mut out = vec![Vec::new(); point_count];
     for (pi, poly) in polys.iter().enumerate() {
         for (c, &p) in poly.pts.iter().enumerate() {
@@ -430,7 +430,7 @@ fn group_points(geo: &GeoDetail, name: &Option<String>) -> Option<BTreeSet<u32>>
     )
 }
 
-fn group_prims(geo: &GeoDetail, name: &Option<String>) -> Option<BTreeSet<u32>> {
+pub(crate) fn group_prims(geo: &GeoDetail, name: &Option<String>) -> Option<BTreeSet<u32>> {
     let name = name.as_ref()?;
     Some(
         geo.prim_groups
@@ -440,7 +440,7 @@ fn group_prims(geo: &GeoDetail, name: &Option<String>) -> Option<BTreeSet<u32>> 
     )
 }
 
-fn point_f32(geo: &GeoDetail, name: &str, pt: u32) -> Option<f32> {
+pub(crate) fn point_f32(geo: &GeoDetail, name: &str, pt: u32) -> Option<f32> {
     match geo.point_attrs.get(name)? {
         AttrColumn::F32(c) => c.get(pt as usize),
         AttrColumn::I32(c) => c.get(pt as usize).map(|v| v as f32),
@@ -481,23 +481,43 @@ impl Blend {
         }
     }
 
-    pub(crate) fn weighted(dom: u32, items: &[(u32, f32)]) -> Self {
-        let mut map = BTreeMap::new();
-        for &(i, w) in items {
-            *map.entry(i).or_insert(0.0f64) += w as f64;
+    /// Same result as [`Self::from_map`] on the summed weights, without building a map.
+    fn from_sorted(dom: u32, w: &[(u32, f64)]) -> Self {
+        let total: f64 = w.iter().map(|x| x.1).sum();
+        let norm = if total.abs() > 1e-12 { total } else { 1.0 };
+        let mut out = Vec::with_capacity(w.len());
+        out.extend(
+            w.iter()
+                .filter(|(_, w)| w.abs() > 1e-12)
+                .map(|&(i, w)| (i, (w / norm) as f32)),
+        );
+        Self { dom, w: out }
+    }
+
+    fn accumulate(acc: &mut Vec<(u32, f64)>, i: u32, w: f64) {
+        match acc.binary_search_by_key(&i, |x| x.0) {
+            Ok(k) => acc[k].1 += w,
+            Err(k) => acc.insert(k, (i, w)),
         }
-        Self::from_map(dom, &map)
+    }
+
+    pub(crate) fn weighted(dom: u32, items: &[(u32, f32)]) -> Self {
+        let mut acc = Vec::with_capacity(items.len());
+        for &(i, w) in items {
+            Self::accumulate(&mut acc, i, w as f64);
+        }
+        Self::from_sorted(dom, &acc)
     }
 
     pub(crate) fn lerp(a: &Blend, b: &Blend, t: f32) -> Blend {
-        let mut map = BTreeMap::new();
+        let mut acc = Vec::with_capacity(a.w.len() + b.w.len());
         for &(i, w) in &a.w {
-            *map.entry(i).or_insert(0.0f64) += (w * (1.0 - t)) as f64;
+            Self::accumulate(&mut acc, i, (w * (1.0 - t)) as f64);
         }
         for &(i, w) in &b.w {
-            *map.entry(i).or_insert(0.0f64) += (w * t) as f64;
+            Self::accumulate(&mut acc, i, (w * t) as f64);
         }
-        Self::from_map(if t < 0.5 { a.dom } else { b.dom }, &map)
+        Self::from_sorted(if t < 0.5 { a.dom } else { b.dom }, &acc)
     }
 }
 
@@ -632,20 +652,25 @@ impl<'a> Build<'a> {
 
     /// Tags every edge of a polygon carrying `tag` that is shared with a polygon that does not.
     pub(crate) fn tag_border_edges(&mut self, poly_tags: &[&str], edge_tag: &str) {
-        let mut owner: BTreeMap<(u32, u32), bool> = BTreeMap::new();
+        // (edge, tagged) in polygon order; after the stable sort the last user of an edge wins
+        let mut owner: Vec<((u32, u32), bool)> = Vec::new();
         for poly in &self.polys {
             let Some(pts) = &poly.pts else { continue };
             let tagged = poly.tags.iter().any(|t| poly_tags.contains(&t.as_str()));
             let n = pts.len();
             for i in 0..n {
-                owner.insert((pts[i], pts[(i + 1) % n]), tagged);
+                owner.push(((pts[i], pts[(i + 1) % n]), tagged));
             }
         }
+        owner.sort_by_key(|o| o.0);
+        owner.reverse();
+        owner.dedup_by_key(|o| o.0);
+        owner.reverse();
         let mut out = Vec::new();
-        for (&(a, b), &tagged) in &owner {
+        for &((a, b), tagged) in &owner {
             if tagged
-                && let Some(&other) = owner.get(&(b, a))
-                && !other
+                && let Ok(k) = owner.binary_search_by_key(&(b, a), |o| o.0)
+                && !owner[k].1
             {
                 out.push((edge_tag.to_string(), a.min(b), a.max(b)));
             }
@@ -847,24 +872,26 @@ fn emit(build: Build<'_>) -> (GeoDetail, EmitDelta) {
 
     // ---- points ----
     let point_attr_names: Vec<String> = out.point_attrs.keys().cloned().collect();
-    for &bi in &kept {
-        let np = &build.pts[bi];
-        let idx = out.add_point(Vec3::ZERO) as usize;
-        for name in &point_attr_names {
-            let (Some(scol), Some(dcol)) =
-                (src.point_attrs.get(name), out.point_attrs.get_mut(name))
-            else {
-                continue;
-            };
-            let rule = src.get_attr_interp_rule(AttrDomain::Point, name);
-            let rule = if name == "P" {
-                AttrInterpRule::Lerp
-            } else {
-                rule
-            };
-            blend_into(dcol, idx, scol, &np.blend, rule);
+    for _ in &kept {
+        out.add_point(Vec3::ZERO);
+    }
+    for name in &point_attr_names {
+        let (Some(scol), Some(dcol)) = (src.point_attrs.get(name), out.point_attrs.get_mut(name))
+        else {
+            continue;
+        };
+        let rule = src.get_attr_interp_rule(AttrDomain::Point, name);
+        let rule = if name == "P" {
+            AttrInterpRule::Lerp
+        } else {
+            rule
+        };
+        for (idx, &bi) in kept.iter().enumerate() {
+            blend_into(dcol, idx, scol, &build.pts[bi].blend, rule);
         }
-        if let Some(p) = np.pos {
+    }
+    for (idx, &bi) in kept.iter().enumerate() {
+        if let Some(p) = build.pts[bi].pos {
             out.set_point_position(idx, p);
         }
     }
@@ -877,6 +904,8 @@ fn emit(build: Build<'_>) -> (GeoDetail, EmitDelta) {
         .cloned()
         .collect();
     let mut touched_prims = Vec::new();
+    // vertex weights are written per column after the topology exists
+    let mut corners: Vec<(usize, &NewPoly)> = Vec::new();
     for poly in &build.polys {
         match &poly.pts {
             Some(pts) => {
@@ -890,24 +919,7 @@ fn emit(build: Build<'_>) -> (GeoDetail, EmitDelta) {
                     GeoPrimKind::Polygon { vert_start, .. } => vert_start as usize,
                     _ => unreachable!(),
                 };
-                for (k, vb) in poly.vtx.iter().enumerate() {
-                    for name in &vertex_attr_names {
-                        let (Some(scol), Some(dcol)) =
-                            (src.vertex_attrs.get(name), out.vertex_attrs.get_mut(name))
-                        else {
-                            continue;
-                        };
-                        let rule = src.get_attr_interp_rule(AttrDomain::Vertex, name);
-                        blend_into(dcol, vstart + k, scol, vb, rule);
-                    }
-                }
-                if let Some(uvs) = &poly.uv_override
-                    && let Some(AttrColumn::Vec2(c)) = out.vertex_attrs.get_mut("uv0")
-                {
-                    for (k, uv) in uvs.iter().enumerate() {
-                        c.set(vstart + k, *uv);
-                    }
-                }
+                corners.push((vstart, poly));
                 if poly.touched {
                     touched_prims.push(prim);
                 }
@@ -939,7 +951,8 @@ fn emit(build: Build<'_>) -> (GeoDetail, EmitDelta) {
                 }
                 GeoPrimKind::Packed { packed_idx, .. } => {
                     if let Some(payload) = src.packed_payloads.get(packed_idx as usize) {
-                        out.add_packed_primitive(payload.clone());
+                        // Its point is an ordinary source point and is already kept.
+                        out.push_packed_primitive(payload.clone());
                     }
                 }
                 GeoPrimKind::Vdb { volume_idx } => {
@@ -950,9 +963,30 @@ fn emit(build: Build<'_>) -> (GeoDetail, EmitDelta) {
                 GeoPrimKind::Polygon { .. } => unreachable!(),
             },
         }
-        let prim = out.prim_count - 1;
-        for (name, scol) in &src.prim_attrs {
-            if let Some(dcol) = out.prim_attrs.get_mut(name) {
+    }
+    for name in &vertex_attr_names {
+        let (Some(scol), Some(dcol)) = (src.vertex_attrs.get(name), out.vertex_attrs.get_mut(name))
+        else {
+            continue;
+        };
+        let rule = src.get_attr_interp_rule(AttrDomain::Vertex, name);
+        for (vstart, poly) in &corners {
+            for (k, vb) in poly.vtx.iter().enumerate() {
+                blend_into(dcol, vstart + k, scol, vb, rule);
+            }
+        }
+    }
+    if let Some(AttrColumn::Vec2(c)) = out.vertex_attrs.get_mut("uv0") {
+        for (vstart, poly) in &corners {
+            for (k, uv) in poly.uv_override.iter().flatten().enumerate() {
+                c.set(vstart + k, *uv);
+            }
+        }
+    }
+    // every entry of `build.polys` makes one primitive, in order
+    for (name, scol) in &src.prim_attrs {
+        if let Some(dcol) = out.prim_attrs.get_mut(name) {
+            for (prim, poly) in build.polys.iter().enumerate() {
                 dcol.copy_from(prim, scol, poly.src_prim as usize);
             }
         }
@@ -1562,7 +1596,7 @@ pub fn poly_bevel(
     Ok(emit_topo(build))
 }
 
-fn dedup_cyclic(pts: &mut Vec<u32>, vtx: &mut Vec<Blend>) {
+pub(crate) fn dedup_cyclic(pts: &mut Vec<u32>, vtx: &mut Vec<Blend>) {
     let mut i = 0;
     while pts.len() > 1 && i < pts.len() {
         let j = (i + 1) % pts.len();

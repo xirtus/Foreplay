@@ -15,6 +15,11 @@ pub trait Ground {
     fn base(&self, x: f32, z: f32) -> f32 {
         self.surf(x, z) - self.depth(x, z)
     }
+    /// The firm level a building of radius `r` stands on at (x, z): bedrock, unless the stuff itself
+    /// carries it.
+    fn footing(&self, x: f32, z: f32, _r: f32) -> f32 {
+        self.base(x, z)
+    }
     /// How well it packs into a ball at (x, z), 0 (powder, dry sand) to 1 (packing snow, damp sand).
     fn packs(&self, x: f32, z: f32) -> f32;
     /// Take an ellipsoid of radii (rx, ry, rz) centred at (x, y, z), turned by `yaw`; returns kg.

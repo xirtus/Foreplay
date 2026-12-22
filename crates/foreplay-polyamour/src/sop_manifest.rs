@@ -26,8 +26,8 @@
 //!
 //! Licensed under `MPL-2.0`.
 
-use crate::geo_detail::AttrDomain;
-use crate::sop_dag::SopOp;
+use crate::geo_detail::{AttrDomain, GroupDomain};
+use crate::sop_dag::{CopyToPointsMode, SopOp};
 use crate::sop_topology_ops::{ConnectivityBy, PathCost};
 use crate::wrangle_vm::CompiledWrangle;
 use serde::{Deserialize, Serialize};
@@ -72,6 +72,24 @@ pub const SOP_OP_KINDS: &[&str] = &[
     "CurveAnimate",
     "BlendShapes",
     "SequenceBlend",
+    "ConvexDecompose",
+    "Bevel",
+    "Extrude",
+    "AutoSeam",
+    "UvFlatten",
+    "UvLayout",
+    "CornerNormals",
+    "AttrPromote",
+    "SurfaceTransfer",
+    "GroupConvert",
+    "Fuse",
+    "Clean",
+    "Measure",
+    "FitAlign",
+    "RestoreFit",
+    "InstanceCopy",
+    "ScatterAlign",
+    "ForEach",
 ];
 
 /// One input or output port.
@@ -186,6 +204,13 @@ pub enum InterpPolicy {
     Fresh,
 }
 
+/// A kind of custom data that reaches the output (see [`SopOpManifest::carries`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum CarriedData {
+    Attrs(AttrDomain),
+    Groups(GroupDomain),
+}
+
 /// Whether a GPU implementation exists and matches the CPU result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GpuParity {
@@ -225,11 +250,23 @@ pub struct SopOpManifest {
     pub cache_key_params: Vec<String>,
     pub cache_key_extra: Vec<CacheKeyInput>,
     pub interp: InterpPolicy,
+    /// Custom attributes and groups that survive, per input port. Whatever is not listed for an
+    /// input is dropped by the operator. A test cooks every operator against this list.
+    #[serde(default)]
+    pub carries: Vec<Vec<CarriedData>>,
     pub gpu: GpuParity,
     pub cost: CostClass,
 }
 
 impl SopOpManifest {
+    /// Custom data of input `port` that survives (extra ports of a list input follow the last).
+    pub fn carries_from(&self, port: usize) -> &[CarriedData] {
+        self.carries
+            .get(port)
+            .or(self.carries.last())
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// Domains the operator reads from (deduplicated, sorted).
     pub fn domains_read(&self) -> Vec<AttrDomain> {
         let mut d: Vec<_> = self.reads.iter().map(|a| a.domain).collect();
@@ -312,6 +349,31 @@ fn modeling_reads(extra: &[AttrAccess]) -> Vec<AttrAccess> {
     v
 }
 
+/// Curves rebuilt from curves: points, primitives and their groups, but no corner data.
+fn curve_carry() -> Vec<CarriedData> {
+    vec![
+        CarriedData::Attrs(Point),
+        CarriedData::Attrs(Prim),
+        CarriedData::Attrs(Detail),
+        CarriedData::Groups(GroupDomain::Point),
+        CarriedData::Groups(GroupDomain::Prim),
+    ]
+}
+
+/// Every kind of custom data a geometry can hold.
+pub(crate) fn carry_everything() -> Vec<CarriedData> {
+    use CarriedData::{Attrs, Groups};
+    vec![
+        Attrs(Point),
+        Attrs(Vertex),
+        Attrs(Prim),
+        Attrs(Detail),
+        Groups(GroupDomain::Point),
+        Groups(GroupDomain::Edge),
+        Groups(GroupDomain::Prim),
+    ]
+}
+
 fn all_domains() -> Vec<AttrAccess> {
     vec![
         AttrAccess::any(Point),
@@ -341,6 +403,20 @@ fn serialized_param_names(op: &SopOp) -> Vec<String> {
     };
     names.sort();
     names
+}
+
+/// Chart id and the numbers every UV node leaves behind.
+fn uv_chart_writes() -> Vec<AttrAccess> {
+    let mut w = vec![AttrAccess::named(
+        AttrDomain::Primitive,
+        crate::uv_chain::CHART_ATTR,
+    )];
+    w.extend(
+        crate::uv_chain::REPORT_ATTRS
+            .iter()
+            .map(|a| AttrAccess::named(AttrDomain::Detail, a)),
+    );
+    w
 }
 
 impl SopOp {
@@ -385,6 +461,147 @@ impl SopOp {
             SopOp::CurveAnimate(_) => "CurveAnimate",
             SopOp::BlendShapes(_) => "BlendShapes",
             SopOp::SequenceBlend(_) => "SequenceBlend",
+            SopOp::ConvexDecompose(_) => "ConvexDecompose",
+            SopOp::Bevel(_) => "Bevel",
+            SopOp::Extrude(_) => "Extrude",
+            SopOp::AutoSeam(_) => "AutoSeam",
+            SopOp::UvFlatten(_) => "UvFlatten",
+            SopOp::UvLayout(_) => "UvLayout",
+            SopOp::CornerNormals(_) => "CornerNormals",
+            SopOp::AttrPromote(_) => "AttrPromote",
+            SopOp::SurfaceTransfer(_) => "SurfaceTransfer",
+            SopOp::GroupConvert(_) => "GroupConvert",
+            SopOp::Fuse(_) => "Fuse",
+            SopOp::Clean(_) => "Clean",
+            SopOp::Measure(_) => "Measure",
+            SopOp::FitAlign(_) => "FitAlign",
+            SopOp::RestoreFit(_) => "RestoreFit",
+            SopOp::InstanceCopy(_) => "InstanceCopy",
+            SopOp::ScatterAlign(_) => "ScatterAlign",
+            SopOp::ForEach(_) => "ForEach",
+        }
+    }
+
+    /// Number of leading input ports that must be wired (equals the manifest's required ports;
+    /// cheap enough to ask on every cook).
+    pub fn required_inputs(&self) -> usize {
+        match self {
+            SopOp::InputPort { .. }
+            | SopOp::PrimitiveGen { .. }
+            | SopOp::Merge
+            | SopOp::RockForgeSop { .. }
+            | SopOp::RockRecipeSop { .. } => 0,
+            SopOp::BooleanCsg { .. }
+            | SopOp::CopyToPoints { .. }
+            | SopOp::VdbCombine { .. }
+            | SopOp::SurfaceTransfer(_)
+            | SopOp::InstanceCopy(_)
+            | SopOp::AttrTransfer { .. } => 2,
+            _ => 1,
+        }
+    }
+
+    /// Number of input ports, or `None` if the operator takes any number of wires.
+    pub fn max_inputs(&self) -> Option<usize> {
+        match self {
+            SopOp::Merge | SopOp::BlendShapes(_) | SopOp::SequenceBlend(_) => None,
+            SopOp::ConvertVdb {
+                transfer_attrs: true,
+            }
+            | SopOp::VoronoiFracture { .. }
+            | SopOp::Sweep(_)
+            | SopOp::FitAlign(_)
+            | SopOp::ScatterAlign(_)
+            | SopOp::SurfaceWalk(_) => Some(2),
+            SopOp::ForEach(_) => Some(crate::sop_foreach::FOREACH_INPUTS),
+            _ => Some(self.required_inputs()),
+        }
+    }
+
+    /// Custom data that survives, per input port ([`SopOpManifest::carries`]).
+    fn carries(&self) -> Vec<Vec<CarriedData>> {
+        use CarriedData::{Attrs, Groups};
+        let all = || {
+            vec![
+                Attrs(Point),
+                Attrs(Vertex),
+                Attrs(Prim),
+                Attrs(Detail),
+                Groups(GroupDomain::Point),
+                Groups(GroupDomain::Edge),
+                Groups(GroupDomain::Prim),
+            ]
+        };
+        // New points that sit on, or were picked from, the input's points.
+        let points = || vec![Attrs(Point), Attrs(Detail), Groups(GroupDomain::Point)];
+        let detail = || vec![Attrs(Detail)];
+        match self {
+            SopOp::InputPort { .. }
+            | SopOp::PrimitiveGen { .. }
+            | SopOp::RockForgeSop { .. }
+            | SopOp::RockRecipeSop { .. } => vec![],
+            SopOp::Merge | SopOp::BooleanCsg { .. } => vec![all(), all()],
+            SopOp::Transform { .. }
+            | SopOp::VdbAdvect { .. }
+            | SopOp::AttrWrangle { .. }
+            | SopOp::PolyReduceAttr { .. }
+            | SopOp::AutoUv { .. }
+            | SopOp::AutoSeam(_)
+            | SopOp::UvFlatten(_)
+            | SopOp::UvLayout(_)
+            | SopOp::Connectivity { .. }
+            | SopOp::PolyBevel(_)
+            | SopOp::PolyExtrude(_)
+            | SopOp::PolyBridge(_)
+            | SopOp::PolyFill(_)
+            | SopOp::Subdivide(_)
+            | SopOp::Remesh { .. }
+            | SopOp::SdfMorph { .. }
+            | SopOp::LoopCut(_)
+            | SopOp::Knife(_)
+            | SopOp::Bevel(_)
+            | SopOp::Extrude(_) => vec![all()],
+            // Input 1 only supplies the listed attributes, sites or blend values.
+            SopOp::AttrTransfer { .. }
+            | SopOp::VoronoiFracture { .. }
+            | SopOp::BlendShapes(_)
+            | SopOp::SequenceBlend(_) => vec![all(), vec![]],
+            SopOp::Scatter { .. } | SopOp::FindShortestPath { .. } => vec![points()],
+            SopOp::CopyToPoints { mode, .. } => match mode {
+                CopyToPointsMode::Realized => vec![all(), points()],
+                // The prototype keeps its own data inside the packed payload.
+                CopyToPointsMode::Packed(_) => vec![detail(), points()],
+            },
+            SopOp::Resample(_) => vec![curve_carry()],
+            SopOp::Sweep(_) => vec![curve_carry(), vec![]],
+            // Volumes hold distances only, so the surface data ends here.
+            SopOp::VdbFromPolygons { .. } | SopOp::ConvertVdbAdaptive { .. } => vec![detail()],
+            SopOp::VdbCombine { .. } => vec![detail(), vec![]],
+            SopOp::ConvertVdb { transfer_attrs } => {
+                let mut v = vec![detail()];
+                if *transfer_attrs {
+                    v.push(vec![Attrs(Point)]);
+                }
+                v
+            }
+            SopOp::RbdMaterialFracture { .. } | SopOp::Loft(_) | SopOp::CurveAnimate(_) => {
+                vec![detail()]
+            }
+            SopOp::SurfaceWalk(_) => vec![detail(), vec![]],
+            // Hull faces are new surface; ids and detail data are what still has meaning.
+            SopOp::ConvexDecompose(_) => vec![detail()],
+            SopOp::CornerNormals(_)
+            | SopOp::AttrPromote(_)
+            | SopOp::SurfaceTransfer(_)
+            | SopOp::GroupConvert(_)
+            | SopOp::Fuse(_)
+            | SopOp::Clean(_)
+            | SopOp::Measure(_)
+            | SopOp::FitAlign(_)
+            | SopOp::RestoreFit(_)
+            | SopOp::InstanceCopy(_)
+            | SopOp::ScatterAlign(_) => crate::sop_layout_ops::carries(self),
+            SopOp::ForEach(p) => p.carries(),
         }
     }
 
@@ -437,7 +654,7 @@ impl SopOp {
                     T::Adds,
                     false,
                     Halo::None,
-                    I::CanonicalOnly,
+                    I::CopySource,
                     G::CpuOnly,
                     C::Linear,
                 ),
@@ -454,17 +671,27 @@ impl SopOp {
                 ),
                 SopOp::BooleanCsg { .. } => (
                     vec![PortSpec::req("a"), PortSpec::req("b")],
-                    vec![n(Point, "P"), n(Vertex, "uv0"), n(Prim, "material_id")],
-                    canonical_mesh_writes(),
+                    all_domains(),
+                    // Cut points and faces are authored; the rest is carried from the inputs.
+                    vec![
+                        n(Point, "P"),
+                        n(Vertex, "point_ref"),
+                        n(Vertex, "N"),
+                        n(Vertex, "tangent"),
+                    ],
                     T::Rewires,
                     false,
                     Halo::Global,
-                    I::CanonicalOnly,
+                    I::PerAttrRule,
                     G::CpuOnly,
                     C::Superlinear,
                 ),
                 SopOp::Scatter { viability_attr, .. } => {
-                    let mut reads = vec![n(Point, "P"), n(Vertex, "point_ref")];
+                    let mut reads = vec![
+                        n(Point, "P"),
+                        n(Vertex, "point_ref"),
+                        AttrAccess::any(Point),
+                    ];
                     if let Some(v) = viability_attr {
                         reads.push(n(Point, v));
                     }
@@ -475,7 +702,7 @@ impl SopOp {
                         T::Generates,
                         false,
                         Halo::Global,
-                        I::Fresh,
+                        I::PerAttrRule,
                         G::CpuOnly,
                         C::NLogN,
                     )
@@ -553,12 +780,12 @@ impl SopOp {
                 }
                 SopOp::VoronoiFracture { .. } => (
                     vec![PortSpec::req("geometry"), PortSpec::opt("sites")],
-                    vec![n(Point, "P"), n(Prim, "material_id")],
+                    modeling_reads(&[]),
                     canonical_mesh_writes(),
                     T::Rewires,
                     false,
                     Halo::Global,
-                    I::CopySource,
+                    I::PerAttrRule,
                     G::CpuOnly,
                     C::Superlinear,
                 ),
@@ -674,6 +901,9 @@ impl SopOp {
                         n(Point, "moisture"),
                         n(Vertex, "uv0"),
                         n(Prim, "material_id"),
+                        AttrAccess::any(Point),
+                        AttrAccess::any(Vertex),
+                        AttrAccess::any(Prim),
                     ],
                     canonical_mesh_writes(),
                     T::Removes,
@@ -683,17 +913,73 @@ impl SopOp {
                     G::CpuOnly,
                     C::NLogN,
                 ),
-                SopOp::AutoUv { .. } => (
-                    geo_in(),
-                    vec![n(Point, "P"), n(Vertex, "point_ref")],
-                    vec![n(Vertex, "uv0"), n(Vertex, "uv1")],
-                    T::None,
-                    false,
-                    Halo::Global,
-                    I::PassThrough,
-                    G::CpuOnly,
-                    C::NLogN,
-                ),
+                SopOp::AutoUv { mode, .. } => {
+                    let mut writes = vec![n(Vertex, "uv0"), n(Vertex, "uv1")];
+                    if matches!(mode, crate::uv_chain::AutoUvMode::Charts(_)) {
+                        writes.extend(uv_chart_writes());
+                    }
+                    (
+                        geo_in(),
+                        vec![n(Point, "P"), n(Vertex, "point_ref")],
+                        writes,
+                        T::None,
+                        false,
+                        Halo::Global,
+                        I::PassThrough,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
+                SopOp::AutoSeam(p) => {
+                    let mut reads = vec![n(Point, "P"), n(Vertex, "point_ref")];
+                    reads.extend(p.visibility_attr.iter().map(|a| n(Point, a)));
+                    (
+                        geo_in(),
+                        reads,
+                        uv_chart_writes(),
+                        T::None,
+                        false,
+                        Halo::Global,
+                        I::PassThrough,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
+                SopOp::UvFlatten(_) => {
+                    let mut writes = vec![n(Vertex, "uv0")];
+                    writes.extend(uv_chart_writes());
+                    (
+                        geo_in(),
+                        vec![n(Point, "P"), n(Vertex, "point_ref")],
+                        writes,
+                        T::None,
+                        false,
+                        Halo::Global,
+                        I::PassThrough,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
+                SopOp::UvLayout(_) => {
+                    let mut writes = vec![n(Vertex, "uv0"), n(Vertex, "uv1")];
+                    writes.extend(uv_chart_writes());
+                    (
+                        geo_in(),
+                        vec![
+                            n(Point, "P"),
+                            n(Vertex, "point_ref"),
+                            n(Vertex, "uv0"),
+                            n(Prim, crate::uv_chain::CHART_ATTR),
+                        ],
+                        writes,
+                        T::None,
+                        false,
+                        Halo::Global,
+                        I::PassThrough,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
                 SopOp::Connectivity {
                     class_attr,
                     by,
@@ -723,7 +1009,11 @@ impl SopOp {
                     )
                 }
                 SopOp::FindShortestPath { cost, .. } => {
-                    let mut reads = vec![n(Point, "P"), n(Vertex, "point_ref")];
+                    let mut reads = vec![
+                        n(Point, "P"),
+                        n(Vertex, "point_ref"),
+                        AttrAccess::any(Point),
+                    ];
                     if let PathCost::PointAttr { name, .. } = cost {
                         reads.push(n(Point, name));
                     }
@@ -883,7 +1173,7 @@ impl SopOp {
                         n(Vertex, "point_ref"),
                         n(Prim, "material_id"),
                     ],
-                    canonical_mesh_writes(),
+                    with_canonical(&[n(Prim, "fracture_parent_id"), n(Prim, "cluster_id")]),
                     T::Rewires,
                     false,
                     Halo::Global,
@@ -1063,6 +1353,71 @@ impl SopOp {
                         C::Linear,
                     )
                 }
+                SopOp::ConvexDecompose(_) => (
+                    geo_in(),
+                    vec![
+                        n(Point, "P"),
+                        n(Vertex, "point_ref"),
+                        n(Prim, "fracture_piece_id"),
+                    ],
+                    with_canonical(&[n(Prim, "hull_id"), n(Prim, "hull_concave")]),
+                    T::Rewires,
+                    false,
+                    Halo::Global,
+                    I::CanonicalOnly,
+                    G::CpuOnly,
+                    C::Superlinear,
+                ),
+                SopOp::Bevel(p) => {
+                    let extra: Vec<AttrAccess> =
+                        p.width_attr.iter().map(|a| n(Point, a)).collect();
+                    (
+                        geo_in(),
+                        modeling_reads(&extra),
+                        vec![
+                            n(Point, "P"),
+                            n(Vertex, "N"),
+                            n(Detail, "bevel_safe_width"),
+                            n(Detail, "bevel_skipped"),
+                        ],
+                        T::Rewires,
+                        true,
+                        // The default width and the stop rules look at the whole object.
+                        Halo::Global,
+                        I::PerAttrRule,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
+                SopOp::Extrude(p) => {
+                    let extra: Vec<AttrAccess> = [
+                        &p.distance_attr,
+                        &p.inset_attr,
+                        &p.twist_attr,
+                        &p.scale_attr,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .map(|a| n(Prim, a))
+                    .collect();
+                    (
+                        geo_in(),
+                        modeling_reads(&extra),
+                        vec![
+                            n(Point, "P"),
+                            n(Vertex, "N"),
+                            n(Vertex, "uv0"),
+                            n(Detail, "extrude_safe_inset"),
+                            n(Detail, "extrude_skipped"),
+                        ],
+                        T::Rewires,
+                        true,
+                        Halo::Global,
+                        I::PerAttrRule,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
                 SopOp::SequenceBlend(p) => {
                     let mut reads = vec![n(Point, "P"), n(Vertex, "point_ref")];
                     let mut writes = vec![n(Point, "P"), n(Detail, "blend_delta_bytes")];
@@ -1099,6 +1454,40 @@ impl SopOp {
                         C::Linear,
                     )
                 }
+                SopOp::CornerNormals(_)
+                | SopOp::AttrPromote(_)
+                | SopOp::SurfaceTransfer(_)
+                | SopOp::GroupConvert(_)
+                | SopOp::Fuse(_)
+                | SopOp::Clean(_)
+                | SopOp::Measure(_)
+                | SopOp::FitAlign(_)
+                | SopOp::RestoreFit(_)
+                | SopOp::InstanceCopy(_)
+                | SopOp::ScatterAlign(_) => crate::sop_layout_ops::manifest_parts(self),
+                SopOp::ForEach(p) => {
+                    if p.uses_wrangle() {
+                        extra.push(CacheKeyInput::WrangleContext);
+                    }
+                    let mut inputs = geo_in();
+                    inputs.extend((1..crate::sop_foreach::FOREACH_INPUTS).map(|i| PortSpec {
+                        name: format!("constant_{i}"),
+                        required: false,
+                        multi: false,
+                    }));
+                    // The body may do anything; its own nodes have their own manifests.
+                    (
+                        inputs,
+                        all_domains(),
+                        all_domains(),
+                        T::Rewires,
+                        false,
+                        Halo::Global,
+                        I::PerAttrRule,
+                        G::CpuOnly,
+                        C::Superlinear,
+                    )
+                }
             };
 
         SopOpManifest {
@@ -1113,6 +1502,7 @@ impl SopOp {
             cache_key_params: serialized_param_names(self),
             cache_key_extra: extra,
             interp,
+            carries: self.carries(),
             gpu,
             cost,
         }
@@ -1120,14 +1510,14 @@ impl SopOp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::fracture_asset::{FractureMaterial, FractureRecipe};
     use crate::geo_detail::PackedGeoKind;
     use crate::ops::BooleanOp;
     use crate::remesh::RemeshSpec;
     use crate::sdf_morph::{SdfMorphSpec, SdfOp};
-    use crate::sop_dag::{CopyToPointsMode, SopDag, SopError, SopPrimitiveKind};
+    use crate::sop_dag::{SopDag, SopError, SopPrimitiveKind};
     use crate::sop_modeling::{
         PolyBevelParams, PolyBridgeParams, PolyExtrudeParams, PolyFillParams, SubdivideParams,
     };
@@ -1219,6 +1609,7 @@ mod tests {
             SopOp::AutoUv {
                 scale: 1.0,
                 padding: 0.01,
+                mode: Default::default(),
             },
             SopOp::Connectivity {
                 class_attr: "class".into(),
@@ -1278,6 +1669,44 @@ mod tests {
                 blend: 0.5,
                 ..Default::default()
             }),
+            SopOp::ConvexDecompose(crate::convex_decompose::DecomposeParams::default()),
+            SopOp::Bevel(crate::bevel::BevelParams {
+                width_attr: Some("pscale".into()),
+                ..Default::default()
+            }),
+            SopOp::Extrude(crate::extrude::ExtrudeParams::default()),
+            SopOp::AutoSeam(crate::uv_chain::AutoSeamNode::default()),
+            SopOp::UvFlatten(crate::uv_chain::UvFlattenNode::default()),
+            SopOp::UvLayout(crate::uv_chain::UvLayoutNode::default()),
+            SopOp::CornerNormals(crate::sop_normals::CornerNormalsParams::default()),
+            SopOp::AttrPromote(crate::sop_attr_ops::PromoteParams {
+                attr: "mask".into(),
+                ..Default::default()
+            }),
+            SopOp::SurfaceTransfer(crate::sop_attr_ops::SurfaceTransferParams {
+                point_attrs: vec!["moisture".into()],
+                ..Default::default()
+            }),
+            SopOp::GroupConvert(crate::sop_attr_ops::GroupConvertParams::default()),
+            SopOp::Fuse(crate::sop_cleanup::FuseParams::default()),
+            SopOp::Clean(crate::sop_cleanup::CleanParams::default()),
+            SopOp::Measure(crate::sop_cleanup::MeasureParams::default()),
+            SopOp::FitAlign(crate::sop_match_size::FitAlignParams::default()),
+            SopOp::RestoreFit(crate::sop_match_size::RestoreFitParams::default()),
+            SopOp::InstanceCopy(crate::sop_instance_copy::InstanceCopyParams::default()),
+            SopOp::ScatterAlign(crate::scatter::ScatterAlignParams {
+                amount: crate::scatter::ScatterAmount::Count(20),
+                ..Default::default()
+            }),
+            SopOp::ForEach(Box::new(crate::sop_foreach::ForEachParams::pieces(
+                {
+                    let mut body = SopDag::new();
+                    body.add_node("piece", SopOp::InputPort { port_index: 0 });
+                    body
+                },
+                AttrDomain::Primitive,
+                "fracture_piece_id",
+            ))),
         ]
     }
 
@@ -1297,6 +1726,17 @@ mod tests {
             assert!(
                 !m.writes.is_empty() || m.kind == "Merge",
                 "{} declares no writes",
+                m.kind
+            );
+            // The cheap port counts used while cooking agree with the port list.
+            let required = m.inputs.iter().take_while(|p| p.required).count();
+            assert_eq!(op.required_inputs(), required, "{}", m.kind);
+            assert!(m.inputs[required..].iter().all(|p| !p.required));
+            let any = m.inputs.iter().any(|p| p.multi);
+            assert_eq!(
+                op.max_inputs(),
+                (!any).then_some(m.inputs.len()),
+                "{}",
                 m.kind
             );
             // The cache-key parameter list is exactly the serialised field set.
@@ -1370,6 +1810,10 @@ mod tests {
                     | "Subdivide"
                     | "LoopCut"
                     | "Knife"
+                    | "Bevel"
+                    | "Extrude"
+                    | "Fuse"
+                    | "Clean"
             );
             assert_eq!(m.emits_topo_delta, modelling, "{kind}");
         }

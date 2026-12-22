@@ -6,11 +6,15 @@
 //! - `--until 200`: stop that scene after so many frames
 //! - `--browser`: resolve everything as coarsely as the browser version does
 //! - `--size 1920x1080` in real pixels, `--temp -3`, `--light golden|noon|blue`
+//! - `--igloo 0,6`: a finished igloo stands there
+//! - `--weather 4,60`: before the scene, so many seconds at so many degrees (repeat it: a thaw, then a frost)
+//! - `--at 0,9,0`: start the scene there, turned so many degrees
 //! - `--sound FILE.wav`: with the fixed scene, write what it sounds like
 use bevy_math::Vec2;
 use foreplay_snow::Detail;
 use foreplay_snow::play::fight::Level;
 use foreplay_snow::play::foley::{self, Foley};
+use foreplay_snow::play::igloo::Igloo;
 use foreplay_snow::play::show::{ACTS, Show, Sky};
 use foreplay_snow::play::{Input, Play};
 use foreplay_snow::render::{Light, Look, Renderer};
@@ -29,6 +33,9 @@ struct Options {
     look: Look,
     size: Option<(u32, u32)>,
     temp: f32,
+    weather: Vec<(f32, f32)>,
+    at: Option<(f32, f32, f32)>,
+    igloo: Option<(f32, f32)>,
     light: Light,
     shots: Option<String>,
     only: Option<String>,
@@ -52,6 +59,9 @@ fn options() -> Result<Options, Failure> {
         look: Look::FINE,
         size: None,
         temp: -3.0,
+        weather: vec![],
+        at: None,
+        igloo: None,
         light: Light::golden(),
         shots: None,
         only: None,
@@ -82,6 +92,22 @@ fn options() -> Result<Options, Failure> {
             }
             "--until" => o.until = value()?.parse()?,
             "--temp" => o.temp = value()?.parse()?,
+            "--at" => {
+                let v = value()?;
+                let mut n = v.split(',').map(str::parse::<f32>);
+                let mut n = || n.next().ok_or("--at wants x,z,degrees");
+                o.at = Some((n()??, n()??, n()??.to_radians()));
+            }
+            "--igloo" => {
+                let v = value()?;
+                let (x, z) = v.split_once(',').ok_or("--igloo wants x,z")?;
+                o.igloo = Some((x.parse()?, z.parse()?));
+            }
+            "--weather" => {
+                let v = value()?;
+                let (t, s) = v.split_once(',').ok_or("--weather wants degrees,seconds")?;
+                o.weather.push((t.parse()?, s.parse()?));
+            }
             "--size" => {
                 let v = value()?;
                 let (w, h) = v.split_once('x').ok_or("--size takes WIDTHxHEIGHT")?;
@@ -285,7 +311,18 @@ fn scene(o: &Options) -> Result<(), Failure> {
         adapter.get_info().backend
     );
     let mut p = Play::new(o.detail, o.temp);
+    if let Some((x, z)) = o.igloo {
+        let mut g = Igloo::new(&mut p.snow, x, z, 0.0);
+        (g.placed, g.changes) = (g.blocks.len(), 1);
+        p.igloo = Some(g);
+    }
+    for &(t, s) in &o.weather {
+        p.weather(t, s);
+    }
     p.watch = o.watch;
+    if let Some((x, z, yaw)) = o.at {
+        p.warp(Vec2::new(x, z), yaw);
+    }
     p.set_fight(o.fight);
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut r = Renderer::new(dev, queue, format, o.look, &mut p.snow);
@@ -469,6 +506,9 @@ impl App {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&dev, &config);
         let mut p = Play::new(self.o.detail, self.o.temp);
+        for &(t, s) in &self.o.weather {
+            p.weather(t, s);
+        }
         p.set_fight(self.o.fight);
         let mut r = Renderer::new(dev, queue, view_format, self.o.look, &mut p.snow);
         r.light = self.o.light;
@@ -603,9 +643,10 @@ impl App {
                 fight
             };
             run.window.set_title(&format!(
-                "Snowfield: {:.0} frames a second, slowest {worst:.0} ms, snow {:.1} ms, {ball}{fight}",
+                "Snowfield: {:.0} frames a second, slowest {worst:.0} ms, snow {:.1} ms, {:+.0} °C, {ball}{fight}",
                 1e3 / mean,
-                run.sim
+                run.sim,
+                run.p.snow.f.temp
             ));
         }
     }
@@ -644,6 +685,16 @@ impl App {
                         run.p.reset(self.o.temp);
                     } else {
                         run.show.go(&mut run.p, 0);
+                    }
+                }
+            }
+            KeyCode::Minus | KeyCode::Equal => {
+                if let Some(run) = &mut self.run {
+                    let by = if k == KeyCode::Equal { 1.0 } else { -1.0 };
+                    let t = (run.p.snow.f.temp + by).clamp(-18.0, 8.0);
+                    run.p.set_temp(t);
+                    if !run.show.on {
+                        self.o.temp = t;
                     }
                 }
             }

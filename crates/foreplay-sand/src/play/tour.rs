@@ -115,9 +115,51 @@ const CUES: &[Cue] = &[
         }
         p.camera = Camera::Third;
     }),
+    // the big shovel on damp sand: a load thrown, a load laid as a block
+    (2310, |p, _| {
+        p.set_tool(Tool::Shovel);
+        if let Some(at) = super::roll::damp_spot(&p.st, p.body.pos.x + 4.0, 1.0) {
+            p.stand(at.x - 0.6, at.z, -FRAC_PI_2);
+        }
+        (p.you.pitch, p.camera) = (-0.85, Camera::First);
+    }),
+    (2330, |_, i| i.fire = true),
+    (2335, |_, i| i.fire = false),
+    (2400, |_, i| i.fire = true),
+    (2405, |_, i| i.fire = false),
+    (2470, |p, i| {
+        p.you.yaw += 0.6;
+        i.fire = true;
+    }),
+    (2475, |_, i| i.fire = false),
+    (2540, |p, i| {
+        p.you.yaw += 0.6;
+        i.scoop = true;
+    }),
+    (2545, |_, i| i.scoop = false),
+    // a fort further up: the first course by hand, the rest skipped, then the last two
+    (2620, |p, _| {
+        p.set_tool(Tool::Fort);
+        p.stand(4.0, 4.6, 0.0);
+        p.you.pitch = -0.25;
+    }),
+    (2630, |_, i| i.fire = true),
+    (2635, |_, i| i.fire = false),
+    (2640, |_, i| i.fire = true),
+    (2880, |p, _| {
+        if let Some(g) = &mut p.fort.g {
+            g.placed = g.blocks.len() - 2;
+        }
+    }),
+    (3000, |p, i| {
+        i.fire = false;
+        p.set_tool(Tool::Hands);
+        p.stand(6.6, 5.2, 0.85);
+        p.you.pitch = -0.15;
+    }),
 ];
 /// Moments worth a picture.
-pub const SHOTS: [(u32, &str); 17] = [
+pub const SHOTS: [(u32, &str); 22] = [
     (90, "scooped"),
     (190, "packed"),
     (262, "thrown"),
@@ -135,8 +177,13 @@ pub const SHOTS: [(u32, &str); 17] = [
     (2055, "ball set"),
     (2180, "second ball"),
     (2280, "sand man"),
+    (2385, "shovel"),
+    (2432, "heaved"),
+    (2600, "block"),
+    (2860, "fort"),
+    (3030, "fort done"),
 ];
-pub const LAST: u32 = 2300;
+pub const LAST: u32 = 3040;
 /// Do what belongs to frame `n`, before that frame.
 pub fn cue(n: u32, p: &mut Play, i: &mut Input) {
     (i.jump, i.pack, i.put, i.arch) = (false, false, false, false);

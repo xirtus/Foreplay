@@ -1,0 +1,185 @@
+//! Genny people (`foreplay-people`, faces from `foreplay-persona`) drawn in
+//! the island: skin and clothes posed every frame, and a head with real eyes,
+//! lashes, brows and hair strands that rides on the skull.
+
+use super::DynDraw;
+use crate::mesh::{mat, Mesh, Vertex};
+use bevy_math::{Mat4, Quat, Vec3};
+use foreplay_people::basis::Basis;
+use foreplay_people::{Outfit, Person, PoseSpec, Region};
+use foreplay_persona::face_cast::{cast_member, cast_person};
+use foreplay_persona::face_detail::iris_colour;
+use foreplay_persona::face_space::{vertex_normals, EyeGlobe, FaceParams};
+use foreplay_persona::people_bridge::{face_rig, people_face, people_hair, people_params};
+use foreplay_persona::scalp_hair::{brow_colour, scalp_weight};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+/// Who the player is, by name in Persona's cast.
+pub const PLAYER: &str = "Dorian";
+
+/// The people in town, by name; walkers beyond these are random people.
+pub const TOWN: [&str; 8] = ["Alma", "Ellis", "Wren", "Kofi", "Iris", "Theo", "Naomi", "Jun"];
+
+/// Hair strands on the player's head. Each is drawn wider than a real hair, so
+/// that a few thousand cover the scalp.
+pub const HAIR: usize = 6_000;
+/// Fewer and wider, for people seen from further away.
+pub const FAR_HAIR: usize = 1_800;
+
+/// One person, ready to draw.
+pub struct GamePerson {
+    pub person: Person,
+    /// Eyes, lashes, brows and hair at rest.
+    head: Arc<Mesh>,
+    /// Colour of each skin vertex.
+    colors: Vec<[f32; 3]>,
+    /// Skin triangles, without the ones that close the eyes.
+    indices: Vec<u32>,
+    /// The skull's joint at rest.
+    skull: Vec3,
+    /// Between the eyes at rest.
+    eyes: Vec3,
+}
+
+impl GamePerson {
+    /// Someone from the cast, by name, with so many hair strands.
+    pub fn named(name: &str, strands: usize) -> Option<Self> {
+        let c = cast_member(name)?;
+        let mut person = cast_person(c).ok()?;
+        // Everyone their own trousers and shoes, in bright colours.
+        let seed = name.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(b.into()));
+        let bright = |c: [f32; 3]| c.iter().copied().fold(0.0, f32::max) - c.iter().copied().fold(1.0, f32::min) > 0.4;
+        let own = (0..32).map(|k| Outfit::random(seed + k, person.recipe.sex)).find(|o| bright(o.bottom) && bright(o.shoes) && o.bottom != person.outfit.top)?;
+        person.set_outfit(Outfit { bottom: own.bottom, shoes: own.shoes, sleeves: own.sleeves, legs: own.legs, ..person.outfit });
+        Self::dressed(person, &c.params(), strands)
+    }
+
+    /// Any other person.
+    pub fn new(person: Person, strands: usize) -> Option<Self> {
+        let looks = people_params(&person);
+        Self::dressed(person, &looks, strands)
+    }
+
+    /// Puts eyes, brows and hair on `person` (tens of milliseconds: use a
+    /// worker thread).
+    fn dressed(person: Person, looks: &FaceParams, strands: usize) -> Option<Self> {
+        let skin = person.pose(&PoseSpec::rest()).ok()?;
+        let skull = (0..person.anatomy.bones().len()).find(|i| person.anatomy.bone_name(*i) == Some("skull"))?;
+        let h = person.anatomy.bones()[skull].head;
+        let face = people_face(&person, &skin, [0.0, person.height_m * 0.93, 6.0]).ok()?;
+        let rest = person.mesh(&skin);
+
+        // Skin shows under the hair, tinted by the roots.
+        let mut colors = rest.colors;
+        let bits = |p: &[f32; 3]| p.map(f32::to_bits);
+        let base = &Basis::builtin().base;
+        let albedo = person.skin_albedo();
+        let scalp: HashMap<[u32; 3], [f32; 3]> = skin
+            .iter()
+            .zip(person.regions())
+            .zip(base)
+            .filter(|((_, r), _)| **r == Region::Hair)
+            .map(|((p, _), b)| {
+                let w = 0.85 * scalp_weight(Vec3::from(*b) * 100.0);
+                (bits(p), [0, 1, 2].map(|k| albedo[k] * (1.0 - w) + person.outfit.hair_color[k] * w))
+            })
+            .collect();
+        for (c, p) in colors.iter_mut().zip(&rest.positions) {
+            if let Some(s) = scalp.get(&bits(p)) {
+                *c = *s;
+            }
+        }
+
+        // The scan's flat triangles across the eye openings go.
+        let place = |t: [usize; 3]| t.map(|i| bits(&skin[i]));
+        let shown: HashSet<_> = face.skin_triangles.iter().map(|t| place(t.map(|i| i as usize))).collect();
+        let closed: HashSet<_> = person.triangles().iter().map(|t| place(t.map(|i| i as usize))).filter(|t| !shown.contains(t)).collect();
+        let indices = rest
+            .indices
+            .chunks_exact(3)
+            .filter(|t| !closed.contains(&[0, 1, 2].map(|k| bits(&rest.positions[t[k] as usize]))))
+            .flatten()
+            .copied()
+            .collect();
+
+        let mut head = Mesh::default();
+        for g in &face.eyes {
+            let first = head.vertices.len() as u32;
+            for v in &g.positions {
+                let out = (*v - g.centre).normalize_or(g.gaze);
+                // Just inside the lid margin, so that the lids overlap it.
+                head.vertices.push(vertex(*v - out * 0.0007, out, eye_colour(out, g, looks), mat::GLOSS_PAINT));
+            }
+            head.indices.extend(g.indices.iter().map(|i| i + first));
+        }
+        let centre = (face.eyes[0].centre + face.eyes[1].centre) * 0.5 - Vec3::Z * 0.06;
+        for l in &face.hairs[..face.lash_count] {
+            ribbon(&mut head, &l.points, l.root_width * 1.5, l.tip_width, Vec3::new(0.012, 0.009, 0.007), centre);
+        }
+        let pos: Vec<Vec3> = skin.iter().map(|p| Vec3::from(*p)).collect();
+        let normals = vertex_normals(&pos, person.triangles());
+        for l in face_rig().ok()?.brows(&pos, &normals, looks, &face.eyes) {
+            ribbon(&mut head, &l.points, l.root_width * 1.5, l.tip_width, brow_colour(looks.hair_colour), centre);
+        }
+        let wide = (HAIR as f32 / strands.max(1) as f32).sqrt();
+        for s in people_hair(&person, &skin, strands) {
+            ribbon(&mut head, &s.strand.points, 0.0024 * wide, 0.0009 * wide, s.colour, centre);
+        }
+        Some(Self { head: Arc::new(head), colors, indices, skull: Vec3::new(h[0], h[1], h[2]), eyes: (face.eyes[0].centre + face.eyes[1].centre) * 0.5, person })
+    }
+
+    /// Draws the person with `skin` from [`Person::pose`], the skull's joint at
+    /// `skull` turned by `turn` from rest; everything placed by `model`.
+    pub fn draws(&self, skin: &[[f32; 3]], skull: Vec3, turn: Quat, model: Mat4) -> [DynDraw; 2] {
+        let m = self.person.mesh(skin);
+        let vertices = (0..m.positions.len())
+            .map(|i| Vertex { uv: m.uvs[i], ..vertex(m.positions[i].into(), m.normals[i].into(), self.colors[i].into(), mat::FABRIC) })
+            .collect();
+        let head = Mat4::from_rotation_translation(turn, skull) * Mat4::from_translation(-self.skull);
+        [DynDraw { mesh: Arc::new(Mesh { vertices, indices: self.indices.clone() }), model }, DynDraw { mesh: self.head.clone(), model: model * head }]
+    }
+
+    /// Between the eyes, for a skull as in [`Self::draws`].
+    pub fn eyes(&self, skull: Vec3, turn: Quat) -> Vec3 {
+        skull + turn * (self.eyes - self.skull)
+    }
+}
+
+fn vertex(pos: Vec3, normal: Vec3, c: Vec3, mat: u32) -> Vertex {
+    Vertex { pos: pos.into(), normal: normal.into(), uv: [0.0; 2], color: [c.x, c.y, c.z, 1.0], mat, aux: 0.0, wind: 0.0, ao: 1.0 }
+}
+
+/// Pupil, iris, then the white, darker toward the corners and under the upper
+/// lid; `out` points from the middle of the eyeball.
+fn eye_colour(out: Vec3, g: &EyeGlobe, looks: &FaceParams) -> Vec3 {
+    let s = g.radius * out.dot(g.gaze).clamp(-1.0, 1.0).acos();
+    if s < g.pupil_radius {
+        return Vec3::splat(0.01);
+    }
+    if s < g.iris_radius {
+        let rho = (s - g.pupil_radius) / (g.iris_radius - g.pupil_radius);
+        return iris_colour(rho, out.y.atan2(out.x), looks.iris, looks.seed);
+    }
+    let corner = ((s - g.iris_radius) / (g.radius * 0.9)).clamp(0.0, 1.0);
+    Vec3::new(0.40, 0.37, 0.35) * (1.0 - 0.45 * corner) * (1.0 - 0.35 * out.y.max(0.0))
+}
+
+/// A hair as a flat strip facing away from `centre`.
+fn ribbon(m: &mut Mesh, points: &[Vec3], root: f32, tip: f32, colour: Vec3, centre: Vec3) {
+    let first = m.vertices.len() as u32;
+    let last = points.len().saturating_sub(1).max(1);
+    for (i, &p) in points.iter().enumerate() {
+        let t = i as f32 / last as f32;
+        let along = points[(i + 1).min(last)] - points[i.saturating_sub(1)];
+        let out = (p - centre).normalize_or(Vec3::Y);
+        let side = along.cross(out).normalize_or(Vec3::X) * 0.5 * (root + (tip - root) * t);
+        for s in [-1.0, 1.0] {
+            m.vertices.push(vertex(p + side * s, out, colour * (0.75 + 0.35 * t), mat::FABRIC));
+        }
+        if i > 0 {
+            let a = first + 2 * i as u32 - 2;
+            m.indices.extend([a, a + 1, a + 2, a + 2, a + 1, a + 3]);
+        }
+    }
+}

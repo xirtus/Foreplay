@@ -1724,6 +1724,10 @@ fn node_pins_for_kind(kind: &VisualGraphNodeKind) -> Vec<VisualPinDescriptor> {
                 SopOp::BooleanCsg { .. }
                 | SopOp::CopyToPoints { .. }
                 | SopOp::VdbCombine { .. }
+                | SopOp::SurfaceTransfer(_)
+                | SopOp::InstanceCopy(_)
+                | SopOp::FitAlign(_)
+                | SopOp::ScatterAlign(_)
                 | SopOp::AttrTransfer { .. } => {
                     pins.push(pin_desc("geo_in_0", Input, GeoDetail));
                     pins.push(pin_desc("geo_in_1", Input, GeoDetail));
@@ -1833,6 +1837,10 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::RbdMaterialFracture { .. } => "RbdMaterialFracture",
         SopOp::BlendShapes(_) => "BlendShapes",
         SopOp::SequenceBlend(_) => "SequenceBlend",
+        SopOp::ConvexDecompose(_) => "ConvexDecompose",
+        SopOp::Bevel(_) => "Bevel",
+        SopOp::Extrude(_) => "Extrude",
+        SopOp::ForEach(_) => "ForEach",
         SopOp::Connectivity { .. } => "Connectivity",
         SopOp::FindShortestPath { .. } => "FindShortestPath",
         SopOp::Remesh { .. } => "Remesh",
@@ -1845,6 +1853,20 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::Knife(_) => "Knife",
         SopOp::SurfaceWalk(_) => "SurfaceWalk",
         SopOp::CurveAnimate(_) => "CurveAnimate",
+        SopOp::AutoSeam(_) => "AutoSeam",
+        SopOp::UvFlatten(_) => "UvFlatten",
+        SopOp::UvLayout(_) => "UvLayout",
+        SopOp::CornerNormals(_) => "CornerNormals",
+        SopOp::AttrPromote(_) => "AttrPromote",
+        SopOp::SurfaceTransfer(_) => "SurfaceTransfer",
+        SopOp::GroupConvert(_) => "GroupConvert",
+        SopOp::Fuse(_) => "Fuse",
+        SopOp::Clean(_) => "Clean",
+        SopOp::Measure(_) => "Measure",
+        SopOp::FitAlign(_) => "FitAlign",
+        SopOp::RestoreFit(_) => "RestoreFit",
+        SopOp::InstanceCopy(_) => "InstanceCopy",
+        SopOp::ScatterAlign(_) => "ScatterAlign",
     }
 }
 
@@ -2029,6 +2051,7 @@ mod tests {
             SopOp::AutoUv {
                 scale: 1.0,
                 padding: 0.05,
+                mode: Default::default(),
             },
         );
         dag.connect(n_cube, 0, n_wrangle, 0).unwrap();

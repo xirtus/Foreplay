@@ -448,8 +448,15 @@ impl IslandGame {
         }
     }
 
-    /// Passers-by as Persona people (plugin `persona-people`).
+    /// The player walks and runs with our learned motion (plugin
+    /// `learned-motion`) instead of looping clips.
+    pub fn use_learned_motion(&mut self) {
+        self.hero.use_learned_motion(foreplay_motion::own::Style::confident());
+    }
+
+    /// The player and the passers-by as Persona people (plugin `persona-people`).
     pub fn use_persona_people(&mut self) {
+        self.hero.use_person(super::people::PLAYER);
         if let Some(c) = self.alive.crowd.as_mut() {
             c.use_persona_people(7);
         }

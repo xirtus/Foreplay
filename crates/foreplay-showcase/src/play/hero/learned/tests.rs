@@ -1,0 +1,203 @@
+use super::*;
+use crate::play::hero::anim::{Animator, Gait};
+use crate::play::hero::rig::Proportions;
+use bevy_math::Vec2;
+use foreplay_gameplay::{Surface, WaterSample, WorldQuery};
+
+/// Ground rising this many metres per metre along the way.
+struct Slope(f32);
+
+impl WorldQuery for Slope {
+    fn height(&self, _: f32, z: f32) -> f32 {
+        self.0 * z
+    }
+    fn blocked(&self, _: Vec3, _: f32) -> bool {
+        false
+    }
+    fn push_out(&self, _: Vec3, _: f32) -> Vec2 {
+        Vec2::ZERO
+    }
+    fn surface(&self, _: f32, _: f32) -> Surface {
+        Surface::Cobble
+    }
+    fn water(&self, _: f32, _: f32, _: f32) -> Option<WaterSample> {
+        None
+    }
+}
+
+/// Drive the animator the way the avatar does: 60 Hz, 30 m/s² acceleration.
+/// Returns (planted-foot slide cm/s, worst joint turn per frame rad).
+fn drive(world: &dyn WorldQuery, way: f32, speeds: &[(f32, f32)]) -> (f32, f32) {
+    let sk = Skeleton::new(Proportions::andreas());
+    let mut an = Animator::new(Gait::BRAWLER);
+    an.learned = Learned::new(Arc::new(own::database(&Style::confident())), &sk);
+    assert!(an.learned.is_some());
+    let dt = 1.0 / 60.0;
+    let dir = Quat::from_rotation_y(way) * Vec3::Z;
+    let (mut z, mut v, mut t) = (0.0f32, 0.0f32, 0.0f32);
+    let (mut slide, mut planted, mut worst) = (0.0f32, 0.0f32, 0.0f32);
+    let mut last: Option<([[Vec3; 2]; 2], Pose, [bool; 2])> = None;
+    for &(want, seconds) in speeds {
+        let from = t;
+        while t < from + seconds {
+            t += dt;
+            v += (want - v).clamp(-30.0 * dt, 30.0 * dt);
+            z += v * dt;
+            let y = world.ground_below(dir * z + Vec3::Y * 100.0);
+            let a = AnimState { mode: AvatarMode::Walk, pos: Vec3::new(dir.x * z, y, dir.z * z), velocity: dir * v, speed: v, grounded: true, action: -1.0, ..Default::default() };
+            let (pose, model) = an.evaluate(&sk, &a, world, t);
+            let g = Globals::solve(&sk, &pose);
+            let chest = g.rot[rig::CHEST] * Vec3::Z;
+            assert!(chest.x.atan2(chest.z).abs() < 0.5, "looks {:.2} rad away from the aim at {t:.2} s", chest.x.atan2(chest.z));
+            let feet = [(rig::L_FOOT, rig::L_TOE), (rig::R_FOOT, rig::R_TOE)].map(|(f, b)| [f, b].map(|j| model.transform_point3(g.pos[j])));
+            for f in &feet {
+                assert!(f.iter().all(|p| p.is_finite()));
+                let floor = world.ground_below(f[1] + Vec3::Y * 5.0);
+                assert!(f[1].y > floor - 0.03, "toes {:.3} under the ground at {t:.2} s", floor - f[1].y);
+            }
+            // Steady stretches only: the first half second is acceleration.
+            let stands = an.learned.as_ref().map(|l| l.stands()).unwrap_or_default();
+            if let Some((lf, lp, ls)) = &last {
+                if t > from + 0.6 {
+                    for k in 0..2 {
+                        if stands[k] && ls[k] {
+                            slide += feet[k][0].distance(lf[k][0]).min(feet[k][1].distance(lf[k][1]));
+                            planted += dt;
+                        }
+                    }
+                }
+                for j in 0..NJ {
+                    worst = worst.max(pose.rot[j].angle_between(lp.rot[j]));
+                }
+            }
+            last = Some((feet, pose, stands));
+        }
+    }
+    (slide / planted.max(1e-3) * 100.0, worst)
+}
+
+const ROUND: &[(f32, f32)] = &[(0.0, 1.0), (1.4, 3.0), (4.2, 3.0), (7.4, 3.0), (0.0, 2.0)];
+
+#[test]
+fn the_hero_keeps_his_feet_planted_at_every_speed() {
+    let world = Slope(0.0);
+    let (after, pa) = drive(&world, 0.0, ROUND);
+    eprintln!("slide {after:.1} cm/s, fastest turn {pa:.2} rad/frame");
+    assert!(after < 12.0, "planted feet slide {after:.1} cm/s");
+    assert!(pa < 0.6, "a joint jumps {pa:.2} rad in a frame");
+}
+
+#[test]
+fn the_hero_walks_up_and_down_hills() {
+    for slope in [0.2, -0.2] {
+        let (slide, _) = drive(&Slope(slope), 0.0, &[(0.0, 0.5), (1.4, 3.0), (4.2, 3.0)]);
+        eprintln!("slope {slope}: slide {slide:.1} cm/s");
+        assert!(slide < 20.0, "planted feet slide {slide:.1} cm/s on a slope");
+    }
+}
+
+#[test]
+fn the_hero_steps_sideways_and_backs_up_facing_ahead() {
+    for way in [45.0f32, 90.0, 180.0, -90.0, -135.0] {
+        let (slide, worst) = drive(&Slope(0.0), way.to_radians(), &[(0.0, 0.5), (1.4, 2.5), (4.2, 2.5), (0.0, 1.0)]);
+        eprintln!("way {way}: slide {slide:.1} cm/s, fastest turn {worst:.2} rad/frame");
+        assert!(slide < 12.0, "planted feet slide {slide:.1} cm/s going {way} degrees");
+        assert!(worst < 0.5, "a joint jumps {worst:.2} rad in a frame going {way} degrees");
+    }
+}
+
+#[test]
+fn the_hero_jumps_and_lands_on_his_feet() {
+    let sk = Skeleton::new(Proportions::andreas());
+    let db = Arc::new(own::database(&Style::confident()));
+    let world = Slope(0.0);
+    let dt = 1.0 / 60.0;
+    for speed in [0.0f32, 1.4, 4.2, 7.0] {
+        let mut an = Animator::new(Gait::BRAWLER);
+        an.learned = Learned::new(db.clone(), &sk);
+        let (mut pos, mut vy, mut up) = (Vec3::ZERO, 0.0f32, false);
+        let (mut slide, mut planted, mut worst, mut deepest) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        let mut landed = 0.0f32;
+        let mut last: Option<([[Vec3; 2]; 2], Pose, [bool; 2])> = None;
+        for f in 0..180 {
+            let t = f as f32 * dt;
+            if f == 60 {
+                (vy, up) = (6.35, true);
+            }
+            // The avatar picks up speed at 30 m/s^2.
+            let v = speed.min(30.0 * t);
+            pos.z += v * dt;
+            if up {
+                vy -= 19.0 * dt;
+                pos.y += vy * dt;
+                if pos.y <= 0.0 {
+                    (pos.y, vy, up, landed) = (0.0, 0.0, false, t);
+                }
+            }
+            let mode = if up { AvatarMode::Air } else { AvatarMode::Walk };
+            let a = AnimState { mode, pos, velocity: Vec3::new(0.0, vy, v), speed: v, grounded: !up, action: -1.0, ..Default::default() };
+            let (pose, model) = an.evaluate(&sk, &a, &world, t);
+            let g = Globals::solve(&sk, &pose);
+            let feet = [(rig::L_FOOT, rig::L_TOE), (rig::R_FOOT, rig::R_TOE)].map(|(f, b)| [f, b].map(|j| model.transform_point3(g.pos[j])));
+            for p in feet.iter() {
+                assert!(p[1].y > -0.03, "toes {:.3} under the ground at {t:.2} s, {speed} m/s", -p[1].y);
+            }
+            let stands = an.learned.as_ref().map(|l| l.stands()).unwrap_or_default();
+            if let Some((lf, lp, ls)) = &last {
+                // On from where the cross-fade out of the air is over.
+                if landed > 0.0 && t > landed + 0.13 {
+                    for k in (0..2).filter(|&k| stands[k] && ls[k]) {
+                        slide += feet[k][0].distance(lf[k][0]).min(feet[k][1].distance(lf[k][1]));
+                        planted += dt;
+                    }
+                    deepest = deepest.min(pose.hips.y);
+                }
+                for j in 0..NJ {
+                    worst = worst.max(pose.rot[j].angle_between(lp.rot[j]));
+                }
+            }
+            last = Some((feet, pose, stands));
+        }
+        let slide = slide / planted.max(1e-3) * 100.0;
+        eprintln!("jump at {speed}: slide {slide:.1} cm/s after landing, fastest turn {worst:.2} rad/frame, gives {deepest:.2} m");
+        assert!(slide < 15.0, "feet slide {slide:.1} cm/s after a jump at {speed} m/s");
+        assert!(worst < 0.6, "a joint jumps {worst:.2} rad in a frame, jump at {speed} m/s");
+    }
+}
+
+#[test]
+fn the_hero_steps_round_on_the_spot() {
+    let sk = Skeleton::new(Proportions::andreas());
+    let db = Arc::new(own::database(&Style::confident()));
+    for (angle, seconds) in [(1.57f32, 0.2f32), (-3.0, 0.4), (3.2, 2.0)] {
+        let mut an = Animator::new(Gait::BRAWLER);
+        an.learned = Learned::new(db.clone(), &sk);
+        let (mut slide, mut planted, mut off) = (0.0f32, 0.0f32, 0.0f32);
+        let mut last: Option<([[Vec3; 2]; 2], [bool; 2])> = None;
+        for f in 0..240 {
+            let t = f as f32 / 60.0;
+            let yaw = angle * ((t - 0.5) / seconds).clamp(0.0, 1.0);
+            let a = AnimState { mode: AvatarMode::Walk, yaw, grounded: true, action: -1.0, ..Default::default() };
+            let (pose, model) = an.evaluate(&sk, &a, &Slope(0.0), t);
+            let g = Globals::solve(&sk, &pose);
+            let feet = [(rig::L_FOOT, rig::L_TOE), (rig::R_FOOT, rig::R_TOE)].map(|(f, b)| [f, b].map(|j| model.transform_point3(g.pos[j])));
+            let stands = an.learned.as_ref().map(|l| l.stands()).unwrap_or_default();
+            if let Some((lf, ls)) = &last {
+                for k in (0..2).filter(|&k| stands[k] && ls[k]) {
+                    slide += feet[k][0].distance(lf[k][0]).min(feet[k][1].distance(lf[k][1]));
+                    planted += 1.0 / 60.0;
+                }
+            }
+            last = Some((feet, stands));
+            // Half a second after the turn he has come round.
+            if t > 1.0 + seconds {
+                let hips = g.rot[rig::HIPS] * Vec3::Z;
+                off = off.max(hips.x.atan2(hips.z).abs());
+            }
+        }
+        let slide = slide / planted.max(1e-3) * 100.0;
+        eprintln!("round by {angle}: slide {slide:.1} cm/s, {off:.2} rad off at most afterwards");
+        assert!(slide < 6.0, "feet slide {slide:.1} cm/s turning on the spot");
+        assert!(off < 0.35, "still {off:.2} rad off half a second after the turn");
+    }
+}

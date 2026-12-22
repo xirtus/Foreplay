@@ -136,7 +136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         clips = vec![
             ("idle_neutral".into(), own::stand(&style)),
             ("walk_forward".into(), own::walk(&style)),
-            ("run_sprint".into(), own::run(&style)),
+            ("run_sprint".into(), own::run(&style, 3.7)),
         ];
     }
     let skel = skel.ok_or("no clips found")?;

@@ -111,6 +111,19 @@ default, relaxed, confident and tired are ready made. A library builds in
 under 0.1 s and is shared by any number of people. The numbers are hand-set,
 not fitted to anyone's clips, so this motion is free to ship.
 
+Side steps and backing up (`own::strafe`, clips named `*strafe*`) come every
+45 degrees at walking and running speeds, with starts and stops of their own
+(`own::strafe_burst`). The chest keeps the heading while the hips turn half
+way towards the travel, so knees and feet never point more than 45 degrees off
+it; backward steps land toe first. `Matcher::follow` uses them when the body
+goes some other way than it faces without turning towards it, and only then
+searches them, so people who just walk pay nothing extra.
+
+Turning on the spot (`own::turn`, clips `spin_*`) is stepping round, at rates
+from 1.2 to 5.5 rad/s, chest ahead of the hips. `Matcher::follow` looks a little
+ahead along the turn, so a quick look round is caught up with in about a third
+of a second and a slow one takes small steps.
+
 ### In a game
 
 ```rust
@@ -123,12 +136,43 @@ let skin = person.pose(&mover.pose(ground_height))?;
 
 The island's passers-by (`foreplay-showcase`, plugin `persona-people`) use it.
 
+The player does too (plugin `learned-motion`, `Hero::use_learned_motion`):
+`play/hero/learned.rs` puts the motion on the 30-joint hero rig for standing,
+turning on the spot, walking, running and sprinting in any direction; climbing,
+swimming, boards and weapons keep their own poses on top or instead. Feet follow slopes and
+steps.
+
+Jumps (`play/hero/jump.rs`) push off the foot that stood last, carry the other
+knee, and reach for the ground when it is about 0.3 s away; standing jumps use
+both feet and the arms. Running on starts with the foot that came down. The
+knees give by how hard the landing was, over feet that stay where they are.
+
+Imported bodies take the pose through their usual retarget; `Grounding` then
+puts the ball of each foot where the motion has it (`GroundIn::feet`), since
+other leg proportions alone make planted feet slide (27 cm/s on the Meshy hero,
+5 with it).
+
+With plugin `persona-people` the player is a Genny person
+(`play/hero/person.rs`, `Hero::use_person`, who it is: `people::PLAYER`). The
+hero rig is built to the person's height, legs, arms and shoulders and keeps
+doing every move, on foot or not; `BodyDriver::copy` hands its pose over
+without a floor, so it holds on slopes, in the water and in the air. The balls
+of the feet land where the rig's do, and so do the wrists while the hands hold
+something. Eyes, brows, lashes and hair (`play/people.rs`) ride on the skull.
+
+When a planted foot can no longer reach its print (a hard turn, a stop from a
+sprint), it takes a quick step to the new one instead of dragging. Between two
+frames of the 30 Hz motion the ball of the foot is put on the line between
+them (blending joint angles alone leaves it a few millimetres off, a flutter
+at 60 Hz), and legs ease into full reach instead of snapping straight.
+
 ### Any body (`body.rs`)
 
 `BodyDriver` puts the pose on another skeleton each frame. `GENNY` maps it to
 `foreplay-anatomy`, so every `foreplay-people` person can be driven: joint
 turns are copied from T-pose to T-pose, vertebrae share the bend, ankles go
-exactly to the motion's pinned feet, and soles stay on the floor. Scale the
+exactly to the motion's pinned feet, and soles stay on the floor. A trailing
+foot that stands too far back comes up on its ball before the hips drop. Scale the
 database by `leg_ratio` first, so strides fit the person. Genny people's toes
 now bend at the ball of the foot, so heels can lift.
 
@@ -146,6 +190,4 @@ at the person's ankles:
 Search takes about 0.4 ms (18,132 rows, brute force) every third frame; a
 tree or the learned stage 2 is needed before crowds use it.
 
-Missing: slopes and stairs, stepping when the body turns on the spot over
-planted feet, relaxed fingers (Genny's hand skin follows one bone), motion
-that differs by mass and age, and wiring to the playable character.
+Missing: slopes and stairs for the passers-by, motion that differs by mass and age.

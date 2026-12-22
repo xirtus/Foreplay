@@ -557,6 +557,13 @@ struct FlatBvhNode {
     tri_count: u32,
 }
 
+/// Read-only view of one BVH node, for structures that attach data to the node layout.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum BvhNodeView {
+    Leaf { first: u32, count: u32 },
+    Inner { left: u32, right: u32 },
+}
+
 /// Surface Area Heuristic (SAH) Flat BVH Acceleration Structure with Refit & Caching.
 #[derive(Clone, Debug, Default)]
 pub struct SahBvh {
@@ -1088,6 +1095,28 @@ impl Aabb {
 }
 
 impl SahBvh {
+    /// Nodes are stored in pre-order; the leaves below a node cover a contiguous range.
+    pub(crate) fn node_view(&self, i: usize) -> BvhNodeView {
+        let n = &self.nodes[i];
+        if n.tri_count > 0 {
+            BvhNodeView::Leaf {
+                first: n.left_or_offset,
+                count: n.tri_count,
+            }
+        } else {
+            BvhNodeView::Inner {
+                left: n.left_or_offset,
+                right: n.right_child,
+            }
+        }
+    }
+
+    /// Corners of the `k`-th triangle in leaf order.
+    pub(crate) fn leaf_triangle(&self, k: usize) -> [Vec3; 3] {
+        let t = &self.tris[k];
+        [t.p0, t.p1, t.p2]
+    }
+
     /// Closest hit of the ray `origin + t * dir` with `t` in `[t_min, t_max]`.
     ///
     /// Ties at equal `t` resolve to the lower source triangle index, so the answer does not

@@ -613,11 +613,11 @@
     ],
     "used_by": [],
     "controls": {
-      "1 to 5": "hands, spade, bucket, drip, big ball",
+      "1 to 7": "hands, spade, bucket, drip, big ball, shovel, fort",
       "Enter": "let the tide in",
       "F / N / G / B": "pack, set down, smooth, cut an arch",
-      "Left mouse / E": "throw, cut, turn the bucket out, drip, set the ball down or stack it",
-      "Right mouse / R": "scoop, fill the bucket, start a big ball"
+      "Left mouse / E": "throw, cut, turn the bucket out, drip, set the ball down or stack it, lay the fort's blocks",
+      "Right mouse / R": "scoop, fill the bucket, start a big ball, lay a load down"
     },
     "depends": [
       "persona-people",
@@ -674,6 +674,45 @@
     ],
     "repo": "",
     "notes": "Run: cargo run --release -p foreplay-snow --features app --bin snowfield (--bench, --shots DIR, --watch DIST,DEG). scripts/snow/fetch_body.sh fetches Meta's MHR mean body (Apache-2.0, sha-pinned, never committed) for the walker's human shape. A sand version is planned for sandcastles."
+  },
+  {
+    "id": "foreplay-soil",
+    "name": "Mossy forest-floor dirt you can dig and walk on",
+    "category": "physics",
+    "summary": "The third sibling of snow and sand: every column holds moss, leaf litter, humus, topsoil and subsoil. Digging takes them off top down and the walls of a pit show them as bands; dug soil heaps and slumps by its moisture; steps crush the moss, squeeze its water out and it springs back; rain soaks each surface by the shared foreplay-wetness numbers, soaks down at the soil's own rate and stands on trodden paths, prints and pit floors. One mass ledger. soil_look.wgsl gives the dry look (moss cushions, leaves one by one, clods) with or without a field. scatter() dresses a patch with real pieces (moss shoots, leaves, clods, stones, twigs, roots) as plain meshes and 64-byte instances, and Mulch is a pack of rotting leaves you can pull apart.",
+    "status": "experimental",
+    "crate": "foreplay-soil",
+    "paths": [
+      "crates/foreplay-soil"
+    ],
+    "entry": [
+      "Soil",
+      "Horizon",
+      "SOIL_LOOK_WGSL",
+      "Shapes",
+      "scatter",
+      "Mulch",
+      "PieceRenderer",
+      "LiveFloor"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "wetness",
+      "tessera-scatter"
+    ],
+    "tags": [
+      "sandbox",
+      "physics",
+      "terrain",
+      "soil"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-soil/README.md"
+    ],
+    "repo": "",
+    "notes": "Walk around in it and pull mulch apart: cargo run --release -p foreplay-soil --features app --bin forestlive. Pictures of real pieces: cargo run --release -p foreplay-soil --features render --bin forestfloor -- --shots DIR (--only NAME). Pictures: cargo run --release -p foreplay-soil --features render --bin soilpatch -- --shots DIR (--size WxH, --samples N, --only NAME). Tests: cargo test --release -p foreplay-soil."
   },
   {
     "id": "fp-parkour",
@@ -1011,7 +1050,9 @@
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
-      "crates/foreplay-motion"
+      "crates/foreplay-motion",
+      "crates/foreplay-showcase/src/play/hero/learned.rs",
+      "crates/foreplay-showcase/src/play/hero/jump.rs"
     ],
     "entry": [
       "bvh::parse",
@@ -1028,14 +1069,15 @@
     "depends": [],
     "tags": [
       "character",
-      "animation"
+      "animation",
+      "sandbox"
     ],
     "license": "MPL-2.0",
     "docs": [
       "docs/LEARNED_ANIMATION.md"
     ],
     "repo": "",
-    "notes": "Moves the persona-people passers-by; the playable character does not use it yet. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
+    "notes": "Moves the player on foot in any direction (side steps, backing up, turning on the spot, jumps and landings included), and the persona-people passers-by. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
   },
   {
     "id": "mass-city",
@@ -1341,11 +1383,13 @@
     "id": "persona-people",
     "name": "Persona people (realistic crowds and heroes)",
     "category": "character",
-    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, and painted everyday clothes. In the island showcase the passers-by become Persona people.",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, and painted everyday clothes. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
     "status": "experimental",
     "crate": "foreplay-people",
     "paths": [
       "crates/foreplay-people",
+      "crates/foreplay-showcase/src/play/people.rs",
+      "crates/foreplay-showcase/src/play/hero/person.rs",
       "crates/foreplay-showcase/src/play/crowd.rs"
     ],
     "entry": [
@@ -1414,7 +1458,7 @@
       "docs/persona/super-persona-status.md"
     ],
     "repo": "xirtus/Foreplay",
-    "notes": "Committed on the super-persona-wip trunk (Claude owns it since 2026-12-22). Tina fixtures live in git-ignored port_mounts; scripts/persona/test_with_fixtures.sh fails when they are missing."
+    "notes": "On master (the super-persona-wip line became master on 2026-12-22; Claude owns Persona since then). Tina fixtures live in git-ignored port_mounts; scripts/persona/test_with_fixtures.sh fails when they are missing."
   },
   {
     "id": "play-runtime",
@@ -1986,6 +2030,36 @@
     ],
     "repo": "",
     "notes": "Called TerrainForge in docs/ai. Authoring and level generation: a game uses it to build or edit its world, and the island level reads the same height fields. Rocks bound to terrain come from RockForge (rockforge plugin)."
+  },
+  {
+    "id": "tessera-scatter",
+    "name": "Tessera scatter (dense ground cover)",
+    "category": "rendering",
+    "summary": "Hundreds of thousands of instances of many small prototype meshes (moss tufts, leaves, twigs, stones, clods): GPU frustum culling and a per-instance LOD pick by projected size in one compute pass, then one indexed indirect draw per prototype LOD; two-sided leaves and blades with light through them; the surface material is a WGSL function you supply.",
+    "status": "experimental",
+    "crate": "foreplay-tessera-scatter",
+    "paths": [
+      "crates/foreplay-tessera-scatter"
+    ],
+    "entry": [
+      "ScatterRenderer",
+      "ScatterPrototype",
+      "ScatterInstance",
+      "select_cpu"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "rendering",
+      "virtual-geometry",
+      "foliage",
+      "ground-cover"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Bring your own LODs for thin cards (leaves, moss): edge-collapse simplification erodes them. Instances are 64 bytes (3x4 matrix rows, proto, seed, a, sat), vertices 36 bytes. Draw into your own colour + depth pass after encode_cull. Try: cargo run --release -p foreplay-tessera-scatter --features demo --bin scatter_demo -- --instances 300000. GPU selection equals the CPU reference (test gpu_selection_equals_cpu_reference)."
   },
   {
     "id": "tessera",

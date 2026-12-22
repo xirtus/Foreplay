@@ -11,7 +11,8 @@
 //!    - a minimal compute shader whose readback is compared to the exact expected
 //!      `w[i] = 3*i + 1` output;
 //!    - a minimal render pass (fullscreen triangle, constant colour) whose readback must be
-//!      the uniform unorm8 colour `[64, 128, 191, 255]`;
+//!      the uniform unorm8 colour `[64, 128, 191, 255]`, each channel allowed either nearest
+//!      unorm8 value (Vulkan float->UNORM rounding: 127 or 128 for 0.5);
 //!    - the Tessera G3n GPU-driven DAG view: displaced-sphere DAG -> validated hierarchy
 //!      culler (GPU) -> GPU-produced work items -> indirect compressed VisBuf raster/shade ->
 //!      verification readbacks (rgba8 / depth / identity hashes, covered pixels, selection).
@@ -607,9 +608,18 @@ fn minimal_render_readback(device: &wgpu::Device, queue: &wgpu::Queue) -> Result
         colors.insert([px[0], px[1], px[2], px[3]]);
     }
     let expected = [64u8, 128, 191, 255];
+    // Vulkan "Conversion From Floating-Point to Normalized Fixed-Point" (fundamentals.adoc):
+    // convertFloatToUint returns EITHER of the two integers closest to f * 255 ("should" round
+    // to nearest). 0.5 * 255 = 127.5 is a tie, so 127 and 128 are both conformant (NVK on the
+    // x17 gives 127). Accept the two nearest values per channel; record exact-match separately.
+    let allowed: [[u8; 2]; 4] = [[63, 64], [127, 128], [191, 192], [255, 255]];
     let all_equal_expected = colors.len() == 1 && colors.contains(&expected);
+    let within_rounding_rule = !colors.is_empty()
+        && colors.iter().all(|c| (0..4).all(|k| allowed[k].contains(&c[k])));
     Ok(json!({
-        "ok": all_equal_expected,
+        "ok": within_rounding_rule,
+        "rule": "each channel one of the two unorm8 values nearest shader_color * 255 (Vulkan float->UNORM)",
+        "within_rounding_rule": within_rounding_rule,
         "width": width,
         "height": height,
         "format": "Rgba8Unorm",

@@ -59,6 +59,10 @@ fn place(db: &Database, pose: &PoseVel, pos: Vec3, yaw: f32, out: &mut Output) {
     out.yaw = yaw;
 }
 
+fn yaw_of_dir(d: Vec3) -> f32 {
+    d.x.atan2(d.z)
+}
+
 /// Motion matching runtime.
 pub struct Matcher {
     pub db: Arc<Database>,
@@ -81,6 +85,8 @@ pub struct Matcher {
     pub stay: f32,
     /// Per clip: may the matcher use it now (empty = all).
     pub allowed: Vec<bool>,
+    /// Frames spent moving some other way than facing.
+    sideways: u32,
     pub transitions: usize,
     pub last_search_us: f64,
 }
@@ -107,8 +113,23 @@ impl Matcher {
             sync_max: 0.5,
             stay: 0.5,
             allowed: Vec::new(),
+            sideways: 0,
             transitions: 0,
             last_search_us: 0.0,
+        }
+    }
+
+    /// Go into the current clip where leg `foot` (0 = left) comes down, as
+    /// after a jump. A clip that never lifts it stays as it is.
+    pub fn start_on(&mut self, foot: usize) {
+        let clip = self.db.frames[self.cur].clip;
+        let end = self.db.clip_start.get(clip + 1).copied().unwrap_or(self.db.frames.len());
+        // Not in the first steps, whose speeds are smoothed from one side.
+        let from = self.cur + self.db.fps as usize / 2;
+        let down = |i: &usize| self.db.frames[*i].contact[foot] && !self.db.frames[*i - 1].contact[foot];
+        if let Some(i) = (from..end).find(down) {
+            self.cur = i;
+            self.shown = pose_vel(&self.db, i);
         }
     }
 
@@ -141,16 +162,31 @@ impl Matcher {
             (self.pos, self.yaw) = (pos, yaw);
             self.locks = FootLocks::default();
         }
+        // Going another way than facing without turning towards it is moving
+        // sideways or backing up, until it goes ahead again; else it is a turn.
+        let moving = velocity.length() > 0.3;
+        let off = wrap_pi(yaw_of_dir(velocity) - yaw).abs() > 0.45;
+        let turning = wrap_pi(yaw - self.sim.yaw).abs() * self.db.fps > 1.5;
+        if turning || (moving && !off) {
+            self.sideways = 0;
+        } else if moving {
+            self.sideways += 1;
+        }
         self.sim.acc = Vec3::ZERO;
-        self.sim.yaw_vel = 0.0;
+        let rate = wrap_pi(yaw - self.sim.yaw) * self.db.fps;
+        self.sim.yaw_vel += (rate - self.sim.yaw_vel) * 0.4;
         (self.sim.pos, self.sim.yaw, self.sim.vel) = (pos, yaw, velocity);
-        self.advance(
-            &Wish {
-                velocity,
-                facing: None,
-            },
-            out,
-        );
+        let facing = if moving {
+            self.sim.yaw_vel = 0.0;
+            (self.sideways >= 2).then_some(yaw)
+        } else if self.sim.yaw_vel.abs() > 0.3 {
+            // Turning on the spot: it goes on a little.
+            Some(yaw + (self.sim.yaw_vel * 0.3).clamp(-1.0, 1.0))
+        } else {
+            self.sim.yaw_vel = 0.0;
+            Some(yaw)
+        };
+        self.advance(&Wish { velocity, facing }, out);
     }
 
     fn advance(&mut self, wish: &Wish, out: &mut Output) {
@@ -174,7 +210,7 @@ impl Matcher {
             self.since_search = 0;
             let q = self.query(wish);
             let t0 = std::time::Instant::now();
-            let (best, cost) = db.search(&q, &self.allowed);
+            let (best, cost) = db.search(&q, &self.allowed, (wish.facing.is_some() && wish.velocity.length() > 0.3) || db.is_sideways(db.frames[self.cur].clip));
             self.last_search_us = t0.elapsed().as_secs_f64() * 1e6;
             let cur_cost = if forced { f32::INFINITY } else { db.cost(self.cur, &q) };
             let near = db.frames[best].clip == db.frames[self.cur].clip && db.frames[best].index.abs_diff(db.frames[self.cur].index) <= 3;
@@ -206,6 +242,9 @@ impl Matcher {
         let fr = &db.frames[self.cur];
         out.contact = fr.contact;
         self.locks.solve(&db.skeleton, db.rig.legs, fr.contact, &mut out.rot, out.root, &mut out.globals, dt);
+        for (c, f) in out.contact.iter_mut().zip(&self.locks.feet) {
+            *c &= !f.wait_lift;
+        }
         out.sim_pos = self.sim.pos;
         out.sim_yaw = self.sim.yaw;
         out.clip.clone_from(&db.names[fr.clip]);

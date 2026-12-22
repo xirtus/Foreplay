@@ -27,9 +27,12 @@ pub mod body;
 pub mod build;
 pub mod ground;
 pub mod idle;
+pub mod jump;
+pub mod learned;
 pub mod look;
 pub mod model;
 pub mod motion;
+pub mod person;
 pub mod props;
 pub mod rig;
 pub mod sdf;
@@ -67,6 +70,11 @@ pub struct Hero {
     talking: bool,
     /// Hand / foot targets for this frame (traversal edges), consumed by the next pose.
     pub limb_ik: Option<crate::play::traverse::LimbIk>,
+    learned_rx: Option<std::sync::mpsc::Receiver<Arc<foreplay_motion::database::Database>>>,
+    learned_db: Option<Arc<foreplay_motion::database::Database>>,
+    /// A Genny person as the body (None: one of the bodies above).
+    pub person: Option<person::PersonBody>,
+    person_rx: Option<std::sync::mpsc::Receiver<(person::PersonBody, rig::Skeleton)>>,
 }
 
 impl std::fmt::Debug for Hero {
@@ -123,6 +131,10 @@ impl Hero {
             board_model: None,
             talking: false,
             limb_ik: None,
+            learned_rx: None,
+            learned_db: None,
+            person: None,
+            person_rx: None,
         }
     }
 
@@ -165,6 +177,44 @@ impl Hero {
         self.anim.idle = s;
     }
 
+    /// Walk and run with the learned motion in `style` (`foreplay-motion`),
+    /// from the moment it is built (~0.1 s on a worker thread).
+    pub fn use_learned_motion(&mut self, style: foreplay_motion::own::Style) {
+        self.learned_rx = Some(learned::Learned::spawn(style));
+    }
+
+    /// Someone from Persona's cast as the body, from the moment they are built
+    /// (well under a second on a worker thread).
+    pub fn use_person(&mut self, name: &'static str) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("hero-person".into())
+            .spawn(move || {
+                if let Some(b) = crate::play::people::GamePerson::named(name, crate::play::people::HAIR).and_then(person::PersonBody::new) {
+                    tx.send(b).ok();
+                }
+            })
+            .ok();
+        self.person_rx = Some(rx);
+    }
+
+    /// Bodies and motions that finished building move in.
+    fn move_in(&mut self) {
+        if let Some((body, sk)) = self.person_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.ch = Arc::new(Character { sk, mesh: Default::default() });
+            self.person = Some(body);
+            self.body_model = None;
+            self.person_rx = None;
+            // The motion has to be fitted to the new legs.
+            self.anim.learned = self.learned_db.clone().and_then(|db| learned::Learned::new(db, &self.ch.sk));
+        }
+        if let Some(db) = self.learned_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.anim.learned = learned::Learned::new(db.clone(), &self.ch.sk);
+            self.learned_db = Some(db);
+            self.learned_rx = None;
+        }
+    }
+
     /// World point the head turns towards.
     pub fn set_look_at(&mut self, p: Option<Vec3>) {
         self.anim.look_at = p;
@@ -180,8 +230,10 @@ impl Hero {
     /// imported body then takes the procedural pose through its retarget and
     /// inertializes the switch).
     pub fn pose_with(&mut self, anim: &AnimState, world: &dyn WorldQuery, t: f32, phys: Option<&mut crate::play::ragdoll::Physique>) -> Vec<DynDraw> {
+        self.move_in();
         // imported bodies look with the engine's anatomical solver on the
         // model itself; the procedural rig keeps its own look layer
+        self.anim.flat_feet = self.body_model.is_some();
         let look_at = self.anim.look_at;
         if self.body_model.is_some() {
             self.anim.look_at = None;
@@ -207,6 +259,9 @@ impl Hero {
                 b.inertia.trigger(d);
             }
         }
+        // Free hands only swing; holding a weapon, a wheel or a ledge they must fit it.
+        let free = matches!(anim.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air | AvatarMode::Slide | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wipeout);
+        let grip = !free || self.anim.held != Held::None || self.limb_ik.as_ref().is_some_and(|ik| ik.weight > 0.01);
         if let Some(ik) = self.limb_ik.take().filter(|ik| ik.weight > 0.01) {
             let inv = model.inverse();
             let base = pose;
@@ -236,7 +291,11 @@ impl Hero {
         if let Some(b) = self.body_model.as_mut() {
             let dip = self.anim.landing_dip();
             b.proc_upper = upper;
+            b.learned = self.anim.learned_on;
+            b.stands = self.anim.learned.as_ref().map(|l| l.stands()).unwrap_or_default();
             b.update(&self.ch.sk, &pose, anim, self.anim.held, model, t, self.talking, look_at, world, dip);
+        } else if let Some(p) = self.person.as_mut() {
+            out.extend(p.draw(&self.globals, &pose, grip, model));
         } else {
             Arc::make_mut(&mut self.body);
             let body = Arc::get_mut(&mut self.body).expect("unique after make_mut");
@@ -308,6 +367,11 @@ impl Hero {
     /// procedural globals.
     pub fn drawn_globals(&self) -> Globals {
         let mut g = self.globals;
+        if let Some(p) = self.person.as_ref() {
+            for j in 0..rig::NJ {
+                g.pos[j] = p.joint(j).unwrap_or(g.pos[j]);
+            }
+        }
         if let Some(b) = self.body_model.as_ref() {
             let inv = self.model.inverse();
             let (_, mr, _) = self.model.to_scale_rotation_translation();
@@ -328,13 +392,17 @@ impl Hero {
             return w;
         }
         let (_, r, _) = self.model.to_scale_rotation_translation();
-        (self.model.transform_point3(self.globals.pos[j]), r * self.globals.rot[j])
+        let pos = self.person.as_ref().and_then(|p| p.joint(j)).unwrap_or(self.globals.pos[j]);
+        (self.model.transform_point3(pos), r * self.globals.rot[j])
     }
 
     /// Eye point (between the eyes) in world space, for the first-person camera.
     pub fn head_pos(&self) -> Vec3 {
         if let Some(p) = self.body_model.as_ref().and_then(|b| b.head_pos(self.model)) {
             return p;
+        }
+        if let Some(p) = self.person.as_ref().and_then(|p| p.eyes()) {
+            return self.model.transform_point3(p);
         }
         let s = self.ch.sk.scale();
         let g = &self.globals;

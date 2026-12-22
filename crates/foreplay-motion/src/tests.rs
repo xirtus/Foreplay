@@ -253,6 +253,7 @@ fn body_driver_puts_feet_where_the_motion_puts_them() {
         spine: &[("Hips", "Hips", "Hips", 0.0)],
         limbs: &[("Leg", "Leg", "Shin"), ("Shin", "Shin", "Foot"), ("Foot", "Foot", ""), ("ToeBase", "ToeBase", "")],
         leg: ["Leg", "Shin", "Foot", "ToeBase", "Heel"],
+        arm: ["Arm", "ForeArm", "", "Hand"],
         sides: [".l", ".r"],
     };
     let mut d = BodyDriver::new(&sk, &names, bones).expect("all legs found");
@@ -272,4 +273,27 @@ fn body_driver_puts_feet_where_the_motion_puts_them() {
             }
         }
     }
+}
+
+/// A step the growing misses leaves both feet in the air far too long.
+#[test]
+fn our_own_motion_never_floats() {
+    let db = crate::own::database(&crate::own::Style::default());
+    let mut air = 0;
+    for (i, f) in db.frames.iter().enumerate() {
+        let same = i > 0 && db.frames[i - 1].clip == f.clip;
+        air = if f.contact == [false; 2] { if same { air + 1 } else { 1 } } else { 0 };
+        assert!(air as f32 / db.fps < 0.31, "{} floats at frame {}", db.names[f.clip], f.index);
+    }
+}
+
+#[test]
+fn side_steps_face_ahead_and_go_sideways() {
+    use crate::own::{Style, strafe};
+    let (sk, c) = (crate::own::skeleton(), strafe(&Style::default(), 90.0, 1.3));
+    let db = Database::build(sk, &[("walk_strafe_90".into(), c)], Weights::default());
+    let f = &db.frames[db.frames.len() / 2];
+    // One second ahead: to the left (+X), still facing +Z.
+    assert!(f.raw[19] > 1.0 && f.raw[20].abs() < 0.1, "goes to {} {}", f.raw[19], f.raw[20]);
+    assert!(f.raw[26] > 0.99, "faces {} {}", f.raw[25], f.raw[26]);
 }

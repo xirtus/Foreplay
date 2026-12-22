@@ -8,12 +8,14 @@
 //! MIT/Apache-2.0 ideas from `Graphite` (generation-indexed DAG), `Blackjack` (procedural
 //! geometry operators), `Stream` (paged CoW caching), and `Manifold` (watertight CSG/fracture).
 
+use crate::geo_carry::{PrimSource, carry_detail, carry_from_prims, import_column, merge_geo};
 use crate::geo_detail::{
-    AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, GeoPrimKind, GeoVdbAttachment,
-    PackedGeoKind, PackedGeoPayload,
+    AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, GeoGroup, GeoPrimKind,
+    GeoVdbAttachment, GroupDomain, PackedGeoKind, PackedGeoPayload,
 };
-use crate::mesh::{PolyFace, PolyMesh};
-use crate::ops::{BooleanOp, boolean_csg};
+use crate::geo_fingerprint::{GeoHashMemo, resident_bytes};
+use crate::mesh::PolyFace;
+use crate::ops::{BooleanOp, boolean_csg_geo};
 use crate::primitives::{
     primitive_cone, primitive_cube, primitive_cylinder, primitive_grid, primitive_ico_sphere,
     primitive_plane, primitive_torus, primitive_uv_sphere,
@@ -136,12 +138,46 @@ impl MerkleHash {
     }
 }
 
-/// LRU/BTree cache keyed by 256-bit [`MerkleHash`] storing immutable `Arc<GeoDetail>`.
-#[derive(Clone, Debug, Default)]
+/// Default [`SopCache`] byte limit (1 GiB).
+pub const SOP_CACHE_DEFAULT_BYTE_LIMIT: usize = 1 << 30;
+
+#[derive(Clone, Debug)]
+struct SopCacheEntry {
+    geo: Arc<GeoDetail>,
+    bytes: usize,
+    last_used: u64,
+}
+
+/// Cook cache keyed by 256-bit [`MerkleHash`], bounded in bytes with least-recently-used
+/// eviction.
+///
+/// Sizes count data shared between entries in full, so real memory use stays at or below
+/// [`Self::bytes`]. During one cook, results made or used by that cook are not evicted (each node
+/// still runs once), so the limit can be exceeded until the cook returns.
+///
+/// The cache also remembers the content hash of input geometries by `Arc`, holding a `Weak` to
+/// each. `Arc::get_mut` on a geometry that has been cooked therefore returns `None`; edit it
+/// with `Arc::make_mut`, which the cache sees as a new geometry.
+#[derive(Clone, Debug)]
 pub struct SopCache {
-    pub entries: BTreeMap<MerkleHash, Arc<GeoDetail>>,
+    entries: BTreeMap<MerkleHash, SopCacheEntry>,
+    /// Entries by last use, oldest first.
+    by_age: BTreeMap<u64, MerkleHash>,
+    clock: u64,
+    bytes: usize,
+    byte_limit: usize,
+    /// While cooking: entries used at or after this time are kept.
+    cook_start: Option<u64>,
+    geo_hashes: GeoHashMemo,
     pub hits: u64,
     pub misses: u64,
+    pub evictions: u64,
+}
+
+impl Default for SopCache {
+    fn default() -> Self {
+        Self::with_byte_limit(SOP_CACHE_DEFAULT_BYTE_LIMIT)
+    }
 }
 
 impl SopCache {
@@ -149,22 +185,118 @@ impl SopCache {
         Self::default()
     }
 
-    pub fn get(&mut self, hash: &MerkleHash) -> Option<Arc<GeoDetail>> {
-        if let Some(val) = self.entries.get(hash) {
-            self.hits += 1;
-            Some(Arc::clone(val))
-        } else {
-            self.misses += 1;
-            None
+    pub fn with_byte_limit(byte_limit: usize) -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            by_age: BTreeMap::new(),
+            clock: 0,
+            bytes: 0,
+            byte_limit,
+            cook_start: None,
+            geo_hashes: GeoHashMemo::default(),
+            hits: 0,
+            misses: 0,
+            evictions: 0,
         }
     }
 
+    pub fn set_byte_limit(&mut self, byte_limit: usize) {
+        self.byte_limit = byte_limit;
+        self.enforce_limit();
+    }
+
+    pub fn byte_limit(&self) -> usize {
+        self.byte_limit
+    }
+
+    /// Size of the stored results, counting shared data once per entry.
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether a result is cached, without counting as a use for eviction.
+    pub fn contains(&self, hash: &MerkleHash) -> bool {
+        self.entries.contains_key(hash)
+    }
+
+    /// Content hash of `geo`, remembered while it lives.
+    pub(crate) fn geo_hash(&mut self, geo: &Arc<GeoDetail>) -> MerkleHash {
+        self.geo_hashes.hash(geo)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn get(&mut self, hash: &MerkleHash) -> Option<Arc<GeoDetail>> {
+        let Some(entry) = self.entries.get_mut(hash) else {
+            self.misses += 1;
+            return None;
+        };
+        self.hits += 1;
+        self.by_age.remove(&entry.last_used);
+        self.clock += 1;
+        entry.last_used = self.clock;
+        self.by_age.insert(self.clock, *hash);
+        Some(Arc::clone(&entry.geo))
+    }
+
+    /// Stores `geo`. A result larger than the whole limit is not kept past the current cook.
     pub fn insert(&mut self, hash: MerkleHash, geo: Arc<GeoDetail>) {
-        self.entries.insert(hash, geo);
+        self.remove(&hash);
+        self.clock += 1;
+        let bytes = resident_bytes(&geo);
+        self.bytes += bytes;
+        self.by_age.insert(self.clock, hash);
+        self.entries.insert(
+            hash,
+            SopCacheEntry {
+                geo,
+                bytes,
+                last_used: self.clock,
+            },
+        );
+        self.enforce_limit();
     }
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.by_age.clear();
+        self.bytes = 0;
+        self.geo_hashes.clear();
+    }
+
+    fn remove(&mut self, hash: &MerkleHash) {
+        if let Some(old) = self.entries.remove(hash) {
+            self.by_age.remove(&old.last_used);
+            self.bytes -= old.bytes;
+        }
+    }
+
+    fn enforce_limit(&mut self) {
+        while self.bytes > self.byte_limit {
+            let Some((&age, &hash)) = self.by_age.first_key_value() else {
+                break;
+            };
+            if self.cook_start.is_some_and(|start| age >= start) {
+                break;
+            }
+            self.remove(&hash);
+            self.evictions += 1;
+        }
+    }
+
+    fn begin_cook(&mut self) {
+        self.cook_start = Some(self.clock + 1);
+    }
+
+    fn end_cook(&mut self) {
+        self.cook_start = None;
+        self.enforce_limit();
     }
 }
 
@@ -261,7 +393,8 @@ pub enum SopOp {
     RockRecipeSop { recipe: RockRecipe },
     /// 13. Executes VEX-inspired `WrangleVM` expression on `domain`.
     AttrWrangle { domain: AttrDomain, code: String },
-    /// 14. Spatial inverse-distance attribute transfer from input 1 onto input 0.
+    /// 14. Attribute transfer from input 1 onto input 0: inverse distance on points, closest
+    /// surface on the other classes.
     AttrTransfer {
         domain: AttrDomain,
         attrs: Vec<String>,
@@ -274,8 +407,14 @@ pub enum SopOp {
         attr_weight: f32,
         crease_lock_weight: f32,
     },
-    /// 16. Box-projected UV island segmentation & non-overlapping `[0, 1]^2` atlas packing.
-    AutoUv { scale: f32, padding: f32 },
+    /// 16. UVs in one call: seams, flatten and layout (`uv_chain::auto_uv`). `scale` and
+    /// `padding` only act in `AutoUvMode::PerFaceCells`; the chart mode takes texels instead.
+    AutoUv {
+        scale: f32,
+        padding: f32,
+        #[serde(default)]
+        mode: crate::uv_chain::AutoUvMode,
+    },
     /// Connected-piece classes (`I32` on points or prims, numbered by lowest element index)
     /// plus a `<class_attr>_count` detail; `use_uv_islands` splits prims along UV seams.
     Connectivity {
@@ -316,6 +455,7 @@ pub enum SopOp {
     /// RBD material fracture asset ([`crate::fracture_asset::FractureSet`]): material-shaped
     /// Voronoi shatter with stable piece ids, interior material/UVs and mass ledger.
     /// Outputs the far (baked) level; `fracture_piece_id` indexes the sorted piece list.
+    /// With `recipe.levels` or `recipe.clusters` also `fracture_parent_id` and `cluster_id`.
     RbdMaterialFracture {
         recipe: Box<crate::fracture_asset::FractureRecipe>,
     },
@@ -341,6 +481,47 @@ pub enum SopOp {
     /// T23. Blend along the sequence of inputs 0..N at a fractional position; integer
     /// positions reproduce an input exactly (see [`crate::sop_blend`]).
     SequenceBlend(crate::sop_blend::SequenceBlendParams),
+    /// Closed mesh to convex hull parts within a concavity limit
+    /// ([`crate::convex_decompose::convex_decompose_geo`]); `hull_id` per primitive.
+    ConvexDecompose(crate::convex_decompose::DecomposeParams),
+    /// Edge bevel with quad corner grids, collision stops and hardened normals ([`crate::bevel`]).
+    Bevel(crate::bevel::BevelParams),
+    /// Face or open-edge extrude with a safe or merging inset, and roofs ([`crate::extrude`]).
+    Extrude(crate::extrude::ExtrudeParams),
+    /// Finds UV seams and writes them as an edge group (`uv_chain::auto_seam`).
+    AutoSeam(crate::uv_chain::AutoSeamNode),
+    /// Flattens the charts between the seams into `uv0`, in metres (`uv_chain::uv_flatten`).
+    UvFlatten(crate::uv_chain::UvFlattenNode),
+    /// Packs the charts of `uv0` onto texture maps (`uv_chain::uv_layout`).
+    UvLayout(crate::uv_chain::UvLayoutNode),
+    /// Corner normals with a cusp angle, weights and hard edges (`sop_normals::corner_normals`).
+    CornerNormals(crate::sop_normals::CornerNormalsParams),
+    /// Combines an attribute into another element class (`sop_attr_ops::promote`).
+    AttrPromote(crate::sop_attr_ops::PromoteParams),
+    /// Transfers attributes and groups of every class from the closest surface of input 1
+    /// (`sop_attr_ops::surface_transfer`).
+    SurfaceTransfer(crate::sop_attr_ops::SurfaceTransferParams),
+    /// Converts, borders, grows or shrinks a group (`sop_attr_ops::convert_group`).
+    GroupConvert(crate::sop_attr_ops::GroupConvertParams),
+    /// Welds close points (`sop_cleanup::fuse`).
+    Fuse(crate::sop_cleanup::FuseParams),
+    /// Removes defects and orients faces (`sop_cleanup::clean`).
+    Clean(crate::sop_cleanup::CleanParams),
+    /// Area, volume, centroid and border length (`sop_cleanup::measure`).
+    Measure(crate::sop_cleanup::MeasureParams),
+    /// Fits and aligns to a box or to input 1 (`sop_match_size::fit_align`).
+    FitAlign(crate::sop_match_size::FitAlignParams),
+    /// Undoes a fit (`sop_match_size::restore_fit`).
+    RestoreFit(crate::sop_match_size::RestoreFitParams),
+    /// Copies variants of input 0 to the points of input 1 with full instance attributes
+    /// (`sop_instance_copy::instance_copy`).
+    InstanceCopy(crate::sop_instance_copy::InstanceCopyParams),
+    /// Size-aware scatter with relaxation and orientation; input 1 supplies obstacles
+    /// (`scatter::scatter_align`).
+    ScatterAlign(crate::scatter::ScatterAlignParams),
+    /// Runs a sub-graph per piece, per element or a number of times, with feedback, per-piece
+    /// caching and stable merge order (see [`crate::sop_foreach`]).
+    ForEach(Box<crate::sop_foreach::ForEachParams>),
 }
 
 /// Node record inside [`SopDag`].
@@ -377,6 +558,9 @@ pub struct CookReport {
     /// `emits_topo_delta` contribute; every other node implies the identity delta.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub topo_deltas: Vec<(SopNodeId, crate::topo_delta::TopoDelta)>,
+    /// What each `ForEach` node that cooked in this call did, per iteration.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loops: Vec<(SopNodeId, crate::sop_foreach::LoopReport)>,
 }
 
 /// Generation-indexed acyclic procedural geometry graph.
@@ -392,6 +576,20 @@ fn hash_serialized(value: &impl Serialize) -> Result<MerkleHash, SopError> {
     let bytes =
         serde_json::to_vec(value).map_err(|err| SopError::Serialization(err.to_string()))?;
     Ok(MerkleHash::from_bytes(&bytes))
+}
+
+/// Hash of a node's own settings. JSON writes NaN and both infinities as `null`, so settings
+/// containing a `null` also hash their debug text, which tells them apart.
+fn hash_node_settings(node: &SopNode) -> Result<MerkleHash, SopError> {
+    let settings = (&node.op, node.flags.bypass, node.flags.lock);
+    let bytes =
+        serde_json::to_vec(&settings).map_err(|err| SopError::Serialization(err.to_string()))?;
+    let hash = MerkleHash::from_bytes(&bytes);
+    Ok(if bytes.windows(4).any(|w| w == b"null") {
+        hash.combine(&MerkleHash::from_bytes(format!("{settings:?}").as_bytes()))
+    } else {
+        hash
+    })
 }
 
 fn hash_wrangle_context(ctx: &WrangleEvalContext) -> Result<MerkleHash, SopError> {
@@ -601,15 +799,84 @@ impl SopDag {
         false
     }
 
-    pub(crate) fn upstream_inputs(&self, node: SopNodeId) -> Vec<SopNodeId> {
-        let mut pairs: Vec<(usize, SopNodeId)> = self
+    /// Wires into `node` as `(input index, source)`, sorted by index.
+    ///
+    /// The index is the port number for operators with fixed ports; wires beyond the last port
+    /// are ignored. `Merge` and `SequenceBlend` take a list, so theirs is the position in port
+    /// (then wire) order. `BlendShapes` pairs target `i` with weight `i - 1`, so an unwired
+    /// target below a wired one reads the base (no change) instead of shifting the weights.
+    fn bound_inputs(&self, node: SopNodeId) -> Vec<(usize, SopNodeId)> {
+        let mut wires: Vec<(usize, SopNodeId)> = self
             .edges
             .iter()
             .filter(|e| e.to_node == node)
             .map(|e| (e.to_port, e.from_node))
             .collect();
-        pairs.sort_by_key(|p| p.0);
-        pairs.into_iter().map(|(_, n)| n).collect()
+        wires.sort_by_key(|w| w.0);
+        let Some(n) = self.get_node(node) else {
+            return wires;
+        };
+        match (n.op.max_inputs(), &n.op) {
+            // A bypassed node passes port 0 on, whatever its operator accepts.
+            (Some(max), _) => wires.retain(|w| n.flags.bypass || w.0 < max),
+            (None, SopOp::BlendShapes(p)) => {
+                if let Some(&(0, base)) = wires.first() {
+                    let mut full: Vec<SopNodeId> = Vec::with_capacity(wires.len());
+                    for &(port, from) in &wires {
+                        // Targets past the last weight weigh 0; their gaps do not matter.
+                        while full.len() < port.min(p.weights.len() + 1) {
+                            full.push(base);
+                        }
+                        full.push(from);
+                    }
+                    wires = full.into_iter().enumerate().collect();
+                }
+            }
+            (None, SopOp::SequenceBlend(_)) if wires.first().is_some_and(|w| w.0 > 0) => {}
+            (None, _) => {
+                for (i, w) in wires.iter_mut().enumerate() {
+                    w.0 = i;
+                }
+            }
+        }
+        wires
+    }
+
+    /// Sources feeding `node`, in input order (see [`Self::bound_inputs`]).
+    pub(crate) fn upstream_inputs(&self, node: SopNodeId) -> Vec<SopNodeId> {
+        self.bound_inputs(node).into_iter().map(|w| w.1).collect()
+    }
+
+    /// Fails if any node needed for `node` lacks a required input, sources first.
+    ///
+    /// Runs before the cache is read: cache keys do not include port numbers, so a wire moved
+    /// to the wrong port would otherwise be answered with the old result.
+    fn check_wiring(
+        &self,
+        node: SopNodeId,
+        visited: &mut BTreeSet<SopNodeId>,
+    ) -> Result<(), SopError> {
+        if !visited.insert(node) {
+            return Ok(());
+        }
+        let n = self.get_node(node).ok_or(SopError::NodeNotFound(node))?;
+        if n.flags.lock && n.locked_geo.is_some() {
+            return Ok(());
+        }
+        let bound = self.bound_inputs(node);
+        for &(_, up) in &bound {
+            self.check_wiring(up, visited)?;
+        }
+        let required = n.op.required_inputs();
+        let required = match n.flags.bypass {
+            false => required,
+            // An unwired bypassed node is empty, but input 1 never stands in for input 0.
+            true => required.min(usize::from(!bound.is_empty())),
+        };
+        match (0..required).find(|port| !bound.iter().any(|w| w.0 == *port)) {
+            Some(port) => Err(SopError::MissingInput { node, port }),
+            None => Ok(()),
+        }
     }
 
     fn downstream_count(&self, node: SopNodeId) -> usize {
@@ -636,6 +903,24 @@ impl SopDag {
             node,
             external_inputs,
             hash_wrangle_context(ctx)?,
+            &mut GeoHashMemo::default(),
+            &mut BTreeMap::new(),
+        )
+    }
+
+    /// Same key as [`Self::node_merkle_hash_with_ctx`], reusing the input hashes `cache` knows.
+    pub(crate) fn node_cache_key(
+        &self,
+        node: SopNodeId,
+        cache: &mut SopCache,
+        external_inputs: &[Arc<GeoDetail>],
+        ctx: &WrangleEvalContext,
+    ) -> Result<MerkleHash, SopError> {
+        self.collect_cook_hashes(
+            node,
+            external_inputs,
+            hash_wrangle_context(ctx)?,
+            &mut cache.geo_hashes,
             &mut BTreeMap::new(),
         )
     }
@@ -645,6 +930,7 @@ impl SopDag {
         id: SopNodeId,
         external_inputs: &[Arc<GeoDetail>],
         wrangle_context: MerkleHash,
+        geo_hashes: &mut GeoHashMemo,
         hashes: &mut BTreeMap<SopNodeId, MerkleHash>,
     ) -> Result<MerkleHash, SopError> {
         if let Some(&hash) = hashes.get(&id) {
@@ -652,25 +938,37 @@ impl SopDag {
         }
 
         let node = self.get_node(id).ok_or(SopError::NodeNotFound(id))?;
-        let mut hash = hash_serialized(&(&node.op, node.flags.bypass, node.flags.lock))?;
-        if let Some(locked) = node.locked_geo.as_deref().filter(|_| node.flags.lock) {
-            hash = hash.combine(&hash_serialized(locked)?);
+        let mut hash = hash_node_settings(node)?;
+        if let Some(locked) = node.locked_geo.as_ref().filter(|_| node.flags.lock) {
+            hash = hash.combine(&geo_hashes.hash(locked));
         } else {
             if !node.flags.bypass {
-                match node.op {
+                match &node.op {
                     SopOp::InputPort { port_index } => {
-                        if let Some(source) = external_inputs.get(port_index) {
-                            hash = hash.combine(&hash_serialized(source.as_ref())?);
+                        if let Some(source) = external_inputs.get(*port_index) {
+                            hash = hash.combine(&geo_hashes.hash(source));
                         }
                     }
                     SopOp::AttrWrangle { .. } => hash = hash.combine(&wrangle_context),
+                    SopOp::ForEach(p) if p.uses_wrangle() => {
+                        hash = hash.combine(&wrangle_context);
+                    }
                     _ => {}
                 }
             }
-            for upstream in self.upstream_inputs(id) {
-                let input_hash =
-                    self.collect_cook_hashes(upstream, external_inputs, wrangle_context, hashes)?;
-                hash = hash.combine(&input_hash);
+            // The port is part of the key: the same wire on another port is another cook.
+            let mut wires: Vec<_> = self.edges.iter().filter(|e| e.to_node == id).collect();
+            wires.sort_by_key(|e| e.to_port);
+            for wire in wires {
+                let input_hash = self.collect_cook_hashes(
+                    wire.from_node,
+                    external_inputs,
+                    wrangle_context,
+                    geo_hashes,
+                    hashes,
+                )?;
+                let port = MerkleHash([wire.to_port as u64, wire.from_port as u64, 0, 0]);
+                hash = hash.combine(&port).combine(&input_hash);
             }
         }
 
@@ -712,14 +1010,19 @@ impl SopDag {
         ctx: &WrangleEvalContext,
         report: &mut CookReport,
     ) -> Result<Arc<GeoDetail>, SopError> {
+        self.check_wiring(target, &mut BTreeSet::new())?;
         let mut hashes = BTreeMap::new();
         let output_hash = self.collect_cook_hashes(
             target,
             external_inputs,
             hash_wrangle_context(ctx)?,
+            &mut cache.geo_hashes,
             &mut hashes,
         )?;
-        let geo = self.eval_node(target, cache, external_inputs, ctx, &hashes, report)?;
+        cache.begin_cook();
+        let geo = self.eval_node(target, cache, external_inputs, ctx, &hashes, report);
+        cache.end_cook();
+        let geo = geo?;
         report.output_hash = Some(output_hash);
         Ok(geo)
     }
@@ -786,28 +1089,17 @@ impl SopDag {
         }
 
         // Lazy field fusion check: collapse sequential pure element-wise wrangle/transform chain
-        if let Some((base_node_opt, fused_sources, domain, chain_len)) =
-            self.detect_fusible_chain(node_id)
-            && chain_len >= 2
+        if let Some((base_node_opt, steps, domain)) = self.detect_fusible_chain(node_id)
+            && steps.len() >= 2
         {
+            let chain_len = steps.len();
             let mut geo = if let Some(base_id) = base_node_opt {
                 (*self.eval_node(base_id, cache, external_inputs, ctx, hashes, report)?).clone()
             } else {
                 GeoDetail::new()
             };
-            let src_refs: Vec<&str> = fused_sources.iter().map(String::as_str).collect();
-            let compiled = CompiledWrangle::compile_fused(&src_refs, domain).map_err(|e| {
-                SopError::Wrangle {
-                    node: node_id,
-                    msg: e.to_string(),
-                }
-            })?;
-            compiled
-                .execute(&mut geo, ctx)
-                .map_err(|e| SopError::Wrangle {
-                    node: node_id,
-                    msg: e.to_string(),
-                })?;
+            run_fused_steps(&mut geo, &steps, domain, ctx)
+                .map_err(|msg| SopError::Wrangle { node: node_id, msg })?;
             report.fused_chains += 1;
             report.fused_nodes += chain_len;
             report.cooked_nodes += 1;
@@ -817,16 +1109,16 @@ impl SopDag {
             return Ok(arc);
         }
 
-        let upstream = self.upstream_inputs(node_id);
-        let mut inputs = Vec::with_capacity(upstream.len());
-        for up in upstream {
-            inputs.push(self.eval_node(up, cache, external_inputs, ctx, hashes, report)?);
+        let mut inputs = CookInputs::default();
+        for (port, up) in self.bound_inputs(node_id) {
+            let geo = self.eval_node(up, cache, external_inputs, ctx, hashes, report)?;
+            inputs.bind(port, geo);
         }
 
         if node.flags.bypass {
             let out = inputs
-                .into_iter()
-                .next()
+                .first()
+                .cloned()
                 .unwrap_or_else(|| Arc::new(GeoDetail::new()));
             trace_mark(report, CookOutcome::Bypassed);
             cache.insert(hash, Arc::clone(&out));
@@ -834,14 +1126,27 @@ impl SopDag {
         }
 
         let mut topo_delta = None;
-        let result = Arc::new(eval_sop_op(
-            node_id,
-            &node.op,
-            &inputs,
-            external_inputs,
-            ctx,
-            &mut topo_delta,
-        )?);
+        let mut result = if let SopOp::ForEach(p) = &node.op {
+            // Loops keep their iterations in the same cache as the nodes.
+            let (geo, done) =
+                crate::sop_foreach::cook_foreach(node_id, p, &inputs.slots, ctx, cache)?;
+            report.loops.push((node_id, done));
+            geo
+        } else {
+            eval_sop_op(
+                node_id,
+                &node.op,
+                &inputs,
+                external_inputs,
+                ctx,
+                &mut topo_delta,
+            )?
+        };
+        // Whole-geometry data follows input 0 through operators that rebuild the elements.
+        if let Some(first) = inputs.first() {
+            carry_detail(&mut result, first);
+        }
+        let result = Arc::new(result);
         if let Some(delta) = topo_delta {
             report.topo_deltas.push((node_id, delta));
         }
@@ -852,12 +1157,13 @@ impl SopDag {
     }
 
     /// Detects a maximal linear chain ending at `tail_id` consisting solely of pure element-wise
-    /// `AttrWrangle` (on matching `AttrDomain`) and `Transform` nodes (which lower to `Point` wrangles).
+    /// `AttrWrangle` (on matching `AttrDomain`) and unrotated `Transform` nodes (which act on the
+    /// `Point` domain). Returns the node feeding the chain and the steps in cook order.
     fn detect_fusible_chain(
         &self,
         tail_id: SopNodeId,
-    ) -> Option<(Option<SopNodeId>, Vec<String>, AttrDomain, usize)> {
-        let mut chain_nodes: Vec<(SopNodeId, String)> = Vec::new();
+    ) -> Option<(Option<SopNodeId>, Vec<FusedStep<'_>>, AttrDomain)> {
+        let mut steps: Vec<FusedStep<'_>> = Vec::new();
         let mut cur_id = tail_id;
         let mut target_domain: Option<AttrDomain> = None;
 
@@ -869,25 +1175,25 @@ impl SopDag {
             if cur_id != tail_id && self.downstream_count(cur_id) > 1 {
                 break;
             }
-            let (dom, code) = match &node.op {
+            let (dom, step) = match &node.op {
                 SopOp::AttrWrangle { domain, code } => {
                     let compiled = CompiledWrangle::compile(code, *domain).ok()?;
                     if !compiled.ir.is_pure_elementwise {
                         break;
                     }
-                    (*domain, code.clone())
+                    (*domain, FusedStep::Wrangle(code))
                 }
                 SopOp::Transform {
                     translate,
                     rotate_deg,
                     scale,
-                } if *rotate_deg == [0.0, 0.0, 0.0] => {
-                    let code = format!(
-                        "@P = vec3(@P.x * {:.6} + {:.6}, @P.y * {:.6} + {:.6}, @P.z * {:.6} + {:.6});",
-                        scale[0], translate[0], scale[1], translate[1], scale[2], translate[2]
-                    );
-                    (AttrDomain::Point, code)
-                }
+                } if *rotate_deg == [0.0, 0.0, 0.0] => (
+                    AttrDomain::Point,
+                    FusedStep::Transform {
+                        translate: *translate,
+                        scale: *scale,
+                    },
+                ),
                 _ => break,
             };
             if let Some(td) = target_domain {
@@ -897,28 +1203,89 @@ impl SopDag {
             } else {
                 target_domain = Some(dom);
             }
-            chain_nodes.push((cur_id, code));
-
-            let ups = self.upstream_inputs(cur_id);
-            if ups.len() != 1 {
-                let base = ups.into_iter().next();
-                chain_nodes.reverse();
-                let count = chain_nodes.len();
-                let codes = chain_nodes.into_iter().map(|(_, c)| c).collect();
-                return Some((base, codes, target_domain?, count));
+            steps.push(step);
+            match self.upstream_inputs(cur_id).first() {
+                Some(&up) => cur_id = up,
+                None => {
+                    steps.reverse();
+                    return Some((None, steps, target_domain?));
+                }
             }
-            cur_id = ups[0];
         }
 
-        if chain_nodes.len() < 2 {
+        // `cur_id` is the first node that did not join: the input of the chain.
+        if steps.len() < 2 {
             return None;
         }
-        chain_nodes.reverse();
-        let first_id = chain_nodes[0].0;
-        let base = self.upstream_inputs(first_id).into_iter().next();
-        let count = chain_nodes.len();
-        let codes = chain_nodes.into_iter().map(|(_, c)| c).collect();
-        Some((base, codes, target_domain?, count))
+        steps.reverse();
+        Some((Some(cur_id), steps, target_domain?))
+    }
+}
+
+/// One node of a fused element-wise chain, holding its exact parameters.
+enum FusedStep<'a> {
+    Wrangle(&'a str),
+    Transform {
+        translate: [f32; 3],
+        scale: [f32; 3],
+    },
+}
+
+/// Runs a fused chain in place on one geometry: neighbouring wrangles compile to one program,
+/// transforms run the same kernel as an unfused node (so results match bit for bit, normals
+/// included).
+fn run_fused_steps(
+    geo: &mut GeoDetail,
+    steps: &[FusedStep<'_>],
+    domain: AttrDomain,
+    ctx: &WrangleEvalContext,
+) -> Result<(), String> {
+    let mut i = 0;
+    while i < steps.len() {
+        let sources: Vec<&str> = steps[i..]
+            .iter()
+            .map_while(|s| match s {
+                FusedStep::Wrangle(code) => Some(*code),
+                FusedStep::Transform { .. } => None,
+            })
+            .collect();
+        if let FusedStep::Transform { translate, scale } = &steps[i] {
+            eval_transform(geo, *translate, [0.0; 3], *scale);
+            i += 1;
+        } else {
+            CompiledWrangle::compile_fused(&sources, domain)
+                .and_then(|c| c.execute(geo, ctx))
+                .map_err(|e| e.to_string())?;
+            i += sources.len();
+        }
+    }
+    Ok(())
+}
+
+/// Cooked inputs of one node, addressed by port (see [`SopDag::bound_inputs`]).
+#[derive(Default)]
+struct CookInputs {
+    slots: Vec<Option<Arc<GeoDetail>>>,
+}
+
+impl CookInputs {
+    fn bind(&mut self, port: usize, geo: Arc<GeoDetail>) {
+        if self.slots.len() <= port {
+            self.slots.resize(port + 1, None);
+        }
+        self.slots[port] = Some(geo);
+    }
+
+    fn get(&self, port: usize) -> Option<&Arc<GeoDetail>> {
+        self.slots.get(port)?.as_ref()
+    }
+
+    fn first(&self) -> Option<&Arc<GeoDetail>> {
+        self.get(0)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &GeoDetail> {
+        self.slots.iter().flatten().map(Arc::as_ref)
     }
 }
 
@@ -935,7 +1302,7 @@ fn trace_mark(report: &mut CookReport, outcome: CookOutcome) {
 fn eval_sop_op(
     node_id: SopNodeId,
     op: &SopOp,
-    inputs: &[Arc<GeoDetail>],
+    inputs: &CookInputs,
     external_inputs: &[Arc<GeoDetail>],
     ctx: &WrangleEvalContext,
     topo_delta: &mut Option<crate::topo_delta::TopoDelta>,
@@ -951,7 +1318,7 @@ fn eval_sop_op(
             segments,
             rings,
         } => Ok(eval_primitive_gen(*kind, *size, *segments, *rings)),
-        SopOp::Merge => Ok(eval_merge(inputs)),
+        SopOp::Merge => Ok(eval_merge(&inputs.iter().collect::<Vec<_>>())),
         SopOp::Transform {
             translate,
             rotate_deg,
@@ -977,10 +1344,7 @@ fn eval_sop_op(
                 node: node_id,
                 port: 1,
             })?;
-            let poly_a = a.to_polymesh();
-            let poly_b = b.to_polymesh();
-            let out_poly = boolean_csg(&poly_a, &poly_b, *op);
-            Ok(GeoDetail::from_polymesh(&out_poly))
+            Ok(boolean_csg_geo(a, b, *op))
         }
         SopOp::Scatter {
             count,
@@ -1094,7 +1458,12 @@ fn eval_sop_op(
                 None
             };
             if let Some(vol) = a.vdb_volumes.first() {
-                Ok(convert_vdb(&vol.tree, ref_geo))
+                let mut out = convert_vdb(&vol.tree, ref_geo);
+                // Text attributes were copied as ids of the reference's interner.
+                if let Some(r) = ref_geo {
+                    out.interner = r.interner.clone();
+                }
+                Ok(out)
             } else {
                 Ok((**a).clone())
             }
@@ -1177,7 +1546,18 @@ fn eval_sop_op(
                 node: node_id,
                 port: 1,
             })?;
-            eval_attr_transfer(&mut dst, src, *domain, attrs, *radius, *max_samples);
+            crate::sop_attr_ops::attr_transfer(
+                &mut dst,
+                src,
+                *domain,
+                attrs,
+                *radius,
+                *max_samples,
+            )
+            .map_err(|e| SopError::Modeling {
+                node: node_id,
+                msg: format!("AttrTransfer: {e}"),
+            })?;
             Ok(dst)
         }
         SopOp::PolyReduceAttr {
@@ -1196,7 +1576,8 @@ fn eval_sop_op(
                 *crease_lock_weight,
             ))
         }
-        SopOp::AutoUv { scale, padding } => {
+        SopOp::AutoSeam(_) | SopOp::UvFlatten(_) | SopOp::UvLayout(_) => {
+            use crate::uv_chain as uv;
             let mut geo = inputs
                 .first()
                 .ok_or(SopError::MissingInput {
@@ -1205,7 +1586,42 @@ fn eval_sop_op(
                 })?
                 .as_ref()
                 .clone();
-            eval_auto_uv(&mut geo, *scale, *padding);
+            match op {
+                SopOp::AutoSeam(p) => uv::auto_seam(&mut geo, p),
+                SopOp::UvFlatten(p) => uv::uv_flatten(&mut geo, p),
+                SopOp::UvLayout(p) => uv::uv_layout(&mut geo, p),
+                _ => unreachable!(),
+            }
+            .map_err(|e| SopError::Modeling {
+                node: node_id,
+                msg: e.to_string(),
+            })?;
+            Ok(geo)
+        }
+        SopOp::AutoUv {
+            scale,
+            padding,
+            mode,
+        } => {
+            let mut geo = inputs
+                .first()
+                .ok_or(SopError::MissingInput {
+                    node: node_id,
+                    port: 0,
+                })?
+                .as_ref()
+                .clone();
+            match mode {
+                crate::uv_chain::AutoUvMode::Charts(p) => {
+                    crate::uv_chain::auto_uv(&mut geo, p).map_err(|e| SopError::Modeling {
+                        node: node_id,
+                        msg: e.to_string(),
+                    })?;
+                }
+                crate::uv_chain::AutoUvMode::PerFaceCells => {
+                    eval_auto_uv(&mut geo, *scale, *padding);
+                }
+            }
             Ok(geo)
         }
         SopOp::Connectivity {
@@ -1295,7 +1711,15 @@ fn eval_sop_op(
                 node: node_id,
                 port: 0,
             })?;
-            Ok(crate::fracture_asset::FractureSet::build(src, recipe).far_baked())
+            if recipe.levels.is_empty() && recipe.clusters.is_none() {
+                return Ok(crate::fracture_asset::FractureSet::build(src, recipe).far_baked());
+            }
+            crate::fracture_levels::FractureTree::build(src, recipe)
+                .map(|tree| tree.baked())
+                .map_err(|e| SopError::Modeling {
+                    node: node_id,
+                    msg: format!("RbdMaterialFracture: {e}"),
+                })
         }
         SopOp::Resample(_)
         | SopOp::Sweep(_)
@@ -1336,7 +1760,7 @@ fn eval_sop_op(
                 node: node_id,
                 port: 0,
             })?;
-            let targets: Vec<&GeoDetail> = inputs[1..].iter().map(|a| a.as_ref()).collect();
+            let targets: Vec<&GeoDetail> = inputs.iter().skip(1).collect();
             crate::sop_blend::blend_shapes(base, &targets, params).map_err(|msg| {
                 SopError::Modeling {
                     node: node_id,
@@ -1345,17 +1769,77 @@ fn eval_sop_op(
             })
         }
         SopOp::SequenceBlend(params) => {
-            if inputs.is_empty() {
+            if inputs.first().is_none() {
                 return Err(SopError::MissingInput {
                     node: node_id,
                     port: 0,
                 });
             }
-            let seq: Vec<&GeoDetail> = inputs.iter().map(|a| a.as_ref()).collect();
+            let seq: Vec<&GeoDetail> = inputs.iter().collect();
             crate::sop_blend::sequence_blend(&seq, params).map_err(|msg| SopError::Modeling {
                 node: node_id,
                 msg: format!("SequenceBlend: {msg}"),
             })
+        }
+        SopOp::ConvexDecompose(params) => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            crate::convex_decompose::convex_decompose_geo(src, params)
+                .map(|(geo, _)| geo)
+                .map_err(|e| SopError::Modeling {
+                    node: node_id,
+                    msg: format!("ConvexDecompose: {e}"),
+                })
+        }
+        SopOp::Bevel(_) | SopOp::Extrude(_) => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            let err = |msg| SopError::Modeling { node: node_id, msg };
+            let (geo, delta) = match op {
+                SopOp::Bevel(p) => crate::bevel::bevel(src, p)
+                    .map(|r| (r.0, r.1))
+                    .map_err(|e| err(format!("Bevel: {e}")))?,
+                SopOp::Extrude(p) => crate::extrude::extrude(src, p)
+                    .map(|r| (r.0, r.1))
+                    .map_err(|e| err(format!("Extrude: {e}")))?,
+                _ => unreachable!(),
+            };
+            *topo_delta = Some(delta);
+            Ok(geo)
+        }
+        SopOp::CornerNormals(_)
+        | SopOp::AttrPromote(_)
+        | SopOp::SurfaceTransfer(_)
+        | SopOp::GroupConvert(_)
+        | SopOp::Fuse(_)
+        | SopOp::Clean(_)
+        | SopOp::Measure(_)
+        | SopOp::FitAlign(_)
+        | SopOp::RestoreFit(_)
+        | SopOp::InstanceCopy(_)
+        | SopOp::ScatterAlign(_) => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            let second = inputs.get(1).map(|g| g.as_ref());
+            let (geo, delta) = crate::sop_layout_ops::cook(op, src, second).map_err(|e| {
+                SopError::Modeling {
+                    node: node_id,
+                    msg: format!("{}: {e}", op.kind_name()),
+                }
+            })?;
+            *topo_delta = delta;
+            Ok(geo)
+        }
+        SopOp::ForEach(p) => {
+            let mut cache = SopCache::new();
+            crate::sop_foreach::cook_foreach(node_id, p, &inputs.slots, ctx, &mut cache)
+                .map(|done| done.0)
         }
     }
 }
@@ -1397,99 +1881,8 @@ fn eval_primitive_gen(
     GeoDetail::from_polymesh(&mesh)
 }
 
-fn eval_merge(inputs: &[Arc<GeoDetail>]) -> GeoDetail {
-    let mut out = GeoDetail::new();
-    for inp in inputs {
-        let base_pt = out.point_count as u32;
-        for pt in 0..inp.point_count {
-            out.add_point(inp.point_position(pt));
-        }
-        // Copy custom point attributes
-        for (name, src_col) in &inp.point_attrs {
-            if name == "P" {
-                continue;
-            }
-            let rule = inp.get_attr_interp_rule(AttrDomain::Point, name);
-            out.ensure_attr(AttrDomain::Point, name, src_col.kind(), rule);
-            if let Some(dst_col) = out.point_attrs.get_mut(name) {
-                for pt in 0..inp.point_count {
-                    dst_col.copy_from(base_pt as usize + pt, src_col, pt);
-                }
-            }
-        }
-        let mat_col = inp.prim_attrs.get("material_id");
-        let smooth_col = inp.prim_attrs.get("smooth");
-        let frac_col = inp.prim_attrs.get("fracture_piece_id");
-        let uv0_col = inp.vertex_attrs.get("uv0");
-        let norm_col = inp.vertex_attrs.get("N");
-
-        for (p_idx, prim) in inp.primitives.iter().enumerate() {
-            match *prim {
-                GeoPrimKind::Polygon {
-                    vert_start,
-                    vert_count,
-                } => {
-                    let n = vert_count as usize;
-                    let mut pts = Vec::with_capacity(n);
-                    let mut uvs = Vec::with_capacity(n);
-                    let mut norms = Vec::with_capacity(n);
-                    for i in 0..n {
-                        let vi = vert_start as usize + i;
-                        pts.push(base_pt + inp.vertex_point_ref(vi));
-                        uvs.push(match uv0_col {
-                            Some(AttrColumn::Vec2(c)) => c.get_or_default(vi),
-                            _ => [0.0, 0.0],
-                        });
-                        norms.push(match norm_col {
-                            Some(AttrColumn::Vec3(c)) => Vec3::from_array(c.get_or_default(vi)),
-                            _ => Vec3::Y,
-                        });
-                    }
-                    let mat = match mat_col {
-                        Some(AttrColumn::U32(c)) => c.get_or_default(p_idx),
-                        _ => 0,
-                    };
-                    let smooth = match smooth_col {
-                        Some(AttrColumn::U32(c)) => c.get_or_default(p_idx) != 0,
-                        _ => false,
-                    };
-                    let dst_p = out.add_polygon(&pts, &uvs, Some(&norms), mat, smooth);
-                    if let (Some(AttrColumn::I32(sc)), Some(AttrColumn::I32(dc))) =
-                        (frac_col, out.prim_attrs.get_mut("fracture_piece_id"))
-                        && let Some(fid) = sc.get(p_idx)
-                    {
-                        dc.set(dst_p, fid);
-                    }
-                }
-                GeoPrimKind::Polyline {
-                    vert_start,
-                    vert_count,
-                } => {
-                    let pts: Vec<u32> = (0..vert_count as usize)
-                        .map(|i| base_pt + inp.vertex_point_ref(vert_start as usize + i))
-                        .collect();
-                    out.add_polyline(&pts);
-                }
-                GeoPrimKind::Packed { packed_idx, .. } => {
-                    if let Some(payload) = inp.packed_payloads.get(packed_idx as usize) {
-                        out.add_packed_primitive(payload.clone());
-                    }
-                }
-                GeoPrimKind::Vdb { volume_idx } => {
-                    if let Some(vol) = inp.vdb_volumes.get(volume_idx as usize) {
-                        out.add_vdb_primitive(Arc::clone(vol));
-                    }
-                }
-            }
-        }
-        for vol in &inp.vdb_volumes {
-            if !out.vdb_volumes.iter().any(|v| Arc::ptr_eq(v, vol)) {
-                out.add_vdb_primitive(Arc::clone(vol));
-            }
-        }
-    }
-    out.rebuild_edge_table();
-    out
+fn eval_merge(inputs: &[&GeoDetail]) -> GeoDetail {
+    merge_geo(inputs).0
 }
 
 fn eval_transform(geo: &mut GeoDetail, translate: [f32; 3], rotate_deg: [f32; 3], scale: [f32; 3]) {
@@ -1547,7 +1940,7 @@ fn eval_scatter(
         AttrInterpRule::Lerp,
     );
 
-    let mut tris: Vec<([Vec3; 3], Vec3, f32)> = Vec::new();
+    let mut tris: Vec<([Vec3; 3], Vec3, f32, [usize; 3])> = Vec::new();
     let mut total_area = 0.0f32;
     for prim in &src.primitives {
         if let GeoPrimKind::Polygon {
@@ -1580,7 +1973,8 @@ fn eval_scatter(
                 let area = 0.5 * cross.length();
                 if area > 1e-6 {
                     total_area += area;
-                    tris.push(([p0, p1, p2], cross.normalize_or(Vec3::Y), total_area));
+                    let refs = [pt0, pt1, pt2];
+                    tris.push(([p0, p1, p2], cross.normalize_or(Vec3::Y), total_area, refs));
                 }
             }
         }
@@ -1599,6 +1993,7 @@ fn eval_scatter(
 
     let min_r2 = min_radius.max(0.0) * min_radius.max(0.0);
     let mut placed: Vec<Vec3> = Vec::with_capacity(count);
+    let mut samples: Vec<([usize; 3], [f32; 3])> = Vec::with_capacity(count);
     let max_attempts = count.saturating_mul(16).max(64);
 
     for _ in 0..max_attempts {
@@ -1607,7 +2002,7 @@ fn eval_scatter(
         }
         let target = next_f32() * total_area;
         let idx = tris.partition_point(|t| t.2 < target).min(tris.len() - 1);
-        let (tri, normal, _) = tris[idx];
+        let (tri, normal, _, refs) = tris[idx];
         let mut r1 = next_f32().sqrt();
         let r2 = next_f32();
         if r1 > 1.0 {
@@ -1622,6 +2017,7 @@ fn eval_scatter(
             continue;
         }
         placed.push(pos);
+        samples.push((refs, [b0, b1, b2]));
         let pt_idx = out.add_point(pos) as usize;
         let orient = Quat::from_rotation_arc(Vec3::Y, normal);
         if let Some(AttrColumn::Vec3(c)) = out.point_attrs.get_mut("N") {
@@ -1635,6 +2031,29 @@ fn eval_scatter(
         }
     }
 
+    // Surface point attributes and groups, sampled where each point landed. The placement
+    // attributes authored above are not inherited.
+    out.interner = src.interner.clone();
+    for (name, col) in &src.point_attrs {
+        if out.point_attrs.contains_key(name) {
+            continue;
+        }
+        let rule = src.get_attr_interp_rule(AttrDomain::Point, name);
+        out.ensure_attr(AttrDomain::Point, name, col.kind(), rule);
+        if let Some(dst) = out.point_attrs.get_mut(name) {
+            for (i, &(refs, w)) in samples.iter().enumerate() {
+                if let Some(v) = col.interpolate_barycentric(refs, w, rule, &src.interner) {
+                    dst.set_value(i, v);
+                }
+            }
+        }
+    }
+    for (name, grp) in &src.point_groups {
+        for (i, (refs, w)) in samples.iter().enumerate() {
+            let k = (0..3).fold(0, |k, j| if w[j] > w[k] { j } else { k });
+            out.set_group_member(GroupDomain::Point, name, i, grp.contains(refs[k]));
+        }
+    }
     out
 }
 
@@ -1684,6 +2103,15 @@ fn eval_copy_to_points(
                     geo: Some(Arc::clone(&shared_proto)),
                 });
             }
+            // Output point `i` is template point `i`; the prototype keeps its data inside.
+            for (name, col) in pts.point_attrs.iter().filter(|(n, _)| *n != "P") {
+                let copy = import_column(col, &pts.interner, &mut out.interner);
+                let rule = pts.get_attr_interp_rule(AttrDomain::Point, name);
+                out.set_attr_interp_rule(AttrDomain::Point, name, rule);
+                out.point_attrs.insert(name.clone(), copy);
+            }
+            out.point_groups = pts.point_groups.clone();
+            carry_detail(&mut out, pts);
             out
         }
         CopyToPointsMode::Realized => {
@@ -1728,9 +2156,33 @@ fn eval_copy_to_points(
                         );
                     }
                 }
-                copies.push(Arc::new(copy));
+                // The copy inherits its template point, except what placed it. Prototype
+                // attributes of the same name win.
+                for (name, col) in &pts.point_attrs {
+                    if matches!(name.as_str(), "P" | "N" | "orient" | "pscale")
+                        || copy.point_attrs.contains_key(name)
+                    {
+                        continue;
+                    }
+                    let col = import_column(col, &pts.interner, &mut copy.interner);
+                    let rule = pts.get_attr_interp_rule(AttrDomain::Point, name);
+                    copy.ensure_attr(AttrDomain::Point, name, col.kind(), rule);
+                    if let Some(dst) = copy.point_attrs.get_mut(name) {
+                        for pt in 0..copy.point_count {
+                            dst.copy_from(pt, &col, i);
+                        }
+                    }
+                }
+                for (name, _) in pts.point_groups.iter().filter(|(_, g)| g.contains(i)) {
+                    for pt in 0..copy.point_count {
+                        copy.set_group_member(GroupDomain::Point, name, pt, true);
+                    }
+                }
+                copies.push(copy);
             }
-            eval_merge(&copies)
+            let mut out = eval_merge(&copies.iter().collect::<Vec<_>>());
+            carry_detail(&mut out, pts);
+            out
         }
     }
 }
@@ -1739,6 +2191,8 @@ fn eval_copy_to_points(
 struct ClipPoly {
     verts: Vec<Vec3>,
     material_id: u32,
+    /// Source primitive; `None` for interior caps.
+    prim: Option<u32>,
 }
 
 pub(crate) fn eval_voronoi_fracture(
@@ -1796,10 +2250,12 @@ pub(crate) fn eval_voronoi_fracture(
             base_polys.push(ClipPoly {
                 verts,
                 material_id: mat,
+                prim: Some(p_idx as u32),
             });
         }
     }
 
+    let mut sources = Vec::new();
     for (si, &site_i) in sites.iter().enumerate() {
         let mut shard_polys = base_polys.clone();
         for (sj, &site_j) in sites.iter().enumerate() {
@@ -1862,10 +2318,21 @@ pub(crate) fn eval_voronoi_fracture(
             if let Some(AttrColumn::I32(fc)) = out.prim_attrs.get_mut("fracture_piece_id") {
                 fc.set(p_idx, si as i32);
             }
+            sources.push(poly.prim.map(|prim| PrimSource {
+                prim,
+                offset: explode,
+            }));
         }
     }
 
-    out.rebuild_edge_table();
+    // Surface shards keep the data of the face they were cut from; interior caps are new.
+    carry_from_prims(
+        &mut out,
+        src,
+        &sources,
+        &["fracture_piece_id"],
+        (usize::MAX, &|_, _| true),
+    );
     out
 }
 
@@ -1927,6 +2394,7 @@ fn clip_poly_halfspace(
         Some(ClipPoly {
             verts: out,
             material_id: poly.material_id,
+            prim: poly.prim,
         })
     } else {
         None
@@ -2008,7 +2476,11 @@ fn build_planar_cap_polys(
             if winding_n.dot(outward_n) < 0.0 {
                 verts.reverse();
             }
-            caps.push(ClipPoly { verts, material_id });
+            caps.push(ClipPoly {
+                verts,
+                material_id,
+                prim: None,
+            });
         }
     }
     caps
@@ -2038,103 +2510,6 @@ fn eval_rock_forge_sop(
     Ok(assemble_rock_geometry(&pieces))
 }
 
-fn eval_attr_transfer(
-    dst: &mut GeoDetail,
-    src: &GeoDetail,
-    domain: AttrDomain,
-    attrs: &[String],
-    radius: f32,
-    max_samples: usize,
-) {
-    if domain != AttrDomain::Point || dst.point_count == 0 || src.point_count == 0 {
-        return;
-    }
-    let transfer_list: Vec<String> = if attrs.is_empty() {
-        src.point_attrs
-            .keys()
-            .filter(|k| k.as_str() != "P")
-            .cloned()
-            .collect()
-    } else {
-        attrs.to_vec()
-    };
-
-    for name in &transfer_list {
-        if let Some(col) = src.point_attrs.get(name) {
-            let rule = src.get_attr_interp_rule(AttrDomain::Point, name);
-            dst.ensure_attr(AttrDomain::Point, name, col.kind(), rule);
-        }
-    }
-
-    let r2 = radius.max(1e-4) * radius.max(1e-4);
-    let k_max = max_samples.max(1);
-
-    for dp in 0..dst.point_count {
-        let p = dst.point_position(dp);
-        let mut samples: Vec<(f32, usize)> = Vec::new();
-        for sp in 0..src.point_count {
-            let d2 = p.distance_squared(src.point_position(sp));
-            if d2 <= r2 {
-                samples.push((d2, sp));
-            }
-        }
-        if samples.is_empty() {
-            // Fallback to single closest point
-            let mut best = 0usize;
-            let mut best_d2 = f32::INFINITY;
-            for sp in 0..src.point_count {
-                let d2 = p.distance_squared(src.point_position(sp));
-                if d2 < best_d2 {
-                    best_d2 = d2;
-                    best = sp;
-                }
-            }
-            samples.push((best_d2, best));
-        }
-        samples.sort_by(|a, b| a.0.total_cmp(&b.0));
-        samples.truncate(k_max);
-
-        let mut weights = Vec::with_capacity(samples.len());
-        let mut w_sum = 0.0f32;
-        for &(d2, _) in &samples {
-            let w = 1.0 / (d2.sqrt() + 1e-4);
-            w_sum += w;
-            weights.push(w);
-        }
-        for w in &mut weights {
-            *w /= w_sum.max(1e-6);
-        }
-
-        for name in &transfer_list {
-            let Some(src_col) = src.point_attrs.get(name) else {
-                continue;
-            };
-            let Some(dst_col) = dst.point_attrs.get_mut(name) else {
-                continue;
-            };
-            match (src_col, dst_col) {
-                (AttrColumn::F32(sc), AttrColumn::F32(dc)) => {
-                    let mut val = 0.0f32;
-                    for (i, &(_, sp)) in samples.iter().enumerate() {
-                        val += sc.get_or_default(sp) * weights[i];
-                    }
-                    dc.set(dp, val);
-                }
-                (AttrColumn::Vec3(sc), AttrColumn::Vec3(dc)) => {
-                    let mut val = Vec3::ZERO;
-                    for (i, &(_, sp)) in samples.iter().enumerate() {
-                        val += Vec3::from_array(sc.get_or_default(sp)) * weights[i];
-                    }
-                    dc.set(dp, val.to_array());
-                }
-                (s_col, d_col) => {
-                    d_col.copy_from(dp, s_col, samples[0].1);
-                }
-            }
-        }
-    }
-}
-
 /// Hoppe attribute-aware quadric edge-collapse simplification preserving creases and borders.
 fn eval_poly_reduce_attr(
     src: &GeoDetail,
@@ -2151,8 +2526,17 @@ fn eval_poly_reduce_attr(
     // Work on indexed PolyMesh vertices so quadric collapses preserve connectivity
     let mut positions = orig_poly.positions.clone();
     let mut tri_faces: Vec<[usize; 3]> = Vec::new();
-    let mut tri_mats: Vec<u16> = Vec::new();
-    for face in &orig_poly.faces {
+    // Source primitive and vertices of each triangle.
+    let mut tri_src: Vec<(usize, [usize; 3])> = Vec::new();
+    let polygons = src
+        .primitives
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| match *p {
+            GeoPrimKind::Polygon { vert_start, .. } => Some((i, vert_start as usize)),
+            _ => None,
+        });
+    for (face, (prim, start)) in orig_poly.faces.iter().zip(polygons) {
         let n = face.verts.len();
         if n < 3 {
             continue;
@@ -2163,7 +2547,7 @@ fn eval_poly_reduce_attr(
                 face.verts[k] as usize,
                 face.verts[k + 1] as usize,
             ]);
-            tri_mats.push(face.material_slot);
+            tri_src.push((prim, [start, start + k, start + k + 1]));
         }
     }
     let _ = tris;
@@ -2320,45 +2704,85 @@ fn eval_poly_reduce_attr(
         }
     }
 
-    // Compact surviving triangles into output PolyMesh -> GeoDetail
-    let mut out_poly = PolyMesh::new();
+    // Compact surviving triangles. Collapses move corners but every face, corner and point still
+    // has the source element it started as.
+    let mut out = GeoDetail::new();
+    out.interner = src.interner.clone();
     let mut remap: BTreeMap<usize, u32> = BTreeMap::new();
+    let mut prim_src = Vec::new();
+    let mut vert_src = Vec::new();
     for (ti, &tri) in tri_faces.iter().enumerate() {
         if !alive_tri[ti] {
             continue;
         }
-        let a = find_rep(&mut uf, tri[0]);
-        let b = find_rep(&mut uf, tri[1]);
-        let c = find_rep(&mut uf, tri[2]);
-        if a == b || b == c || c == a {
+        let reps = tri.map(|v| find_rep(&mut uf, v));
+        if reps[0] == reps[1] || reps[1] == reps[2] || reps[2] == reps[0] {
             continue;
         }
-        let mut get_v = |idx: usize| -> u32 {
-            if let Some(&ni) = remap.get(&idx) {
-                ni
-            } else {
-                let ni = out_poly.add_vertex(positions[idx]);
-                remap.insert(idx, ni);
-                ni
-            }
-        };
-        let va = get_v(a);
-        let vb = get_v(b);
-        let vc = get_v(c);
-        out_poly.add_face(
-            vec![va, vb, vc],
-            vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
-            false,
-            tri_mats[ti],
-        );
+        let refs = reps.map(|v| {
+            *remap
+                .entry(v)
+                .or_insert_with(|| out.add_point(positions[v]))
+        });
+        out.add_polygon(&refs, &[], None, 0, false);
+        prim_src.push(tri_src[ti].0);
+        vert_src.extend(tri_src[ti].1);
     }
-
-    let mut out_geo = GeoDetail::from_polymesh(&out_poly);
-    // Transfer preserved point attributes from source
-    eval_attr_transfer(&mut out_geo, src, AttrDomain::Point, &[], 1.0, 3);
-    out_geo
+    // Point values are resampled at the moved positions, the rest is copied. Face normals are
+    // new because the faces moved.
+    crate::sop_attr_ops::transfer_points(&mut out, src, &[], 1.0, 3);
+    for (domain, from) in [
+        (AttrDomain::Vertex, &vert_src),
+        (AttrDomain::Primitive, &prim_src),
+    ] {
+        for (name, col) in src.domain_attrs(domain) {
+            if matches!(name.as_str(), "point_ref" | "N" | "tangent" | "smooth") {
+                continue;
+            }
+            let mut dst = AttrColumn::new_default(col.kind(), from.len());
+            for (i, &si) in from.iter().enumerate() {
+                dst.copy_from(i, col, si);
+            }
+            out.set_attr_interp_rule(domain, name, src.get_attr_interp_rule(domain, name));
+            out.domain_attrs_mut(domain).insert(name.clone(), dst);
+        }
+    }
+    for (name, grp) in &src.prim_groups {
+        let mut g = GeoGroup::new(GroupDomain::Prim, out.prim_count);
+        for (i, &p) in prim_src.iter().enumerate() {
+            g.set(i, grp.contains(p));
+        }
+        out.prim_groups.insert(name.clone(), g);
+    }
+    // A point or edge that absorbed a group member belongs to the group.
+    let point_of: Vec<Option<u32>> = (0..n_verts)
+        .map(|v| remap.get(&find_rep(&mut uf, v)).copied())
+        .collect();
+    for (name, grp) in &src.point_groups {
+        let mut g = GeoGroup::new(GroupDomain::Point, out.point_count);
+        for p in grp.iter_set_bits() {
+            if let Some(Some(o)) = point_of.get(p) {
+                g.set(*o as usize, true);
+            }
+        }
+        out.point_groups.insert(name.clone(), g);
+    }
+    out.rebuild_edge_table();
+    for (name, grp) in &src.edge_groups {
+        let mut g = GeoGroup::new(GroupDomain::Edge, out.edge_table.len());
+        for e in grp.iter_set_bits().filter_map(|i| src.edge_table.get(i)) {
+            if let [Some(a), Some(b)] = e.map(|p| point_of.get(p as usize).copied().flatten())
+                && let Some(&i) = out.edge_index_map.get(&[a.min(b), a.max(b)])
+            {
+                g.set(i, true);
+            }
+        }
+        out.edge_groups.insert(name.clone(), g);
+    }
+    out
 }
 
+/// `AutoUvMode::PerFaceCells`: every polygon in its own cell.
 fn eval_auto_uv(geo: &mut GeoDetail, scale: f32, padding: f32) {
     let prim_count = geo.prim_count;
     if prim_count == 0 {
@@ -3049,6 +3473,7 @@ mod tests {
             SopOp::AutoUv {
                 scale: 1.0,
                 padding: 0.05,
+                mode: Default::default(),
             },
         );
         dag.connect(n_rock, 0, n_frac, 0).unwrap();
@@ -3293,5 +3718,217 @@ mod tests {
             .unwrap()
             .0;
         assert!((locked_out.point_position(0).x - (-2.0)).abs() < 1e-5);
+    }
+
+    fn point_geo(p: Vec3) -> GeoDetail {
+        let mut geo = GeoDetail::new();
+        geo.add_point(p);
+        geo
+    }
+
+    /// `input 0 -> transform(+x) -> output`, returning the DAG and the three nodes.
+    fn shift_dag(x: f32) -> (SopDag, [SopNodeId; 3]) {
+        let mut dag = SopDag::new();
+        let input = dag.add_node("in", SopOp::InputPort { port_index: 0 });
+        let shift = dag.add_node(
+            "shift",
+            SopOp::Transform {
+                translate: [x, 0.0, 0.0],
+                rotate_deg: [0.0, 90.0, 0.0],
+                scale: [1.0; 3],
+            },
+        );
+        let out = dag.add_node("out", SopOp::Merge);
+        dag.connect(input, 0, shift, 0).unwrap();
+        dag.connect(shift, 0, out, 0).unwrap();
+        (dag, [input, shift, out])
+    }
+
+    #[test]
+    fn cook_cache_is_never_stale_for_edited_dropped_or_locked_inputs() {
+        let (mut dag, [input, _, out]) = shift_dag(1.0);
+        let ctx = WrangleEvalContext::default();
+        let mut cache = SopCache::new();
+        let check = |dag: &SopDag, cache: &mut SopCache, ext: &[Arc<GeoDetail>]| {
+            let (got, report) = dag.cook_node_with_report(out, cache, ext, &ctx).unwrap();
+            let (cold, _) = dag
+                .cook_node_with_report(out, &mut SopCache::new(), ext, &ctx)
+                .unwrap();
+            assert_eq!(got, cold);
+            assert_eq!(
+                report.output_hash,
+                Some(dag.node_merkle_hash(out, ext).unwrap())
+            );
+            report.cooked_nodes
+        };
+
+        // Edited through the same `Arc` variable between cooks.
+        let mut ext = [Arc::new(point_geo(Vec3::ZERO))];
+        for i in 0..20 {
+            if let Some(geo) = Arc::get_mut(&mut ext[0]) {
+                geo.set_point_position(0, Vec3::Y * i as f32);
+            } else {
+                Arc::make_mut(&mut ext[0]).set_point_position(0, Vec3::Y * i as f32);
+            }
+            assert!(check(&dag, &mut cache, &ext) > 0);
+            assert_eq!(check(&dag, &mut cache, &ext), 0);
+        }
+        // Dropped and reallocated, where the allocator likes to reuse addresses.
+        drop(ext);
+        for i in 0..500 {
+            let ext = [Arc::new(point_geo(Vec3::Z * (i + 1) as f32))];
+            assert!(check(&dag, &mut cache, &ext) > 0);
+        }
+        // Equal content in another allocation still hits.
+        let twin = [Arc::new(point_geo(Vec3::Z))];
+        assert_eq!(check(&dag, &mut cache, &twin), 0);
+        // Missing and empty inputs, and swapped order.
+        check(&dag, &mut cache, &[]);
+        check(&dag, &mut cache, &[Arc::new(GeoDetail::new())]);
+
+        // Locked snapshots: replaced, edited in place, unlocked.
+        for i in 0..20 {
+            let snapshot = Arc::new(point_geo(Vec3::X * (100 + i) as f32));
+            dag.set_lock(input, true, Some(snapshot)).unwrap();
+            assert!(check(&dag, &mut cache, &twin) > 0);
+            let locked = dag.get_node_mut(input).unwrap().locked_geo.as_mut();
+            Arc::make_mut(locked.unwrap()).set_point_position(0, Vec3::X * (200 + i) as f32);
+            assert!(check(&dag, &mut cache, &twin) > 0);
+            assert_eq!(check(&dag, &mut cache, &twin), 0);
+        }
+        dag.set_lock(input, false, None).unwrap();
+        check(&dag, &mut cache, &twin);
+    }
+
+    #[test]
+    fn cook_key_covers_ports_and_non_finite_settings() {
+        let mut dag = SopDag::new();
+        let input = dag.add_node("in", SopOp::InputPort { port_index: 0 });
+        let copy = dag.add_node(
+            "copy",
+            SopOp::CopyToPoints {
+                mode: CopyToPointsMode::Realized,
+                align_to_normal: false,
+            },
+        );
+        let ext = [Arc::new(point_geo(Vec3::X))];
+        let mut other = dag.clone();
+        dag.connect(input, 0, copy, 0).unwrap();
+        other.connect(input, 0, copy, 1).unwrap();
+        assert_ne!(
+            dag.node_merkle_hash(copy, &ext).unwrap(),
+            other.node_merkle_hash(copy, &ext).unwrap()
+        );
+
+        let keys: BTreeSet<_> = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -0.0]
+            .into_iter()
+            .map(|x| {
+                let (dag, [_, _, out]) = shift_dag(x);
+                dag.node_merkle_hash(out, &ext).unwrap()
+            })
+            .collect();
+        assert_eq!(keys.len(), 5);
+    }
+
+    #[test]
+    fn cook_cache_stays_under_its_limit_and_evicted_results_recook_identically() {
+        let ext = [Arc::new(GeoDetail::from_polymesh(&primitive_uv_sphere(
+            1.0, 16, 8,
+        )))];
+        let ctx = WrangleEvalContext::default();
+        let limit = 40 * resident_bytes(&ext[0]);
+        let mut cache = SopCache::with_byte_limit(limit);
+        let cook = |cache: &mut SopCache, i: usize| {
+            let (dag, [_, _, out]) = shift_dag(i as f32);
+            dag.cook_node_with_report(out, cache, &ext, &ctx).unwrap()
+        };
+        let first: Vec<_> = (0..10).map(|i| cook(&mut cache, i).0).collect();
+        for i in 0..1000 {
+            cook(&mut cache, i);
+            assert!(cache.bytes() <= limit);
+            assert_eq!(cache.len(), cache.by_age.len());
+        }
+        assert!(cache.evictions > 900);
+        assert_eq!(cook(&mut cache, 999).1.cooked_nodes, 0, "newest is kept");
+        for (i, before) in first.iter().enumerate() {
+            let (again, report) = cook(&mut cache, i);
+            assert!(report.cooked_nodes > 0, "oldest was evicted");
+            assert_eq!(&again, before);
+        }
+        let sum: usize = cache.entries.values().map(|e| e.bytes).sum();
+        assert_eq!(cache.bytes(), sum);
+
+        // Recently used beats recently made.
+        cache.clear();
+        assert_eq!((cache.len(), cache.bytes()), (0, 0));
+        let one = resident_bytes(&ext[0]);
+        cache.set_byte_limit(2 * one);
+        let keys = [1u64, 2, 3].map(|k| MerkleHash([k; 4]));
+        cache.insert(keys[0], Arc::clone(&ext[0]));
+        cache.insert(keys[1], Arc::clone(&ext[0]));
+        assert!(cache.get(&keys[0]).is_some());
+        cache.insert(keys[2], Arc::clone(&ext[0]));
+        assert!(cache.get(&keys[1]).is_none());
+        assert!(cache.get(&keys[0]).is_some() && cache.get(&keys[2]).is_some());
+
+        // Even with no room at all a cook runs every node once, and keeps nothing.
+        let mut none = SopCache::with_byte_limit(0);
+        let mut dag = SopDag::new();
+        let mut last = dag.add_node("in", SopOp::InputPort { port_index: 0 });
+        for _ in 0..8 {
+            let merge = dag.add_node("double", SopOp::Merge);
+            dag.connect(last, 0, merge, 0).unwrap();
+            dag.connect(last, 0, merge, 0).unwrap();
+            last = merge;
+        }
+        let point = [Arc::new(point_geo(Vec3::X))];
+        let (geo, report) = dag
+            .cook_node_with_report(last, &mut none, &point, &ctx)
+            .unwrap();
+        assert_eq!((geo.point_count, report.cooked_nodes), (256, 9));
+        assert!(none.is_empty());
+    }
+
+    /// `cargo test -p foreplay-polyamour --release --lib cook_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn cook_bench_unchanged_200k() {
+        let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1e3;
+        let sphere = GeoDetail::from_polymesh(&primitive_uv_sphere(1.0, 448, 224));
+        let ext = [Arc::new(sphere)];
+        let mut dag = SopDag::new();
+        let input = dag.add_node("in", SopOp::InputPort { port_index: 0 });
+        let xf = dag.add_node(
+            "xf",
+            SopOp::Transform {
+                translate: [0.0, 1.0, 0.0],
+                rotate_deg: [0.0, 30.0, 0.0],
+                scale: [1.0; 3],
+            },
+        );
+        dag.connect(input, 0, xf, 0).unwrap();
+        let ctx = WrangleEvalContext::default();
+        let mut cache = SopCache::new();
+        let t = std::time::Instant::now();
+        dag.cook_node_with_report(xf, &mut cache, &ext, &ctx)
+            .unwrap();
+        println!("cold cook 199,808 tris: {:.3} ms", ms(t));
+        for label in ["warm cook, same Arc", "warm cook, repeat"] {
+            let t = std::time::Instant::now();
+            let (_, r) = dag
+                .cook_node_with_report(xf, &mut cache, &ext, &ctx)
+                .unwrap();
+            println!("{label}: {:.4} ms (cooked {})", ms(t), r.cooked_nodes);
+        }
+        let copy = [Arc::new((*ext[0]).clone())];
+        let t = std::time::Instant::now();
+        let (_, r) = dag
+            .cook_node_with_report(xf, &mut cache, &copy, &ctx)
+            .unwrap();
+        println!(
+            "warm cook, equal copy: {:.3} ms (cooked {})",
+            ms(t),
+            r.cooked_nodes
+        );
     }
 }

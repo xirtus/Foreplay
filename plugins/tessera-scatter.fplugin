@@ -1,0 +1,30 @@
+{
+  "id": "tessera-scatter",
+  "name": "Tessera scatter (dense ground cover)",
+  "category": "rendering",
+  "summary": "Hundreds of thousands of instances of many small prototype meshes (moss tufts, leaves, twigs, stones, clods): GPU frustum culling and a per-instance LOD pick by projected size in one compute pass, then one indexed indirect draw per prototype LOD; two-sided leaves and blades with light through them; the surface material is a WGSL function you supply.",
+  "status": "experimental",
+  "crate": "foreplay-tessera-scatter",
+  "paths": [
+    "crates/foreplay-tessera-scatter"
+  ],
+  "entry": [
+    "ScatterRenderer",
+    "ScatterPrototype",
+    "ScatterInstance",
+    "select_cpu"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "rendering",
+    "virtual-geometry",
+    "foliage",
+    "ground-cover"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "Bring your own LODs for thin cards (leaves, moss): edge-collapse simplification erodes them. Instances are 64 bytes (3x4 matrix rows, proto, seed, a, sat), vertices 36 bytes. Draw into your own colour + depth pass after encode_cull. Try: cargo run --release -p foreplay-tessera-scatter --features demo --bin scatter_demo -- --instances 300000. GPU selection equals the CPU reference (test gpu_selection_equals_cpu_reference)."
+}

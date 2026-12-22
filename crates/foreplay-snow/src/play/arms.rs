@@ -129,6 +129,8 @@ pub struct Arms {
     cur: [Pose; 2],
     pub ball_p: Vec3,
     pub ball_q: Quat,
+    /// metres melted that the ball does not show yet
+    thaw: f32,
     spin: Vec3,
     off: Vec3,
     pub r: f32,
@@ -192,6 +194,7 @@ impl Arms {
             breath: 2.0,
             tick: 0,
             touched: false,
+            thaw: 0.0,
             mesh: Mesh::default(),
             changes: 0,
             bank,
@@ -259,6 +262,27 @@ impl Arms {
                 gone: false,
             });
         }
+    }
+
+    /// The ball held still melts back by `d` metres, down to a last cold pip.
+    pub fn melt(&mut self, s: &mut Snow, d: f32) {
+        self.thaw += d;
+        if self.thaw < 0.0004 || !self.has() || self.lump.is_some() || self.act.is_some() {
+            self.thaw = self.thaw.min(0.0004);
+            return;
+        }
+        let k = ((self.r - std::mem::take(&mut self.thaw)) / self.r).max(0.0);
+        if self.r * k < 0.018 {
+            return;
+        }
+        let b = &mut s.balls[HELD];
+        b.scale(k);
+        let kg = b.mass * (1.0 - k * k * k);
+        b.mass -= kg;
+        (self.r, self.kg) = (b.r, b.mass);
+        s.drip(kg);
+        s.ball_mesh(HELD, None);
+        self.show_ball(s);
     }
 
     // ---- the ball and the handful ----

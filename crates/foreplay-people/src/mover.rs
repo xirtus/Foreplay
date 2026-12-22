@@ -9,8 +9,9 @@
 //! A [`Mover`] is one person's body in motion: tell it every frame where the
 //! game has the person, get a pose for [`Person::pose`].
 
+use crate::motion::curl_fingers;
 use crate::{Person, PoseSpec};
-use bevy_math::Vec3;
+use bevy_math::{Quat, Vec3};
 use foreplay_motion::body::{BodyBone, BodyDriver, BodyPose, GENNY};
 use foreplay_motion::database::Database;
 use foreplay_motion::own::{self, Style};
@@ -19,7 +20,7 @@ use foreplay_motion::skeleton::Globals;
 use std::sync::Arc;
 
 /// Faster than this (at 1.75 m) people run, m/s.
-const RUN_FROM: f32 = 2.2;
+const RUN_FROM: f32 = 1.95;
 
 /// Motion shared by many people of one style.
 #[derive(Clone)]
@@ -55,29 +56,49 @@ pub struct Mover {
     out: Output,
     scaled: Globals,
     pose: BodyPose,
+    /// How far the fingers are bent, see [`curl_fingers`].
+    curl: f32,
     clock: f32,
     /// Person size / library size.
     scale: f32,
+}
+
+/// A person's bones at rest, for a [`BodyDriver`].
+pub fn body_bones(person: &Person) -> Vec<BodyBone> {
+    let asset = &person.anatomy;
+    let v = |p: [f32; 4]| Vec3::new(p[0], p[1], p[2]);
+    let count = asset.bones().len();
+    asset
+        .bones()
+        .iter()
+        .enumerate()
+        .map(|(i, b)| BodyBone {
+            name: asset.bone_name(i).unwrap_or_default().to_string(),
+            parent: Some(b.parent as usize).filter(|p| *p < count),
+            head: v(b.head),
+            tail: v(b.tail),
+        })
+        .collect()
+}
+
+/// A driven body's pose for [`Person::pose`], raised by `ground`.
+pub fn pose_spec(driver: &BodyDriver, pose: &BodyPose, ground: f32) -> PoseSpec {
+    let r = pose.root;
+    let mut spec = PoseSpec {
+        root_translation: [r.x, r.y + ground, r.z],
+        joints: vec![],
+    };
+    for (i, axis, degrees) in pose.turns() {
+        spec.rotate(&driver.bones[i].name, axis.to_array(), degrees);
+    }
+    spec
 }
 
 impl Mover {
     /// `pos` is the ground point, `yaw` the heading (0 = +Z).
     /// `None` when the library's skeleton misses a leg joint.
     pub fn new(library: &MotionLibrary, person: &Person, pos: [f32; 3], yaw: f32) -> Option<Self> {
-        let asset = &person.anatomy;
-        let v = |p: [f32; 4]| Vec3::new(p[0], p[1], p[2]);
-        let count = asset.bones().len();
-        let bones: Vec<BodyBone> = asset
-            .bones()
-            .iter()
-            .enumerate()
-            .map(|(i, b)| BodyBone {
-                name: asset.bone_name(i).unwrap_or_default().to_string(),
-                parent: Some(b.parent as usize).filter(|p| *p < count),
-                head: v(b.head),
-                tail: v(b.tail),
-            })
-            .collect();
+        let bones = body_bones(person);
         let scale = BodyDriver::new(&library.db.skeleton, &GENNY, bones.clone())?.leg_ratio;
         // The motion is scaled to the person, so the driver sees equal legs.
         let driver = BodyDriver::new(&library.db.skeleton.scaled(scale), &GENNY, bones)?;
@@ -89,6 +110,7 @@ impl Mover {
             out: Output::default(),
             scaled: Globals::default(),
             pose: BodyPose::default(),
+            curl: 0.35,
             clock: 0.0,
             scale,
         };
@@ -116,6 +138,9 @@ impl Mover {
     fn advance(&mut self, pos: Vec3, yaw: f32, vel: Vec3) {
         let k = self.scale;
         let run = vel.length() / k > RUN_FROM;
+        // Hands close over about a third of a second when a run starts.
+        let want = if run { 0.8 } else { 0.35 };
+        self.curl += (want - self.curl) * (3.0 / self.library.db.fps).min(1.0);
         self.matcher.allowed.clear();
         self.matcher
             .allowed
@@ -138,15 +163,18 @@ impl Mover {
     /// The pose in the world: skin from it is already at the person's place
     /// and heading, on a floor at `ground` height.
     pub fn pose(&self, ground: f32) -> PoseSpec {
-        let r = self.pose.root;
-        let mut spec = PoseSpec {
-            root_translation: [r.x, r.y + ground, r.z],
-            joints: vec![],
-        };
-        for (i, axis, degrees) in self.pose.turns() {
-            spec.rotate(&self.driver.bones[i].name, axis.to_array(), degrees);
-        }
+        let mut spec = pose_spec(&self.driver, &self.pose, ground);
+        curl_fingers(&mut spec, self.curl);
         spec
+    }
+
+    /// Where the skull's joint is over a floor at 0, and its turn from rest:
+    /// for eyes, hair and hats that ride on the head.
+    pub fn skull(&self) -> (Vec3, Quat) {
+        let bone = self.driver.bones.iter().position(|b| b.name == "skull");
+        bone.map_or((Vec3::ZERO, Quat::IDENTITY), |i| {
+            (self.pose.pos[i], self.pose.world[i])
+        })
     }
 
     /// The feet over a floor at 0: left, right.

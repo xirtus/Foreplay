@@ -15,7 +15,7 @@ const DIM: Color32 = Color32::from_rgb(0x3f, 0x6a, 0x72);
 const FLAG: Color32 = Color32::from_rgb(0xff, 0xcb, 0x2e);
 const RED: Color32 = Color32::from_rgb(0xe2, 0x37, 0x1f);
 
-const TOOLS: [(Tool, &str, &str); 5] = [
+const TOOLS: [(Tool, &str, &str); 7] = [
     (
         Tool::Hands,
         "Hands",
@@ -41,6 +41,16 @@ const TOOLS: [(Tool, &str, &str); 5] = [
         "Big ball",
         "Right button starts a ball on damp sand; walk to roll it bigger. Left button sets it down, or stacks it on built sand you look at.",
     ),
+    (
+        Tool::Shovel,
+        "Shovel",
+        "Left button cuts a big load, left again heaves it. Right button lays it down as a block.",
+    ),
+    (
+        Tool::Fort,
+        "Fort",
+        "Left button marks out a round fort on level sand, then hold it to lay the blocks. You can walk in through the door.",
+    ),
 ];
 const KEYS: [(&str, &str); 18] = [
     ("W A S D", "Walk"),
@@ -53,7 +63,10 @@ const KEYS: [(&str, &str); 18] = [
     ("N", "Set the handful down"),
     ("G", "Smooth the sand"),
     ("B", "Cut an arch in a wall"),
-    ("1 to 5", "Hands, spade, bucket, drip, big ball"),
+    (
+        "1 to 7",
+        "Hands, spade, bucket, drip, big ball, shovel, fort",
+    ),
     ("Enter", "Let the tide in"),
     ("V", "Camera"),
     ("C", "Moisture and flow views"),
@@ -297,6 +310,15 @@ fn held(p: &Play) -> Option<(String, Option<f32>)> {
         }
         Tool::Bucket => None,
         Tool::Roller if p.rolling.r.on => Some((format!("{:.1} kg", p.rolling.r.kg), None)),
+        Tool::Shovel if p.digger.s.kg > 0.05 => {
+            Some((format!("{:.1} kg", p.digger.s.kg), Some(p.digger.wet)))
+        }
+        Tool::Shovel => None,
+        Tool::Fort => p
+            .fort
+            .g
+            .as_ref()
+            .map(|g| (format!("{} of {} blocks", g.placed, g.blocks.len()), None)),
         _ if p.arms.has() => {
             let kg = p.arms.kg;
             let t = if kg < 1.0 {
