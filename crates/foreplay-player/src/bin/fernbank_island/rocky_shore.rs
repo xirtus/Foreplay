@@ -20,8 +20,8 @@ use winit::{
 use super::shore_drift::ShoreDrift;
 use super::{
     pcg_flora::GrassInstance,
-    renderer::{IslandRenderer, shore_lens::LensFilm},
-    rocky_shore_sim::{DT, ShoreSim, bed_height, offshore_wave, sea_height},
+    renderer::{IslandRenderer, TIMED_PASSES, shore_lens::LensFilm},
+    rocky_shore_sim::{DT, ShoreSim, bed_height, calm_sea, offshore_wave, sea_height},
     shore_bed::{self, ShoreBed},
     shore_breakers::ShoreBreakers,
     shore_camps::{
@@ -2523,6 +2523,115 @@ pub(super) fn capture_compare(out: &Path) -> Result<(), String> {
             }
         }
     }
+    Ok(())
+}
+
+/// Median, 95th percentile and worst of one column, in milliseconds.
+fn spread(mut values: Vec<f64>) -> [f64; 3] {
+    if values.is_empty() {
+        return [0.0; 3];
+    }
+    values.sort_by(f64::total_cmp);
+    let at = |share: f64| values[((values.len() - 1) as f64 * share).round() as usize];
+    [at(0.5), at(0.95), at(1.0)]
+}
+
+/// `--rocky-shore-bench [FRAMES] [WIDTHxHEIGHT]`: times the live shore without
+/// a window, prints a table and exits. Each frame advances the simulation by
+/// one 60 Hz display frame and waits for the GPU, so the CPU and GPU columns
+/// do not overlap. Reaching a wave comes first and is not timed.
+pub(super) fn bench(args: &[String]) -> Result<(), String> {
+    const USAGE: &str = "Usage: fernbank_island --rocky-shore-bench [FRAMES] [WIDTHxHEIGHT] [--calm]";
+    let (mut frames, mut size) = (240_usize, (1920_u32, 1080_u32));
+    for arg in args.iter().filter(|arg| *arg != "--calm") {
+        let parsed = if let Some((w, h)) = arg.split_once('x') {
+            w.parse()
+                .ok()
+                .zip(h.parse().ok())
+                .filter(|&(w, h)| w > 0 && h > 0)
+                .map(|value| size = value)
+        } else {
+            arg.parse()
+                .ok()
+                .filter(|&n| n > 0)
+                .map(|value| frames = value)
+        };
+        parsed.ok_or_else(|| format!("unknown argument {arg}\n{USAGE}"))?;
+    }
+    let mut renderer = IslandRenderer::new_headless(size.0, size.1)?;
+    let timestamps = renderer.enable_pass_timing();
+    let target = renderer.benchmark_target();
+    let mut study = Study::new(true)?;
+    study.upload(&mut renderer);
+    while study.sim.tick < 504 {
+        study.step();
+    }
+    let info = renderer.adapter_info();
+    println!(
+        "ROCKY SHORE BENCH {} ({:?}) {}x{} sea={} fine_band={} frames={frames} gpu_timestamps={timestamps}",
+        info.name,
+        info.backend,
+        size.0,
+        size.1,
+        if calm_sea() { "calm" } else { "surf" },
+        study.sim.band_enabled(),
+    );
+    println!("milliseconds: median / 95th percentile / worst");
+
+    let warm_up = 10;
+    for (name, view) in [("beach", 0), ("shallows", 4), ("along", 5)] {
+        let camera = camera(view);
+        let mut columns: [Vec<f64>; 5] = Default::default();
+        let mut passes: [Vec<f64>; 4] = Default::default();
+        for frame in 0..warm_up + frames {
+            let start = Instant::now();
+            study.step();
+            let stepped = Instant::now();
+            study.sync(&mut renderer, &camera);
+            let flight = study.dragon.live_instances();
+            let synced = Instant::now();
+            let cost = renderer.render_timed(
+                &target,
+                &camera,
+                WeatherPreset::CoastalSun,
+                study.sim.tick as f32 * DT,
+                &flight,
+            )?;
+            if frame < warm_up {
+                continue;
+            }
+            let sim = (stepped - start).as_secs_f64() * 1000.0;
+            let mesh = (synced - stepped).as_secs_f64() * 1000.0;
+            let gpu = cost.gpu.unwrap_or(cost.wait);
+            for (column, value) in columns.iter_mut().zip([
+                sim,
+                mesh,
+                cost.encode,
+                gpu,
+                sim + mesh + cost.encode + cost.wait,
+            ]) {
+                column.push(value);
+            }
+            for (column, value) in passes.iter_mut().zip(cost.passes) {
+                column.extend(value);
+            }
+        }
+        let labels = ["cpu simulation", "cpu water mesh", "cpu encode", "gpu", "whole frame"];
+        for (label, values) in labels.iter().zip(columns) {
+            let [mid, high, worst] = spread(values);
+            println!("{name:<9} {label:<15} {mid:8.2} / {high:8.2} / {worst:8.2}");
+        }
+        for (label, values) in TIMED_PASSES.iter().zip(passes) {
+            if !values.is_empty() {
+                let count = values.len();
+                let [mid, high, worst] = spread(values);
+                println!(
+                    "{name:<9}   gpu {label:<9} {mid:8.2} / {high:8.2} / {worst:8.2}  ({count} frames)"
+                );
+            }
+        }
+    }
+    println!("ROCKY SHORE BENCH DONE");
     Ok(())
 }
 
