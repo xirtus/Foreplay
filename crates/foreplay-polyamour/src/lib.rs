@@ -42,6 +42,7 @@ pub mod uv_layout;
 pub mod uv_seams;
 pub mod vdb_mesh;
 pub mod vellum_authoring;
+pub mod wrangle_geo;
 pub mod wrangle_vm;
 
 pub use arbor_geometry::*;

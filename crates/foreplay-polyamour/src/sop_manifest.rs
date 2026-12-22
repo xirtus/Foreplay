@@ -29,7 +29,7 @@
 use crate::geo_detail::AttrDomain;
 use crate::sop_dag::SopOp;
 use crate::sop_topology_ops::{ConnectivityBy, PathCost};
-use crate::wrangle_vm::{CompiledWrangle, IrInstr};
+use crate::wrangle_vm::CompiledWrangle;
 use serde::{Deserialize, Serialize};
 
 /// Kind names of every [`SopOp`] variant, in declaration order.
@@ -567,54 +567,58 @@ impl SopOp {
                     extra.push(CacheKeyInput::WrangleContext);
                     // Read/write sets come from the compiled IR; fall back to wildcards when the
                     // code does not compile (the cook will report the error).
-                    let (reads, writes, halo, gpu) = match CompiledWrangle::compile(code, *domain) {
-                        Ok(c) => {
-                            let mut r: Vec<String> =
-                                c.ir.instrs
-                                    .iter()
-                                    .filter_map(|i| match i {
-                                        IrInstr::LoadAttr { name, .. } => Some(name.clone()),
-                                        _ => None,
-                                    })
-                                    .collect();
-                            let mut w: Vec<String> =
-                                c.ir.stores.iter().map(|s| s.attr_name.clone()).collect();
-                            r.sort();
-                            r.dedup();
-                            w.sort();
-                            w.dedup();
-                            let halo = if c.ir.uses_spatial_query {
-                                Halo::Global
-                            } else {
-                                Halo::None
-                            };
-                            let gpu = if c.ir.is_pure_elementwise {
-                                G::Fusible
-                            } else {
-                                G::CpuOnly
-                            };
-                            (
-                                r.iter().map(|x| n(*domain, x)).collect(),
-                                w.iter().map(|x| n(*domain, x)).collect(),
-                                halo,
-                                gpu,
-                            )
-                        }
-                        Err(_) => (
-                            vec![AttrAccess::any(*domain)],
-                            vec![AttrAccess::any(*domain)],
-                            Halo::Global,
-                            G::CpuOnly,
-                        ),
-                    };
+                    let (reads, writes, halo, gpu, topo, delta, interp) =
+                        match CompiledWrangle::compile(code, *domain) {
+                            Ok(c) => {
+                                // Writer set: element-wise stores, `set_*_attr` targets on other
+                                // domains, and the topology ops the program can perform.
+                                let ws = c.writer_set();
+                                let halo = if ws.spatial { Halo::Global } else { Halo::None };
+                                let gpu = if c.ir.is_pure_elementwise {
+                                    G::Fusible
+                                } else {
+                                    G::CpuOnly
+                                };
+                                let topo = if ws.removes_points || ws.removes_prims {
+                                    T::Removes
+                                } else if ws.adds_points || ws.adds_prims {
+                                    T::Adds
+                                } else {
+                                    T::None
+                                };
+                                let interp = if ws.adds_points || ws.adds_prims {
+                                    I::Fresh
+                                } else {
+                                    I::PassThrough
+                                };
+                                (
+                                    ws.reads.iter().map(|(d, x)| n(*d, x)).collect(),
+                                    ws.writes.iter().map(|(d, x)| n(*d, x)).collect(),
+                                    halo,
+                                    gpu,
+                                    topo,
+                                    ws.changes_topology(),
+                                    interp,
+                                )
+                            }
+                            Err(_) => (
+                                vec![AttrAccess::any(*domain)],
+                                vec![AttrAccess::any(*domain)],
+                                Halo::Global,
+                                G::CpuOnly,
+                                T::None,
+                                false,
+                                I::PassThrough,
+                            ),
+                        };
                     (
                         geo_in(),
                         reads,
                         writes,
-                        T::None,
-                        false,
+                        topo,
+                        delta,
                         halo,
-                        I::PassThrough,
+                        interp,
                         gpu,
                         C::Linear,
                     )
