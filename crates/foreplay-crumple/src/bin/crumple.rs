@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: MPL-2.0
+//! `crumple shot DECK SKY.hdr OUT.png [--dress FILE] [--eye x,y,z] [--at x,y,z] [--fov d] [--size WxH] [--spp n]`
+use bevy_math::Vec3;
+use foreplay_crumple::{deck, trace::*, vehicle::*};
+use std::collections::HashMap;
+
+/// A dress file: `[look] name key=value...` lines, then `glob = look` lines; first match wins.
+struct Dress { looks: Vec<Look>, rules: Vec<(String, usize)> }
+
+fn glob(p: &str, s: &str) -> bool {
+    let (mut rest, parts): (&str, Vec<&str>) = (s, p.split('*').collect());
+    for (i, q) in parts.iter().enumerate() {
+        if i == 0 { let Some(r) = rest.strip_prefix(q) else { return false }; rest = r; }
+        else if i == parts.len() - 1 { return rest.ends_with(q); }
+        else { let Some(k) = rest.find(q) else { return false }; rest = &rest[k + q.len()..]; }
+    }
+    rest.is_empty()
+}
+
+impl Dress {
+    fn read(text: &str) -> Self {
+        let mut names = HashMap::new();
+        let mut d = Self { looks: vec![], rules: vec![] };
+        for l in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            if let Some(l) = l.strip_prefix("[look]") {
+                let mut w = l.split_whitespace();
+                names.insert(w.next().unwrap().to_owned(), d.looks.len());
+                let mut k = Look::default();
+                for kv in w {
+                    let (a, b) = kv.split_once('=').expect("key=value");
+                    let v: Vec<f32> = b.split(',').map(|x| x.parse().expect(b)).collect();
+                    let c = if v.len() == 3 { Vec3::new(v[0], v[1], v[2]) } else { Vec3::splat(v[0]) };
+                    match a { "base" => k.base = c, "metal" => k.metal = v[0], "rough" => k.rough = v[0], "coat" => k.coat = v[0], "coat_rough" => k.coat_rough = v[0], "flake" => k.flake = v[0], "clear" => k.clear = v[0], "glow" => k.glow = c, "bump" => k.bump = v[0], "bump_size" => k.bump_size = v[0], "dust" => k.dust = v[0], _ => panic!("unknown {a}") }
+                }
+                d.looks.push(k);
+            } else {
+                let (g, n) = l.rsplit_once(" = ").expect("glob = look");
+                let n = if n == "none" { usize::MAX } else { *names.get(n).unwrap_or_else(|| panic!("no look {n}")) };
+                d.rules.push((g.trim().to_lowercase(), n));
+            }
+        }
+        d
+    }
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let opt = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].as_str());
+    let v3 = |s: &str| { let v: Vec<f32> = s.split(',').map(|x| x.parse().unwrap()).collect(); Vec3::new(v[0], v[1], v[2]) };
+    if a[0] == "car" { return car(&a); }
+    let v = deck::read_deck(std::fs::File::open(&a[1]).unwrap()).unwrap();
+    let t0 = std::time::Instant::now();
+    let dress = opt("--dress").map(|f| Dress::read(&std::fs::read_to_string(f).unwrap()));
+    // front at 0 looking down +x, y to the left, z up -> x left, y up, z forward, middle at 0
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    for s in &v.shells { for &i in s { let x = v.nodes[i as usize].x; lo = lo.min(x); hi = hi.max(x); } }
+    let mid = (lo + hi) * 0.5;
+    let pts: Vec<Vec3> = v.nodes.iter().map(|p| Vec3::new(p.y, p.z, p.x - mid)).collect();
+    let mut scene = Scene::default();
+    let look_of: Vec<usize> = v.parts.iter().enumerate().map(|(i, p)| {
+        if let Some(d) = &dress {
+            let n = format!("{} #{}", p.name, p.id).to_lowercase();
+            d.rules.iter().find(|r| glob(&r.0, &n)).map_or(usize::MAX, |r| r.1)
+        } else if matches!(v.matter(i as u32).kind, MatterKind::Null) { usize::MAX } else { i }
+    }).collect();
+    scene.looks = dress.map_or_else(|| (0..v.parts.len()).map(|i| {
+        let h = i as f32 * 0.618_034; let c = |o: f32| 0.15 + 0.7 * ((h + o).fract() * 6.0 - 3.0).abs().sub_one();
+        Look { base: Vec3::new(c(0.0), c(0.33), c(0.67)), rough: 0.6, clear: if v.matter(i as u32).kind == MatterKind::Glass { 0.8 } else { 0.0 }, ..Look::default() }
+    }).collect(), |d| d.looks);
+    let mut idx: Vec<[u32; 3]> = vec![]; let mut part = vec![];
+    for (s, &p) in v.shells.iter().zip(&v.shell_part) {
+        if look_of[p as usize] == usize::MAX { continue; }
+        idx.push([s[0], s[1], s[2]]); part.push(p);
+        if s[3] != s[2] { idx.push([s[0], s[2], s[3]]); part.push(p); }
+    }
+    // outer faces of solids: those seen once
+    let mut faces: HashMap<[u32; 4], ([u32; 4], u32)> = HashMap::new();
+    for (s, &p) in v.solids.iter().zip(&v.solid_part) {
+        if look_of[p as usize] == usize::MAX { continue; }
+        for f in [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]] {
+            let q = f.map(|i: usize| s[i]);
+            let mut k = q; k.sort_unstable();
+            if k[0] == k[2] || k[1] == k[3] || (k[0] == k[1] && k[2] == k[3]) { continue; }
+            // tetrahedra carry a repeated corner: compare triangles by their three
+            if k[0] == k[1] { k = [k[0], k[2], k[3], u32::MAX]; } else if k[1] == k[2] { k = [k[0], k[1], k[3], u32::MAX]; } else if k[2] == k[3] { k = [k[0], k[1], k[2], u32::MAX]; }
+            if faces.remove(&k).is_none() { faces.insert(k, (q, p)); }
+        }
+    }
+    let mut fs: Vec<_> = faces.into_values().collect(); fs.sort_unstable();
+    for (q, p) in fs {
+        let mut u: Vec<u32> = vec![]; for i in q { if !u.contains(&i) { u.push(i); } }
+        if u.len() < 3 { continue; }
+        idx.push([u[0], u[1], u[2]]); part.push(p);
+        if u.len() == 4 { idx.push([u[0], u[2], u[3]]); part.push(p); }
+    }
+    scene.normals = smooth(&pts, &idx, &part, opt("--crease").map_or(32.0, |s| s.parse().unwrap()));
+    scene.tris = idx.iter().map(|t| t.map(|i| pts[i as usize])).collect();
+    scene.look = part.iter().map(|&p| look_of[p as usize] as u16).collect();
+    let bvh = Bvh::new(&scene.tris);
+    eprintln!("{} triangles, ready in {:?}", scene.tris.len(), t0.elapsed());
+    let img = image::open(&a[2]).unwrap().into_rgb32f();
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let px = img.pixels().map(|p| Vec3::from(p.0)).collect();
+    let f = |k: &str, d: f32| opt(k).map_or(d, |s| s.parse().unwrap());
+    let sky = Sky::new(w, h, px, f("--turn", 0.0), 1.0);
+    let ground = Look { base: Vec3::splat(f("--ground", 0.11)), rough: 0.85, bump: 0.5, bump_size: 0.006, ..Look::default() };
+    let st = Studio { scene: &scene, bvh: &bvh, sky: &sky, ground: Some(ground), exposure: f("--exposure", 1.0) };
+    let size = opt("--size").unwrap_or("960x540").split_once('x').map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap())).unwrap();
+    // several views: --view eye:at:fov:out
+    for (i, _) in a.iter().enumerate().filter(|(_, x)| *x == "--view") {
+        let q: Vec<&str> = a[i + 1].split(':').collect();
+        let cam = Camera { eye: v3(q[0]), look_at: v3(q[1]), fov: q[2].parse().unwrap(), lens: f("--lens", 0.0) };
+        let t = std::time::Instant::now();
+        let px = st.shoot(&cam, size.0, size.1, f("--spp", 16.0) as u32);
+        image::save_buffer(q[3], &develop(&px), size.0 as u32, size.1 as u32, image::ColorType::Rgb8).unwrap();
+        eprintln!("{} {:?}", q[3], t.elapsed());
+    }
+}
+/// `crumple car SKY.hdr [--dress FILE] ...`: the built roadster.
+fn car(a: &[String]) {
+    use foreplay_crumple::roadster;
+    let opt = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].as_str());
+    let f = |k: &str, d: f32| opt(k).map_or(d, |s| s.parse().unwrap());
+    let t0 = std::time::Instant::now();
+    let v3 = |s: &str| { let v: Vec<f32> = s.split(',').map(|x| x.parse().unwrap()).collect(); Vec3::new(v[0], v[1], v[2]) };
+    let pieces = roadster::build();
+    let mut scene = Scene::default();
+    for p in &pieces {
+        if p.mesh.points.iter().any(|p| !p.is_finite()) { eprintln!("bad points in {}", p.name); continue; }
+        if opt("--without").is_some_and(|w| w.split(',').any(|w| p.name.contains(w))) { continue; }
+        scene.looks.push(look(p.finish));
+        let l = scene.looks.len() as u16 - 1;
+        let part = vec![0; p.mesh.tris.len()];
+        scene.normals.extend(smooth(&p.mesh.points, &p.mesh.tris, &part, 32.0));
+        scene.tris.extend(p.mesh.tris.iter().map(|t| t.map(|i| p.mesh.points[i as usize])));
+        scene.look.extend(std::iter::repeat_n(l, p.mesh.tris.len()));
+    }
+    let bvh = Bvh::new(&scene.tris);
+    eprintln!("{} parts, {} triangles, ready in {:?}", pieces.len(), scene.tris.len(), t0.elapsed());
+    let img = image::open(&a[1]).unwrap().into_rgb32f();
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let sky = Sky::new(w, h, img.pixels().map(|p| Vec3::from(p.0)).collect(), f("--turn", 0.0), 1.0);
+    let ground = Look { base: Vec3::splat(f("--ground", 0.11)), rough: 0.85, bump: 0.5, bump_size: 0.006, ..Look::default() };
+    let st = Studio { scene: &scene, bvh: &bvh, sky: &sky, ground: Some(ground), exposure: f("--exposure", 1.0) };
+    let size = opt("--size").unwrap_or("960x540").split_once('x').map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap())).unwrap();
+    for (i, _) in a.iter().enumerate().filter(|(_, x)| *x == "--view") {
+        let q: Vec<&str> = a[i + 1].split(':').collect();
+        let cam = Camera { eye: v3(q[0]), look_at: v3(q[1]), fov: q[2].parse().unwrap(), lens: 0.0 };
+        let t = std::time::Instant::now();
+        let px = st.shoot(&cam, size.0, size.1, f("--spp", 16.0) as u32);
+        image::save_buffer(q[3], &develop(&px), size.0 as u32, size.1 as u32, image::ColorType::Rgb8).unwrap();
+        eprintln!("{} {:?}", q[3], t.elapsed());
+    }
+}
+fn look(f: foreplay_crumple::roadster::Finish) -> Look {
+    use foreplay_crumple::roadster::Finish as F;
+    let m = |b: [f32; 3], metal: f32, rough: f32| Look { base: Vec3::from(b), metal, rough, ..Look::default() };
+    match f {
+        F::Paint => Look { base: Vec3::new(0.30, 0.38, 0.45), metal: 0.85, rough: 0.38, coat: 1.0, coat_rough: 0.02, flake: 0.25, ..Look::default() },
+        F::Under => m([0.03, 0.03, 0.03], 0.0, 0.6),
+        F::Chrome | F::Mirror => m([0.86, 0.87, 0.89], 1.0, 0.05),
+        F::Steel | F::Tube => m([0.45, 0.45, 0.46], 1.0, 0.35),
+        F::Iron => m([0.12, 0.12, 0.12], 0.6, 0.6),
+        F::Alloy => m([0.75, 0.75, 0.76], 1.0, 0.25),
+        F::Glass | F::LampGlass => Look { base: Vec3::new(0.93, 0.97, 0.95), rough: 0.02, clear: 1.0, ..Look::default() },
+        F::Red => m([0.5, 0.01, 0.01], 0.0, 0.05),
+        F::Amber => m([0.7, 0.2, 0.01], 0.0, 0.05),
+        F::Tyre => Look { dust: 0.35, ..m([0.030, 0.029, 0.028], 0.0, 0.9) },
+        F::Rubber | F::Black => m([0.015, 0.015, 0.015], 0.0, 0.6),
+        F::Leather => m([0.32, 0.17, 0.08], 0.0, 0.45),
+        F::Carpet => m([0.12, 0.06, 0.035], 0.0, 1.0),
+        F::Wood => Look { coat: 1.0, coat_rough: 0.05, ..m([0.28, 0.11, 0.03], 0.0, 0.4) },
+        F::Cloth => m([0.03, 0.03, 0.032], 0.0, 0.95),
+        F::Dial => m([0.02, 0.02, 0.02], 0.0, 0.3),
+    }
+}
+trait S { fn sub_one(self) -> f32; }
+impl S for f32 { fn sub_one(self) -> f32 { (self - 1.0).clamp(0.0, 1.0) } }

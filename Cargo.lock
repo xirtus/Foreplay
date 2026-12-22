@@ -1868,6 +1868,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-crumple"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "image",
+ "rayon",
+]
+
+[[package]]
 name = "foreplay-editor"
 version = "1.1.0"
 dependencies = [

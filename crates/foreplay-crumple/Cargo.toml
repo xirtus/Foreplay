@@ -1,0 +1,25 @@
+[package]
+name = "foreplay-crumple"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Vehicles made of their real parts: sheet metal that folds, tears and lets go of its welds, solved from thickness and yield strength"
+
+[features]
+default = []
+# Path-traced pictures on the processor: the `crumple` program's `shot` command.
+render = ["dep:image"]
+
+[[bin]]
+name = "crumple"
+path = "src/bin/crumple.rs"
+required-features = ["render"]
+
+[dependencies]
+bevy_math = { workspace = true }
+rayon = "1.11"
+image = { workspace = true, optional = true }
+
+[lints]
+workspace = true
