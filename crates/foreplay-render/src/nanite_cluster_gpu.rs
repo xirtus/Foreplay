@@ -409,8 +409,10 @@ pub struct GpuHierarchyCullLevelStats {
     pub children_enqueued: u32,
     /// Leaves that were not active and had no children (must be 0 for a complete DAG).
     pub dead_end: u32,
-    /// Reserved alignment padding.
-    pub reserved: u32,
+    /// Nodes rejected by the conservative Hi-Z occlusion test (their subtree is pruned).
+    ///
+    /// This reuses the former reserved stats word, so the per-level stats block stays 32 bytes.
+    pub hiz_culled: u32,
 }
 
 /// 112-byte uniform block passed to `cs_cull_clusters`.
@@ -2778,6 +2780,9 @@ fn cs_cull_clusters(
 /// Every work item is a `(instance, cluster)` pair from the previous pass's child expansion:
 ///
 /// * frustum-sphere reject  -> increment `frustum_culled`, prune the whole subtree;
+/// * optional conservative Hi-Z test on the projected world-AABB screen box (max-depth pyramid
+///   from `group(1)`) -> increment `hiz_culled` and prune the whole subtree when the box is
+///   strictly behind every depth sample it covers;
 /// * active cut node (`self_error_px < pixel_error_threshold`) -> backface-cone reject or emit
 ///   `GpuVisibleClusterDraw` + `GpuDrawIndexedIndirectArgs` atomically;
 /// * otherwise              -> append the node's children into `frontier_out` with
@@ -2786,12 +2791,14 @@ fn cs_cull_clusters(
 /// Bindings: 0 frame uniform, 1 clusters, 2 instances, 3 DAG nodes, 4 child indices,
 /// 5 shared frontier work-item store (all LOD levels), 6 visible draws, 7 indirect draws,
 /// 8 state counters (selected, overflow, per-level frontier lengths + per-level atomics stats),
-/// 9 per-level pass uniform. Exactly 8 storage buffers so the default WebGPU limit suffices.
+/// 9 per-level pass uniform. Group 1 is the Hi-Z input: 0 uniform (96 B), 1 `R32Float`
+/// max-depth pyramid. Exactly 8 storage buffers so the default WebGPU limit suffices.
 pub const NANITE_CLUSTER_HIERARCHY_CULL_WGSL: &str = r#"
 const CULL_FLAG_FRUSTUM: u32 = 1u;
 const CULL_FLAG_BACKFACE: u32 = 2u;
 const CULL_FLAG_LOD: u32 = 4u;
 const CULL_FLAG_ZERO_FIRST_INSTANCE: u32 = 8u;
+const CULL_FLAG_HIZ_OCCLUSION: u32 = 16u;
 
 const INST_FLAG_DISABLE_BACKFACE: u32 = 1u;
 const INST_FLAG_FORCE_LOD0: u32 = 2u;
@@ -2858,6 +2865,12 @@ struct GpuHierarchyPassUniforms {
     reserved2: u32,
 };
 
+struct GpuHiZCullUniforms {
+    hiz_view_proj: mat4x4<f32>,
+    hiz_size_mips_bias: vec4<f32>,
+    hiz_flags: vec4<u32>,
+};
+
 @group(0) @binding(0) var<uniform> u_frame: GpuHierarchyCullUniforms;
 @group(0) @binding(1) var<storage, read> clusters: array<GpuClusterBounds>;
 @group(0) @binding(2) var<storage, read> instances: array<GpuClusterInstance>;
@@ -2868,6 +2881,8 @@ struct GpuHierarchyPassUniforms {
 @group(0) @binding(7) var<storage, read_write> indirect_draws: array<GpuDrawIndexedIndirectArgs>;
 @group(0) @binding(8) var<storage, read_write> state_counters: array<atomic<u32>>;
 @group(0) @binding(9) var<uniform> u_pass: GpuHierarchyPassUniforms;
+@group(1) @binding(0) var<uniform> u_hiz: GpuHiZCullUniforms;
+@group(1) @binding(1) var hiz_tex: texture_2d<f32>;
 
 var<workgroup> wg_planes: array<vec4<f32>, 6>;
 
@@ -2876,6 +2891,7 @@ var<workgroup> wg_planes: array<vec4<f32>, 6>;
 //   [1]                    overflow count
 //   [2 + level]            frontier length of that LOD level
 //   [2 + lod_count + level * 8 + k]  per-level stat word k (see STAT_* below)
+//   [2 + lod_count + lod_count * 8]  global Hi-Z counters: tested, culled, skipped
 const STAT_VISITED: u32 = 0u;
 const STAT_FRUSTUM_CULLED: u32 = 1u;
 const STAT_BACKFACE_CULLED: u32 = 2u;
@@ -2883,7 +2899,7 @@ const STAT_SELECTED: u32 = 3u;
 const STAT_DESCENDED: u32 = 4u;
 const STAT_CHILDREN_ENQUEUED: u32 = 5u;
 const STAT_DEAD_END: u32 = 6u;
-const STAT_RESERVED: u32 = 7u;
+const STAT_HIZ_CULLED: u32 = 7u;
 const STAT_WORDS: u32 = 8u;
 
 fn normalize_plane(p: vec4<f32>) -> vec4<f32> {
@@ -2918,6 +2934,96 @@ fn project_error_px(sphere_world: vec4<f32>, err_m: f32) -> f32 {
         u_frame.camera_pos_near.w,
     );
     return (err_m * u_frame.proj_viewport_err.x) / dist;
+}
+
+// Conservative projected-bounds Hi-Z classification.
+// Returns: 1 = provably occluded (prune the subtree), 2 = could not test conservatively,
+// 0 = not occluded. The world AABB of the sphere encloses the sphere (and, because a parent's
+// bounds sphere encloses all descendants' spheres, the whole subtree).
+fn hiz_classify(world_center: vec3<f32>, world_radius: f32) -> i32 {
+    let bmin = world_center - vec3<f32>(world_radius);
+    let bmax = world_center + vec3<f32>(world_radius);
+    let near_w = max(u_frame.camera_pos_near.w, 1e-4);
+
+    var min_u: f32 = 1.0e9;
+    var max_u: f32 = -1.0e9;
+    var min_v: f32 = 1.0e9;
+    var max_v: f32 = -1.0e9;
+    var z_min: f32 = 1.0e9;
+    var crosses_near: bool = false;
+
+    for (var corner: u32 = 0u; corner < 8u; corner = corner + 1u) {
+        let cx = select(bmin.x, bmax.x, (corner & 1u) != 0u);
+        let cy = select(bmin.y, bmax.y, (corner & 2u) != 0u);
+        let cz = select(bmin.z, bmax.z, (corner & 4u) != 0u);
+        let clip = u_hiz.hiz_view_proj * vec4<f32>(cx, cy, cz, 1.0);
+        if (clip.w <= near_w) {
+            crosses_near = true;
+            break;
+        }
+        let inv_w = 1.0 / clip.w;
+        let ndc = clip.xyz * inv_w;
+        min_u = min(min_u, ndc.x * 0.5 + 0.5);
+        max_u = max(max_u, ndc.x * 0.5 + 0.5);
+        min_v = min(min_v, 0.5 - ndc.y * 0.5);
+        max_v = max(max_v, 0.5 - ndc.y * 0.5);
+        z_min = min(z_min, ndc.z);
+    }
+
+    // Any near/ndc-depth range uncertainty, fully off-screen projection, or depth inside
+    // [0,1] that we could not prove is covered is skipped (never culled).
+    if (crosses_near || z_min <= 0.0 || z_min >= 1.0) {
+        return 2;
+    }
+    if (max_u <= 0.0 || min_u >= 1.0 || max_v <= 0.0 || min_v >= 1.0) {
+        return 2;
+    }
+
+    let u0 = clamp(min_u, 0.0, 1.0);
+    let u1 = clamp(max_u, 0.0, 1.0);
+    let v0 = clamp(min_v, 0.0, 1.0);
+    let v1 = clamp(max_v, 0.0, 1.0);
+
+    let hiz_w = u_hiz.hiz_size_mips_bias.x;
+    let hiz_h = u_hiz.hiz_size_mips_bias.y;
+    let max_mip = u32(max(u_hiz.hiz_size_mips_bias.z, 0.0));
+    let depth_bias = max(u_hiz.hiz_size_mips_bias.w, 0.0);
+
+    // Pick a mip where the (clamped) screen box spans at most ~2 texels on its longer axis,
+    // then retain all texels intersecting the box. A mip texel is the max of its covered base
+    // texels, so taking the max over all intersecting blocks is a conservative coverage test.
+    let span_px = max((u1 - u0) * hiz_w, (v1 - v0) * hiz_h);
+    var mip = min(u32(max(ceil(log2(max(span_px, 1.0))), 0.0)), max_mip);
+    var mip_w = max(u32(hiz_w) >> mip, 1u);
+    var mip_h = max(u32(hiz_h) >> mip, 1u);
+    var ix0 = clamp(i32(floor(u0 * f32(mip_w))), 0, i32(mip_w) - 1);
+    var ix1 = clamp(i32(floor(u1 * f32(mip_w))), 0, i32(mip_w) - 1);
+    var iy0 = clamp(i32(floor(v0 * f32(mip_h))), 0, i32(mip_h) - 1);
+    var iy1 = clamp(i32(floor(v1 * f32(mip_h))), 0, i32(mip_h) - 1);
+
+    for (var guard: u32 = 0u; guard < 32u; guard = guard + 1u) {
+        if (((ix1 - ix0) <= 2 && (iy1 - iy0) <= 2) || mip >= max_mip) {
+            break;
+        }
+        mip = mip + 1u;
+        mip_w = max(u32(hiz_w) >> mip, 1u);
+        mip_h = max(u32(hiz_h) >> mip, 1u);
+        ix0 = clamp(i32(floor(u0 * f32(mip_w))), 0, i32(mip_w) - 1);
+        ix1 = clamp(i32(floor(u1 * f32(mip_w))), 0, i32(mip_w) - 1);
+        iy0 = clamp(i32(floor(v0 * f32(mip_h))), 0, i32(mip_h) - 1);
+        iy1 = clamp(i32(floor(v1 * f32(mip_h))), 0, i32(mip_h) - 1);
+    }
+
+    var hiz_max: f32 = 0.0;
+    for (var yy: i32 = iy0; yy <= iy1; yy = yy + 1) {
+        for (var xx: i32 = ix0; xx <= ix1; xx = xx + 1) {
+            hiz_max = max(hiz_max, textureLoad(hiz_tex, vec2<i32>(xx, yy), i32(mip)).x);
+        }
+    }
+    if (z_min > hiz_max + depth_bias) {
+        return 1;
+    }
+    return 0;
 }
 
 @compute @workgroup_size(64, 1, 1)
@@ -2961,6 +3067,20 @@ fn cs_hierarchy_cull_clusters(
                 atomicAdd(&state_counters[stat_base + STAT_FRUSTUM_CULLED], 1u);
                 return;
             }
+        }
+    }
+
+    // 1b. Conservative Hi-Z occlusion. Passing node is pruned together with its subtree.
+    if ((cull_flags & CULL_FLAG_HIZ_OCCLUSION) != 0u && u_hiz.hiz_flags.x != 0u) {
+        let hiz_base = 2u + u_frame.counts_flags.y + u_frame.counts_flags.y * STAT_WORDS;
+        atomicAdd(&state_counters[hiz_base], 1u);
+        let verdict = hiz_classify(world_center, world_radius);
+        if (verdict == 2) {
+            atomicAdd(&state_counters[hiz_base + 2u], 1u);
+        } else if (verdict == 1) {
+            atomicAdd(&state_counters[stat_base + STAT_HIZ_CULLED], 1u);
+            atomicAdd(&state_counters[hiz_base + 1u], 1u);
+            return;
         }
     }
 
@@ -3237,6 +3357,8 @@ pub struct HierarchicalCullLevelStats {
     pub descended: u32,
     /// Child links enqueued by the descended nodes.
     pub children_enqueued: u32,
+    /// Nodes rejected by the conservative Hi-Z test in the Hi-Z traversal variant (0 otherwise).
+    pub hiz_culled: u32,
 }
 
 /// Result of the top-down hierarchical DAG traversal over one [`ClusteredMesh`].
@@ -3288,6 +3410,178 @@ impl HierarchicalClusterCut {
             }
         }
         v
+    }
+}
+
+/// CPU mirror of a max-depth Hi-Z pyramid used by the hierarchy Hi-Z oracle.
+///
+/// Mip 0 holds the per-texel maximum depth (the same `R32Float` values as
+/// [`NaniteHiZPyramid`]); every further mip is the max of its 2x2 parent block. The traversal
+/// oracle reproduces the GPU kernel's conservative screen-box test against these values.
+/// Read the data back from a live GPU pyramid with [`NaniteHiZPyramid::readback_cpu_pyramid`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct CpuHiZPyramid {
+    width: u32,
+    height: u32,
+    mips: Vec<Vec<f32>>,
+}
+
+impl CpuHiZPyramid {
+    /// Wrap GPU-matching mips, mip 0 first. Dimensions are the mip-0 power-of-two dimensions.
+    #[must_use]
+    pub fn from_mips(width: u32, height: u32, mips: Vec<Vec<f32>>) -> Self {
+        debug_assert!(!mips.is_empty());
+        debug_assert_eq!(mips[0].len(), (width * height) as usize);
+        Self {
+            width,
+            height,
+            mips,
+        }
+    }
+
+    /// Build a CPU max-depth pyramid from a power-of-two base mip (mirrors
+    /// `cs_hiz_downsample`: max of the 2x2 block, clamped at odd edges).
+    #[must_use]
+    pub fn from_mip0(mip0: &[f32], width: u32, height: u32) -> Self {
+        assert_eq!(mip0.len(), (width * height) as usize);
+        let mut mips = vec![mip0.to_vec()];
+        let (mut w, mut h) = (width, height);
+        while w > 1 || h > 1 {
+            let nw = (w / 2).max(1);
+            let nh = (h / 2).max(1);
+            let src = mips.last().expect("non-empty mips");
+            let mut next = vec![0.0f32; (nw * nh) as usize];
+            for y in 0..nh {
+                for x in 0..nw {
+                    let sx0 = (x * 2).min(w - 1) as usize;
+                    let sy0 = (y * 2).min(h - 1) as usize;
+                    let sx1 = (sx0 + 1).min(w as usize - 1);
+                    let sy1 = (sy0 + 1).min(h as usize - 1);
+                    let d = src[sy0 * w as usize + sx0]
+                        .max(src[sy0 * w as usize + sx1])
+                        .max(src[sy1 * w as usize + sx0])
+                        .max(src[sy1 * w as usize + sx1]);
+                    next[(y * nw + x) as usize] = d;
+                }
+            }
+            mips.push(next);
+            w = nw;
+            h = nh;
+        }
+        Self {
+            width,
+            height,
+            mips,
+        }
+    }
+
+    /// Mip-0 width in texels.
+    #[must_use]
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Mip-0 height in texels.
+    #[must_use]
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Number of stored mips.
+    #[must_use]
+    pub fn mip_count(&self) -> u32 {
+        self.mips.len() as u32
+    }
+
+    /// Stored mips, mip 0 first.
+    #[must_use]
+    pub fn mips(&self) -> &[Vec<f32>] {
+        &self.mips
+    }
+
+    /// Conservative Hi-Z classification mirroring the WGSL `hiz_classify` function.
+    ///
+    /// Returns `1` = provably occluded, `2` = could not test conservatively, `0` = not occluded.
+    fn classify(
+        &self,
+        view_proj: &Mat4,
+        world_center: Vec3,
+        world_radius: f32,
+        near: f32,
+        depth_bias: f32,
+    ) -> i32 {
+        let bmin = world_center - Vec3::splat(world_radius);
+        let bmax = world_center + Vec3::splat(world_radius);
+        let near_w = near.max(1e-4);
+        let mut min_u = 1.0e9f32;
+        let mut max_u = -1.0e9f32;
+        let mut min_v = 1.0e9f32;
+        let mut max_v = -1.0e9f32;
+        let mut z_min = 1.0e9f32;
+        let mut crosses_near = false;
+        for corner in 0..8u32 {
+            let cx = if corner & 1 != 0 { bmax.x } else { bmin.x };
+            let cy = if corner & 2 != 0 { bmax.y } else { bmin.y };
+            let cz = if corner & 4 != 0 { bmax.z } else { bmin.z };
+            let clip = *view_proj * bevy_math::Vec4::new(cx, cy, cz, 1.0);
+            if clip.w <= near_w {
+                crosses_near = true;
+                break;
+            }
+            let inv_w = 1.0 / clip.w;
+            let ndc = clip.truncate() * inv_w;
+            min_u = min_u.min(ndc.x * 0.5 + 0.5);
+            max_u = max_u.max(ndc.x * 0.5 + 0.5);
+            min_v = min_v.min(0.5 - ndc.y * 0.5);
+            max_v = max_v.max(0.5 - ndc.y * 0.5);
+            z_min = z_min.min(ndc.z);
+        }
+        if crosses_near || z_min <= 0.0 || z_min >= 1.0 {
+            return 2;
+        }
+        if max_u <= 0.0 || min_u >= 1.0 || max_v <= 0.0 || min_v >= 1.0 {
+            return 2;
+        }
+        let u0 = min_u.clamp(0.0, 1.0);
+        let u1 = max_u.clamp(0.0, 1.0);
+        let v0 = min_v.clamp(0.0, 1.0);
+        let v1 = max_v.clamp(0.0, 1.0);
+        let hiz_w = self.width as f32;
+        let hiz_h = self.height as f32;
+        let max_mip = self.mips.len().saturating_sub(1) as u32;
+        let depth_bias = depth_bias.max(0.0);
+        let span_px = ((u1 - u0) * hiz_w).max((v1 - v0) * hiz_h);
+        let mut mip = (span_px.max(1.0).log2().ceil().max(0.0) as u32).min(max_mip);
+        let mut mip_w = (self.width >> mip).max(1);
+        let mut mip_h = (self.height >> mip).max(1);
+        let mut ix0 = ((u0 * mip_w as f32).floor() as i32).clamp(0, mip_w as i32 - 1);
+        let mut ix1 = ((u1 * mip_w as f32).floor() as i32).clamp(0, mip_w as i32 - 1);
+        let mut iy0 = ((v0 * mip_h as f32).floor() as i32).clamp(0, mip_h as i32 - 1);
+        let mut iy1 = ((v1 * mip_h as f32).floor() as i32).clamp(0, mip_h as i32 - 1);
+        for _ in 0..32 {
+            if (ix1 - ix0 <= 2 && iy1 - iy0 <= 2) || mip >= max_mip {
+                break;
+            }
+            mip += 1;
+            mip_w = (self.width >> mip).max(1);
+            mip_h = (self.height >> mip).max(1);
+            ix0 = ((u0 * mip_w as f32).floor() as i32).clamp(0, mip_w as i32 - 1);
+            ix1 = ((u1 * mip_w as f32).floor() as i32).clamp(0, mip_w as i32 - 1);
+            iy0 = ((v0 * mip_h as f32).floor() as i32).clamp(0, mip_h as i32 - 1);
+            iy1 = ((v1 * mip_h as f32).floor() as i32).clamp(0, mip_h as i32 - 1);
+        }
+        let data = &self.mips[mip as usize];
+        let mut hiz_max = 0.0f32;
+        for yy in iy0..=iy1 {
+            for xx in ix0..=ix1 {
+                hiz_max = hiz_max.max(data[(yy as u32 * mip_w + xx as u32) as usize]);
+            }
+        }
+        if z_min > hiz_max + depth_bias {
+            1
+        } else {
+            0
+        }
     }
 }
 
@@ -4768,10 +5062,14 @@ impl NaniteClusterCullerGpu {
 
 /// Cull flags supported by `cs_hierarchy_cull_clusters`.
 ///
-/// Hi-Z occlusion remains a flat-cull-only feature; the hierarchy kernel deliberately rejects
-/// `CULL_FLAG_HIZ_OCCLUSION` instead of silently ignoring it.
-pub const HIERARCHY_CULL_SUPPORTED_FLAGS: u32 =
-    CULL_FLAG_FRUSTUM | CULL_FLAG_BACKFACE | CULL_FLAG_LOD | CULL_FLAG_ZERO_FIRST_INSTANCE;
+/// `CULL_FLAG_HIZ_OCCLUSION` requires a depth pyramid and is only accepted by
+/// [`NaniteClusterHierarchyCullerGpu::encode_cull_with_hiz`]; the plain `encode_cull` still
+/// rejects it instead of silently ignoring it (there is no bound pyramid).
+pub const HIERARCHY_CULL_SUPPORTED_FLAGS: u32 = CULL_FLAG_FRUSTUM
+    | CULL_FLAG_BACKFACE
+    | CULL_FLAG_LOD
+    | CULL_FLAG_ZERO_FIRST_INSTANCE
+    | CULL_FLAG_HIZ_OCCLUSION;
 
 /// `state_counters[0]`: number of selected `(instance, cluster)` pairs written.
 pub const HIERARCHY_STATE_SELECTED_WORD: usize = 0;
@@ -4795,13 +5093,30 @@ pub const HIERARCHY_STAT_DESCENDED: usize = 4;
 pub const HIERARCHY_STAT_CHILDREN_ENQUEUED: usize = 5;
 /// Per-level `dead_end` offset (inactive leaves; must be 0 for a complete DAG).
 pub const HIERARCHY_STAT_DEAD_END: usize = 6;
+/// Per-level `hiz_culled` offset (previously the alignment-reserved stats word).
+pub const HIERARCHY_STAT_HIZ_CULLED: usize = 7;
+
+/// Global Hi-Z counter offset (relative to `hierarchy_cull_hiz_stats_base`): nodes tested.
+pub const HIERARCHY_HIZ_TESTED: usize = 0;
+/// Global Hi-Z counter offset: nodes rejected by the conservative Hi-Z test.
+pub const HIERARCHY_HIZ_CULLED: usize = 1;
+/// Global Hi-Z counter offset: nodes the test could not evaluate conservatively.
+pub const HIERARCHY_HIZ_SKIPPED: usize = 2;
+/// Number of global Hi-Z counter words appended after the per-level stats blocks.
+pub const HIERARCHY_HIZ_STATE_WORDS: usize = 3;
+
+/// First global Hi-Z counter word (after the per-level stats blocks).
+#[must_use]
+pub const fn hierarchy_cull_hiz_stats_base(lod_count: u32) -> usize {
+    HIERARCHY_STATE_FRONTIER_BASE
+        + lod_count as usize
+        + lod_count as usize * HIERARCHY_LEVEL_STAT_WORDS
+}
 
 /// Number of `u32` words in the hierarchy cull state buffer for `lod_count` LOD levels.
 #[must_use]
 pub const fn hierarchy_cull_state_words(lod_count: u32) -> usize {
-    HIERARCHY_STATE_FRONTIER_BASE
-        + lod_count as usize
-        + lod_count as usize * HIERARCHY_LEVEL_STAT_WORDS
+    hierarchy_cull_hiz_stats_base(lod_count) + HIERARCHY_HIZ_STATE_WORDS
 }
 
 /// Word offset of the per-level statistics block (8 words) for `level`.
@@ -4885,6 +5200,8 @@ pub struct HierarchyCullBufferUsage {
     pub state_bytes: u64,
     /// Per-frame 112-byte uniform block.
     pub frame_uniform_bytes: u64,
+    /// 96-byte Hi-Z uniform block (always resident, even when no pyramid is bound).
+    pub hiz_uniform_bytes: u64,
     /// All per-level 32-byte pass uniform blocks.
     pub pass_uniforms_bytes: u64,
 }
@@ -4903,6 +5220,7 @@ impl HierarchyCullBufferUsage {
             + self.indirect_draws_bytes
             + self.state_bytes
             + self.frame_uniform_bytes
+            + self.hiz_uniform_bytes
             + self.pass_uniforms_bytes
     }
 }
@@ -4925,6 +5243,12 @@ pub struct GpuHierarchyCullReadback {
     pub overflow: u32,
     /// Frontier length per LOD level after the traversal (index = LOD level).
     pub frontier_len: Vec<u32>,
+    /// Nodes evaluated by the conservative Hi-Z test (global atomic counter).
+    pub hiz_tested: u32,
+    /// Nodes whose subtree was pruned by the Hi-Z test (global atomic counter).
+    pub hiz_culled: u32,
+    /// Nodes the Hi-Z test skipped because it could not prove occlusion conservatively.
+    pub hiz_skipped: u32,
 }
 
 impl GpuHierarchyCullReadback {
@@ -4969,6 +5293,12 @@ impl GpuHierarchyCullReadback {
     pub fn selected_triangles(&self) -> u64 {
         self.selected.iter().map(|d| d.index_count as u64 / 3).sum()
     }
+
+    /// Nodes rejected by the conservative Hi-Z test, summed over LOD levels.
+    #[must_use]
+    pub fn hiz_culled_by_lod_total(&self) -> u64 {
+        self.level_stats.iter().map(|s| s.hiz_culled as u64).sum()
+    }
 }
 
 /// Standalone hardware GPU culler that performs the top-down cluster-DAG traversal in compute.
@@ -4989,15 +5319,23 @@ impl GpuHierarchyCullReadback {
 ///    ([`GpuVisibleClusterDraw`] + [`GpuDrawIndexedIndirectArgs`]); read back with
 ///    [`Self::readback`] (one state copy + one output copy).
 ///
+/// Optional conservative Hi-Z occlusion (`encode_cull_with_hiz`): the same traversal tests a
+/// node's projected world-AABB box against a bound [`NaniteHiZPyramid`] and prunes the subtree
+/// when the box is entirely behind every depth sample it covers.
+///
 /// Current limits: single `ClusteredMesh` per culler (instances address it via
-/// `mesh_info[0] == 0`); no Hi-Z occlusion. Each `encode_cull` must be submitted before the next
-/// call on the same culler (the uniform/state/dispatch-args buffers are reused), the same
-/// serialization rule as the flat culler.
+/// `mesh_info[0] == 0`). Each `encode_cull` must be submitted before the next call on the same
+/// culler (the uniform/state/dispatch-args buffers are reused), the same serialization rule as
+/// the flat culler.
 #[derive(Debug)]
 #[allow(dead_code)] // input/topology buffers stay resident; bind groups reference them
 pub struct NaniteClusterHierarchyCullerGpu {
     pipeline: wgpu::ComputePipeline,
     frame_uniform_buffer: wgpu::Buffer,
+    hiz_bgl: wgpu::BindGroupLayout,
+    hiz_uniform_buffer: wgpu::Buffer,
+    default_hiz_bind_group: wgpu::BindGroup,
+    dummy_hiz_texture: wgpu::Texture,
     clusters_buffer: wgpu::Buffer,
     instances_buffer: wgpu::Buffer,
     dag_nodes_buffer: wgpu::Buffer,
@@ -5098,9 +5436,25 @@ impl NaniteClusterHierarchyCullerGpu {
                 bgl_uniform(9),
             ],
         });
+        let hiz_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nanite_hierarchy_hiz_bgl"),
+            entries: &[
+                bgl_uniform(0),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("nanite_hierarchy_cull_pl"),
-            bind_group_layouts: &[Some(&bgl)],
+            bind_group_layouts: &[Some(&bgl), Some(&hiz_bgl)],
             immediate_size: 0,
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -5146,6 +5500,41 @@ impl NaniteClusterHierarchyCullerGpu {
                 contents: bytemuck::bytes_of(&GpuHierarchyCullUniforms::default()),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
+        let hiz_uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_hierarchy_hiz_uniforms"),
+            contents: bytemuck::bytes_of(&GpuHiZCullUniforms::default()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let dummy_hiz_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("nanite_hierarchy_dummy_hiz_1x1"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let default_hiz_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_hierarchy_default_hiz_bg"),
+            layout: &hiz_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: hiz_uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(
+                        &dummy_hiz_texture.create_view(&Default::default()),
+                    ),
+                },
+            ],
+        });
         let clusters_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("nanite_hierarchy_clusters"),
             contents: bytemuck::cast_slice(&mesh.gpu_clusters),
@@ -5354,6 +5743,10 @@ impl NaniteClusterHierarchyCullerGpu {
         Ok(Self {
             pipeline,
             frame_uniform_buffer,
+            hiz_bgl,
+            hiz_uniform_buffer,
+            default_hiz_bind_group,
+            dummy_hiz_texture,
             clusters_buffer,
             instances_buffer,
             dag_nodes_buffer,
@@ -5392,8 +5785,9 @@ impl NaniteClusterHierarchyCullerGpu {
     ///
     /// The per-frame uniform block, the state template and the dispatch-arg template are written
     /// through `queue`; the encoder's compute passes are ordered so each level's frontier atomics
-    /// are visible to the next level's dispatch. Returns an error for unsupported cull flags
-    /// (Hi-Z).
+    /// are visible to the next level's dispatch. Returns an error for unsupported cull flags and
+    /// for `CULL_FLAG_HIZ_OCCLUSION` (there is no bound pyramid; use
+    /// [`Self::encode_cull_with_hiz`]).
     pub fn encode_cull(
         &self,
         queue: &wgpu::Queue,
@@ -5403,12 +5797,106 @@ impl NaniteClusterHierarchyCullerGpu {
         let unsupported = params.cull_flags & !HIERARCHY_CULL_SUPPORTED_FLAGS;
         if unsupported != 0 {
             return Err(NaniteClusterError::InvalidInput(format!(
-                "GPU hierarchical cull does not support cull flag bits {unsupported:#x} \
-                 (Hi-Z occlusion is only implemented by the flat culler)"
+                "GPU hierarchical cull does not support cull flag bits {unsupported:#x}"
             )));
         }
-        let frame = params.to_hierarchy_uniforms(self.lod_count, self.max_selected_draws);
+        if params.cull_flags & CULL_FLAG_HIZ_OCCLUSION != 0 {
+            return Err(NaniteClusterError::InvalidInput(
+                "GPU hierarchical cull needs a bound depth pyramid for CULL_FLAG_HIZ_OCCLUSION; \
+                 call encode_cull_with_hiz"
+                    .into(),
+            ));
+        }
+        let disabled = GpuHiZCullUniforms::default();
+        self.encode_cull_internal(
+            queue,
+            encoder,
+            params,
+            &self.default_hiz_bind_group,
+            &disabled,
+        )
+    }
+
+    /// Encode the hierarchy cull with conservative Hi-Z occlusion against `hiz`.
+    ///
+    /// `hiz_view_proj` is the view-projection that produced the depth pyramid (`params.view_proj`
+    /// for a same-camera depth prepass, or the previous frame's view-projection for temporal
+    /// Hi-Z). `depth_bias` is added to the max depth before the strict comparison; use
+    /// [`DEFAULT_HIZ_DEPTH_BIAS`] for same-frame depth.
+    ///
+    /// The Hi-Z flag is forced on in the frame uniforms (the caller may also set it in
+    /// `params.cull_flags`); every other flag is validated exactly like [`Self::encode_cull`].
+    /// A new bind group for `hiz` is created from `device` (one small CPU allocation per call).
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_cull_with_hiz(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        params: &NaniteCullParams,
+        hiz: &NaniteHiZPyramid,
+        hiz_view_proj: Mat4,
+        depth_bias: f32,
+    ) -> Result<(), NaniteClusterError> {
+        let unsupported = params.cull_flags & !HIERARCHY_CULL_SUPPORTED_FLAGS;
+        if unsupported != 0 {
+            return Err(NaniteClusterError::InvalidInput(format!(
+                "GPU hierarchical cull does not support cull flag bits {unsupported:#x}"
+            )));
+        }
+        let hiz_bg = self.create_hiz_bind_group(device, hiz);
+        let hiz_uniforms = GpuHiZCullUniforms {
+            hiz_view_proj: hiz_view_proj.to_cols_array_2d(),
+            hiz_size_mips_bias: [
+                hiz.width() as f32,
+                hiz.height() as f32,
+                hiz.mip_count().saturating_sub(1) as f32,
+                depth_bias.max(0.0),
+            ],
+            hiz_flags: [1, 0, 0, 0],
+        };
+        self.encode_cull_internal(queue, encoder, params, &hiz_bg, &hiz_uniforms)
+    }
+
+    fn create_hiz_bind_group(
+        &self,
+        device: &wgpu::Device,
+        hiz: &NaniteHiZPyramid,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_hierarchy_hiz_bg"),
+            layout: &self.hiz_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.hiz_uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(hiz.full_view()),
+                },
+            ],
+        })
+    }
+
+    fn encode_cull_internal(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        params: &NaniteCullParams,
+        hiz_bg: &wgpu::BindGroup,
+        hiz_uniforms: &GpuHiZCullUniforms,
+    ) -> Result<(), NaniteClusterError> {
+        let mut frame = params.to_hierarchy_uniforms(self.lod_count, self.max_selected_draws);
+        if hiz_uniforms.hiz_flags[0] != 0 {
+            frame.counts_flags[0] |= CULL_FLAG_HIZ_OCCLUSION;
+        }
         queue.write_buffer(&self.frame_uniform_buffer, 0, bytemuck::bytes_of(&frame));
+        queue.write_buffer(
+            &self.hiz_uniform_buffer,
+            0,
+            bytemuck::bytes_of(hiz_uniforms),
+        );
         queue.write_buffer(
             &self.state_buffer,
             0,
@@ -5446,6 +5934,7 @@ impl NaniteClusterHierarchyCullerGpu {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.lod_bind_groups[lod as usize], &[]);
+            pass.set_bind_group(1, hiz_bg, &[]);
             pass.dispatch_workgroups_indirect(
                 &self.dispatch_args_buffer,
                 u64::from(lod) * size_of::<HierarchyIndirectDispatchArgs>() as u64,
@@ -5530,9 +6019,13 @@ impl NaniteClusterHierarchyCullerGpu {
                 descended: words[base + HIERARCHY_STAT_DESCENDED],
                 children_enqueued: words[base + HIERARCHY_STAT_CHILDREN_ENQUEUED],
                 dead_end: words[base + HIERARCHY_STAT_DEAD_END],
-                reserved: 0,
+                hiz_culled: words[base + HIERARCHY_STAT_HIZ_CULLED],
             });
         }
+        let hiz_base = hierarchy_cull_hiz_stats_base(self.lod_count);
+        let hiz_tested = words[hiz_base + HIERARCHY_HIZ_TESTED];
+        let hiz_culled = words[hiz_base + HIERARCHY_HIZ_CULLED];
+        let hiz_skipped = words[hiz_base + HIERARCHY_HIZ_SKIPPED];
 
         let count = (selected_count as usize).min(self.max_selected_draws as usize);
         let mut selected = Vec::new();
@@ -5583,6 +6076,9 @@ impl NaniteClusterHierarchyCullerGpu {
             selected_count,
             overflow,
             frontier_len,
+            hiz_tested,
+            hiz_culled,
+            hiz_skipped,
         })
     }
 
@@ -5712,6 +6208,7 @@ impl NaniteClusterHierarchyCullerGpu {
                 * size_of::<GpuDrawIndexedIndirectArgs>() as u64,
             state_bytes: self.state_template.len() as u64 * size_of::<u32>() as u64,
             frame_uniform_bytes: size_of::<GpuHierarchyCullUniforms>() as u64,
+            hiz_uniform_bytes: size_of::<GpuHiZCullUniforms>() as u64,
             pass_uniforms_bytes: u64::from(self.lod_count)
                 * size_of::<GpuHierarchyPassUniforms>() as u64,
         }
@@ -5780,11 +6277,11 @@ impl NaniteClusterHierarchyCullerGpu {
     }
 
     /// Number of resident buffers (clusters, instances, DAG nodes, children, frontier, visible,
-    /// indirect draws, state, dispatch args, frame uniform, plus one pass-uniform buffer per LOD
-    /// level).
+    /// indirect draws, state, dispatch args, frame uniform, hierarchy Hi-Z uniform, plus one
+    /// pass-uniform buffer per LOD level).
     #[must_use]
     pub fn buffer_count(&self) -> u32 {
-        10 + self.lod_count
+        11 + self.lod_count
     }
 }
 

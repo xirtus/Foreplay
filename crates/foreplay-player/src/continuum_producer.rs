@@ -31,7 +31,8 @@ use foreplay_ir::{
 };
 use foreplay_render::continuum_vfx::ContinuumEmitterConfig;
 use foreplay_render::gpu_particles_advanced::{
-    AdvancedGpuParticle, AdvancedParticleSimInput, RibbonTrailMesh,
+    AdvancedGpuParticle, AdvancedParticleSimInput, MAX_SUB_EMITTER_GENERATION, RibbonTrailMesh,
+    SubEmitterConfig,
 };
 use sha2::{Digest, Sha256};
 
@@ -247,6 +248,7 @@ pub struct ContinuumParticleProducer {
     seed: AdvancedParticleSimInput,
     seed_sha256: String,
     enabled: bool,
+    debug_readback: bool,
     stats: ContinuumProducerStats,
 }
 
@@ -321,6 +323,7 @@ impl ContinuumParticleProducer {
             seed,
             seed_sha256,
             enabled: false,
+            debug_readback: false,
             stats: ContinuumProducerStats::default(),
         })
     }
@@ -410,6 +413,77 @@ impl ContinuumParticleProducer {
         &self.seed
     }
 
+    /// Opt-in synchronous GPU readback telemetry for this producer's emitted frame inputs.
+    ///
+    /// When enabled, `frame_input` sets [`AdvancedParticleSimInput::debug_readback`], and the
+    /// cached unified renderer calls the resident step's readback variant so the frame's
+    /// `particles_output` carries the post-step particle state (generation tags, colours,
+    /// positions) and sub-emitter counters. Default `false` keeps the zero-readback frame path.
+    #[must_use]
+    pub const fn debug_readback_enabled(&self) -> bool {
+        self.debug_readback
+    }
+
+    /// Toggle the producer's synchronous GPU readback telemetry (harness/diagnostics only).
+    pub const fn set_debug_readback_enabled(&mut self, enabled: bool) {
+        self.debug_readback = enabled;
+    }
+
+    /// Slot capacity reserved by the resident seed (`max(particle_count, pool end)`).
+    #[must_use]
+    pub fn resident_capacity(&self) -> u32 {
+        self.seed
+            .resident_capacity
+            .max(self.seed.particles.len() as u32)
+    }
+
+    /// The renderer-side resident sub-emitter config currently carried by the seed, if any.
+    #[must_use]
+    pub fn sub_emitter(&self) -> Option<SubEmitterConfig> {
+        self.seed.sub_emitter
+    }
+
+    /// Attach or clear the resident sub-emitter cascade config for this producer.
+    ///
+    /// The `foreplay.ir.continuum-recipe/v1` schema has no sub-emitter fields, so cascade wiring
+    /// is an explicit runtime opt-in (the same style as [`Self::set_render_radius_scale`]): it
+    /// never changes the authored particle seed (`seed_sha256`) or the IR recipe digest.
+    ///
+    /// With a `child_pool_len > 0` pool, the resident slot capacity is raised once to cover
+    /// `child_pool_offset + child_pool_len` (and the authored particle count), so the GPU child
+    /// ring has reserved slots to write. `max_generation = 1` is the legacy one-child-generation
+    /// ring; `2` permits `generation 0 -> 1 -> 2` cascade children. Validation runs before any
+    /// mutation: an empty pool, a generation cap outside `1..=MAX_SUB_EMITTER_GENERATION`, or a
+    /// pool end that overflows `u32` returns an error and leaves the producer unchanged.
+    pub fn set_sub_emitter(
+        &mut self,
+        sub_emitter: Option<SubEmitterConfig>,
+    ) -> Result<(), String> {
+        let Some(sub) = sub_emitter else {
+            self.seed.sub_emitter = None;
+            return Ok(());
+        };
+        if sub.child_pool_len == 0 {
+            return Err("sub-emitter child_pool_len must be > 0".into());
+        }
+        if sub.max_generation == 0 || sub.max_generation > MAX_SUB_EMITTER_GENERATION {
+            return Err(format!(
+                "sub-emitter max_generation {} must be in 1..={MAX_SUB_EMITTER_GENERATION}",
+                sub.max_generation
+            ));
+        }
+        let pool_end = u64::from(sub.child_pool_offset) + u64::from(sub.child_pool_len);
+        if pool_end > u64::from(u32::MAX) {
+            return Err(format!(
+                "sub-emitter child pool end {pool_end} overflows u32"
+            ));
+        }
+        let required = (pool_end as u32).max(self.seed.particles.len() as u32);
+        self.seed.resident_capacity = self.seed.resident_capacity.max(required);
+        self.seed.sub_emitter = Some(sub);
+        Ok(())
+    }
+
     /// The input the runtime builder puts into `UnifiedRenderFrameInput.particles` for this
     /// frame, or `None` while the effect is disabled.
     ///
@@ -429,7 +503,7 @@ impl ContinuumParticleProducer {
         sim.camera_pos = camera_pos;
         sim.frame_index = frame_index;
         sim.resident_state = true;
-        sim.debug_readback = false;
+        sim.debug_readback = self.debug_readback;
         self.stats.frames_emitted += 1;
         self.stats.last_frame_index = frame_index;
         Some(sim)
@@ -714,5 +788,74 @@ mod tests {
         assert_eq!(frame.particles.len(), 100_000);
         assert!(producer.set_render_radius_scale(0.0).is_err());
         assert!(producer.set_render_radius_scale(f32::NAN).is_err());
+    }
+
+    /// The Wave K G4l cascade-unified-pixels recipe: a tiny ember-derived IR document.
+    const CASCADE_PIXELS_RECIPE_JSON: &str = include_str!(
+        "../../../docs/design/continuum-cascade-unified-pixels-v1/continuum.cascade_pixels.v1.json"
+    );
+
+    #[test]
+    fn cascade_sub_emitter_config_reserves_capacity_without_changing_the_seed() {
+        use foreplay_render::gpu_particles_advanced::SubEmitterTrigger;
+
+        let mut producer = ContinuumParticleProducer::from_json_str(CASCADE_PIXELS_RECIPE_JSON)
+            .expect("cascade recipe builds a production producer");
+        assert_eq!(producer.recipe_id(), "continuum.cascade_pixels.v1");
+        assert_eq!(producer.particle_count(), 6);
+        assert_eq!(producer.sub_emitter(), None);
+        assert_eq!(producer.resident_capacity(), 6);
+        assert!(!producer.debug_readback_enabled());
+        let seed_before = producer.seed_sha256().to_string();
+        let recipe_before = producer.recipe_sha256().to_string();
+
+        let config = SubEmitterConfig {
+            trigger: SubEmitterTrigger::OnDeath,
+            spawn_count: 2,
+            inherit_velocity: 0.35,
+            speed_spread: 2.0,
+            child_lifetime: 4.5 * 0.016_666_668,
+            child_radius: 0.055,
+            child_color: [0.18, 0.85, 0.35],
+            child_pool_offset: 6,
+            child_pool_len: 48,
+            max_generation: 2,
+        };
+        producer.set_sub_emitter(Some(config)).unwrap();
+        assert_eq!(producer.sub_emitter(), Some(config));
+        assert_eq!(producer.resident_capacity(), 54);
+        assert_eq!(producer.seed_sha256(), seed_before);
+        assert_eq!(producer.recipe_sha256(), recipe_before);
+
+        producer.set_debug_readback_enabled(true);
+        producer.set_enabled(true);
+        let frame = producer.frame_input(Vec3::ZERO, 9).unwrap();
+        assert!(frame.debug_readback);
+        assert_eq!(frame.sub_emitter, Some(config));
+        assert_eq!(frame.resident_capacity, 54);
+        assert!(frame.resident_state);
+        assert!(frame.resident_spawns.is_empty());
+        assert!(frame.resident_bursts.is_empty());
+        assert_eq!(frame.particles.len(), 6);
+
+        // Validation is atomic: bad configs error and leave the valid config in place.
+        let mut bad_generation = config;
+        bad_generation.max_generation = MAX_SUB_EMITTER_GENERATION + 1;
+        assert!(producer.set_sub_emitter(Some(bad_generation)).is_err());
+        let mut zero_generation = config;
+        zero_generation.max_generation = 0;
+        assert!(producer.set_sub_emitter(Some(zero_generation)).is_err());
+        let mut empty_pool = config;
+        empty_pool.child_pool_len = 0;
+        assert!(producer.set_sub_emitter(Some(empty_pool)).is_err());
+        let mut overflow_pool = config;
+        overflow_pool.child_pool_offset = u32::MAX;
+        overflow_pool.child_pool_len = 2;
+        assert!(producer.set_sub_emitter(Some(overflow_pool)).is_err());
+        assert_eq!(producer.sub_emitter(), Some(config));
+        assert_eq!(producer.resident_capacity(), 54);
+
+        producer.set_sub_emitter(None).unwrap();
+        assert_eq!(producer.sub_emitter(), None);
     }
 }

@@ -3862,7 +3862,13 @@ impl UnifiedSceneRenderer {
                 let p_out = if part_in.resident_state {
                     // One authored initial state on the GPU: seed once, then step the resident
                     // buffers in place (no per-frame particle/trail upload, no counter reset).
-                    runner.step_resident(device, queue, part_in)?
+                    // `debug_readback` is the explicit opt-in synchronous harness path; the
+                    // default frame path calls the zero-readback `step_resident`.
+                    if part_in.debug_readback {
+                        runner.step_resident_with_readback(device, queue, part_in)?
+                    } else {
+                        runner.step_resident(device, queue, part_in)?
+                    }
                 } else {
                     runner.run(device, queue, part_in)?
                 };

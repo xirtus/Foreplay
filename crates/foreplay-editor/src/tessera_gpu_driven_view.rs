@@ -1007,7 +1007,7 @@ mod tests {
         // Same primary-view camera as the Wave I 1M proof (view 18): eye (0,0,58.041), fov 15°.
         let mut cam = PerspectiveCamera3D::new(
             Vec3::new(0.0, 0.0, 58.041),
-            15.0f32.to_radians(),
+            15.0,
             width as f32 / height as f32,
         );
         cam.near = 50.4954;
