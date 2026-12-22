@@ -581,12 +581,13 @@ struct Reference {
 impl Reference {
     /// Projects `p` onto the surface (or the feature network) and samples the size field.
     fn project(&self, p: Vec3, feature: bool) -> (Vec3, f32) {
-        if feature && !self.seg.a.is_empty() {
-            if let Some((c, s, t, _)) = self.seg.closest(p) {
-                let e = self.seg.ends[s as usize];
-                let sz = self.size[e[0] as usize] * (1.0 - t) + self.size[e[1] as usize] * t;
-                return (c, sz);
-            }
+        if feature
+            && !self.seg.a.is_empty()
+            && let Some((c, s, t, _)) = self.seg.closest(p)
+        {
+            let e = self.seg.ends[s as usize];
+            let sz = self.size[e[0] as usize] * (1.0 - t) + self.size[e[1] as usize] * t;
+            return (c, sz);
         }
         match self.tq.closest(p) {
             Some((c, t, bary, _)) => {
@@ -1280,11 +1281,11 @@ fn orientation_field(m: &Wm, normals: &[Vec3], iterations: usize) -> Vec<Vec3> {
     for v in 0..n {
         let nv = normals[v];
         let mut dir = Vec3::ZERO;
-        if m.flag[v] & F_FEAT != 0 {
-            if let Some(&j) = nbrs[v].iter().find(|&&j| m.feat.contains(&ek(v as u32, j))) {
-                dir = m.pos[j as usize] - m.pos[v];
-                fixed[v] = m.flag[v] & F_CORNER == 0;
-            }
+        if m.flag[v] & F_FEAT != 0
+            && let Some(&j) = nbrs[v].iter().find(|&&j| m.feat.contains(&ek(v as u32, j)))
+        {
+            dir = m.pos[j as usize] - m.pos[v];
+            fixed[v] = m.flag[v] & F_CORNER == 0;
         }
         if dir.length_squared() < 1e-20 {
             let ax = if nv.x.abs() <= nv.y.abs() && nv.x.abs() <= nv.z.abs() {

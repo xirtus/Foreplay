@@ -56,11 +56,18 @@ pub struct DomainDelta {
     pub removed: Vec<u32>,
     /// Surviving elements whose index changed, as `(old, new)` pairs sorted by `old`.
     pub remapped: Vec<(u32, u32)>,
+    /// Surviving elements (output indices) that kept their identity but whose topology or
+    /// position changed in place (e.g. a bevelled face that keeps its primitive id).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modified: Vec<u32>,
 }
 
 impl DomainDelta {
     pub fn is_empty(&self) -> bool {
-        self.created.is_empty() && self.removed.is_empty() && self.remapped.is_empty()
+        self.created.is_empty()
+            && self.removed.is_empty()
+            && self.remapped.is_empty()
+            && self.modified.is_empty()
     }
 
     /// Sorts every list so that two deltas describing the same change compare equal.
@@ -71,6 +78,8 @@ impl DomainDelta {
         self.removed.dedup();
         self.remapped.sort_unstable();
         self.remapped.dedup();
+        self.modified.sort_unstable();
+        self.modified.dedup();
     }
 }
 
@@ -86,7 +95,7 @@ impl TopoDelta {
         Self::default()
     }
 
-    /// True when no element was created, removed or moved.
+    /// True when no element was created, removed, moved or modified.
     pub fn is_identity(&self) -> bool {
         self.domains.values().all(DomainDelta::is_empty)
     }
@@ -113,6 +122,10 @@ impl TopoDelta {
         if old != new {
             self.domain_mut(domain).remapped.push((old, new));
         }
+    }
+
+    pub fn push_modified(&mut self, domain: TopoDomain, new: u32) {
+        self.domain_mut(domain).modified.push(new);
     }
 
     /// Builds the delta for one domain from an `old -> new` table.
@@ -169,6 +182,21 @@ impl TopoDelta {
             Ok(i) => Some(d.remapped[i].1),
             Err(_) => Some(old),
         }
+    }
+
+    /// Where output element `new` came from: the surviving input element it is, or the parent
+    /// of a created element (`None` for a created element without a single parent).
+    pub fn source_of(&self, domain: TopoDomain, new: u32) -> Option<u32> {
+        let Some(d) = self.domains.get(&domain) else {
+            return Some(new);
+        };
+        if let Some(c) = d.created.iter().find(|c| c.new == new) {
+            return c.parent;
+        }
+        if let Some(&(old, _)) = d.remapped.iter().find(|&&(_, n)| n == new) {
+            return Some(old);
+        }
+        Some(new)
     }
 
     /// Normalises every domain (sorted, deduplicated) and drops empty ones.

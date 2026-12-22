@@ -232,7 +232,8 @@ pub fn material_sites(material: &FractureMaterial, seed: u64, bmin: Vec3, bmax: 
                 let n = spokes.max(3) + ring * 2;
                 let phase = rng.f() * std::f32::consts::TAU;
                 for s in 0..n {
-                    let a = phase + std::f32::consts::TAU * (s as f32 + 0.25 * rng.sym()) / n as f32;
+                    let a =
+                        phase + std::f32::consts::TAU * (s as f32 + 0.25 * rng.sym()) / n as f32;
                     let rr = r * (1.0 + 0.15 * rng.sym());
                     let p = imp + (u * a.cos() + v * a.sin()) * rr;
                     let lo = bmin.dot(u).min(bmax.dot(u));
@@ -592,7 +593,9 @@ impl FractureSet {
 
         // Adjacency: an interior face of piece i lies on the bisector plane of
         // (site_i, site_j) and faces site_j.
-        let scale = (bmax_of(&src_polys) - bmin_of(&src_polys)).length().max(1e-3);
+        let scale = (bmax_of(&src_polys) - bmin_of(&src_polys))
+            .length()
+            .max(1e-3);
         let id_of: BTreeMap<usize, PieceId> = pieces.iter().map(|(si, p)| (*si, p.id)).collect();
         let mut acc: BTreeMap<(PieceId, PieceId), (f32, Vec3)> = BTreeMap::new();
         for (si, c, n, area) in cap_faces {
@@ -681,7 +684,11 @@ impl FractureSet {
     }
 
     fn emit(out: &mut GeoDetail, poly: &PiecePoly, offset: Vec3, piece_index: i32) {
-        let ids: Vec<u32> = poly.verts.iter().map(|&v| out.add_point(v - offset)).collect();
+        let ids: Vec<u32> = poly
+            .verts
+            .iter()
+            .map(|&v| out.add_point(v - offset))
+            .collect();
         let p = out.add_polygon(&ids, &poly.uvs, None, poly.material_id, false);
         if let Some(AttrColumn::I32(c)) = out.prim_attrs.get_mut("fracture_piece_id") {
             c.set(p, piece_index);
@@ -733,11 +740,15 @@ impl FractureSet {
 }
 
 fn bmin_of(p: &[Vec<Vec3>]) -> Vec3 {
-    p.iter().flatten().fold(Vec3::splat(f32::INFINITY), |a, &b| a.min(b))
+    p.iter()
+        .flatten()
+        .fold(Vec3::splat(f32::INFINITY), |a, &b| a.min(b))
 }
 
 fn bmax_of(p: &[Vec<Vec3>]) -> Vec3 {
-    p.iter().flatten().fold(Vec3::splat(f32::NEG_INFINITY), |a, &b| a.max(b))
+    p.iter()
+        .flatten()
+        .fold(Vec3::splat(f32::NEG_INFINITY), |a, &b| a.max(b))
 }
 
 /// Closed axis-aligned box mesh with outward winding (test/authoring helper).
@@ -795,8 +806,11 @@ mod tests {
             assert!(!set.contacts.is_empty());
             assert!(set.contacts.iter().all(|c| c.area > 0.0 && c.a < c.b));
             // Every piece has interior faces with the interior material.
-            assert!(set.pieces.iter().all(|p| p.polygons.iter().any(|q| q.interior
-                && q.material_id == set.recipe.interior_material_id)));
+            assert!(set.pieces.iter().all(|p| {
+                p.polygons
+                    .iter()
+                    .any(|q| q.interior && q.material_id == set.recipe.interior_material_id)
+            }));
             // Inertia is symmetric positive.
             for p in &set.pieces {
                 let d = p.inertia.diagonal();
@@ -807,7 +821,10 @@ mod tests {
 
     #[test]
     fn wood_cells_are_elongated_along_grain() {
-        let set = FractureSet::build(&column(), &FractureRecipe::new(1, FractureMaterial::wood(Vec3::Y), 3));
+        let set = FractureSet::build(
+            &column(),
+            &FractureRecipe::new(1, FractureMaterial::wood(Vec3::Y), 3),
+        );
         let mut ratio_sum = 0.0;
         for p in &set.pieces {
             let e = p.collider.aabb_max - p.collider.aabb_min;
@@ -836,7 +853,10 @@ mod tests {
     #[test]
     fn collider_proxies_cover_the_intact_source() {
         let src = column();
-        let set = FractureSet::build(&src, &FractureRecipe::new(3, FractureMaterial::concrete(), 9));
+        let set = FractureSet::build(
+            &src,
+            &FractureRecipe::new(3, FractureMaterial::concrete(), 9),
+        );
         let mut lo = Vec3::splat(f32::INFINITY);
         let mut hi = Vec3::splat(f32::NEG_INFINITY);
         for p in &set.pieces {
@@ -850,7 +870,10 @@ mod tests {
 
     #[test]
     fn far_and_near_levels_agree_on_ids_and_positions() {
-        let set = FractureSet::build(&column(), &FractureRecipe::new(9, FractureMaterial::concrete(), 2));
+        let set = FractureSet::build(
+            &column(),
+            &FractureRecipe::new(9, FractureMaterial::concrete(), 2),
+        );
         let far = set.far_baked();
         let near = set.near_pieces();
         let mut far_pts = Vec::new();
@@ -869,7 +892,13 @@ mod tests {
                     _ => -1,
                 };
                 assert_eq!(set.pieces[id as usize].id, np.id);
-                near_pts.push((id, verts.iter().map(|&v| v + np.rest_translation).collect::<Vec<_>>()));
+                near_pts.push((
+                    id,
+                    verts
+                        .iter()
+                        .map(|&v| v + np.rest_translation)
+                        .collect::<Vec<_>>(),
+                ));
             }
         }
         assert_eq!(far_pts.len(), near_pts.len());
@@ -935,7 +964,10 @@ mod sop_tests {
 
     #[test]
     fn rbd_material_fracture_sop_cooks_and_matches_asset() {
-        let src = Arc::new(box_geo(Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.5, 2.0, 0.5)));
+        let src = Arc::new(box_geo(
+            Vec3::new(-0.5, 0.0, -0.5),
+            Vec3::new(0.5, 2.0, 0.5),
+        ));
         let recipe = FractureRecipe::new(77, FractureMaterial::wood(Vec3::Y), 4);
         let mut dag = SopDag::new();
         let input = dag.add_node("in", SopOp::InputPort { port_index: 0 });
@@ -949,7 +981,11 @@ mod sop_tests {
         dag.set_display_node(frac).unwrap();
         let mut cache = SopCache::new();
         let geo = dag
-            .cook(&mut cache, &[src.clone()], &WrangleEvalContext::default())
+            .cook(
+                &mut cache,
+                std::slice::from_ref(&src),
+                &WrangleEvalContext::default(),
+            )
             .unwrap();
         let direct = FractureSet::build(&src, &recipe).far_baked();
         assert_eq!(geo.prim_count, direct.prim_count);

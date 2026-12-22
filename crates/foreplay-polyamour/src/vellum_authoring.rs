@@ -122,7 +122,12 @@ impl HairMaterial {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum VellumConstraint {
     /// Edge stretch, rest length m, compliance m/N.
-    Stretch { a: u32, b: u32, rest: f32, compliance: f32 },
+    Stretch {
+        a: u32,
+        b: u32,
+        rest: f32,
+        compliance: f32,
+    },
     /// Bend over a point triple `a - m - b`: keeps `m` at `rest_height` metres from
     /// the midpoint of `a` and `b` (0 = straight, solved in vector form so the
     /// resistance is first order). Compliance in m/N on that offset.
@@ -134,7 +139,12 @@ pub enum VellumConstraint {
         compliance: f32,
     },
     /// Hair twist proxy: distance between vertices three apart.
-    Twist { a: u32, b: u32, rest: f32, compliance: f32 },
+    Twist {
+        a: u32,
+        b: u32,
+        rest: f32,
+        compliance: f32,
+    },
     /// Closed-surface volume constraint; `pressure` scales the rest volume.
     Pressure {
         triangles: Vec<[u32; 3]>,
@@ -143,7 +153,11 @@ pub enum VellumConstraint {
         compliance: f32,
     },
     /// Pin to a world target. `compliance == 0` is a hard pin (inverse mass 0).
-    Pin { p: u32, target: Vec3, compliance: f32 },
+    Pin {
+        p: u32,
+        target: Vec3,
+        compliance: f32,
+    },
     /// Attach to a rigid piece at `local` offset (piece frame).
     Attach {
         p: u32,
@@ -163,12 +177,16 @@ pub enum VellumConstraint {
 
 impl VellumConstraint {
     fn stable_id(&self) -> u64 {
-        let pair = |t: u64, a: u32, b: u32| stable_hash64(&[t, u64::from(a.min(b)), u64::from(a.max(b))]);
+        let pair =
+            |t: u64, a: u32, b: u32| stable_hash64(&[t, u64::from(a.min(b)), u64::from(a.max(b))]);
         match self {
             Self::Stretch { a, b, .. } => pair(1, *a, *b),
-            Self::Bend { a, m, b, .. } => {
-                stable_hash64(&[2, u64::from((*a).min(*b)), u64::from(*m), u64::from((*a).max(*b))])
-            }
+            Self::Bend { a, m, b, .. } => stable_hash64(&[
+                2,
+                u64::from((*a).min(*b)),
+                u64::from(*m),
+                u64::from((*a).max(*b)),
+            ]),
             Self::Twist { a, b, .. } => pair(3, *a, *b),
             Self::Pressure { triangles, .. } => {
                 let mut parts = vec![4u64];
@@ -254,26 +272,56 @@ impl VellumAuthoring {
         self.uv_layout = Some(layout);
         let ks = compliance_from_stiffness(mat.stretch_stiffness);
         let kb = compliance_from_stiffness(mat.bend_stiffness);
-        let d = |s: &Self, a: u32, b: u32| s.positions[a as usize].distance(s.positions[b as usize]);
+        let d =
+            |s: &Self, a: u32, b: u32| s.positions[a as usize].distance(s.positions[b as usize]);
         for j in 0..nv {
             for i in 0..nu {
                 if i + 1 < nu {
                     let (a, b) = (idx(i, j), idx(i + 1, j));
                     let rest = d(self, a, b);
-                    self.add("stretch", VellumConstraint::Stretch { a, b, rest, compliance: ks });
+                    self.add(
+                        "stretch",
+                        VellumConstraint::Stretch {
+                            a,
+                            b,
+                            rest,
+                            compliance: ks,
+                        },
+                    );
                 }
                 if j + 1 < nv {
                     let (a, b) = (idx(i, j), idx(i, j + 1));
                     let rest = d(self, a, b);
-                    self.add("stretch", VellumConstraint::Stretch { a, b, rest, compliance: ks });
+                    self.add(
+                        "stretch",
+                        VellumConstraint::Stretch {
+                            a,
+                            b,
+                            rest,
+                            compliance: ks,
+                        },
+                    );
                 }
                 if i + 1 < nu && j + 1 < nv {
-                    for (a, b) in [(idx(i, j), idx(i + 1, j + 1)), (idx(i + 1, j), idx(i, j + 1))] {
+                    for (a, b) in [
+                        (idx(i, j), idx(i + 1, j + 1)),
+                        (idx(i + 1, j), idx(i, j + 1)),
+                    ] {
                         let rest = d(self, a, b);
-                        self.add("shear", VellumConstraint::Stretch { a, b, rest, compliance: ks * 4.0 });
+                        self.add(
+                            "shear",
+                            VellumConstraint::Stretch {
+                                a,
+                                b,
+                                rest,
+                                compliance: ks * 4.0,
+                            },
+                        );
                     }
-                    self.triangles.push([idx(i, j), idx(i + 1, j), idx(i + 1, j + 1)]);
-                    self.triangles.push([idx(i, j), idx(i + 1, j + 1), idx(i, j + 1)]);
+                    self.triangles
+                        .push([idx(i, j), idx(i + 1, j), idx(i + 1, j + 1)]);
+                    self.triangles
+                        .push([idx(i, j), idx(i + 1, j + 1), idx(i, j + 1)]);
                 }
                 if i + 2 < nu {
                     let (a, m, b) = (idx(i, j), idx(i + 1, j), idx(i + 2, j));
@@ -320,7 +368,12 @@ impl VellumAuthoring {
                 );
             }
             if i + 2 < n {
-                self.add_bend(a, a + 1, a + 2, compliance_from_stiffness(mat.bend_stiffness));
+                self.add_bend(
+                    a,
+                    a + 1,
+                    a + 2,
+                    compliance_from_stiffness(mat.bend_stiffness),
+                );
             }
             if i + 3 < n {
                 self.add(
@@ -368,7 +421,14 @@ impl VellumAuthoring {
     pub fn pin_points(&mut self, points: &[u32]) {
         for &p in points {
             let target = self.positions[p as usize];
-            self.add("pin", VellumConstraint::Pin { p, target, compliance: 0.0 });
+            self.add(
+                "pin",
+                VellumConstraint::Pin {
+                    p,
+                    target,
+                    compliance: 0.0,
+                },
+            );
         }
     }
 
@@ -421,8 +481,18 @@ impl VellumAuthoring {
                     compliance: *compliance,
                     rest_span: self.positions[*a as usize].distance(self.positions[*b as usize]),
                 }),
-                VellumConstraint::Stretch { a, b, rest, compliance }
-                | VellumConstraint::Twist { a, b, rest, compliance } => {
+                VellumConstraint::Stretch {
+                    a,
+                    b,
+                    rest,
+                    compliance,
+                }
+                | VellumConstraint::Twist {
+                    a,
+                    b,
+                    rest,
+                    compliance,
+                } => {
                     prog.distance.push(DistanceRow {
                         id: ac.id,
                         a: *a,
@@ -445,7 +515,11 @@ impl VellumAuthoring {
                     compliance: *compliance,
                     break_distance: Some(*break_distance),
                 }),
-                VellumConstraint::Pin { p, target, compliance } => {
+                VellumConstraint::Pin {
+                    p,
+                    target,
+                    compliance,
+                } => {
                     if *compliance <= 0.0 {
                         inv_mass[*p as usize] = 0.0;
                     }
@@ -525,7 +599,9 @@ impl VellumAuthoring {
             .constraints
             .iter()
             .filter_map(|c| match c.constraint {
-                VellumConstraint::Pin { p, compliance, .. } if compliance <= 0.0 => Some(p as usize),
+                VellumConstraint::Pin { p, compliance, .. } if compliance <= 0.0 => {
+                    Some(p as usize)
+                }
                 _ => None,
             })
             .collect();
@@ -720,12 +796,22 @@ impl XpbdReference {
             }
             for pin in self.program.pins.clone() {
                 if pin.compliance > 0.0 {
-                    self.solve_point_target(pin.particle as usize, pin.target, pin.compliance, inv_dt2);
+                    self.solve_point_target(
+                        pin.particle as usize,
+                        pin.target,
+                        pin.compliance,
+                        inv_dt2,
+                    );
                 }
             }
             for at in self.program.attachments.clone() {
                 if let Some(&(t, q)) = self.piece_frames.get(&at.piece) {
-                    self.solve_point_target(at.particle as usize, t + q * at.local, at.compliance, inv_dt2);
+                    self.solve_point_target(
+                        at.particle as usize,
+                        t + q * at.local,
+                        at.compliance,
+                        inv_dt2,
+                    );
                 }
             }
             for pr in self.program.pressure.clone() {
@@ -746,17 +832,30 @@ impl XpbdReference {
                     + pr.compliance * inv_dt2;
                 if denom > 1e-12 {
                     let l = -c / denom;
-                    for i in 0..n {
-                        self.x[i] += grad[i] * (l * self.program.inv_mass[i]);
+                    for ((x, g), w) in self
+                        .x
+                        .iter_mut()
+                        .zip(&grad)
+                        .zip(&self.program.inv_mass)
+                        .take(n)
+                    {
+                        *x += *g * (l * w);
                     }
                 }
             }
-            for i in 0..n {
-                if self.program.inv_mass[i] > 0.0 {
-                    self.v[i] = (self.x[i] - prev[i]) / sub;
+            for (((v, x), p), w) in self
+                .v
+                .iter_mut()
+                .zip(&self.x)
+                .zip(&prev)
+                .zip(&self.program.inv_mass)
+                .take(n)
+            {
+                *v = if *w > 0.0 {
+                    (*x - *p) / sub
                 } else {
-                    self.v[i] = Vec3::ZERO;
-                }
+                    Vec3::ZERO
+                };
             }
         }
         // Weld breaks, in row order.
@@ -799,7 +898,8 @@ impl XpbdReference {
             .zip(&self.broken)
             .filter(|(r, b)| !**b && r.rest_length > 1e-6)
             .map(|(r, _)| {
-                (self.x[r.a as usize].distance(self.x[r.b as usize]) - r.rest_length).abs() / r.rest_length
+                (self.x[r.a as usize].distance(self.x[r.b as usize]) - r.rest_length).abs()
+                    / r.rest_length
             })
             .fold(0.0, f32::max)
     }
@@ -814,7 +914,15 @@ mod tests {
     fn strip(mat: &ClothMaterial) -> (VellumAuthoring, Vec<u32>, u32) {
         let mut doc = VellumAuthoring::new();
         let (nu, nv) = (12u32, 3u32);
-        doc.add_cloth_grid(Vec3::new(0.0, 1.0, 0.0), Vec3::X, Vec3::Z, nu, nv, 0.05, mat);
+        doc.add_cloth_grid(
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::X,
+            Vec3::Z,
+            nu,
+            nv,
+            0.05,
+            mat,
+        );
         let pinned: Vec<u32> = (0..nv).map(|j| j * nu).collect();
         doc.pin_points(&pinned);
         (doc, pinned, nu - 1)
@@ -859,13 +967,20 @@ mod tests {
         let (a, _) = run(&stiff, 120);
         let (b, _) = run(&limp, 120);
         let droop = |s: &XpbdReference| 1.0 - s.x[tip as usize].y;
-        assert!(droop(&a) < droop(&b), "stiff {} limp {}", droop(&a), droop(&b));
+        assert!(
+            droop(&a) < droop(&b),
+            "stiff {} limp {}",
+            droop(&a),
+            droop(&b)
+        );
     }
 
     #[test]
     fn hair_strand_keeps_length_and_root() {
         let mut doc = VellumAuthoring::new();
-        let pts: Vec<Vec3> = (0..10).map(|i| Vec3::new(i as f32 * 0.02, 2.0, 0.0)).collect();
+        let pts: Vec<Vec3> = (0..10)
+            .map(|i| Vec3::new(i as f32 * 0.02, 2.0, 0.0))
+            .collect();
         doc.add_strand(&pts, &HairMaterial::steel_wire());
         let prog = doc.compile();
         assert_eq!(prog.inv_mass[0], 0.0);
@@ -913,7 +1028,14 @@ mod tests {
             doc.positions.push(g.point_position(i));
             doc.masses.push(0.1);
         }
-        let quads = [[0u32, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+        let quads = [
+            [0u32, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ];
         let tris: Vec<[u32; 3]> = quads
             .iter()
             .flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]])
@@ -937,7 +1059,11 @@ mod tests {
         for &p in &pinned {
             assert_eq!(prog.inv_mass[p as usize], 0.0);
         }
-        assert!(prog.distance.iter().all(|r| r.compliance > 0.0 && r.rest_length > 0.0));
+        assert!(
+            prog.distance
+                .iter()
+                .all(|r| r.compliance > 0.0 && r.rest_length > 0.0)
+        );
         // Stable ids survive recompilation.
         assert_eq!(prog, strip(&ClothMaterial::denim()).0.compile());
 

@@ -54,6 +54,15 @@ pub const SOP_OP_KINDS: &[&str] = &[
     "AutoUv",
     "Connectivity",
     "FindShortestPath",
+    "PolyBevel",
+    "PolyExtrude",
+    "PolyBridge",
+    "PolyFill",
+    "Subdivide",
+    "Remesh",
+    "SdfMorph",
+    "ConvertVdbAdaptive",
+    "RbdMaterialFracture",
 ];
 
 /// One input or output port.
@@ -278,6 +287,22 @@ fn with_canonical(extra: &[AttrAccess]) -> Vec<AttrAccess> {
     v
 }
 
+/// Reads shared by the `sop_modeling` kernels: positions, connectivity, the `smooth` flag for
+/// normal recompute, and every point / vertex / primitive attribute as an interpolation source
+/// for created elements.
+fn modeling_reads(extra: &[AttrAccess]) -> Vec<AttrAccess> {
+    let mut v = vec![
+        n(Point, "P"),
+        n(Vertex, "point_ref"),
+        n(Prim, "smooth"),
+        AttrAccess::any(Point),
+        AttrAccess::any(Vertex),
+        AttrAccess::any(Prim),
+    ];
+    v.extend_from_slice(extra);
+    v
+}
+
 fn all_domains() -> Vec<AttrAccess> {
     vec![
         AttrAccess::any(Point),
@@ -333,6 +358,15 @@ impl SopOp {
             SopOp::AutoUv { .. } => "AutoUv",
             SopOp::Connectivity { .. } => "Connectivity",
             SopOp::FindShortestPath { .. } => "FindShortestPath",
+            SopOp::PolyBevel(_) => "PolyBevel",
+            SopOp::PolyExtrude(_) => "PolyExtrude",
+            SopOp::PolyBridge(_) => "PolyBridge",
+            SopOp::PolyFill(_) => "PolyFill",
+            SopOp::Subdivide(_) => "Subdivide",
+            SopOp::Remesh { .. } => "Remesh",
+            SopOp::SdfMorph { .. } => "SdfMorph",
+            SopOp::ConvertVdbAdaptive { .. } => "ConvertVdbAdaptive",
+            SopOp::RbdMaterialFracture { .. } => "RbdMaterialFracture",
         }
     }
 
@@ -688,6 +722,153 @@ impl SopOp {
                         C::NLogN,
                     )
                 }
+                // Modelling kernels (`sop_modeling`): stable ids for surviving elements, created
+                // elements blend their parents per `AttrInterpRule` (blended values are not
+                // declared writes, so provenance stays with the authoring node), vertex `N` is
+                // recomputed on touched primitives, and each cook reports a `TopoDelta`.
+                // Group outputs (`bevel_edge`, `extrude_side`, `fill_cap`, ...) are groups, not
+                // attributes, and are not listed.
+                SopOp::PolyBevel(p) => {
+                    let extra: Vec<AttrAccess> =
+                        p.distance_scale_attr.iter().map(|a| n(Point, a)).collect();
+                    (
+                        geo_in(),
+                        modeling_reads(&extra),
+                        vec![n(Point, "P"), n(Vertex, "N")],
+                        T::Rewires,
+                        true,
+                        Halo::OneRing,
+                        I::PerAttrRule,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
+                SopOp::PolyExtrude(p) => (
+                    geo_in(),
+                    modeling_reads(&[]),
+                    // Side walls get authored `[0, 1]` strip UVs.
+                    vec![n(Point, "P"), n(Vertex, "N"), n(Vertex, "uv0")],
+                    // Fronts move onto new rings; interior region points are dropped.
+                    T::Rewires,
+                    true,
+                    match p.mode {
+                        crate::sop_modeling::ExtrudeMode::Individual => Halo::OneRing,
+                        crate::sop_modeling::ExtrudeMode::Connected => Halo::Component,
+                    },
+                    I::PerAttrRule,
+                    G::CpuOnly,
+                    C::NLogN,
+                ),
+                SopOp::PolyBridge(_) => (
+                    geo_in(),
+                    modeling_reads(&[]),
+                    vec![n(Point, "P"), n(Vertex, "N")],
+                    T::Adds,
+                    true,
+                    // The two loops may lie on different pieces.
+                    Halo::Global,
+                    I::PerAttrRule,
+                    G::CpuOnly,
+                    C::NLogN,
+                ),
+                SopOp::PolyFill(_) => (
+                    geo_in(),
+                    modeling_reads(&[]),
+                    vec![n(Point, "P"), n(Vertex, "N")],
+                    T::Adds,
+                    true,
+                    Halo::Component,
+                    I::PerAttrRule,
+                    G::CpuOnly,
+                    C::NLogN,
+                ),
+                SopOp::Subdivide(p) => (
+                    geo_in(),
+                    modeling_reads(&[n(Vertex, &p.crease_attr)]),
+                    vec![n(Point, "P"), n(Vertex, "N"), n(Vertex, &p.crease_attr)],
+                    T::Rewires,
+                    true,
+                    // One ring per level; deeper stacks are bounded by the piece.
+                    if p.levels <= 1 {
+                        Halo::OneRing
+                    } else {
+                        Halo::Component
+                    },
+                    I::PerAttrRule,
+                    G::CpuOnly,
+                    C::NLogN,
+                ),
+                // Fresh surface; every point / vertex / primitive attribute is resampled from
+                // the closest input point (barycentric, per `AttrInterpRule`). Polylines,
+                // packed and VDB primitives are dropped (listed in `RemeshReport::unclaimed`).
+                SopOp::Remesh { .. } => (
+                    geo_in(),
+                    vec![
+                        n(Point, "P"),
+                        n(Vertex, "point_ref"),
+                        AttrAccess::any(Point),
+                        AttrAccess::any(Vertex),
+                        AttrAccess::any(Prim),
+                    ],
+                    with_canonical(&[
+                        AttrAccess::any(Point),
+                        AttrAccess::any(Vertex),
+                        AttrAccess::any(Prim),
+                    ]),
+                    T::Rewires,
+                    false,
+                    // BVH projection onto the whole input (and an optional mirror plane).
+                    Halo::Global,
+                    I::PerAttrRule,
+                    G::CpuOnly,
+                    C::NLogN,
+                ),
+                // Rewrites the SDF of every VDB primitive in place; element counts unchanged.
+                SopOp::SdfMorph { .. } => (
+                    geo_in(),
+                    vec![AttrAccess::any(Prim)],
+                    vec![AttrAccess::any(Prim)],
+                    T::None,
+                    false,
+                    // Distances are re-derived from the zero set of the whole tree.
+                    Halo::Global,
+                    I::PassThrough,
+                    G::CpuOnly,
+                    C::Volumetric,
+                ),
+                SopOp::ConvertVdbAdaptive { policy } => (
+                    geo_in(),
+                    vec![AttrAccess::any(Prim)],
+                    canonical_mesh_writes(),
+                    T::Rewires,
+                    false,
+                    // Dual cells only, unless the adaptive pass remeshes the whole surface.
+                    if policy.adaptivity > 0.0 {
+                        Halo::Global
+                    } else {
+                        Halo::OneRing
+                    },
+                    I::CanonicalOnly,
+                    G::CpuOnly,
+                    C::Volumetric,
+                ),
+                // Fresh baked far level: positions, planar interior `uv0`, source or interior
+                // `material_id` and the sorted piece index in `fracture_piece_id`.
+                SopOp::RbdMaterialFracture { .. } => (
+                    geo_in(),
+                    vec![
+                        n(Point, "P"),
+                        n(Vertex, "point_ref"),
+                        n(Prim, "material_id"),
+                    ],
+                    canonical_mesh_writes(),
+                    T::Rewires,
+                    false,
+                    Halo::Global,
+                    I::CanonicalOnly,
+                    G::CpuOnly,
+                    C::Superlinear,
+                ),
             };
 
         SopOpManifest {
@@ -711,10 +892,17 @@ impl SopOp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fracture_asset::{FractureMaterial, FractureRecipe};
     use crate::geo_detail::PackedGeoKind;
     use crate::ops::BooleanOp;
+    use crate::remesh::RemeshSpec;
+    use crate::sdf_morph::{SdfMorphSpec, SdfOp};
     use crate::sop_dag::{CopyToPointsMode, SopDag, SopError, SopPrimitiveKind};
+    use crate::sop_modeling::{
+        PolyBevelParams, PolyBridgeParams, PolyExtrudeParams, PolyFillParams, SubdivideParams,
+    };
     use crate::sparse_sdf::VdbCombineOp;
+    use crate::vdb_mesh::MeshingPolicy;
     use crate::wrangle_vm::WrangleEvalContext;
     use foreplay_core::rock_forge::RockArchetype;
     use foreplay_ir::rock_recipe::RockRecipe;
@@ -815,6 +1003,29 @@ mod tests {
                     length_weight: 1.0,
                 },
             },
+            SopOp::PolyBevel(PolyBevelParams {
+                distance_scale_attr: Some("pscale".into()),
+                ..Default::default()
+            }),
+            SopOp::PolyExtrude(PolyExtrudeParams::default()),
+            SopOp::PolyBridge(PolyBridgeParams::default()),
+            SopOp::PolyFill(PolyFillParams::default()),
+            SopOp::Subdivide(SubdivideParams {
+                levels: 2,
+                ..Default::default()
+            }),
+            SopOp::Remesh {
+                spec: RemeshSpec::default(),
+            },
+            SopOp::SdfMorph {
+                spec: SdfMorphSpec::new(SdfOp::Offset { distance_m: 0.05 }),
+            },
+            SopOp::ConvertVdbAdaptive {
+                policy: MeshingPolicy::default(),
+            },
+            SopOp::RbdMaterialFracture {
+                recipe: Box::new(FractureRecipe::new(1, FractureMaterial::concrete(), 7)),
+            },
         ]
     }
 
@@ -895,5 +1106,26 @@ mod tests {
                 .contains(&AttrAccess::named(AttrDomain::Vertex, "uv0"))
         );
         assert!(c.is_piece_local());
+        // Modelling kernels declare their topology delta and the optional scale attribute.
+        for (i, kind) in SOP_OP_KINDS.iter().enumerate() {
+            let m = samples[i].manifest();
+            let modelling = matches!(
+                *kind,
+                "PolyBevel" | "PolyExtrude" | "PolyBridge" | "PolyFill" | "Subdivide"
+            );
+            assert_eq!(m.emits_topo_delta, modelling, "{kind}");
+        }
+        let bevel = samples[20].manifest();
+        assert!(
+            bevel
+                .reads
+                .contains(&AttrAccess::named(AttrDomain::Point, "pscale"))
+        );
+        assert!(
+            samples[24]
+                .manifest()
+                .writes_attr(AttrDomain::Vertex, "creaseweight")
+        );
+        assert_eq!(samples[26].manifest().topology, TopologyEffect::None);
     }
 }

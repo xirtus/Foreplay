@@ -333,7 +333,10 @@ mod tests {
                 ..Default::default()
             },
         );
-        eprintln!("dual {} tris, adaptive {} tris", rf.output_triangles, rc.output_triangles);
+        eprintln!(
+            "dual {} tris, adaptive {} tris",
+            rf.output_triangles, rc.output_triangles
+        );
         assert!(rf.closed && rf.manifold, "{rf:?}");
         assert!(rc.closed && rc.manifold, "{rc:?}");
         assert!(
@@ -375,7 +378,11 @@ mod tests {
         };
         // grid normals are blended across the corner cell, so the corner is recovered to about a
         // third of a voxel (plain dual vertices sit half a voxel inside)
-        assert!(best(&sharp) < 0.35 * 0.05, "sharp corner err {}", best(&sharp));
+        assert!(
+            best(&sharp) < 0.35 * 0.05,
+            "sharp corner err {}",
+            best(&sharp)
+        );
         assert!(best(&sharp) < best(&plain) * 0.7);
         let (geo, rep) = convert_vdb_adaptive(
             &tree,

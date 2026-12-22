@@ -12,8 +12,9 @@
 //! ([`emit`]) with these real-time guarantees:
 //!
 //! * **Stable ids.** Surviving source primitives keep their primitive index; surviving source
-//!   points keep their relative order. New elements are appended. A [`ModelingDelta`] lists
-//!   created / modified / removed elements and the parent of every output element.
+//!   points keep their relative order. New elements are appended. Every kernel returns a
+//!   [`TopoDelta`] listing created (with parent), removed, remapped and modified points and
+//!   primitives.
 //! * **Attribute policy.** Every point, vertex and primitive attribute of the input survives.
 //!   New points and vertices are weighted blends of source elements (floats blend, integers /
 //!   strings copy their dominant parent, `OrBitmask` / `Max` combine), new primitives copy
@@ -27,6 +28,7 @@
 use crate::geo_detail::{
     AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, GeoGroup, GeoPrimKind, GroupDomain,
 };
+use crate::topo_delta::{TopoDelta, TopoDomain};
 use bevy_math::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,28 +37,126 @@ use std::collections::{BTreeMap, BTreeSet};
 // Delta + diagnostics
 // ---------------------------------------------------------------------------------------------
 
-/// Minimal topology delta returned by every modelling kernel (unified with the crate-wide
-/// `TopoDelta` at merge time).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModelingDelta {
+/// Per-element bookkeeping produced by [`emit`]; converted to the crate-wide
+/// [`TopoDelta`] at the public kernel boundary ([`EmitDelta::into_topo_delta`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct EmitDelta {
     /// For every output point, the dominant source point it was derived from.
-    pub point_parent: Vec<u32>,
+    point_parent: Vec<u32>,
     /// Output points that did not exist in the source (new ids).
-    pub points_created: Vec<u32>,
+    points_created: Vec<u32>,
     /// Output points that are source points but moved or were re-derived.
-    pub points_modified: Vec<u32>,
-    /// Source points that no longer exist in the output.
-    pub points_removed: Vec<u32>,
+    points_modified: Vec<u32>,
     /// Source point index -> output point index (`None` = removed).
-    pub point_remap: Vec<Option<u32>>,
+    point_remap: Vec<Option<u32>>,
     /// For every output primitive, its parent source primitive.
-    pub prim_parent: Vec<u32>,
+    prim_parent: Vec<u32>,
     /// Output primitives that are new.
-    pub prims_created: Vec<u32>,
+    prims_created: Vec<u32>,
     /// Output primitives that kept their source id but changed topology or position.
-    pub prims_modified: Vec<u32>,
-    /// Source primitives that no longer exist.
-    pub prims_removed: Vec<u32>,
+    prims_modified: Vec<u32>,
+    /// Source primitive index -> output primitive that kept its id (`None` = removed).
+    prim_remap: Vec<Option<u32>>,
+}
+
+impl EmitDelta {
+    /// Chains `self` (source -> mid) with `next` (mid -> output) into source -> output.
+    fn then(self, next: EmitDelta) -> EmitDelta {
+        let compose = |remap: &[Option<u32>], next_remap: &[Option<u32>]| -> Vec<Option<u32>> {
+            remap
+                .iter()
+                .map(|m| m.and_then(|m| next_remap.get(m as usize).copied().flatten()))
+                .collect()
+        };
+        let parent = |first: &[u32], second: &[u32]| -> Vec<u32> {
+            second
+                .iter()
+                .map(|&p| first.get(p as usize).copied().unwrap_or(p))
+                .collect()
+        };
+        // An output element is "created" unless it is the image of a source element.
+        let point_remap = compose(&self.point_remap, &next.point_remap);
+        let prim_remap = compose(&self.prim_remap, &next.prim_remap);
+        let survivors =
+            |remap: &[Option<u32>]| -> BTreeSet<u32> { remap.iter().flatten().copied().collect() };
+        let (pt_surv, prim_surv) = (survivors(&point_remap), survivors(&prim_remap));
+        let created = |len: usize, surv: &BTreeSet<u32>| -> Vec<u32> {
+            (0..len as u32).filter(|i| !surv.contains(i)).collect()
+        };
+        // A survivor is modified if any pass modified it (mid ids follow `next`'s remap).
+        let modified =
+            |first: &[u32], next_remap: &[Option<u32>], second: &[u32], surv: &BTreeSet<u32>| {
+                let mut v: Vec<u32> = first
+                    .iter()
+                    .filter_map(|&m| next_remap.get(m as usize).copied().flatten())
+                    .chain(second.iter().copied())
+                    .filter(|i| surv.contains(i))
+                    .collect();
+                v.sort_unstable();
+                v.dedup();
+                v
+            };
+        let points_modified = modified(
+            &self.points_modified,
+            &next.point_remap,
+            &next.points_modified,
+            &pt_surv,
+        );
+        let prims_modified = modified(
+            &self.prims_modified,
+            &next.prim_remap,
+            &next.prims_modified,
+            &prim_surv,
+        );
+        EmitDelta {
+            points_created: created(next.point_parent.len(), &pt_surv),
+            prims_created: created(next.prim_parent.len(), &prim_surv),
+            point_parent: parent(&self.point_parent, &next.point_parent),
+            prim_parent: parent(&self.prim_parent, &next.prim_parent),
+            points_modified,
+            prims_modified,
+            point_remap,
+            prim_remap,
+        }
+    }
+
+    /// Point and primitive changes as a [`TopoDelta`]. Vertices and edges are rebuilt for every
+    /// touched primitive and are not tracked individually; key face-varying data on
+    /// `(primitive, corner)` instead.
+    fn into_topo_delta(self) -> TopoDelta {
+        let mut delta = TopoDelta::identity();
+        for (domain, remap, created, parents, modified) in [
+            (
+                TopoDomain::Point,
+                &self.point_remap,
+                &self.points_created,
+                &self.point_parent,
+                &self.points_modified,
+            ),
+            (
+                TopoDomain::Primitive,
+                &self.prim_remap,
+                &self.prims_created,
+                &self.prim_parent,
+                &self.prims_modified,
+            ),
+        ] {
+            for (old, new) in remap.iter().enumerate() {
+                match new {
+                    Some(n) => delta.push_remapped(domain, old as u32, *n),
+                    None => delta.push_removed(domain, old as u32),
+                }
+            }
+            for &n in created {
+                delta.push_created(domain, n, parents.get(n as usize).copied());
+            }
+            for &n in modified {
+                delta.push_modified(domain, n);
+            }
+        }
+        delta.normalize();
+        delta
+    }
 }
 
 /// Watertightness / manifoldness summary of polygon primitives.
@@ -659,8 +759,14 @@ fn mark(group: &mut GeoGroup, idx: usize) {
     group.set(idx, true);
 }
 
-/// Materialises a [`Build`] into a new [`GeoDetail`] plus its [`ModelingDelta`].
-fn emit(build: Build<'_>) -> (GeoDetail, ModelingDelta) {
+/// [`emit`] plus conversion of its bookkeeping to a [`TopoDelta`].
+fn emit_topo(build: Build<'_>) -> (GeoDetail, TopoDelta) {
+    let (geo, delta) = emit(build);
+    (geo, delta.into_topo_delta())
+}
+
+/// Materialises a [`Build`] into a new [`GeoDetail`] plus its [`EmitDelta`].
+fn emit(build: Build<'_>) -> (GeoDetail, EmitDelta) {
     let src = build.src;
     let mut out = GeoDetail::new();
     out.interner = src.interner.clone();
@@ -933,8 +1039,9 @@ fn emit(build: Build<'_>) -> (GeoDetail, ModelingDelta) {
     }
 
     // ---- delta ----
-    let mut delta = ModelingDelta {
+    let mut delta = EmitDelta {
         point_remap: remap[..src.point_count.min(remap.len())].to_vec(),
+        prim_remap: vec![None; src.prim_count],
         ..Default::default()
     };
     for (oi, &bi) in kept.iter().enumerate() {
@@ -946,15 +1053,12 @@ fn emit(build: Build<'_>) -> (GeoDetail, ModelingDelta) {
             delta.points_modified.push(oi as u32);
         }
     }
-    delta.points_removed = (0..src.point_count)
-        .filter(|&i| remap[i].is_none())
-        .map(|i| i as u32)
-        .collect();
-    let mut surviving = BTreeSet::new();
     for (oi, poly) in build.polys.iter().enumerate() {
         delta.prim_parent.push(poly.src_prim);
         if poly.keeps_id {
-            surviving.insert(poly.src_prim);
+            if let Some(slot) = delta.prim_remap.get_mut(poly.src_prim as usize) {
+                *slot = Some(oi as u32);
+            }
             if poly.touched {
                 delta.prims_modified.push(oi as u32);
             }
@@ -962,9 +1066,6 @@ fn emit(build: Build<'_>) -> (GeoDetail, ModelingDelta) {
             delta.prims_created.push(oi as u32);
         }
     }
-    delta.prims_removed = (0..src.prim_count as u32)
-        .filter(|p| !surviving.contains(p))
-        .collect();
     (out, delta)
 }
 
@@ -1107,7 +1208,7 @@ type CornerPt = (u32, Blend);
 pub fn poly_bevel(
     src: &GeoDetail,
     params: &PolyBevelParams,
-) -> Result<(GeoDetail, ModelingDelta), String> {
+) -> Result<(GeoDetail, TopoDelta), String> {
     let polys = collect_polys(src);
     let he = half_edges(&polys);
     let corners = point_corners(&polys, src.point_count);
@@ -1185,7 +1286,7 @@ pub fn poly_bevel(
 
     let mut build = Build::identity(src);
     if affected.is_empty() || params.distance <= 0.0 {
-        return Ok(emit(build));
+        return Ok(emit_topo(build));
     }
     let clamp = |t: f32, len: f32| {
         if params.clamp_overlap {
@@ -1458,7 +1559,7 @@ pub fn poly_bevel(
             .collect();
         build.edge_tags.extend(extra);
     }
-    Ok(emit(build))
+    Ok(emit_topo(build))
 }
 
 fn dedup_cyclic(pts: &mut Vec<u32>, vtx: &mut Vec<Blend>) {
@@ -1540,7 +1641,7 @@ impl Default for PolyExtrudeParams {
 pub fn poly_extrude(
     src: &GeoDetail,
     params: &PolyExtrudeParams,
-) -> Result<(GeoDetail, ModelingDelta), String> {
+) -> Result<(GeoDetail, TopoDelta), String> {
     let polys = collect_polys(src);
     let sel_prims = group_prims(src, &params.group);
     let selected: Vec<usize> = polys
@@ -1552,7 +1653,7 @@ pub fn poly_extrude(
         .collect();
     let mut build = Build::identity(src);
     if selected.is_empty() {
-        return Ok(emit(build));
+        return Ok(emit_topo(build));
     }
     let sel_set: BTreeSet<usize> = selected.iter().copied().collect();
 
@@ -1718,7 +1819,7 @@ pub fn poly_extrude(
             }
         }
     }
-    Ok(emit(build))
+    Ok(emit_topo(build))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1762,7 +1863,7 @@ impl Default for PolyFillParams {
 pub fn poly_fill(
     src: &GeoDetail,
     params: &PolyFillParams,
-) -> Result<(GeoDetail, ModelingDelta), String> {
+) -> Result<(GeoDetail, TopoDelta), String> {
     let polys = collect_polys(src);
     let he = half_edges(&polys);
     let filter = group_points(src, &params.point_group);
@@ -1817,7 +1918,7 @@ pub fn poly_fill(
             }
         }
     }
-    Ok(emit(build))
+    Ok(emit_topo(build))
 }
 
 /// Parameters for [`poly_bridge`].
@@ -1849,7 +1950,7 @@ impl Default for PolyBridgeParams {
 pub fn poly_bridge(
     src: &GeoDetail,
     params: &PolyBridgeParams,
-) -> Result<(GeoDetail, ModelingDelta), String> {
+) -> Result<(GeoDetail, TopoDelta), String> {
     let polys = collect_polys(src);
     let he = half_edges(&polys);
     let loops = boundary_loops(&polys, &he);
@@ -1932,7 +2033,7 @@ pub fn poly_bridge(
             );
         }
     }
-    Ok(emit(build))
+    Ok(emit_topo(build))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1990,12 +2091,12 @@ impl Default for SubdivideParams {
 pub fn subdivide(
     src: &GeoDetail,
     params: &SubdivideParams,
-) -> Result<(GeoDetail, ModelingDelta), String> {
+) -> Result<(GeoDetail, TopoDelta), String> {
     if params.levels > 6 {
         return Err("subdivide: more than 6 levels requested".into());
     }
     let mut cur = src.clone();
-    let mut first_delta: Option<ModelingDelta> = None;
+    let mut total: Option<EmitDelta> = None;
     for level in 0..params.levels {
         let group = if level == 0 {
             params.crease_group.as_ref()
@@ -2003,33 +2104,23 @@ pub fn subdivide(
             None
         };
         let (next, delta) = subdivide_once(&cur, params, group)?;
-        if first_delta.is_none() {
-            first_delta = Some(delta);
-        } else if let Some(d) = first_delta.as_mut() {
-            // compose prim parents down to the original primitives
-            d.prim_parent = delta
-                .prim_parent
-                .iter()
-                .map(|&p| d.prim_parent.get(p as usize).copied().unwrap_or(p))
-                .collect();
-            d.point_parent = delta
-                .point_parent
-                .iter()
-                .map(|&p| d.point_parent.get(p as usize).copied().unwrap_or(p))
-                .collect();
-            d.points_created = delta.points_created;
-            d.prims_created = delta.prims_created;
-        }
+        total = Some(match total {
+            None => delta,
+            Some(t) => t.then(delta),
+        });
         cur = next;
     }
-    Ok((cur, first_delta.unwrap_or_default()))
+    Ok((
+        cur,
+        total.map(EmitDelta::into_topo_delta).unwrap_or_default(),
+    ))
 }
 
 fn subdivide_once(
     src: &GeoDetail,
     params: &SubdivideParams,
     crease_group: Option<&String>,
-) -> Result<(GeoDetail, ModelingDelta), String> {
+) -> Result<(GeoDetail, EmitDelta), String> {
     let polys = collect_polys(src);
     let he = half_edges(&polys);
     let canon = |a: u32, b: u32| (a.min(b), a.max(b));
@@ -2389,11 +2480,15 @@ mod tests {
         // the top face keeps its id, its group and material
         assert!(out.prim_groups["top"].contains(2));
         assert_eq!(group_count(&out, GroupDomain::Prim, "top"), 1);
-        assert!(delta.prims_modified.contains(&2));
-        assert!(delta.prims_removed.is_empty());
+        let prims = delta.domain(TopoDomain::Primitive).unwrap();
+        assert!(prims.modified.contains(&2));
+        assert!(prims.removed.is_empty());
         // top corners consumed, labels copied from their parents
-        assert_eq!(delta.points_removed.len(), 4);
-        for (oi, &parent) in delta.point_parent.iter().enumerate() {
+        assert_eq!(delta.domain(TopoDomain::Point).unwrap().removed.len(), 4);
+        for oi in 0..out.point_count {
+            let parent = delta
+                .source_of(TopoDomain::Point, oi as u32)
+                .expect("every bevel point has a parent");
             let label = match &out.point_attrs["label"] {
                 AttrColumn::I32(c) => c.get_or_default(oi),
                 _ => unreachable!(),
@@ -2483,7 +2578,10 @@ mod tests {
         let grid = GeoDetail::from_polymesh(&primitive_grid(1.0, 1.0, 3, 3));
         let (flat, d) = poly_bevel(&grid, &PolyBevelParams::default()).unwrap();
         assert_eq!(flat.prim_count, grid.prim_count);
-        assert!(d.prims_created.is_empty());
+        assert!(
+            d.domain(TopoDomain::Primitive)
+                .is_none_or(|p| p.created.is_empty())
+        );
     }
 
     #[test]
@@ -2520,11 +2618,13 @@ mod tests {
         assert!(out.prim_groups["top"].contains(2));
         assert_eq!(group_count(&out, GroupDomain::Prim, "top"), 1);
         assert!((out.bounding_box().1.y - 1.0).abs() < 1e-6);
-        assert_eq!(delta.prims_created.len(), 8);
+        let created = &delta.domain(TopoDomain::Primitive).unwrap().created;
+        assert_eq!(created.len(), 8);
+        assert!(created.iter().all(|c| c.parent == Some(2)));
         // walls inherit the face's material
         if let AttrColumn::U32(c) = &out.prim_attrs["material_id"] {
-            for p in delta.prims_created {
-                assert_eq!(c.get_or_default(p as usize), 3);
+            for p in created {
+                assert_eq!(c.get_or_default(p.new as usize), 3);
             }
         }
         // inset + twist + scale + back
@@ -2834,6 +2934,10 @@ mod tests {
             .cook_node_with_report(subd, &mut cache_b, &inputs, &ctx)
             .unwrap();
         assert_eq!(rep_a.cooked_nodes, 4);
+        // every modelling node reports its topology delta, in cook order
+        let ids: Vec<_> = rep_a.topo_deltas.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, vec![bevel, extrude, subd]);
+        assert!(rep_a.topo_deltas.iter().all(|(_, d)| !d.is_identity()));
         assert_eq!(
             serde_json::to_vec(&*a).unwrap(),
             serde_json::to_vec(&*b).unwrap()
@@ -2844,6 +2948,7 @@ mod tests {
             .cook_node_with_report(subd, &mut cache_a, &inputs, &ctx)
             .unwrap();
         assert_eq!(warm.cooked_nodes, 0);
+        assert!(warm.topo_deltas.is_empty());
         // a bridge with mismatched loops surfaces a modelling error
         let bridge = dag.add_node("bridge", SopOp::PolyBridge(PolyBridgeParams::default()));
         dag.connect(input, 0, bridge, 0).unwrap();
@@ -2851,5 +2956,42 @@ mod tests {
             .cook_node_with_report(bridge, &mut SopCache::new(), &inputs, &ctx)
             .unwrap_err();
         assert!(matches!(err, crate::sop_dag::SopError::Modeling { .. }));
+    }
+
+    #[test]
+    fn subdivide_two_levels_composes_topo_delta_to_source_ids() {
+        let cube = labelled_cube();
+        let params = SubdivideParams {
+            levels: 2,
+            ..Default::default()
+        };
+        let (out, delta) = subdivide(&cube, &params).unwrap();
+        assert_eq!(out.prim_count, 6 * 16);
+        let prims = delta.domain(TopoDomain::Primitive).unwrap();
+        // the first child of every face keeps the face id through both levels
+        assert!(prims.removed.is_empty() && prims.remapped.is_empty());
+        assert_eq!(prims.created.len(), 6 * 16 - 6);
+        assert!(
+            prims
+                .created
+                .iter()
+                .all(|c| c.parent.is_some_and(|p| p < 6))
+        );
+        assert_eq!(prims.modified, (0..6).collect::<Vec<u32>>());
+        let points = delta.domain(TopoDomain::Point).unwrap();
+        assert!(points.removed.is_empty());
+        assert_eq!(points.created.len(), out.point_count - 8);
+        assert!(
+            points
+                .created
+                .iter()
+                .all(|c| c.parent.is_some_and(|p| p < 8))
+        );
+        // cage points move to their limit position
+        assert_eq!(points.modified, (0..8).collect::<Vec<u32>>());
+        for p in 0..8 {
+            assert_eq!(delta.map_old(TopoDomain::Point, p), Some(p));
+            assert_eq!(delta.source_of(TopoDomain::Point, p), Some(p));
+        }
     }
 }

@@ -305,10 +305,14 @@ pub enum SopOp {
     Remesh { spec: crate::remesh::RemeshSpec },
     /// Sparse SDF morphology (offset / dilate / erode / open / close / smooth / resample) on
     /// every VDB primitive of input 0 (see [`crate::sdf_morph`]).
-    SdfMorph { spec: crate::sdf_morph::SdfMorphSpec },
+    SdfMorph {
+        spec: crate::sdf_morph::SdfMorphSpec,
+    },
     /// Error-bounded adaptive SDF → polygon conversion of the first VDB of input 0
     /// (see [`crate::vdb_mesh`]).
-    ConvertVdbAdaptive { policy: crate::vdb_mesh::MeshingPolicy },
+    ConvertVdbAdaptive {
+        policy: crate::vdb_mesh::MeshingPolicy,
+    },
     /// RBD material fracture asset ([`crate::fracture_asset::FractureSet`]): material-shaped
     /// Voronoi shatter with stable piece ids, interior material/UVs and mass ledger.
     /// Outputs the far (baked) level; `fracture_piece_id` indexes the sorted piece list.
@@ -346,6 +350,11 @@ pub struct CookReport {
     /// ([`SopDag::cook_node_with_trace`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trace: Option<CookTrace>,
+    /// Topology deltas of the nodes that actually cooked in this call (cache hits and locked
+    /// nodes report nothing), in cook order. Only operators whose manifest sets
+    /// `emits_topo_delta` contribute; every other node implies the identity delta.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topo_deltas: Vec<(SopNodeId, crate::topo_delta::TopoDelta)>,
 }
 
 /// Generation-indexed acyclic procedural geometry graph.
@@ -802,13 +811,18 @@ impl SopDag {
             return Ok(out);
         }
 
+        let mut topo_delta = None;
         let result = Arc::new(eval_sop_op(
             node_id,
             &node.op,
             &inputs,
             external_inputs,
             ctx,
+            &mut topo_delta,
         )?);
+        if let Some(delta) = topo_delta {
+            report.topo_deltas.push((node_id, delta));
+        }
         report.cooked_nodes += 1;
         trace_mark(report, CookOutcome::Cooked);
         cache.insert(hash, Arc::clone(&result));
@@ -902,6 +916,7 @@ fn eval_sop_op(
     inputs: &[Arc<GeoDetail>],
     external_inputs: &[Arc<GeoDetail>],
     ctx: &WrangleEvalContext,
+    topo_delta: &mut Option<crate::topo_delta::TopoDelta>,
 ) -> Result<GeoDetail, SopError> {
     match op {
         SopOp::InputPort { port_index } => Ok(external_inputs
@@ -1216,9 +1231,9 @@ fn eval_sop_op(
                 SopOp::Subdivide(p) => m::subdivide(src, p),
                 _ => unreachable!(),
             };
-            result
-                .map(|(geo, _delta)| geo)
-                .map_err(|msg| SopError::Modeling { node: node_id, msg })
+            let (geo, delta) = result.map_err(|msg| SopError::Modeling { node: node_id, msg })?;
+            *topo_delta = Some(delta);
+            Ok(geo)
         }
         SopOp::Remesh { spec } => {
             let src = inputs.first().ok_or(SopError::MissingInput {

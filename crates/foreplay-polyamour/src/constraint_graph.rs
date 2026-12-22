@@ -262,10 +262,10 @@ impl ConstraintGraph {
             match &ov.action {
                 OverrideAction::SetGroup(g) => c.group.clone_from(g),
                 OverrideAction::ScaleStrength(s) => {
-                    if let ConstraintKind::Glue { strength, .. } = &mut c.kind {
-                        if *strength >= 0.0 {
-                            *strength *= *s;
-                        }
+                    if let ConstraintKind::Glue { strength, .. } = &mut c.kind
+                        && *strength >= 0.0
+                    {
+                        *strength *= *s;
                     }
                     if let Some(b) = &mut c.break_impulse {
                         *b *= *s;
@@ -295,7 +295,9 @@ impl ConstraintGraph {
     pub fn layers_collide(&self, a: PieceId, b: PieceId) -> bool {
         let la = self.collision_layers.get(&a).copied().unwrap_or(0);
         let lb = self.collision_layers.get(&b).copied().unwrap_or(0);
-        !self.filtered_layer_pairs.contains(&(la.min(lb), la.max(lb)))
+        !self
+            .filtered_layer_pairs
+            .contains(&(la.min(lb), la.max(lb)))
     }
 
     /// Group name -> sorted constraint ids.
@@ -472,7 +474,11 @@ impl RigidWorld {
     /// Compile a graph + body list. Bodies are sorted by id; constraints by id.
     /// Constraints referencing unknown pieces are skipped.
     #[must_use]
-    pub fn new(graph: &ConstraintGraph, bodies: &[RigidBodyDesc], config: RigidWorldConfig) -> Self {
+    pub fn new(
+        graph: &ConstraintGraph,
+        bodies: &[RigidBodyDesc],
+        config: RigidWorldConfig,
+    ) -> Self {
         let mut descs = bodies.to_vec();
         descs.sort_by_key(|b| b.id);
         let index: BTreeMap<PieceId, usize> =
@@ -569,7 +575,11 @@ impl RigidWorld {
     /// Intact constraint ids.
     #[must_use]
     pub fn intact(&self) -> Vec<ConstraintId> {
-        self.joints.iter().filter(|j| !j.broken).map(|j| j.id).collect()
+        self.joints
+            .iter()
+            .filter(|j| !j.broken)
+            .map(|j| j.id)
+            .collect()
     }
 
     /// Total linear momentum of dynamic bodies.
@@ -916,7 +926,10 @@ impl RigidWorld {
                 if j.broken {
                     continue;
                 }
-                let touches = j.pa == pa || Some(j.pa) == pb || j.pb == Some(pa) || (pb.is_some() && j.pb == pb);
+                let touches = j.pa == pa
+                    || Some(j.pa) == pb
+                    || j.pb == Some(pa)
+                    || (pb.is_some() && j.pb == pb);
                 if let (true, ConstraintKind::Glue { strength, .. }, Some(th)) =
                     (touches, &mut j.kind, j.threshold.as_mut())
                 {
@@ -962,7 +975,12 @@ mod tests {
     fn three_body() -> (ConstraintGraph, Vec<RigidBodyDesc>, [ConstraintId; 3]) {
         let (a, b, c) = (PieceId(10), PieceId(20), PieceId(30));
         let mut g = ConstraintGraph::new();
-        let pin = g.insert(Constraint::new(a, None, Vec3::new(-0.5, 2.0, 0.0), ConstraintKind::Pin));
+        let pin = g.insert(Constraint::new(
+            a,
+            None,
+            Vec3::new(-0.5, 2.0, 0.0),
+            ConstraintKind::Pin,
+        ));
         let glue = g.insert(Constraint::new(
             a,
             Some(b),
@@ -1037,7 +1055,10 @@ mod tests {
         assert!(w.intact().contains(&pin));
         let (pa, qa, _, _) = w.body(PieceId(10)).unwrap();
         let anchor = pa + qa * Vec3::new(-0.5, 0.0, 0.0);
-        assert!((anchor - Vec3::new(-0.5, 2.0, 0.0)).length() < 0.05, "{anchor}");
+        assert!(
+            (anchor - Vec3::new(-0.5, 2.0, 0.0)).length() < 0.05,
+            "{anchor}"
+        );
     }
 
     #[test]
@@ -1060,7 +1081,11 @@ mod tests {
         let rev: Vec<PieceContact> = contacts
             .iter()
             .rev()
-            .map(|c| PieceContact { a: c.b, b: c.a, ..*c })
+            .map(|c| PieceContact {
+                a: c.b,
+                b: c.a,
+                ..*c
+            })
             .collect();
         let mut g2 = ConstraintGraph::from_adjacency(&rev, &GlueDefaults::default());
         assert_eq!(
@@ -1078,7 +1103,11 @@ mod tests {
         });
         assert_eq!(g2.groups()["door"].len(), 1);
         assert_eq!(g2.groups()["glue"].len(), 1);
-        let strengths: Vec<_> = g1.constraints.values().filter_map(Constraint::threshold).collect();
+        let strengths: Vec<_> = g1
+            .constraints
+            .values()
+            .filter_map(Constraint::threshold)
+            .collect();
         assert!(strengths.contains(&200.0) && strengths.contains(&400.0));
     }
 
@@ -1097,7 +1126,10 @@ mod tests {
         let mut g = ConstraintGraph::new();
         let mut w = RigidWorld::new(&g, &bodies, cfg);
         w.run(60);
-        assert!(w.body(b).unwrap().0.x > 2.5, "default layers collide and push b");
+        assert!(
+            w.body(b).unwrap().0.x > 2.5,
+            "default layers collide and push b"
+        );
         g.collision_layers.insert(a, 1);
         g.collision_layers.insert(b, 2);
         g.filter_layers(2, 1);
@@ -1143,7 +1175,10 @@ mod tests {
         };
         let mut w = RigidWorld::new(&g, &bodies, cfg);
         let ev = w.step();
-        assert!(ev.iter().any(|e| matches!(e.kind, ConstraintEventKind::Broken { .. })));
+        assert!(
+            ev.iter()
+                .any(|e| matches!(e.kind, ConstraintEventKind::Broken { .. }))
+        );
         assert!(ev.iter().any(|e| e.constraint == keep
             && matches!(e.kind, ConstraintEventKind::Weakened { strength } if (strength - 500.0).abs() < 1e-3)));
     }
