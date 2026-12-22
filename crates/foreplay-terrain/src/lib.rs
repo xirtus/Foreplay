@@ -37,6 +37,7 @@ pub mod gpu_pool;
 pub mod graph;
 pub mod hydrology;
 pub mod interchange;
+pub mod landform;
 pub mod layered_erosion;
 pub mod local_edit;
 pub mod moonshots;
@@ -73,7 +74,7 @@ pub use gpu_pool::{
 pub use graph::{
     AeolianDunesConfig, Cliff27DConfig, ColorizeConfig, CombineConfig, CombineOp, EvalReport,
     GlaciationConfig, GraphCache, HydraulicErosionConfig, LivingWeatheringConfig, MerkleHash,
-    MerkleHasher, MountainConfig, MountainMode, NodeId, NoiseFbmConfig, OutputConfig,
+    MerkleHasher, MountainConfig, MountainMode, NodeBlend, NodeId, NoiseFbmConfig, OutputConfig,
     ResolutionTier, RoadNetworkConfig, SRiverConfig, StochasticTransportConfig, TerrainGraph,
     TerrainNode, TerrainNodeKind, ThermalErosionConfig, VectorReshapeConfig,
 };

@@ -94,6 +94,7 @@ fn plunge_pool_emitters(lips: &[neptune::GpuLipSegment], pool: f32) -> Vec<Fluid
 
 fn environment_shader() -> String {
     let mut source = foreplay_flora::hornbeam::hornbeam_chart_wgsl();
+    source.push_str(foreplay_quarry::ROCK_LOOK_WGSL);
     source.push_str(include_str!("environment.wgsl"));
     source
 }
@@ -277,6 +278,8 @@ pub struct Graphics {
     rain_world_settings: foreplay_raindrops::world::RainWorldSettings,
     /// (slow-motion factor, shutter in level seconds) for the rain pass.
     rain_world_clock: (f32, f32),
+    /// Shallow focus for macro shots: the settings, the pass and the picture it reads.
+    lens: Option<MacroLens>,
     rain_wet: super::rain_wet::LevelWetness,
     sky: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
@@ -333,6 +336,13 @@ struct FrameTargets {
     receiver: wgpu::TextureView,
     geometry: wgpu::BindGroup,
     radiance: wgpu::BindGroup,
+}
+
+struct MacroLens {
+    set: foreplay_raindrops::lens::LensSettings,
+    pass: foreplay_raindrops::lens::LensPass,
+    size: (u32, u32),
+    picture: wgpu::TextureView,
 }
 
 struct ShadowInputs<'a> {
@@ -1454,6 +1464,7 @@ impl Graphics {
                 ..Default::default()
             },
             rain_world_clock: (1.0, 1.0 / 100.0),
+            lens: None,
             rain_wet,
             sky,
             shadow,
@@ -1600,6 +1611,29 @@ impl Graphics {
         self.rain_world_settings = settings;
         self.rain_wet.into_settings(&mut self.rain_world_settings);
         self.rain_world_clock = (slowmo.max(1.0), shutter_s.max(1e-6));
+    }
+
+    /// Look through a macro lens with shallow focus, or `None` for the plain camera.
+    pub(super) fn set_macro_lens(&mut self, set: Option<foreplay_raindrops::lens::LensSettings>) {
+        self.lens = set.map(|set| {
+            let size = self.size;
+            let picture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Rainline before the lens"),
+                size: extent(size.0, size.1, 1),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            MacroLens {
+                set,
+                pass: foreplay_raindrops::lens::LensPass::new(&self.device, self.format),
+                size,
+                picture: picture.create_view(&Default::default()),
+            }
+        });
     }
 
     /// Run the level's wetness `dt` seconds forward under `rain_mm_h` of rain (0 = drying).
@@ -1983,6 +2017,10 @@ impl Graphics {
         scan_control: bool,
         layers: FrameLayers,
     ) {
+        // Through the lens, the frame is drawn aside first.
+        let through = self.lens.as_ref().filter(|l| layers == FrameLayers::Full && l.size == self.size).map(|l| l.picture.clone());
+        let seen = target;
+        let target = through.as_ref().unwrap_or(target);
         if !scan_control {
             self.wind_rig.sample(time, &mut self.wind_poses);
             self.patch_rig
@@ -2433,6 +2471,28 @@ impl Graphics {
                 &self.targets.opaque,
                 &self.targets.sampled_depth,
                 Some(&self.targets.receiver),
+            );
+        }
+        if let Some(lens) = self.lens.as_ref().filter(|_| through.is_some()) {
+            let mut lens_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Rainline macro lens"),
+                color_attachments: &[Some(color(seen))],
+                ..Default::default()
+            });
+            lens.pass.draw(
+                &self.device,
+                &self.queue,
+                &mut lens_pass,
+                &foreplay_raindrops::lens::LensCamera {
+                    inv_view_proj: rain_camera.inv_view_proj,
+                    eye: rain_camera.eye,
+                    forward: (view.target - view.eye).normalize_or(Vec3::NEG_Z).to_array(),
+                    fov_y: view.fov.to_radians(),
+                    height_px: self.size.1,
+                },
+                &lens.set,
+                &lens.picture,
+                &self.targets.sampled_depth,
             );
         }
     }
@@ -5432,9 +5492,21 @@ pub(super) fn capture_rain_wetting(mut world: World, out: &Path) -> Result<(), B
                 (f.len() == 7).then(|| View { eye: Vec3::new(f[0], f[1], f[2]), target: Vec3::new(f[3], f[4], f[5]), fov: f[6] })
             })
             .collect();
+        // RAIN_WET_LENS=focus m,aperture mm looks through a macro lens.
+        let lens: Vec<f32> = std::env::var("RAIN_WET_LENS").unwrap_or_default().split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        graphics.set_macro_lens((lens.len() == 2).then(|| foreplay_raindrops::lens::LensSettings { focus_m: lens[0], aperture_m: lens[1] * 0.001 }));
         if let Some(first) = looks.first() {
             camera = *first;
         }
+        // RAIN_WET_TIP=x,y,z,seconds,mm[;...] hangs a dripping leaf tip over a spot on the rocks.
+        graphics.rain_wet.tips = std::env::var("RAIN_WET_TIP")
+            .unwrap_or_default()
+            .split(';')
+            .filter_map(|tip| {
+                let f: Vec<f32> = tip.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                (f.len() == 5).then(|| super::rain_wet::LeafTip::new(Vec3::new(f[0], f[1], f[2]), f[3], f[4] * 0.001))
+            })
+            .collect();
         let shutter = 1.0 / 100.0;
         graphics.set_precipitation_weather(PrecipitationWeather {
             rain_intensity: if raining { 0.45 } else { 0.0 },
