@@ -141,7 +141,11 @@ struct ScatterSurface {
     local_pos: vec3f,
     world_pos: vec3f,
     front_facing: bool,
+    normal: vec3f,                      // world space, toward the viewer
 };
+
+// The normal the light uses. A `scatter_material` may tilt it for detail finer than the mesh.
+var<private> scatter_normal: vec3f;
 
 fn surface_of(i: VsOut, ff: bool) -> ScatterSurface {
     var s: ScatterSurface;
@@ -150,6 +154,8 @@ fn surface_of(i: VsOut, ff: bool) -> ScatterSurface {
     s.seed = i.seed_proto.x; s.proto = i.seed_proto.y;
     s.material = protos[i.seed_proto.y].material; s.lod = buckets[dp.bucket].lod;
     s.local_pos = i.local_pos; s.world_pos = i.world; s.front_facing = ff;
+    s.normal = facing_normal(i, ff);
+    scatter_normal = s.normal;
     return s;
 }
 

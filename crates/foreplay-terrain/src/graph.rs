@@ -587,6 +587,8 @@ pub enum TerrainNodeKind {
     Colorize(ColorizeConfig),
     Combine(CombineConfig),
     Output(OutputConfig),
+    /// Rock, debris, sediment and water solver with a feature size in metres.
+    LayeredErosion(crate::layered_erosion::LayeredErosionConfig),
 }
 
 impl TerrainNodeKind {
@@ -628,6 +630,7 @@ impl TerrainNodeKind {
             Self::Colorize(_) => 13,
             Self::Combine(_) => 14,
             Self::Output(_) => 15,
+            Self::LayeredErosion(_) => 16,
         }
     }
 
@@ -783,6 +786,7 @@ impl TerrainNodeKind {
                 h.write_bool(c.emit_scatter);
                 h.write_f32(c.scatter_spacing_m);
             }
+            Self::LayeredErosion(c) => c.hash_params(h),
         }
     }
 }

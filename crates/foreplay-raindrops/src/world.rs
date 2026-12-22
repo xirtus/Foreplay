@@ -11,6 +11,7 @@
 //! so slow motion (pass a slowed clock) and scrubbing are exact and nothing
 //! needs to be simulated or stored per frame.
 
+use crate::physics::RainSpectrum;
 use bytemuck::{Pod, Zeroable};
 
 pub const SHADER: &str = include_str!("../shaders/rain_world.wgsl");
@@ -40,6 +41,10 @@ pub struct RainWorldSettings {
     /// canopy wetness (see `foreplay_wetness`).
     pub leaf_film_m: f32,
     pub bark_sat: f32,
+    /// Pore saturation of standing rock (0..1).
+    pub rock_sat: f32,
+    /// Water dripping off a closed canopy (mm/h over the ground below); goes on after the rain.
+    pub drip_mm_h: f32,
 }
 
 impl Default for RainWorldSettings {
@@ -53,6 +58,8 @@ impl Default for RainWorldSettings {
             debug: 0,
             leaf_film_m: 0.0,
             bark_sat: 0.0,
+            rock_sat: 0.0,
+            drip_mm_h: 0.0,
         }
     }
 }
@@ -95,7 +102,20 @@ struct Uniform {
     wet_a: [f32; 4],
     wet_b: [f32; 4],
     mats: [[f32; 4]; 8],
+    air: [[f32; 4]; 8],
+    ground: [[f32; 4]; 8],
+    flux: [f32; 4],
+    bead: [f32; 4],
 }
+
+/// Texture format of the optional receiver target a level draws with its opaque surfaces, so
+/// water knows what it lies on. Per pixel: `xy` the shaded normal, octahedral; `z` the smooth
+/// normal of the shape, octahedral with 12 bits each way as `x + 4096 y`; `w` the kind of
+/// surface: 1 soil, 2 rock, 3 wood, 4 leaf, 5 paving, 6 anything else, 0 nothing drawn.
+pub const RECEIVER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+
+/// Largest number of bead records the pass takes.
+pub const MAX_BEAD_RECORDS: usize = 1 << 19;
 
 /// Top-down water surface heights over a square region (`f32::NEG_INFINITY`
 /// or any value below -1e8 = no water).
@@ -176,6 +196,12 @@ pub struct RainWorldPass {
     wet_a: [f32; 4],
     wet_b: [f32; 2],
     mats: [[f32; 4]; 8],
+    no_receiver: wgpu::TextureView,
+    beads: wgpu::Buffer,
+    bead_start: wgpu::Buffer,
+    bead: [f32; 4],
+    spectrum: std::cell::Cell<(f32, RainSpectrum)>,
+    srgb: bool,
 }
 
 impl RainWorldPass {
@@ -192,6 +218,16 @@ impl RainWorldPass {
                 sample_type,
                 view_dimension: wgpu::TextureViewDimension::D2,
                 multisampled: false,
+            },
+            count: None,
+        };
+        let storage = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
             },
             count: None,
         };
@@ -218,6 +254,9 @@ impl RainWorldPass {
                     count: None,
                 },
                 tex(5, wgpu::TextureSampleType::Float { filterable: false }),
+                tex(6, wgpu::TextureSampleType::Float { filterable: false }),
+                storage(7),
+                storage(8),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -277,7 +316,44 @@ impl RainWorldPass {
             wet_a: [0.0; 4],
             wet_b: [0.0; 2],
             mats: [[0.0; 4]; 8],
+            no_receiver: Self::wet_texture(device, 1, 1).1,
+            beads: Self::storage(device, 64),
+            bead_start: Self::storage(device, 4 * (foreplay_wetness::beads::PACK_BUCKETS as u64 + 1)),
+            bead: [0.0; 4],
+            spectrum: std::cell::Cell::new((0.0, RainSpectrum::new(0.0))),
+            srgb: color_format.is_srgb(),
         }
+    }
+
+    fn storage(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rain world beads"),
+            size,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// Give the pass the beads on the rocks near `eye` (after each [`BeadSheet::step`]).
+    /// `None` clears them.
+    ///
+    /// [`BeadSheet::step`]: foreplay_wetness::beads::BeadSheet::step
+    pub fn set_beads(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, sheet: Option<(&foreplay_wetness::beads::BeadSheet, [f32; 3], f32)>) {
+        self.bead = [0.0; 4];
+        let Some((sheet, eye, far)) = sheet else { return };
+        // The table counts cells from a corner near the camera, on a whole metre.
+        let origin = eye.map(f32::floor);
+        let (records, starts) = sheet.pack(eye, far, origin, MAX_BEAD_RECORDS);
+        if records.is_empty() {
+            return;
+        }
+        let bytes: &[u8] = bytemuck::cast_slice(&records);
+        if self.beads.size() < bytes.len() as u64 {
+            self.beads = Self::storage(device, (bytes.len() as u64).next_power_of_two());
+        }
+        queue.write_buffer(&self.beads, 0, bytes);
+        queue.write_buffer(&self.bead_start, 0, bytemuck::cast_slice(&starts));
+        self.bead = [origin[0], origin[1], origin[2], 1.0];
     }
 
     fn wet_texture(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView) {
@@ -351,7 +427,8 @@ impl RainWorldPass {
     }
 
     /// Draw the rain into `pass` (its colour target holds the level's frame).
-    /// `scene_color` and `scene_depth` must not be attachments of `pass`.
+    /// `scene_color` and `scene_depth` must not be attachments of `pass`. `receiver` is the
+    /// level's [`RECEIVER_FORMAT`] target; without it the pass guesses from depth and colour.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
@@ -362,11 +439,19 @@ impl RainWorldPass {
         settings: &RainWorldSettings,
         scene_color: &wgpu::TextureView,
         scene_depth: &wgpu::TextureView,
+        receiver: Option<&wgpu::TextureView>,
     ) {
         if !settings.enabled {
             return;
         }
         let (w, h) = (camera.resolution[0].max(1) as f32, camera.resolution[1].max(1) as f32);
+        if self.spectrum.get().0 != settings.rain_mm_h {
+            self.spectrum.set((settings.rain_mm_h, RainSpectrum::new(settings.rain_mm_h)));
+        }
+        let rain = self.spectrum.get().1;
+        let table = |d: &[f32; 32]| std::array::from_fn(|i| std::array::from_fn(|j| d[4 * i + j]));
+        // Leaf drips average 4.5 mm across.
+        let drips = settings.drip_mm_h.max(0.0) / 3.6e6 / (std::f32::consts::PI / 6.0 * 0.0045f32.powi(3) * 1.04);
         let u = Uniform {
             view_proj: camera.view_proj,
             inv_view_proj: camera.inv_view_proj,
@@ -375,12 +460,16 @@ impl RainWorldPass {
             wind: [settings.wind[0], settings.wind[1], settings.wind[2], settings.splash_distance_m],
             res: [w, h, 1.0 / w, 1.0 / h],
             sun: [camera.sun_dir[0], camera.sun_dir[1], camera.sun_dir[2], camera.sun_strength],
-            sky_h: [camera.sky_horizon[0], camera.sky_horizon[1], camera.sky_horizon[2], 1.0],
+            sky_h: [camera.sky_horizon[0], camera.sky_horizon[1], camera.sky_horizon[2], if self.srgb { 1.0 } else { 0.0 }],
             sky_z: [camera.sky_zenith[0], camera.sky_zenith[1], camera.sky_zenith[2], settings.ripple_distance_m],
             water: self.water,
             wet_a: self.wet_a,
             wet_b: [settings.leaf_film_m, settings.bark_sat, self.wet_b[0], self.wet_b[1]],
             mats: self.mats,
+            air: table(&rain.air),
+            ground: table(&rain.ground),
+            flux: [rain.per_m2_s, rain.per_m3, drips, settings.rock_sat],
+            bead: self.bead,
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -393,6 +482,9 @@ impl RainWorldPass {
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.water_view) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.wet_view) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(receiver.unwrap_or(&self.no_receiver)) },
+                wgpu::BindGroupEntry { binding: 7, resource: self.beads.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 8, resource: self.bead_start.as_entire_binding() },
             ],
         });
         pass.set_pipeline(&self.pipeline);

@@ -2016,6 +2016,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-ground"
+version = "1.1.0"
+dependencies = [
+ "bytemuck",
+ "naga",
+]
+
+[[package]]
 name = "foreplay-harness"
 version = "1.1.0"
 dependencies = [
@@ -2406,6 +2414,7 @@ name = "foreplay-soil"
 version = "1.1.0"
 dependencies = [
  "bytemuck",
+ "foreplay-ground",
  "foreplay-iguazu",
  "foreplay-lattice",
  "foreplay-quarry",
@@ -2442,6 +2451,7 @@ name = "foreplay-tessera-scatter"
 version = "1.1.0"
 dependencies = [
  "bytemuck",
+ "foreplay-quarry",
  "image",
  "pollster",
  "wgpu",

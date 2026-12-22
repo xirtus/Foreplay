@@ -108,14 +108,16 @@ impl<K: Ord> Ord for Timed<K> {
 /// Grows every front to `target`, freezing points at collisions according to `policy`.
 pub fn grow(fronts: &[Front], target: f64, policy: StopPolicy) -> Growth {
     let mut out = Growth::default();
-    let mut slots: BTreeMap<u32, Vec<(usize, usize)>> = BTreeMap::new();
+    // (owner, front, point), sorted
+    let mut slots: Vec<(u32, usize, usize)> =
+        Vec::with_capacity(fronts.iter().map(|f| f.pos.len()).sum());
     // (front, reflex corner) pairs that need contact tests
     let mut reflex: Vec<Vec<usize>> = Vec::with_capacity(fronts.len());
     for (fi, f) in fronts.iter().enumerate() {
         let n = f.pos.len();
         let mut r = Vec::new();
         for i in 0..n {
-            slots.entry(f.key[i]).or_default().push((fi, i));
+            slots.push((f.key[i], fi, i));
             let prev = (1..n)
                 .map(|k| f.pos[i] - f.pos[(i + n - k) % n])
                 .find(|d| d.length_squared() > 0.0);
@@ -130,6 +132,7 @@ pub fn grow(fronts: &[Front], target: f64, policy: StopPolicy) -> Growth {
         }
         reflex.push(r);
     }
+    slots.sort_unstable();
     let frozen_at = |frozen: &BTreeMap<u32, f64>, k: u32| frozen.get(&k).copied();
     let state = |frozen: &BTreeMap<u32, f64>, fi: usize, i: usize, t: f64| -> (DVec3, DVec3) {
         let f = &fronts[fi];
@@ -236,7 +239,11 @@ pub fn grow(fronts: &[Front], target: f64, policy: StopPolicy) -> Growth {
         };
         let stop: Vec<u32> = match policy {
             StopPolicy::Loop => f.key.clone(),
-            StopPolicy::All => slots.keys().copied().collect(),
+            StopPolicy::All => {
+                let mut all: Vec<u32> = slots.iter().map(|s| s.0).collect();
+                all.dedup();
+                all
+            }
             _ => owners.clone(),
         };
         out.events.push(FrontEvent {
@@ -256,7 +263,8 @@ pub fn grow(fronts: &[Front], target: f64, policy: StopPolicy) -> Growth {
             break;
         }
         for k in fresh {
-            for &(fi, i) in &slots[&k] {
+            let from = slots.partition_point(|s| s.0 < k);
+            for &(_, fi, i) in slots[from..].iter().take_while(|s| s.0 == k) {
                 let n = fronts[fi].pos.len();
                 for e in [i, (i + n - 1) % n] {
                     if let Some(t2) = collapse(&out.frozen, fi, e, t) {

@@ -17,7 +17,9 @@
 //! No engine or GPU dependency. [`WetMap`] is a top-down grid for a level; [`WET_LOOK_WGSL`]
 //! holds the matching shading functions.
 
+pub mod beads;
 pub mod map;
+pub use beads::BeadSheet;
 pub use map::WetMap;
 
 /// WGSL functions for the look of wet surfaces (`wet_albedo`, `wet_sheen`, `wet_film`).
@@ -135,6 +137,26 @@ impl Material {
         sheen: 0.6,
         pools: true,
     };
+    /// A mat of feather moss: holds millimetres of water between its leaves, wicks fast when
+    /// dry and stays damp for hours in the shade.
+    pub const MOSS: Material = Material {
+        name: "moss",
+        drain: 2.0e-6,
+        pore_m: 0.008,
+        soak_dry: 0.01,
+        soak_damp: 0.002,
+        glaze: 0.97,
+        glaze_drain: 0.08 / 60.0,
+        damp_tau: 14400.0,
+        seep: 0.0002,
+        seep_below: 0.0006,
+        film_hold: 0.0025,
+        evaporate: 2.0e-8,
+        dark_k: 10.0,
+        dark_full: 0.80,
+        sheen: 0.3,
+        pools: true,
+    };
     /// Rock and concrete: low porosity, darkens in its pores, a thin sheet with streaks.
     pub const STONE: Material = Material {
         name: "stone",
@@ -211,9 +233,16 @@ impl Material {
         sheen: 0.4,
         pools: false,
     };
-    pub const ALL: [Material; 6] = [
+    /// Manning roughness for water running over it: litter and grass hold a sheet back,
+    /// rock and paving let it go.
+    #[inline(always)]
+    pub fn roughness(&self) -> f32 {
+        if self.pore_m > 0.002 { 0.10 } else { 0.03 }
+    }
+    pub const ALL: [Material; 7] = [
         Material::SAND,
         Material::SOIL,
+        Material::MOSS,
         Material::STONE,
         Material::PAVEMENT,
         Material::LEAF,
@@ -300,6 +329,64 @@ impl Wet {
     pub fn runoff(&self, m: &Material) -> f32 {
         (self.film - m.film_hold).max(0.0)
     }
+}
+
+/// Water held by a tree canopy, per square metre of ground under it (Rutter et al. 1971):
+/// leaves fill up first, then drip faster the more they hold, and go on dripping after the
+/// rain has stopped. Nothing the leaves catch is lost except by evaporation.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Canopy {
+    /// Water on the leaves (m over the ground area).
+    pub store: f32,
+}
+
+impl Canopy {
+    /// What the leaves hold before they drip (m): about 1 mm for a closed broadleaf canopy.
+    pub const HOLD: f32 = 0.001;
+    /// Drip rate when just full (m/s; 0.0019 mm/min) and its growth per metre of extra water.
+    const DRIP: f32 = 0.0019e-3 / 60.0;
+    const GROWTH: f32 = 3700.0;
+
+    /// `rain` (m/s) falls on the canopy for `dt` seconds. Returns the drip rate (m/s).
+    pub fn step(&mut self, rain: f32, evaporate: f32, dt: f32) -> f32 {
+        let before = self.store;
+        let wet = before + rain.max(0.0) * dt;
+        let rate = |c: f32| {
+            if c <= Self::HOLD { 0.0 } else { Self::DRIP * libm::expf((Self::GROWTH * (c - Self::HOLD)).min(20.0)) }
+        };
+        // Backward Euler by bisection: stable for any step, never drips more than it holds.
+        let (mut lo, mut hi) = (0.0, wet);
+        for _ in 0..32 {
+            let mid = 0.5 * (lo + hi);
+            if mid + rate(mid) * dt > wet { hi = mid } else { lo = mid }
+        }
+        self.store = lo;
+        let drip = if rate(wet) <= 0.0 { 0.0 } else { (wet - lo) / dt.max(1e-6) };
+        if drip == 0.0 {
+            self.store = wet;
+        }
+        if rain <= 0.0 {
+            self.store = (self.store - evaporate * dt).max(0.0);
+        }
+        drip
+    }
+}
+
+/// Mean speed (m/s) of a sheet of water `h` metres deep running down slope `s` (rise over
+/// run): the exact laminar film (Nusselt 1916) while it is thin, Manning's law with
+/// roughness `n` once it is deep enough for the ground's roughness to rule.
+#[inline(always)]
+pub fn sheet_speed(h: f32, s: f32, n: f32) -> f32 {
+    if h <= 0.0 || s <= 0.0 {
+        return 0.0;
+    }
+    let sine = s / libm::sqrtf(1.0 + s * s);
+    let film = 9.81 * sine * h * h / (3.0 * 1.0e-6);
+    let rough = libm::cbrtf(h * h) * libm::sqrtf(sine) / n;
+    // On a smooth face the sheet stays laminar up to a Reynolds number of about 500; litter
+    // and grass (large `n`) drag on it at any depth.
+    let laminar_top = if n < 0.05 { 500.0e-6 / h } else { 0.0 };
+    film.min(rough.max(laminar_top))
 }
 
 /// Rain rate in mm/h to water arriving per second, in metres (1 mm/h = 1 kg/m^2/h).

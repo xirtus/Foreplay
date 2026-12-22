@@ -661,14 +661,16 @@
       "Mulch",
       "PieceRenderer",
       "LiveFloor",
-      "Throw"
+      "Throw",
+      "SoilMap"
     ],
     "used_by": [],
     "controls": {},
     "depends": [
       "wetness",
       "tessera-scatter",
-      "iguazu"
+      "iguazu",
+      "ground"
     ],
     "tags": [
       "sandbox",
@@ -833,6 +835,34 @@
     "docs": [],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "ground",
+    "name": "Shared ground map",
+    "category": "rendering",
+    "summary": "One map of what has happened to the ground: height change, loose soil, water in and on it, wear and living cover per cell. Simulations write it; materials, ground cover and particles read it, on the CPU or in WGSL. Each reader asks for the 32 x 32 tiles that changed since it last looked, so only news is uploaded.",
+    "status": "experimental",
+    "crate": "foreplay-ground",
+    "paths": [
+      "crates/foreplay-ground"
+    ],
+    "entry": [
+      "GroundMap",
+      "Cell",
+      "GROUND_WGSL"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "terrain",
+      "rendering",
+      "soil"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "foreplay_soil::map::SoilMap writes it from a Soil. The contract with Matsynth: a material is evaluated from its footprint and this state. Tests: cargo test -p foreplay-ground."
   },
   {
     "id": "harness-mcp",
@@ -2108,7 +2138,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "Bring your own LODs for thin cards (leaves, moss): edge-collapse simplification erodes them. Instances are 64 bytes (3x4 matrix rows, proto, seed, a, sat), vertices 36 bytes. Draw into your own colour + depth pass after encode_cull; ScatterRenderer::with_sun_shadows adds a shadow map that others can draw into; with_options writes a G-buffer. Plants must keep off rocks: demo_scene::Footprint is a signed distance to where rocks break the ground, checked by a test. Try: cargo run --release -p foreplay-tessera-scatter --features demo --bin scatter_demo (one million objects). GPU selection equals the CPU reference (test gpu_selection_equals_cpu_reference). Standalone public copy: https://github.com/xirtus/tessera (same files; keep the two in step)."
+    "notes": "Bring your own LODs for thin cards (leaves, moss): edge-collapse simplification erodes them. Instances are 64 bytes (3x4 matrix rows, proto, seed, a, sat), vertices 36 bytes. Draw into your own colour + depth pass after encode_cull; ScatterRenderer::with_sun_shadows adds a shadow map that others can draw into; with_options writes a G-buffer. A material may tilt `scatter_normal` for detail finer than the mesh. The demo's rocks are RockForge's (foreplay-quarry). Plants must keep off rocks: demo_scene::Footprint is a signed distance to where rocks break the ground, checked by a test. Try: cargo run --release -p foreplay-tessera-scatter --features demo --bin scatter_demo (one million objects). GPU selection equals the CPU reference (test gpu_selection_equals_cpu_reference). Standalone public copy: https://github.com/xirtus/tessera (same files; keep the two in step)."
   },
   {
     "id": "tessera",
@@ -2367,18 +2397,21 @@
     "id": "wetness",
     "name": "Wetness",
     "category": "weather",
-    "summary": "One wetness model for every surface, lifted from the wet sand: pore saturation (darkens early, grainy damp sheen) and a surface film (a real mirror that drains in seconds), per-material soak, drainage and drying for sand, soil, stone, pavement, leaves and bark, runoff into puddles, canopy shelter, and the matching WGSL look.",
+    "summary": "One wetness model for every surface, lifted from the wet sand: pore saturation (darkens early, grainy damp sheen) and a surface film (a real mirror that drains in seconds), per-material soak, drainage and drying for sand, soil, moss, stone, pavement, leaves and bark. Runoff at laminar-film and Manning speed fills puddles by volume, a canopy that goes on dripping after the rain, and BeadSheet: single drops on rock that grow, merge, cling by contact angle, let go, slide and leave streaks. With the matching WGSL look.",
     "status": "experimental",
     "crate": "foreplay-wetness",
     "paths": [
       "crates/foreplay-wetness/src/lib.rs",
       "crates/foreplay-wetness/src/map.rs",
+      "crates/foreplay-wetness/src/beads.rs",
       "crates/foreplay-wetness/shaders/wet_look.wgsl"
     ],
     "entry": [
       "Wet",
       "Material",
       "WetMap",
+      "Canopy",
+      "BeadSheet",
       "retention",
       "WET_LOOK_WGSL"
     ],
@@ -2396,7 +2429,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse). foreplay-sand moves onto it next."
+    "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse; RAIN_WET_LOOK holds the camera, RAIN_WET_CLIP films it). A level draws RECEIVER_FORMAT (foreplay-raindrops world.rs) so water knows each pixel's normal and material."
   },
   {
     "id": "wingsuit",

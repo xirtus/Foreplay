@@ -536,28 +536,26 @@ pub fn instance_copy(
 
     // ---- placement ----
     let reader = InstanceReader::new(pts, params.align_to_normal);
-    let mats: Vec<Option<DMat4>> = (0..pts.point_count)
+    let usable: Vec<bool> = (0..pts.point_count)
         .into_par_iter()
         .with_min_len(4096)
-        .map(|i| {
-            let m = reader.matrix(i);
-            m.is_finite().then_some(m)
-        })
+        .map(|i| reader.matrix(i).is_finite())
         .collect();
     let mut copies: Vec<(u32, u32)> = Vec::with_capacity(pts.point_count);
     for (i, pick) in picks.iter().enumerate() {
-        match (pick, mats[i]) {
+        match (pick, usable[i]) {
             (None, _) => {
                 report.unmatched += 1;
                 if report.unmatched_ids.len() < REPORT_ID_LIMIT {
                     report.unmatched_ids.push(i as u32);
                 }
             }
-            (_, None) => report.bad_transforms += 1,
+            (_, false) => report.bad_transforms += 1,
             (Some(v), _) => copies.push((i as u32, *v)),
         }
     }
-    let mat = |i: u32| mats[i as usize].unwrap_or(DMat4::IDENTITY);
+    // Worked out again where it is used: a million stored matrices cost more than that.
+    let mat = |i: u32| reader.matrix(i as usize);
     report.copies = copies.len();
     let mut used = vec![0usize; variants.len()];
     for c in &copies {
@@ -626,12 +624,16 @@ fn pack(
     mat: impl Fn(u32) -> DMat4 + Sync,
     report: &mut InstanceCopyReport,
 ) -> GeoDetail {
-    let made: Vec<(PackedGeoPayload, bool)> = copies
+    let sheared = std::sync::atomic::AtomicUsize::new(0);
+    let mut payloads: Vec<PackedGeoPayload> = copies
         .par_iter()
         .with_min_len(4096)
         .map(|&(i, v)| {
             let (s, q, t, clean) = split_matrix(mat(i));
-            let payload = PackedGeoPayload {
+            if !clean {
+                sheared.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            PackedGeoPayload {
                 kind,
                 label: variants[v as usize].name.clone(),
                 disk_path: None,
@@ -639,12 +641,15 @@ fn pack(
                 position: t.as_vec3().to_array(),
                 orient: q.as_quat().to_array(),
                 scale: s.as_vec3().to_array(),
-                geo: shared[v as usize].clone(),
-            };
-            (payload, clean)
+                geo: None,
+            }
         })
         .collect();
-    report.shear_dropped = made.iter().filter(|m| !m.1).count();
+    // On one thread: several would fight over the one reference count.
+    for (pay, (_, v)) in payloads.iter_mut().zip(copies) {
+        pay.geo.clone_from(&shared[*v as usize]);
+    }
+    report.shear_dropped = sheared.into_inner();
     let n = copies.len();
     let idx: Vec<u32> = copies.iter().map(|c| c.0).collect();
     let mut out = GeoDetail::new();
@@ -653,7 +658,7 @@ fn pack(
     out.primitives = (0..n as u32)
         .map(|packed_idx| GeoPrimKind::Packed { kind, packed_idx })
         .collect();
-    out.packed_payloads = made.into_iter().map(|m| m.0).collect();
+    out.packed_payloads = payloads;
     out.point_attrs.insert(
         "P".into(),
         AttrColumn::Vec3(PagedColumn::from_vec(
@@ -675,8 +680,13 @@ fn pack(
     );
     out.set_attr_interp_rule(AttrDomain::Primitive, "variant", AttrInterpRule::CopyParent);
     // Output point `k` is template point `idx[k]`.
+    let every = n == pts.point_count;
     for (name, col) in pts.point_attrs.iter().filter(|(n, _)| *n != "P") {
-        let col = import_column(&gather(col, &idx), &pts.interner, &mut out.interner);
+        let col = if every {
+            import_column(col, &pts.interner, &mut out.interner)
+        } else {
+            import_column(&gather(col, &idx), &pts.interner, &mut out.interner)
+        };
         out.set_attr_interp_rule(
             AttrDomain::Point,
             name,

@@ -22,11 +22,12 @@
 //!
 //! Licensed under `MPL-2.0`.
 
-use crate::geo_carry::{blank_like, import_column, merge_geo};
+use crate::geo_carry::{blank_like, merge_geo, write_range};
 use crate::geo_detail::{
     AttrColumn, AttrDomain, AttrInterpRule, AttrType, AttrValue, GeoDetail, GeoGroup, GeoPrimKind,
     GroupDomain,
 };
+use crate::geo_fingerprint::content_hash;
 use crate::sop_dag::{CookReport, MerkleHash, SopCache, SopDag, SopError, SopNodeId, SopOp};
 use crate::sop_manifest::CarriedData;
 use crate::sop_trace::TraceClock;
@@ -548,6 +549,8 @@ fn split(geo: &GeoDetail, over: &LoopOver) -> Result<Split, String> {
     }
 
     let by_point = domain == AttrDomain::Point;
+    let refs = crate::sop_kit::point_refs(geo);
+    let point_of = |v: usize| refs.get(v).copied().unwrap_or(0) as usize;
     let mut prim_owner = Vec::new();
     let mut point_owner = Vec::new();
     if by_point {
@@ -559,7 +562,7 @@ fn split(geo: &GeoDetail, over: &LoopOver) -> Result<Split, String> {
                 if r.is_empty() {
                     return NONE;
                 }
-                let first = geo.vertex_point_ref(r.start) as usize;
+                let first = point_of(r.start);
                 owner.get(first).copied().unwrap_or(NONE)
             })
             .collect();
@@ -574,7 +577,7 @@ fn split(geo: &GeoDetail, over: &LoopOver) -> Result<Split, String> {
         let mut holder = vec![NONE; geo.point_count];
         for (prim, &o) in geo.primitives.iter().zip(&prim_owner) {
             for v in vertex_range(prim) {
-                if let Some(h) = holder.get_mut(geo.vertex_point_ref(v) as usize)
+                if let Some(h) = holder.get_mut(point_of(v))
                     && *h == NONE
                 {
                     *h = o;
@@ -631,118 +634,185 @@ fn split(geo: &GeoDetail, over: &LoopOver) -> Result<Split, String> {
     })
 }
 
-/// Copies the listed elements, with the points they use, attributes and groups included.
-/// Element order is kept. Only the text the piece uses is copied, so equal pieces are equal
-/// whatever surrounds them.
-fn extract(geo: &GeoDetail, prims: &[u32], points: &[u32], loose: &[u32]) -> GeoDetail {
-    let mut out = GeoDetail::new();
-    let mut verts: Vec<u32> = Vec::new();
-    for &p in prims {
-        let mut prim = geo.primitives[p as usize];
-        let range = vertex_range(&prim);
-        match &mut prim {
-            GeoPrimKind::Polygon { vert_start, .. } | GeoPrimKind::Polyline { vert_start, .. } => {
-                *vert_start = verts.len() as u32;
+/// Copies elements out of one geometry, with the points they use, attributes and groups
+/// included. Element order is kept. Pieces hold the text they use first, so their text ids do
+/// not depend on their neighbours.
+struct Extractor<'a> {
+    geo: &'a GeoDetail,
+    refs: Vec<u32>,
+    /// Empty geometry with every column, rule and detail value of the source.
+    blank: GeoDetail,
+}
+
+impl<'a> Extractor<'a> {
+    fn new(geo: &'a GeoDetail) -> Self {
+        let mut blank = GeoDetail::new();
+        blank.detail_count = geo.detail_count;
+        blank.attr_interp_rules.clone_from(&geo.attr_interp_rules);
+        for domain in [AttrDomain::Point, AttrDomain::Vertex, AttrDomain::Primitive] {
+            for (name, src) in geo.domain_attrs(domain) {
+                // `insert` replaces the empty canonical columns.
+                blank
+                    .domain_attrs_mut(domain)
+                    .insert(name.clone(), blank_like(src, 0));
             }
-            GeoPrimKind::Packed { packed_idx, .. } => {
-                if let Some(payload) = geo.packed_payloads.get(*packed_idx as usize) {
-                    *packed_idx = out.packed_payloads.len() as u32;
-                    out.packed_payloads.push(payload.clone());
-                }
-            }
-            GeoPrimKind::Vdb { volume_idx } => {
-                if let Some(vol) = geo.vdb_volumes.get(*volume_idx as usize) {
-                    *volume_idx = out.vdb_volumes.len() as u32;
-                    out.vdb_volumes.push(Arc::clone(vol));
+        }
+        Self {
+            geo,
+            refs: crate::sop_kit::point_refs(geo),
+            blank,
+        }
+    }
+
+    /// Hash of what all pieces have in common.
+    fn schema_hash(&self) -> MerkleHash {
+        let mut all = self.blank.clone();
+        self.finish_detail(&mut all);
+        let edges = u8::from(!self.geo.edge_table.is_empty());
+        content_hash(&all).combine(&MerkleHash::from_bytes(&[edges]))
+    }
+
+    fn finish_detail(&self, out: &mut GeoDetail) {
+        if self.geo.detail_attrs.is_empty() {
+            return;
+        }
+        let text = self.geo.interner.remap_into(&mut out.interner);
+        for (name, src) in &self.geo.detail_attrs {
+            let mut col = blank_like(src, src.len());
+            write_range(&mut col, 0, src, src.len(), &text);
+            match out.detail_attrs.get_mut(name) {
+                Some(old) => *old = col,
+                None => {
+                    out.detail_attrs.insert(name.clone(), col);
                 }
             }
         }
-        out.primitives.push(prim);
-        verts.extend(range.map(|v| v as u32));
     }
-    let mut pts: Vec<u32> = points.to_vec();
-    pts.extend(verts.iter().map(|&v| geo.vertex_point_ref(v as usize)));
-    pts.extend(loose.iter().flat_map(|&e| geo.loose_edges[e as usize]));
-    pts.sort_unstable();
-    pts.dedup();
-    let local = |p: u32| pts.binary_search(&p).map_or(0, |i| i as u32);
-    out.point_count = pts.len();
-    out.vertex_count = verts.len();
-    out.prim_count = prims.len();
-    out.detail_count = geo.detail_count;
-    out.loose_edges = loose
-        .iter()
-        .map(|&e| geo.loose_edges[e as usize].map(local))
-        .collect();
 
-    for (domain, items) in [
-        (AttrDomain::Point, pts.as_slice()),
-        (AttrDomain::Vertex, verts.as_slice()),
-        (AttrDomain::Primitive, prims),
-    ] {
-        for (name, src) in geo.domain_attrs(domain) {
-            let mut dst = blank_like(src, items.len());
-            match (&mut dst, src) {
-                (AttrColumn::InternedStr(d), AttrColumn::InternedStr(s)) => {
-                    for (i, &e) in items.iter().enumerate() {
-                        let text = geo.interner.resolve(s.get_or_default(e as usize));
-                        d.set(i, out.interner.intern(text));
+    /// The listed elements. The edge table is left to [`Self::finish_edges`].
+    fn elements(&self, prims: &[u32], points: &[u32], loose: &[u32]) -> (GeoDetail, Vec<u32>) {
+        let geo = self.geo;
+        let mut out = self.blank.clone();
+        let mut verts: Vec<u32> = Vec::new();
+        out.primitives.reserve_exact(prims.len());
+        for &p in prims {
+            let mut prim = geo.primitives[p as usize];
+            let range = vertex_range(&prim);
+            match &mut prim {
+                GeoPrimKind::Polygon { vert_start, .. }
+                | GeoPrimKind::Polyline { vert_start, .. } => {
+                    *vert_start = verts.len() as u32;
+                }
+                GeoPrimKind::Packed { packed_idx, .. } => {
+                    if let Some(payload) = geo.packed_payloads.get(*packed_idx as usize) {
+                        *packed_idx = out.packed_payloads.len() as u32;
+                        out.packed_payloads.push(payload.clone());
                     }
                 }
-                (AttrColumn::U32(d), AttrColumn::U32(s))
-                    if domain == AttrDomain::Vertex && name == "point_ref" =>
+                GeoPrimKind::Vdb { volume_idx } => {
+                    if let Some(vol) = geo.vdb_volumes.get(*volume_idx as usize) {
+                        *volume_idx = out.vdb_volumes.len() as u32;
+                        out.vdb_volumes.push(Arc::clone(vol));
+                    }
+                }
+            }
+            out.primitives.push(prim);
+            verts.extend(range.map(|v| v as u32));
+        }
+        let point_of = |v: u32| self.refs.get(v as usize).copied().unwrap_or(0);
+        let mut pts: Vec<u32> = points.to_vec();
+        pts.extend(verts.iter().map(|&v| point_of(v)));
+        pts.extend(loose.iter().flat_map(|&e| geo.loose_edges[e as usize]));
+        pts.sort_unstable();
+        pts.dedup();
+        let local = |p: u32| pts.binary_search(&p).map_or(0, |i| i as u32);
+        out.point_count = pts.len();
+        out.vertex_count = verts.len();
+        out.prim_count = prims.len();
+        out.loose_edges = loose
+            .iter()
+            .map(|&e| geo.loose_edges[e as usize].map(local))
+            .collect();
+
+        for (domain, items) in [
+            (AttrDomain::Point, pts.as_slice()),
+            (AttrDomain::Vertex, verts.as_slice()),
+            (AttrDomain::Primitive, prims),
+        ] {
+            let n = items.len();
+            let from = geo.domain_attrs(domain);
+            let GeoDetail {
+                point_attrs,
+                vertex_attrs,
+                prim_attrs,
+                interner,
+                ..
+            } = &mut out;
+            let to = match domain {
+                AttrDomain::Point => point_attrs,
+                AttrDomain::Vertex => vertex_attrs,
+                _ => prim_attrs,
+            };
+            for (name, dst) in to {
+                dst.resize(n);
+                match (&mut *dst, from.get(name)) {
+                    (AttrColumn::InternedStr(d), Some(AttrColumn::InternedStr(s))) => {
+                        for (i, &e) in items.iter().enumerate() {
+                            let text = geo.interner.resolve(s.get_or_default(e as usize));
+                            d.set(i, interner.intern(text));
+                        }
+                    }
+                    (AttrColumn::U32(d), Some(AttrColumn::U32(s)))
+                        if domain == AttrDomain::Vertex && name == "point_ref" =>
+                    {
+                        let ids: Vec<u32> = items
+                            .iter()
+                            .map(|&e| local(s.get_or_default(e as usize)))
+                            .collect();
+                        d.write_run(0, n, |i| ids[i]);
+                    }
+                    (_, Some(src)) => dst.copy_run(0, src, n, |i| items[i] as usize),
+                    _ => {}
+                }
+            }
+        }
+        self.finish_detail(&mut out);
+
+        for (from, to, domain, items) in [
+            (
+                &geo.point_groups,
+                &mut out.point_groups,
+                GroupDomain::Point,
+                pts.as_slice(),
+            ),
+            (
+                &geo.prim_groups,
+                &mut out.prim_groups,
+                GroupDomain::Prim,
+                prims,
+            ),
+        ] {
+            for (name, src) in from {
+                let mut g = GeoGroup::new(domain, items.len());
+                for (i, _) in items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| src.contains(**e as usize))
                 {
-                    for (i, &e) in items.iter().enumerate() {
-                        d.set(i, local(s.get_or_default(e as usize)));
-                    }
+                    g.set(i, true);
                 }
-                _ => {
-                    for (i, &e) in items.iter().enumerate() {
-                        dst.copy_from(i, src, e as usize);
-                    }
-                }
+                to.insert(name.clone(), g);
             }
-            // `insert` replaces the empty canonical columns.
-            out.domain_attrs_mut(domain).insert(name.clone(), dst);
         }
-        let len = items.len();
-        for col in out.domain_attrs_mut(domain).values_mut() {
-            col.resize(len);
-        }
+        (out, pts)
     }
-    for (name, src) in &geo.detail_attrs {
-        let col = import_column(src, &geo.interner, &mut out.interner);
-        out.detail_attrs.insert(name.clone(), col);
-    }
-    out.attr_interp_rules.clone_from(&geo.attr_interp_rules);
 
-    for (from, to, domain, items) in [
-        (
-            &geo.point_groups,
-            &mut out.point_groups,
-            GroupDomain::Point,
-            pts.as_slice(),
-        ),
-        (
-            &geo.prim_groups,
-            &mut out.prim_groups,
-            GroupDomain::Prim,
-            prims,
-        ),
-    ] {
-        for (name, src) in from {
-            let mut g = GeoGroup::new(domain, items.len());
-            for (i, _) in items
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| src.contains(**e as usize))
-            {
-                g.set(i, true);
-            }
-            to.insert(name.clone(), g);
+    /// Edge table and edge groups; `pts` are the source points of the piece.
+    fn finish_edges(&self, out: &mut GeoDetail, pts: &[u32]) {
+        let geo = self.geo;
+        if geo.edge_table.is_empty() {
+            return;
         }
-    }
-    if !geo.edge_table.is_empty() {
         out.rebuild_edge_table();
         for (name, src) in &geo.edge_groups {
             let mut g = GeoGroup::new(GroupDomain::Edge, out.edge_table.len());
@@ -759,6 +829,12 @@ fn extract(geo: &GeoDetail, prims: &[u32], points: &[u32], loose: &[u32]) -> Geo
             out.edge_groups.insert(name.clone(), g);
         }
     }
+}
+
+fn extract(geo: &GeoDetail, prims: &[u32], points: &[u32], loose: &[u32]) -> GeoDetail {
+    let from = Extractor::new(geo);
+    let (mut out, pts) = from.elements(prims, points, loose);
+    from.finish_edges(&mut out, &pts);
     out
 }
 
@@ -798,6 +874,7 @@ struct Body<'a> {
     reads_piece: bool,
     reads_last: bool,
     reads_meta: bool,
+    passes: bool,
     /// Geometry per body port; varying ports hold an empty stand-in.
     fixed: Vec<Arc<GeoDetail>>,
     /// Holds the results of body nodes that are the same in every iteration.
@@ -844,6 +921,7 @@ impl<'a> Body<'a> {
             reads_piece: false,
             reads_last: false,
             reads_meta: false,
+            passes: false,
             fixed: vec![empty; p.ports.len()],
             warm: SopCache::new(),
             key: MerkleHash::from_bytes(b"foreach-iteration-1")
@@ -917,6 +995,7 @@ impl<'a> Body<'a> {
                 .cook_node_into_report(id, &mut body.warm, &body.fixed, ctx, &mut report)
                 .map_err(|e| fail(format!("in the body: {e}")))?;
         }
+        body.passes = body.passes_piece();
         Ok(body)
     }
 
@@ -939,9 +1018,22 @@ impl<'a> Body<'a> {
         key
     }
 
+    /// Whether the body hands its piece on as it is.
+    fn passes_piece(&self) -> bool {
+        let node = self.p.body.get_node(self.display);
+        node.is_some_and(|n| {
+            !n.flags.bypass
+                && !n.flags.lock
+                && matches!(&n.op, SopOp::InputPort { port_index }
+                    if self.p.ports.get(*port_index) == Some(&LoopPort::Piece))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn run(
         &self,
         piece: &Arc<GeoDetail>,
+        piece_hash: Option<MerkleHash>,
         last: &Arc<GeoDetail>,
         index: u32,
         count: u32,
@@ -957,6 +1049,17 @@ impl<'a> Body<'a> {
                 nodes: 0,
                 nanos: 0,
             };
+        }
+        if self.passes {
+            return Turn {
+                result: Ok(Arc::clone(piece)),
+                nodes: 1,
+                nanos: clock.elapsed_ns().saturating_sub(begun),
+            };
+        }
+        let mut warm = self.warm.clone();
+        if let Some(hash) = piece_hash {
+            warm.remember_hash(piece, hash);
         }
         let mut ports = self.fixed.clone();
         for (slot, port) in ports.iter_mut().zip(&self.p.ports) {
@@ -987,7 +1090,7 @@ impl<'a> Body<'a> {
             .body
             .cook_node_into_report(
                 self.display,
-                &mut self.warm.clone(),
+                &mut warm,
                 &ports,
                 own_ctx.as_ref().unwrap_or(self.ctx),
                 &mut report,
@@ -1079,20 +1182,16 @@ pub(crate) fn cook_foreach(
         _ => LoopValue::Id(i64::from(i)),
     };
     let nothing = Arc::new(GeoDetail::new());
-    let piece_of = |i: u32| match &split_up {
-        // A piece nobody looks at is not built.
-        Some(s) if body.reads_piece || p.on_error == LoopOnError::KeepSource => {
-            let k = i as usize;
-            Arc::new(extract(
-                &source,
-                s.prims.of(k),
-                s.points.of(k),
-                s.loose.of(k),
-            ))
-        }
-        Some(_) => Arc::clone(&nothing),
-        None => Arc::clone(&source),
-    };
+    let held = Arc::clone(&source);
+    let from = split_up.as_ref().map(|s| (s, Extractor::new(&held)));
+    let schema = from
+        .as_ref()
+        .filter(|_| body.reads_piece)
+        .map(|(_, e)| e.schema_hash());
+    // With edge groups a piece is not described before its edges are done.
+    let edges_first = !source.edge_groups.is_empty();
+    // A piece nobody looks at is not built.
+    let wants_piece = body.reads_piece || p.on_error == LoopOnError::KeepSource;
 
     let mut last = match p.start {
         LoopStart::Input => Arc::clone(&source),
@@ -1101,6 +1200,15 @@ pub(crate) fn cook_foreach(
     let sequential = body.reads_last || p.stop.is_some();
     let mut report = LoopReport::default();
     let mut results: Vec<Arc<GeoDetail>> = Vec::new();
+    struct Job {
+        index: u32,
+        value: LoopValue,
+        piece: Arc<GeoDetail>,
+        piece_hash: Option<MerkleHash>,
+        /// Source points of a piece whose edge table is still to be built.
+        open_edges: Option<Vec<u32>>,
+        key: MerkleHash,
+    }
     let mut elements = 0u64;
     let mut ran = false;
     for chunk in order.chunks(if sequential { 1 } else { CHUNK }) {
@@ -1112,29 +1220,74 @@ pub(crate) fn cook_foreach(
         }
         let whole_hash = (split_up.is_none() && body.reads_piece).then(|| cache.geo_hash(&source));
         let last_hash = body.reads_last.then(|| cache.geo_hash(&last));
-        let jobs: Vec<(u32, LoopValue, Arc<GeoDetail>, MerkleHash)> = chunk
+        let jobs: Vec<Job> = chunk
             .par_iter()
-            .map(|&i| {
-                let (value, piece) = (value_of(i), piece_of(i));
-                let piece_hash = body.reads_piece.then(|| {
-                    whole_hash.unwrap_or_else(|| crate::geo_fingerprint::content_hash(&piece))
-                });
-                let key = body.turn_key(piece_hash, last_hash, i, count, &value);
-                (i, value, piece, key)
+            .with_min_len(4)
+            .map(|&index| {
+                let value = value_of(index);
+                let (mut piece, mut piece_hash, mut open_edges) =
+                    (Arc::clone(&nothing), whole_hash, None);
+                match &from {
+                    None => piece = Arc::clone(&source),
+                    Some((s, e)) if wants_piece => {
+                        let k = index as usize;
+                        let (mut geo, pts) =
+                            e.elements(s.prims.of(k), s.points.of(k), s.loose.of(k));
+                        if edges_first {
+                            e.finish_edges(&mut geo, &pts);
+                        } else {
+                            open_edges = Some(pts);
+                        }
+                        piece_hash =
+                            schema.map(|schema| crate::geo_fingerprint::piece_hash(&geo, schema));
+                        piece = Arc::new(geo);
+                    }
+                    Some(_) => {}
+                }
+                let key = body.turn_key(piece_hash, last_hash, index, count, &value);
+                Job {
+                    index,
+                    value,
+                    piece,
+                    piece_hash,
+                    open_edges,
+                    key,
+                }
             })
             .collect();
-        let known: Vec<Option<Arc<GeoDetail>>> = jobs.iter().map(|job| cache.get(&job.3)).collect();
-        let turns: Vec<Option<Turn>> = jobs
-            .par_iter()
+        let known: Vec<Option<Arc<GeoDetail>>> = jobs.iter().map(|j| cache.get(&j.key)).collect();
+        let turns: Vec<(Job, Option<Turn>)> = jobs
+            .into_par_iter()
             .zip(&known)
-            .with_max_len(16)
-            .map(|((i, value, piece, _), known)| {
-                known
-                    .is_none()
-                    .then(|| body.run(piece, &last, *i, count, value, &clock))
+            .with_min_len(if body.passes { 64 } else { 1 })
+            .with_max_len(if body.passes { CHUNK } else { 16 })
+            .map(|(mut job, known)| {
+                if known.is_some() {
+                    return (job, None);
+                }
+                if let (Some(pts), Some((_, e))) = (job.open_edges.take(), &from) {
+                    e.finish_edges(Arc::make_mut(&mut job.piece), &pts);
+                }
+                let turn = body.run(
+                    &job.piece,
+                    job.piece_hash,
+                    &last,
+                    job.index,
+                    count,
+                    &job.value,
+                    &clock,
+                );
+                (job, Some(turn))
             })
             .collect();
-        for (((i, value, piece, key), known), turn) in jobs.into_iter().zip(known).zip(turns) {
+        for ((job, turn), known) in turns.into_iter().zip(known) {
+            let Job {
+                index: i,
+                value,
+                piece,
+                key,
+                ..
+            } = job;
             let cached = known.is_some();
             let mut error = None;
             let mut nanos = 0;
@@ -1212,6 +1365,7 @@ pub(crate) fn cook_foreach(
     if p.gather == LoopGather::Last {
         return Ok((Arc::unwrap_or_clone(last), report));
     }
+    drop(from);
     let rest = split_up
         .and_then(|s| s.rest)
         .filter(|_| p.only.is_none())
@@ -1225,6 +1379,7 @@ pub(crate) fn cook_foreach(
         AttrDomain::Detail,
     ] {
         for name in merged.domain_attrs(domain).keys() {
+            // Canonical columns are on every part, so this rarely looks far.
             if !parts
                 .iter()
                 .any(|g| g.domain_attrs(domain).contains_key(name))

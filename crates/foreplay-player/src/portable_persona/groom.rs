@@ -141,6 +141,13 @@ pub(super) struct PortableGroom {
     /// Persisted G5-4 contact-correction receipt (from the document's
     /// GroomReceipt) applied to the sampled strands before the world transform.
     contact_correction: Option<ContactCorrectionReceipt>,
+    /// Rest-pose hair-on-head contact offsets for every source curve. When
+    /// present it replaces the receipt's sampled hair/root offsets.
+    hair_contact: super::hair_contact::HairContact,
+    /// Extra full-length strands at the hairline, parting and front.
+    hair_fill: super::hair_fill::HairFill,
+    /// Rest-pose roots of every curve and extra strand, for the scalp paint.
+    rest_roots: Vec<Vec3>,
     /// (hair point offsets, root offsets) applied by the last prepared draw.
     contact_correction_applied: Mutex<Option<(usize, usize)>>,
     /// Budget of the last emitted contact-correction log line.
@@ -176,15 +183,29 @@ impl PortableGroom {
             .map(|t| [t[0], t[1], t[2]])
             .collect();
         let face_hair = super::face_hair::FaceHair::new(&positions, &faces, &eye_edge);
-        let rest = source
+        let mut rest = source
             .strands_at_pose(&positions, AUTHORED_GROOM_ALL_CURVES)
             .map_err(|error| error.to_string())?;
-        let hairline_edges = super::hairline_fuzz::edge_strands(
-            &rest
-                .iter()
-                .map(|strand| strand.root_pos)
-                .collect::<Vec<_>>(),
-        );
+        let skin = super::hair_contact::enabled()
+            .then(|| super::hair_contact::Skin::new(&positions, &faces))
+            .flatten();
+        let hair_contact = skin.as_ref().map_or_else(Default::default, |skin| {
+            super::hair_contact::HairContact::solve(&rest, skin)
+        });
+        hair_contact.apply(&mut rest, source.curve_count());
+        let hair_fill = if super::hair_fill::enabled() {
+            super::hair_fill::HairFill::new(&rest, |strand| {
+                if let Some(skin) = &skin {
+                    super::hair_contact::settle(skin, strand);
+                }
+            })
+        } else {
+            Default::default()
+        };
+        let copies = hair_fill.grow(&rest, source.curve_count());
+        rest.extend(copies);
+        let rest_roots: Vec<Vec3> = rest.iter().map(|strand| strand.root_pos).collect();
+        let hairline_edges = super::hairline_fuzz::edge_strands(&rest_roots);
         let (strand_budget, look) = player_groom_defaults(
             player_authored_groom_legacy(),
             player_authored_groom_round12(),
@@ -208,6 +229,9 @@ impl PortableGroom {
             lod_tier: PersonaLodTier::HeroLod0,
             lod_budgets,
             contact_correction: None,
+            hair_contact,
+            hair_fill,
+            rest_roots,
             contact_correction_applied: Mutex::new(None),
             contact_correction_logged_budget: Mutex::new(None),
             look: look_with_env_overrides(look),
@@ -224,7 +248,7 @@ impl PortableGroom {
         &self,
         head: &mut super::PersonaDraw,
     ) -> Option<super::scalp_underlay::UnderlayReport> {
-        super::scalp_underlay::apply(head, self.scalp, &self.source, &self.look)
+        super::scalp_underlay::apply(head, self.scalp, &self.rest_roots, &self.look)
     }
 
     /// Attach a persisted G5-4 contact-correction receipt to the authored-groom
@@ -333,7 +357,16 @@ impl PortableGroom {
             .source
             .strands_at_pose(&positions, self.strand_budget)
             .map_err(|error| error.to_string())?;
-        if let Some(contact_correction) = &self.contact_correction {
+        if !self.hair_contact.is_empty() {
+            let applied = self
+                .hair_contact
+                .apply(&mut strands, self.source.curve_count());
+            if self.contact_correction.is_some()
+                && let Ok(mut slot) = self.contact_correction_applied.lock()
+            {
+                *slot = Some(applied);
+            }
+        } else if let Some(contact_correction) = &self.contact_correction {
             let (hair_applied, roots_applied) = contact_correction
                 .apply_to_sampled_strands(&mut strands, self.source.curve_count())
                 .map_err(|error| error.to_string())?;
@@ -351,7 +384,11 @@ impl PortableGroom {
                 *logged = Some(self.strand_budget);
             }
         }
-        // Hairline fuzz on the Hero tier, where strand i is curve i.
+        let sampled = strands.len();
+        let copies = self.hair_fill.grow(&strands, self.source.curve_count());
+        strands.extend(copies);
+        let filled = strands.len();
+        // Hairline fuzz on the Hero tier, where the strand order matches the rest pose.
         if self.strand_budget >= self.source.curve_count() && super::hairline_fuzz::enabled() {
             let parents: Vec<_> = self
                 .hairline_edges
@@ -360,6 +397,14 @@ impl PortableGroom {
                 .collect();
             let fuzz = super::hairline_fuzz::grow(&parents, 0x4a1f_11e5);
             strands.extend(fuzz);
+        }
+        // Close up, round the bends of the front and crown hair.
+        if self.strand_budget >= self.source.curve_count() {
+            for (index, strand) in strands[..filled].iter_mut().enumerate() {
+                if index >= sampled || self.hair_fill.covers(index) {
+                    *strand = super::hair_fill::rounded(strand);
+                }
+            }
         }
         // Brows and lashes on every tier but the far impostor.
         if self.lod_tier != PersonaLodTier::ImpostorLod3 && super::face_hair::enabled() {
@@ -593,7 +638,7 @@ mod tests {
         assert_eq!(budget, 68_005);
         assert_eq!(look, AuthoredGroomLook::THICK);
         assert!((look.roughness_longitudinal - 0.25).abs() < 1e-6);
-        assert!((look.specular_scale - 0.08).abs() < 1e-6);
+        assert!((look.specular_scale - 0.03).abs() < 1e-6);
         assert!((look.roughness_azimuthal - 0.75).abs() < 1e-6);
         assert!((look.pheomelanin_redness - 0.60).abs() < 1e-6);
         assert_eq!(look.tint_rgb, [1.0, 0.85, 0.72]);

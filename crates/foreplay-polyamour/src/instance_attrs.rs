@@ -288,7 +288,17 @@ pub(crate) fn transform_geo(geo: &mut GeoDetail, m: DMat4, extra: &[String]) -> 
 /// Reads the placement attributes of a point cloud (see the module docs).
 #[derive(Debug)]
 pub struct InstanceReader<'a> {
-    geo: &'a GeoDetail,
+    position: Option<&'a AttrColumn>,
+    /// Columns of [`PLACEMENT_NAMES`] after `P`.
+    orient: Option<&'a AttrColumn>,
+    normal: Option<&'a AttrColumn>,
+    up: Option<&'a AttrColumn>,
+    rot: Option<&'a AttrColumn>,
+    pscale: Option<&'a AttrColumn>,
+    scale: Option<&'a AttrColumn>,
+    trans: Option<&'a AttrColumn>,
+    pivot: Option<&'a AttrColumn>,
+    transform: Option<&'a AttrColumn>,
     /// Turn the prototype toward `N` when a point has no `orient`.
     pub align_to_normal: bool,
 }
@@ -296,21 +306,31 @@ pub struct InstanceReader<'a> {
 impl<'a> InstanceReader<'a> {
     #[must_use]
     pub fn new(geo: &'a GeoDetail, align_to_normal: bool) -> Self {
+        let col = |name: &str| geo.point_attrs.get(name);
         Self {
-            geo,
+            position: col("P"),
+            orient: col("orient"),
+            normal: col("N"),
+            up: col("up"),
+            rot: col("rot"),
+            pscale: col("pscale"),
+            scale: col("scale"),
+            trans: col("trans"),
+            pivot: col("pivot"),
+            transform: col("transform"),
             align_to_normal,
         }
     }
 
-    fn v3(&self, name: &str, i: usize) -> Option<DVec3> {
-        match self.geo.point_attrs.get(name)? {
+    fn v3(col: Option<&AttrColumn>, i: usize) -> Option<DVec3> {
+        match col? {
             AttrColumn::Vec3(c) => c.get(i).map(|v| Vec3::from_array(v).as_dvec3()),
             _ => None,
         }
     }
 
-    fn quat(&self, name: &str, i: usize) -> Option<DQuat> {
-        match self.geo.point_attrs.get(name)? {
+    fn quat(col: Option<&AttrColumn>, i: usize) -> Option<DQuat> {
+        match col? {
             AttrColumn::Quat(c) | AttrColumn::Vec4(c) => {
                 let q = Quat::from_array(c.get(i)?).as_dquat();
                 Some(if q.length_squared() > 1e-12 {
@@ -339,28 +359,30 @@ impl<'a> InstanceReader<'a> {
     /// Matrix that places a prototype on point `i`.
     #[must_use]
     pub fn matrix(&self, i: usize) -> DMat4 {
-        let at = self.geo.point_position(i).as_dvec3() + self.v3("trans", i).unwrap_or(DVec3::ZERO);
-        let back = DMat4::from_translation(-self.v3("pivot", i).unwrap_or(DVec3::ZERO));
-        if let Some(AttrColumn::Mat4(c)) = self.geo.point_attrs.get("transform")
+        let at = Self::v3(self.position, i).unwrap_or(DVec3::ZERO)
+            + Self::v3(self.trans, i).unwrap_or(DVec3::ZERO);
+        let back = DMat4::from_translation(-Self::v3(self.pivot, i).unwrap_or(DVec3::ZERO));
+        if let Some(AttrColumn::Mat4(c)) = self.transform
             && let Some(m) = c.get(i)
         {
             let m = DMat4::from_cols_array(&m.map(f64::from));
             return DMat4::from_translation(at) * m * back;
         }
-        let rotation = self.quat("orient", i).unwrap_or_else(|| {
+        let rotation = Self::quat(self.orient, i).unwrap_or_else(|| {
             if self.align_to_normal {
-                Self::frame(self.v3("N", i).unwrap_or(DVec3::Y), self.v3("up", i))
+                Self::frame(
+                    Self::v3(self.normal, i).unwrap_or(DVec3::Y),
+                    Self::v3(self.up, i),
+                )
             } else {
                 DQuat::IDENTITY
             }
-        }) * self.quat("rot", i).unwrap_or(DQuat::IDENTITY);
+        }) * Self::quat(self.rot, i).unwrap_or(DQuat::IDENTITY);
         let uniform = self
-            .geo
-            .point_attrs
-            .get("pscale")
+            .pscale
             .and_then(|c| crate::sop_kit::number(c, i))
             .unwrap_or(1.0);
-        let scale = self.v3("scale", i).unwrap_or(DVec3::ONE) * uniform;
+        let scale = Self::v3(self.scale, i).unwrap_or(DVec3::ONE) * uniform;
         DMat4::from_scale_rotation_translation(scale, rotation, at) * back
     }
 }
