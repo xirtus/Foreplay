@@ -175,10 +175,12 @@ fn play(
             .save(format!("{dir}/play_{name}.png"))?;
         let p = b.play();
         println!(
-            "{name}: hands {:.0} g, spade {:.1} kg, bucket {:.1} kg, missing {:.3} kg",
+            "{name}: hands {:.0} g, spade {:.1} kg, bucket {:.1} kg, ball {:.1} kg, built {:.1} kg, missing {:.3} kg",
             p.arms.kg * 1e3,
             p.spade.kg,
             p.bucket.kg,
+            p.rolling.r.kg,
+            p.st.s.built(),
             p.missing()
         );
     }

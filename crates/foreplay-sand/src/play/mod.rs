@@ -16,6 +16,7 @@ pub mod game;
 pub mod glove;
 pub mod person;
 pub mod player;
+pub mod roll;
 pub mod show;
 pub mod slurry;
 pub mod solids;
@@ -60,6 +61,8 @@ pub struct Play {
     pub spade: tools::Spade,
     pub bucket: tools::Bucket,
     pub flag: tools::Flag,
+    /// a big ball rolled over damp sand
+    pub rolling: roll::Rolling,
     pub balls: balls::Balls,
     pub arms: arms::Arms,
     pub body: body::Body,
@@ -101,6 +104,7 @@ impl Play {
             spade: tools::Spade::new(&mut st),
             bucket: tools::Bucket::new(&mut st),
             flag: tools::Flag::new(&mut st),
+            rolling: roll::Rolling::new(&mut st),
             balls: Default::default(),
             arms: arms::Arms::new(&mut st, near),
             body: body::Body::new(&mut st, far),
@@ -162,6 +166,7 @@ impl Play {
         }
         let st = &mut self.st;
         self.flag.hide(st);
+        self.rolling.clear(st);
         self.spade.take(st);
         self.spade.show(st, false);
         self.bucket.take(st);
@@ -372,6 +377,7 @@ impl Play {
     fn mesh(&mut self) {
         let st = &mut self.st;
         self.castle.sync(st, 8);
+        self.rolling.sync(st);
         for (i, n) in self.flowing.into_iter().enumerate() {
             let some = st.s.mpm_skin(i) > 0;
             let n = st.c.node(n);
