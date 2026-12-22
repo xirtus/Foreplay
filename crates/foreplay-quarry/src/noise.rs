@@ -47,7 +47,7 @@ impl Rng {
     }
 }
 
-fn hash(x: i32, y: i32, z: i32) -> u32 {
+pub(crate) fn hash(x: i32, y: i32, z: i32) -> u32 {
     let mut h = (x as u32)
         .wrapping_mul(0x8DA6_B343)
         .wrapping_add((y as u32).wrapping_mul(0xD816_3841))

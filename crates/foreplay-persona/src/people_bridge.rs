@@ -24,7 +24,8 @@ use crate::shape_space::{
 use bevy_math::Vec3;
 use foreplay_people::basis::{Basis, HeadSculpts, SparseBlock};
 use foreplay_people::person::Rng;
-use foreplay_people::{Person, PersonRecipe};
+use foreplay_people::scan_face::SCAN_EXPRESSIONS;
+use foreplay_people::{Person, PersonRecipe, ScanExpression, ScanFaces};
 use std::sync::OnceLock;
 
 fn v3(p: [f32; 3]) -> Vec3 {
@@ -43,38 +44,42 @@ fn block(kind: ShapeBlockKind, b: &SparseBlock) -> SparseShapeBlock {
     }
 }
 
-/// The CC0 head sculpts carried onto another MHR mesh of the same mean head
-/// (lod0's 73k-vertex face), as offsets in metres per vertex of `mean`
-/// (metres, with its triangles). Each vertex blends the offsets of the nearest
-/// lod1 vertices that face the same way, so the two lips and the two lids,
-/// which touch but face each other, never pull on one another.
-#[must_use]
-pub fn cc0_head_offsets(mean: &[Vec3], faces: &[[u32; 3]], sex: f32) -> Vec<Vec3> {
-    const CELL: f32 = 0.01;
-    let base = &Basis::builtin().base;
-    let mut off = vec![[0.0_f32; 3]; base.len()];
-    HeadSculpts::builtin().add_into(&mut off, sex, 1.0);
-    let coarse: Vec<Vec3> = base.iter().map(|&p| v3(p)).collect();
-    let coarse_n = vertex_normals(&coarse, &shape_space().faces);
-    let fine_n = vertex_normals(mean, faces);
-    let key = |p: Vec3| (p / CELL).floor().as_ivec3();
-    let mut grid: std::collections::HashMap<bevy_math::IVec3, Vec<usize>> =
-        std::collections::HashMap::new();
-    for (i, p) in base.iter().enumerate().filter(|(_, p)| p[1] > 1.35) {
-        grid.entry(key(v3(*p))).or_default().push(i);
-    }
-    mean.iter()
-        .zip(&fine_n)
-        .map(|(&p, &n)| {
+/// Carries head shapes from the people basis (lod1) to another MHR mesh of the
+/// same mean head, such as lod0's 73k-vertex face. Each vertex blends the
+/// nearest lod1 vertices that face the same way, so the two lips and the two
+/// lids, which touch but face each other, never pull on one another.
+#[derive(Clone, Debug)]
+pub struct HeadCarry {
+    /// Lod1 vertices and weights for each vertex of the other mesh.
+    from: Vec<Vec<(u32, f32)>>,
+}
+
+impl HeadCarry {
+    /// Finds the partners for a mesh's `mean` vertices (metres) and triangles.
+    #[must_use]
+    pub fn new(mean: &[Vec3], faces: &[[u32; 3]]) -> Self {
+        const CELL: f32 = 0.01;
+        let base = &Basis::builtin().base;
+        let coarse: Vec<Vec3> = base.iter().map(|&p| v3(p)).collect();
+        let coarse_n = vertex_normals(&coarse, &shape_space().faces);
+        let fine_n = vertex_normals(mean, faces);
+        let key = |p: Vec3| (p / CELL).floor().as_ivec3();
+        let mut grid: std::collections::HashMap<bevy_math::IVec3, Vec<usize>> =
+            std::collections::HashMap::new();
+        for (i, p) in base.iter().enumerate().filter(|(_, p)| p[1] > 1.35) {
+            grid.entry(key(v3(*p))).or_default().push(i);
+        }
+        let partners = |(&p, &n): (&Vec3, &Vec3)| {
+            let mut near: Vec<(u32, f32)> = Vec::new();
             if p.y < 1.36 {
-                return Vec3::ZERO;
+                return near;
             }
             let k = key(p);
             // The scalp's vertices lie far apart, so the reach grows there.
             let scalp = ((p.y - 1.655) / 0.03).max((0.06 - p.z) / 0.04).clamp(0.0, 1.0);
             let reach = CELL * (1.0 + 2.0 * scalp);
             let r = (reach / CELL).ceil() as i32;
-            let (mut sum, mut weight) = (Vec3::ZERO, 0.0_f32);
+            let mut weight = 0.0_f32;
             for x in -r..=r {
                 for y in -r..=r {
                     for z in -r..=r {
@@ -84,15 +89,66 @@ pub fn cc0_head_offsets(mean: &[Vec3], faces: &[[u32; 3]], sex: f32) -> Vec<Vec3
                             let fade = (1.0 - d2 / (reach * reach)).max(0.0);
                             let same = n.dot(coarse_n[i]).max(0.02).powi(3);
                             let w = same * fade * fade / (d2 + 1e-6);
-                            sum += v3(off[i]) * w;
-                            weight += w;
+                            if w > 0.0 {
+                                near.push((i as u32, w));
+                                weight += w;
+                            }
                         }
                     }
                 }
             }
-            if weight > 0.0 { sum / weight } else { Vec3::ZERO }
-        })
-        .collect()
+            for (_, w) in &mut near {
+                *w /= weight;
+            }
+            near
+        };
+        Self {
+            from: mean.iter().zip(&fine_n).map(partners).collect(),
+        }
+    }
+
+    /// `offsets` (one per lod1 vertex) at every vertex of the other mesh.
+    #[must_use]
+    pub fn apply(&self, offsets: &[[f32; 3]]) -> Vec<Vec3> {
+        let blend = |near: &Vec<(u32, f32)>| {
+            near.iter().map(|&(i, w)| v3(offsets[i as usize]) * w).sum()
+        };
+        self.from.iter().map(blend).collect()
+    }
+}
+
+/// The CC0 head sculpts carried onto another MHR mesh of the same mean head
+/// (see [`HeadCarry`]), as offsets in metres per vertex of `mean`.
+#[must_use]
+pub fn cc0_head_offsets(mean: &[Vec3], faces: &[[u32; 3]], sex: f32) -> Vec<Vec3> {
+    let mut off = vec![[0.0_f32; 3]; Basis::builtin().base.len()];
+    HeadSculpts::builtin().add_into(&mut off, sex, 1.0);
+    HeadCarry::new(mean, faces).apply(&off)
+}
+
+/// A scanned face ([`ScanFaces`] numbers) carried onto another MHR mesh of the
+/// same mean head, as offsets in metres per vertex of `mean`.
+#[must_use]
+pub fn scan_face_offsets(mean: &[Vec3], faces: &[[u32; 3]], face: &[f32]) -> Vec<Vec3> {
+    let mut off = vec![[0.0_f32; 3]; Basis::builtin().base.len()];
+    ScanFaces::builtin().add_into(&mut off, face, 1.0);
+    HeadCarry::new(mean, faces).apply(&off)
+}
+
+/// A scanned expression carried onto another MHR mesh of the same mean head,
+/// as offsets in metres per vertex of `mean` at full strength.
+#[must_use]
+pub fn scan_expression_offsets(
+    mean: &[Vec3],
+    faces: &[[u32; 3]],
+    expression: ScanExpression,
+) -> Vec<Vec3> {
+    let mut off = vec![[0.0_f32; 3]; Basis::builtin().base.len()];
+    let mut w = [0.0; SCAN_EXPRESSIONS];
+    w[expression as usize] = 1.0;
+    let shapes = &ScanFaces::builtin().expressions;
+    shapes.add_into(&mut off, &w, 1.0);
+    HeadCarry::new(mean, faces).apply(&off)
 }
 
 /// Persona's shape space built from the people basis (cached).

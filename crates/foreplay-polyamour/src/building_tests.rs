@@ -994,3 +994,80 @@ fn building_picture() {
     data.extend(px);
     std::fs::write(path, data).unwrap();
 }
+
+/// Openings at chosen places: overlapping columns on two storeys, both winding directions, a
+/// stair hole in the upper floor and a gable that stops flush against a neighbour.
+#[test]
+fn placed_openings_stair_hole_and_flush_gable() {
+    use crate::building_openings::OpeningSpec;
+    use crate::building_shell::PlacedOpening;
+    let put = |edge, storey, along, spec| PlacedOpening {
+        wall: (0, edge),
+        storey,
+        along,
+        spec,
+    };
+    let win = OpeningSpec::window;
+    let mut spec = BuildingSpec {
+        storeys: 2,
+        placed: vec![
+            put(0, 0, 3.0, win(2.4, 1.4, 0.8)),
+            put(0, 1, 2.0, win(0.9, 1.4, 0.8)),
+            put(0, 1, 3.6, win(0.9, 1.4, 0.8)),
+            put(0, 0, 6.5, OpeningSpec::door(1.0, 2.1)),
+            put(1, 1, 2.5, win(0.9, 1.4, 0.8)),
+            // meets the first one and is refused
+            put(0, 0, 3.5, win(0.9, 1.4, 0.8)),
+        ],
+        floor_holes: vec![(1, vec![[4.0, 2.0], [5.0, 2.0], [5.0, 5.0], [4.0, 5.0]])],
+        ..BuildingSpec::preset(BuildingStyle::Cottage)
+    };
+    let ccw = [[0.0, 0.0], [9.0, 0.0], [9.0, 6.0], [0.0, 6.0]];
+    let plain = build_building(&ccw, &[], &spec).unwrap();
+    assert_eq!(plain.mesh.open_edges(), 0);
+    assert_eq!(plain.notes.len(), 1, "{:?}", plain.notes);
+    let floor_area = |b: &Building| -> f64 {
+        (0..b.mesh.face_count())
+            .filter(|&f| b.mesh.tags[f].part == "floor" && b.mesh.tags[f].storey == 1)
+            .map(|f| b.mesh.area_vector(f).z.max(0.0) * 0.5)
+            .sum()
+    };
+    let t = 2.0 * plain.wall_thickness;
+    assert!((floor_area(&plain) - ((9.0 - t) * (6.0 - t) - 3.0)).abs() < 1e-6);
+    // the same edge given the other way round puts its openings in the same places
+    let cw = [[9.0, 0.0], [0.0, 0.0], [0.0, 6.0], [9.0, 6.0]];
+    for p in &mut spec.placed {
+        if p.wall.1 == 0 {
+            p.along = 9.0 - p.along;
+        }
+    }
+    spec.placed.retain(|p| p.wall.1 == 0);
+    let other = build_building(&cw, &[], &spec).unwrap();
+    assert_eq!(other.mesh.open_edges(), 0);
+    let panes = |b: &Building| -> Vec<[i64; 3]> {
+        let mut v: Vec<[i64; 3]> = (0..b.mesh.face_count())
+            .filter(|&f| b.mesh.tags[f].part == "pane" && b.mesh.area_vector(f).y < -0.1)
+            .map(|f| {
+                let r = b.mesh.face(f);
+                let c =
+                    r.iter().map(|&i| b.mesh.points[i as usize]).sum::<DVec3>() / r.len() as f64;
+                [c.x, c.y, c.z].map(|x| (x * 1e4).round() as i64)
+            })
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    assert_eq!(panes(&plain), panes(&other));
+    // flush gable
+    spec.roof.flush = vec![(0, 3)];
+    let flush = build_building(&ccw, &[], &spec).unwrap();
+    let west = |b: &Building| {
+        (0..b.mesh.face_count())
+            .filter(|&f| b.mesh.tags[f].part == "roof_top")
+            .flat_map(|f| b.mesh.face(f).to_vec())
+            .map(|i| b.mesh.points[i as usize].x)
+            .fold(f64::MAX, f64::min)
+    };
+    assert!(west(&flush).abs() < 1e-9);
+    assert!(west(&plain) < -0.2);
+}
