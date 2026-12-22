@@ -120,7 +120,9 @@ fn rock_look(a: RockAt) -> RockSkin {
     let s = vec3f(rock_f(rock_h(vec3i(i32(a.seed), 1, 7))), rock_f(rock_h(vec3i(i32(a.seed), 2, 7))),
                   rock_f(rock_h(vec3i(i32(a.seed), 3, 7))));
     let p = a.p + s * 23.0;
-    let old = 1.0 - a.fresh;
+    // A scar has a border: the mesh only knows it to a few millimetres, so roughen and sharpen it.
+    let ragged = a.fresh + 0.16 * rock_n(p * 60.0) + 0.10 * rock_n(p * 190.0) * rock_keep(0.005, a.px);
+    let old = 1.0 - rock_ss(0.30, 0.48, ragged) * a.fresh * a.fresh;
     var c: vec3f;          // the rock inside
     var skin: vec3f;       // the weathered rind
     var bump_mm = 0.35;    // height of the grain
@@ -209,7 +211,30 @@ fn rock_look(a: RockAt) -> RockSkin {
     // and the face is uneven at a finger's width, more than the mesh can hold
     if (k3 > 0.0) {
         let q = p / 0.022;
-        slope += (rock_nd(q).xyz + 0.9 * rock_nd(q * 2.3 + 5.0).xyz) * 0.085 * old * k3;
+        let a1 = rock_nd(q);
+        let a2 = rock_nd(rock_turn(q));
+        let a3 = rock_nd(rock_turn(rock_turn(q)));
+        slope += (a1.xyz + 1.1 * a2.xyz + 1.0 * a3.xyz * rock_keep(0.0055, a.px)) * 0.075 * old * k3;
+        c *= 1.0 + 0.16 * a2.w + 0.14 * a3.w;
+    }
+    // little broken facets, each tipped its own way
+    let kf = rock_keep(0.006, a.px);
+    if (kf > 0.0) {
+        let q = p / 0.0065;
+        let g = rock_grains(q + 0.35 * vec3f(rock_n(q * 1.7), rock_n(q * 1.7 + 30.0), rock_n(q * 1.7 + 60.0)));
+        let rugged = 0.35 + 0.65 * rock_ss(-0.3, 0.4, rock_n(p * 11.0 + 3.0));
+        slope += (g.yzw - 0.5) * 0.42 * rugged * kf;
+        c *= 1.0 + 0.24 * (g.y - 0.5) * rugged * kf;
+    }
+    // sockets where a grain or a pebble fell out
+    let k4 = rock_keep(0.0045, a.px);
+    if (k4 > 0.0) {
+        let q = p / 0.0085;
+        let h = rock_nd(q);
+        let where_ = rock_ss(-0.2, 0.4, rock_n(p * 14.0 + 21.0));
+        let socket = rock_ss(0.34, 0.52, h.w) * where_ * k4;
+        c *= 1.0 - 0.55 * socket;
+        slope -= h.xyz * 0.45 * rock_ss(0.26, 0.38, h.w) * rock_ss(0.62, 0.44, h.w) * where_ * k4;
     }
 
     // Lichen likes old open faces with light.
