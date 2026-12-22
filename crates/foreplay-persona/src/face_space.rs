@@ -1304,14 +1304,10 @@ fn build_globe(open: &EyeOpening, positions: &[Vec3], look_at: Vec3) -> EyeGlobe
         .map(|&i| positions[i as usize])
         .collect();
     let centroid = margin.iter().copied().sum::<Vec3>() / margin.len() as f32;
-    // Scale: opening width relative to the mean mesh (2.6 cm).
-    let width = open
-        .upper
-        .first()
-        .zip(open.upper.last())
-        .map(|(&a, &b)| (positions[a as usize] - positions[b as usize]).length())
-        .unwrap_or(0.026);
-    let radius = 0.0119 * (width / 0.0262).clamp(0.85, 1.15);
+    // Adult eyeballs barely vary (~24 mm across), so the globe is a constant
+    // 12 mm sphere: widening the lid opening shows more eye, it does not
+    // grow the iris.
+    let radius = 0.012;
     // Fit the centre with a fixed radius (Gauss-Newton), starting behind the opening.
     let mut c = centroid - Vec3::Z * (radius * 0.9);
     for _ in 0..30 {
@@ -1389,7 +1385,7 @@ fn build_globe(open: &EyeOpening, positions: &[Vec3], look_at: Vec3) -> EyeGlobe
         radius,
         gaze,
         iris_radius: 0.0059 * (radius / 0.0119),
-        pupil_radius: 0.0023 * (radius / 0.0119),
+        pupil_radius: 0.0017,
         positions: pos,
         indices: idx,
         upper_margin: open.upper.iter().map(|&i| positions[i as usize]).collect(),
