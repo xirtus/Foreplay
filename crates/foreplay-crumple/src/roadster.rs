@@ -919,29 +919,29 @@ fn role(p: &Piece) -> Role {
     let has = |l: &[&str]| l.iter().any(|s| n.contains(s));
     let glass = |strength: f32| Role::Sheet(Matter { kind: MatterKind::Glass, density: 2500.0, young: 7.0e10, poisson: 0.23, yield_curve: vec![[0.0, strength]], ..Matter::default() });
     if has(&["front tyre", "front wheel rim", "front wheel spokes", "front spinner", "front brake", "front caliper", "wishbone", "upright", "front damper"]) {
-        return Role::Lump(if side == "left" { "front left corner" } else { "front right corner" }, has(&["tyre", "wishbone"]));
+        return Role::Lump(if side == "left" { "front left corner" } else { "front right corner" }.into(), has(&["tyre", "wishbone"]));
     }
     if has(&["rear tyre", "rear wheel rim", "rear wheel spokes", "rear spinner", "rear brake", "rear axle cage", "final drive", "half shaft", "lower link", "hub carrier", "rear spring", "rear damper", "radius arm"]) {
-        return Role::Lump("rear axle", has(&["tyre", "cage", "final drive", "radius arm"]));
+        return Role::Lump("rear axle".into(), has(&["tyre", "cage", "final drive", "radius arm"]));
     }
     if has(&["engine block", "cylinder head", "cam cover", "exhaust manifold", "carburettors", "gearbox", "dynamo", "propeller", "fan", "air drum"]) {
-        return Role::Lump("engine", has(&["block", "head", "gearbox", "air drum", "dynamo"]));
+        return Role::Lump("engine".into(), has(&["block", "head", "gearbox", "air drum", "dynamo"]));
     }
     match n {
-        "spare wheel" => return Role::Lump("spare wheel", true),
-        "battery" => return Role::Lump("battery", true),
-        "fuel tank" => return Role::Lump("fuel tank", true),
-        "steering rack" => return Role::Lump("steering rack", true),
+        "spare wheel" => return Role::Lump("spare wheel".into(), true),
+        "battery" => return Role::Lump("battery".into(), true),
+        "fuel tank" => return Role::Lump("fuel tank".into(), true),
+        "steering rack" => return Role::Lump("steering rack".into(), true),
         _ => {}
     }
     if has(&["silencer", "exhaust pipe"]) {
-        return Role::Lump(if side == "left" { "exhaust left" } else { "exhaust right" }, true);
+        return Role::Lump(if side == "left" { "exhaust left" } else { "exhaust right" }.into(), true);
     }
     if has(&["seat cushion", "seat back"]) {
-        return Role::Lump(if side == "left" { "seat left" } else { "seat right" }, true);
+        return Role::Lump(if side == "left" { "seat left" } else { "seat right" }.into(), true);
     }
     if has(&["steering wheel", "steering column"]) {
-        return Role::Lump("steering wheel", n != "steering wheel spokes");
+        return Role::Lump("steering wheel".into(), n != "steering wheel spokes");
     }
     let rides = |on: &str| Role::Rides(on.into());
     match n {
@@ -972,10 +972,11 @@ fn role(p: &Piece) -> Role {
         return pair("engine frame");
     }
     if n == "windscreen" {
-        return glass(5.5e7);
+        // laminated: once it cracks it stays on its film, limp and bent
+        return Role::Sheet(Matter { kind: MatterKind::Metal, density: 2500.0, young: 7.0e10, poisson: 0.23, yield_curve: vec![[0.0, 5.5e7], [0.0015, 6.0e6], [0.4, 1.4e7]], fail_strain: 0.45, ..Matter::default() });
     }
     if n.starts_with("lamp cover") {
-        return glass(9.0e7);
+        return glass(7.0e7);
     }
     if has(&["engine frame", "picture frame", "bonnet frame"]) {
         return Role::Sheet(metal(5.2e8, 7.0e8, 0.30));
@@ -1048,7 +1049,7 @@ pub fn ready() -> (Vec<Item>, Vec<Fix>) {
     }
     seam("windscreen", "screen top rail", 0.02, 0.05, 2.5);
     seam("windscreen", "body", 0.03, 0.05, 2.5);
-    let mut pin = |a: &str, b: &str, at: Vec3, kn: f32| f.push(Fix::Pin { a: a.into(), b: b.into(), at, strength: kn * 1e3 });
+    let mut pin = |a: &str, b: &str, at: Vec3, kn: f32| f.push(Fix::Pin { a: a.into(), b: b.into(), at, strength: kn * 1e3, bridge: 0.36 });
     for (s, y) in [("left", 1.0f32), ("right", -1.0)] {
         let n = |a: &str| format!("{a} {s}");
         let q = |u: f32, w: f32, h: f32| at(u, w * y, h);

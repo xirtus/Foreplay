@@ -25,6 +25,8 @@ pub struct Look {
     /// Fine unevenness of the surface normal and its size in metres.
     pub bump: f32,
     pub bump_size: f32,
+    /// Broken but held together: size of the splinters in metres, 0 for whole glass.
+    pub craze: f32,
     /// Road dust: 0 clean, 1 caked near the ground.
     pub dust: f32,
 }
@@ -42,6 +44,7 @@ impl Default for Look {
             glow: Vec3::ZERO,
             bump: 0.0,
             bump_size: 0.01,
+            craze: 0.0,
             dust: 0.0,
         }
     }
@@ -358,6 +361,30 @@ pub fn noise(p: Vec3) -> f32 {
     )
 }
 
+/// Whether a point lies on the crack between two splinters.
+fn crack(p: Vec3) -> bool {
+    // long cracks wander through a finer web
+    let line = |p: Vec3, wide: f32| {
+        let i = p.floor();
+        let (mut a, mut b) = (f32::MAX, f32::MAX);
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    let c = i + Vec3::new(x as f32, y as f32, z as f32);
+                    let d = (c + Vec3::new(hash3(c), hash3(c + 31.0), hash3(c + 57.0))).distance(p);
+                    if d < a {
+                        (a, b) = (d, a);
+                    } else {
+                        b = b.min(d);
+                    }
+                }
+            }
+        }
+        b - a < wide
+    };
+    line(p, 0.07) || line(p * 0.27, 0.016)
+}
+
 fn frame(n: Vec3) -> (Vec3, Vec3) {
     let t = if n.x.abs() > 0.5 { Vec3::Y } else { Vec3::X }.cross(n).normalize();
     (t, n.cross(t))
@@ -542,6 +569,9 @@ impl Studio<'_> {
             };
             let v = -d;
             light += carry * s.look.glow;
+            if s.look.craze > 0.0 && crack(s.p / s.look.craze) {
+                s.look = Look { base: Vec3::splat(0.75), rough: 0.35, ..Look::default() };
+            }
             if s.look.clear > 0.0 {
                 // thin sheet: a mirror share, the rest goes through or meets the tint
                 let f = 0.04 + 0.96 * (1.0 - s.n.dot(v).abs()).powi(5);

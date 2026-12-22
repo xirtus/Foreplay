@@ -3,6 +3,7 @@
 
 pub mod coarse;
 pub mod deck;
+pub mod lab;
 pub mod rig;
 pub mod roadster;
 pub mod shape;

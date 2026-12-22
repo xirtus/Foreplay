@@ -86,6 +86,8 @@ struct Sheet {
     ep: f32,
     t: f32,
     area: f32,
+    /// Stress at which it flows; 0 when it has to be worked out again.
+    holds: f32,
     /// Share of its strength already used by stretching.
     load: f32,
     alive: bool,
@@ -102,6 +104,8 @@ struct Fold {
     len: f32,
     /// Width of sheet that bends.
     wide: f32,
+    /// Moment it takes to go on bending; 0 when it has to be worked out again.
+    holds: f32,
     ep: f32,
     alive: bool,
 }
@@ -157,6 +161,8 @@ pub struct Crash {
     force: Vec<Vec3>,
     sheets: Vec<Sheet>,
     folds: Vec<Fold>,
+    /// Panes of toughened glass still whole, each with its triangles.
+    panes: Vec<(bool, Vec<u32>)>,
     lumps: Vec<Lump>,
     lump_of: Vec<u32>,
     stuff: Vec<Stuff>,
@@ -229,7 +235,7 @@ impl Crash {
                 node_wide[i as usize] = node_wide[i as usize].max(k.thickness);
             }
             let [p0, p1, p2] = t.map(|i| s.points[i as usize]);
-            sheets.push(Sheet { n: *t, part: p, s: [0.0; 3], ep: 0.0, t: k.thickness, area: a, load: 0.0, alive: true });
+            sheets.push(Sheet { n: *t, part: p, s: [0.0; 3], ep: 0.0, t: k.thickness, area: a, holds: 0.0, load: 0.0, alive: true });
             let long = p0.distance(p1).max(p1.distance(p2)).max(p2.distance(p0));
             if a < 1e-9 || 2.0 * a / long < (0.02 * long).max(4e-4) {
                 // a needle: carries weight, and neither force nor touch
@@ -283,7 +289,7 @@ impl Crash {
                 for (i, u) in q.iter().zip(u) {
                     m[*i as usize] = m[*i as usize].max((4.0 * stiff * u.length_squared() * s.dt * s.dt).min(most[*i as usize]));
                 }
-                folds.push(Fold { n: q, tris: [w[0], w[1]], part, rest, stiff, len, wide, ep: 0.0, alive: true });
+                folds.push(Fold { n: q, tris: [w[0], w[1]], part, rest, stiff, len, wide, holds: 0.0, ep: 0.0, alive: true });
             }
         }
         // solid lumps
@@ -354,6 +360,15 @@ impl Crash {
         for c in &mut tie_crowd {
             *c = c.max(1.0);
         }
+        let mut panes: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (i, t) in sheets.iter().enumerate() {
+            let k = &s.stuff[t.part as usize];
+            if k.solid.is_none() && k.matter.kind == MatterKind::Glass {
+                panes.entry(t.part).or_default().push(i as u32);
+            }
+        }
+        let mut panes: Vec<_> = panes.into_values().map(|l| (false, l)).collect();
+        panes.sort_unstable();
         let used = node_part.iter().map(|p| *p != u32::MAX).collect();
         let mut c = Self {
             time: 0.0,
@@ -363,7 +378,7 @@ impl Crash {
             force: vec![Vec3::ZERO; n],
             sf: vec![[Vec3::ZERO; 3]; sheets.len()],
             ff: vec![[Vec3::ZERO; 4]; folds.len()],
-            m, sheets, folds, lumps, lump_of,
+            m, sheets, folds, panes, lumps, lump_of,
             stuff: s.stuff,
             ties: s.ties.into_iter().map(|t| (t, true, 0.0)).collect(),
             wall_force: vec![0.0; s.walls.len()],
@@ -439,6 +454,12 @@ impl Crash {
         self.x.iter().map(|p| p.as_vec3()).collect()
     }
 
+    /// The three nodes of a triangle.
+    #[must_use]
+    pub fn corners(&self, tri: u32) -> [u32; 3] {
+        self.sheets[tri as usize].n
+    }
+
     /// Which triangles still hold, and how far each has been strained for good.
     pub fn state(&self) -> impl Iterator<Item = (bool, f32)> + '_ {
         self.sheets.iter().map(|s| (s.alive || s.ep < 0.0, s.ep.max(0.0)))
@@ -500,6 +521,16 @@ impl Crash {
             })
             .sum::<f64>();
         self.crushed += work + work2;
+        // toughened glass goes all at once
+        for (k, l) in &mut self.panes {
+            if l.iter().any(|t| !self.sheets[*t as usize].alive && self.sheets[*t as usize].ep >= 0.0) {
+                *k = true;
+                for t in &*l {
+                    self.sheets[*t as usize].alive = false;
+                }
+            }
+        }
+        self.panes.retain(|p| !p.0);
         // gather, with weight
         let (at, share, sf, ff) = (&self.share_at, &self.share, &self.sf, &self.ff);
         let base = (self.sheets.len() * 3) as u32;
@@ -532,6 +563,7 @@ impl Crash {
             })
             .reduce(|| 0.0, f32::max)
             .sqrt();
+        assert!(fast.is_finite(), "the crash has blown up at {} s", self.time);
         let step = f64::from(dt);
         for l in &mut self.lumps {
             let (mut f, mut t) = (DVec3::ZERO, DVec3::ZERO);
@@ -803,6 +835,14 @@ impl Crash {
             let at = w.at.as_dvec3();
             let nrm = w.normal;
             let across = nrm.cross(Vec3::Y).normalize_or_zero();
+            // nodes of a lump that press together share the lump's mass between them
+            let mut many = vec![0.0f32; self.lumps.len()];
+            for (l, c) in self.lumps.iter().zip(&mut many) {
+                for &i in &l.nodes {
+                    let deep = -(self.x[i as usize] - at).as_vec3().dot(nrm);
+                    *c += f32::from(u8::from(deep > 0.0 && deep < 0.25));
+                }
+            }
             let (x, v, m, used, solids, lump) = (&self.x, &self.v, &self.m, &self.used, &self.lumps, &self.lump_of);
             let total: (f64, f64) = self
                 .force
@@ -826,7 +866,7 @@ impl Crash {
                     let slow = v[i] - w.velocity;
                     let into = slow.dot(nrm);
                     // a lump's node speaks for its share of the lump
-                    let mass = if lump[i] == u32::MAX { m[i] } else { (solids[lump[i] as usize].mass as f32 * 0.02).max(m[i]) };
+                    let mass = if lump[i] == u32::MAX { m[i] } else { solids[lump[i] as usize].mass as f32 * 0.3 / many[lump[i] as usize].max(8.0) };
                     let p = (0.06 * mass / (dt * dt) * deep.min(0.004) - 0.2 * mass / dt * into).max(0.0);
                     let slip = slow - nrm * into;
                     let sl = slip.length();
@@ -884,7 +924,7 @@ fn stretch(s: &mut Sheet, f: &mut [Vec3; 3], x: &[DVec3], v: &[Vec3], m: &[f32],
     let high = 2.0 * area / long;
     let light = m[n[0]].min(m[n[1]]).min(m[n[2]]);
     let full = k.young / (1.0 - k.poisson * k.poisson);
-    let soft = (light * high * high / (1.7 * full * s.t * area * dt * dt)).min(1.0);
+    let soft = (light * high * high / (3.0 * full * s.t * area * dt * dt)).min(1.0);
     let young = k.young * soft;
     let e = full * soft;
     let g = 0.5 * young / (1.0 + k.poisson);
@@ -905,14 +945,20 @@ fn stretch(s: &mut Sheet, f: &mut [Vec3; 3], x: &[DVec3], v: &[Vec3], m: &[f32],
         }
         MatterKind::Rubber | MatterKind::Elastic => {}
         _ => {
-            let rate = ((de[0] * de[0] + de[1] * de[1] + de[0] * de[1] + 0.25 * de[2] * de[2]) * 4.0 / 3.0).sqrt() / dt;
-            let fast = if k.rate_c > 0.0 { 1.0 + (rate.min(500.0) / k.rate_c).powf(1.0 / k.rate_p) } else { 1.0 };
-            let y = k.flow(s.ep) * fast;
+            if s.holds == 0.0 {
+                s.holds = k.flow(s.ep);
+            }
+            let mut y = s.holds;
+            if k.rate_c > 0.0 && mises > y {
+                let rate = ((de[0] * de[0] + de[1] * de[1] + de[0] * de[1] + 0.25 * de[2] * de[2]) * 4.0 / 3.0).sqrt() / dt;
+                y *= 1.0 + (rate.min(500.0) / k.rate_c).powf(1.0 / k.rate_p);
+            }
             s.load = (mises / y).min(1.0);
             if mises > y {
                 let hard = (k.flow(s.ep + 0.01) - k.flow(s.ep)).max(0.0) * 100.0;
                 let more = (mises - y) / (3.0 * g + hard);
                 s.ep += more;
+                s.holds = 0.0;
                 let r = (y + hard * more) / mises;
                 t = t.map(|t| t * r);
                 // plastic flow keeps volume: what the sheet gains in area it loses in thickness
@@ -961,22 +1007,31 @@ fn hinge(b: &mut Fold, f: &mut [Vec3; 4], x: &[DVec3], v: &[Vec3], m: &[f32], k:
     let o = x[n[2]];
     let Some((angle, u)) = bend([(x[n[0]] - o).as_vec3(), (x[n[1]] - o).as_vec3(), Vec3::ZERO, (x[n[3]] - o).as_vec3()]) else { return 0.0 };
     let rate = (0..4).map(|i| u[i].dot(v[n[i]])).sum::<f32>();
-    let need = (0..4).map(|i| u[i].length_squared() / m[n[i]]).fold(0.0, f32::max) * 9.0 * dt * dt;
+    let need = (0..4).map(|i| u[i].length_squared() / m[n[i]]).fold(0.0, f32::max) * 20.0 * dt * dt;
     let stiff = b.stiff.min(1.0 / need);
-    let wrap = |a: f32| a - (a / std::f32::consts::TAU).round() * std::f32::consts::TAU;
+    let wrap = |a: f32| {
+        use std::f32::consts::{PI, TAU};
+        if a > PI { a - TAU } else if a < -PI { a + TAU } else { a }
+    };
     let mut off = wrap(angle - b.rest);
     let mut lost = 0.0;
     let t = k.thickness;
     if !matches!(k.matter.kind, MatterKind::Glass | MatterKind::Rubber | MatterKind::Elastic) {
-        let quick = 0.5 * t * rate.abs() / b.wide;
-        let fast = if k.matter.rate_c > 0.0 { 1.0 + (quick.min(500.0) / k.matter.rate_c).powf(1.0 / k.matter.rate_p) } else { 1.0 };
         // thin sheet bends wide and flat: plane strain adds 2/sqrt(3)
-        let limit = 1.155 * k.matter.flow(b.ep) * fast * t * t * 0.25 * b.len * left;
+        if b.holds == 0.0 {
+            b.holds = 1.155 * k.matter.flow(b.ep) * t * t * 0.25 * b.len;
+        }
+        let mut limit = b.holds * left;
+        if k.matter.rate_c > 0.0 && off.abs() * stiff > limit {
+            let quick = 0.5 * t * rate.abs() / b.wide;
+            limit *= 1.0 + (quick.min(500.0) / k.matter.rate_c).powf(1.0 / k.matter.rate_p);
+        }
         let most = limit / stiff;
         if off.abs() > most {
             let slip = off - most * off.signum();
             b.rest = wrap(b.rest + slip);
             b.ep += slip.abs() * t * 0.25 / b.wide;
+            b.holds = 0.0;
             off -= slip;
             lost = f64::from(limit * slip.abs());
         }

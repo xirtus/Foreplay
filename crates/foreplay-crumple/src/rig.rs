@@ -4,8 +4,8 @@
 use crate::coarse::{Coarse, Seat, Sheets, coarsen, nearest};
 use crate::shape::Mesh;
 use crate::solver::{Crash, Setup, Stuff, Tie, Wall};
-use crate::vehicle::Matter;
-use bevy_math::Vec3;
+use crate::vehicle::{Matter, MatterKind};
+use bevy_math::{EulerRot, Quat, Vec3};
 use rayon::prelude::*;
 use std::collections::HashMap;
 
@@ -16,7 +16,7 @@ pub enum Role {
     Sheet(Matter),
     /// Belongs to a solid lump of this name. The flag says whether it can be touched; small
     /// things in a lump need not be.
-    Lump(&'static str, bool),
+    Lump(String, bool),
     /// Too small to matter; fixed to another part and goes where that goes.
     Rides(String),
 }
@@ -38,8 +38,8 @@ pub struct Item {
 pub enum Fix {
     /// Spot welds or glue every `pitch` wherever `a` comes within `reach` of `b`.
     Seam { a: String, b: String, reach: f32, pitch: f32, strength: f32 },
-    /// One bolt, hinge or latch at a place.
-    Pin { a: String, b: String, at: Vec3, strength: f32 },
+    /// One bolt, hinge or latch at a place. The bracket it sits on spans at most `bridge` metres.
+    Pin { a: String, b: String, at: Vec3, strength: f32, bridge: f32 },
 }
 
 #[derive(Clone, Debug)]
@@ -55,8 +55,23 @@ pub struct Rig {
     pub crash: Crash,
     /// The two parts each tie of the solver joins.
     pub joints: Vec<(u32, u32)>,
+    /// Glass that has fallen out of its frame.
+    pub crumbs: Vec<Crumb>,
     items: Vec<Item>,
     ways: Vec<Way>,
+    /// Glass triangles still whole at the last look: where they are in the solver.
+    panes: Vec<u32>,
+    floor: f32,
+}
+
+/// A crumb of toughened glass, a cube a few millimetres wide.
+#[derive(Clone, Copy, Debug)]
+pub struct Crumb {
+    pub at: Vec3,
+    pub v: Vec3,
+    pub size: f32,
+    /// Tumbling, a turn for each metre travelled.
+    pub turn: Vec3,
 }
 
 /// One part as it stands now.
@@ -65,6 +80,8 @@ pub struct Posed {
     pub points: Vec<Vec3>,
     /// Triangles still there.
     pub tris: Vec<[u32; 3]>,
+    /// How far each of them has been strained for good.
+    pub worn: Vec<f32>,
 }
 
 fn grid_key(p: Vec3, cell: f32) -> [i32; 3] {
@@ -122,13 +139,22 @@ impl Rig {
                 }
                 // big flat faces of a casting need points on them to be bolted by and touched by
                 let mesh = if matches!(p.role, Role::Lump(..)) { p.mesh.clone().refine(size) } else { p.mesh.clone() };
-                Some(coarsen(&Sheets { part: vec![0; mesh.tris.len()], points: mesh.points, tris: mesh.tris }, |_| size))
+                let fine = Sheets { part: vec![0; mesh.tris.len()], points: mesh.points, tris: mesh.tris };
+                // a part smaller than a triangle must not vanish
+                let mut size = size;
+                loop {
+                    let c = coarsen(&fine, |_| size);
+                    if c.sheets.tris.len() >= fine.tris.len().min(4) || size < 1e-3 {
+                        return Some(c);
+                    }
+                    size *= 0.5;
+                }
             })
             .collect();
         eprintln!("thinned {:?}", clock.elapsed());
         if std::env::var("QUALITY").is_ok() {
             for (p, c) in items.iter().zip(&coarse) {
-                let (Some(c), Role::Sheet(_)) = (c, &p.role) else { continue };
+                let Some(c) = c else { continue };
                 let mut h: Vec<f32> = c.sheets.tris.iter().map(|t| {
                     let c = t.map(|i| c.sheets.points[i as usize]);
                     let l = c[0].distance(c[1]).max(c[1].distance(c[2])).max(c[2].distance(c[0]));
@@ -140,7 +166,7 @@ impl Rig {
                 println!("Q {:26} {:5} tris, height mm least {:.2} tenth {:.1} middle {:.1}; edges with 3+ {}", p.name, h.len(), h[0], h[h.len() / 10], h[h.len() / 2], e.values().filter(|n| **n > 2).count());
             }
         }
-        let mut lumps: HashMap<&str, u32> = HashMap::new();
+        let mut lumps: HashMap<&String, u32> = HashMap::new();
         let mut first: Vec<(u32, u32)> = vec![(0, 0); items.len()];
         for (i, (p, c)) in items.iter().zip(coarse).enumerate() {
             let part = match &p.role {
@@ -201,13 +227,13 @@ impl Rig {
             });
         }
         // welds and bolts
-        let nodes = |i: usize| -> Vec<u32> {
+        let nodes: Vec<Vec<u32>> = (0..items.len()).into_par_iter().map(|i| {
             let (a, n) = first[i];
             let mut v: Vec<u32> = s.tris[a as usize..(a + n) as usize].iter().flatten().copied().collect();
             v.sort_unstable();
             v.dedup();
             v
-        };
+        }).collect();
         let find = |n: &str| *index.get(n).unwrap_or_else(|| panic!("no part called {n}"));
         let made: Vec<Result<Vec<Tie>, String>> = fixes
             .par_iter()
@@ -217,7 +243,7 @@ impl Rig {
                         let (a, b) = (find(a), find(b));
                         let (tb, n) = first[b];
                         let tris = &s.tris[tb as usize..(tb + n) as usize];
-                        let mut near: Vec<(f32, u32)> = nodes(a).into_iter().filter_map(|i| {
+                        let mut near: Vec<(f32, u32)> = nodes[a].iter().copied().filter_map(|i| {
                             seat_on(s.points[i as usize], &s.points, tris).filter(|x| x.2 < reach * reach).map(|x| (x.2, i))
                         }).collect();
                         near.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
@@ -235,23 +261,23 @@ impl Rig {
                         }
                         (a, b, spots, *strength)
                     }
-                    Fix::Pin { a, b, at, strength } => {
+                    Fix::Pin { a, b, at, strength, .. } => {
                         let (a, b) = (find(a), find(b));
-                        let i = nodes(a).into_iter().min_by(|x, y| s.points[*x as usize].distance_squared(*at).total_cmp(&s.points[*y as usize].distance_squared(*at)));
+                        let i = nodes[a].iter().copied().min_by(|x, y| s.points[*x as usize].distance_squared(*at).total_cmp(&s.points[*y as usize].distance_squared(*at)));
                         (a, b, i.into_iter().collect(), *strength)
                     }
                 };
                 let (tb, n) = first[b];
                 let tris = &s.tris[tb as usize..(tb + n) as usize];
                 if spots.is_empty() {
-                    let gap = nodes(a).into_iter().filter_map(|i| seat_on(s.points[i as usize], &s.points, tris)).map(|x| x.2.sqrt()).fold(f32::MAX, f32::min);
+                    let gap = nodes[a].iter().copied().filter_map(|i| seat_on(s.points[i as usize], &s.points, tris)).map(|x| x.2.sqrt()).fold(f32::MAX, f32::min);
                     return Err(format!("{} is {:.0} mm away from {}", items[a].name, gap * 1e3, items[b].name));
                 }
                 // a bracket can bridge a hand's width or two; more than that is a drawing mistake
-                if let Fix::Pin { at, .. } = f {
+                if let Fix::Pin { at, bridge, .. } = f {
                     let p = s.points[spots[0] as usize];
                     let gap = seat_on(p, &s.points, tris).map_or(f32::MAX, |x| x.2.sqrt());
-                    if gap > 0.36 || p.distance(*at) > 0.12 {
+                    if gap > *bridge || p.distance(*at) > 0.12_f32.max(0.5 * bridge) {
                         return Err(format!("bolt at {at}: {} is {:.0} mm off it, then {:.0} mm to {}", items[a].name, p.distance(*at) * 1e3, gap * 1e3, items[b].name));
                     }
                 }
@@ -263,7 +289,7 @@ impl Rig {
             })
             .collect();
         let wrong: Vec<&String> = made.iter().filter_map(|m| m.as_ref().err()).collect();
-        assert!(wrong.is_empty(), "joints that do not reach: {wrong:#?}");
+        assert!(wrong.is_empty(), "{} joints do not reach: {:#?}", wrong.len(), &wrong[..wrong.len().min(20)]);
         let joints = fixes.iter().zip(&made).flat_map(|(f, m)| {
             let (Fix::Seam { a, b, .. } | Fix::Pin { a, b, .. }) = f;
             std::iter::repeat_n((find(a) as u32, find(b) as u32), m.as_ref().map_or(0, Vec::len))
@@ -272,7 +298,84 @@ impl Rig {
         s.ties = made.into_iter().flatten().flatten().collect();
         s.velocity = vec![speed; s.points.len()];
         let ways = ways.into_iter().map(|w| w.unwrap_or(Way::Lump(u32::MAX))).collect();
-        Self { crash: Crash::new(s), joints, items, ways }
+        let panes = (0..s.tris.len() as u32).filter(|t| {
+            let k = &s.stuff[s.part[*t as usize] as usize];
+            k.solid.is_none() && k.matter.kind == MatterKind::Glass
+        }).collect();
+        let floor = s.walls.iter().filter(|w| w.normal.y > 0.9).map(|w| w.at.y).fold(f32::MIN, f32::max);
+        Self { crumbs: vec![], panes, floor, crash: Crash::new(s), joints, items, ways }
+    }
+
+    /// Run for `seconds`, breaking glass into crumbs and letting them fall.
+    pub fn run(&mut self, seconds: f64) {
+        const TICK: f64 = 2.5e-4;
+        let end = self.crash.time + seconds;
+        while self.crash.time < end - 1e-6 {
+            let dt = TICK.min(end - self.crash.time);
+            self.crash.run(dt);
+            let dt = dt as f32;
+            for c in &mut self.crumbs {
+                c.v.y -= 9.81 * dt;
+                let step = c.v * dt;
+                c.turn += step.length() * Vec3::new(31.0, 17.0, 23.0) * (c.size * 200.0);
+                c.at += step;
+                if c.at.y < self.floor + 0.5 * c.size {
+                    c.at.y = self.floor + 0.5 * c.size;
+                    c.v = Vec3::new(c.v.x * 0.55, if c.v.y < -0.3 { -c.v.y * 0.25 } else { 0.0 }, c.v.z * 0.55);
+                    if c.v.length_squared() < 0.02 {
+                        c.v = Vec3::ZERO;
+                    }
+                }
+            }
+            let state: Vec<bool> = self.crash.state().map(|s| s.0).collect();
+            let (crash, crumbs) = (&self.crash, &mut self.crumbs);
+            self.panes.retain(|&t| {
+                if state[t as usize] {
+                    return true;
+                }
+                let n = crash.corners(t).map(|i| i as usize);
+                let p = n.map(|i| crash.x[i].as_vec3());
+                let area = (p[1] - p[0]).cross(p[2] - p[0]).length() * 0.5;
+                let nrm = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+                let mut seed = t.wrapping_mul(0x9e37_79b9) | 1;
+                let mut dice = || {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    seed as f32 / u32::MAX as f32
+                };
+                for _ in 0..(area / 7.0e-5).min(400.0) as u32 {
+                    let (mut a, mut b) = (dice(), dice());
+                    if a + b > 1.0 {
+                        (a, b) = (1.0 - a, 1.0 - b);
+                    }
+                    let w = Vec3::new(1.0 - a - b, a, b);
+                    let v = crash.v[n[0]] * w.x + crash.v[n[1]] * w.y + crash.v[n[2]] * w.z;
+                    // stored stress throws them apart
+                    let kick = Vec3::new(dice() - 0.5, dice() - 0.5, dice() - 0.5) * 2.4 + nrm * (dice() - 0.5) * 3.0;
+                    crumbs.push(Crumb { at: p[0] * w.x + p[1] * w.y + p[2] * w.z, v: v.clamp_length_max(25.0) + kick, size: 0.004 + 0.005 * dice() * dice(), turn: Vec3::new(dice(), dice(), dice()) * 6.0 });
+                }
+                false
+            });
+        }
+    }
+
+    /// The crumbs as little cubes.
+    #[must_use]
+    pub fn crumb_mesh(&self) -> Mesh {
+        let mut m = Mesh::default();
+        for c in &self.crumbs {
+            let q = Quat::from_euler(EulerRot::XYZ, c.turn.x, c.turn.y, c.turn.z);
+            let from = m.points.len() as u32;
+            for k in 0..8u32 {
+                let s = Vec3::new((k & 1) as f32, (k >> 1 & 1) as f32, (k >> 2) as f32) - 0.5;
+                m.points.push(c.at + q * (s * c.size));
+            }
+            for t in [[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]] {
+                m.tris.push(t.map(|i| i + from));
+            }
+        }
+        m
     }
 
     /// Fastest node of every sheet part, against the car as a whole; and how many have run away.
@@ -296,7 +399,7 @@ impl Rig {
     #[must_use]
     pub fn pose(&self) -> Vec<Posed> {
         let now = self.crash.points();
-        let alive: Vec<bool> = self.crash.state().map(|s| s.0).collect();
+        let state: Vec<(bool, f32)> = self.crash.state().collect();
         self.items
             .par_iter()
             .zip(&self.ways)
@@ -304,25 +407,28 @@ impl Rig {
             .map(|(p, w)| {
                 let sheet = |coarse: &Coarse, points: &std::ops::Range<usize>, first: u32, fine: &[Vec3]| {
                     let points = coarse.carry(fine, &now[points.clone()]);
-                    let gone = |i: u32| {
+                    let of = |i: u32| {
                         let t = coarse.seats[i as usize].tri;
-                        t != u32::MAX && !alive[(first + t) as usize]
+                        if t == u32::MAX { (true, 0.0) } else { state[(first + t) as usize] }
                     };
-                    (points, p.mesh.tris.iter().filter(|t| t.iter().filter(|i| gone(**i)).count() < 2).copied().collect::<Vec<_>>())
+                    let (tris, worn) = p.mesh.tris.iter().filter_map(|t| {
+                        let c = t.map(of);
+                        (c.iter().filter(|c| !c.0).count() < 2).then(|| (*t, c.iter().map(|c| c.1).sum::<f32>() / 3.0))
+                    }).unzip();
+                    Posed { points, tris, worn }
                 };
                 match w {
                     Way::Sheet { points, coarse, first } => {
-                        let (points, tris) = sheet(coarse, points, *first, &p.mesh.points);
-                        Posed { points, tris }
+                        sheet(coarse, points, *first, &p.mesh.points)
                     }
                     Way::Rides { on, seats } => {
                         let Way::Sheet { points, coarse, .. } = &self.ways[*on] else { return Posed::default() };
                         let c = Coarse { sheets: coarse.sheets.clone(), seats: seats.clone(), near: vec![] };
-                        Posed { points: c.carry(&p.mesh.points, &now[points.clone()]), tris: p.mesh.tris.clone() }
+                        Posed { points: c.carry(&p.mesh.points, &now[points.clone()]), tris: p.mesh.tris.clone(), worn: vec![] }
                     }
                     Way::Lump(k) => {
                         let (from, to, q) = self.crash.lump(*k).unwrap_or_default();
-                        Posed { points: p.mesh.points.iter().map(|p| to + q * (*p - from)).collect(), tris: p.mesh.tris.clone() }
+                        Posed { points: p.mesh.points.iter().map(|p| to + q * (*p - from)).collect(), tris: p.mesh.tris.clone(), worn: vec![] }
                     }
                 }
             })

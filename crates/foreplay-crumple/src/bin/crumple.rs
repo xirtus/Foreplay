@@ -125,18 +125,27 @@ fn car(a: &[String]) {
     let t0 = std::time::Instant::now();
     let v3 = |s: &str| { let v: Vec<f32> = s.split(',').map(|x| x.parse().unwrap()).collect(); Vec3::new(v[0], v[1], v[2]) };
     let mut pieces = roadster::build();
+    let mut worn: Vec<Vec<f32>> = vec![vec![]; pieces.len()];
     if let Some(p) = opt("--pose") {
         let b = std::fs::read(p).unwrap();
         let mut w = b.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]);
-        for q in &mut pieces {
+        for (q, worn) in pieces.iter_mut().zip(&mut worn) {
             let (n, m) = (u32::from_le_bytes(w.next().unwrap()), u32::from_le_bytes(w.next().unwrap()));
             let mut g = || f32::from_le_bytes(w.next().unwrap());
             q.mesh.points = (0..n).map(|_| Vec3::new(g(), g(), g())).collect();
             q.mesh.tris = (0..m).map(|_| std::array::from_fn(|_| u32::from_le_bytes(w.next().unwrap()))).collect();
+            let n = u32::from_le_bytes(w.next().unwrap());
+            *worn = (0..n).map(|_| f32::from_le_bytes(w.next().unwrap())).collect();
         }
+        let (n, m) = (u32::from_le_bytes(w.next().unwrap()), u32::from_le_bytes(w.next().unwrap()));
+        let mut mesh = foreplay_crumple::shape::Mesh::default();
+        mesh.points = (0..n).map(|_| Vec3::from_array(std::array::from_fn(|_| f32::from_le_bytes(w.next().unwrap())))).collect();
+        mesh.tris = (0..m).map(|_| std::array::from_fn(|_| u32::from_le_bytes(w.next().unwrap()))).collect();
+        pieces.push(roadster::Piece { name: "crumbs".into(), mesh, finish: roadster::Finish::Glass, sheet: 0.0, mass: 0.0, stage: 9 });
+        worn.push(vec![]);
     }
     let mut scene = Scene::default();
-    for p in &pieces {
+    for (p, worn) in pieces.iter().zip(&worn) {
         if p.mesh.points.iter().any(|p| !p.is_finite()) { eprintln!("bad points in {}", p.name); continue; }
         if opt("--without").is_some_and(|w| w.split(',').any(|w| p.name.contains(w))) { continue; }
         scene.looks.push(look(p.finish));
@@ -144,7 +153,18 @@ fn car(a: &[String]) {
         let part = vec![0; p.mesh.tris.len()];
         scene.normals.extend(smooth(&p.mesh.points, &p.mesh.tris, &part, 32.0));
         scene.tris.extend(p.mesh.tris.iter().map(|t| t.map(|i| p.mesh.points[i as usize])));
-        scene.look.extend(std::iter::repeat_n(l, p.mesh.tris.len()));
+        // cracked laminate; paint that has flaked off the hardest folds
+        let hurt = match p.finish {
+            roadster::Finish::Glass => Some((2e-3, Look { craze: 0.013, ..look(p.finish) })),
+            roadster::Finish::Paint => Some((0.42, look(roadster::Finish::Steel))),
+            _ => None,
+        };
+        if let (Some((at, k)), false) = (hurt, worn.is_empty()) {
+            scene.looks.push(k);
+            scene.look.extend(worn.iter().map(|w| if *w > at { l + 1 } else { l }));
+        } else {
+            scene.look.extend(std::iter::repeat_n(l, p.mesh.tris.len()));
+        }
     }
     if let Some(z) = opt("--wall") {
         // the concrete block the car is run into
@@ -179,8 +199,15 @@ fn crash(a: &[String]) {
     let opt = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].as_str());
     let f = |k: &str, d: f32| opt(k).map_or(d, |s| s.parse().unwrap());
     let t0 = std::time::Instant::now();
-    let (items, fixes) = roadster::ready();
+    let (mut items, fixes) = opt("--deck").map_or_else(roadster::ready, |d| foreplay_crumple::lab::ready(&deck::read_deck(std::fs::File::open(d).unwrap()).unwrap()));
+    eprintln!("{} parts, {} joints, {:.0} kg", items.len(), fixes.len(), items.iter().map(|p| p.mass).sum::<f32>());
     eprintln!("built {:?}", t0.elapsed());
+    if let Some(kg) = opt("--weigh") {
+        // people, instruments and fluids the drawing leaves out ride on the floor
+        let short = kg.parse::<f32>().unwrap() - items.iter().map(|p| p.mass).sum::<f32>();
+        let n = items.iter().filter(|p| p.name.contains("Floor")).count() as f32;
+        for p in items.iter_mut().filter(|p| p.name.contains("Floor")) { p.mass += short / n; }
+    }
     if opt("--boxes").is_some() {
         for p in &items {
             let (lo, hi) = p.mesh.points.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
@@ -194,7 +221,7 @@ fn crash(a: &[String]) {
         Wall { at: Vec3::new(0.0, low - 0.001, 0.0), normal: Vec3::Y, half: None, velocity: Vec3::ZERO, mass: still, friction: 0.7 },
         Wall { at: Vec3::new(0.0, 0.0, front + 0.02), normal: Vec3::NEG_Z, half: None, velocity: Vec3::ZERO, mass: still, friction: 0.4 },
     ];
-    let mut r = Rig::new(items, &fixes, walls, Vec3::Z * f("--speed", 15.65), f("--cell", 0.035), f("--dt", 2.0e-6));
+    let mut r = Rig::new(items, &fixes, walls, Vec3::Z * f("--speed", 15.65), f("--cell", 0.035), f("--dt", 5.0e-6));
     let c = &r.crash;
     let e0 = c.energy().moving;
     eprintln!("ready {:?}: {:.0} kg, {} nodes, {} triangles", t0.elapsed(), c.mass(), c.x.len(), c.state().count());
@@ -230,20 +257,33 @@ fn crash(a: &[String]) {
     loop {
         if opt("--save").is_some() {
             let mut o = std::io::BufWriter::new(std::fs::File::create(format!("{}/{n:03}.pose", a[1])).unwrap());
-            for p in r.pose() {
+            let c = r.crumb_mesh();
+            let crumbs = foreplay_crumple::rig::Posed { points: c.points, tris: c.tris, worn: vec![] };
+            let last = r.items().len();
+            for (i, p) in r.pose().into_iter().chain([crumbs]).enumerate() {
                 o.write_all(&(p.points.len() as u32).to_le_bytes()).unwrap();
                 o.write_all(&(p.tris.len() as u32).to_le_bytes()).unwrap();
                 for x in p.points.iter().flat_map(|p| p.to_array()) { o.write_all(&x.to_le_bytes()).unwrap(); }
                 for x in p.tris.iter().flatten() { o.write_all(&x.to_le_bytes()).unwrap(); }
+                if i < last {
+                    o.write_all(&(p.worn.len() as u32).to_le_bytes()).unwrap();
+                    for x in &p.worn { o.write_all(&x.to_le_bytes()).unwrap(); }
+                }
             }
         }
         if r.crash.time >= until { break; }
-        r.crash.run(every);
+        r.run(every);
         n += 1;
         let e = r.crash.energy();
         let v = r.crash.drift().z;
         println!("{:5.1} ms  v {v:6.2}  force {:6.0} kN  energy {:.3} (crushed {:.0} kJ)  broken {}  torn {}  {:?}", r.crash.time * 1e3, (was - v) / every * r.crash.mass() * 1e-3, (e.moving + e.crushed + e.rubbed) / e0, e.crushed * 1e-3, r.crash.broken_ties(), r.crash.state().filter(|s| !s.0).count(), t0.elapsed());
         was = v;
+        if opt("--watch").is_some() {
+            let mut l = r.speeds();
+            l.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+            l.truncate(6);
+            println!("    {l:.0?}");
+        }
     }
 }
 fn look(f: foreplay_crumple::roadster::Finish) -> Look {
