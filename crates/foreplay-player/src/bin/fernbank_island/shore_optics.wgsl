@@ -213,37 +213,63 @@ fn shore_bubbles(p: vec2f, cell_m: f32, share: f32, pixel_m: f32, sun_xz: vec2f)
     return found;
 }
 
+fn shore_mirror_pixel(p: vec3f, size: vec2f) -> vec3f {
+    let clip = frame.view_proj * vec4f(p, 1.0);
+    return vec3f((clip.xy / max(clip.w, 0.01) * vec2f(0.5, -0.5) + 0.5) * size, clip.w);
+}
+
+/// x = how far the ray is behind the opaque scene there (below -1e5 off
+/// screen), y = height of that scene point.
+fn shore_mirror_gap(origin: vec3f, ray: vec3f, travel: f32, size: vec2f, eye: vec3f) -> vec2f {
+    let p = origin + ray * travel;
+    let at = shore_mirror_pixel(p, size);
+    if at.z < 0.05 || any(at.xy < vec2f(1.0)) || any(at.xy > size - 2.0) {
+        return vec2f(-1e6, 0.0);
+    }
+    let depth = textureLoad(shore_depth, vec2i(at.xy), 0);
+    if depth >= 0.999997 {
+        return vec2f(-1e4, 0.0);
+    }
+    let met = shore_unproject(at.xy, depth, size);
+    return vec2f(distance(eye, p) - distance(eye, met), met.y);
+}
+
 /// Rocks and dunes mirrored in the water: a short march of the reflected ray
 /// through the opaque depth. rgb = what it meets, a = how sure.
-fn shore_mirror(origin: vec3f, ray: vec3f, pixel: vec2f) -> vec4f {
+fn shore_mirror(origin: vec3f, ray: vec3f) -> vec4f {
     if ray.y < 0.01 {
         return vec4f(0.0);
     }
     let size = vec2f(textureDimensions(shore_color));
     let eye = frame.camera_pos.xyz;
-    var travel = 0.10 + 0.10 * hash21(pixel);
-    for (var i = 0; i < 18; i += 1) {
-        let p = origin + ray * travel;
-        let clip = frame.view_proj * vec4f(p, 1.0);
-        if clip.w < 0.05 {
+    var before = 0.0;
+    var travel = 0.06;
+    for (var i = 0; i < 22; i += 1) {
+        let gap = shore_mirror_gap(origin, ray, travel, size, eye);
+        if gap.x < -1e5 {
             break;
         }
-        let at = (clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * size;
-        if any(at < vec2f(1.0)) || any(at > size - 2.0) {
-            break;
-        }
-        let depth = textureLoad(shore_depth, vec2i(at), 0);
-        if depth < 0.999997 {
-            let met = shore_unproject(at, depth, size);
-            let behind = distance(eye, p) - distance(eye, met);
-            // Only things that stand out of the water can be mirrored.
-            if behind > 0.0 && behind < 0.25 + travel * 0.45 && met.y > origin.y + 0.01 {
-                let rim = min(min(at.x, at.y), min(size.x - at.x, size.y - at.y));
-                return vec4f(textureLoad(shore_color, vec2i(at), 0).rgb,
-                    smoothstep(2.0, 60.0, rim) * (1.0 - smoothstep(6.0, 11.0, travel)));
+        if gap.x > 0.0 && gap.x < 0.70 + (travel - before) * 1.6 && gap.y > origin.y + 0.002 {
+            // Close in on the crossing, so the picture has no step pattern.
+            var near = before;
+            var far = travel;
+            for (var k = 0; k < 5; k += 1) {
+                let middle = 0.5 * (near + far);
+                if shore_mirror_gap(origin, ray, middle, size, eye).x > 0.0 {
+                    far = middle;
+                } else {
+                    near = middle;
+                }
             }
+            let at = shore_mirror_pixel(origin + ray * far, size);
+            let met = shore_mirror_gap(origin, ray, far, size, eye);
+            let rim = min(min(at.x, at.y), min(size.x - at.x, size.y - at.y));
+            let sure = (1.0 - smoothstep(0.35, 0.80, met.x))
+                * smoothstep(2.0, 60.0, rim) * (1.0 - smoothstep(6.0, 11.0, far));
+            return vec4f(textureLoad(shore_color, vec2i(at.xy), 0).rgb, sure);
         }
-        travel = travel * 1.27 + 0.03;
+        before = travel;
+        travel = travel * 1.22 + 0.03;
     }
     return vec4f(0.0);
 }
@@ -275,9 +301,9 @@ fn shade_shore_water(in: TransVertOut) -> vec4f {
     // the sand stays brown in the thin sheet and turns grey-green, not teal,
     // with depth. The receiver comes from an sRGB target, so it is linear.
     let absorb = vec3f(0.66, 0.33, 0.35);
-    // Stirred-up sand and bubbles veil the bed beyond the first half metre,
+    // Stirred-up sand and bubbles veil the bed beyond the thin sheet,
     // equally in all colours, so deep water turns grey-blue instead of teal.
-    let veil_beam = exp(-0.42 * max(receiver.path - 0.35, 0.0));
+    let veil_beam = exp(-0.75 * max(receiver.path - 0.08, 0.0));
     let beam = exp(-receiver.path * absorb) * veil_beam;
     // The air-water mirror does not depend on depth. Only the last few
     // millimetres hand over to the wet sand's own sheen. Weakening it over a
@@ -301,7 +327,7 @@ fn shade_shore_water(in: TransVertOut) -> vec4f {
     let transmission = receiver.color * (1.0 + caustics * 0.92) * beam * (1.0 - fresnel);
 
     let mirror = reflect(-v, n);
-    let scene = shore_mirror(wp, mirror, in.clip_pos.xy);
+    let scene = shore_mirror(wp, mirror);
     let sky = evaluate_sky(vec3f(mirror.x, abs(mirror.y), mirror.z));
     let half_vector = safe_normalize(v + sun);
     let half_cos = max(dot(n, half_vector), 0.0);
