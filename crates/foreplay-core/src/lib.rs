@@ -10,6 +10,7 @@
 pub mod anim_tree;
 pub mod animation;
 pub mod arbor;
+pub mod arrangement;
 pub mod biome_patch;
 pub mod camera_rig;
 pub mod causal_field;

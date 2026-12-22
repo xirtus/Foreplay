@@ -916,8 +916,10 @@ const STEPS: [(f32, f32, f32); 7] = [
     (-0.72, 1.66, -0.22), (-0.90, 1.42, -0.16), (-0.80, 1.17, -0.08), (-1.00, 0.95, -0.05),
     (-0.86, 0.72, 0.0), (-1.05, 0.56, 0.05), (-0.87, 0.52, 0.02),
 ];
-const HOLE: (f32, f32, f32) = (-0.95, 0.18, 0.17);
-const HEAP: (f32, f32, f32) = (-1.38, 0.34, 0.24);
+/// Where the hole is dug: x, z and radius.
+pub const HOLE: (f32, f32, f32) = (-0.95, 0.18, 0.17);
+/// Where its soil goes: x, z and radius.
+pub const HEAP: (f32, f32, f32) = (-1.38, 0.34, 0.24);
 
 /// An untouched map over the clearing, one centimetre per cell.
 #[must_use]
@@ -925,8 +927,9 @@ pub fn clearing_map() -> GroundMap {
     GroundMap::new([448, 448], 0.01, [-2.24, -1.9])
 }
 
-/// Writes the first `steps` boot prints into the map, and the hole with its heap, `dug` 0..1 done.
-pub fn visit(map: &mut GroundMap, steps: usize, dug: f32) {
+/// Writes the first `steps` boot prints into the map, and the hole and its heap, each
+/// 0..1 done.
+pub fn visit(map: &mut GroundMap, steps: usize, dug: f32, heaped: f32) {
     let ([nx, _], [x0, z0, cell]) = (map.size(), map.frame());
     map.update(|k, c| {
         let (x, z) = (x0 + ((k % nx) as f32 + 0.5) * cell, z0 + ((k / nx) as f32 + 0.5) * cell);
@@ -969,8 +972,9 @@ pub fn visit(map: &mut GroundMap, steps: usize, dug: f32) {
         c.height -= hole * (0.15 + 0.03 * rough);
         let (mx, mz, mr) = HEAP;
         let q = ((x - mx) / mr).hypot((z - mz) / (mr * 1.25)) + 0.45 * rough;
-        let heap = (1.0 - q).clamp(0.0, 0.75) * dug;
-        c.height += heap * 0.14 + 0.030 * rough * smooth(0.0, 0.2, heap);
+        let heap = (1.0 - q).clamp(0.0, 0.75) * heaped;
+        let clods = fbm([x * 105.0, 40.0, z * 105.0], 2) - 0.5;
+        c.height += heap * 0.14 + (0.030 * rough + 0.020 * clods) * smooth(0.0, 0.2, heap);
         c.loose += heap * 150.0;
         c.wear = c.wear.max(hole);
         c.growth = c.growth.min(-hole).min(-smooth(0.02, 0.12, heap));

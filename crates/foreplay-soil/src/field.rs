@@ -94,6 +94,31 @@ pub struct Soil {
     pub rng: Rng,
 }
 
+/// The shared random numbers do not copy themselves, so this names every field.
+impl Clone for Soil {
+    fn clone(&self) -> Soil {
+        Soil {
+            n: self.n,
+            cell: self.cell,
+            origin: self.origin,
+            bed: self.bed.clone(),
+            kg: self.kg.clone(),
+            t: self.t.clone(),
+            turned: self.turned.clone(),
+            packed: self.packed.clone(),
+            wet: self.wet.clone(),
+            stone: self.stone.clone(),
+            stones: self.stones.clone(),
+            top: self.top.clone(),
+            bands: self.bands.clone(),
+            dug: self.dug.clone(),
+            pond: self.pond.clone(),
+            deep: self.deep.clone(),
+            rng: Rng(self.rng.0),
+        }
+    }
+}
+
 /// Natural thickness of `kg` of horizon `h` in place.
 #[inline(always)]
 fn natural(h: Horizon, kg: f32) -> f32 {

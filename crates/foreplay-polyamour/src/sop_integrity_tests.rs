@@ -308,7 +308,13 @@ fn boolean_carries_attributes_and_groups_exactly_and_interpolates_cuts() {
         BooleanOp::Intersect,
     ] {
         let out = run(SopOp::BooleanCsg { op }, &[a.clone(), b.clone()]).unwrap();
-        assert!(out.prim_count > 6);
+        // Whole polygons: three plain and three L-shaped faces per cube outside the overlap.
+        let faces = match op {
+            BooleanOp::Union => 12,
+            BooleanOp::Difference => 9,
+            BooleanOp::Intersect => 6,
+        };
+        assert_eq!(out.prim_count, faces);
         assert_eq!(f32_at(&out, Detail, "info_a", 0), 16_777_216.0);
         assert_eq!(f32_at(&out, Detail, "info_b", 0), 500.0);
         for p in 0..out.point_count {
@@ -318,7 +324,7 @@ fn boolean_carries_attributes_and_groups_exactly_and_interpolates_cuts() {
         let (ga, gb) = (&out.prim_groups["boolean_a"], &out.prim_groups["boolean_b"]);
         let cut = &out.prim_groups["boolean_cut"];
         assert!(ga.count_ones() > 0 && gb.count_ones() > 0);
-        assert!(cut.count_ones() > 0 && cut.count_ones() < out.prim_count);
+        assert_eq!(cut.count_ones(), 6, "the plain faces do not touch the cut");
         let mut uncut_corners = 0;
         for prim in 0..out.prim_count {
             assert_ne!(ga.contains(prim), gb.contains(prim));
@@ -941,8 +947,17 @@ fn every_operator_carries_exactly_what_its_manifest_declares() {
 #[test]
 fn layout_operators_cook_the_same_twice_and_survive_empty_and_broken_input() {
     let kinds = [
-        "CornerNormals", "AttrPromote", "SurfaceTransfer", "GroupConvert", "Fuse", "Clean",
-        "Measure", "FitAlign", "RestoreFit", "InstanceCopy", "ScatterAlign",
+        "CornerNormals",
+        "AttrPromote",
+        "SurfaceTransfer",
+        "GroupConvert",
+        "Fuse",
+        "Clean",
+        "Measure",
+        "FitAlign",
+        "RestoreFit",
+        "InstanceCopy",
+        "ScatterAlign",
     ];
     let mut seen = 0;
     for op in crate::sop_manifest::tests::sample_ops() {
@@ -981,7 +996,11 @@ fn stored_scatter_and_copy_nodes_still_load_and_cook() {
     let out = run(copy, &[cube.clone(), (*points).clone()]).unwrap();
     assert_eq!(out.prim_count, 50 * cube.prim_count);
     // New nodes accept a partial record.
-    for json in [r#"{"InstanceCopy":{}}"#, r#"{"ScatterAlign":{}}"#, r#"{"FitAlign":{}}"#] {
+    for json in [
+        r#"{"InstanceCopy":{}}"#,
+        r#"{"ScatterAlign":{}}"#,
+        r#"{"FitAlign":{}}"#,
+    ] {
         load(json);
     }
 }
@@ -989,7 +1008,10 @@ fn stored_scatter_and_copy_nodes_still_load_and_cook() {
 #[test]
 fn attr_transfer_node_works_outside_the_point_class() {
     let (dst, mut src) = (cube_at(1.0, Vec3::ZERO), cube_at(1.0, Vec3::ZERO));
-    for (d, n) in [(AttrDomain::Primitive, src.prim_count), (AttrDomain::Vertex, src.vertex_count)] {
+    for (d, n) in [
+        (AttrDomain::Primitive, src.prim_count),
+        (AttrDomain::Vertex, src.vertex_count),
+    ] {
         let v = (0..n).map(|i| i as f32 + 1.0).collect();
         src.domain_attrs_mut(d)
             .insert("tag".into(), AttrColumn::F32(PagedColumn::from_vec(v, 0.0)));
@@ -1000,7 +1022,11 @@ fn attr_transfer_node_works_outside_the_point_class() {
         radius: 1.0,
         max_samples: 3,
     };
-    let out = run(node(AttrDomain::Primitive, "tag"), &[dst.clone(), src.clone()]).unwrap();
+    let out = run(
+        node(AttrDomain::Primitive, "tag"),
+        &[dst.clone(), src.clone()],
+    )
+    .unwrap();
     assert!(out.prim_attrs["tag"] == src.prim_attrs["tag"]);
     assert!(!out.vertex_attrs.contains_key("tag"));
     let out = run(node(AttrDomain::Vertex, "tag"), &[dst.clone(), src.clone()]).unwrap();

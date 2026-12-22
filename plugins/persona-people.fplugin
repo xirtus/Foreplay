@@ -22,7 +22,7 @@
     "Expression",
     "Motion",
     "Outfit",
-    "ScanFaces",
+    "ScanFaces", "ScanFeature", "SCAN_CAST",
     "ScanExpression"
   ],
   "used_by": [

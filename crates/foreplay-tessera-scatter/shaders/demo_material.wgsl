@@ -65,7 +65,7 @@ fn forest_material(s: ScatterSurface) -> vec4f {
             let deep = -g.height + (vnoise(w * 38.0) - 0.5) * 0.030;
             var soil = mix(vec3f(0.022, 0.014, 0.009), vec3f(0.088, 0.050, 0.026), smoothstep(0.025, 0.060, deep));
             soil = mix(soil, vec3f(0.200, 0.128, 0.068), smoothstep(0.095, 0.135, deep));
-            soil = mix(soil, mix(vec3f(0.050, 0.029, 0.016), vec3f(0.165, 0.100, 0.052), vnoise(w * 48.0)), smoothstep(1.0, 8.0, g.loose));
+            soil = mix(soil, mix(vec3f(0.036, 0.021, 0.012), vec3f(0.112, 0.067, 0.036), vnoise(w * 48.0)), smoothstep(1.0, 8.0, g.loose));
             soil *= 0.45 + 1.1 * grain;
             c = mix(c, soil, max(smoothstep(0.3, 0.9, g.wear), smoothstep(1.0, 8.0, g.loose)));
             let moss = clamp(s.aux + g.growth, 0.0, 1.0) * (1.0 - 0.8 * smoothstep(0.4, 1.0, g.wear));

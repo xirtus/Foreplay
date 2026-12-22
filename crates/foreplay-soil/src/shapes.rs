@@ -41,6 +41,8 @@ pub enum Kind {
     Root = 5,
     Stone = 6,
     Green = 7,
+    /// Hands and tools; the piece's `a` says of what: 0 steel, 1 ash wood, 2 skin.
+    Gear = 8,
 }
 
 /// One shape at several levels of detail, finest first.

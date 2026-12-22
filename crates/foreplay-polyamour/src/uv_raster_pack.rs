@@ -129,7 +129,9 @@ fn draw(tris: &[[[f64; 2]; 3]], angle: f64, scale: f64, grid: &Grid) -> Mask {
     }
     let count = |k: usize| (((hi[k] - lo[k]) / grid.cell - 1e-6).ceil()).max(1.0) as usize;
     let (w, h) = (count(0), count(1));
-    let mut rows: Vec<Vec<(u32, u32)>> = vec![Vec::new(); h];
+    // One bit per cell; the runs of set bits are the spans.
+    let words = w.div_ceil(64);
+    let mut bits = vec![0u64; words * h];
     for t in tris {
         let q = [0, 1, 2].map(|k| {
             let p = turn(&t[k]);
@@ -138,8 +140,8 @@ fn draw(tris: &[[[f64; 2]; 3]], angle: f64, scale: f64, grid: &Grid) -> Mask {
         let y0 = q.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
         let y1 = q.iter().map(|p| p[1]).fold(0.0, f64::max);
         let last = ((y1 - 1e-6).max(0.0) as usize).min(h - 1);
-        for (y, row) in rows
-            .iter_mut()
+        for (y, row) in bits
+            .chunks_exact_mut(words)
             .enumerate()
             .take(last + 1)
             .skip((y0 + 1e-6) as usize)
@@ -164,21 +166,11 @@ fn draw(tris: &[[[f64; 2]; 3]], angle: f64, scale: f64, grid: &Grid) -> Mask {
             if x0 <= x1 {
                 let first = ((x0 + 1e-6).max(0.0) as usize).min(w - 1) as u32;
                 let end = ((x1 - 1e-6).max(0.0) as usize).min(w - 1) as u32;
-                row.push((first, end.max(first)));
+                set_run(row, first as usize, end.max(first) as usize);
             }
         }
     }
-    for row in &mut rows {
-        row.sort_unstable();
-        let mut out: Vec<(u32, u32)> = Vec::with_capacity(4);
-        for s in row.iter() {
-            match out.last_mut() {
-                Some(l) if s.0 <= l.1 + 1 => l.1 = l.1.max(s.1),
-                _ => out.push(*s),
-            }
-        }
-        *row = out;
-    }
+    let rows = bits.chunks_exact(words).map(runs).collect();
     Mask {
         w,
         h,
@@ -187,6 +179,39 @@ fn draw(tris: &[[[f64; 2]; 3]], angle: f64, scale: f64, grid: &Grid) -> Mask {
         sin,
         lo,
     }
+}
+
+/// Sets the bits `a..=b`.
+fn set_run(row: &mut [u64], a: usize, b: usize) {
+    for i in a / 64..=b / 64 {
+        let mut v = u64::MAX;
+        if i == a / 64 {
+            v &= u64::MAX << (a % 64);
+        }
+        if i == b / 64 {
+            v &= u64::MAX >> (63 - b % 64);
+        }
+        row[i] |= v;
+    }
+}
+
+/// Runs `[first, last]` of set bits.
+fn runs(row: &[u64]) -> Vec<(u32, u32)> {
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    for (i, w) in row.iter().enumerate() {
+        let (mut v, base) = (*w, 64 * i as u32);
+        while v != 0 {
+            let a = v.trailing_zeros();
+            let n = (v >> a).trailing_ones();
+            let (first, last) = (base + a, base + a + n - 1);
+            match out.last_mut() {
+                Some(l) if l.1 + 1 == first => l.1 = last,
+                _ => out.push((first, last)),
+            }
+            v &= u64::MAX.checked_shl(a + n).unwrap_or(0);
+        }
+    }
+    out
 }
 
 /// `out |= row >> by`.
@@ -324,16 +349,7 @@ impl Page {
                     for s in row {
                         let a = (x + s.0 as usize).saturating_sub(*dx);
                         let b = (x + s.1 as usize + dx).min(g.side - 1);
-                        for i in a / 64..=b / 64 {
-                            let mut v = u64::MAX;
-                            if i == a / 64 {
-                                v &= u64::MAX << (a % 64);
-                            }
-                            if i == b / 64 {
-                                v &= u64::MAX >> (63 - b % 64);
-                            }
-                            line[i] |= v;
-                        }
+                        set_run(line, a, b);
                     }
                 }
             }
@@ -416,6 +432,8 @@ fn draw_all(
         .zip(turns)
         .map(|(c, turn)| {
             (0..n)
+                .into_par_iter()
+                .with_min_len(if c.tris.len() < 1000 { n as usize } else { 1 })
                 .map(|k| {
                     let a = std::f64::consts::TAU * f64::from(k) / f64::from(n);
                     draw(&c.tris, turn + a, scale, g)
@@ -519,7 +537,7 @@ pub(crate) fn pack(charts: &[PackChart], r: &PackRequest) -> Option<Packing> {
         .collect();
     let turns: Vec<f64> = info.iter().map(|i| i.0).collect();
     // Two orders: by area, and by the short side of the box.
-    let orders: Vec<Vec<usize>> = [0, 1]
+    let mut orders: Vec<Vec<usize>> = [0, 1]
         .into_iter()
         .map(|by| {
             let mut o: Vec<usize> = (0..charts.len()).collect();
@@ -528,6 +546,7 @@ pub(crate) fn pack(charts: &[PackChart], r: &PackRequest) -> Option<Packing> {
             o
         })
         .collect();
+    orders.dedup();
     if let Some(scale) = r.px_per_m {
         let spots = place(
             &draw_all(charts, &turns, scale, r, &g),
@@ -552,7 +571,7 @@ pub(crate) fn pack(charts: &[PackChart], r: &PackRequest) -> Option<Packing> {
     let mut good: Option<(f64, Vec<Option<Spot>>)> = None;
     let mut scan = |list: &[f64]| -> Option<usize> {
         let drawn: Vec<_> = list
-            .iter()
+            .par_iter()
             .map(|s| draw_all(charts, &turns, *s, r, &g))
             .collect();
         let jobs: Vec<(usize, usize)> = (0..list.len())
@@ -560,9 +579,8 @@ pub(crate) fn pack(charts: &[PackChart], r: &PackRequest) -> Option<Packing> {
             .collect();
         let found = jobs
             .into_par_iter()
-            .filter_map(|(i, o)| place(&drawn[i], &orders[o], r, &g, true).map(|s| (i, o, s)))
-            .min_by_key(|f| (f.0, f.1))?;
-        good = Some((list[found.0], found.2));
+            .find_map_first(|(i, o)| place(&drawn[i], &orders[o], r, &g, true).map(|s| (i, s)))?;
+        good = Some((list[found.0], found.1));
         Some(found.0)
     };
     let mut high = top;

@@ -91,6 +91,7 @@ pub const SOP_OP_KINDS: &[&str] = &[
     "ScatterAlign",
     "ForEach",
     "BuildingShell",
+    "SolidBoolean",
 ];
 
 /// One input or output port.
@@ -481,6 +482,7 @@ impl SopOp {
             SopOp::ScatterAlign(_) => "ScatterAlign",
             SopOp::ForEach(_) => "ForEach",
             SopOp::BuildingShell(_) => "BuildingShell",
+            SopOp::SolidBoolean(_) => "SolidBoolean",
         }
     }
 
@@ -494,6 +496,7 @@ impl SopOp {
             | SopOp::RockForgeSop { .. }
             | SopOp::RockRecipeSop { .. } => 0,
             SopOp::BooleanCsg { .. }
+            | SopOp::SolidBoolean(_)
             | SopOp::CopyToPoints { .. }
             | SopOp::VdbCombine { .. }
             | SopOp::SurfaceTransfer(_)
@@ -542,7 +545,14 @@ impl SopOp {
             | SopOp::PrimitiveGen { .. }
             | SopOp::RockForgeSop { .. }
             | SopOp::RockRecipeSop { .. } => vec![],
-            SopOp::Merge | SopOp::BooleanCsg { .. } => vec![all(), all()],
+            SopOp::SolidBoolean(p)
+                if p.op == crate::solid_boolean::SolidBooleanOp::ShatterContacts =>
+            {
+                vec![vec![], vec![]]
+            }
+            SopOp::Merge | SopOp::BooleanCsg { .. } | SopOp::SolidBoolean(_) => {
+                vec![all(), all()]
+            }
             SopOp::Transform { .. }
             | SopOp::VdbAdvect { .. }
             | SopOp::AttrWrangle { .. }
@@ -683,6 +693,26 @@ impl SopOp {
                         n(Vertex, "point_ref"),
                         n(Vertex, "N"),
                         n(Vertex, "tangent"),
+                    ],
+                    T::Rewires,
+                    false,
+                    Halo::Global,
+                    I::PerAttrRule,
+                    G::CpuOnly,
+                    C::Superlinear,
+                ),
+                SopOp::SolidBoolean(_) => (
+                    vec![PortSpec::req("a"), PortSpec::req("b")],
+                    all_domains(),
+                    // Cut points and faces are authored; the rest is carried from the inputs.
+                    vec![
+                        n(Point, "P"),
+                        n(Vertex, "point_ref"),
+                        n(Vertex, "N"),
+                        n(Vertex, "tangent"),
+                        n(Prim, crate::solid_boolean::PIECE_ATTR),
+                        n(Prim, "area"),
+                        n(Prim, "rest_length"),
                     ],
                     T::Rewires,
                     false,
@@ -1374,8 +1404,7 @@ impl SopOp {
                     C::Superlinear,
                 ),
                 SopOp::Bevel(p) => {
-                    let extra: Vec<AttrAccess> =
-                        p.width_attr.iter().map(|a| n(Point, a)).collect();
+                    let extra: Vec<AttrAccess> = p.width_attr.iter().map(|a| n(Point, a)).collect();
                     (
                         geo_in(),
                         modeling_reads(&extra),
@@ -1471,11 +1500,8 @@ impl SopOp {
                 | SopOp::InstanceCopy(_)
                 | SopOp::ScatterAlign(_) => crate::sop_layout_ops::manifest_parts(self),
                 SopOp::BuildingShell(p) => {
-                    let mut reads = vec![
-                        n(Point, "P"),
-                        n(Vertex, "point_ref"),
-                        AttrAccess::any(Prim),
-                    ];
+                    let mut reads =
+                        vec![n(Point, "P"), n(Vertex, "point_ref"), AttrAccess::any(Prim)];
                     if p.read_attributes {
                         reads.extend([n(Prim, "style"), n(Prim, "storeys")]);
                     }
@@ -1742,6 +1768,7 @@ pub(crate) mod tests {
                 "fracture_piece_id",
             ))),
             SopOp::BuildingShell(Box::default()),
+            SopOp::SolidBoolean(crate::solid_boolean::SolidBooleanParams::default()),
         ]
     }
 
