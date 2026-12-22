@@ -3706,6 +3706,38 @@ pub fn hierarchical_cull_clusters_top_down(
     instances: &[GpuClusterInstance],
     params: &NaniteCullParams,
 ) -> Result<HierarchicalClusterCut, NaniteClusterError> {
+    hierarchical_cull_clusters_top_down_inner(mesh, instances, params, None)
+}
+
+/// CPU oracle for [`NaniteClusterHierarchyCullerGpu::encode_cull_with_hiz`].
+///
+/// Identical top-down traversal, additionally applying the conservative Hi-Z predicate
+/// (`hiz_classify`) after the frustum test (the GPU forces the Hi-Z flag on for
+/// `encode_cull_with_hiz`, so this oracle always applies it too). Rejected nodes prune their
+/// whole subtree and increment `level_stats[*].hiz_culled`. `hiz_view_proj` is the view-projection
+/// that produced the pyramid and `depth_bias` is added to the sampled max depth.
+pub fn hierarchical_cull_clusters_top_down_hiz(
+    mesh: &ClusteredMesh,
+    instances: &[GpuClusterInstance],
+    params: &NaniteCullParams,
+    hiz: &CpuHiZPyramid,
+    hiz_view_proj: &Mat4,
+    depth_bias: f32,
+) -> Result<HierarchicalClusterCut, NaniteClusterError> {
+    hierarchical_cull_clusters_top_down_inner(
+        mesh,
+        instances,
+        params,
+        Some((hiz, *hiz_view_proj, depth_bias.max(0.0))),
+    )
+}
+
+fn hierarchical_cull_clusters_top_down_inner(
+    mesh: &ClusteredMesh,
+    instances: &[GpuClusterInstance],
+    params: &NaniteCullParams,
+    hiz: Option<(&CpuHiZPyramid, Mat4, f32)>,
+) -> Result<HierarchicalClusterCut, NaniteClusterError> {
     mesh.validate_cluster_dag()
         .map_err(NaniteClusterError::InvalidInput)?;
     let n = mesh.clusters.len();
@@ -3795,6 +3827,20 @@ pub fn hierarchical_cull_clusters_top_down(
                 if frustum_enabled && sphere_outside_frustum(&planes, world_center, world_radius) {
                     stats.frustum_culled += 1;
                     continue;
+                }
+
+                if let Some((hiz, hiz_view_proj, depth_bias)) = hiz {
+                    let verdict = hiz.classify(
+                        &hiz_view_proj,
+                        world_center,
+                        world_radius,
+                        near,
+                        depth_bias,
+                    );
+                    if verdict == 1 {
+                        stats.hiz_culled += 1;
+                        continue;
+                    }
                 }
 
                 let active = if use_lod {
