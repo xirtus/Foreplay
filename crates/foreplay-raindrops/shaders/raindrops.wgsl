@@ -1057,6 +1057,12 @@ fn shade_drop(ro: vec3<f32>, rd: vec3<f32>, h: DropHit) -> vec3<f32> {
     let cosi = dot(-rd, n);
     let f = fresnel(cosi, 1.0 / IOR);
     let refl = env(reflect(rd, n));
+    if (set_id() == 0 && h.dye <= 0.0) {
+        // A drop of milk (the jet's head): opaque, lit like the jet.
+        let key = normalize(vec3<f32>(0.1, 0.85, 0.5));
+        let sp = pow(max(dot(reflect(rd, n), key), 0.0), 80.0) * 1.5;
+        return mix(MILK * lambert_light(n), refl, f) + vec3<f32>(sp);
+    }
     var tr = refract(rd, n, 1.0 / IOR);
     if (dot(tr, tr) < 1e-6) { return refl; }
     // Second interface: intersect the ellipsoid from inside.
