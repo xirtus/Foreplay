@@ -143,11 +143,11 @@ fn main() {
             h.force
         );
         let mut p = m.pieces(&shapes);
-        p.extend(h.raised(x + 0.02, z - 0.05, 0.085));
+        p.extend(h.raised(x + 0.02, z - 0.05, 0.14));
         let shot = Shot {
-            eye: [x + 0.07, y + 0.33, z + 0.47],
-            target: [x + 0.01, y + 0.085, z],
-            fov: 38.0,
+            eye: [x + 0.10, y + 0.36, z + 0.62],
+            target: [x + 0.01, y + 0.15, z],
+            fov: 35.0,
             sun: [-0.45, 0.70, 0.42],
             canopy: 0.72,
             sun_strength: 3.6,

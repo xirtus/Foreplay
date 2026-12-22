@@ -424,7 +424,7 @@ fn light(p: vec2<i32>) -> vec3<f32> {
     if (d >= 1.0) {
         // beyond the patch: the wood behind it, far out of focus
         let r = normalize(world_at(p, 0.5) - F.eye.xyz);
-        let trunks = vn(vec3<f32>(atan2(r.x, r.z) * 7.0, r.y * 1.2, 3.0));
+        let trunks = vn(vec3<f32>(normalize(r.xz) * 7.0, r.y * 1.2).xzy);
         let glow = ss(-0.45, 0.25, r.y + 0.10 * fb(r * 4.0));
         return mix(vec3<f32>(0.020, 0.024, 0.012), vec3<f32>(0.110, 0.135, 0.070), glow) * (1.0 + 0.55 * trunks);
     }
@@ -469,7 +469,9 @@ fn light(p: vec2<i32>) -> vec3<f32> {
     let spec = wet_ggx(nh, r) * 0.25 / max(mix(0.25, 1.0, nv), 0.1);
     c += sun * max(nl, 0.0) * spec * fr;
     let rd = reflect(-v, n);
-    let env = sky_from(normalize(vec3<f32>(rd.x, abs(rd.y) + 0.05, rd.z))) * open;
+    // a face that mirrors downward sees its neighbours, not the sky
+    let up = ss(-0.15, 0.20, rd.y);
+    let env = mix(alb * 0.25, sky_from(normalize(vec3<f32>(rd.x, abs(rd.y) + 0.05, rd.z))), up) * open;
     let fe = 0.035 + (1.0 - r) * pow(1.0 - nv, 5.0);
     c += env * fe * (1.0 - r * 0.75);
     if (F.size.w > 0.0) {
