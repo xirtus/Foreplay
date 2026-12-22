@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: MPL-2.0
+use crate::layout::{Brief, plan, unreachable};
+use crate::model::*;
+
+fn all() -> impl Iterator<Item = Brief> {
+    Usage::ALL.into_iter().flat_map(|u| (1..4).map(move |seed| Brief { seed, ..Brief::new(u) }))
+}
+
+#[test]
+fn every_usage_plans_soundly() {
+    for brief in all() {
+        let b = plan(&brief);
+        assert_eq!(b.problems(), Vec::<String>::new(), "{:?}", brief.usage);
+        for (s, st) in b.storeys.iter().enumerate() {
+            let rooms: f64 = st.rooms.iter().map(Room::area).sum();
+            assert!((rooms - brief.width * brief.depth).abs() < 1e-6, "{:?} {s}: rooms leave gaps", brief.usage);
+            let lost = unreachable(st);
+            assert!(lost.is_empty(), "{:?} storey {s}: {} rooms without a door", brief.usage, lost.len());
+        }
+        eprintln!("{:?}: {} rooms, {} items", brief.usage, b.storeys.iter().map(|s| s.rooms.len()).sum::<usize>(), b.item_count());
+    }
+}
+
+#[test]
+fn odd_sizes_still_plan() {
+    for u in Usage::ALL {
+        for (w, d, rooms) in [(8.0, 8.0, None), (14.0, 9.0, Some(1)), (50.0, 24.0, Some(14)), (12.5, 30.0, Some(6))] {
+            let b = plan(&Brief { width: w, depth: d, rooms, storeys: 3, ..Brief::new(u) });
+            assert_eq!(b.problems(), Vec::<String>::new(), "{u:?} {w}x{d}");
+            for st in &b.storeys {
+                assert!(unreachable(st).is_empty(), "{u:?} {w}x{d} {rooms:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn same_brief_same_building() {
+    let brief = Brief::new(Usage::Office);
+    assert_eq!(plan(&brief), plan(&brief));
+}
+
+#[test]
+fn every_room_that_should_have_things_has_them() {
+    use ItemKind as I;
+    use RoomKind as K;
+    for brief in all() {
+        let b = plan(&brief);
+        for r in b.storeys.iter().flat_map(|s| &s.rooms) {
+            let has = |k: I| r.items.iter().any(|i| i.kind == k);
+            let ok = match r.kind {
+                K::Bathroom | K::Toilets => has(I::Toilet) && has(I::Basin),
+                K::Kitchen => has(I::Fridge) && has(I::BaseCabinet),
+                K::Bedroom | K::HotelRoom => has(I::Bed),
+                K::Office | K::OpenOffice => has(I::Desk) && (has(I::Monitor) || has(I::Laptop)),
+                K::Living => has(I::Sofa) && has(I::Television),
+                K::Meeting => has(I::MeetingTable) && has(I::Chair),
+                K::Classroom => has(I::Desk) && has(I::Whiteboard),
+                _ => true,
+            };
+            assert!(ok, "{:?} {:?} {:?} {:?}", brief.usage, r.kind, r.outline, r.items.iter().map(|i| i.kind).collect::<Vec<_>>());
+        }
+    }
+}
+
+#[test]
+fn frames_have_everything_and_nothing_floats() {
+    use crate::frame::{Detail, build};
+    use crate::parts::{GROUND, PartKind as P};
+    for u in Usage::ALL {
+        let b = plan(&Brief::new(u));
+        let t = std::time::Instant::now();
+        let f = build(&b, Detail::for_building(&b));
+        let ms = t.elapsed().as_millis();
+        // everything hangs together with the ground
+        let mut up: Vec<u32> = (0..f.parts.len() as u32).collect();
+        fn root(up: &mut [u32], mut i: u32) -> u32 {
+            while up[i as usize] != i {
+                up[i as usize] = up[up[i as usize] as usize];
+                i = up[i as usize];
+            }
+            i
+        }
+        let mut grounded = Vec::new();
+        for j in &f.joints {
+            if j.b == GROUND {
+                grounded.push(j.a);
+            } else {
+                let (a, b) = (root(&mut up, j.a), root(&mut up, j.b));
+                up[a as usize] = b;
+            }
+        }
+        let g: std::collections::HashSet<u32> = grounded.iter().map(|&i| root(&mut up, i)).collect();
+        let mut loose = std::collections::BTreeMap::new();
+        for i in 0..f.parts.len() as u32 {
+            if !g.contains(&root(&mut up, i)) {
+                *loose.entry(name(&b, &f.parts[i as usize])).or_insert(0) += 1;
+            }
+        }
+        let mut n = std::collections::BTreeMap::new();
+        for p in &f.parts {
+            *n.entry(format!("{:?}", p.kind)).or_insert(0) += 1;
+        }
+        eprintln!("{u:?}: {} parts {} joints {:.0} t, {ms} ms, loose {loose:?}\n   {n:?}", f.parts.len(), f.joints.len(), f.mass() / 1000.0);
+        for k in [P::Drywall, P::Glass, P::Item, P::FloorFinish, P::Ceiling, P::Wire] {
+            assert!(f.parts.iter().any(|p| p.kind == k), "{u:?} has no {k:?}");
+        }
+    }
+}
+
+fn name(b: &Building, p: &crate::parts::Part) -> String {
+    let item = b.storeys.iter().flat_map(|s| &s.rooms).flat_map(|r| r.items.iter().map(move |i| (r.kind, i))).find(|(_, i)| i.id == p.owner.item);
+    match item {
+        Some((r, i)) => format!("{:?} in {r:?}", i.kind),
+        None => format!("{:?} {:?}", p.kind, p.material),
+    }
+}

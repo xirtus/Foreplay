@@ -2,4 +2,12 @@
 //! Hometown: whole buildings as data, with everything that is really inside them.
 
 pub mod assembly;
+pub mod frame;
+pub mod furnish;
+pub mod items;
+pub mod layout;
 pub mod model;
+pub mod parts;
+
+#[cfg(test)]
+mod tests;
