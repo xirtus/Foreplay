@@ -67,14 +67,18 @@ pub fn cc0_head_offsets(mean: &[Vec3], faces: &[[u32; 3]], sex: f32) -> Vec<Vec3
                 return Vec3::ZERO;
             }
             let k = key(p);
+            // The scalp's vertices lie far apart, so the reach grows there.
+            let scalp = ((p.y - 1.655) / 0.03).max((0.06 - p.z) / 0.04).clamp(0.0, 1.0);
+            let reach = CELL * (1.0 + 2.0 * scalp);
+            let r = (reach / CELL).ceil() as i32;
             let (mut sum, mut weight) = (Vec3::ZERO, 0.0_f32);
-            for x in -1..=1 {
-                for y in -1..=1 {
-                    for z in -1..=1 {
+            for x in -r..=r {
+                for y in -r..=r {
+                    for z in -r..=r {
                         let cell = grid.get(&(k + bevy_math::IVec3::new(x, y, z)));
                         for &i in cell.into_iter().flatten() {
                             let d2 = (v3(base[i]) - p).length_squared();
-                            let fade = (1.0 - d2 / (CELL * CELL)).max(0.0);
+                            let fade = (1.0 - d2 / (reach * reach)).max(0.0);
                             let same = n.dot(coarse_n[i]).max(0.02).powi(3);
                             let w = same * fade * fade / (d2 + 1e-6);
                             sum += v3(off[i]) * w;

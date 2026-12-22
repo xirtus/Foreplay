@@ -91,10 +91,22 @@ pub struct FaceSculpt {
     pub head_width: f32,
     /// Longer lower face (mouth, jaw and chin move together) vs shorter.
     pub face_length: f32,
+    /// Taller red of the upper lip (its border rises, the seam stays).
+    pub upper_lip_height: f32,
+    /// Taller red of the lower lip (its border drops, the seam stays).
+    pub lower_lip_height: f32,
+    /// Mouth corners up (+) or down (-).
+    pub mouth_corner: f32,
+    /// Longer eye openings, corner to corner.
+    pub eye_width: f32,
+    /// Higher (+) or deeper (-) nose root between the eyes.
+    pub nose_radix: f32,
+    /// Deeper hollow between the upper lid and the brow.
+    pub socket_hollow: f32,
 }
 
 /// Every control's name, for menus and command lines (same order as the fields).
-pub const SCULPT_CONTROLS: [&str; 35] = [
+pub const SCULPT_CONTROLS: [&str; 41] = [
     "nose_length",
     "nose_width",
     "nose_bridge",
@@ -130,6 +142,12 @@ pub const SCULPT_CONTROLS: [&str; 35] = [
     "neck_width",
     "head_width",
     "face_length",
+    "upper_lip_height",
+    "lower_lip_height",
+    "mouth_corner",
+    "eye_width",
+    "nose_radix",
+    "socket_hollow",
 ];
 
 impl FaceSculpt {
@@ -170,6 +188,12 @@ impl FaceSculpt {
             "neck_width" => &mut self.neck_width,
             "head_width" => &mut self.head_width,
             "face_length" => &mut self.face_length,
+            "upper_lip_height" => &mut self.upper_lip_height,
+            "lower_lip_height" => &mut self.lower_lip_height,
+            "mouth_corner" => &mut self.mouth_corner,
+            "eye_width" => &mut self.eye_width,
+            "nose_radix" => &mut self.nose_radix,
+            "socket_hollow" => &mut self.socket_hollow,
             _ => return None,
         })
     }
@@ -237,6 +261,11 @@ impl FaceSculpt {
         ) - r;
         d += mirror(eye_core * rot);
         d += eye * Vec3::new(0.0, 0.0, -0.3) * self.eye_depth;
+        d += mirror(eye * Vec3::new(0.15 * (q.x - ec.x), 0.0, 0.0)) * self.eye_width;
+        let hollow = bump(q, Vec3::new(3.3, 163.9, 12.4), Vec3::new(2.6, 1.0, 2.0));
+        d.z -= 0.35 * hollow * self.socket_hollow;
+        let radix = bump(p, Vec3::new(0.0, 163.2, 13.1), Vec3::new(1.4, 1.4, 1.6));
+        d.z += 0.3 * radix * self.nose_radix;
 
         // Brows.
         let brow = bump(q, Vec3::new(3.4, 165.0, 12.6), Vec3::new(3.2, 1.35, 3.0));
@@ -273,6 +302,13 @@ impl FaceSculpt {
         d += lower * Vec3::new(0.0, -0.15, 0.22) * (full * kl - 0.5 * self.upper_lip_ratio);
         let mouth = bump(p, Vec3::new(0.0, 155.8, 13.4), Vec3::new(3.9, 1.8, 3.0));
         d += mouth * Vec3::new(0.2 * p.x, 0.0, 0.0) * self.mouth_width;
+        // Height of the red: only the borders slide, so the lips still meet.
+        let across = smooth01((2.6 - q.x) / 1.2) * smooth01((p.z - 11.5) / 1.5);
+        let above = smooth01((p.y - 155.8) / 0.55) * smooth01((157.9 - p.y) / 1.3);
+        let below = smooth01((155.7 - p.y) / 0.8) * smooth01((p.y - 153.6) / 1.1);
+        d.y += 0.2 * across * (above * self.upper_lip_height - below * self.lower_lip_height);
+        let corner = bump(q, Vec3::new(2.45, 155.45, 12.7), Vec3::new(1.3, 0.9, 2.0));
+        d.y += 0.2 * corner * self.mouth_corner;
 
         // Whole face width (the skull above the brows and the neck stay).
         let band = smooth01((p.y - 148.0) / 2.5) * smooth01((167.0 - p.y) / 3.0) * smooth01((p.z + 2.0) / 6.0);

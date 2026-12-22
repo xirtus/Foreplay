@@ -589,6 +589,7 @@ fn main() {
         .map(|p| Vec3::from(p.outfit.top))
         .or(cast.map(|c| Vec3::from(c.top)));
     let mut low_key = false;
+    let mut obj: Option<String> = None;
     let mut cc0 = cast.map_or(0.0, |c| c.sculpted_head);
     for (k, v) in &over {
         match k.as_str() {
@@ -597,6 +598,7 @@ fn main() {
                 params.sculpt = look_sculpt(l, 1.0);
                 cc0 = l.sculpted_head;
             }
+            "obj" => obj = Some(v.clone()),
             "light" => low_key = v == "low",
             "cc0" => cc0 = v.parse().unwrap_or(0.0),
             "top_rgb" => {
@@ -748,6 +750,16 @@ fn main() {
             mouth,
         };
         rig = Some(r);
+    }
+    if let Some(path) = &obj {
+        let mut out = String::new();
+        for p in &scene.pos {
+            out += &format!("v {:.6} {:.6} {:.6}\n", p.x, p.y, p.z);
+        }
+        for t in &tris {
+            out += &format!("f {} {} {}\n", t[0] + 1, t[1] + 1, t[2] + 1);
+        }
+        std::fs::write(path, out).expect("write the obj");
     }
     // Head frame: top of the head and the face front.
     let top = scene.pos.iter().map(|p| p.y).fold(f32::MIN, f32::max);
