@@ -210,6 +210,7 @@ fn safe_div(a: f32, b: f32) -> f32 {
 }
 
 /// Closest point on triangle `abc` to `p`, with barycentric weights.
+#[inline]
 pub(crate) fn closest_on_tri(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (Vec3, [f32; 3]) {
     let ab = b - a;
     let ac = c - a;

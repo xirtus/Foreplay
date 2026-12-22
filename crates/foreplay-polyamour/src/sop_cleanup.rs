@@ -241,6 +241,7 @@ pub fn fuse(
             "use about a tenth of the shortest edge you want to keep",
         ));
     }
+    let mut clock = crate::phase_clock::Phases::start("fuse");
     let n = geo.point_count;
     let pos = positions(geo);
     let refs = point_refs(geo);
@@ -266,7 +267,9 @@ pub fn fuse(
         Some(name) => classes(geo, attr(geo, AttrDomain::Point, name)?, n).0,
         None => vec![0; n],
     };
+    clock.lap("read");
     let mut sets = weld(&pos, &active, &class, params.distance);
+    clock.lap("weld");
     let root: Vec<u32> = (0..n as u32).map(|i| sets.find(i)).collect();
 
     // ---- lists of the result ----
@@ -338,7 +341,9 @@ pub fn fuse(
             sel.loose.push((new, *e));
         }
     }
+    clock.lap("lists");
     let mut out = sel.build(geo);
+    clock.lap("build");
     report.points_removed = n - sel.points.len();
 
     // ---- merged values ----
@@ -413,6 +418,7 @@ pub fn fuse(
         }
     }
 
+    clock.lap("merge values");
     let kept: Vec<Option<u32>> = (0..n)
         .map(|i| (root[i] == i as u32).then(|| new_id[i]))
         .collect();
@@ -423,6 +429,7 @@ pub fn fuse(
     for p in changed {
         delta.push_modified(TopoDomain::Primitive, p);
     }
+    clock.lap("delta");
     Ok((out, report, delta))
 }
 

@@ -2,11 +2,11 @@
 //! wgpu side of Tessera scatter: buffers, the cull compute pass and the indirect draws.
 
 use bytemuck::{Pod, Zeroable};
-use foreplay_ground::{Cell, GroundMap, GROUND_WGSL};
+use foreplay_ground::{Cell, GroundMap, Wind, GROUND_WGSL, WIND_WGSL};
 use wgpu::util::DeviceExt;
 
 use crate::{
-    camera, frustum_planes, ground, prototype_bounds, validate_prototypes, GroundResponse, Sway, Wind, ScatterCamera, ScatterError,
+    camera, frustum_planes, ground, prototype_bounds, validate_prototypes, GroundResponse, Sway, ScatterCamera, ScatterError,
     ScatterInstance, ScatterLight, ScatterPrototype, ScatterVertex, SunShadow,
 };
 
@@ -60,6 +60,7 @@ struct GpuFrame {
     counts: [u32; 4],
     ground: [f32; 4],
     wind: [f32; 4],
+    drift: [f32; 4],
     shadow_vp: [[f32; 4]; 4],
     shadow: [f32; 4],
 }
@@ -439,7 +440,7 @@ impl ScatterRenderer {
             })
             .collect();
         let source =
-            format!("{GROUND_WGSL}\n{SCATTER_WGSL}\n// ---- caller material ----\n{material_wgsl}\n// ----\n{entry_wgsl}");
+            format!("{GROUND_WGSL}\n{WIND_WGSL}\n{SCATTER_WGSL}\n// ---- caller material ----\n{material_wgsl}\n// ----\n{entry_wgsl}");
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("tessera_scatter"),
@@ -770,7 +771,7 @@ impl ScatterRenderer {
         Ok(())
     }
 
-    /// The wind from the next [`Self::encode_cull`] on. Give it a new time each frame.
+    /// The wind from the next [`Self::encode_cull`] on. Let it [`Wind::advance`] each frame.
     pub fn set_wind(&mut self, wind: Wind) {
         self.wind = wind;
     }
@@ -892,6 +893,7 @@ impl ScatterRenderer {
             counts: [set.count, self.buckets_cpu.len() as u32, self.ground.n[0], self.ground.n[1]],
             ground: self.ground.frame,
             wind: [self.wind.velocity[0], self.wind.velocity[1], self.wind.time, self.wind.gusts],
+            drift: [self.wind.drift[0], self.wind.drift[1], 0.0, 0.0],
             shadow_vp: sun.map_or([[0.0; 4]; 4], |s| s.0),
             shadow: sun.map_or([0.0; 4], |s| s.1),
         };

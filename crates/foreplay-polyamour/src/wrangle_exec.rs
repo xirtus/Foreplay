@@ -279,7 +279,11 @@ pub(crate) fn eval_block(
             IrInstr::Mix(a, b, c) => tri!(a, b, c, |x: f32, y: f32, t: f32| x + (y - x) * t),
             IrInstr::CmpLt(a, b) => bin!(a, b, |x: f32, y: f32| f32::from(u8::from(x < y))),
             IrInstr::Select(c, t, f) => {
-                tri!(c, t, f, |c: f32, t: f32, f: f32| if c != 0.0 { t } else { f });
+                tri!(c, t, f, |c: f32, t: f32, f: f32| if c != 0.0 {
+                    t
+                } else {
+                    f
+                });
             }
             IrInstr::Fn1(f, a) => un!(a, |x: f32| f.eval(x)),
             IrInstr::Fn2(f, a, b) => bin!(a, b, |x: f32, y: f32| f.eval(x, y)),
@@ -695,7 +699,9 @@ pub(crate) fn emit_wgsl(
                     }
                 }
                 let inner = format!("{prefix}{i}_");
-                out.push_str(&format!("\tloop {{\n\tif (w_steps >= {limit}u) {{ break; }}\n"));
+                out.push_str(&format!(
+                    "\tloop {{\n\tif (w_steps >= {limit}u) {{ break; }}\n"
+                ));
                 emit_wgsl(out, &body.instrs, &inner, &names, params, limit, load_attr);
                 out.push_str(&format!(
                     "\tif ({inner}{} == 0.0) {{ break; }}\n\tw_steps = w_steps + 1u;\n",
