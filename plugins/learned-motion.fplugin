@@ -31,5 +31,5 @@
   "docs": [
     "docs/LEARNED_ANIMATION.md"
   ],
-  "notes": "Moves the player on foot, and the persona-people passers-by. Strafing and backing up still use the older gait. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
+  "notes": "Moves the player on foot in any direction (side steps and backing up included), and the persona-people passers-by. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
 }
