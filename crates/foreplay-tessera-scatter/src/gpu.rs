@@ -573,6 +573,18 @@ impl ScatterRenderer {
         device: &wgpu::Device,
         instances: &[ScatterInstance],
     ) -> Result<(), ScatterError> {
+        self.set_instances_with_room(device, instances, &[])
+    }
+
+    /// [`Self::set_instances`] with visible lists long enough for `room[p]` instances of
+    /// prototype `p`, so that [`Self::move_instances`] may later turn instances into others
+    /// (a whole board into a broken one). Missing entries count as 0.
+    pub fn set_instances_with_room(
+        &mut self,
+        device: &wgpu::Device,
+        instances: &[ScatterInstance],
+        room: &[u32],
+    ) -> Result<(), ScatterError> {
         let np = self.protos_cpu.len();
         let mut per_proto = vec![0u32; np];
         for (i, inst) in instances.iter().enumerate() {
@@ -583,6 +595,9 @@ impl ScatterRenderer {
                 )));
             };
             *c += 1;
+        }
+        for (c, &r) in per_proto.iter_mut().zip(room) {
+            *c = r.max(*c);
         }
         let mut buckets = self.buckets_cpu.clone();
         let mut seg = 0u64;
@@ -603,7 +618,7 @@ impl ScatterRenderer {
         let inst_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tessera_scatter_instances"),
             contents: bytemuck::cast_slice(inst_data),
-            usage: wgpu::BufferUsages::STORAGE,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
         let bucket_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tessera_scatter_buckets"),
@@ -657,6 +672,21 @@ impl ScatterRenderer {
             bucket_capacity: buckets.iter().map(|b| b.capacity).collect(),
             visible_capacity: seg,
         });
+        Ok(())
+    }
+
+    /// Overwrites instances from number `first` on, for things that move: no buffer is made.
+    /// No prototype may end up with more instances than it was set with or given room for by
+    /// [`Self::set_instances_with_room`]: the visible lists have no space for them. A matrix of
+    /// zeros hides an instance.
+    pub fn move_instances(&self, queue: &wgpu::Queue, first: u32, instances: &[ScatterInstance]) -> Result<(), ScatterError> {
+        let count = self.set.as_ref().map_or(0, |s| s.count);
+        if first as usize + instances.len() > count as usize {
+            return Err(ScatterError(format!("{} instances from {first} on, but only {count} are set", instances.len())));
+        }
+        if let (Some(set), false) = (&self.set, instances.is_empty()) {
+            queue.write_buffer(&set.instances, u64::from(first) * 64, bytemuck::cast_slice(instances));
+        }
         Ok(())
     }
 
