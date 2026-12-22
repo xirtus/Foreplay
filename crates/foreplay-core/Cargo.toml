@@ -15,6 +15,7 @@ bevy_math = { workspace = true, features = ["bevy_reflect"] }
 bytemuck = { workspace = true }
 cosmic-text = { workspace = true }
 libm = "0.2.16"
+rayon = "1.12"
 thiserror = { workspace = true }
 serde = { workspace = true }
 
