@@ -1192,8 +1192,6 @@ fn eval_sop_op(
             end_point,
             cost,
         } => {
-        SopOp::Remesh { spec } => {
-        SopOp::RbdMaterialFracture { recipe } => {
             let src = inputs.first().ok_or(SopError::MissingInput {
                 node: node_id,
                 port: 0,
@@ -1206,9 +1204,6 @@ fn eval_sop_op(
         | SopOp::PolyFill(_)
         | SopOp::Subdivide(_) => {
             use crate::sop_modeling as m;
-            Ok(crate::remesh::remesh_geo(src, spec).0)
-        }
-        SopOp::SdfMorph { spec } => {
             let src = inputs.first().ok_or(SopError::MissingInput {
                 node: node_id,
                 port: 0,
@@ -1224,6 +1219,19 @@ fn eval_sop_op(
             result
                 .map(|(geo, _delta)| geo)
                 .map_err(|msg| SopError::Modeling { node: node_id, msg })
+        }
+        SopOp::Remesh { spec } => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            Ok(crate::remesh::remesh_geo(src, spec).0)
+        }
+        SopOp::SdfMorph { spec } => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
             let mut out = (**src).clone();
             for vol_arc in &mut out.vdb_volumes {
                 let vol = Arc::make_mut(vol_arc);
@@ -1244,6 +1252,12 @@ fn eval_sop_op(
                 Some(vol) => Ok(crate::vdb_mesh::convert_vdb_adaptive(&vol.tree, policy).0),
                 None => Ok((**a).clone()),
             }
+        }
+        SopOp::RbdMaterialFracture { recipe } => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
             Ok(crate::fracture_asset::FractureSet::build(src, recipe).far_baked())
         }
     }

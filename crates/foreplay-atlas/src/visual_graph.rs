@@ -1831,6 +1831,11 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::PolyFill(_) => "PolyFill",
         SopOp::Subdivide(_) => "Subdivide",
         SopOp::RbdMaterialFracture { .. } => "RbdMaterialFracture",
+        SopOp::Connectivity { .. } => "Connectivity",
+        SopOp::FindShortestPath { .. } => "FindShortestPath",
+        SopOp::Remesh { .. } => "Remesh",
+        SopOp::SdfMorph { .. } => "SdfMorph",
+        SopOp::ConvertVdbAdaptive { .. } => "ConvertVdbAdaptive",
     }
 }
 
