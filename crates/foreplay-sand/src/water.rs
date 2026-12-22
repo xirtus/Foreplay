@@ -3,6 +3,10 @@
 //! and soaking. Sea at -z. The still water line starts at z = -4 m.
 use crate::field::{CELL, DX, Damp, Field, HALF, N, NT, R, TILE};
 use crate::util::*;
+use foreplay_wetness::Material;
+
+/// The sand's wetting and drying numbers, shared with every other wet surface.
+const SAND: Material = Material::SAND;
 
 pub const NX: usize = N / R;
 pub const NZ: usize = 280;
@@ -501,7 +505,7 @@ impl Water {
         if cov {
             d.skin[k] = sat + (1.0 - sat) * (dt / 0.25).min(1.0);
             if d.table[k] < y {
-                let rate = lerp(0.05, 0.006, sat); // quick into dry sand, slow into damp
+                let rate = lerp(SAND.soak_dry, SAND.soak_damp, sat); // quick into dry sand, slow into damp
                 d.table[k] = (d.table[k] + rate * dt).min(y);
                 let sip = (rate * dt * 0.35 * (1.02 - sat)).min(h);
                 self.h[k] -= sip;
@@ -525,15 +529,15 @@ impl Water {
             }
             self.lace[k] *= kl;
             // the mirror goes in seconds, the damp in minutes
-            d.skin[k] = if sat > 0.93 {
-                sat - dt * (0.08 / 14.0)
+            d.skin[k] = if sat > SAND.glaze {
+                sat - dt * SAND.glaze_drain
             } else {
-                sat * (1.0 - dt / 75.0).max(0.0)
+                sat * (1.0 - dt / SAND.damp_tau).max(0.0)
             };
-            d.zeta[k] = if h > 0.0004 { y + h } else { -9.0 };
+            d.zeta[k] = if h > SAND.seep_below { y + h } else { -9.0 };
             if h > 0.0 {
                 // the last film drains into the sand
-                let sip = (0.0006 * dt).min(h);
+                let sip = (SAND.seep * dt).min(h);
                 self.h[k] -= sip;
                 self.soaked += sip as f64;
             }
