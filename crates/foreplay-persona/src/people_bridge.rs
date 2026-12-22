@@ -222,11 +222,9 @@ pub fn people_face(
     })
 }
 
-/// Applies Persona's [`FaceSculpt`] sliders to a person's rest skin.
+/// Applies Persona's [`FaceSculpt`] sliders to a person's rest skin, and shapes
+/// the eye corners as [`FaceRig::evaluate`] does.
 pub fn sculpt_face(person: &mut Person, sculpt: &FaceSculpt) {
-    if sculpt.is_neutral() {
-        return;
-    }
     let base = &Basis::builtin().base;
     // The basis is in metres; sculpt offsets are centimetres on the MHR mean
     // (MEAN_HEIGHT_CM tall).
@@ -234,7 +232,8 @@ pub fn sculpt_face(person: &mut Person, sculpt: &FaceSculpt) {
     let d: Vec<[f32; 3]> = base
         .iter()
         .map(|&m| {
-            let o = sculpt.displacement_cm(v3(m) * 100.0) * k;
+            let m = v3(m) * 100.0;
+            let o = (sculpt.displacement_cm(m) + crate::face_sculpt::eye_corner_cm(m)) * k;
             [o.x, o.y, o.z]
         })
         .collect();

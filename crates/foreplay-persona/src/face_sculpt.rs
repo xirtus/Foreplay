@@ -514,6 +514,31 @@ impl FaceSculpt {
     }
 }
 
+/// Shapes both eye corners, for every face: on the mean mesh the opening ends
+/// in a short upright cut at each side. This draws the upper lid down to the
+/// lower one in a long slope and pulls the inner corner out to a point.
+/// Centimetres at mean-mesh point `p`.
+#[must_use]
+pub fn eye_corner_cm(p: Vec3) -> Vec3 {
+    let x = p.x.abs();
+    if !(1.2..=5.2).contains(&x) || !(160.8..=163.6).contains(&p.y) || p.z < 9.5 {
+        return Vec3::ZERO;
+    }
+    // Between the lids' meeting height and the crease.
+    let above = smooth01((p.y - 162.05) / 0.3) * smooth01((163.3 - p.y) / 0.85);
+    let u = ((2.65 - x) / 0.6).clamp(0.0, 1.0);
+    let inner = u.powf(1.4) * smooth01((x - 1.2) / 0.75);
+    let level = (-((p.y - 162.08) / 0.22).powi(2)).exp();
+    let outer = smooth01((x - 4.0) / 0.4) * smooth01((5.1 - x) / 0.5);
+    // A fuller arch over the outer half.
+    let round = smooth01((x - 3.3) / 0.6) * smooth01((4.6 - x) / 0.5);
+    Vec3::new(
+        p.x.signum() * (0.09 * outer - 0.2 * inner * u) * level,
+        (0.07 * round - 0.21 * inner - 0.06 * outer) * above - 0.03 * inner * level,
+        0.0,
+    )
+}
+
 /// Compact smooth bump: 1 at `c`, 0 outside the ellipsoid of radii `r`.
 fn bump(p: Vec3, c: Vec3, r: Vec3) -> f32 {
     let q = ((p - c) / r).length_squared();
