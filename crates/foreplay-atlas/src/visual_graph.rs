@@ -1830,6 +1830,7 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::PolyBridge(_) => "PolyBridge",
         SopOp::PolyFill(_) => "PolyFill",
         SopOp::Subdivide(_) => "Subdivide",
+        SopOp::RbdMaterialFracture { .. } => "RbdMaterialFracture",
     }
 }
 

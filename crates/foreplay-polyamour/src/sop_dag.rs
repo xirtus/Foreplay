@@ -309,6 +309,12 @@ pub enum SopOp {
     /// Error-bounded adaptive SDF → polygon conversion of the first VDB of input 0
     /// (see [`crate::vdb_mesh`]).
     ConvertVdbAdaptive { policy: crate::vdb_mesh::MeshingPolicy },
+    /// RBD material fracture asset ([`crate::fracture_asset::FractureSet`]): material-shaped
+    /// Voronoi shatter with stable piece ids, interior material/UVs and mass ledger.
+    /// Outputs the far (baked) level; `fracture_piece_id` indexes the sorted piece list.
+    RbdMaterialFracture {
+        recipe: Box<crate::fracture_asset::FractureRecipe>,
+    },
 }
 
 /// Node record inside [`SopDag`].
@@ -1187,6 +1193,7 @@ fn eval_sop_op(
             cost,
         } => {
         SopOp::Remesh { spec } => {
+        SopOp::RbdMaterialFracture { recipe } => {
             let src = inputs.first().ok_or(SopError::MissingInput {
                 node: node_id,
                 port: 0,
@@ -1237,6 +1244,7 @@ fn eval_sop_op(
                 Some(vol) => Ok(crate::vdb_mesh::convert_vdb_adaptive(&vol.tree, policy).0),
                 None => Ok((**a).clone()),
             }
+            Ok(crate::fracture_asset::FractureSet::build(src, recipe).far_baked())
         }
     }
 }
@@ -1622,7 +1630,7 @@ struct ClipPoly {
     material_id: u32,
 }
 
-fn eval_voronoi_fracture(
+pub(crate) fn eval_voronoi_fracture(
     src: &GeoDetail,
     custom_sites: Option<&GeoDetail>,
     cell_count: usize,
