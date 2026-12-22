@@ -1,0 +1,232 @@
+use crate::{field::*, mpm, snow::*, util::*, volume::*};
+use std::time::Instant;
+const BOTH: [Detail; 2] = [Detail::BROWSER, Detail::FINE];
+fn fresh(q: Detail, t: f32) -> Snow {
+    let mut s = Snow::new(q);
+    s.reset(t);
+    s
+}
+fn close(a: f64, b: f64, tol: f64) {
+    assert!((a - b).abs() <= tol, "{a} vs {b}, off by {}", a - b);
+}
+#[test]
+fn ground_operators_conserve_mass() {
+    for (q, t) in [(BOTH[0], -18.0), (BOTH[0], 2.0), (BOTH[1], -2.0)] {
+        let mut s = fresh(q, t);
+        let m0 = s.f.mass();
+        for i in 0..40 {
+            let a = i as f32 * 0.31;
+            s.f.stamp_foot(a * 0.4 - 3.0, a.sin() * 2.0 + 4.0, a, 0.31, 0.115, 45.0, i);
+            s.f.plough(a * 0.3, 3.0, a * 0.3 + 0.1, 3.05, 0.12, 0.1, 0.5, 0.0);
+            s.f.press(a - 5.0, -3.0, 0.2, 60.0, 0.7);
+        }
+        for _ in 0..200 {
+            s.f.relax(400);
+        }
+        close(s.f.mass(), m0, m0 * 2e-6);
+    }
+}
+#[test]
+fn footprint_is_deep_and_has_a_rim() {
+    for q in BOTH {
+    let mut s = fresh(q, -6.0);
+    let (x, z) = (-4.0, 9.0);
+    let before = s.f.surf(x, z);
+    let r = s.f.stamp_foot(x, z, 0.0, 0.31, 0.115, 45.0, 1);
+    let rim = s.f.surf(x + 0.115, z) - before;
+    println!("depth {:.3} sink {:.3} rim {:.3} density in print {:.0}", r.depth, r.sink, rim, s.f.density(x, z));
+    assert!(r.sink > 0.15 && rim > 0.004);
+    }
+}
+#[test]
+fn loose_snow_rests_at_its_repose_angle() {
+    for t in [-18.0, -10.0, -5.0] {
+        let mut s = fresh(BOTH[0], t);
+        let (n, cell) = (s.f.g.gn, s.f.g.cell);
+        for v in s.f.h.iter_mut() { *v = 0.3 }
+        for v in s.f.ground.iter_mut() { *v = 0.0 }
+        s.f.deposit(0.0, 4.0, 40.0, 0.12, 0.12, 0.0, 200.0, 1.0, 0.0);
+        for v in s.f.loose.iter_mut() { *v = 1.0 }
+        for _ in 0..4000 { if s.f.relax(4096) == 0 { break } }
+        let mut worst = 0.0f32;
+        for i in 0..60 {
+            let a = s.f.h[(n / 2 + 200) * n + n / 2 + i] - s.f.h[(n / 2 + 200) * n + n / 2 + i + 1];
+            worst = worst.max(a / cell);
+        }
+        println!("T {t}: slope {:.1} deg, repose {:.1}", worst.atan().to_degrees(), props(t).repose_tan.atan().to_degrees());
+        assert!(worst < props(t).repose_tan * 1.10 * 1.12); // 1.10: the cell-to-cell scatter in the limit
+    }
+}
+#[test]
+fn svd_rebuilds() {
+    let f = [1.1, 0.2, -0.1, 0.05, 0.9, 0.15, 0.02, -0.2, 1.05];
+    let (u, s, v) = mpm::svd(&f);
+    for r in 0..3 { for c in 0..3 {
+        let q: f32 = (0..3).map(|k| u[r * 3 + k] * s[k] * v[c * 3 + k]).sum();
+        assert!((q - f[r * 3 + c]).abs() < 1e-4);
+    } }
+}
+#[test]
+fn full_loop_keeps_the_books() {
+    for q in BOTH {
+    let mut s = fresh(q, -3.0);
+    s.detail.substeps = 12;
+    let m0 = s.total();
+    let t0 = Instant::now();
+    let b = 0;
+    s.b[b].wake(v3(2.0, s.f.surf(2.0, 5.0), 5.0), 0.05 * q.flow);
+    let bb = s.snapshot(2.0, 5.0, 0.5);
+    let y = s.f.surf(2.0, 5.0);
+    let kg = s.f.carve(2.0, y + 0.02, 5.0, 0.35, 0.3, 0.35, 0.0, 0.7);
+    let left = s.wake_diff(b, bb, kg, v3(1.5, 3.0, 0.0), 0.2);
+    s.settle(2.0, 5.0, left, 0.2);
+    println!("scooped {kg:.2} kg into {} particles", s.b[0].p.len());
+    let n0 = s.b[0].p.len();
+    let mut worst = 0.0f32;
+    for i in 0..600 {
+        let t = Instant::now();
+        s.step(1.0 / 60.0);
+        if i < 60 { worst = worst.max(t.elapsed().as_secs_f32()) }
+        if i % 60 == 0 { println!("t {:.1} mpm {} ke {:.3} sub {} lumps {} grains {}", i as f32 / 60.0, s.b[0].p.len(), s.b[0].energy(), s.b[0].substeps, s.d.l.len(), s.d.g.len()) }
+    }
+    println!("600 frames {:?}, worst early frame {:.2} ms with {n0} particles", t0.elapsed(), worst * 1e3);
+    close(s.total(), m0, m0 * 1e-5);
+    assert!(!s.b[0].awake);
+    }
+}
+#[test]
+fn burst_sizes_follow_temperature() {
+    for (q, t) in [(BOTH[0], -18.0), (BOTH[0], -2.0), (BOTH[1], -2.0)] {
+        let mut s = fresh(q, t);
+        let c = props(t).cohesion;
+        let m0 = s.total();
+        let y = s.f.surf(0.0, 6.0) + 1.5;
+        let kg = 0.4;
+        let left = s.d.burst(v3(0.0, y, 6.0), v3(0.0, -4.0, 6.0), kg, 0.06, 1.5, c, 380.0, v3(0.0, 0.0, -1.0));
+        let l: f32 = s.d.l.iter().map(|l| l.kg).sum();
+        println!("T {t} coh {c:.2}: {} lumps hold {:.0}%, biggest {:.1} cm, {} grains", s.d.l.len(), l / kg * 100.0, s.d.l.iter().map(|l| l.r).fold(0.0, f32::max) * 200.0, s.d.g.len());
+        assert!((s.d.mass() + left - kg).abs() < 1e-4);
+        for _ in 0..3600 { s.step(1.0 / 60.0) }
+        println!("  after a minute {} lumps, {} grains, {} breaks", s.d.l.len(), s.d.g.len(), s.d.breaks);
+        close(s.total(), m0 + kg as f64, 0.05);
+    }
+}
+#[test]
+fn ball_grows_and_rounds() {
+    let mut b = Ball::new(0.006);
+    let mut last = 0.0;
+    for i in 0..6 {
+        let a = i as f32 * 2.1;
+        let bl = Blob { c: v3(a.cos(), a.sin() * 0.7, (a * 1.3).sin()) * (b.r * 0.8), r: v3(0.036, 0.026, 0.032), q: [0.0, 0.0, 0.0, 1.0], rough: 0.8, facets: 0.3, seed: i as f32 };
+        b.add(&bl, 0.014, 0.05);
+        assert!(b.r > last);
+        last = b.r;
+        for k in 0..6 { let c = k as f32; b.pat(v3(c.cos(), c.sin(), 0.3).norm(), 0.6, 0.2) }
+        last = last.min(b.r);
+    }
+    let mut sc = vec![];
+    let t = Instant::now();
+    b.remesh(None, &mut sc);
+    println!("ball r {:.1} cm, {} tris, mesh {:?}", b.r * 100.0, b.mesh.i.len() / 3, t.elapsed());
+    let (mut lo, mut hi) = (9.0f32, 0.0f32);
+    for v in b.mesh.v.chunks(8) { let l = v3(v[0], v[1], v[2]).len(); lo = lo.min(l); hi = hi.max(l) }
+    println!("radius range {:.1}..{:.1} cm", lo * 100.0, hi * 100.0);
+    assert!(hi / lo < 1.7);
+    for k in 0..24 { let c = k as f32 * 2.4; b.pat(v3(c.cos(), (k as f32 / 12.0 - 1.0) * 0.9, c.sin()).norm(), 0.6, 0.2) }
+    b.remesh(None, &mut sc);
+    let (mut lo, mut hi) = (9.0f32, 0.0f32);
+    for v in b.mesh.v.chunks(8) { let l = v3(v[0], v[1], v[2]).len(); lo = lo.min(l); hi = hi.max(l) }
+    println!("after 24 pats {:.1}..{:.1} cm", lo * 100.0, hi * 100.0);
+    assert!(hi / lo < 1.25);
+}
+#[test]
+fn wall_stands_and_falls() {
+    let mut s = fresh(BOTH[0], -2.0);
+    let y = s.f.surf(0.0, 0.0);
+    for j in 0..5 { for i in 0..6 {
+        s.w.add(&Blob { c: v3(i as f32 * 0.25, y + j as f32 * 0.22, 0.0), r: v3(0.2, 0.18, 0.18), q: [0.0, 0.0, 0.0, 1.0], rough: 0.3, facets: 0.0, seed: (i + j * 7) as f32 }, 0.08);
+    } }
+    let v = s.w.volume();
+    let f = &s.f;
+    assert_eq!(s.w.detach(v3(0.6, y + 0.5, 0.0), 2.0, |x, z| f.surf(x, z)).len(), 0, "a standing wall is supported");
+    // undercut it
+    for i in 0..9 { s.w.sub(&Blob { c: v3(i as f32 * 0.2 - 0.2, y + 0.35, 0.0), r: v3(0.22, 0.16, 0.5), q: [0.0, 0.0, 0.0, 1.0], rough: 0.0, facets: 0.0, seed: 0.0 }, 0.02); }
+    let f = &s.f;
+    let c = s.w.detach(v3(0.6, y + 0.5, 0.0), 2.0, |x, z| f.surf(x, z));
+    println!("wall {:.3} m3, {} chunks fell, {:.1} kg", v, c.len(), c.iter().map(|c| c.2).sum::<f32>());
+    assert!(c.len() > 3);
+    let mut n = 0; let mut tr = 0;
+    let t = Instant::now();
+    while s.w.next_mesh() >= 0 { n += 1; tr += s.w.mesh.i.len() / 3 }
+    println!("{n} bricks, {tr} tris, {:?}", t.elapsed());
+}
+
+#[test]
+fn mpm_is_stable_at_the_shipping_step() {
+    for (q, dx) in [(BOTH[0], 0.05f32), (BOTH[0], 0.028), (BOTH[1], 0.035), (BOTH[1], 0.0196)] { for cfl in [0.55f32, 0.8, 1.1] {
+        let mut b = mpm::Bubble::new(q.grid, q.particles, q.flow, q.parallel);
+        b.material(-2.0);
+        b.wake(v3(0.0, 0.5, 0.0), dx);
+        b.cfl = cfl;
+        b.sample_ground(|_, _| (0.0, v3(0.0, 1.0, 0.0)));
+        let s = dx * 0.5;
+        for k in 0..16 { for j in 0..16 { for i in 0..16 { b.add(v3((i as f32 - 8.0) * s, 0.1 + j as f32 * s, (k as f32 - 8.0) * s), v3(2.0, -4.0, 0.0), 300.0 * s * s * s, 300.0, 1.0); } } }
+        let e0 = b.energy() + b.mass() * 9.81 * (0.1 + 8.0 * s);
+        let dt = b.dt_max();
+        let (mut mx, t) = (0.0f32, Instant::now());
+        let n = (1.5 / dt) as usize;
+        for _ in 0..n { b.step(dt, &[], |_| 1.0, |_| v3(0.0, 1.0, 0.0), false); mx = mx.max(b.energy()) }
+        println!("dx {dx} cfl {cfl}: dt {:.2} ms = {:.1} substeps, peak/initial energy {:.2}, end {:.4}, {:.2} us/particle/step", dt * 1e3, 1.0 / 60.0 / dt, mx / e0, b.energy() / e0, t.elapsed().as_secs_f32() * 1e6 / (n * b.p.len()) as f32);
+        if cfl == 0.8 { assert!(mx < e0 * 1.05 && b.energy() < 0.02 * e0) }
+    } }
+}
+
+/// A scene change restores only the tiles that were touched; the result must equal a field made from scratch.
+#[test]
+fn reset_restores_everything() {
+    let g = Grid::new(2048, 0.02);
+    let (mut a, mut b) = (Field::new(g), Field::new(g));
+    a.reset(-8.0);
+    for i in 0..60 {
+        let q = i as f32 * 0.31 - 9.0;
+        a.deposit(q, -q * 0.7, 6.0, 0.2, 0.2, 0.3, 240.0, 1.0, 1.0);
+        a.stamp_foot(q * 0.5, q, 0.4, 0.3, 0.11, 40.0, i);
+        a.relax(64);
+        if i % 7 == 0 {
+            for t in 0..g.nt * g.nt {
+                if a.dirty[t] != 0 { a.pack_tile(t) }
+            }
+        }
+    }
+    a.reset(-3.0);
+    b.reset(-3.0);
+    assert!(a.h == b.h && a.ground == b.ground && a.rho == b.rho && a.loose == b.loose);
+}
+
+/// The same play-through on one core and on four, bit for bit.
+#[cfg(feature = "parallel")]
+#[test]
+fn cores_do_not_change_the_result() {
+    let run = || {
+        let mut s = fresh(Detail::FINE, -3.0);
+        let mut sum = 0u64;
+        let y = s.f.surf(2.0, 5.0);
+        let b = s.mpm_wake(v3(2.0, y, 5.0), 0.04);
+        s.mpm_scoop(b, v3(2.0, y, 5.0), v3(0.3, 0.25, 0.3), 0.2, v3(1.0, 3.0, 0.4));
+        s.burst(v3(1.0, y + 1.0, 5.0), v3(2.0, 1.0, 0.0), 0.6, 0.1, 1.5, 350.0, v3(0.0, 1.0, 0.0));
+        for i in 0..90 {
+            s.stamp_foot(-4.0 + i as f32 * 0.05, 3.0, 0.3, 0.31, 0.115, 45.0, i);
+            s.step(1.0 / 60.0);
+        }
+        let mut eat = |x: f32| sum = (sum ^ x.to_bits() as u64).wrapping_mul(0x100000001b3).rotate_left(7);
+        s.f.h.iter().chain(&s.f.rho).chain(&s.f.loose).for_each(|x| eat(*x));
+        s.b[0].p.iter().for_each(|p| (eat(p.x.x), eat(p.x.y), eat(p.v.z)).2);
+        s.d.g.iter().for_each(|p| (eat(p.x.x), eat(p.v.y)).1);
+        s.d.l.iter().for_each(|p| (eat(p.x.x), eat(p.v.y)).1);
+        (sum, s.b[0].p.len(), s.d.g.len(), s.d.l.len())
+    };
+    let on = |n| rayon::ThreadPoolBuilder::new().num_threads(n).build().expect("thread pool").install(run);
+    let (a, b) = (on(1), on(4));
+    println!("{a:?}");
+    assert_eq!(a, b);
+}

@@ -1,0 +1,19 @@
+[package]
+name = "foreplay-snow"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Snow you can dig, pack, throw and build with: density heightfield, MLS-MPM flow, breaking lumps and sparse built volumes under one mass ledger"
+
+[features]
+default = ["parallel"]
+# Share the work over all cores. The result is the same with one core or many.
+parallel = ["dep:rayon"]
+
+[dependencies]
+libm = "0.2.16"
+rayon = { version = "1.12", optional = true }
+
+[lints]
+workspace = true
