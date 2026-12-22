@@ -200,9 +200,9 @@ impl Field {
                 let head = self.ground[k] + h1 * free / pores.max(1e-3);
                 let mut fall = [(0.0f32, 0usize); 4];
                 for (o, n) in fall.iter_mut().zip([
-                    (i >= hop + 1).then(|| k - hop),
+                    (i > hop).then(|| k - hop),
                     (i + hop < gn - 1).then(|| k + hop),
-                    (j >= hop + 1).then(|| k - hop * gn),
+                    (j > hop).then(|| k - hop * gn),
                     (j + hop < gn - 1).then(|| k + hop * gn),
                 ]) {
                     let Some(n) = n else { continue };
