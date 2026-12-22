@@ -659,7 +659,7 @@ pub(crate) fn build_tissue(
         }
         let mut tet_volume_sum = 0.0f64;
         for t in &cell.tris {
-            let mut a = base + t[0];
+            let a = base + t[0];
             let mut b = base + t[1];
             let mut c = base + t[2];
             let p = [

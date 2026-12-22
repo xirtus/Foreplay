@@ -208,8 +208,13 @@ same layout (`activate`, `crowd_capsules`).
   muscle groups).
 * `tet_inv_rest[t]`: convert the asset's row-major 3×4 (rows l1,l2,l3 are
   `∇w_{1..3}` of the barycentric map, l0 = 1−l1−l2−l3) to the solver's 48-byte
-  form: **column k** = linear xyz part of `l_{k+1}` (k=0,1,2), lane 3 = 0.
-  Equivalently: `tet_inv_rest[c][r] = asset.tet_inv_rest_rowmajor(l_{c+1}).xyz[r]`.
+  form, which the WGSL shader consumes as the true column-major `Dm⁻¹`:
+  `tet_inv_rest[c][r] = asset_row_{r+1}[c]` — i.e. transpose the 3×3 linear
+  part.  The affine translation (`-A·x0`) is not uploaded.  Lane 3 = 0.
+  **Lead integration correction (2026-12-21):** the earlier wording "column c =
+  row l_{c+1}" was the transpose and was caught by the
+  `inverse_rest_mapping_roundtrips_asset_affine` bridge test; the implemented
+  mapping is in `crates/foreplay-render/src/anatomy/asset_bridge.rs`.
   `tet_volume[t] = |det Dm|/6` (derive from `tet_positions`; the asset's l-rows
   give `Dm⁻¹` so `det(Dm⁻¹) = det(l1..l3)` and `w0 = 1/(6|det|)`).
 * `vertex_mass`: lump `ρ_group * tet_volume / 4` per tet (use
@@ -218,11 +223,19 @@ same layout (`activate`, `crowd_capsules`).
 * `bones`: `BoneAffine::from_rows(row-major 3 affine rows of inverse_bind * current_bone_world)`.
   Each frame the host recomputes the world-from-bind affine per bone and calls
   `write_bones`.
-* `pins`: `PinRecord { vertex, bone: attachment bone (or NO_PIN), weight: 1.0, pad: 0 }`
-  for origin/insertion cap vertices (asset `pins`: 2 per group).
+* `pins`: use the lead's `asset_bridge::build_anatomy_bridge`; it is the one
+  supported mapping.  Asset pins index muscle-loft vertices and **cannot** be
+  copied into tet-vertex indices.  The bridge snaps the 172 source pins to 96
+  unique tissue-cage vertices, adds 7 nearest-bone coverage anchors (so every
+  tissue cell has ≥4 hard anchors), then adds 496 soft skeletal tethers with
+  weight 0.001.  Result for the default asset: 599 pins, 103 hard (`weight=1`)
+  and 496 soft.  This was tuned on the GPU probe; without the soft tethers the
+  head cell sags about 0.53 m in 2 s.
 * `groups`: fill `GroupState` (mu/lambda/fibre Hill params, flags,
   `active_strain`, `activation_target`); `group_flags` bits: 1 = integrate
-  activation, 2 = active fiber, 4 = passive fiber.
+  activation, 2 = active fiber, 4 = passive fiber.  The bridge uses 17 tissue
+  groups, `mu=1200`, `lambda=180000`, `sigma_max=32000`,
+  `passive_fiber_k=3000`, and all three integration bits.
 
 The asset's `skin_bindings` barycentric coordinates can be negative; the solver
 does not use them (only tet + bone transforms), so no assumption is made.

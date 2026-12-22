@@ -64,6 +64,39 @@ fn wgsl_sources_parse_and_validate_with_naga() {
 }
 
 #[test]
+fn skin_wgsl_sources_parse_and_validate_with_naga() {
+    // Skin modules use texture sampling in the fragment helper, so validate
+    // with the full naga capability set.  This is the in-repo compile gate the
+    // skin agent previously could only run in its scratch crate.
+    let mut entry_points = Vec::new();
+    for (name, src) in crate::anatomy::skin::SKIN_WGSL_MODULES {
+        let module = naga_wgsl::parse_str(src)
+            .unwrap_or_else(|e| panic!("{name} WGSL parse failed: {}", e.emit_to_string(src)));
+        Validator::new(ValidationFlags::all(), Capabilities::all())
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{name} WGSL validation failed: {e:?}"));
+        assert!(
+            !module.entry_points.is_empty(),
+            "{name} must contain at least one entry point"
+        );
+        entry_points.extend(module.entry_points.iter().map(|e| e.name.clone()));
+    }
+    entry_points.sort_unstable();
+    assert_eq!(
+        entry_points.iter().map(String::as_str).collect::<Vec<_>>(),
+        vec![
+            "cs_skin_ddm_eval",
+            "cs_skin_dm_apply",
+            "cs_skin_lap_smooth",
+            "cs_skin_slide",
+            "cs_skin_slide_reset",
+            "cs_skin_strain",
+            "fs_skin_surface_detail",
+        ]
+    );
+}
+
+#[test]
 fn wgsl_struct_layouts_match_rust() {
     let vbd = parse_and_validate(ANATOMY_WGSL_VBD);
     let (size, o) = struct_info(&vbd, "VertexState");

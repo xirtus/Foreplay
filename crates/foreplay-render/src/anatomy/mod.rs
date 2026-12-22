@@ -54,13 +54,20 @@
 pub mod color;
 pub mod contract;
 pub mod math;
+pub mod asset_bridge;
 pub mod skin;
 pub mod solver;
 
+pub use asset_bridge::{
+    AnatomyBridge, AnatomyBridgeConfig, AnatomyBridgeSummary, BRIDGE_DEFAULT_DENSITY_KG_M3,
+    BRIDGE_DEFAULT_LAMBDA_PA, BRIDGE_DEFAULT_MU_PA, BRIDGE_DEFAULT_PASSIVE_FIBER_PA,
+    BRIDGE_DEFAULT_PIN_SNAP_M, BRIDGE_DEFAULT_SIGMA_MAX_PA, build_anatomy_bridge,
+};
 pub use color::{
     AnatomyLod, AnatomySchedule, ColorPlan, greedy_color_vertices, pack_index_words,
     validate_coloring, vertex_tet_csr,
 };
+pub use foreplay_anatomy::{AnatomyAsset, AnatomyAssetSoA};
 pub use contract::*;
 pub use solver::{
     AnatomyCounts, AnatomyFrame, AnatomySolver, AnatomySolverConfig, CrowdCapsuleSolver,

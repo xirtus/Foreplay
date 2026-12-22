@@ -173,6 +173,15 @@ pub struct AnatomySolver {
     pub(crate) rest_states: Vec<VertexState>,
 }
 
+impl core::fmt::Debug for AnatomySolver {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("AnatomySolver")
+            .field("counts", &self.counts)
+            .field("config", &self.config)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Counts of all hero solver arrays, exposed for dispatch planning / docs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AnatomyCounts {
@@ -395,6 +404,42 @@ impl AnatomySolver {
         queue: &wgpu::Queue,
         frame: &AnatomyFrame,
     ) {
+        self.encode_frame_with_timestamp(encoder, queue, frame, None);
+    }
+
+    /// Record one full frame and bracket its single compute pass with two
+    /// timestamp queries.  The caller creates a timestamp query set (device
+    /// feature `TIMESTAMP_QUERY`) and resolves/reads it after submission.
+    /// This is the path for trustworthy GPU-only timing; `encode_frame`
+    /// remains the zero-diagnostic render path.
+    pub fn encode_frame_timed(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
+        frame: &AnatomyFrame,
+        query_set: &wgpu::QuerySet,
+        begin_query: u32,
+        end_query: u32,
+    ) {
+        self.encode_frame_with_timestamp(
+            encoder,
+            queue,
+            frame,
+            Some(wgpu::ComputePassTimestampWrites {
+                query_set,
+                beginning_of_pass_write_index: Some(begin_query),
+                end_of_pass_write_index: Some(end_query),
+            }),
+        );
+    }
+
+    fn encode_frame_with_timestamp(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
+        frame: &AnatomyFrame,
+        timestamp_writes: Option<wgpu::ComputePassTimestampWrites<'_>>,
+    ) {
         let p = self.base_params(frame);
         queue.write_buffer(&self.params, 0, bytes_of(&p));
         for c in 0..self.counts.color_count {
@@ -412,7 +457,7 @@ impl AnatomySolver {
 
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("anatomy.vbd.frame"),
-            timestamp_writes: None,
+            timestamp_writes,
         });
         pass.set_bind_group(0, &self.bind_group, &[0]);
 
@@ -571,6 +616,15 @@ pub struct CrowdCapsuleSolver {
     pipeline_capsules: wgpu::ComputePipeline,
     counts: AnatomyCounts,
     capsule_count: u32,
+}
+
+impl core::fmt::Debug for CrowdCapsuleSolver {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("CrowdCapsuleSolver")
+            .field("counts", &self.counts)
+            .field("capsule_count", &self.capsule_count)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Per-frame crowd config.

@@ -101,7 +101,7 @@ CARGO_TARGET_DIR=/tmp/foreplay-tessera-cap-target \
 * **Workload:** 3,072 work items (1.5× the legacy 2,048 alias), 6,144 triangles, 12,288
   vertices, 1 instance. Pool: 368,640 B compressed geometry vs 663,552 B equivalent
   uncompressed (1.80×; these are 2-triangle clusters, so this is not a compression claim).
-  One-time renderer build 628.5 ms (includes pipeline compilation; not steady-state).
+  One-time renderer build 670.3 ms (includes pipeline compilation; not steady-state).
 * **Dispatch actually issued** by `render()`:
   * clear `[9216, 1, 1]`, **raster `[3072, 1, 1]`**, finalize `[1, 1, 1]`,
     shade `[128, 72, 1]`, composite 3 vertices / 1 instance.
@@ -132,12 +132,12 @@ CARGO_TARGET_DIR=/tmp/foreplay-tessera-cap-target \
   | compute_pipelines | 9 | 9 | **0** |
   | pipeline_layouts | 11 | 11 | **0** |
   | shader_modules | 11 | 11 | **0** |
-  | command_encoders | 7 | 47 | +40 (per-frame transient encoder handles; reported, excluded) |
+  | command_encoders | 7 | 29 | +22 (per-frame transient encoder handles; reported, excluded) |
   | memory_allocations / buffer_memory / texture_memory | 0 | 0 | 0 (not reported by this Metal counter set) |
 
   Sum of GPU resource counters (buffers, textures, views, bind groups, layouts, pipelines, shader
-  modules, memory allocations) = **0**. CPU submit wall clock (not GPU time): min 0.1275 ms,
-  median 0.6532 ms, p95 1.5722 ms, max 1.9484 ms.
+  modules, memory allocations) = **0**. CPU submit wall clock (not GPU time): min 0.0737 ms,
+  median 0.4935 ms, p95 2.8444 ms, max 5.9259 ms.
 * **Legacy-at-cap control:** a second persistent renderer over work items `[1024, 3072)` (exactly
   2,048 items, raster `[2048, 1, 1]`, its own allowed max) covers 393,210 px. On all 393,210
   overlap pixels: `rgba8` mismatches **0**, depth mismatches **0**, work-item-index offset
@@ -176,7 +176,7 @@ CARGO_TARGET_DIR=/tmp/foreplay-tessera-cap-target \
 4. **Cost:** one additional 4 B/pixel storage buffer and one extra atomic store per winning
    pixel; `work_item_indices` is copied back only in verification readbacks.
 5. **No GPU frame time.** `submit_ms` is CPU wall clock around `render()`.
-   `command_encoders` live count changed by +40 over 32 frames (transient per-frame encoder
+   `command_encoders` live count changed by +22 over 32 frames (transient per-frame encoder
    handles reported separately; not a buffer/bind-group/pipeline allocation).
    The Metal HAL counter set reports 0 for the memory byte/allocation counters.
 6. **Single backend** (this host's adapter), no streaming / skinning / authored-asset material

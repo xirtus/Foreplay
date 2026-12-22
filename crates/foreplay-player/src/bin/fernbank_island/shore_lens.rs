@@ -359,8 +359,8 @@ mod tests {
     #[test]
     fn shore_lens_wgsl_parses_and_validates_with_naga() {
         let source = include_str!("shore_lens.wgsl");
-        let module = wgpu::naga::front::wgsl::parse_str(source)
-            .expect("shore_lens.wgsl must parse as WGSL");
+        let module =
+            wgpu::naga::front::wgsl::parse_str(source).expect("shore_lens.wgsl must parse as WGSL");
         let mut validator = wgpu::naga::valid::Validator::new(
             wgpu::naga::valid::ValidationFlags::all(),
             wgpu::naga::valid::Capabilities::all(),

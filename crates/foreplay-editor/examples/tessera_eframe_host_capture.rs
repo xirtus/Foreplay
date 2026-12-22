@@ -299,39 +299,61 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
     app.view_mode_3d = ViewMode3D::TesseraVisBuf;
 
-    let editor_gpu = app
-        .render_device
-        .as_ref()
-        .ok_or("editor has no wgpu device")?;
-    let adapter_info = editor_gpu
-        .adapter()
-        .map(|a| a.get_info())
-        .ok_or("no wgpu adapter available")?;
-    if adapter_info.device_type == wgpu::DeviceType::Cpu {
-        return Err(
-            "adapter is DeviceType::Cpu (software fallback); this capture requires a hardware adapter"
-                .into(),
-        );
-    }
-    let editor_wgpu_device: wgpu::Device = editor_gpu
-        .device()
-        .ok_or("editor has no wgpu device")?
-        .clone();
-    let editor_wgpu_queue: wgpu::Queue = editor_gpu
-        .queue()
-        .ok_or("editor has no wgpu queue")?
-        .clone();
-    let editor_adapter = editor_gpu
-        .adapter()
-        .ok_or("editor has no wgpu adapter")?
-        .clone();
-    let editor_instance = editor_gpu.instance().clone();
-
-    // ---- the handoff src/main.rs gives the real eframe window host ------------------------
-    let wgpu_config = foreplay_editor::tessera_eframe_host::existing_device_wgpu_configuration(
-        editor_gpu,
-    )
-    .ok_or("existing_device_wgpu_configuration returned None for a live editor device")?;
+    // Everything borrowed from the app's render_device is cloned/derived in this block so the
+    // app can be borrowed mutably again for the UI frames below.
+    let (
+        adapter_info,
+        editor_wgpu_device,
+        editor_wgpu_queue,
+        editor_adapter,
+        editor_instance,
+        wgpu_config,
+        adapter_summary,
+        is_hardware_accelerated,
+    ) = {
+        let editor_gpu = app
+            .render_device
+            .as_ref()
+            .ok_or("editor has no wgpu device")?;
+        let adapter_info = editor_gpu
+            .adapter()
+            .map(|a| a.get_info())
+            .ok_or("no wgpu adapter available")?;
+        if adapter_info.device_type == wgpu::DeviceType::Cpu {
+            return Err(
+                "adapter is DeviceType::Cpu (software fallback); this capture requires a hardware adapter"
+                    .into(),
+            );
+        }
+        let editor_wgpu_device: wgpu::Device = editor_gpu
+            .device()
+            .ok_or("editor has no wgpu device")?
+            .clone();
+        let editor_wgpu_queue: wgpu::Queue = editor_gpu
+            .queue()
+            .ok_or("editor has no wgpu queue")?
+            .clone();
+        let editor_adapter = editor_gpu
+            .adapter()
+            .ok_or("editor has no wgpu adapter")?
+            .clone();
+        let editor_instance = editor_gpu.instance().clone();
+        // ---- the handoff src/main.rs gives the real eframe window host --------------------
+        let wgpu_config = foreplay_editor::tessera_eframe_host::existing_device_wgpu_configuration(
+            editor_gpu,
+        )
+        .ok_or("existing_device_wgpu_configuration returned None for a live editor device")?;
+        (
+            adapter_info,
+            editor_wgpu_device,
+            editor_wgpu_queue,
+            editor_adapter,
+            editor_instance,
+            wgpu_config,
+            editor_gpu.adapter_summary(),
+            editor_gpu.is_hardware_accelerated(),
+        )
+    };
     let (handoff_kind, handoff_instance_same, handoff_adapter_same, handoff_device_same, handoff_queue_same) =
         match &wgpu_config.wgpu_setup {
             egui_wgpu::WgpuSetup::Existing(existing) => (
@@ -503,8 +525,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             "device": adapter_info.device,
             "vendor": adapter_info.vendor,
             "adapter_name_from_renderer": adapter_name,
-            "adapter_summary": editor_gpu.adapter_summary(),
-            "is_hardware_accelerated_report": editor_gpu.is_hardware_accelerated(),
+            "adapter_summary": adapter_summary,
+            "is_hardware_accelerated_report": is_hardware_accelerated,
         },
         "handoff": {
             "mechanism": "eframe::egui_wgpu::WgpuSetup::Existing built from the editor's WgpuRenderDevice (instance = editor_gpu.instance(), adapter = editor_gpu.adapter(), device = editor_gpu.device(), queue = editor_gpu.queue())",
@@ -516,7 +538,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             "queue_same": handoff_queue_same,
             "host_install_ok": host_installed,
             "host_device_equals_editor_device": render_state.device == editor_wgpu_device,
-            "basis": "existing_device_wgpu_configuration() returns the editor's cloned wgpu handles in WgpuSetup::Existing; src/main.rs assigns that configuration to eframe::NativeOptions and installs cc.wgpu_render_state with install_tessera_egui_wgpu_host (wgpu::Device PartialEq check)",
+            "basis": "existing_device_wgpu_configuration() returns the editor's cloned wgpu handles in WgpuSetup::Existing; src/main.rs assigns that configuration to eframe::NativeOptions and installs cc.wgpu_render_state with install_tessera_egui_wgpu_host (same wgpu::Instance Arc identity AND same wgpu::Device; Device PartialEq alone can collide across instances)",
         },
         "capture_host": {
             "method": "headless same-device host: egui_wgpu::Renderer::new(editor_device, Rgba8Unorm) wrapped in a manually constructed public egui_wgpu::RenderState; app.install_tessera_egui_wgpu_host(&state); one egui::Context; each frame = ctx.run_ui(app.render_ui) -> renderer.update_texture -> tessellate -> update_buffers -> offscreen render pass -> submit; final frame read back to PNG",
@@ -565,7 +587,12 @@ fn run() -> Result<(), Box<dyn Error>> {
                 "composite_instances": dispatch.composite_instances,
             },
             "last_submit_ms": last_submit_ms,
-            "vram": vram_stats,
+            "vram": {
+                "uncompressed_vertex_buffer_bytes": vram_stats.uncompressed_vertex_buffer_bytes,
+                "compressed_geometry_bytes": vram_stats.compressed_geometry_bytes,
+                "equivalent_uncompressed_bytes": vram_stats.equivalent_uncompressed_bytes,
+                "compression_ratio": vram_stats.compression_ratio,
+            },
         },
         "gate_flags": {
             "g3g_same_device_host_wiring_delivered": true,
@@ -582,21 +609,42 @@ fn run() -> Result<(), Box<dyn Error>> {
             "The editor's WgpuRenderDevice::new_or_fallback instance is wgpu::Instance::default() without a display handle. On platforms whose presentation requires a display-handle instance (eframe names Wayland with GLES), the WgpuSetup::Existing handoff may not yield a surface-compatible instance; not exercised on this macOS/Metal machine.",
             "Only the ViewMode3D::TesseraVisBuf view mode's present path is studied. The rest of the editor's UnifiedSceneRenderer viewport path still uses its CPU readback route.",
             "T-01 is still open: no DAG/hierarchical culling, no streaming, no 1M-triangle gate, no frame-time parity, one fixed 168-triangle sphere scene and the 2048-work-item compressed-visbuf cap.",
-            "The frame-0 CPU presentation copy is still made once per view creation/rebuild (by design: it creates the persistent renderer andTextureHandle state before native registration); the zero-copy path starts with the next frame.",
+            "The frame-0 CPU presentation copy is still made once per view creation/rebuild (by design: it creates the persistent renderer and bridge texture before native registration); the zero-copy path starts with the next frame.",
             "The same-device host test and this capture construct egui_wgpu::RenderState manually from its public fields (the same fields eframe fills). eframe's own RenderState construction is not exercised headlessly."
         ],
     });
-    fs::write(
-        args.out.join("receipt.json"),
-        serde_json::to_vec_pretty(&receipt)?,
-    )?;
+    let receipt_bytes = serde_json::to_vec_pretty(&receipt)?;
+    fs::write(args.out.join("receipt.json"), &receipt_bytes)?;
 
     let artifacts = json!({
         "editor_ui_tessera_eframe_host.png": {
             "sha256": sha256_hex(&fs::read(&png_path)?),
             "bytes": fs::metadata(&png_path)?.len(),
+        },
+        "receipt.json": {
+            "sha256": sha256_hex(&receipt_bytes),
+            "bytes": receipt_bytes.len(),
         }
     });
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .ok_or("cannot resolve the workspace root from CARGO_MANIFEST_DIR")?;
+    let source_files: Vec<_> = [
+        "crates/foreplay-editor/src/tessera_eframe_host.rs",
+        "crates/foreplay-editor/src/tessera_view.rs",
+        "crates/foreplay-editor/src/tabs/viewport_3d.rs",
+        "crates/foreplay-editor/src/lib.rs",
+        "crates/foreplay-editor/src/main.rs",
+        "crates/foreplay-editor/examples/tessera_eframe_host_capture.rs",
+        "crates/foreplay-render/src/wgpu_backend.rs",
+    ]
+    .iter()
+    .map(|rel| {
+        let bytes = fs::read(root.join(rel))?;
+        Ok(json!({"path": rel, "bytes": bytes.len(), "sha256": sha256_hex(&bytes)}))
+    })
+    .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
     let manifest = json!({
         "schema": "foreplay.tessera_eframe_host.manifest.v1",
         "date": "2026-12-21",
@@ -620,6 +668,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             "scene_digest": scene_digest,
         },
         "artifacts": artifacts,
+        "source_files": source_files,
         "commands": [
             "CARGO_TARGET_DIR=/tmp/foreplay-tessera-eframe-target cargo test -p foreplay-editor --lib tessera_eframe_host -- --nocapture",
             "CARGO_TARGET_DIR=/tmp/foreplay-tessera-eframe-target cargo run -p foreplay-editor --example tessera_eframe_host_capture -- --out docs/design/tessera-eframe-host-v1"

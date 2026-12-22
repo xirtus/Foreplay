@@ -253,14 +253,14 @@ pub fn polar_rotation_from_covariance(c: Mat3) -> Option<Mat3> {
         return None;
     }
     let u0 = normalize3(mat3_vec(c, vecs[0]))?;
-    let mut u1;
+    let u1;
     if s1 > tol {
         let w = mat3_vec(c, vecs[1]);
         u1 = normalize3(sub3(w, scale3(u0, dot3(u0, w))))?;
     } else {
         u1 = orthonormal_complement(u0);
     }
-    let mut u2;
+    let u2;
     if s2 > tol {
         let w = mat3_vec(c, vecs[2]);
         let w = sub3(sub3(w, scale3(u0, dot3(u0, w))), scale3(u1, dot3(u1, w)));
@@ -819,32 +819,6 @@ mod tests {
         build_rest_laplacian, precompute_delta_mush, precompute_strain_rest,
         DeltaMushPrecomputeParams, LaplacianWeights,
     };
-
-    fn sphere() -> (Vec<Vec3m>, Vec<[u32; 3]>) {
-        let rings = 7u32;
-        let segs = 10u32;
-        let mut pos = Vec::new();
-        for r in 0..rings {
-            let v = r as f32 / (rings - 1) as f32;
-            let theta = v * std::f32::consts::PI;
-            for s in 0..segs {
-                let phi = s as f32 / segs as f32 * std::f32::consts::TAU;
-                pos.push([theta.sin() * phi.cos(), theta.cos(), theta.sin() * phi.sin()]);
-            }
-        }
-        let mut tris = Vec::new();
-        for r in 0..rings - 1 {
-            for s in 0..segs {
-                let a = r * segs + s;
-                let b = r * segs + (s + 1) % segs;
-                let c = (r + 1) * segs + s;
-                let d = (r + 1) * segs + (s + 1) % segs;
-                tris.push([a, b, c]);
-                tris.push([b, d, c]);
-            }
-        }
-        (pos, tris)
-    }
 
     fn cube() -> (Vec<Vec3m>, Vec<[u32; 3]>) {
         let pos = vec![

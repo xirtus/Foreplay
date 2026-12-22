@@ -213,3 +213,18 @@ See [`manifest.json`](manifest.json) for sha256/bytes of every artifact.
 
 Not claimed: the source-mesh pole-cap wedge fix (§1.2), a desktop-window screenshot, stock eframe
 zero-copy present, any T-01 closure (DAG/1M/streaming/second backend/frame-time parity).
+
+---
+
+## Wave F G3g follow-up (2026-12-21)
+
+The "exact blocker in the normal eframe desktop host" in §3 has since been removed in the editor
+host code: the editor now hands its own wgpu instance/adapter/device/queue to eframe through the
+public `egui_wgpu::WgpuSetup::Existing` and installs `cc.wgpu_render_state`, so the Tessera bridge
+texture view can be registered natively (`register_native_texture`). The deterministic headless
+same-device host measures `presentation_readbacks=1`, `zero_copy_present_frames=3` over 4 frames
+(capture: 1 / 5 over 6 frames). An actual eframe window was still not opened. See
+[`../tessera-eframe-host-v1/README.md`](../tessera-eframe-host-v1/README.md) and its receipt.
+The sections above remain the historical Wave E gate-capture record: `zero_copy_egui_present=true`
+there means the gate host only, and the `normal_eframe_host: "blocked: ..."` text in the Wave E
+receipt describes the state before G3g.

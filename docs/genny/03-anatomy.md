@@ -138,7 +138,9 @@ Conventions: right-handed, +Y up, +Z anterior, +X character-left, T-pose,
 palms down. Row-major `[f32;16]` matrices, column-vector; translation at
 indices 3/7/11. WGSL matrices are column-major → transpose or index
 `m[col*4+row]`. Tet affine is row-major 3×4: λ1..λ3 = row·[x,y,z,1],
-λ0 = 1−Σ. `Tetrahedra` rows `[v0..v3]` have positive signed volume.
+λ0 = 1−Σ. The renderer's `asset_bridge` transposes its 3×3 linear part into
+the solver's column-major `Dm⁻¹` upload. `Tetrahedra` rows `[v0..v3]` have
+positive signed volume.
 
 Tissue group ids (same namespace for `TetGroups` and `FasciaCells::group`):
 

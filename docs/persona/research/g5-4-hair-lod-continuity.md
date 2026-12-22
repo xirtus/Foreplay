@@ -209,3 +209,38 @@ has been produced yet; the verified sweep remains neutral + pose9 + pose27
 above. No three-quarter/profile LOD capture was produced this round either
 (the existing CLI `profile` angle is available for a future bounded run).
 G5-4 still FAIL / not re-audited.
+
+---
+
+## Round 46 — GLB clip poses verified: `clip:neck` + `clip:forearm`
+
+Build: `cargo build -p foreplay-editor --bin foreplay-editor` → EXIT 0,
+`Finished dev profile` in 6m58s; fresh binary (22:59). `clip:neck` /
+`clip:forearm` tokens accepted. Captures are 512² front head, 68,005 curves
+for LOD, under `port_mounts/persona-mc-tina-hair-round46/`.
+
+### clip:neck (Persona neck check, neck_01 +15° X @0.6 s)
+
+- `neck-lod0-subdiv2.png` sha `75427c88…`, `neck-lod1-subdiv1.png` sha
+  `76b4e13a…`, `neck-baseline.png` sha `58261eaa…`
+- mask 38,812 → 38,763 px; inter 38,353; union 39,222; symdiff **869**;
+  **IoU 0.977844**; area ratio 0.998738
+- bbox [122,44,445,445] → [122,44,445,445]; shift [0,0,0,0]
+- pose baseline vs neutral baseline = 89,576 changed RGB px (a real pose)
+
+### clip:forearm (Persona forearm check, lowerarm_l +35° Z @0.6 s)
+
+- `forearm-lod0-subdiv2.png` sha `5c505c66…`, `forearm-lod1-subdiv1.png` sha
+  `a72e0c0d…`, `forearm-baseline.png` sha `b8759d6f…`
+- mask 35,362 → 35,260 px; inter 34,886; union 35,736; symdiff **850**;
+  **IoU 0.976214**; area ratio 0.997116
+- bbox [96,49,410,431] → [96,49,409,431]; shift [0,0,−1,0]
+- forearm LOD0 vs neutral LOD0 changed 4,953 px (arm moved) but the hair mask
+  metrics are exactly the neutral values → forearm pose does not change the
+  hair silhouette. Forearm baseline vs neutral baseline = 4,980 px; vs neck
+  baseline = 89,576 px.
+
+**Verified sweep now 5 fixed poses × 2 LODs (front):** neutral, pose9, pose27,
+clip:neck, clip:forearm. Still no shoulder pose, no combined hair+cloth,
+no intersections/tolerance, no profile/three-quarter LOD capture yet, no Player
+LOD continuity, no temporal threshold. G5-4 remains FAIL / not re-audited.

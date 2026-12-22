@@ -74,6 +74,11 @@ mod validate;
 pub use dna::{AnatomyDna, MorphPreset};
 pub use landmarks::{LANDMARK_DEFS, LandmarkDef, LandmarkId, landmark_name};
 pub use soa::{AnatomyAsset, AnatomyArrays, AnatomyHeader, ArrayRole};
+/// Shared data-contract name requested by the integration brief.  `AnatomyAsset`
+/// is an owning aligned blob handle (not itself `#[repr(C)]`); its fixed
+/// records live in `soa` and every array in the blob is `#[repr(C)]` + Pod +
+/// Zeroable, addressed by the versioned header/directory.
+pub type AnatomyAssetSoA = AnatomyAsset;
 pub use fascia::TISSUE_GROUP_NAMES;
 pub use skin::skin_containment_fraction;
 

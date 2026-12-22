@@ -1,14 +1,14 @@
-# G6 — Render / export — round 45 audit receipt
+# G6 — Render / export — round 46 audit receipt
 
 - **Spec:** [super-persona.md §5 G6](../super-persona.md#g6--render--export).
-- **Attempted:** 2026-12-22T04:02:42Z; recorded 04:16:00Z.
-- **Result:** **FAIL — 0 PASS / 4 FAIL (partial evidence only).** No candidate; no G7.
-- **Snapshot:** HEAD `1237d72ef806827ca8da584178144ac4ae514ca7`
-  ("Round 44: G5-2 hole metric negative; pose27 LOD; seam .36 boundary"),
+- **Attempted:** 2026-12-22T04:31:50Z; recorded 04:40:00Z.
+- **Result:** **G6 still FAIL — 1 PASS / 3 FAIL.** G6-4 PASS (line-by-line re-audit); G6-1, G6-2, G6-3 FAIL. No candidate; no G7.
+- **Snapshot:** HEAD `9881e8d3f6371ff88b81dd490902a03c5d8b0847`
+  ("Round 45: G6 audit 0/4; hair geometry coverage and clip-pose evaluator"),
   clean-tree digest
-  `017b756721dabbf804b68a2fb3e280fb07e55b0c5760e62a047444a2d6ed4cd5`
-  at 04:07:28Z (5,074 files / 900,604,234 B). Twenty unrelated dirty files
-  excluded. Receipt: [G6-render-export-receipt.json](G6-render-export-receipt.json).
+  `a50458d11726af5cb9c918a7a6cce463a52a21835070b78baa6bd8a9544d13b2`
+  at 04:35:52Z (5,137 files / 902,715,046 B). Receipt: [G6-render-export-receipt.json](G6-render-export-receipt.json).
+- **G6-4 source table:** [G6-not-matched-reaudit.md](G6-not-matched-reaudit.md)
 
 ## G6-1 — FAIL: no complete fixed-rig board matrix or truthful readout
 
@@ -58,22 +58,26 @@ embedding/rejection proof for a distributable package.
 hash, counts and capability report (and embedding/rejection of every external
 reference).
 
-## G6-4 — FAIL: not-matched list not re-audited
+## G6-4 — PASS (line-by-line re-audit complete; no G6 final claim)
 
-`docs/persona/mhpkg-visual-board.md` "Not matched / not claimed" block
-(around line 1241) is unchanged and no round-45 re-audit list exists. It still
-carries open limitations: raw bind-pose geometry; clay/textured-with-placeholder
-SRMF; teeth/eyes clay or no iris/sclera/teeth textures; guide-only groom (no
-followers/cards/physics); no body/corneal/dental occlusion; no `.mhpkg`
-direct-render claim.
+[G6-not-matched-reaudit.md](G6-not-matched-reaudit.md) re-audits every claim in
+the [mhpkg-visual-board.md](../mhpkg-visual-board.md) lines 1241–1265 block
+(original commit `1ef2b16ea`, 2026-12-21 06:56 CST): **15 rows — 4 CLOSED, 11
+explicit ACCEPTED LIMITATION, 0 unclassified**. CLOSED: raw bind-pose geometry
+(superseded by G3 pass), no body (full-body boards now), guide-only groom
+(G5-1 full-follower PASS), no authored colour (round-8 tint mapping). Accepted
+limitations (carried, not waived): clay-only material/SRMF placeholder,
+teeth/eyes texture gaps, no eye optics/occlusion, no cards/physics/textures,
+Messy seat, library tile provenance, all-parts overlap, no direct `.mhpkg`
+render, shape differences, optional missing content.
 
-**Smallest gap:** re-audit the not-matched list line by line and mark each
-item closed or explicitly accepted limitation in the G6 receipt before any
-final claim.
+**Root cause:** the list was written before G3/G4/G5 evidence and never
+re-audited. This closes the G6-4 recordkeeping requirement only; **G4-4 and
+G5-2/G5-3/G5-4 remain FAIL, and G6-1/G6-2/G6-3 remain FAIL.** No final G6 claim.
 
 ## Limits
 
 Focused export test was attempted but blocked behind a shared cargo build lock
 (>5 min) and cancelled; no round-45 test result from that attempt. Evidence is
 checked-in code/docs/tests review; no heavy render/export suite re-run.
-Digest: [G6-render-export-r45-tree-digest.txt](logs/G6-render-export-r45-tree-digest.txt).
+Digest: [G6-render-export-r46-tree-digest.txt](logs/G6-render-export-r46-tree-digest.txt).

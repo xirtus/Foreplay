@@ -162,7 +162,9 @@
     "poses": [
       "neutral",
       "pose9",
-      "pose27"
+      "pose27",
+      "clip:neck",
+      "clip:forearm"
     ],
     "lod0_lod1_iou": [
       0.9762144616073427,
@@ -172,6 +174,120 @@
     "pose9_symdiff": 439,
     "pose27_symdiff": 477,
     "neutral_symdiff": 850,
-    "cloth": "not feasible in bounded path"
+    "cloth": "not feasible in bounded path",
+    "iou": [
+      0.9762144616073427,
+      0.980384271671135,
+      0.9791018619934283,
+      0.9778440671051961,
+      0.9762144616073427
+    ]
+  },
+  "round46_clip_poses": {
+    "build": "cargo build -p foreplay-editor --bin foreplay-editor EXIT 0 (Finished 6m58s), fresh binary",
+    "neck": {
+      "clip": "Persona neck check",
+      "time": 0.6,
+      "files": {
+        "lod0": "port_mounts/persona-mc-tina-hair-round46/neck-lod0-subdiv2.png",
+        "lod1": "port_mounts/persona-mc-tina-hair-round46/neck-lod1-subdiv1.png",
+        "baseline": "port_mounts/persona-mc-tina-hair-round46/neck-baseline.png"
+      },
+      "sha256": {
+        "lod0": "75427c880544defda8b99800a1449514a2857fceb682c44f2375956781e2d263",
+        "lod1": "76b4e13af14814ed7b1d674c95cf468bc3ba72445b39dc6fa8f0ecc332d4ed83",
+        "baseline": "58261eaa493e36d1ecbb86d55709b1436e929dff432b677928d291a00b957c68"
+      },
+      "mask_px": [
+        38812,
+        38763
+      ],
+      "intersection_px": 38353,
+      "union_px": 39222,
+      "symmetric_difference_px": 869,
+      "iou": 0.9778440671051961,
+      "bbox": [
+        [
+          122,
+          44,
+          445,
+          445
+        ],
+        [
+          122,
+          44,
+          445,
+          445
+        ]
+      ],
+      "bbox_shift": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "area_ratio": 0.9987375038647841,
+      "baseline_vs_neutral_px": 89576
+    },
+    "forearm": {
+      "clip": "Persona forearm check",
+      "time": 0.6,
+      "files": {
+        "lod0": "port_mounts/persona-mc-tina-hair-round46/forearm-lod0-subdiv2.png",
+        "lod1": "port_mounts/persona-mc-tina-hair-round46/forearm-lod1-subdiv1.png",
+        "baseline": "port_mounts/persona-mc-tina-hair-round46/forearm-baseline.png"
+      },
+      "sha256": {
+        "lod0": "5c505c6653180cb78d22c6460994a7cdfb15eae3b3cdd22e179705ff19121a7f",
+        "lod1": "a72e0c0d5d554616d01250f55ef7546d3a7bf2b5ef3df89323b26e29f9289c62",
+        "baseline": "b8759d6fc5242454f150777accc349ea63694933199f30b06864a6ff5618c8a0"
+      },
+      "mask_px": [
+        35362,
+        35260
+      ],
+      "intersection_px": 34886,
+      "union_px": 35736,
+      "symmetric_difference_px": 850,
+      "iou": 0.9762144616073427,
+      "bbox": [
+        [
+          96,
+          49,
+          410,
+          431
+        ],
+        [
+          96,
+          49,
+          409,
+          431
+        ]
+      ],
+      "bbox_shift": [
+        0,
+        0,
+        -1,
+        0
+      ],
+      "area_ratio": 0.9971155477631356,
+      "baseline_vs_neutral_px": 4980,
+      "lod0_vs_neutral_changed_px": 4953,
+      "note": "hair mask metrics equal neutral: forearm pose does not change hair silhouette"
+    },
+    "sweep_verified_poses": [
+      "neutral",
+      "pose9",
+      "pose27",
+      "clip:neck",
+      "clip:forearm"
+    ],
+    "gaps": [
+      "no shoulder pose",
+      "no combined hair+cloth / intersection / tolerance",
+      "front view only (no profile/three-quarter LOD capture this round)",
+      "no Player LOD continuity",
+      "no temporal pop threshold"
+    ]
   }
 }

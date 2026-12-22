@@ -89,7 +89,11 @@ impl ForeplayEditorApp {
     ///
     /// Fails when the host renderer's `device` is **not** the editor's wgpu device (then the
     /// bridge texture cannot be shared safely) or when the editor has no live wgpu device. On
-    /// failure nothing is changed and the viewport keeps the CPU presentation copy.
+    /// failure nothing is changed and the viewport keeps the CPU presentation copy. The check
+    /// requires the same `wgpu::Instance` (Arc-address identity) as well as the same
+    /// `wgpu::Device`: `wgpu::Device`'s `PartialEq` compares backend device ids, which are only
+    /// unique inside one instance (two separately created instances both number their first
+    /// device `0`).
     ///
     /// In the stock eframe entry point this is called from the `run_native` creator closure with
     /// `cc.wgpu_render_state` (see `src/main.rs`); the state is only accepted when the eframe

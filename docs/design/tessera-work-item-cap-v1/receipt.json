@@ -30,7 +30,7 @@
   },
   "renderer": {
     "work_item_count": 3072,
-    "build_ms": 605.014,
+    "build_ms": 670.334,
     "work_items_buffer_bytes": 98304,
     "work_item_index_buffer_bytes": 2359296,
     "routing_buffer_bytes": 12336,
@@ -43,7 +43,7 @@
       "max_items_by_buffer_size": 67108864,
       "max_items_by_dispatch_grid": 4294836225,
       "effective_upper_bound_work_items": 33554432,
-      "note": "upper bound is the minimum of the 65535x65535 workgroup dispatch grid and the adapter's binding/buffer size limits for the 32 B work-item and 4 B/entry routing buffers; the renderer currently rejects above the dispatch grid guard before allocation"
+      "note": "upper bound is the minimum of the 65535x65535 workgroup dispatch grid and the adapter's binding/buffer size limits for the 32 B work-item and 4 B/entry routing buffers; max_work_items_for_device() in nanite_compressed_visbuf.rs enforces this same minimum before allocation"
     },
     "dispatch": {
       "clear": [9216, 1, 1],
@@ -89,7 +89,7 @@
       "compute_pipelines": 9,
       "pipeline_layouts": 11,
       "shader_modules": 11,
-      "command_encoders": 27,
+      "command_encoders": 29,
       "memory_allocations": 0,
       "buffer_memory": 0,
       "texture_memory": 0
@@ -104,13 +104,13 @@
       "compute_pipelines": 0,
       "pipeline_layouts": 0,
       "shader_modules": 0,
-      "command_encoders": 20,
+      "command_encoders": 22,
       "memory_allocations": 0,
       "buffer_memory": 0,
       "texture_memory": 0
     },
     "gpu_resource_allocations_in_steady_frames": 0,
-    "submit_ms_cpu_wall": { "min": 0.1000, "median": 0.4472, "p95": 2.1916, "max": 13.2013 },
+    "submit_ms_cpu_wall": { "min": 0.0737, "median": 0.4935, "p95": 2.8444, "max": 5.9259 },
     "note": "submit_ms is CPU wall clock around render() (queue.write_buffer + command encode + submit), not GPU frame time; the GPU resource delta is from live wgpu-HAL counters reported by device.get_internal_counters()"
   },
   "frame": {

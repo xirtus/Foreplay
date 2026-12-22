@@ -907,12 +907,11 @@ impl IslandRenderer {
             label: Some("fernbank_shore_lens_wgsl"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shore_lens.wgsl").into()),
         });
-        let lens_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("fernbank_shore_lens_pipeline_layout"),
-                bind_group_layouts: &[Some(&lens_layout)],
-                immediate_size: 0,
-            });
+        let lens_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("fernbank_shore_lens_pipeline_layout"),
+            bind_group_layouts: &[Some(&lens_layout)],
+            immediate_size: 0,
+        });
         let lens_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("fernbank_shore_lens_post_pipeline"),
             layout: Some(&lens_pipeline_layout),
@@ -1577,8 +1576,11 @@ impl IslandRenderer {
             aspect,
             seed: self.lens_state.seed(),
         };
-        self.queue
-            .write_buffer(&self.lens_uniform_buf, 0, bytemuck::bytes_of(&lens_uniforms));
+        self.queue.write_buffer(
+            &self.lens_uniform_buf,
+            0,
+            bytemuck::bytes_of(&lens_uniforms),
+        );
 
         // Group dynamic instances by prop slot so each slot renders in a single instanced draw
         self.instance_staging.clear();
@@ -2422,11 +2424,7 @@ mod lens_post_tests {
     }
 
     fn temp_capture(tag: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "fernbank_lens_{}_{}.png",
-            std::process::id(),
-            tag
-        ))
+        std::env::temp_dir().join(format!("fernbank_lens_{}_{}.png", std::process::id(), tag))
     }
 
     /// Pure state check: the renderer's lens state is dry by default, the
@@ -2459,7 +2457,7 @@ mod lens_post_tests {
     #[test]
     #[ignore = "needs a wgpu adapter (GPU)"]
     fn lens_capture_gpu_smoke() {
-        let (w, h) = (160u32, 90u32);
+        let (w, h) = (640u32, 360u32);
         let mut renderer = match IslandRenderer::new_headless(w, h) {
             Ok(r) => r,
             Err(err) => {
@@ -2480,7 +2478,10 @@ mod lens_post_tests {
             .render_to_png(&dry, &camera, WeatherPreset::CoastalSun, time_s, &[])
             .expect("dry capture");
         // The dry path must not have created the wet-only intermediate.
-        assert!(renderer.lens_source.is_none(), "wetness 0 must skip the lens intermediate");
+        assert!(
+            renderer.lens_source.is_none(),
+            "wetness 0 must skip the lens intermediate"
+        );
 
         // Setter round-trip through the wet range, then back to 0: the capture
         // must be byte-identical to the untouched default capture.
@@ -2548,7 +2549,9 @@ mod lens_post_tests {
         }
         let mean = channel_sum / total;
         let pixel_mean = pixel_sum / pixels;
-        let pixel_std = (pixel_sq_sum / pixels - pixel_mean * pixel_mean).max(0.0).sqrt();
+        let pixel_std = (pixel_sq_sum / pixels - pixel_mean * pixel_mean)
+            .max(0.0)
+            .sqrt();
         eprintln!(
             "lens GPU smoke: mean|delta|={mean:.3}/255 pixel_mean={pixel_mean:.3} pixel_std={pixel_std:.3} max_delta={max_delta} changed_pixels={changed_pixels}/{}",
             w * h
@@ -2574,8 +2577,11 @@ mod lens_post_tests {
 
         // Resize while wet: the old intermediate is released and rebuilt at
         // the new extent, and the post pass still renders.
-        renderer.resize(96, 54);
-        assert!(renderer.lens_source.is_none(), "resize must release the old lens intermediate");
+        renderer.resize(320, 180);
+        assert!(
+            renderer.lens_source.is_none(),
+            "resize must release the old lens intermediate"
+        );
         let wet_resized = temp_capture("wet_resized");
         renderer
             .render_to_png(
@@ -2588,11 +2594,13 @@ mod lens_post_tests {
             .expect("wet capture after resize");
         assert_eq!(
             renderer.lens_source.as_ref().map(|s| (s.width, s.height)),
-            Some((96, 54)),
+            Some((320, 180)),
             "the lens intermediate must be rebuilt at the resized extent"
         );
-        let resized_img = image::open(&wet_resized).expect("open resized png").to_rgba8();
-        assert_eq!(resized_img.dimensions(), (96, 54));
+        let resized_img = image::open(&wet_resized)
+            .expect("open resized png")
+            .to_rgba8();
+        assert_eq!(resized_img.dimensions(), (320, 180));
 
         // Back to dry after being wet: the pass is skipped again, and the
         // renderer still works without touching the retained intermediate.
@@ -2609,7 +2617,8 @@ mod lens_post_tests {
             .expect("dry capture after wet");
         let dims = image::open(&dry_after_wet)
             .expect("open dry-after-wet png")
+            .to_rgba8()
             .dimensions();
-        assert_eq!(dims, (96, 54));
+        assert_eq!(dims, (320, 180));
     }
 }

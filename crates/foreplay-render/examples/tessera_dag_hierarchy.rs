@@ -258,7 +258,6 @@ struct SweepEntry {
     eye: Vec3,
     target: Vec3,
     stats: GpuClusterCullStats,
-    visibles: Vec<GpuVisibleClusterDraw>,
     hier: HierarchicalClusterCut,
     selected_triangles: u64,
     selected_index_count: u64,
@@ -548,7 +547,6 @@ fn run() -> Result<(), Box<dyn Error>> {
             eye,
             target,
             stats,
-            visibles,
             hier,
             selected_triangles,
             selected_index_count,
@@ -995,7 +993,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let _ = writeln!(r, "    \"backface_culled_by_lod\": {},", u32_array(&primary.hier.level_stats.iter().map(|s| s.backface_culled).collect::<Vec<_>>()));
     let _ = writeln!(r, "    \"descended_by_lod\": {},", u32_array(&primary.hier.level_stats.iter().map(|s| s.descended).collect::<Vec<_>>()));
     let _ = writeln!(r, "    \"children_enqueued_by_lod\": {},", u32_array(&primary.hier.level_stats.iter().map(|s| s.children_enqueued).collect::<Vec<_>>()));
-    let _ = writeln!(r, "    \"matches_flat_gpu_cull_all_sweep_views\": {},", flat_counts_mismatch == 0);
+    let _ = writeln!(r, "    \"matches_flat_gpu_cull_all_sweep_views\": {}", flat_counts_mismatch == 0);
     let _ = writeln!(r, "  }},");
 
     let _ = writeln!(r, "  \"culler\": {{\"init_ms\": {:.3}, \"supports_indirect_first_instance\": {}, \"workgroup_count_per_cull\": {}}},", culler_init_ms, culler.supports_indirect_first_instance(), primary.hier.flat_total_tested.div_ceil(64));

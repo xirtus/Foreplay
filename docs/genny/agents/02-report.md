@@ -143,12 +143,18 @@ it simply was not run.
 3. Build `AnatomyMesh` from `foreplay-anatomy` ABI v1 (`AnatomyAsset`):
    * `rest_positions`, `tets` (`tetrahedra`), `tet_group` (`tet_groups`),
      `fibers` (xyz unit from `fiber_directions`/`muscle_fibers`, w gain),
-     `groups` (17 tissue groups or muscle groups → `GroupState`), `bones`,
-     `pins` (asset `pins` 2/group → `PinRecord{vertex, bone, weight:1.0}`),
-   * **`tet_inv_rest` conversion**: asset `tet_inv_rest: [f32;12]` is row-major
-     3×4 with rows l1,l2,l3 = ∇w and l0 = 1−l1−l2−l3. Our `TetInvRest` is
-     column-major 3×3 padded to 16-byte columns: column `c` = xyz linear part
-     of asset row `l_{c+1}` (i.e. `tet_inv_rest[c][r] = l_{c+1}[r]`, lane 3=0).
+     `groups` (17 tissue groups or muscle groups → `GroupState`), `bones`.
+     **Pins require the lead's `asset_bridge`:** source pins index muscle
+     lofts, not tissue-cage vertices.  The bridge snaps source pins to the
+     cage, adds coverage anchors and soft skeletal tethers (default 599 total
+     pins: 103 hard + 496 soft).  A direct `PinRecord` copy is invalid.
+   * **`tet_inv_rest` conversion (corrected during lead integration)**: asset
+     `tet_inv_rest: [f32;12]` is row-major 3×4 with rows l1,l2,l3 = ∇w and
+     l0 = 1−l1−l2−l3. Our `TetInvRest` is column-major 3×3 padded to 16-byte
+     columns, so `tet_inv_rest[c][r] = asset_row_{r+1}[c]` (transpose the
+     3×3 linear part; lane 3=0).  The original note described the transpose;
+     `asset_bridge::tests::inverse_rest_mapping_roundtrips_asset_affine`
+     now locks the correct orientation against `rest_inverse_shape`.
    * `tet_volume = |det Dm| / 6` (or `1/(6|det(∇w)|)` from those rows),
      `vertex_mass = Σ_t 0.25 * density_g * volume_t` (`math::lumped_vertex_mass`;
      the asset has no density — pick per group).

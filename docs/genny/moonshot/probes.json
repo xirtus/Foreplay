@@ -1,6 +1,6 @@
 {
   "schema": "foreplay.moonshot.probes/1",
-  "generated_utc": "2026-12-22T04:18:04Z",
+  "generated_utc": "2026-12-22T04:58:26Z",
   "interpreter": "3.13.14",
   "numpy": "2.4.6",
   "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
@@ -89,7 +89,7 @@
       "verdict": "go",
       "interpretation": "F_a = lam m x m + lam^-1/2 (I-m x m) is exactly isochoric: det error 4.4e-16 and the transverse area grows 1/lam (1.25x at 20% shortening). Small-strain lateral contraction at nu=0.45 reaches only area 1.188 and loses ~4.95% volume at 20% stroke, so a linear-stiffness bulge cannot meet a 2% volume gate by itself.  The multiplicative frame makes activation one scalar rest-length change and yields the exact isochoric plateau.  Prototype still must show the passive solve attains it and stays stable at a=1.",
       "limitations": "No solve performed: assumes the passive elastic response carries F_e; large-activation stability is the M01 prototype gate.",
-      "wall_s": 0.3765
+      "wall_s": 0.2043
     },
     {
       "id": "P02",
@@ -268,7 +268,7 @@
       "verdict": "no-go for the naive basis; conditional on a measured real operator",
       "interpretation": "Synthetic localized per-muscle fields are NOT low-rank: at ell=0.03 the 99% energy rank is 16 of 16 (95% at 14), truncation error at 8 modes is 0.492, and low-rank storage is 1.0x direct bytes.  Only strong global coupling (ell=0.12) pulls 95% energy to rank 10 of 16.  So a K-SVD/SVD 'bake-free basis compression' must be justified on a real cooked operator; do not assume it.  Nested truncation is still a clean LOD axis, but with this spectrum an 8-mode crowd LOD would lose ~50% of the displacement.",
       "limitations": "Synthetic geometry, Gaussian low-pass stands in for elastic coupling; no real mesh, contact or volume constraint; 12 columns of truncation measured only at ell=0.03.",
-      "wall_s": 0.1436
+      "wall_s": 0.05144
     },
     {
       "id": "P03",
@@ -300,7 +300,7 @@
       "verdict": "go",
       "interpretation": "An axisymmetric streamfunction gives an analytic, solver-free bulge: max discrete divergence 2.4e-09, closed-surface flux residual 4.22e-04 relative to the side flux, mean axial/radial strain = -1.999 (isochoric requires -2).  It is a quadrupole, unlike the source/sink doublet which is divergence-free too but has zero lateral field at the belly midplane (it is axial transport).  The peak is 22.8x the mean radial strain (localisation), so sigma_x is the shape knob: a 2 mm belly bulge with sigma_x=6 cm implies ~-0.50% mean shortening.  Cost is O(verts) per muscle kernel and the field is exact inside, not a solved equilibrium.",
       "limitations": "Ideal homogeneous infinite medium, axisymmetric; no boundary/fascia; not a stress equilibrium (a kinematic field), so it must be blended with the elastic solver, not replace it wholesale.",
-      "wall_s": 0.01412
+      "wall_s": 0.004714
     },
     {
       "id": "P04",
@@ -342,7 +342,7 @@
       "verdict": "conditional",
       "interpretation": "A single isotropic Gaussian lobe leaves 71.5% L2 error on the smooth flat-top belly profile; k=6 equal-width isotropic-lobe Gaussians reach <=5% (k=4 still leaves 7.9%).  So a single bulge sphere is not a crowd model; either anisotropic/variable-width lobes (untested here) or >=6 lobes per muscle would be the budget.  Direction/normal fidelity and perspective error are untested.",
       "limitations": "1-D profile only; uniform-width Gaussian lobes with fixed centres; splat direction field not modelled.",
-      "wall_s": 0.001242
+      "wall_s": 0.0003958
     },
     {
       "id": "P05",
@@ -430,7 +430,7 @@
       "verdict": "no-go at 16 sweeps (linear convergence needs ~1024)",
       "interpretation": "The global area projection resets the area error to ~0 every sweep, so area error is NOT the convergence signal; the edge residual is.  At 16 sweeps max edge residual is still 19.2% and the bag has bulged to height ratio 1.018.  Alternating Gauss-Seidel converges linearly: it needs 1024 sweeps for <=1% edge residual (height ratio 1.25 -- isochoric).  A naive PBD compound is therefore a NO-GO at a 16-32 iteration budget; damping, Anderson acceleration or a direct volume solve would be required.  The area constraint itself is feasible (isoperimetric check) and stable.",
       "limitations": "2-D polygon with a single global area constraint, no compliance, no inertia/damping, no 3-D volume, no tet topology.",
-      "wall_s": 1.373
+      "wall_s": 1.244
     },
     {
       "id": "P06",
@@ -455,7 +455,7 @@
       "verdict": "go for affine exactness; not a linear-vs-quadratic discriminator",
       "interpretation": "With the +0.5-staggered quadratic B-spline lattice, APIC reproduces an affine field to 7.1e-15 (v) / 6.4e-15 (C).  Linear B-splines + APIC are also affine-exact here (1.4e-14), so affine exactness does NOT discriminate linear from quadratic weights; the difference is C1 smoothness/energy behaviour, which was not tested.  MPM/wavelet tissue is numerically viable on paper; the real cost (P2G/G2P, plasticity, slicing) is untested and this remains a high-risk bet.",
       "limitations": "1-D, no internal forces, no transfer of stress, no boundary; only the affine conservation property is demonstrated.",
-      "wall_s": 0.02287
+      "wall_s": 0.002593
     },
     {
       "id": "P07",
@@ -477,7 +477,7 @@
       "verdict": "go (with re-projection mandatory; drift is O(delta^2), not zero)",
       "interpretation": "Re-projecting a 5 mm tangential slide back onto the implicit surface leaves an area drift of 1.24e-03 relative (delta/R=0.05, O(delta^2)); without re-projection the slide lifts the surface by 0.125 mm and the area drift is 1.25e-03 relative.  So a tangent-slip chart on an SDF layer is kinematic and cheap, and re-projection is what keeps the layer on the surface -- but area is only approximately preserved at finite slide.  Offset layers behave similarly (1.13e-03).",
       "limitations": "Analytic sphere, no friction cone, no tether restore, no real SDF; only the kinematic geometric identity is demonstrated.",
-      "wall_s": 0.006762
+      "wall_s": 0.002132
     },
     {
       "id": "P08",
@@ -508,7 +508,7 @@
       "verdict": "conditional",
       "interpretation": "With (peak, t_peak, second/first peak ratio) the normalised Jacobian has singular values (7.99, 1.00, 0.11) and condition number 75.6.  Peak alone cannot separate stiffness from T_max (they enter the same static displacement); the decay observables are what identify c.  A calibration design must pick observables by this condition-number test before fitting 10+ parameters.",
       "limitations": "Linear 1-DOF mass-spring, no volume/contact; only the identifiability method is demonstrated; values are synthetic.",
-      "wall_s": 0.08984
+      "wall_s": 0.08928
     },
     {
       "id": "P09",
@@ -534,7 +534,7 @@
       "verdict": "go",
       "interpretation": "Sequential float32 accumulation spreads over 57.0 ulp across 200 input permutations (1.09e-04 absolute on |sum|=18.01) while the float64 reference sits 1.14e-06 from numpy's pairwise float32 sum.  Any GPU reduction whose order depends on scheduling (atomics, workgroup count) can therefore flip a bit-exact state digest.  The deterministic-timeline bet must fix reduction order/segmentation (or use integer fixed point) and gate on equal digests.",
       "limitations": "CPU numpy float32, not a GPU; magnitude is synthetic; no actual digest computed.",
-      "wall_s": 0.46
+      "wall_s": 0.166
     },
     {
       "id": "P10",
@@ -555,7 +555,7 @@
       "verdict": "null result on this assembly (block==point); untested on a real tangent",
       "interpretation": "Point Jacobi took 23 PCG iterations and 3x3 block Jacobi took 23 (ratio 1.00) on a heterogeneous-E hex8 elasticity system at rtol 1e-6.  On this isotropic-element assembly the nodal 3x3 diagonal blocks turn out to be scalar multiples of the identity, so block Jacobi collapses to point Jacobi.  The preconditioner question is therefore NOT answered: only a deformed Neo-Hookean tangent with non-scalar nodal blocks (or coloured Gauss-Seidel / hierarchical basis) is a valid test.",
       "limitations": "Linear small-strain hex8 with heterogeneous E, 375 free DOF, single RHS; not the Neo-Hookean implicit system or a real muscle cage.",
-      "wall_s": 0.2321
+      "wall_s": 0.152
     },
     {
       "id": "P11",
@@ -580,7 +580,7 @@
       "verdict": "conditional",
       "interpretation": "On a synthetic smooth activation map, linear features give in-distribution RMSE 0.037 / extrapolation 0.227; quadratic features 0.038 / 0.213.  The twin can be tiny, but extrapolation degrades sharply; the deployment gate must include poses outside the training envelope and a residual residual solver.  This says nothing about real biomechanics until owned capture data exists.",
       "limitations": "Synthetic target function, no real EMG/mocap, no noise model; 5 joints, 24 muscles.",
-      "wall_s": 0.004616
+      "wall_s": 0.0009117
     },
     {
       "id": "P12",
@@ -600,7 +600,7 @@
       "verdict": "go",
       "interpretation": "Solving one Laplace problem per muscle seed gives partition-of-unity weights (max error 3.3e-15) with weights in [0.000, 0.933] and exact zero on foreign seeds.  This is a deterministic, seam-free, GPU-solvable authoring route for per-muscle skin weights that needs only seeds + a graph/mesh Laplacian.",
       "limitations": "2-D grid graph, not a 3-D surface/volume; Dirichlet seeds only; no thickness or symmetry constraints.",
-      "wall_s": 0.1572
+      "wall_s": 0.1667
     }
   ],
   "unrun": [

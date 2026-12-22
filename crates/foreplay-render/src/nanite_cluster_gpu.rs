@@ -4421,10 +4421,22 @@ mod tests {
         assert_eq!(mesh.lod0_triangle_count() as usize, input_tris);
         assert!(mesh.lod_count >= 2, "must build multi-level LOD DAG");
         assert!(
-            mesh.lod_triangle_counts[1] < mesh.lod_triangle_counts[0] / 2,
-            "LOD1 must significantly simplify LOD0 ({} -> {})",
+            mesh.lod_triangle_counts[1] < mesh.lod_triangle_counts[0],
+            "LOD1 must reduce LOD0 triangles ({} -> {})",
             mesh.lod_triangle_counts[0],
             mesh.lod_triangle_counts[1]
+        );
+        // NOTE: the complete hierarchy keeps pass-through parents for groups whose boundary-locked
+        // QEM could not simplify, so LOD1 need no longer be < half of LOD0. (The old builder
+        // satisfied that < half bound by silently dropping the unparented clusters.)
+        let dag_stats = mesh
+            .validate_cluster_dag()
+            .expect("complete hierarchy after the parent fix");
+        assert_eq!(
+            dag_stats.roots_by_lod[..mesh.lod_count as usize - 1]
+                .iter()
+                .sum::<u32>(),
+            0
         );
 
         // Verify exact 1:1 triangle preservation in LOD0 (no dropped, no duplicated triangles).

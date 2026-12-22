@@ -99,13 +99,6 @@ fn shade_shore_water(in: TransVertOut) -> vec4f {
     let t = frame.camera_pos.w;
     let sun = frame.sun_dir.xyz;
     let storm = frame.sun_dir.w;
-    // The water kind carries the optical state in its high bytes:
-    //   bits 8..16  stranded foam residue density
-    //   bits 16..24 stranded foam residue age
-    //   bits 24..32 suspended-sediment optical density
-    let residue = f32((in.kind >> 8u) & 0xFFu) / 255.0;
-    let residue_age = f32((in.kind >> 16u) & 0xFFu) / 255.0;
-    let sediment = f32((in.kind >> 24u) & 0xFFu) / 255.0;
     let v = safe_normalize(frame.camera_pos.xyz - wp);
     // The swash is an upward-facing heightfield. At a low viewing angle a
     // triangle can turn edge-on, but its optical medium and normal do not
@@ -147,80 +140,55 @@ fn shade_shore_water(in: TransVertOut) -> vec4f {
     let forward = pow(max(dot(v, -sun), 0.0), 4.0);
     let lit = sky * (fresnel * 0.56) + scatter + sparkle;
     let clear_water = transmission + agx_tonemap(lit) * (0.54 + fresnel * 0.46);
-    // Suspended sediment: extra wavelength-dependent absorption plus a warm
-    // in-scattered body tint, proportional to the flow-sourced scalar. At
-    // sediment = 0 the absorption is 1 and the scatter term is 0, so the
-    // previous optical path is unchanged.
-    let sed_taken = 1.0 - exp(-receiver.path * 0.85 * sediment);
-    let sed_absorb = exp(-receiver.path * vec3f(1.35, 0.72, 0.38) * sediment);
-    let clear_body = clear_water * sed_absorb
-        + vec3f(0.38, 0.31, 0.205) * sed_taken * (0.54 + 0.46 * ndotl)
-            * (0.72 + 0.28 * shadow);
 
     // Neptune already transports density and the swash edge. Advect the
     // fine detail with continuous world-space phase. Multiplying each
     // triangle's velocity by elapsed time tears apart the pattern.
     let foam_at = wp.xz + vec2f(-0.059, -0.076) * t;
-    let surface_density = clamp(in.foam, 0.0, 1.0);
-    // Stranded residue only reads where the sheet has thinned or retreated.
-    let stranded = residue * (1.0 - smoothstep(0.012, 0.11, depth));
-    let density = clamp(surface_density + stranded * 0.85, 0.0, 1.0);
-    // Smaller, gentler domain warp than the previous pass: large warps made
-    // broad marbled swirls across the whole shallow bed. Two rotated,
-    // stretched cell lattices break the square grid without smearing it.
-    let broad = vec2f(fbm2(foam_at * 0.27 + vec2f(4.1, 1.7)),
-        fbm2(foam_at.yx * 0.33 + 19.3)) - 0.5;
-    let curl = vec2f(fbm2(foam_at * 1.37 + broad * 1.6) - 0.5,
-        fbm2(foam_at.yx * 1.51 + 7.4) - 0.5);
-    let drift = foam_at + broad * 1.25 + curl * (0.20 + 0.20 * density);
-    let cell_a = drift * vec2f(2.15, 1.55) + curl * 0.55;
-    let cell_b = mat2x2<f32>(0.82, -0.57, 0.57, 0.82) * drift * vec2f(3.05, 2.03)
-        + vec2f(curl.y, curl.x) * 0.5 + vec2f(13.7, 5.1);
-    let thread = min(swash_lace(cell_a), swash_lace(cell_b) * 1.06 + 0.03);
-    let patches = fbm2(drift * 0.63 + vec2f(2.3, 11.0)) * 0.78
-        + noise2(drift * 3.1 + curl * 2.1) * 0.22;
-    let fibrils = noise2(drift * 4.1 + curl * 3.7);
-    let bubble_tone = smoothstep(0.30, 0.78, fibrils);
-    let width = clamp(fwidth(thread), 0.006, 0.09);
-    let voids = smoothstep(0.30, 0.68, fbm2(foam_at * vec2f(0.63, 0.71) + 7.8));
-    let density_gate = smoothstep(0.16, 0.56, density);
-    // Sparse rafts: at medium density only a few irregular patches survive,
-    // and the threads inside them are thin. Low density is nearly invisible.
-    let rafts = fbm2(drift * 0.86 + vec2f(11.3, 4.7));
-    let raft_gate = smoothstep(0.56 - 0.24 * density, 0.72 - 0.20 * density, rafts);
-    let thin = 0.013 + width * 0.30 + 0.022 * patches;
-    let lace = (1.0 - smoothstep(0.010, thin, thread)) * raft_gate * density_gate;
+    let density = clamp(in.foam, 0.0, 1.0);
+    // Irregular, domain-warped break-up instead of one evenly-gridded
+    // swash_lace web. Two rotated, stretched cell lattices and a fbm drift
+    // warp break the square repeat; foam density gates how much lace/froth
+    // can appear, so the pattern never invents foam where the field is zero.
+    let broad = vec2f(fbm2(foam_at * 0.32 + vec2f(4.1, 1.7)),
+        fbm2(foam_at.yx * 0.39 + 19.3)) - 0.5;
+    let curl = vec2f(fbm2(foam_at * 1.13 + broad * 2.6) - 0.5,
+        fbm2(foam_at.yx * 1.31 + 7.4) - 0.5);
+    let drift = foam_at + broad * 2.9 + curl * (0.55 + 0.55 * density);
+    let cell_a = drift * vec2f(1.57, 1.12) + curl * 1.9;
+    let cell_b = mat2x2<f32>(0.82, -0.57, 0.57, 0.82) * drift * vec2f(2.23, 1.61)
+        + vec2f(curl.y, curl.x) * 1.4 + vec2f(13.7, 5.1);
+    let thread = min(swash_lace(cell_a) * (0.65 + 0.55 * broad.x + 0.35 * broad.y),
+        swash_lace(cell_b) * (0.74 + 0.34 * curl.x - 0.30 * curl.y));
+    let patches = fbm2(drift * 0.71 + vec2f(2.3, 11.0)) * 0.76
+        + noise2(drift * 3.7 + curl * 5.1) * 0.24;
+    let fibrils = noise2(drift * 3.36 + curl * 6.8);
+    let bubble_tone = smoothstep(0.26, 0.74, fibrils);
+    let width = clamp(fwidth(thread), 0.008, 0.14);
+    let voids = smoothstep(0.24, 0.64, fbm2(foam_at * vec2f(0.43, 0.57) + 7.8));
+    let density_gate = smoothstep(0.02, 0.26, density);
+    let lace = (1.0 - smoothstep(0.035, 0.105 + width * 0.60 + 0.07 * patches, thread))
+        * density_gate;
     // Froth is a high-density response only: sparse film stays as thin lace.
-    let froth = smoothstep(0.55, 0.80, patches + 0.05 * bubble_tone)
-        * smoothstep(0.68, 0.95, density);
-    let broken_film = max(lace * (0.25 + 0.60 * voids), froth * (0.46 + 0.50 * voids));
+    let froth = smoothstep(0.50, 0.76, patches + 0.06 * bubble_tone)
+        * smoothstep(0.34, 0.82, density);
+    let broken_film = max(lace * (0.18 + 0.66 * voids), froth * (0.46 + 0.54 * voids));
     let depth_edge = 1.0 - smoothstep(0.022, 0.17, depth);
-    let lip_cover = depth_edge * smoothstep(0.20, 0.55, density) * (0.18 + 0.38 * froth);
-    let whitewater = smoothstep(0.68, 0.96, density) * (0.42 + 0.48 * froth);
-    let film = mix(broken_film, 0.30, 1.0 - ripple_fade);
-    let body_cover = density * (0.045 + film * 0.80) + whitewater * 0.45;
-    // Stranded residue: thin, broken, age-thinned lace on the dry side of the
-    // wet edge. It is the same residue field that ages in ShoreSim; older
-    // residue is sparser, never a fresh froth sheet.
-    let age_keep = clamp(1.0 - 0.58 * residue_age, 0.28, 1.0);
-    let strand_threads = (1.0 - smoothstep(0.012, 0.030 + width * 0.20, thread))
-        * smoothstep(0.03, 0.24, stranded) * age_keep;
-    let strand_cover = clamp(stranded
-        * (0.12 + 0.74 * strand_threads * (0.40 + 0.60 * voids)), 0.0, 0.92);
-    let cover = clamp(max(max(body_cover, lip_cover), strand_cover), 0.0, 0.98);
+    let lip_cover = depth_edge * smoothstep(0.10, 0.42, density) * (0.22 + 0.46 * froth);
+    let whitewater = smoothstep(0.50, 0.90, density) * (0.40 + 0.44 * froth);
+    let film = mix(broken_film, 0.44, 1.0 - ripple_fade);
+    let body_cover = density * (0.14 + film * 0.90) + whitewater * 0.44;
+    let cover = clamp(max(body_cover, lip_cover), 0.0, 0.98);
     let white = agx_tonemap(vec3f(1.58, 1.64, 1.58)
         * (0.56 + 0.30 * ndotl + 0.38 * forward) * (0.72 + 0.28 * fibrils));
     let contact_m = 0.030 + 0.039 * noise2(wp.xz * 2.9);
     let wet_edge = smoothstep(0.003, contact_m + min(fwidth(in.uv.x), 0.046), depth);
-    // Residue gets its own alpha above the waterline. It is zero when the
-    // residue is zero, so the previous wet-edge-only response is unchanged.
-    let residue_alpha = clamp(stranded * (0.28 + 0.62 * strand_threads), 0.0, 0.92);
-    return vec4f(mix(clear_body, white, cover), max(wet_edge, residue_alpha));
+    return vec4f(mix(clear_water, white, cover), wet_edge);
 }
 
 @fragment
 fn fs_shore_translucent(in: TransVertOut, @builtin(front_facing) facing: bool) -> @location(0) vec4f {
-    if (in.kind & 0xFFu) == 5u {
+    if in.kind == 5u {
         return shade_shore_water(in);
     }
     if in.kind == 15u {

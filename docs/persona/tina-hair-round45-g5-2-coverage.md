@@ -70,3 +70,32 @@ centreline) → geometry mask G; compare with rendered hair mask M
   index_count, atlas_sha256, provenance: source-recovered}` and feed a card
   pass. Until that dump exists, `cards_enabled=false` is an authored
   placeholder only — no card geometry claimed.
+
+---
+
+## Round 46 — persisted-LOD Studio capture VERIFIED
+
+The editor build eventually completed (binary 22:46, `build=0`). Same-binary
+captures (front, head, 512²):
+
+`Tina.g5-lod1.persona.json` (authored_groom.render_config.strand_lod_subdivisions=1):
+- `Authored groom strand LOD · 1 subdivisions (persisted render_config)`
+- `Authored groom · 68005 rendered curves · 68005 packed · 68005 pinned roots`
+- `Authored groom segments · 3047186 packed segments · 292529856 bytes · 402653184 capacity bytes`
+- PNG sha256 `6283814a8fc99d39…` — equals the Round-24 `--hair-look subdiv=1`
+  LOD1 image (same compact tier).
+
+Default `Tina.persona.json` (render_config default 2):
+- `Authored groom strand LOD · 2 subdivisions (persisted render_config)`
+- `Authored groom segments · 6094372 packed segments · 585059712 bytes · 805306368 capacity bytes`
+- PNG sha256 `d21635aad7a084a1…` — equals the ROUND15 default.
+
+Logs: `studio-lod1-persisted.log`, `studio-default-ctl.log`; PNGs
+`studio-lod1-persisted.png`, `studio-default-ctl.png` in
+`port_mounts/persona-tina-g5-1-g5-2/`. So a document's persisted
+`render_config.strand_lod_subdivisions` reaches the Studio hero draw and
+changes the actual segment/bytes (halved) — not just a stored field.
+
+Higher-res geometry coverage: NOT run (bounded; would require recompiling and
+re-running the full clay example at 1280×1920). The Round-45 projected-geometry
+coverage result stands.
