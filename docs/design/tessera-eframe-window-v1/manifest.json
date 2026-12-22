@@ -1,0 +1,97 @@
+{
+  "artifacts": {
+    "README.md": {
+      "bytes": 14928,
+      "sha256": "f13fbfcb148ef17bad843594a405d84e480660c4751a68125b4ceabdc9045e93"
+    },
+    "minimal_eframe_probe_excerpt.log": {
+      "bytes": 3321,
+      "sha256": "da794fd0882c7434017d9efa4debac2a06dfc47e75ce805f469a3791f1fa7657"
+    },
+    "os_screencapture_during_locked_session.png": {
+      "bytes": 111971,
+      "sha256": "e64c0e74a4f40471ba3080c21ff0c6cc4ff0eb6c7a7b1c3ae8ce98df2e706a53"
+    },
+    "receipt.json": {
+      "bytes": 54100,
+      "sha256": "a715ba2ba0d0a134a303fcec91331125142315efcec968a493037d5ad6121355"
+    },
+    "run.log": {
+      "bytes": 7571,
+      "sha256": "0e3b29aa9fb45e9cbd2e7e21267d715b03e08b577e3a36d5bba194c4a094e5d6"
+    },
+    "screen_lock_probe.txt": {
+      "bytes": 567,
+      "sha256": "723d8873aa179b967523fe14b18ff623f9046c8d25b0b499e39da2fdb270671e"
+    },
+    "tests-tessera-eframe-host-headless.log": {
+      "bytes": 4783,
+      "sha256": "ea7cb525f45edf8d9153e02b471d1c8efaf497221fe795b1ec815143d6becf06"
+    },
+    "tests-tessera-window-view-mode-parse.log": {
+      "bytes": 4237,
+      "sha256": "72dd321d73a937ec01bc6407870191d5032c091b3c591e4517c1c73d5e013fcd"
+    }
+  },
+  "authority": [
+    "../continuum-tessera-closure-board.md",
+    "../tessera-eframe-host-v1/README.md",
+    "../tessera-gate-t-v1/README.md"
+  ],
+  "board_item": "Wave I G3o Actual eframe window capture",
+  "commands": [
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-window-target cargo check -p foreplay-editor --bin foreplay-editor",
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-window-target cargo build -p foreplay-editor --bin foreplay-editor",
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-window-target cargo build -p foreplay-editor --example eframe_screenshot_probe",
+    "FOREPLAY_VIEW_MODE_3D=tessera-visbuf FOREPLAY_WINDOW_CAPTURE_DIR=docs/design/tessera-eframe-window-v1 FOREPLAY_WINDOW_CAPTURE_ZERO_COPY_FRAMES=3 FOREPLAY_WINDOW_CAPTURE_TIMEOUT_MS=20000 FOREPLAY_WINDOW_CAPTURE_VERBOSE=1 CARGO_TARGET_DIR=/tmp/foreplay-tessera-window-target /tmp/foreplay-tessera-window-target/debug/foreplay-editor --gui",
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-window-target cargo test -p foreplay-editor --lib tessera_eframe_host -- --nocapture",
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-window-target cargo test -p foreplay-editor --bin foreplay-editor tessera_window_view_mode_tests -- --nocapture"
+  ],
+  "date": "2026-12-22",
+  "gate_flags": {
+    "g3o_actual_eframe_window_opened": true,
+    "g3o_actual_eframe_window_zero_copy_verified": false,
+    "g3o_same_device_host_installed_in_window": true,
+    "g3o_window_screenshot_captured": false,
+    "t01_closed": false,
+    "ta_closed_for_gate_capture_wave_e": true
+  },
+  "limitations": [
+    "BLOCKED: the macOS console screen was locked (CGSSessionScreenIsLocked=1) during this run. wgpu surface acquire returned CurrentSurfaceTexture::Occluded on every attempt (see capture_host.surface_status); egui-wgpu's default SurfaceErrorAction::SkipFrame meant no egui render pass, no queue.present and no window screenshot capture. g3o_actual_eframe_window_zero_copy_verified is therefore false even though the same-device host and the app-side gpu-only TesseraVisBuf draw path ran in the real eframe window.",
+    "When a screenshot is captured it is eframe's own in-window screenshot (egui-wgpu readback of the rendered window surface texture), not an OS-level desktop screenshot. On this locked run `screencapture -x` returned an all-black 3024x1964 frame.",
+    "Counters are per editor UI pass (egui may run more than one pass per presented window frame); they show the production draw path was reached and the zero-copy branch taken, not a timing measurement.",
+    "Only ViewMode3D::TesseraVisBuf is exercised; the fixed 168-triangle sphere scene is the gate-style scene, not a general scene or a 1M-triangle test. t01_closed remains false.",
+    "The window was launched from a non-interactive terminal session with a locked console display; no user input was given to the window (no menu/drag/focus interaction tested)."
+  ],
+  "measured": {
+    "actual_eframe_window_opened": true,
+    "adapter": "Apple M5",
+    "backend": "Metal",
+    "egui_ui_passes_in_window": 480,
+    "handoff_adapter_same": true,
+    "handoff_device_same": true,
+    "handoff_instance_same": true,
+    "handoff_queue_same": true,
+    "host_install_ok": true,
+    "os_screencapture_all_black_pixels": "5939136/5939136 (max channel 0)",
+    "presentation_readbacks": 1,
+    "registrations": 1,
+    "screen_locked": true,
+    "screenshot_received_at_ui_pass": null,
+    "screenshot_requested_at_ui_pass": 4,
+    "surface_acquire_last": "Occluded",
+    "surface_acquire_occluded_calls": 479,
+    "surface_acquire_other_calls": 0,
+    "tessera_frames_rendered": 480,
+    "tessera_renderer_builds": 1,
+    "window_inner_size_px": [
+      2880,
+      1732
+    ],
+    "window_surface_target_format": "Bgra8Unorm",
+    "window_title": "Foreplay Sandbox",
+    "zero_copy_present_frames": 479
+  },
+  "schema": "foreplay.tessera_eframe_window_manifest.v1",
+  "status": "blocked: macOS console screen locked; wgpu surface acquire returned Occluded 477/477; no presented frame captured"
+}

@@ -56,6 +56,12 @@
 | Continuum timing v2 (G4g) | [continuum-gpu-timing-v2](continuum-gpu-timing-v2/README.md) | persistent pool attempted; 100k Metal inversion persists; NOT_MEASURED |
 | Continuum sub-emitter cascade (G4h) | [continuum-subemitter-cascade-v1](continuum-subemitter-cascade-v1/README.md) | 2-gen cascade, 100k proof 17/17, 11 gpu tests |
 | Tessera perf comparison (G3m) | [tessera-perf-comparison-v1](tessera-perf-comparison-v1/README.md) | CPU submit 73.7× median, sync frame 10.9×, load-contended |
+| Tessera GPU-driven visbuf (G3n) | [tessera-gpu-driven-visbuf-v1](tessera-gpu-driven-visbuf-v1/README.md) | GPU-selected work list, 50/50 slot equality; 10 dispatches/frame; 0 mismatches |
+| Tessera eframe window probe (G3o) | [tessera-eframe-window-v1](tessera-eframe-window-v1/README.md) | real window opened, same-device host; locked console blocks present (Occluded 479) |
+| Continuum 100k runtime (G4i) | [continuum-100k-runtime-v1](continuum-100k-runtime-v1/README.md) | 100k on PlayerRuntime, 19/19, 0 post-seed uploads; p50 140.7ms wall incl readback |
+| Five canonical effects (G4j) | [continuum-five-effects-v1](continuum-five-effects-v1/README.md) | all 5 distinct pixel receipts, 70/70 checks |
+| Verifier scorecard (P-08) | [continuum-scorecard-v1](continuum-scorecard-v1/README.md) | 14 rows 8P/1F/5NM, receipt hash/metric checks |
+| Cook artifact seed (P-03) | [continuum-cook-artifact-v1](continuum-cook-artifact-v1/README.md) | content-addressed manifest/cache, 19 tests, last-good refs |
 
 ## Verify all evidence manifests
 

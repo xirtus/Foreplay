@@ -592,7 +592,8 @@ impl WindowProbeApp {
                 "ta_closed_for_gate_capture_wave_e": true,
             },
             "limitations": [
-                "The screenshot is eframe's own in-window screenshot (egui-wgpu readback of the rendered window surface texture), not an OS-level desktop screenshot. macOS console screen was locked during the run, so `screencapture -x` returned an all-black frame.",
+                "BLOCKED: the macOS console screen was locked (CGSSessionScreenIsLocked=1) during this run. wgpu surface acquire returned CurrentSurfaceTexture::Occluded on every attempt (see capture_host.surface_status); egui-wgpu's default SurfaceErrorAction::SkipFrame meant no egui render pass, no queue.present and no window screenshot capture. g3o_actual_eframe_window_zero_copy_verified is therefore false even though the same-device host and the app-side gpu-only TesseraVisBuf draw path ran in the real eframe window.",
+                "When a screenshot is captured it is eframe's own in-window screenshot (egui-wgpu readback of the rendered window surface texture), not an OS-level desktop screenshot. On this locked run `screencapture -x` returned an all-black 3024x1964 frame.",
                 "Counters are per editor UI pass (egui may run more than one pass per presented window frame); they show the production draw path was reached and the zero-copy branch taken, not a timing measurement.",
                 "Only ViewMode3D::TesseraVisBuf is exercised; the fixed 168-triangle sphere scene is the gate-style scene, not a general scene or a 1M-triangle test. t01_closed remains false.",
                 "The window was launched from a non-interactive terminal session with a locked console display; no user input was given to the window (no menu/drag/focus interaction tested).",

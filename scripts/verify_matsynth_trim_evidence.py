@@ -194,6 +194,14 @@ def main() -> int:
                 "tessera-perf-comparison-v1/receipt.json"):
         if not (DESIGN / rel).is_file():
             problems.append(f"missing Wave-H document: {rel}")
+    for rel in ("tessera-gpu-driven-visbuf-v1/receipt.json",
+                "tessera-eframe-window-v1/receipt.json",
+                "continuum-100k-runtime-v1/receipt.json",
+                "continuum-five-effects-v1/receipt.json",
+                "continuum-scorecard-v1/scorecard.json",
+                "continuum-cook-artifact-v1/receipt.json"):
+        if not (DESIGN / rel).is_file():
+            problems.append(f"missing Wave-I document: {rel}")
     if not (ROOT / "scripts/run_convergence_ci.sh").is_file():
         problems.append("missing scripts/run_convergence_ci.sh")
 

@@ -651,3 +651,12 @@ Lead verification was recorded through the six agents (Tessera gate 10 tests, DA
 - **Sub-emitter cascade**: max_generation 2, deterministic snapshot/cursor/budget; 100k proof 17/17; 11 gpu tests pass.
 - **REA refresh**: 76 claims/158 sources/15 unknowns/31 gates; 13 verified proof-scoped; validator+16 tests.
 - **Perf comparison**: 1024×576 1M LOD0 slice; CPU submit median 0.688 ms vs legacy 50.715; sync frame wall 7.518 vs 82.283 ms; pipelined 15.647 vs 89.529 ms; load-contended tails and qualified timestamp probe.
+
+## Post-closure remediation — Wave I
+
+- **GPU-driven visbuf delivered**: GPU hierarchy visible records now produce visbuf work items in a GPU kernel; raster uses indirect dispatch. 1M DAG identity pool 45.9 MB; 10 compute dispatches/frame; primary view 18: 4,096 work items/519,658 tris, 114,396 px covered, zero mismatches vs CPU-bridge oracle; 50-view sweep slot-for-slot equality; steady HAL delta 0. Still static produce grid, no main-view/Hi-Z/GPU frame time.
+- **Continuum 100k via PlayerRuntime**: 100k slots for 24 steps, 19/19 checks, 23 post-seed frames zero uploads/allocs, alive 100k→47,420, 72 compactions, 24 distinct HDR hashes, off→on 53.82% px changed; harness wall 140.7ms p50 incl readback (not GPU timing).
+- **Five canonical effects**: all render via one runtime path; 70/70 checks; distinct hashes and off→on pixel changes (rain 6,170 / splash 36,864 / ember 34,995 / waterfall 36,295 / pollen 11,801 of 36,864); generic data mutations change pixels for all. Radius floor saturation and gravity+drag-only limits remain.
+- **Scorecard P-08**: 14 rows (8 PASS/1 FAIL/5 NOT_MEASURED), fail-closed receipt hash/metric checks, 4 tests; original scorecard timing benchmark has a pre-existing debug threshold failure.
+- **Cook artifact P-03 seed**: content-addressed manifest/cache + last-good per asset; 19 tests; canonical rain and Tessera beech hashes, invalidation/tamper/last-good evidence; JSON canonicalizer only.
+- **Window capture G3o blocked by locked console**: real eframe window opened, same-device handoff active, 479 app-side zero-copy frames but every surface acquire returned Occluded. OS screenshot all black. Needs console unlocked; not verified presented frame.
