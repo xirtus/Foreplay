@@ -868,6 +868,7 @@ fn every_operator_carries_exactly_what_its_manifest_declares() {
                 p.selection = crate::sop_modeling::BevelSelection::Edges(Some("one".into()));
             }
             SopOp::PolyExtrude(p) => p.group = Some("one".into()),
+            SopOp::UvFlatten(p) => p.seam_group = "one".into(),
             _ => {}
         }
         let m = op.manifest();
