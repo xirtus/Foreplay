@@ -57,6 +57,12 @@ struct Droplet {
 
 /// Opt-in T1 nested swash band. Off unless the environment asks for it:
 /// `FOREPLAY_SHORE_MICRO=1` (also accepts `true` / `on`).
+/// Width of the band overlay's blend skirt outside the band rect, metres.
+const BAND_SKIRT_M: f32 = 1.2;
+/// The overlay reaches this far past the skirt with the pure coarse surface,
+/// at least one coarse water triangle, so trimmed coarse triangles leave no gap.
+const BAND_SKIRT_OVERLAP_M: f32 = 0.45;
+
 fn micro_swash_requested() -> bool {
     matches!(
         std::env::var("FOREPLAY_SHORE_MICRO").ok().as_deref(),
@@ -298,25 +304,25 @@ impl Study {
             // covers the band rect. Drop coarse water triangles whose centroid
             // is inside the rect; triangles straddling the edge stay, giving a
             // small overlap seam instead of a hole.
+            // A coarse triangle is dropped as soon as any corner lies under
+            // the overlay (rect + 1.2 m skirt). The overlay's outer ring
+            // reproduces the coarse surface exactly (skirt weight 0), and it
+            // reaches one coarse cell further out, so the dropped triangles
+            // leave no hole and no half-covered triangle straddles the seam.
             let mut kept = Vec::with_capacity(water_indices.len());
+            let margin = BAND_SKIRT_M;
             for triangle in water_indices.chunks_exact(3) {
-                let mut cx = 0.0_f32;
-                let mut cz = 0.0_f32;
-                for &vertex in triangle {
-                    cx += water[vertex as usize].position[0] - SURF_COVE_POS.x;
-                    cz += water[vertex as usize].position[2] - SURF_COVE_POS.z;
+                let covered = triangle.iter().any(|&vertex| {
+                    let x = water[vertex as usize].position[0] - SURF_COVE_POS.x;
+                    let z = water[vertex as usize].position[2] - SURF_COVE_POS.z;
+                    x > rect[0] - margin
+                        && x < rect[2] + margin
+                        && z > rect[1] - margin
+                        && z < rect[3] + margin
+                });
+                if !covered {
+                    kept.extend_from_slice(triangle);
                 }
-                cx /= 3.0;
-                cz /= 3.0;
-                let margin = 1.2_f32;
-                if cx >= rect[0] - margin
-                    && cx <= rect[2] + margin
-                    && cz >= rect[1] - margin
-                    && cz <= rect[3] + margin
-                {
-                    continue;
-                }
-                kept.extend_from_slice(triangle);
             }
             water_indices = kept;
             water_index_count = water_indices.len();
@@ -618,7 +624,16 @@ impl Study {
     }
 
     fn sync(&mut self, renderer: &mut IslandRenderer, camera: &CameraFrame) {
-        let grid = &self.sim.grid;
+        // With the fine band on, its owned coarse cells are empty in the
+        // simulated parent. Render consumers read a copy with the band's water
+        // mirrored back in, so the coarse surface stays continuous at the
+        // band edge (no sawtooth seam, no breaker reconstruction over a hole).
+        let band_view = self.sim.micro_band().map(|band| {
+            let mut view = self.sim.grid.clone();
+            band.mirror_into_view(&mut view);
+            view
+        });
+        let grid = band_view.as_ref().unwrap_or(&self.sim.grid);
         let pitch = grid.cell_size;
         let time = self.sim.tick as f32 * DT;
         let hearth = self
@@ -772,10 +787,13 @@ impl Study {
         if let Some(band) = self.sim.micro_band() {
             let rect = band.rect_xz();
             let cell = band.cell_size();
-            let margin = 1.2_f32;
-            let margin_cells = (margin / cell).round() as usize;
-            let ex0 = rect[0] - margin;
-            let ez0 = rect[1] - margin;
+            let margin = BAND_SKIRT_M;
+            // The blend finishes at `margin`; the extra ring past it carries
+            // the pure coarse surface and covers the dropped coarse triangles.
+            let margin_cells = ((margin + BAND_SKIRT_OVERLAP_M) / cell).ceil() as usize;
+            let reach = margin_cells as f32 * cell;
+            let ex0 = rect[0] - reach;
+            let ez0 = rect[1] - reach;
             let nx = band.width() + 2 * margin_cells + 1;
             let nz = band.height() + 2 * margin_cells + 1;
             let grid = &self.sim.grid;
@@ -827,7 +845,9 @@ impl Study {
                     let sample = band_sample_at(x, z);
                     let w = weight_at(x, z);
                     let y = height_at(x, z);
-                    let eps = 0.06_f32;
+                    // One fine cell: a shorter step reads the kinks between
+                    // bilinear patches and shades the sheet as crumpled facets.
+                    let eps = cell;
                     let dhdx = (height_at(x + eps, z) - height_at(x - eps, z)) / (2.0 * eps);
                     let dhdz = (height_at(x, z + eps) - height_at(x, z - eps)) / (2.0 * eps);
                     let normal = Vec3::new(-dhdx, 1.0, -dhdz).normalize_or_zero();
@@ -844,11 +864,15 @@ impl Study {
                         0.5
                     };
                     let flow = band_flow * w + 0.5 * (1.0 - w);
-                    let depth = if sample.valid {
-                        sample.depth.max(0.0) * w
-                    } else {
-                        0.0
-                    };
+                    // Outside the rect the overlay hands over to the coarse
+                    // sheet, so its optical depth must hand over too. Fading
+                    // the depth to zero made the overlay edge transparent
+                    // (the shader's wet-edge alpha) and left a sawtooth of
+                    // coarse triangles showing through along the seam.
+                    let ground = terrain_height(x, z) + self.bed.sample_delta(x, z);
+                    let coarse_depth = (y - ground).max(0.0);
+                    let band_depth = if sample.valid { sample.depth.max(0.0) } else { 0.0 };
+                    let depth = band_depth * w + coarse_depth * (1.0 - w);
                     self.water.push(TranslucentVertex {
                         position: [
                             x + SURF_COVE_POS.x,

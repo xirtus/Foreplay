@@ -50,7 +50,7 @@ use super::rocky_shore_sim::bed_height;
 /// Accepted Surf Cove band: x in [-12, 12], z in [-9.6, 2.4], metres.
 /// All four edges lie on coarse (0.4 m) grid lines and the extent is an
 /// integer number of 0.15 m cells.
-pub const SURF_COVE_BAND_RECT_XZ: [f32; 4] = [-12.0, -9.6, 12.0, 2.4];
+pub const SURF_COVE_BAND_RECT_XZ: [f32; 4] = [-12.0, -4.8, 12.0, 7.2];
 /// Fine cell size for the accepted band (0.15 m vs the coarse 0.40 m solve).
 pub const SURF_COVE_BAND_CELL_M: f32 = 0.15;
 /// Smallest supported fine cell size.
@@ -62,6 +62,8 @@ pub const MAX_BAND_CELLS: usize = 250_000;
 
 /// Minimum wet depth for the read-only breaking signal. Dry cells never report.
 const BREAKING_WET_M: f32 = 0.012;
+/// Depth below which a band cell has no free surface of its own (metres).
+const SURFACE_WET_M: f32 = 0.002;
 /// Remembered front ("roller") time constant.
 const FRONT_MEMORY_S: f32 = 0.30;
 
@@ -480,6 +482,32 @@ impl ShoreBand {
         }
     }
 
+    /// Fill the owned coarse cells of a *render copy* of the parent with the
+    /// band's water (depth, depth-averaged flux and foam at each coarse cell
+    /// centre). Coarse consumers such as the breaker reconstruction and the
+    /// coarse water mesh then see a continuous sea instead of the emptied
+    /// band-owned hole, which otherwise drags edge vertices down into
+    /// sawtooth seams. Never call this on the simulated parent: it writes no
+    /// ledger and the copy must be discarded after rendering.
+    pub fn mirror_into_view(&self, view: &mut ShallowWaterGrid) {
+        self.assert_parent_geometry(view);
+        for &parent_index in &self.topology.owned_parent {
+            let index = parent_index as usize;
+            let column = index % view.width;
+            let row = index / view.width;
+            let point = view.cell_world_center(column, row);
+            let sample = self.sample_world(point.x, point.y);
+            if !sample.valid || view.is_cell_solid(column, row) {
+                continue;
+            }
+            let depth = (sample.surface_height - view.effective_bed_height(column, row)).max(0.0);
+            view.water_depth[index] = depth;
+            view.flux_x[index] = sample.flow[0] * depth;
+            view.flux_z[index] = sample.flow[1] * depth;
+            view.foam[index] = sample.foam;
+        }
+    }
+
     /// Advance the band one tick. Call [`Self::prepare_parent_step`] first,
     /// then the parent's `grid.step(dt)`, then this method (see the
     /// module-level contract). Returns this tick's measured receipt.
@@ -759,10 +787,45 @@ impl ShoreBand {
             let row = index / width;
             self.grid.effective_bed_height(column, row) + self.grid.water_depth[index].max(0.0)
         };
-        let e00 = eta_at(i00);
-        let e10 = eta_at(i10);
-        let e01 = eta_at(i01);
-        let e11 = eta_at(i11);
+        // A free surface exists only over wet, non-solid cells. A dry cell or
+        // a rock obstacle cell has no water level of its own: its "eta" would be
+        // the rock top or the dry sand, and bilinear blending with that pulled
+        // single overlay vertices up into the tall white spikes seen in
+        // 07-clear-shallows. Such corners take the mean level of the wet corners
+        // (the water meets the rock flat and the rock mesh pokes through); with
+        // no wet corner the surface sits just under the lowest bed corner.
+        let wet_at = |index: usize| -> bool {
+            let column = index % width;
+            let row = index / width;
+            self.grid.water_depth[index] > SURFACE_WET_M && !self.grid.is_cell_solid(column, row)
+        };
+        let corners = [i00, i10, i01, i11];
+        let mut wet_sum = 0.0_f32;
+        let mut wet_count = 0.0_f32;
+        let mut lowest_bed = f32::INFINITY;
+        for &index in &corners {
+            lowest_bed = lowest_bed.min(self.grid.effective_bed_height(index % width, index / width));
+            if wet_at(index) {
+                wet_sum += eta_at(index);
+                wet_count += 1.0;
+            }
+        }
+        let fill = if wet_count > 0.0 {
+            wet_sum / wet_count
+        } else {
+            lowest_bed - SURFACE_WET_M
+        };
+        let level = |index: usize| -> f32 {
+            if wet_at(index) {
+                eta_at(index)
+            } else {
+                fill.min(eta_at(index))
+            }
+        };
+        let e00 = level(i00);
+        let e10 = level(i10);
+        let e01 = level(i01);
+        let e11 = level(i11);
         let surface = bilinear(e00, e10, e01, e11);
         let depth = bilinear(
             self.grid.water_depth[i00],
