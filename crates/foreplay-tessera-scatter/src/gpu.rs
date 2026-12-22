@@ -2,10 +2,11 @@
 //! wgpu side of Tessera scatter: buffers, the cull compute pass and the indirect draws.
 
 use bytemuck::{Pod, Zeroable};
+use foreplay_ground::{Cell, GroundMap, GROUND_WGSL};
 use wgpu::util::DeviceExt;
 
 use crate::{
-    camera, frustum_planes, prototype_bounds, validate_prototypes, ScatterCamera, ScatterError,
+    camera, frustum_planes, prototype_bounds, validate_prototypes, GroundResponse, ScatterCamera, ScatterError,
     ScatterInstance, ScatterLight, ScatterPrototype, ScatterVertex, SunShadow,
 };
 
@@ -56,6 +57,7 @@ struct GpuFrame {
     sky_color: [f32; 4],
     ground_color: [f32; 4],
     counts: [u32; 4],
+    ground: [f32; 4],
     shadow_vp: [[f32; 4]; 4],
     shadow: [f32; 4],
 }
@@ -117,11 +119,21 @@ struct View {
 struct InstanceSet {
     count: u32,
     instances: wgpu::Buffer,
-    _buckets: wgpu::Buffer,
+    buckets: wgpu::Buffer,
     indirect_template: wgpu::Buffer,
     views: Vec<View>,
     bucket_capacity: Vec<u32>,
     visible_capacity: u64,
+}
+
+/// The ground map on the GPU: a single untouched cell until the caller brings one.
+struct Ground {
+    cells: wgpu::Buffer,
+    n: [u32; 2],
+    /// Corner x, z, cell size, and the largest rise or fall so far.
+    frame: [f32; 4],
+    /// Version of the map that has been sent.
+    seen: u64,
 }
 
 /// GPU-culled, LOD-picked, indirect-drawn scatter of many prototype meshes.
@@ -148,6 +160,7 @@ pub struct ScatterRenderer {
     depth_one_sided: wgpu::RenderPipeline,
     depth_two_sided: wgpu::RenderPipeline,
     sun_map: Option<SunMap>,
+    ground: Ground,
     set: Option<InstanceSet>,
 }
 
@@ -319,7 +332,7 @@ impl ScatterRenderer {
         let protos_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tessera_scatter_protos"),
             contents: bytemuck::cast_slice(&protos_cpu),
-            usage: wgpu::BufferUsages::STORAGE,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
         let frames = (0..=options.depth_views)
             .map(|_| {
@@ -359,6 +372,7 @@ impl ScatterRenderer {
                 storage_entry(1, true, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::COMPUTE),
                 storage_entry(2, true, all),
                 storage_entry(3, true, all),
+                storage_entry(4, true, all),
             ],
         });
         let cull_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -412,7 +426,7 @@ impl ScatterRenderer {
             })
             .collect();
         let source =
-            format!("{SCATTER_WGSL}\n// ---- caller material ----\n{material_wgsl}\n// ----\n{entry_wgsl}");
+            format!("{GROUND_WGSL}\n{SCATTER_WGSL}\n// ---- caller material ----\n{material_wgsl}\n// ----\n{entry_wgsl}");
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("tessera_scatter"),
@@ -519,6 +533,16 @@ impl ScatterRenderer {
             depth_one_sided,
             depth_two_sided,
             sun_map: sun.map(|(map, _)| map),
+            ground: Ground {
+                cells: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("tessera_scatter_no_ground"),
+                    contents: bytemuck::bytes_of(&Cell::default()),
+                    usage: wgpu::BufferUsages::STORAGE,
+                }),
+                n: [1, 1],
+                frame: [0.0, 0.0, 1.0, 0.0],
+                seen: 0,
+            },
             set: None,
         })
     }
@@ -587,16 +611,7 @@ impl ScatterRenderer {
                 usage: wgpu::BufferUsages::STORAGE,
                 mapped_at_creation: false,
             });
-            let frame_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("tessera_scatter_frame_bind"),
-                layout: &self.frame_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: inst_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: self.protos.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: bucket_buf.as_entire_binding() },
-                ],
-            });
+            let frame_bind = self.bind_frame(device, frame, &inst_buf, &bucket_buf);
             let cull_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("tessera_scatter_cull_bind"),
                 layout: &self.cull_layout,
@@ -616,13 +631,96 @@ impl ScatterRenderer {
         self.set = Some(InstanceSet {
             count: instances.len() as u32,
             instances: inst_buf,
-            _buckets: bucket_buf,
+            buckets: bucket_buf,
             indirect_template,
             views,
             bucket_capacity: buckets.iter().map(|b| b.capacity).collect(),
             visible_capacity: seg,
         });
         Ok(())
+    }
+
+    fn bind_frame(
+        &self,
+        device: &wgpu::Device,
+        frame: &wgpu::Buffer,
+        instances: &wgpu::Buffer,
+        buckets: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        let buffers = [frame, instances, &self.protos, buckets, &self.ground.cells];
+        let entries: Vec<_> = (0..)
+            .zip(buffers)
+            .map(|(binding, b)| wgpu::BindGroupEntry { binding, resource: b.as_entire_binding() })
+            .collect();
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("tessera_scatter_frame_bind"),
+            layout: &self.frame_layout,
+            entries: &entries,
+        })
+    }
+
+    /// Lets the scatter answer what happens to the ground: `responses` says how each prototype
+    /// does, in prototype order. Sends the whole map; afterwards [`Self::update_ground`] sends
+    /// what is new. The instances stay as they are.
+    ///
+    /// # Errors
+    /// If `responses` is not as long as the prototype list.
+    pub fn set_ground(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        map: &GroundMap,
+        responses: &[GroundResponse],
+    ) -> Result<(), ScatterError> {
+        if responses.len() != self.protos_cpu.len() {
+            return Err(ScatterError(format!(
+                "{} ground responses for {} prototypes",
+                responses.len(),
+                self.protos_cpu.len()
+            )));
+        }
+        for (p, r) in self.protos_cpu.iter_mut().zip(responses) {
+            p.flags = p.flags & 1 | (*r as u32) << 1;
+        }
+        queue.write_buffer(&self.protos, 0, bytemuck::cast_slice(&self.protos_cpu));
+        let ([nx, nz], [x, z, cell]) = (map.size(), map.frame());
+        self.ground = Ground {
+            cells: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("tessera_scatter_ground"),
+                size: std::mem::size_of_val(map.cells()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            n: [nx as u32, nz as u32],
+            frame: [x, z, cell, 0.0],
+            seen: 0,
+        };
+        if let Some(mut set) = self.set.take() {
+            for (view, frame) in set.views.iter_mut().zip(&self.frames) {
+                view.frame_bind = self.bind_frame(device, frame, &set.instances, &set.buckets);
+            }
+            self.set = Some(set);
+        }
+        self.update_ground(queue, map);
+        Ok(())
+    }
+
+    /// Sends the tiles of the map that changed since the last call, and returns their bytes. The
+    /// map must be the one given to [`Self::set_ground`]; one of another size is ignored.
+    pub fn update_ground(&mut self, queue: &wgpu::Queue, map: &GroundMap) -> u64 {
+        if map.size() != self.ground.n.map(|n| n as usize) {
+            return 0;
+        }
+        let mut sent = 0;
+        for tile in map.changed_since(&mut self.ground.seen) {
+            for (first, cells) in map.rows(tile) {
+                queue.write_buffer(&self.ground.cells, (first * std::mem::size_of::<Cell>()) as u64, bytemuck::cast_slice(cells));
+                sent += std::mem::size_of_val(cells) as u64;
+                let most = cells.iter().fold(0.0f32, |m, c| m.max(c.height.abs()));
+                self.ground.frame[3] = self.ground.frame[3].max(most);
+            }
+        }
+        sent
     }
 
     /// Writes this frame's camera and light, resets the draw arguments and records the cull
@@ -722,7 +820,8 @@ impl ScatterRenderer {
             sun_color: [light.sun_color[0], light.sun_color[1], light.sun_color[2], light.translucency],
             sky_color: [light.sky_color[0], light.sky_color[1], light.sky_color[2], 0.0],
             ground_color: [light.ground_color[0], light.ground_color[1], light.ground_color[2], 0.0],
-            counts: [set.count, self.buckets_cpu.len() as u32, 0, 0],
+            counts: [set.count, self.buckets_cpu.len() as u32, self.ground.n[0], self.ground.n[1]],
+            ground: self.ground.frame,
             shadow_vp: sun.map_or([[0.0; 4]; 4], |s| s.0),
             shadow: sun.map_or([0.0; 4], |s| s.1),
         };
