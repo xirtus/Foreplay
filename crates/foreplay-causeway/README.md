@@ -1,0 +1,66 @@
+# foreplay-causeway
+
+Causeway's road surfaces, down to the single stone: country asphalt, a street with a kerb and
+concrete pavement, and a dirt track. Nothing is a repeating tile and no picture is loaded; the
+surface follows from how the road was built and what it went through.
+
+## How a road comes about
+
+`Road::new(Build)` works on a 1 cm field, 32 m long (mirrored beyond), 12 m wide:
+
+1. **Traffic.** Wheels wander about their lane, so load falls in soft bands. The bands polish the
+   stones, press ruts and tire the asphalt; soft ground under the road tires it faster.
+2. **Cracks.** `Net::fracture` is a layer on an elastic bed: a net of springs that resists both
+   pull and shear, each node tied to the ground. As the layer shrinks the most overloaded spring
+   breaks, its load moves on, and the crack runs. The same solver gives the long cracks of cold
+   winters (`reach` 1.1 m), the alligator pattern in the wheel tracks (8.5 cm) and the plates of
+   drying mud (3.4 cm). No crack is drawn by hand.
+3. **Potholes.** Where alligator pieces are small and loose they are gone, so a pothole has the
+   outline its cracks gave it, with the broken edge and the gravel base showing.
+4. **Loose stone.** Stones plucked out of the asphalt lie about; on dirt 170,000 stones are
+   flicked aside by 70 wheel passes until the tracks are bare and berms line them.
+5. **Rain.** `Road::rain` fills the low places of the real heights; `Road::contact` tells a tyre
+   height, slope, water depth, looseness and grip.
+
+`road_skin(p, px)` in `shaders/road_surface.wgsl` turns that field into millimetres: four sizes of
+crushed stone, each with its own outline, sink, tilt, mineral and wear, bitumen between them, worn
+paint that runs over the stones, sealed cracks, broomed concrete with joints, crust, lichen and
+gum, tyre prints and gravel in fines. `px` is the width of a sample; finer detail fades into its
+average instead of flickering.
+
+## Drawing it (`render`, headless)
+
+- **Tessera** scatter draws the loose stones (up to 390,000), grass blades, leaves, twigs and a tyre
+  as real meshes, in the picture and in the maps that shade the ground.
+- The ground is worked out on eight nested squares, the finest under the lens (0.15 to 0.5 mm),
+  and found with a ray, so cracks and stones have real depth and cast shadows.
+- Light: a sun half a degree wide, sky over the horizon each point really sees, light from
+  neighbours, `foreplay-wetness` for wet stone, films and puddles, then lens blur and film.
+
+## A wheel on it (`iguazu`)
+
+`wheel::Spray` spins a wheel on the road. The stones it throws are the road's own; they fly as
+**Iguazu** particles over the real heights and lie down as road again. On dirt it digs, and the rut
+holds just the volume of the freed stones and the dust. A test checks both counts.
+
+```sh
+cargo test --release -p foreplay-causeway --features iguazu
+cargo run --release -p foreplay-causeway --features iguazu --bin roadshots -- DIR   # all pictures
+#   --only asphalt-low,wheel   --size 960x540 --samples 1 --ground 1024 (quick)
+```
+
+## What the numbers rest on
+
+- Crack widths, block sizes, where edge and fatigue cracks sit, pothole size and depth: the FHWA
+  *Distress Identification Manual for the Long-Term Pavement Performance Program*.
+- Asphalt pales and concrete darkens with age until they meet: NCAT, *Pavement Albedo*.
+- Wear, crust and dust amounts and the friction fit in `contact` are plausible settings chosen by
+  eye, not measurements.
+
+## Not yet
+
+- Not measured on a real graphics card: this renderer is for stills (about a minute for a full HD
+  picture on a processor), not a game frame.
+- The road here is a straight stretch in its own frame, gently bent for pictures. It will follow
+  the routes that TerrainForge fits into the land (`RoadSpec` in, route stations out).
+- Cobbles, bridges, junctions.

@@ -1,0 +1,38 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Causeway road surfaces: asphalt, concrete pavement and dirt, grown from how they are built
+//! and what wears them.
+//!
+//! [`Road::new`] lays a stretch of road and ages it: wheel load falls in bands, the bands polish
+//! and rut, [`fracture`] cracks the tired mat, and pieces that came loose leave potholes.
+//! [`Road::contact`] tells a tyre what it stands on. [`ROAD_SURFACE_WGSL`] turns the same field
+//! into millimetres: every stone in the asphalt has its own outline, height and mineral, with no
+//! repeating tile.
+//!
+//! Without features nothing here knows about a graphics card.
+
+pub mod fracture;
+#[cfg(feature = "render")]
+pub mod pieces;
+#[cfg(feature = "render")]
+pub mod render;
+pub mod road;
+#[cfg(feature = "iguazu")]
+pub mod wheel;
+
+pub use fracture::{Broken, Crack, Layer, Net};
+pub use road::{Build, Cell, Class, Contact, Loose, Road};
+
+/// WGSL: the dry surface (`road_skin`) from the field: height, colour, roughness. Goes after
+/// `foreplay_soil::PIECE_LOOK_WGSL`, whose noise it uses, and [`ROAD_STONE_WGSL`].
+pub const ROAD_SURFACE_WGSL: &str = include_str!("../shaders/road_surface.wgsl");
+
+/// WGSL: colour of one crushed stone (`stone_colour`).
+pub const ROAD_STONE_WGSL: &str = include_str!("../shaders/road_stone.wgsl");
+/// WGSL: finds the road with a ray and lights it. For [`render`].
+pub const ROAD_LIGHT_WGSL: &str = include_str!("../shaders/road_light.wgsl");
+
+#[cfg(test)]
+mod tests;

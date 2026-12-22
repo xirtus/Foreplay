@@ -1852,6 +1852,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-causeway"
+version = "1.1.0"
+dependencies = [
+ "bytemuck",
+ "foreplay-iguazu",
+ "foreplay-lattice",
+ "foreplay-soil",
+ "foreplay-tessera-scatter",
+ "foreplay-wetness",
+ "image",
+ "naga",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-core"
 version = "1.1.0"
 dependencies = [
