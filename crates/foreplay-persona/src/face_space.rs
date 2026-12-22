@@ -121,6 +121,8 @@ pub struct FaceParams {
     pub squint: f32,
     /// Freckle density, 0 .. 1.
     pub freckles: f32,
+    /// Beard stubble, 0 clean shaven .. 1 a few days' growth.
+    pub stubble: f32,
     /// Jaw open, 0 closed .. 1 wide (about 18 degrees).
     pub jaw_open: f32,
     /// Lips parted (upper lip up, lower lip down), 0 .. 1; shows the teeth.
@@ -145,6 +147,7 @@ impl Default for FaceParams {
             frown: 0.0,
             squint: 0.0,
             freckles: 0.0,
+            stubble: 0.0,
             jaw_open: 0.0,
             lips_part: 0.0,
         }
@@ -221,6 +224,18 @@ pub struct HairStrand {
     pub tip_width: f32,
 }
 
+impl HairStrand {
+    /// The same hair cut to `keep` of its length (0 .. 1), from the root.
+    #[must_use]
+    pub fn shortened(mut self, keep: f32) -> Self {
+        let root = self.points.first().copied().unwrap_or_default();
+        for p in &mut self.points {
+            *p = root + (*p - root) * keep;
+        }
+        self
+    }
+}
+
 /// A brow hair root on the skin, as a triangle and barycentric weights,
 /// with its lie direction in the mean mesh (so it follows any identity).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -287,6 +302,67 @@ pub fn vertex_normals(p: &[Vec3], faces: &[[u32; 3]]) -> Vec<Vec3> {
     n.into_iter().map(|x| x.normalize_or(Vec3::Y)).collect()
 }
 
+fn edge_key(a: u32, b: u32) -> (u32, u32) {
+    (a.min(b), a.max(b))
+}
+
+/// True if some vertex of the patch is not on its boundary.
+fn has_interior_vertex(patch: &[[u32; 3]]) -> bool {
+    let mut count: HashMap<(u32, u32), u32> = HashMap::new();
+    for f in patch {
+        for k in 0..3 {
+            *count.entry(edge_key(f[k], f[(k + 1) % 3])).or_default() += 1;
+        }
+    }
+    let rim: std::collections::HashSet<u32> = count
+        .iter()
+        .filter(|&(_, &c)| c == 1)
+        .flat_map(|(&(a, b), _)| [a, b])
+        .collect();
+    patch.iter().flatten().any(|v| !rim.contains(v))
+}
+
+/// The eye cap as a triangle strip: from its largest triangle, walks to both
+/// corners through the edges that span the aperture. The span shrinks to a
+/// quarter or less at a corner; the first longer span after that is lid skin.
+fn cap_strip(rest_cm: &[Vec3], faces: &[[u32; 3]], seed: usize) -> Vec<[u32; 3]> {
+    let mut by_edge: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
+    for (i, f) in faces.iter().enumerate() {
+        for k in 0..3 {
+            by_edge
+                .entry(edge_key(f[k], f[(k + 1) % 3]))
+                .or_default()
+                .push(i);
+        }
+    }
+    let len = |e: (u32, u32)| (rest_cm[e.0 as usize] - rest_cm[e.1 as usize]).length();
+    let f = faces[seed];
+    let mut spans = [0, 1, 2].map(|k| edge_key(f[k], f[(k + 1) % 3]));
+    spans.sort_by(|&a, &b| len(b).total_cmp(&len(a)));
+    let widest = len(spans[0]);
+    let mut strip = vec![seed];
+    for start in [spans[0], spans[1]] {
+        let (mut at, mut span) = (seed, start);
+        while let Some(&next) = by_edge[&span].iter().find(|&&j| j != at) {
+            if strip.contains(&next) {
+                break;
+            }
+            let Some(&tip) = faces[next].iter().find(|&&v| v != span.0 && v != span.1) else {
+                break;
+            };
+            let (a, b) = (edge_key(tip, span.0), edge_key(tip, span.1));
+            let wider = if len(a) > len(b) { a } else { b };
+            if len(span) < 0.3 * widest && len(wider) > len(span) {
+                break;
+            }
+            strip.push(next);
+            (at, span) = (next, wider);
+        }
+    }
+    strip.sort_unstable();
+    strip.into_iter().map(|i| faces[i]).collect()
+}
+
 /// Finds one eye opening: the connected set of large triangles inside the
 /// lid aperture near `centre_cm` on the mean mesh (in centimetres).
 fn find_opening(rest_cm: &[Vec3], faces: &[[u32; 3]], side: f32) -> Option<EyeOpening> {
@@ -343,7 +419,13 @@ fn find_opening(rest_cm: &[Vec3], faces: &[[u32; 3]], side: f32) -> Option<EyeOp
     }
     let mut chosen: Vec<usize> = seen.into_iter().collect();
     chosen.sort_unstable();
-    let ofaces: Vec<[u32; 3]> = chosen.iter().map(|&i| faces[i]).collect();
+    let mut ofaces: Vec<[u32; 3]> = chosen.iter().map(|&i| faces[i]).collect();
+    // The real cap is a triangle strip with every vertex on its rim. A vertex
+    // inside the set means the size test also took lid skin (it does on lod1,
+    // where lid triangles are as large as lod0's cap): walk the strip instead.
+    if has_interior_vertex(&ofaces) {
+        ofaces = cap_strip(rest_cm, faces, seed);
+    }
     // Boundary loop: edges used once within the opening.
     let mut count: HashMap<(u32, u32), u32> = HashMap::new();
     for f in &ofaces {
@@ -801,6 +883,60 @@ impl FaceRig {
         out
     }
 
+    /// Beard stubble: short stiff hairs over the beard area, pointing down and
+    /// out. `params.stubble` sets both how many grow and how long they are.
+    #[must_use]
+    pub fn stubble(
+        &self,
+        positions: &[Vec3],
+        normals: &[Vec3],
+        params: &FaceParams,
+    ) -> Vec<HairStrand> {
+        let amount = params.stubble.clamp(0.0, 1.0);
+        let mut out = Vec::new();
+        if amount <= 0.0 {
+            return out;
+        }
+        for (fi, f) in self.skin_faces.iter().enumerate() {
+            let f = f.map(|i| i as usize);
+            let w = f.map(|i| self.regions.beard[i]);
+            if w.iter().all(|&w| w < 0.02) {
+                continue;
+            }
+            let [a, b, c] = f.map(|i| positions[i]);
+            let id = fi as u32 * 32;
+            // About 70 hairs per cm^2, as on a real beard.
+            let expect = tri_area(a, b, c) * 1.0e4 * 70.0;
+            let n = (expect + rand01(params.seed ^ 0x57B, id)) as u32;
+            for h in 0..n.min(31) {
+                let r = |s: u32| rand01(params.seed ^ s, id + h);
+                let (mut u, mut v) = (r(0xB1), r(0xB2));
+                if u + v > 1.0 {
+                    (u, v) = (1.0 - u, 1.0 - v);
+                }
+                let bary = [1.0 - u - v, u, v];
+                let mix = |x: [Vec3; 3]| x[0] * bary[0] + x[1] * bary[1] + x[2] * bary[2];
+                let weight: f32 = (0..3).map(|k| w[k] * bary[k]).sum();
+                // Squared: thins out gradually up the cheeks, no drawn-on edge.
+                if r(0xB3) > weight * weight * (0.45 + 0.55 * amount) {
+                    continue;
+                }
+                let p = mix([a, b, c]);
+                let n = mix(f.map(|i| normals[i])).normalize_or(Vec3::Z);
+                let fall = Vec3::new(p.x.signum() * 0.25 + r(0xB4) - 0.5, -1.0, 0.0);
+                let lie = (fall - n * fall.dot(n)).normalize_or(-Vec3::Y);
+                let dir = (lie + n * 0.7).normalize_or(n);
+                let len = (0.0006 + 0.0022 * amount) * (0.6 + 0.6 * r(0xB5));
+                out.push(HairStrand {
+                    points: vec![p, p + dir * (len * 0.5), p + (dir + lie * 0.15) * len],
+                    root_width: 0.00009,
+                    tip_width: 0.00006,
+                });
+            }
+        }
+        out
+    }
+
     /// Brow hairs on the evaluated skin.
     #[must_use]
     pub fn brows(
@@ -827,7 +963,7 @@ impl FaceRig {
                     .normalize_or(Vec3::Z);
                 // Inner head hairs point up and a little out; the body and tail lie lateral and down.
                 let t = r.along;
-                let up = (1.0 - smoothstep(0.08, 0.35, t)) * 0.95 + 0.25
+                let up = (1.0 - smoothstep(0.04, 0.35, t)) * 0.5 + 0.3
                     - smoothstep(0.6, 1.0, t) * 0.55;
                 let jitter = (rand01(params.seed ^ 0x51, j as u32 + 9000 * k as u32) - 0.5) * 0.5;
                 let dir_world = Vec3::new(side * (1.0 - up.abs() * 0.6), up + jitter * 0.4, 0.0);
@@ -932,12 +1068,12 @@ fn brow_roots(rest_cm: &[Vec3], faces: &[[u32; 3]], eye: &EyeOpening, seed: u32)
             let edge =
                 smoothstep(lo - 0.12, lo + 0.12, p.y) * smoothstep(hi + 0.12, hi - 0.12, p.y);
             // Thinner at the edges and the tail, so the brow has soft edges.
-            let keep = edge * (1.0 - 0.35 * t);
+            let keep = edge * (1.0 - 0.35 * t) * (0.25 + 0.75 * smoothstep(0.0, 0.22, t));
             let rr = rand01(seed ^ 0x777, idx * 64 + h);
             if rr > keep {
                 continue;
             }
-            let length = 0.0075 + 0.003 * (1.0 - t) + 0.002 * rand01(seed ^ 0x99, idx * 64 + h);
+            let length = 0.0062 + 0.0025 * smoothstep(0.0, 0.3, t) + 0.002 * rand01(seed ^ 0x99, idx * 64 + h);
             out.push(BrowRoot {
                 tri: *f,
                 bary,

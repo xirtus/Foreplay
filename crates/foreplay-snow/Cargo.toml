@@ -9,11 +9,11 @@ description = "Snow you can dig, pack, throw and build with: density heightfield
 [features]
 default = ["parallel"]
 # Share the work over all cores. The result is the same with one core or many.
-parallel = ["dep:rayon"]
+parallel = ["dep:rayon", "foreplay-lattice/parallel"]
 # Draw it with wgpu.
 render = ["dep:wgpu", "dep:bytemuck", "dep:bevy_math", "dep:glam"]
 # Hands, snowballs, a walker and the forest clearing.
-play = ["render", "dep:foreplay-gameplay"]
+play = ["render", "dep:foreplay-gameplay", "foreplay-lattice/kit"]
 # The window: `cargo run --release -p foreplay-snow --features app --bin snowfield`
 app = ["play", "parallel", "dep:winit", "dep:pollster", "dep:image", "dep:cpal"]
 
@@ -23,6 +23,7 @@ required-features = ["app"]
 
 [dependencies]
 libm = "0.2.16"
+foreplay-lattice = { path = "../foreplay-lattice" }
 rayon = { version = "1.12", optional = true }
 bevy_math = { workspace = true, optional = true }
 # bevy_math re-exports these types but not the switch that lets them go to the graphics card as bytes

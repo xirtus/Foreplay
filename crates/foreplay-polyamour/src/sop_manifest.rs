@@ -29,7 +29,7 @@
 use crate::geo_detail::AttrDomain;
 use crate::sop_dag::SopOp;
 use crate::sop_topology_ops::{ConnectivityBy, PathCost};
-use crate::wrangle_vm::{CompiledWrangle, IrInstr};
+use crate::wrangle_vm::CompiledWrangle;
 use serde::{Deserialize, Serialize};
 
 /// Kind names of every [`SopOp`] variant, in declaration order.
@@ -63,6 +63,15 @@ pub const SOP_OP_KINDS: &[&str] = &[
     "SdfMorph",
     "ConvertVdbAdaptive",
     "RbdMaterialFracture",
+    "Resample",
+    "Sweep",
+    "Loft",
+    "LoopCut",
+    "Knife",
+    "SurfaceWalk",
+    "CurveAnimate",
+    "BlendShapes",
+    "SequenceBlend",
 ];
 
 /// One input or output port.
@@ -367,6 +376,15 @@ impl SopOp {
             SopOp::SdfMorph { .. } => "SdfMorph",
             SopOp::ConvertVdbAdaptive { .. } => "ConvertVdbAdaptive",
             SopOp::RbdMaterialFracture { .. } => "RbdMaterialFracture",
+            SopOp::Resample(_) => "Resample",
+            SopOp::Sweep(_) => "Sweep",
+            SopOp::Loft(_) => "Loft",
+            SopOp::LoopCut(_) => "LoopCut",
+            SopOp::Knife(_) => "Knife",
+            SopOp::SurfaceWalk(_) => "SurfaceWalk",
+            SopOp::CurveAnimate(_) => "CurveAnimate",
+            SopOp::BlendShapes(_) => "BlendShapes",
+            SopOp::SequenceBlend(_) => "SequenceBlend",
         }
     }
 
@@ -567,54 +585,58 @@ impl SopOp {
                     extra.push(CacheKeyInput::WrangleContext);
                     // Read/write sets come from the compiled IR; fall back to wildcards when the
                     // code does not compile (the cook will report the error).
-                    let (reads, writes, halo, gpu) = match CompiledWrangle::compile(code, *domain) {
-                        Ok(c) => {
-                            let mut r: Vec<String> =
-                                c.ir.instrs
-                                    .iter()
-                                    .filter_map(|i| match i {
-                                        IrInstr::LoadAttr { name, .. } => Some(name.clone()),
-                                        _ => None,
-                                    })
-                                    .collect();
-                            let mut w: Vec<String> =
-                                c.ir.stores.iter().map(|s| s.attr_name.clone()).collect();
-                            r.sort();
-                            r.dedup();
-                            w.sort();
-                            w.dedup();
-                            let halo = if c.ir.uses_spatial_query {
-                                Halo::Global
-                            } else {
-                                Halo::None
-                            };
-                            let gpu = if c.ir.is_pure_elementwise {
-                                G::Fusible
-                            } else {
-                                G::CpuOnly
-                            };
-                            (
-                                r.iter().map(|x| n(*domain, x)).collect(),
-                                w.iter().map(|x| n(*domain, x)).collect(),
-                                halo,
-                                gpu,
-                            )
-                        }
-                        Err(_) => (
-                            vec![AttrAccess::any(*domain)],
-                            vec![AttrAccess::any(*domain)],
-                            Halo::Global,
-                            G::CpuOnly,
-                        ),
-                    };
+                    let (reads, writes, halo, gpu, topo, delta, interp) =
+                        match CompiledWrangle::compile(code, *domain) {
+                            Ok(c) => {
+                                // Writer set: element-wise stores, `set_*_attr` targets on other
+                                // domains, and the topology ops the program can perform.
+                                let ws = c.writer_set();
+                                let halo = if ws.spatial { Halo::Global } else { Halo::None };
+                                let gpu = if c.ir.is_pure_elementwise {
+                                    G::Fusible
+                                } else {
+                                    G::CpuOnly
+                                };
+                                let topo = if ws.removes_points || ws.removes_prims {
+                                    T::Removes
+                                } else if ws.adds_points || ws.adds_prims {
+                                    T::Adds
+                                } else {
+                                    T::None
+                                };
+                                let interp = if ws.adds_points || ws.adds_prims {
+                                    I::Fresh
+                                } else {
+                                    I::PassThrough
+                                };
+                                (
+                                    ws.reads.iter().map(|(d, x)| n(*d, x)).collect(),
+                                    ws.writes.iter().map(|(d, x)| n(*d, x)).collect(),
+                                    halo,
+                                    gpu,
+                                    topo,
+                                    ws.changes_topology(),
+                                    interp,
+                                )
+                            }
+                            Err(_) => (
+                                vec![AttrAccess::any(*domain)],
+                                vec![AttrAccess::any(*domain)],
+                                Halo::Global,
+                                G::CpuOnly,
+                                T::None,
+                                false,
+                                I::PassThrough,
+                            ),
+                        };
                     (
                         geo_in(),
                         reads,
                         writes,
-                        T::None,
-                        false,
+                        topo,
+                        delta,
                         halo,
-                        I::PassThrough,
+                        interp,
                         gpu,
                         C::Linear,
                     )
@@ -869,6 +891,214 @@ impl SopOp {
                     G::CpuOnly,
                     C::Superlinear,
                 ),
+                // SectionLoom (T10). Fresh curves / surfaces; spine point attributes are
+                // interpolated by arc length (blended values, not declared writes).
+                SopOp::Resample(_) => (
+                    geo_in(),
+                    vec![
+                        n(Point, "P"),
+                        n(Vertex, "point_ref"),
+                        AttrAccess::any(Point),
+                        AttrAccess::any(Prim),
+                    ],
+                    with_canonical(&[
+                        n(Point, "curveu"),
+                        n(Point, "curve_dist"),
+                        n(Point, "curve_tangent"),
+                        n(Point, "curve_id"),
+                    ]),
+                    T::Generates,
+                    false,
+                    Halo::Component,
+                    I::PerAttrRule,
+                    G::CpuOnly,
+                    C::Linear,
+                ),
+                SopOp::Sweep(p) => {
+                    let mut reads = vec![
+                        n(Point, "P"),
+                        n(Vertex, "point_ref"),
+                        AttrAccess::any(Point),
+                        AttrAccess::any(Prim),
+                    ];
+                    if let crate::section_loom::UpVector::PointAttr(a) = &p.up {
+                        reads.push(n(Point, a));
+                    }
+                    (
+                        vec![PortSpec::req("spine"), PortSpec::opt("profiles")],
+                        reads,
+                        with_canonical(&[
+                            n(Point, "curveu"),
+                            n(Point, "sweep_row"),
+                            n(Point, "sweep_col"),
+                            n(Point, "curve_id"),
+                            n(Vertex, "uv0"),
+                        ]),
+                        T::Generates,
+                        false,
+                        Halo::Component,
+                        I::PerAttrRule,
+                        G::CpuOnly,
+                        C::Linear,
+                    )
+                }
+                SopOp::Loft(_) => (
+                    geo_in(),
+                    vec![n(Point, "P"), n(Vertex, "point_ref")],
+                    with_canonical(&[
+                        n(Point, "loft_row"),
+                        n(Point, "loft_v"),
+                        n(Point, "curveu"),
+                        n(Vertex, "uv0"),
+                    ]),
+                    T::Generates,
+                    false,
+                    // Curves are matched against their neighbours.
+                    Halo::Global,
+                    I::CanonicalOnly,
+                    G::CpuOnly,
+                    C::Linear,
+                ),
+                // Cut kernels share the modelling builder (stable ids, TopoDelta).
+                SopOp::LoopCut(_) => (
+                    geo_in(),
+                    modeling_reads(&[]),
+                    vec![n(Point, "P"), n(Vertex, "N")],
+                    T::Rewires,
+                    true,
+                    // The ring can run around a whole component.
+                    Halo::Component,
+                    I::PerAttrRule,
+                    G::CpuOnly,
+                    C::NLogN,
+                ),
+                SopOp::Knife(_) => (
+                    geo_in(),
+                    modeling_reads(&[]),
+                    vec![n(Point, "P"), n(Vertex, "N")],
+                    T::Rewires,
+                    true,
+                    Halo::OneRing,
+                    I::PerAttrRule,
+                    G::CpuOnly,
+                    C::NLogN,
+                ),
+                SopOp::SurfaceWalk(p) => {
+                    let mut reads = vec![n(Point, "P"), n(Vertex, "point_ref")];
+                    if let crate::surface_walk::WalkField::PointAttr(a) = &p.field {
+                        reads.push(n(Point, a));
+                    }
+                    (
+                        vec![PortSpec::req("surface"), PortSpec::opt("seeds")],
+                        reads,
+                        vec![
+                            n(Point, "P"),
+                            n(Point, "walk_tangent"),
+                            n(Point, "walk_normal"),
+                            n(Point, "walk_side"),
+                            n(Point, "walk_dist"),
+                            n(Point, "curveu"),
+                            n(Point, "walk_id"),
+                            n(Point, "walk_prim"),
+                            n(Prim, "walk_id"),
+                            n(Prim, "walk_status"),
+                        ],
+                        T::Generates,
+                        false,
+                        Halo::Global,
+                        I::CanonicalOnly,
+                        G::CpuOnly,
+                        C::Superlinear,
+                    )
+                }
+                SopOp::CurveAnimate(_) => (
+                    geo_in(),
+                    vec![n(Point, "P"), n(Vertex, "point_ref")],
+                    vec![n(Point, "P"), n(Point, "curveu"), n(Point, "anim_velocity")],
+                    T::Generates,
+                    false,
+                    Halo::Global,
+                    I::CanonicalOnly,
+                    G::CpuOnly,
+                    C::Linear,
+                ),
+                // Point-wise affine blend on matched points; topology untouched. Normals are
+                // rebuilt from the one-ring when the rule is `Recompute`.
+                SopOp::BlendShapes(p) => {
+                    let mut reads = vec![n(Point, "P"), n(Vertex, "point_ref")];
+                    let mut writes = vec![n(Point, "P"), n(Detail, "blend_delta_bytes")];
+                    if let crate::sop_blend::PointMatch::IdAttr(id) = &p.matching {
+                        reads.push(n(Point, id));
+                    }
+                    if let Some(m) = &p.mask_attr {
+                        reads.push(n(Point, m));
+                    }
+                    for a in &p.attrs {
+                        reads.push(n(Point, a));
+                        writes.push(n(Point, a));
+                    }
+                    if p.normals == crate::sop_blend::NormalRule::Recompute {
+                        writes.push(n(Vertex, "N"));
+                    }
+                    (
+                        vec![
+                            PortSpec::req("base"),
+                            PortSpec {
+                                name: "targets".into(),
+                                required: false,
+                                multi: true,
+                            },
+                        ],
+                        reads,
+                        writes,
+                        T::None,
+                        false,
+                        if p.normals == crate::sop_blend::NormalRule::Recompute {
+                            Halo::OneRing
+                        } else {
+                            Halo::None
+                        },
+                        I::PassThrough,
+                        G::CpuOnly,
+                        C::Linear,
+                    )
+                }
+                SopOp::SequenceBlend(p) => {
+                    let mut reads = vec![n(Point, "P"), n(Vertex, "point_ref")];
+                    let mut writes = vec![n(Point, "P"), n(Detail, "blend_delta_bytes")];
+                    if let crate::sop_blend::PointMatch::IdAttr(id) = &p.matching {
+                        reads.push(n(Point, id));
+                    }
+                    for a in &p.attrs {
+                        reads.push(n(Point, a));
+                        writes.push(n(Point, a));
+                    }
+                    if p.normals == crate::sop_blend::NormalRule::Recompute {
+                        writes.push(n(Vertex, "N"));
+                    }
+                    (
+                        vec![
+                            PortSpec::req("sequence"),
+                            PortSpec {
+                                name: "more".into(),
+                                required: false,
+                                multi: true,
+                            },
+                        ],
+                        reads,
+                        writes,
+                        T::None,
+                        false,
+                        if p.normals == crate::sop_blend::NormalRule::Recompute {
+                            Halo::OneRing
+                        } else {
+                            Halo::None
+                        },
+                        I::PassThrough,
+                        G::CpuOnly,
+                        C::Linear,
+                    )
+                }
             };
 
         SopOpManifest {
@@ -1026,6 +1256,28 @@ mod tests {
             SopOp::RbdMaterialFracture {
                 recipe: Box::new(FractureRecipe::new(1, FractureMaterial::concrete(), 7)),
             },
+            SopOp::Resample(crate::section_loom::ResampleParams::default()),
+            SopOp::Sweep(crate::section_loom::SweepParams {
+                up: crate::section_loom::UpVector::PointAttr("up".into()),
+                ..Default::default()
+            }),
+            SopOp::Loft(crate::section_loom::LoftParams::default()),
+            SopOp::LoopCut(crate::sop_cut::LoopCutParams::default()),
+            SopOp::Knife(crate::sop_cut::KnifeParams::default()),
+            SopOp::SurfaceWalk(crate::surface_walk::SurfaceWalkParams {
+                field: crate::surface_walk::WalkField::PointAttr("flow".into()),
+                ..Default::default()
+            }),
+            SopOp::CurveAnimate(crate::curve_animate::CurveAnimateParams::default()),
+            SopOp::BlendShapes(crate::sop_blend::BlendShapesParams {
+                weights: vec![0.5],
+                mask_attr: Some("mask".into()),
+                ..Default::default()
+            }),
+            SopOp::SequenceBlend(crate::sop_blend::SequenceBlendParams {
+                blend: 0.5,
+                ..Default::default()
+            }),
         ]
     }
 
@@ -1111,7 +1363,13 @@ mod tests {
             let m = samples[i].manifest();
             let modelling = matches!(
                 *kind,
-                "PolyBevel" | "PolyExtrude" | "PolyBridge" | "PolyFill" | "Subdivide"
+                "PolyBevel"
+                    | "PolyExtrude"
+                    | "PolyBridge"
+                    | "PolyFill"
+                    | "Subdivide"
+                    | "LoopCut"
+                    | "Knife"
             );
             assert_eq!(m.emits_topo_delta, modelling, "{kind}");
         }

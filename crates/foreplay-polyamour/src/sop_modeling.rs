@@ -240,25 +240,25 @@ pub fn manifold_report(geo: &GeoDetail) -> ManifoldReport {
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Clone, Debug)]
-struct Poly {
-    prim: u32,
-    vstart: u32,
-    pts: Vec<u32>,
+pub(crate) struct Poly {
+    pub(crate) prim: u32,
+    pub(crate) vstart: u32,
+    pub(crate) pts: Vec<u32>,
 }
 
 impl Poly {
-    fn vtx(&self, corner: usize) -> u32 {
+    pub(crate) fn vtx(&self, corner: usize) -> u32 {
         self.vstart + corner as u32
     }
-    fn prev(&self, corner: usize) -> usize {
+    pub(crate) fn prev(&self, corner: usize) -> usize {
         (corner + self.pts.len() - 1) % self.pts.len()
     }
-    fn next(&self, corner: usize) -> usize {
+    pub(crate) fn next(&self, corner: usize) -> usize {
         (corner + 1) % self.pts.len()
     }
 }
 
-fn collect_polys(geo: &GeoDetail) -> Vec<Poly> {
+pub(crate) fn collect_polys(geo: &GeoDetail) -> Vec<Poly> {
     let mut out = Vec::new();
     for (prim, kind) in geo.primitives.iter().enumerate() {
         if let GeoPrimKind::Polygon {
@@ -280,7 +280,7 @@ fn collect_polys(geo: &GeoDetail) -> Vec<Poly> {
 }
 
 /// Unnormalised Newell normal (length = 2 * area).
-fn newell(geo: &GeoDetail, pts: &[u32]) -> Vec3 {
+pub(crate) fn newell(geo: &GeoDetail, pts: &[u32]) -> Vec3 {
     newell_pos(
         &pts.iter()
             .map(|&p| geo.point_position(p as usize))
@@ -288,7 +288,7 @@ fn newell(geo: &GeoDetail, pts: &[u32]) -> Vec3 {
     )
 }
 
-fn newell_pos(pos: &[Vec3]) -> Vec3 {
+pub(crate) fn newell_pos(pos: &[Vec3]) -> Vec3 {
     let n = pos.len();
     let mut nrm = Vec3::ZERO;
     for i in 0..n {
@@ -302,9 +302,9 @@ fn newell_pos(pos: &[Vec3]) -> Vec3 {
 }
 
 /// Directed half-edge `(from, to)` -> list of `(poly index, corner index of from)`.
-type HalfEdges = BTreeMap<(u32, u32), Vec<(usize, usize)>>;
+pub(crate) type HalfEdges = BTreeMap<(u32, u32), Vec<(usize, usize)>>;
 
-fn half_edges(polys: &[Poly]) -> HalfEdges {
+pub(crate) fn half_edges(polys: &[Poly]) -> HalfEdges {
     let mut he: HalfEdges = BTreeMap::new();
     for (pi, poly) in polys.iter().enumerate() {
         for c in 0..poly.pts.len() {
@@ -455,20 +455,20 @@ fn point_f32(geo: &GeoDetail, name: &str, pt: u32) -> Option<f32> {
 
 /// Weighted combination of source elements with an explicit dominant parent.
 #[derive(Clone, Debug, PartialEq)]
-struct Blend {
-    dom: u32,
-    w: Vec<(u32, f32)>,
+pub(crate) struct Blend {
+    pub(crate) dom: u32,
+    pub(crate) w: Vec<(u32, f32)>,
 }
 
 impl Blend {
-    fn one(i: u32) -> Self {
+    pub(crate) fn one(i: u32) -> Self {
         Self {
             dom: i,
             w: vec![(i, 1.0)],
         }
     }
 
-    fn from_map(dom: u32, map: &BTreeMap<u32, f64>) -> Self {
+    pub(crate) fn from_map(dom: u32, map: &BTreeMap<u32, f64>) -> Self {
         let total: f64 = map.values().sum();
         let norm = if total.abs() > 1e-12 { total } else { 1.0 };
         Self {
@@ -481,7 +481,7 @@ impl Blend {
         }
     }
 
-    fn weighted(dom: u32, items: &[(u32, f32)]) -> Self {
+    pub(crate) fn weighted(dom: u32, items: &[(u32, f32)]) -> Self {
         let mut map = BTreeMap::new();
         for &(i, w) in items {
             *map.entry(i).or_insert(0.0f64) += w as f64;
@@ -489,7 +489,7 @@ impl Blend {
         Self::from_map(dom, &map)
     }
 
-    fn lerp(a: &Blend, b: &Blend, t: f32) -> Blend {
+    pub(crate) fn lerp(a: &Blend, b: &Blend, t: f32) -> Blend {
         let mut map = BTreeMap::new();
         for &(i, w) in &a.w {
             *map.entry(i).or_insert(0.0f64) += (w * (1.0 - t)) as f64;
@@ -503,46 +503,46 @@ impl Blend {
 
 /// Which source element an output point lies on (drives edge-group inheritance).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Carrier {
+pub(crate) enum Carrier {
     Point(u32),
     Edge(u32, u32),
     Free,
 }
 
 #[derive(Clone, Debug)]
-struct NewPt {
-    blend: Blend,
-    pos: Option<Vec3>,
-    carrier: Carrier,
+pub(crate) struct NewPt {
+    pub(crate) blend: Blend,
+    pub(crate) pos: Option<Vec3>,
+    pub(crate) carrier: Carrier,
     /// Unchanged source point (identity).
-    original: bool,
+    pub(crate) original: bool,
 }
 
 #[derive(Clone, Debug)]
-struct NewPoly {
+pub(crate) struct NewPoly {
     /// `None` = pass a non-polygon source primitive through unchanged.
-    pts: Option<Vec<u32>>,
-    vtx: Vec<Blend>,
-    uv_override: Option<Vec<[f32; 2]>>,
-    src_prim: u32,
-    inherit_groups: bool,
-    touched: bool,
+    pub(crate) pts: Option<Vec<u32>>,
+    pub(crate) vtx: Vec<Blend>,
+    pub(crate) uv_override: Option<Vec<[f32; 2]>>,
+    pub(crate) src_prim: u32,
+    pub(crate) inherit_groups: bool,
+    pub(crate) touched: bool,
     /// Primitive keeps the id of `src_prim` (as opposed to being a new primitive).
-    keeps_id: bool,
-    tags: Vec<String>,
+    pub(crate) keeps_id: bool,
+    pub(crate) tags: Vec<String>,
 }
 
-struct Build<'a> {
-    src: &'a GeoDetail,
-    pts: Vec<NewPt>,
-    polys: Vec<NewPoly>,
+pub(crate) struct Build<'a> {
+    pub(crate) src: &'a GeoDetail,
+    pub(crate) pts: Vec<NewPt>,
+    pub(crate) polys: Vec<NewPoly>,
     /// Named output edge groups as point pairs in builder point ids.
-    edge_tags: Vec<(String, u32, u32)>,
+    pub(crate) edge_tags: Vec<(String, u32, u32)>,
 }
 
 impl<'a> Build<'a> {
     /// Identity build: every source point and primitive passes through.
-    fn identity(src: &'a GeoDetail) -> Self {
+    pub(crate) fn identity(src: &'a GeoDetail) -> Self {
         let pts = (0..src.point_count as u32)
             .map(|i| NewPt {
                 blend: Blend::one(i),
@@ -594,7 +594,7 @@ impl<'a> Build<'a> {
         }
     }
 
-    fn add_pt(&mut self, blend: Blend, pos: Option<Vec3>, carrier: Carrier) -> u32 {
+    pub(crate) fn add_pt(&mut self, blend: Blend, pos: Option<Vec3>, carrier: Carrier) -> u32 {
         self.pts.push(NewPt {
             blend,
             pos,
@@ -604,13 +604,13 @@ impl<'a> Build<'a> {
         (self.pts.len() - 1) as u32
     }
 
-    fn pos(&self, pt: u32) -> Vec3 {
+    pub(crate) fn pos(&self, pt: u32) -> Vec3 {
         let p = &self.pts[pt as usize];
         p.pos.unwrap_or_else(|| blend_pos(self.src, &p.blend))
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn add_poly(
+    pub(crate) fn add_poly(
         &mut self,
         pts: Vec<u32>,
         vtx: Vec<Blend>,
@@ -631,7 +631,7 @@ impl<'a> Build<'a> {
     }
 
     /// Tags every edge of a polygon carrying `tag` that is shared with a polygon that does not.
-    fn tag_border_edges(&mut self, poly_tags: &[&str], edge_tag: &str) {
+    pub(crate) fn tag_border_edges(&mut self, poly_tags: &[&str], edge_tag: &str) {
         let mut owner: BTreeMap<(u32, u32), bool> = BTreeMap::new();
         for poly in &self.polys {
             let Some(pts) = &poly.pts else { continue };
@@ -760,7 +760,7 @@ fn mark(group: &mut GeoGroup, idx: usize) {
 }
 
 /// [`emit`] plus conversion of its bookkeeping to a [`TopoDelta`].
-fn emit_topo(build: Build<'_>) -> (GeoDetail, TopoDelta) {
+pub(crate) fn emit_topo(build: Build<'_>) -> (GeoDetail, TopoDelta) {
     let (geo, delta) = emit(build);
     (geo, delta.into_topo_delta())
 }

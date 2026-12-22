@@ -94,3 +94,24 @@ fn cc0_head_sculpts_load_and_are_small() {
         assert!(l < 0.02, "offset {l} m");
     }
 }
+
+/// Adults are about 7 to 8 heads tall; the scan mean alone is about 8.4.
+#[test]
+fn heads_are_adult_sized() {
+    let base = &foreplay_people::basis::Basis::builtin().base;
+    let chin = [0.0, 1.52, 0.137];
+    let d2 = |p: &[f32; 3]| -> f32 { p.iter().zip(&chin).map(|(a, b)| (a - b).powi(2)).sum() };
+    let chin = (0..base.len())
+        .min_by(|&a, &b| d2(&base[a]).total_cmp(&d2(&base[b])))
+        .unwrap();
+    for r in [
+        PersonRecipe::woman(1, 1.68, 59.0),
+        PersonRecipe::man(1, 1.79, 77.0),
+    ] {
+        let skin = Person::new(&r).unwrap().rest_skin();
+        let top = skin.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+        let low = skin.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+        let heads = (top - low) / (top - skin[chin][1]);
+        assert!((7.0..8.0).contains(&heads), "{heads} heads tall");
+    }
+}
