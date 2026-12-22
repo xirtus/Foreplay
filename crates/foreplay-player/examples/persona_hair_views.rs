@@ -154,6 +154,8 @@ fn zoom_views(
                     "ssgi" => input.config.enable_ssgi = false,
                     "ssr" => input.config.enable_ssr = false,
                     "fog" => input.config.enable_volumetric_fog = false,
+                    "sss" => input.config.enable_sss = false,
+                    "taa" => input.config.enable_taa = false,
                     "rays" => input.config.rays = Default::default(),
                     other => panic!("unknown flag {other}"),
                 }
