@@ -341,7 +341,7 @@ fn svd_rebuilds() {
 }
 /// Let a cube of sand go on flat ground; returns final height over width, and energy at the end.
 fn column(sat: f32, dt_scale: f32) -> (f32, f32) {
-    let mut b = Bubble::new();
+    let mut b = bubble();
     let dx = 0.03;
     b.wake(v3(0.0, 0.3, 0.0), dx);
     b.sample_ground(|_, _| (0.0, v3(0.0, 1.0, 0.0)));
