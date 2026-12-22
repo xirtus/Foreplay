@@ -1,0 +1,29 @@
+{
+  "id": "gnm",
+  "name": "Google GNM human model (reader)",
+  "category": "character",
+  "summary": "Reads Google's GNM Head and Body models (Apache-2.0, files not included) and evaluates identity, expression and pose in Rust, plus the semantic sampler that turns a label and a seed into a face. For ready-made scanned faces on game people use persona-people's PersonRecipe::scan_face.",
+  "status": "experimental",
+  "crate": "foreplay-gnm",
+  "paths": [
+    "crates/foreplay-gnm"
+  ],
+  "entry": [
+    "GnmModel::from_file",
+    "GnmModel::evaluate",
+    "Decoder"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "character",
+    "persona",
+    "people"
+  ],
+  "license": "MPL-2.0 AND Apache-2.0",
+  "docs": [
+    "docs/people/gnm.md"
+  ],
+  "notes": "Tests check against Google's own NumPy code on small synthetic models."
+}
