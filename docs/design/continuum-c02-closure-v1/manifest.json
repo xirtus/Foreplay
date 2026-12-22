@@ -12,7 +12,7 @@
     "NOT_MEASURED": 0
   },
   "gate_table": "docs/design/continuum-c02-closure-v1/gates.json",
-  "gate_table_sha256": "2a5c26dd45f7c8bd66197250079c04cced7a84860f15e56aa45f55d701ccb943",
+  "gate_table_sha256": "e6214b48544953ed7fb7503cb92257fb28aecafeaececa1a03fe0a77ce05ae6c",
   "files": [
     {
       "path": "docs/design/continuum-c02-closure-v1/README.md",
@@ -22,7 +22,7 @@
     {
       "path": "docs/design/continuum-c02-closure-v1/gates.json",
       "bytes": 22888,
-      "sha256": "2a5c26dd45f7c8bd66197250079c04cced7a84860f15e56aa45f55d701ccb943"
+      "sha256": "e6214b48544953ed7fb7503cb92257fb28aecafeaececa1a03fe0a77ce05ae6c"
     },
     {
       "path": "scripts/verify_continuum_c02_closure.py",
@@ -98,8 +98,8 @@
     },
     {
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
-      "bytes": 127121,
-      "sha256": "4db700f52cd869ab7c1da7b53845b06895f7134d1af7c9e819f4ed8bfe659e42"
+      "bytes": 128648,
+      "sha256": "6ccf9470720b0f385e684aad4d1003215b568be74deb828f88400e901fdcc708"
     },
     {
       "path": "docs/design/continuum-tessera-next-wave-brief.md",

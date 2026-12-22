@@ -216,6 +216,12 @@ def main() -> int:
                 "continuum-cascade-unified-pixels-v1/receipt.json"):
         if not (DESIGN / rel).is_file():
             problems.append(f"missing Wave-K document: {rel}")
+    for rel in ("continuum-c02-exact-timing-v1/receipt.json",
+                "continuum-c02-readback-free-v1/receipt.json",
+                "tessera-gpu-driven-mainview-1m-scene-v1/receipt.json",
+                "tessera-gpu-driven-view-hiz-v1/receipt.json"):
+        if not (DESIGN / rel).is_file():
+            problems.append(f"missing Wave-L document: {rel}")
     if not (ROOT / "scripts/run_convergence_ci.sh").is_file():
         problems.append("missing scripts/run_convergence_ci.sh")
 

@@ -71,6 +71,10 @@
 | 1M GPU-driven editor view (G3u) | [tessera-gpu-driven-mainview-1m-v1](tessera-gpu-driven-mainview-1m-v1/README.md) | 1,006,560 tris rendered, 3,787 selected, 0 oracle mismatches, IoU .999968 |
 | RenderPass editor view (G3v) | [tessera-main-view-renderpass-v1](tessera-main-view-renderpass-v1/README.md) | opt-in mode, RP vs fallback .999989, 17 tests |
 | C-02 closure dossier (G4k) | [continuum-c02-closure-v1](continuum-c02-closure-v1/README.md) | NOT CLOSED 3 PASS/4 PARTIAL; missing exact 100k timing path |
+| C-02 exact-production timing (G4m) | [continuum-c02-exact-timing-v1](continuum-c02-exact-timing-v1/README.md) | exact recipe 20/20; particle_step p95 3.592 ms FAIL, GPU busy p95 12.49 ms |
+| C-02 readback-free path (G4n) | [continuum-c02-readback-free-v1](continuum-c02-readback-free-v1/README.md) | 29 timed frames 0 map batches; 20/20; zero-copy skips blocking-only stages |
+| Persistent 1M scene node (G3w) | [tessera-gpu-driven-mainview-1m-scene-v1](tessera-gpu-driven-mainview-1m-scene-v1/README.md) | 309B fscn node regen 1M mesh through ticks; 1 persistent view build |
+| Hi-Z in GPU-driven view (G3x) | [tessera-gpu-driven-view-hiz-v1](tessera-gpu-driven-view-hiz-v1/README.md) | prev-depth Hi-Z selected −54.47%, 0 false culls, 0 mismatches |
 | Cascade unified pixels (G4l) | [continuum-cascade-unified-pixels-v1](continuum-cascade-unified-pixels-v1/README.md) | gen2 visibly 481 px at step10, 1,426 px at step23; 19/19 |
 
 ## Verify all evidence manifests
