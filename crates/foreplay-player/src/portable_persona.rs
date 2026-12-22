@@ -6,6 +6,7 @@ mod glb;
 mod groom;
 mod preview;
 mod regional_normals;
+mod scalp_underlay;
 mod secondary_motion;
 mod tissue_quality;
 
@@ -665,7 +666,7 @@ fn stage_instance(
         Some(IrValue::String(value)) if value == "spring" => false,
         _ => return Err("persona_tissue_quality must be auto or spring".into()),
     };
-    let staged = glb::stage_with_quality(
+    let mut staged = glb::stage_with_quality(
         bytes,
         &mut controls,
         &mut applied,
@@ -693,6 +694,18 @@ fn stage_instance(
             groom::PortableGroom::new(groom, scalp, &staged.draws[scalp.draw].item)
         })
         .transpose()?;
+    if let Some(groom) = &groom
+        && scalp_underlay::enabled()
+    {
+        let scalp = groom.scalp();
+        match groom.paint_scalp_underlay(&mut staged.draws[scalp.draw]) {
+            Some(report) => eprintln!(
+                "persona scalp underlay: {} texels from {} covered head vertices, rgb {:?}",
+                report.texels_painted, report.vertices_covered, report.rgb_srgb
+            ),
+            None => eprintln!("persona scalp underlay: head has no albedo map, skipped"),
+        }
+    }
     let tissue_bounds = staged
         .playback
         .as_ref()

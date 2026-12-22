@@ -155,6 +155,18 @@ impl PortableGroom {
         })
     }
 
+    pub(super) fn scalp(&self) -> Scalp {
+        self.scalp
+    }
+
+    /// Paint the hair-coloured scalp underlay into the head draw's albedo.
+    pub(super) fn paint_scalp_underlay(
+        &self,
+        head: &mut super::PersonaDraw,
+    ) -> Option<super::scalp_underlay::UnderlayReport> {
+        super::scalp_underlay::apply(head, self.scalp, &self.source, &self.look)
+    }
+
     /// Attach a persisted G5-4 contact-correction receipt to the authored-groom
     /// draw. It is applied to the sampled strands with
     /// `ContactCorrectionReceipt::apply_to_sampled_strands` (receipt sampled-1000
