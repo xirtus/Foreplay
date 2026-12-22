@@ -41,8 +41,8 @@ fn scatter_material(s: ScatterSurface) -> vec4f {
     let c = forest_material(s);
     let soft = s.material == 1u || s.material == 2u || (s.material >= 5u && s.material <= 8u);
     if (!soft || VIEW != 0u) { return c; }
-    let trod = smoothstep(0.35, 0.9, scatter_ground(s.world_pos.xz).wear);
-    return vec4f(mix(c.rgb, c.rgb * 0.30 + vec3f(0.006, 0.004, 0.002), trod), mix(c.a, 0.6 * c.a, trod));
+    let trod = smoothstep(0.25, 0.75, scatter_ground(s.world_pos.xz).wear);
+    return vec4f(mix(c.rgb, c.rgb * vec3f(0.50, 0.42, 0.42) + vec3f(0.005, 0.003, 0.001), trod), mix(c.a, 0.75 * c.a, trod));
 }
 
 fn forest_material(s: ScatterSurface) -> vec4f {

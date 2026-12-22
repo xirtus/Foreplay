@@ -486,15 +486,15 @@ fn a_trodden_fence_lies_flat_only_where_the_boot_was() {
         return;
     };
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
-    // A strip of upright boards, 2 m wide and 1 m tall, seen from the front.
-    let n = 32u32;
+    // A fence of 40 upright boards that touch each other nowhere, 2 m wide and 1 m tall.
+    let boards = 40u32;
     let fence = ScatterPrototype {
         lods: vec![ScatterLod {
-            vertices: (0..=n)
-                .flat_map(|i| [0.0, 1.0].map(|y| [i as f32 / n as f32 * 2.0 - 1.0, y, 0.0]))
+            vertices: (0..boards)
+                .flat_map(|i| [(0.0, 0.0), (0.0, 1.0), (0.049, 0.0), (0.049, 1.0)].map(|(x, y)| [i as f32 * 0.05 - 1.0 + x, y, 0.0]))
                 .map(|pos| crate::ScatterVertex { pos, normal: [0.0, 0.0, 1.0], uv: [0.0; 2], aux: 1.0 })
                 .collect(),
-            indices: (0..n).flat_map(|i| [0, 2, 1, 1, 2, 3].map(|k| i * 2 + k)).collect(),
+            indices: (0..boards).flat_map(|i| [0, 2, 1, 1, 2, 3].map(|k| i * 4 + k)).collect(),
             min_px: 0.0,
         }],
         material: 0,
@@ -520,8 +520,30 @@ fn a_trodden_fence_lies_flat_only_where_the_boot_was() {
     assert!(new(-0.5, 0.6) && new(0.5, 0.6) && new(-0.5, 0.05));
     map.update(|k, c| if k % 64 < 32 { c.wear = 1.0 });
     let trodden = stands(&map, GroundResponse::Living);
-    assert!(!trodden(-0.5, 0.6) && trodden(-0.5, 0.05), "flat on the left");
+    let row = |y: f32| (2..18).filter(|i| trodden(*i as f32 * -0.05, y)).count();
+    assert_eq!((row(0.6), row(0.3)), (0, 0), "nothing stands on the left");
+    assert!(row(0.05) > 4, "it lies there instead: {}", row(0.05));
     assert!(trodden(0.5, 0.6), "upright on the right");
+    map.update(|k, c| *c = crate::GroundCell { height: if k % 64 < 24 { -0.2 } else { 0.0 }, ..Default::default() });
+    let dug = stands(&map, GroundResponse::Litter);
+    assert!(!dug(-0.7, 0.6) && !dug(-0.7, 0.05) && !dug(-0.7, -0.1), "torn off over the hole, not stretched into it");
+    assert!(dug(-0.2, 0.6) && dug(0.5, 0.6), "untouched beside it");
     let rock = stands(&map, GroundResponse::Ignore);
-    assert!(rock(-0.5, 0.6), "what ignores the ground stays");
+    assert!(rock(-0.7, 0.6), "what ignores the ground stays");
+}
+
+#[test]
+fn a_part_is_what_holds_together() {
+    // Two triangles that share only a place, not a vertex, and a third one apart from them.
+    let tri = |x: f32| [[x, 1.0, 0.0], [x + 1.0, 1.0, 0.0], [x, 2.0, 0.0]];
+    let vertices = [tri(0.0), tri(1.0), tri(3.0)].concat().into_iter();
+    let lod = ScatterLod {
+        vertices: vertices.map(|pos| crate::ScatterVertex { pos, ..Default::default() }).collect(),
+        indices: (0..9).collect(),
+        min_px: 0.0,
+    };
+    let p = crate::ground::parts(&lod, [2.0, 1.5, 0.0], 2.5);
+    assert!(p[..6].iter().all(|q| *q == p[0]) && p[6..].iter().all(|q| *q == p[6]) && p[0] != p[6]);
+    let at = |q: [i16; 4], k: usize| f32::from(q[k]) / 32_767.0 * 2.5 + [2.0, 1.5, 0.0][k];
+    assert!((at(p[6], 0) - 10.0 / 3.0).abs() < 1e-3 && (at(p[6], 1) - 1.0).abs() < 1e-3, "the foot is the middle, at the lowest point");
 }

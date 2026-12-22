@@ -248,7 +248,7 @@ pub fn select_cpu(
     instances: &[ScatterInstance],
     camera: &ScatterCamera,
 ) -> Vec<Option<u8>> {
-    pick(protos, instances, camera, &vec![0.0; protos.len()])
+    pick(protos, instances, camera, |_, _| 0.0)
 }
 
 /// [`select_cpu`] for a scatter that answers a [`GroundMap`], with one response per prototype.
@@ -260,13 +260,13 @@ pub fn select_cpu_on_ground(
     map: &GroundMap,
     responses: &[GroundResponse],
 ) -> Vec<Option<u8>> {
-    let slack: Vec<f32> = responses.iter().map(|&how| ground::slack(how, map)).collect();
+    let moved = ground::moved(map.cells());
     let stand: Vec<_> = instances.iter().map(|i| respond(i, *responses.get(i.proto as usize)?, map)).collect();
     let placed: Vec<ScatterInstance> = stand.iter().zip(instances).map(|(s, i)| s.unwrap_or(*i)).collect();
-    pick(protos, &placed, camera, &slack).into_iter().zip(stand).map(|(l, s)| s.and(l)).collect()
+    pick(protos, &placed, camera, |proto, r| ground::slack(responses[proto], moved, r)).into_iter().zip(stand).map(|(l, s)| s.and(l)).collect()
 }
 
-fn pick(protos: &[ScatterPrototype], instances: &[ScatterInstance], camera: &ScatterCamera, slack: &[f32]) -> Vec<Option<u8>> {
+fn pick(protos: &[ScatterPrototype], instances: &[ScatterInstance], camera: &ScatterCamera, slack: impl Fn(usize, f32) -> f32) -> Vec<Option<u8>> {
     let bounds: Vec<([f32; 3], f32)> = protos.iter().map(prototype_bounds).collect();
     let planes = frustum_planes(&camera.view_proj);
     instances
@@ -282,8 +282,9 @@ fn pick(protos: &[ScatterPrototype], instances: &[ScatterInstance], camera: &Sca
             ];
             let col = |j: usize| m[0][j] * m[0][j] + m[1][j] * m[1][j] + m[2][j] * m[2][j];
             let r = r0 * col(0).max(col(1)).max(col(2)).sqrt();
+            let reach = r + slack(inst.proto as usize, r);
             for pl in &planes {
-                if pl[0] * c[0] + pl[1] * c[1] + pl[2] * c[2] + pl[3] < -(r + slack[inst.proto as usize]) {
+                if pl[0] * c[0] + pl[1] * c[1] + pl[2] * c[2] + pl[3] < -reach {
                     return None;
                 }
             }

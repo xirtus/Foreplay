@@ -6,7 +6,7 @@ use foreplay_ground::{Cell, GroundMap, GROUND_WGSL};
 use wgpu::util::DeviceExt;
 
 use crate::{
-    camera, frustum_planes, prototype_bounds, validate_prototypes, GroundResponse, ScatterCamera, ScatterError,
+    camera, frustum_planes, ground, prototype_bounds, validate_prototypes, GroundResponse, ScatterCamera, ScatterError,
     ScatterInstance, ScatterLight, ScatterPrototype, ScatterVertex, SunShadow,
 };
 
@@ -142,6 +142,8 @@ pub struct ScatterRenderer {
     buckets_cpu: Vec<GpuBucket>,
     two_sided: Vec<bool>,
     vertices: wgpu::Buffer,
+    /// Which part each vertex belongs to, see [`ground::parts`].
+    parts: wgpu::Buffer,
     indices: wgpu::Buffer,
     vertex_bytes: u64,
     index_bytes: u64,
@@ -290,6 +292,7 @@ impl ScatterRenderer {
     ) -> Result<Self, ScatterError> {
         validate_prototypes(protos)?;
         let mut verts: Vec<ScatterVertex> = Vec::new();
+        let mut parts: Vec<[i16; 4]> = Vec::new();
         let mut idx: Vec<u32> = Vec::new();
         let mut protos_cpu = Vec::new();
         let mut buckets_cpu = Vec::new();
@@ -316,12 +319,18 @@ impl ScatterRenderer {
                 });
                 two_sided.push(p.two_sided);
                 verts.extend_from_slice(&l.vertices);
+                parts.extend(ground::parts(l, c, r));
                 idx.extend_from_slice(&l.indices);
             }
         }
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tessera_scatter_vertices"),
             contents: bytemuck::cast_slice(&verts),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let parts_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("tessera_scatter_parts"),
+            contents: bytemuck::cast_slice(&parts),
             usage: wgpu::BufferUsages::VERTEX,
         });
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -465,6 +474,11 @@ impl ScatterRenderer {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32],
         };
+        let parts_layout = wgpu::VertexBufferLayout {
+            array_stride: 8,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![4 => Snorm16x4],
+        };
         let make = |cull: Option<wgpu::Face>, shaded: bool, label: &str| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -473,7 +487,7 @@ impl ScatterRenderer {
                     module: &module,
                     entry_point: Some(if shaded { "vs_main" } else { "vs_depth" }),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[Some(vbl.clone())],
+                    buffers: &[Some(vbl.clone()), Some(parts_layout.clone())],
                 },
                 primitive: wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
@@ -516,8 +530,9 @@ impl ScatterRenderer {
             buckets_cpu,
             two_sided,
             vertices,
+            parts: parts_buf,
             indices,
-            vertex_bytes: (verts.len() * std::mem::size_of::<ScatterVertex>()) as u64,
+            vertex_bytes: (verts.len() * (std::mem::size_of::<ScatterVertex>() + 8)) as u64,
             index_bytes: (idx.len() * 4) as u64,
             protos: protos_buf,
             frames,
@@ -716,8 +731,7 @@ impl ScatterRenderer {
             for (first, cells) in map.rows(tile) {
                 queue.write_buffer(&self.ground.cells, (first * std::mem::size_of::<Cell>()) as u64, bytemuck::cast_slice(cells));
                 sent += std::mem::size_of_val(cells) as u64;
-                let most = cells.iter().fold(0.0f32, |m, c| m.max(c.height.abs()));
-                self.ground.frame[3] = self.ground.frame[3].max(most);
+                self.ground.frame[3] = self.ground.frame[3].max(ground::moved(cells));
             }
         }
         sent
@@ -869,6 +883,7 @@ impl ScatterRenderer {
         pass.set_bind_group(0, &view.frame_bind, &[]);
         pass.set_bind_group(1, &view.draw_bind, &[]);
         pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_vertex_buffer(1, self.parts.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         for two in [false, true] {
             pass.set_pipeline(if two { two_sided } else { one_sided });
