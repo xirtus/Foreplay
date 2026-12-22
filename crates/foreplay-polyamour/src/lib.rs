@@ -27,6 +27,7 @@ pub mod sop_dag;
 pub mod sop_manifest;
 pub mod sop_topology_ops;
 pub mod sop_trace;
+pub mod sop_modeling;
 pub mod sparse_sdf;
 pub mod terrain_pick;
 pub mod topo_delta;

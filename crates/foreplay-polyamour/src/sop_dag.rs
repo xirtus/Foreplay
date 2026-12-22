@@ -59,6 +59,8 @@ pub enum SopError {
     InvalidFhdaAsset(String),
     #[error("no display node configured in SOP DAG")]
     NoDisplayNode,
+    #[error("modelling error on node {node:?}: {msg}")]
+    Modeling { node: SopNodeId, msg: String },
 }
 
 /// Generational node handle preventing dangling references and stale edits.
@@ -288,6 +290,16 @@ pub enum SopOp {
         end_point: u32,
         cost: PathCost,
     },
+    /// T01. Edge / corner bevel with chamfer or round profiles (`sop_modeling::poly_bevel`).
+    PolyBevel(crate::sop_modeling::PolyBevelParams),
+    /// T02. Face extrusion with inset, twist, taper and divisions (`sop_modeling::poly_extrude`).
+    PolyExtrude(crate::sop_modeling::PolyExtrudeParams),
+    /// T11. Bridges two open boundary loops (`sop_modeling::poly_bridge`).
+    PolyBridge(crate::sop_modeling::PolyBridgeParams),
+    /// T11. Caps open boundary loops (`sop_modeling::poly_fill`).
+    PolyFill(crate::sop_modeling::PolyFillParams),
+    /// T17. Catmull-Clark / bilinear subdivision with semi-sharp creases (`sop_modeling::subdivide`).
+    Subdivide(crate::sop_modeling::SubdivideParams),
 }
 
 /// Node record inside [`SopDag`].
@@ -1170,6 +1182,28 @@ fn eval_sop_op(
                 port: 0,
             })?;
             Ok(shortest_path_geometry(src, *start_point, *end_point, cost))
+        }
+        SopOp::PolyBevel(_)
+        | SopOp::PolyExtrude(_)
+        | SopOp::PolyBridge(_)
+        | SopOp::PolyFill(_)
+        | SopOp::Subdivide(_) => {
+            use crate::sop_modeling as m;
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            let result = match op {
+                SopOp::PolyBevel(p) => m::poly_bevel(src, p),
+                SopOp::PolyExtrude(p) => m::poly_extrude(src, p),
+                SopOp::PolyBridge(p) => m::poly_bridge(src, p),
+                SopOp::PolyFill(p) => m::poly_fill(src, p),
+                SopOp::Subdivide(p) => m::subdivide(src, p),
+                _ => unreachable!(),
+            };
+            result
+                .map(|(geo, _delta)| geo)
+                .map_err(|msg| SopError::Modeling { node: node_id, msg })
         }
     }
 }
