@@ -2148,6 +2148,16 @@ fn inspect_glb_geometry(
         let mut strands = authored_groom
             .strands_at_pose(scalp, strand_budget)
             .map_err(|error| error.to_string())?;
+        // Round-64 G5-2: optional dump of the Studio-authored-groom seat strands
+        // (same vec used for the hero upload) for offline card baking.
+        if let Ok(dump) = std::env::var("FOREPLAY_G5_DUMP_STRANDS") {
+            let bytes = serde_json::to_vec(&strands).map_err(|error| error.to_string())?;
+            std::fs::write(&dump, bytes).map_err(|error| error.to_string())?;
+            report.details.push(format!(
+                "G5 Studio authored-groom strand dump · {} strands → {dump}",
+                strands.len()
+            ));
+        }
         let count = strands.len();
         report.details.push(format!(
             "Authored groom · {count} rendered curves · {} packed · {} pinned roots",

@@ -1008,6 +1008,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         )
         .into());
     }
+    // Captured before the draw-only steady window below increments `frames_rendered` again.
+    let ui_frames_rendered = view.frames_rendered;
     let cam = last_camera.ok_or("GPU-driven view state has no camera")?;
     let width = view.width;
     let height = view.height;
@@ -1258,7 +1260,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         && scene_has_no_mesh_payload
         && scene_contains_primitive_keyword
         && persisted_round_trip_params == Some(persisted_params)
-        && view.frames_rendered == expected_rendered
+        && ui_frames_rendered == expected_rendered
         && composite_verification == frame_rgba
         && view.validation_creation_error.is_none()
         && view.validation_render_error.is_none();
@@ -1325,6 +1327,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             "viewport_draw_items": draw_items,
             "scene_digest": view.scene_digest,
             "view_builds": builds,
+            "ui_frames_rendered": ui_frames_rendered,
             "frames_rendered": view.frames_rendered,
             "ui_frames_normal": args.frames,
             "ui_frames_total_including_forced_resync": args.frames + 1,
@@ -1516,14 +1519,15 @@ fn run() -> Result<(), Box<dyn Error>> {
         adapter_info.name, adapter_info.backend, adapter_info.device_type
     );
     println!(
-        "persistent scene: MeshInstance3D node via EditorCommand::InsertNode, polyamour_primitive={} params 700x720 r5.0, fscn {} B; {} normal UI frames with {} scene ticks + 1 forced resync (wipe draw items + select node + tick): draw_items={}, view_builds={}, frames_rendered={}",
+        "persistent scene: MeshInstance3D node via EditorCommand::InsertNode, polyamour_primitive={} params 700x720 r5.0, fscn {} B; {} normal UI frames with {} ticks between them + 1 forced resync (wipe draw items + select node + tick), total ticks {}: draw_items={}, view_builds={}, ui_frames_rendered={}",
         TESSERA_GPU_DRIVEN_DISPLACED_SPHERE_PRIMITIVE,
         persisted_scene_text.len(),
         args.frames,
+        args.frames - 1,
         app.session.tree.tick_count,
         draw_items,
         builds,
-        view.frames_rendered,
+        ui_frames_rendered,
     );
     println!(
         "scene: {} tris / {} verts, {} draw item -> DAG {} clusters over {} LOD {:?}, identity pool {} headers ({} B compressed)",

@@ -14,6 +14,12 @@ mesh): **20,971 DAG clusters / 4 LOD** → GPU hierarchy cull **3,787 selected /
 mismatches vs the CPU-bridge oracle. Steady state (3 warm-up + 16 measured draw-only frames):
 **0 HAL resource delta**. Legacy-control mask IoU **0.999968**.
 
+> **Wave L G3w update (2026-12-22):** the injected-item gap in §5.1 is closed — see
+> [`../tessera-gpu-driven-mainview-1m-scene-v1/README.md`](../tessera-gpu-driven-mainview-1m-scene-v1/README.md):
+> a persistent `tessera_displaced_sphere` scene node inserted through `EditorCommand::InsertNode`
+> before frame 0, drawn through the same view path and surviving ticks plus a forced draw-item
+> cache wipe. The original G3u capture/receipt below remain as the Wave K evidence.
+
 Authoritative numbers: [`receipt.json`](receipt.json) (SHA-256 in [`receipt.sha256`](receipt.sha256)).
 New source: `crates/foreplay-editor/src/tessera_gpu_driven_view.rs` (procedural 1M scene),
 `crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_capture.rs` (capture/receipt).

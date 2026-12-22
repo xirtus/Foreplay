@@ -110,3 +110,43 @@ these cards come from the clay source seat). **Stopped here (bounded); no
 cards-quality pass claim.** Next candidates: use Studio-authored-groom strands
 (pinned seat) for baking, cull face-crossing clusters, or use real source
 card alpha/atlas instead of the procedural atlas.
+
+---
+
+## Round 64 — Studio-authored-groom seat cards (a), culling (b)
+
+Attempt (a): dumped the exact Studio hero strand vec (`FOREPLAY_G5_DUMP_STRANDS`
+env in source_intake → `port_mounts/persona-tina-g5-2-cards/studio-authored-strands.json`,
+68,005 strands, 165 MB) and baked cards from it (`persona_g5_card_bake_studio.rs`,
+same follower→nearest-guide assignment + 0.25×spread width rule).
+Studio strand order ≠ the C++ dump order: source guide indices do not match
+(nearest Studio root to source guides is 0.07–0.18 m away), and
+`AuthoredGroom` does not carry guide flags / source_id is private. So guides
+were picked by stride/length:
+
+| variant | guides | quads | mask px | hairline | spec | L* | a* | face-box px |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| clay seat v2 (Round 63) | 715 src guides | 8,564 | 66,864 | 95/97 | 47.16 | 16.75 | 7.48 | 6,627 |
+| studio seat, stride 95 | 716 | 32,060 | 13,913 | 4/97 | 62.16 | 19.58 | 7.50 | 173 |
+| studio seat, stride 32 | 2,126 | 95,235 | 15,306 | 0/97 | 70.27 | 17.70 | 6.73 | 296 |
+| studio seat, longest 715 | 715 | 41,055 | 6,951 | 0/97 | 64.69 | 11.88 | 4.86 | 11 |
+| **strand target** | — | — | **35,459** | **63/97** | **7.58** | 23.42 | 13.81 | 1,242 |
+
+(face-box = x 170–350, y 190–380, >8/255 diff from baseline; the metrics
+hair_mask_px counts differ slightly from the raw-diff box count above for the
+same images.)
+
+Result: (a) fixes the face strips — studio-seat card captures show no face
+stripes (face-box 11–296 px vs 6,627 clay, bbox ends at y≤334 vs down to 498)
+— but coverage collapses (mask 7–15 k vs 35 k, hairline 0–4 /97). Stride
+sampling does not hit the dominant guide locks; the true 715-guide set is in
+the source dump's order, not the authored-groom order. Also the renderer caps
+active cards at `lod_budget.max_hair_strands` (68,005) so the 95,235-quad
+stride-32 bake only draws 68,005.
+
+(b) culling was not needed after the seat change (no face strips); no extra
+clip was applied. **Verdict after the bounded 2 iteration: NO-GO.** Cards do
+not reach a usable representation: need real guide-lock metadata for the
+authored-groom curve order (e.g. persist guide flags/source ids from the
+pgdraw source_id binding) or a proper card lock/width/alpha pipeline. The doc
+receipt currently points at the latest (longest-715) geometry sha `fb7bc45c…`.

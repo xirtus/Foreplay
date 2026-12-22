@@ -1086,7 +1086,7 @@ fn write_manifest(
 
     let manifest = json!({
         "schema": MANIFEST_SCHEMA,
-        "slice": "Wave L G4n — 100k PlayerRuntime readback-free unified frame path (ZeroCopyGpuOnly GPU target, 24 steps)",
+        "slice": format!("Wave L G4n — 100k PlayerRuntime readback-free unified frame path (ZeroCopyGpuOnly GPU target, {steps} steps)"),
         "board": "docs/design/continuum-tessera-closure-board.md (Wave L G4n)",
         "base_commit": git_head(repo_root),
         "generated_by": "cargo run -p foreplay-player --bin continuum_c02_readback_free_proof -- --out docs/design/continuum-c02-readback-free-v1 --steps <n>",
@@ -1280,7 +1280,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         "readback_free_timed_frames_zero_blocking_map_calls",
         zero_maps,
         format!(
-            "24 enabled + 3 off warm-up + 2 off-again = {timed_frames} timed zero-copy frames: blocking map batches delta=0, mapped-buffer delta=0 for every frame; off-control twin ({} frames) also 0; process probe counts only explicit verification readbacks",
+            "{steps} enabled + 3 off warm-up + 2 off-again = {timed_frames} timed zero-copy frames: blocking map batches delta=0, mapped-buffer delta=0 for every frame; off-control twin ({} frames) also 0; process probe counts only explicit verification readbacks",
             total_frames
         ),
     );
@@ -1644,7 +1644,7 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     let receipt = json!({
         "schema": RECEIPT_SCHEMA,
-        "slice": "Wave L G4n — 100k PlayerRuntime readback-free unified frame path: render_scene_unified_zero_copy -> ZeroCopyViewportBridge GPU target, 24 timed steps, occasional verification readbacks outside the frame window",
+        "slice": format!("Wave L G4n — 100k PlayerRuntime readback-free unified frame path: render_scene_unified_zero_copy -> ZeroCopyViewportBridge GPU target, {steps} timed steps, occasional verification readbacks outside the frame window"),
         "status": if all_pass { "pass" } else { "fail" },
         "adapter": adapter,
         "adapter_info": adapter_info,
