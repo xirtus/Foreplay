@@ -15,6 +15,7 @@ cargo run --release -p foreplay-snow --features app --bin snowfield
 | Left mouse or E | hold to wind up, let go to throw |
 | N / G | set the ball down as part of a wall / smooth the wall |
 | B | start rolling a big ball from the snow ahead; walk to roll it bigger; B again leaves it, on top of the ball you look at if it is small enough (a snowman) |
+| V | take the shovel out or put it away; left mouse cuts a load, left again heaves it, right mouse lays it as a block |
 | T, 1 2 3 | slow motion, evening / noon / blue light |
 | Esc | let go of the mouse |
 
@@ -96,6 +97,6 @@ setting). Snow alone over the same scene, same four cores, one run each, without
 
 ## Not here
 
-The browser page's rivals, shovel, igloo, snowcat, showcase and
+The browser page's rivals, igloo, snowcat, showcase and
 sound. No other Foreplay scene uses this crate yet; one that does must hand over its
 depth to `Field` rather than keep a second pack beside it.

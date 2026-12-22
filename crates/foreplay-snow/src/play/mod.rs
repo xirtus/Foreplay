@@ -17,6 +17,7 @@ pub mod glove;
 pub mod ground;
 pub mod human;
 pub mod roller;
+pub mod shovel;
 #[cfg(test)]
 mod tests;
 
@@ -28,6 +29,7 @@ use env::Env;
 use foreplay_gameplay::avatar::{Avatar, AvatarInput};
 use ground::SnowGround;
 use roller::Roller;
+use shovel::Shovel;
 
 pub(crate) fn c3(v: Vec3) -> V3 {
     v3(v.x, v.y, v.z)
@@ -53,6 +55,8 @@ pub struct Input {
     /// press: start rolling a big ball from the snow ahead; press again to leave it there, or on
     /// top of the built snow you look at (a snowman's next ball)
     pub roll: bool,
+    /// press: take the shovel out, or put it away. With it, fire cuts and heaves, scoop lays a block
+    pub shovel: bool,
 }
 /// Something to hear, or to answer to.
 #[derive(Clone, Copy, Debug)]
@@ -82,6 +86,8 @@ struct Shown {
     ball_seen: u32,
     roller: MeshId,
     roller_seen: u32,
+    shovel: MeshId,
+    heaps: Vec<MeshId>,
     bricks: HashMap<usize, MeshId>,
     flying: HashMap<u32, MeshId>,
     spare: Vec<MeshId>,
@@ -94,6 +100,7 @@ pub struct Play {
     pub body: Body,
     pub balls: Balls,
     pub roller: Roller,
+    pub shovel: Shovel,
     pub avatar: Avatar,
     /// where the eyes look
     pub yaw: f32,
@@ -124,7 +131,9 @@ impl Play {
         snow.reset(temp);
         let env = Env::new(&mut snow);
         let arms = Arms::new(&mut snow);
+        let shovel = Shovel::new(&mut snow);
         let mut p = Play {
+            shovel,
             env,
             arms,
             body: Body::new(),
@@ -392,8 +401,21 @@ impl Play {
             stride: self.stride,
             hold: None,
             hold_right: None,
+            clasp: false,
         };
         let free = !self.arms.busy();
+        if i.shovel {
+            if self.shovel.out {
+                self.shovel.stow(&mut self.snow);
+            } else if free && !self.arms.has() && !self.roller.on {
+                self.shovel.out = true;
+            }
+        }
+        if self.shovel.out {
+            let g = self.dig_with_shovel(dt, i);
+            (m.hold_right, m.hold, m.clasp) = (Some(g.right), Some(g.left), true);
+            return self.hands_follow(dt, m);
+        }
         if i.roll && free {
             self.toggle_roll();
         }
@@ -506,6 +528,36 @@ impl Play {
         let a = Vec3::new(f.x, 0.0, f.y);
         self.roller.hands(a)
     }
+    fn dig_with_shovel(&mut self, dt: f32, i: &Input) -> shovel::Grip {
+        let eye = self.eye();
+        let f2 = self.ahead_flat();
+        let f = Vec3::new(f2.x, 0.0, f2.y);
+        let dir = eye.q * Vec3::NEG_Z;
+        let vel = Vec3::new(self.body.vel.x, 0.0, self.body.vel.y);
+        let looks = [2.3f32, 3.6].map(|d| self.look(d).map(|h| (g3(h.p), h.built)));
+        let look = |d: f32| if d < 2.5 { looks[0] } else { looks[1] };
+        let mut heard = vec![];
+        let g = self.shovel.work(
+            &mut self.snow,
+            dt,
+            i.fire,
+            i.scoop,
+            eye.p,
+            f,
+            look,
+            dir,
+            vel,
+            &mut heard,
+        );
+        for h in heard {
+            self.events.push(match h {
+                shovel::Sound::Cut(a) => Event::Scoop(a),
+                shovel::Sound::Heave(a) => Event::Throw(a),
+                shovel::Sound::Lay(a) => Event::Pat(a),
+            });
+        }
+        g
+    }
     /// Straight ahead along the ground, as (x, z).
     fn ahead_flat(&self) -> Vec2 {
         let a = self.ahead();
@@ -569,6 +621,8 @@ impl Play {
             ball_seen: u32::MAX,
             roller: r.mesh(&none),
             roller_seen: u32::MAX,
+            shovel: r.mesh(&self.shovel.mesh),
+            heaps: self.shovel.heaps.iter().map(|m| r.mesh(m)).collect(),
             bricks: HashMap::new(),
             flying: HashMap::new(),
             spare: vec![],
@@ -659,6 +713,27 @@ impl Play {
                 cast: true,
                 show: true,
             });
+        }
+        // the shovel and its load
+        if self.shovel.out {
+            let sv = &self.shovel;
+            f.draws.push(Draw {
+                mesh: sh.shovel,
+                paint: Paint::Stuff,
+                mat: Mat::stuff(-1.0, Vec3::new(0.32, 0.34, 0.37), Vec3::new(0.36, 0.23, 0.12))
+                    .at(sv.p, sv.q, 1.0),
+                cast: true,
+                show: true,
+            });
+            if let Some(k) = sv.heap {
+                f.draws.push(Draw {
+                    mesh: sh.heaps[k],
+                    paint: Paint::Snow,
+                    mat: Mat::snow(0.27, 0.2, 1.0, 0.0).at(sv.load_at(), sv.q, 1.0),
+                    cast: true,
+                    show: true,
+                });
+            }
         }
         // a big ball being rolled
         if self.roller.on {
