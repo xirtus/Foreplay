@@ -369,6 +369,8 @@ def fixture(name):
         try:
             # A network of its own, removed afterwards: the big meshes do not pile up.
             GEO = hou.node("/obj").createNode("geo", "probe_" + name)
+            # Not drawn: inside the full program a redraw of a hidden window can stall a cook.
+            GEO.setDisplayFlag(False)
             for child in GEO.children():
                 child.destroy()
         except Exception as err:
@@ -447,6 +449,10 @@ except Exception as error:
     RESULTS["_meta"] = {"failed": reason(error)}
 RESULTS["_meta"]["timing"] = "median of up to 5 forced recooks of the node alone, inputs cached"
 RESULTS["_meta"]["seconds"] = {}
+if hou.isUIAvailable():
+    # Nothing is redrawn between cooks; every node is still cooked when it is measured.
+    hou.setUpdateMode(hou.updateMode.Manual)
+attempt(save)
 
 
 @fixture("primitives")
