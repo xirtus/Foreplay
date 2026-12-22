@@ -576,6 +576,7 @@ impl Soil {
     }
 
     /// Drops `spoil` (kg by horizon) on column `k` as it is; [`Soil::ease`] levels it out.
+    #[cfg(feature = "iguazu")]
     pub(crate) fn drop_on(&mut self, k: usize, spoil: &Spoil) {
         let a = self.cell * self.cell;
         for q in 0..LAYERS {
