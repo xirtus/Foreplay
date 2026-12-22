@@ -91,3 +91,24 @@ the older way, to compare.
 opens a window: click to look, W A S D to walk, Q and E lower and higher, hold the left button to
 lift a handful of mulch, Space moves the sun. `--frames N --shots DIR` runs without a window and
 prints times. Speed on a real graphics card is not measured yet.
+
+## Throwing soil
+
+With the `iguazu` feature, `throw::Throw` turns a dug `Spoil` into particles on the graphics card.
+Each crumb is one horizon's soil and knows its kilograms. Where it comes to rest its mass goes back
+into the field with `spill`, so the heap grows out of the crumbs that made it.
+
+```rust
+let mut throw = Throw::new(&dev, &queue, &soil, 1 << 16)?;
+let spoil = soil.dig(x, z, 0.12, 0.08);
+throw.particles.set_height_field(&dev, &queue, &ground(&soil))?;
+throw.fling(&queue, &mut soil, &spoil, Toss { from, velocity, spread: 0.08, crumbs: 5000 });
+// every frame
+throw.step(&queue, &mut encoder, dt);
+// after submitting; every few frames is enough
+throw.settle(&dev, &queue, &mut soil)?;
+```
+
+`soil.mass()` + `throw.in_flight()` + `throw.outside()` always adds up. `settle` waits for the
+graphics card, so for now it costs a stall each time it is called.
+`soilthrow` draws it: `cargo run --release -p foreplay-soil --features render,iguazu --bin soilthrow -- --shots DIR`.
