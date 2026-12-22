@@ -1861,6 +1861,7 @@ dependencies = [
  "bytemuck",
  "cosmic-text",
  "foreplay-ir",
+ "foreplay-quarry",
  "libm",
  "serde",
  "thiserror 2.0.21",
@@ -2370,6 +2371,7 @@ version = "1.1.0"
 dependencies = [
  "bytemuck",
  "foreplay-lattice",
+ "foreplay-quarry",
  "foreplay-tessera-scatter",
  "foreplay-wetness",
  "image",
