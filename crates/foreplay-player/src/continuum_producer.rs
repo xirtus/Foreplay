@@ -27,12 +27,12 @@ use std::path::Path;
 
 use bevy_math::Vec3;
 use foreplay_ir::{
-    CONTINUUM_RECIPE_SCHEMA, ContinuumCapability, ContinuumEmitterConfigValues, ContinuumRecipe,
+    ContinuumCapability, ContinuumEmitterConfigValues, ContinuumRecipe, CONTINUUM_RECIPE_SCHEMA,
 };
 use foreplay_render::continuum_vfx::ContinuumEmitterConfig;
 use foreplay_render::gpu_particles_advanced::{
-    AdvancedGpuParticle, AdvancedParticleSimInput, MAX_SUB_EMITTER_GENERATION, ParticleBurst,
-    RibbonTrailMesh, SubEmitterConfig,
+    AdvancedGpuParticle, AdvancedParticleSimInput, ParticleBurst, RibbonTrailMesh,
+    SubEmitterConfig, MAX_SUB_EMITTER_GENERATION,
 };
 use sha2::{Digest, Sha256};
 
@@ -107,7 +107,7 @@ pub fn continuum_recipe_emitter_config(recipe: &ContinuumRecipe) -> ContinuumEmi
 /// Convert a [`ContinuumRecipe`] into the immutable resident particle seed input.
 ///
 /// The splitmix64 draw order is the effect identity and matches the Wave D producer
-/// (`ContinuumRecipe::ember` produces the same seed sha256 `b6095cf…`). Only `gravity` and
+/// (`ContinuumRecipe::ember` produces the same seed sha256 `a4e89294…` on every platform). Only `gravity` and
 /// `damping` are carried by [`AdvancedParticleSimInput`]; the full force/collision block is
 /// available through [`continuum_recipe_emitter_config`]. The recipe is validated (including the
 /// producer's capability requirements) before any particles are built.
@@ -155,7 +155,8 @@ fn build_seed_input(recipe: &ContinuumRecipe) -> AdvancedParticleSimInput {
         let z = 2.0 * splitmix_unit(&mut state) - 1.0;
         let phi = std::f32::consts::TAU * splitmix_unit(&mut state);
         let rxy = (1.0 - z * z).max(0.0).sqrt();
-        let dir = Vec3::new(rxy * phi.cos(), z, rxy * phi.sin());
+        let (phi_sin, phi_cos) = det_sin_cos(phi);
+        let dir = Vec3::new(rxy * phi_cos, z, rxy * phi_sin);
 
         let shell = emitter.shell_radius_m
             * (1.0 - emitter.shell_jitter + 2.0 * emitter.shell_jitter * splitmix_unit(&mut state));
@@ -166,7 +167,8 @@ fn build_seed_input(recipe: &ContinuumRecipe) -> AdvancedParticleSimInput {
         let t1 = dir.cross(axis).normalize_or_zero();
         let t2 = dir.cross(t1);
         let ang = std::f32::consts::TAU * splitmix_unit(&mut state);
-        let tangent = t1 * ang.cos() + t2 * ang.sin();
+        let (ang_sin, ang_cos) = det_sin_cos(ang);
+        let tangent = t1 * ang_cos + t2 * ang_sin;
 
         let radial = lerp(
             emitter.radial_speed_mps[0],
@@ -389,7 +391,9 @@ impl ContinuumParticleProducer {
         let e = &self.recipe.emitter;
         let [lo, hi] = e.lifetime_s;
         if !(lo > 0.0 && hi >= lo && hi.is_finite()) {
-            return Err(format!("sustained emission: bad lifetime range [{lo}, {hi}]"));
+            return Err(format!(
+                "sustained emission: bad lifetime range [{lo}, {hi}]"
+            ));
         }
         let mean = 0.5 * (lo + hi);
         let jitter = (hi - lo) / (hi + lo);
@@ -556,10 +560,7 @@ impl ContinuumParticleProducer {
     /// ring; `2` permits `generation 0 -> 1 -> 2` cascade children. Validation runs before any
     /// mutation: an empty pool, a generation cap outside `1..=MAX_SUB_EMITTER_GENERATION`, or a
     /// pool end that overflows `u32` returns an error and leaves the producer unchanged.
-    pub fn set_sub_emitter(
-        &mut self,
-        sub_emitter: Option<SubEmitterConfig>,
-    ) -> Result<(), String> {
+    pub fn set_sub_emitter(&mut self, sub_emitter: Option<SubEmitterConfig>) -> Result<(), String> {
         let Some(sub) = sub_emitter else {
             self.seed.sub_emitter = None;
             // A sub-emitter change may alter the resident layout key (`resident_capacity`);
@@ -622,7 +623,10 @@ impl ContinuumParticleProducer {
                 if n > 0 {
                     let mut burst = sustain.template;
                     burst.count = n;
-                    burst.seed = self.recipe.seed.wrapping_add(frame_index.wrapping_mul(7_919));
+                    burst.seed = self
+                        .recipe
+                        .seed
+                        .wrapping_add(frame_index.wrapping_mul(7_919));
                     header.resident_bursts.push(burst);
                 }
             }
@@ -683,6 +687,47 @@ fn splitmix_unit(state: &mut u64) -> f32 {
     ((splitmix64(state) >> 40) as f32) / ((1u64 << 24) as f32)
 }
 
+/// Sine and cosine that give the same bits on every platform and build profile.
+///
+/// `f32::sin`/`cos` call the platform libm (Apple and glibc round differently, and debug and
+/// release builds can differ too), which made the authored seed differ between the Mac and Linux.
+/// This uses only `+ - * /` and `round` in `f64` (Rust never fuses or reorders them), reducing to
+/// `|r| <= pi/4` and summing Taylor terms well past `f32` precision before rounding to `f32`.
+fn det_sin_cos(x: f32) -> (f32, f32) {
+    const HALF_PI: f64 = std::f64::consts::FRAC_PI_2;
+    let xd = x as f64;
+    let k = (xd / HALF_PI).round();
+    let r = xd - k * HALF_PI;
+    let r2 = r * r;
+    // Horner forms of the Taylor series to r^17 / r^16 (error < 1e-17 for |r| <= pi/4).
+    let s = r
+        * (1.0
+            + r2 * (-1.0 / 6.0
+                + r2 * (1.0 / 120.0
+                    + r2 * (-1.0 / 5040.0
+                        + r2 * (1.0 / 362_880.0
+                            + r2 * (-1.0 / 39_916_800.0
+                                + r2 * (1.0 / 6_227_020_800.0
+                                    + r2 * (-1.0 / 1_307_674_368_000.0
+                                        + r2 * (1.0 / 355_687_428_096_000.0)))))))));
+    let c = 1.0
+        + r2 * (-1.0 / 2.0
+            + r2 * (1.0 / 24.0
+                + r2 * (-1.0 / 720.0
+                    + r2 * (1.0 / 40_320.0
+                        + r2 * (-1.0 / 3_628_800.0
+                            + r2 * (1.0 / 479_001_600.0
+                                + r2 * (-1.0 / 87_178_291_200.0
+                                    + r2 * (1.0 / 20_922_789_888_000.0))))))));
+    let (sin, cos) = match (k as i64).rem_euclid(4) {
+        0 => (s, c),
+        1 => (c, -s),
+        2 => (-s, -c),
+        _ => (-c, s),
+    };
+    (sin as f32, cos as f32)
+}
+
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
@@ -704,9 +749,23 @@ mod tests {
     /// The Wave D proof-local ember document, kept only for the compatibility-import test.
     const LEGACY_AUTHORED_EFFECT_JSON: &str =
         include_str!("../../../docs/design/continuum-persistent-runtime-v1/authored_effect.json");
-    /// Seed identity from the Wave D proof (must not change when the recipe source changes).
+    /// Seed identity (must not change when the recipe source changes). Since 12-22 the seed uses
+    /// `det_sin_cos`, so this is the same on every platform and profile; the older Mac-only
+    /// value `b6095cfa…` came from Apple libm sin/cos and never matched Linux.
     const EMBER_SEED_SHA256: &str =
-        "b6095cfaa277465f14e7df425f1b463f1828869921df06fbd478b16166e1552a";
+        "a4e89294e52682bf8a41c18be5fef56c38789a0fce18c4fa909e99f9aabce7b6";
+
+    #[test]
+    fn det_sin_cos_matches_libm_to_f32_precision_over_the_seed_range() {
+        let mut worst = 0.0f32;
+        for i in 0..=100_000u32 {
+            let x = std::f32::consts::TAU * (i as f32 / 100_000.0);
+            let (s, c) = det_sin_cos(x);
+            worst = worst.max((s - x.sin()).abs()).max((c - x.cos()).abs());
+        }
+        assert!(worst <= 2.5e-7, "worst error {worst}");
+        assert_eq!(det_sin_cos(0.0), (0.0, 1.0));
+    }
 
     #[test]
     fn embedded_ir_recipe_builds_the_same_deterministic_resident_seed() {
@@ -780,11 +839,18 @@ mod tests {
         assert_eq!(s.ring_capacity, 168_832);
         assert!((s.rate_per_second - 168_832.0 / 0.65).abs() < 1.0);
         assert_eq!(p.resident_capacity(), 168_832);
-        assert_eq!(p.seed_sha256(), seed_sha, "the authored seed itself is unchanged");
+        assert_eq!(
+            p.seed_sha256(),
+            seed_sha,
+            "the authored seed itself is unchanged"
+        );
 
         let seed = p.frame_input(Vec3::ZERO, 0).unwrap();
         assert_eq!(seed.particles.len(), 100_000);
-        assert!(seed.resident_bursts.is_empty(), "no burst rides the seed call");
+        assert!(
+            seed.resident_bursts.is_empty(),
+            "no burst rides the seed call"
+        );
         assert_eq!(seed.resident_capacity, 168_832);
         let mut total = 0u64;
         for f in 1..=60u32 {
@@ -798,9 +864,16 @@ mod tests {
             total += u64::from(b.count);
         }
         // One second of emission at dt = 1/60 equals the rate (to within one particle).
-        assert!((total as f64 - f64::from(s.rate_per_second)).abs() <= 1.0, "{total}");
+        assert!(
+            (total as f64 - f64::from(s.rate_per_second)).abs() <= 1.0,
+            "{total}"
+        );
         p.enable_sustained_emission(0).unwrap();
-        assert!(p.frame_input(Vec3::ZERO, 61).unwrap().resident_bursts.is_empty());
+        assert!(p
+            .frame_input(Vec3::ZERO, 61)
+            .unwrap()
+            .resident_bursts
+            .is_empty());
     }
 
     #[test]
