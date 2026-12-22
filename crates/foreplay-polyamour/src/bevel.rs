@@ -184,6 +184,8 @@ struct Curve {
     turn: f64,
     flip: bool,
     straight: bool,
+    /// Direction in which the surface leaves the corner across this side.
+    out: DVec3,
 }
 
 struct Shape<'a> {
@@ -766,6 +768,7 @@ pub fn bevel(
                     turn,
                     flip: (v > y) != params.flip_profile,
                     straight: false,
+                    out: u,
                 };
                 let side = ctx.side(curve, a, b);
                 profiles.insert((v, y), side.clone());
@@ -1034,6 +1037,115 @@ fn weld_stops(
     closed
 }
 
+/// True when all strips roll on one ball, which then gives the exact corner.
+fn one_sphere(sides: &[Side]) -> bool {
+    let ball = |c: &Curve| {
+        let o = c.center();
+        (o, c.p0.distance(o), c.p2.distance(o))
+    };
+    if sides
+        .iter()
+        .any(|s| s.curve.straight || s.curve.turn < 1e-3)
+    {
+        return false;
+    }
+    let (o, r, _) = ball(&sides[0].curve);
+    sides.iter().all(|s| {
+        let (c, a, b) = ball(&s.curve);
+        c.distance(o) < 1e-3 * r && (a - r).abs() < 1e-3 * r && (b - r).abs() < 1e-3 * r
+    })
+}
+
+/// Smooth fill between the strips: least bending with the border points fixed and the slope of
+/// each strip continued into the patch (one row of helper points beyond every side). Solved by
+/// conjugate gradients on the squared graph Laplacian.
+fn fair_patch(
+    sides: &[Side],
+    shape: &Shape,
+    links: &BTreeSet<(u32, u32)>,
+    start: &BTreeMap<u32, DVec3>,
+    step: f64,
+) -> Vec<(u32, DVec3)> {
+    let ids: Vec<u32> = start.keys().copied().collect();
+    let free = ids.len();
+    let mut row: BTreeMap<u32, usize> = ids.iter().enumerate().map(|(i, &p)| (p, i)).collect();
+    let mut fixed: Vec<DVec3> = Vec::new(); // border positions
+    let mut ghost: Vec<DVec3> = Vec::new(); // helper points summed per border point
+    let mut ghosts: Vec<f64> = Vec::new();
+    for s in sides {
+        let n = s.pts.len() - 1;
+        for (k, &p) in s.pts.iter().enumerate() {
+            let at = s.curve.eval(k as f64 / n as f64, shape);
+            let i = *row.entry(p).or_insert_with(|| {
+                fixed.push(at);
+                ghost.push(DVec3::ZERO);
+                ghosts.push(0.0);
+                free + fixed.len() - 1
+            });
+            if i >= free {
+                ghost[i - free] += at + s.curve.out * step;
+                ghosts[i - free] += 1.0;
+            }
+        }
+    }
+    let total = free + fixed.len();
+    let mut near: Vec<Vec<usize>> = vec![Vec::new(); total];
+    for (a, b) in links {
+        if let (Some(&a), Some(&b)) = (row.get(a), row.get(b)) {
+            near[a].push(b);
+            near[b].push(a);
+        }
+    }
+    let degree = |i: usize| near[i].len() as f64 + if i < free { 0.0 } else { ghosts[i - free] };
+    // Laplacian of a full vector, with or without the constant helper part
+    let lap = |x: &[DVec3], helpers: bool| -> Vec<DVec3> {
+        (0..total)
+            .map(|i| {
+                let mut s = near[i].iter().map(|&j| x[j]).sum::<DVec3>();
+                if helpers && i >= free {
+                    s += ghost[i - free];
+                }
+                s - x[i] * degree(i)
+            })
+            .collect()
+    };
+    let mut x: Vec<DVec3> = ids.iter().map(|p| start[p]).chain(fixed).collect();
+    let normal = |y: &[DVec3]| -> Vec<DVec3> {
+        let mut z = lap(y, false);
+        for v in &mut z[free..] {
+            *v = DVec3::ZERO;
+        }
+        z
+    };
+    let mut r: Vec<DVec3> = normal(&lap(&x, true)).iter().map(|v| -*v).collect();
+    let mut d = r.clone();
+    let dot = |a: &[DVec3], b: &[DVec3]| a.iter().zip(b).map(|(p, q)| p.dot(*q)).sum::<f64>();
+    let mut rr = dot(&r, &r);
+    let goal = rr * 1e-16;
+    for _ in 0..(3 * free).min(400) {
+        if rr <= goal || rr <= 0.0 {
+            break;
+        }
+        let q = normal(&lap(&d, false));
+        let dq = dot(&d, &q);
+        if dq <= 0.0 {
+            break;
+        }
+        let a = rr / dq;
+        for i in 0..free {
+            x[i] += d[i] * a;
+            r[i] -= q[i] * a;
+        }
+        let next = dot(&r, &r);
+        let b = next / rr;
+        rr = next;
+        for i in 0..free {
+            d[i] = r[i] + d[i] * b;
+        }
+    }
+    ids.into_iter().zip(x).collect()
+}
+
 /// A new face: `(point, vertex weights, normal)` per corner.
 struct Patch {
     corners: Vec<(u32, Blend, DVec3)>,
@@ -1262,6 +1374,7 @@ impl CornerCtx<'_, '_> {
                 turn: 0.0,
                 flip: false,
                 straight: true,
+                out: self.chord_out(pa, pb, a.normal, &corner),
             };
             let filler = self.side(line, &a, &b);
             if ch.pts.len() == 2 {
@@ -1285,6 +1398,13 @@ impl CornerCtx<'_, '_> {
             all.push(filler);
         }
         self.grid(&all, &corner, prim, &own);
+    }
+
+    /// Direction across a straight patch side, inside the face and away from the patch.
+    fn chord_out(&self, a: DVec3, b: DVec3, face: DVec3, corner: &[Placed]) -> DVec3 {
+        let d = face.cross(b - a).normalize_or_zero();
+        let inner = corner.iter().map(|c| self.pos(c.pt)).sum::<DVec3>() / corner.len() as f64;
+        if d.dot(inner - a) > 0.0 { -d } else { d }
     }
 
     fn mix_vtx(&self, items: &[(f64, &Blend)]) -> Blend {
@@ -1430,6 +1550,45 @@ impl CornerCtx<'_, '_> {
                     };
                     id.insert((i, s, t), p);
                 }
+            }
+        }
+        if rolling && n >= 2 && !one_sphere(sides) {
+            let mut base: BTreeMap<u32, DVec3> = BTreeMap::new();
+            for (&(i, s, t), &p) in &id {
+                if s > 0 && t > 0 {
+                    let (u, w) = (s as f64 / half, t as f64 / half);
+                    base.entry(p)
+                        .or_insert_with(|| coons(i, u, w, &flat, &flat_mids, flat_center));
+                }
+            }
+            let start: BTreeMap<u32, DVec3> = base.keys().map(|&p| (p, self.pos(p))).collect();
+            let reach = mids.iter().map(|q| q.distance(center)).sum::<f64>() / ns as f64;
+            let mut links: BTreeSet<(u32, u32)> = BTreeSet::new();
+            let mut link = |a: u32, b: u32| {
+                links.insert((a.min(b), a.max(b)));
+            };
+            for i in 0..ns {
+                for s in 0..=m {
+                    for t in 0..=m {
+                        if s < m {
+                            link(id[&(i, s, t)], id[&(i, s + 1, t)]);
+                        }
+                        if t < m {
+                            link(id[&(i, s, t)], id[&(i, s, t + 1)]);
+                        }
+                    }
+                }
+                if n % 2 == 1 {
+                    for t in 0..=m {
+                        link(id[&(i, m, t)], id[&((i + 1) % ns, t, m)]);
+                    }
+                }
+            }
+            let fair = fair_patch(sides, &shape, &links, &start, reach / half);
+            for (p, q) in fair {
+                let b = base[&p];
+                self.build.pts[p as usize].pos =
+                    Some((b + (q - b) * self.shape.convexity).as_vec3());
             }
         }
         let c = |this: &Self, i: usize, s: usize, t: usize| {
@@ -1961,6 +2120,41 @@ mod tests {
         }
     }
 
+    /// Largest turn between neighbouring faces, degrees.
+    fn roughest_edge(g: &GeoDetail) -> f32 {
+        let polys = collect_polys(g);
+        let n: Vec<Vec3> = polys
+            .iter()
+            .map(|p| newell_pos(&pts_of(g, p)).normalize())
+            .collect();
+        let he = half_edges(&polys);
+        he.iter()
+            .filter_map(|(&(a, b), u)| he.get(&(b, a)).map(|w| n[u[0].0].dot(n[w[0].0])))
+            .map(|c| c.clamp(-1.0, 1.0).acos().to_degrees())
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn uneven_corners_stay_smooth() {
+        // a sheared, tapered box has eight different corners
+        let mut g = cube();
+        for p in 0..8 {
+            let q = g.point_position(p);
+            let k = 1.0 + 0.35 * q.y;
+            g.set_point_position(p, Vec3::new(q.x * k + 0.3 * q.y, q.y, q.z * k - 0.2 * q.x));
+        }
+        let before = roughest_edge(&g);
+        for (n, limit) in [(4, 40.0), (8, 22.0), (12, 16.0)] {
+            let (out, _) = cook(&g, &with(0.12, n));
+            watertight(&out, "uneven");
+            let r = roughest_edge(&out);
+            assert!(
+                r < limit,
+                "{n} rows: {r} deg between faces (source {before})"
+            );
+        }
+    }
+
     #[test]
     fn cylinder_and_reflex_corners() {
         let g = GeoDetail::from_polymesh(&primitive_cylinder(0.5, 1.0, 24));
@@ -1987,6 +2181,9 @@ mod tests {
         }
         g.rebuild_edge_table();
         assert!((volume(&g) - 3.0).abs() < 1e-5);
+        // two convex edges and one concave edge meet at the inner corners
+        let rough = [4, 8, 16].map(|n| roughest_edge(&cook(&g, &with(0.1, n)).0));
+        assert!(rough[1] < 30.0 && rough[2] < 21.0, "{rough:?}");
         for n in 1..=5 {
             let (out, r) = cook(&g, &with(0.1, n));
             watertight(&out, "L");

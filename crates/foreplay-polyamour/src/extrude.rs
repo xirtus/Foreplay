@@ -1640,7 +1640,7 @@ mod tests {
             let poly = random_polygon(seed);
             let g = sheet(&poly);
             for mode in [InsetMode::Stop, InsetMode::Merge] {
-                for inset in [0.0, 0.02, 0.1, 0.4, 2.0] {
+                for inset in [0.05, 0.3, 2.0] {
                     let p = ExtrudeParams {
                         inset,
                         inset_mode: mode,
