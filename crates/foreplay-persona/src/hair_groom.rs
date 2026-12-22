@@ -2911,8 +2911,148 @@ impl HairVolumeVoxelGrid {
     }
 }
 
+/// Densifies hero hair with interpolated micro-strands so the crown and the
+/// part line read as a full head of hair instead of showing scalp.
+///
+/// Each guide keeps its place and gains `factor - 1` children. A child is
+/// interpolated between its guide and one of the guide's three nearest
+/// neighbours (by root), so it follows the groom, then gets a small sideways
+/// offset that is zero at the root and grows to `spread_m` at the tip, so the
+/// children fan into the gaps instead of stacking on the guide. Children are
+/// slightly finer than guides and vary a little in tint.
+///
+/// The output is grouped: guide `i` is at index `i * factor`, followed by its
+/// children, so per-guide data (side signs, colliders) maps as `out / factor`.
+#[must_use]
+pub fn densify_hero_strands(
+    guides: &[HairStrand],
+    factor: usize,
+    spread_m: f32,
+    seed: u64,
+) -> Vec<HairStrand> {
+    let factor = factor.max(1);
+    if factor == 1 || guides.len() < 2 {
+        return guides.to_vec();
+    }
+    let mut state = seed ^ 0x9E37_79B9_7F4A_7C15;
+    let mut rnd = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let mut out = Vec::with_capacity(guides.len() * factor);
+    for (i, g) in guides.iter().enumerate() {
+        out.push(g.clone());
+        // Three nearest neighbours by root distance.
+        let mut near: [(usize, f32); 3] = [(i, f32::INFINITY); 3];
+        for (j, o) in guides.iter().enumerate() {
+            if j == i {
+                continue;
+            }
+            let d = g.root_pos.distance_squared(o.root_pos);
+            if d < near[2].1 {
+                near[2] = (j, d);
+                near.sort_by(|a, b| a.1.total_cmp(&b.1));
+            }
+        }
+        let n_pts = g.control_points.len();
+        for _ in 1..factor {
+            let pick = near[((rnd() * 3.0) as usize).min(2)].0;
+            let o = &guides[pick];
+            // Mix mostly toward the guide so children stay inside its lock.
+            let t = 0.15 + 0.55 * rnd();
+            let root = g.root_pos.lerp(o.root_pos, t);
+            let normal = g.root_normal.lerp(o.root_normal, t).normalize_or(g.root_normal);
+            let side = {
+                let tangent = g
+                    .control_points
+                    .first()
+                    .map(|&p| (p - g.root_pos).normalize_or(Vec3::NEG_Y))
+                    .unwrap_or(Vec3::NEG_Y);
+                let a = tangent.cross(normal).normalize_or(Vec3::X);
+                let ang = (rnd() - 0.5) * std::f32::consts::PI;
+                (a * ang.cos() + normal * (0.35 * ang.sin())).normalize_or(a)
+            };
+            let spread = spread_m * (0.4 + 0.6 * rnd());
+            let o_pts = &o.control_points;
+            let mut pts = Vec::with_capacity(n_pts);
+            for k in 0..n_pts {
+                let u = (k + 1) as f32 / n_pts as f32;
+                let ok = if o_pts.is_empty() {
+                    g.control_points[k]
+                } else {
+                    // Resample the neighbour at the same arc fraction.
+                    let f = u * (o_pts.len() as f32) - 1.0;
+                    if f <= 0.0 {
+                        o.root_pos.lerp(o_pts[0], (f + 1.0).clamp(0.0, 1.0))
+                    } else {
+                        let a = (f.floor() as usize).min(o_pts.len() - 1);
+                        let b = (a + 1).min(o_pts.len() - 1);
+                        o_pts[a].lerp(o_pts[b], f - f.floor())
+                    }
+                };
+                // Express the neighbour relative to its own root so the child
+                // keeps the guide's shape, not the neighbour's position.
+                let g_rel = g.control_points[k] - g.root_pos;
+                let o_rel = ok - o.root_pos;
+                let fan = side * (spread * u * u);
+                pts.push(root + g_rel.lerp(o_rel, t) + fan);
+            }
+            let widths = g.widths.iter().map(|w| w * (0.78 + 0.12 * rnd())).collect();
+            let tint = g.tint * (0.94 + 0.12 * rnd());
+            out.push(HairStrand {
+                root_pos: root,
+                root_normal: normal,
+                control_points: pts,
+                widths,
+                tint,
+            });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn densify_hero_strands_fills_gaps_and_keeps_roots_on_the_groom() {
+        let guides: Vec<HairStrand> = (0..12)
+            .map(|i| {
+                let a = i as f32 * 0.5;
+                let root = Vec3::new(a.cos() * 0.08, 1.70, a.sin() * 0.08);
+                HairStrand {
+                    root_pos: root,
+                    root_normal: Vec3::Y,
+                    control_points: (1..=6)
+                        .map(|k| root + Vec3::new(0.0, -0.03 * k as f32, 0.0))
+                        .collect(),
+                    widths: vec![0.0003; 7],
+                    tint: Vec3::new(0.4, 0.2, 0.1),
+                }
+            })
+            .collect();
+        let dense = densify_hero_strands(&guides, 5, 0.004, 7);
+        assert_eq!(dense.len(), guides.len() * 5);
+        for (i, s) in dense.iter().enumerate() {
+            let g = &guides[i / 5];
+            assert_eq!(s.control_points.len(), g.control_points.len());
+            assert!(s.root_pos.is_finite() && s.control_points.iter().all(|p| p.is_finite()));
+            // Children root between the guide and a near neighbour (within ~6 cm here).
+            assert!(s.root_pos.distance(g.root_pos) < 0.07);
+            // Tips fan out at most the spread plus the neighbour blend.
+            let tip_off = (*s.control_points.last().unwrap() - s.root_pos)
+                - (*g.control_points.last().unwrap() - g.root_pos);
+            assert!(tip_off.length() < 0.0045, "tip offset {}", tip_off.length());
+            if i % 5 == 0 {
+                assert_eq!(s.root_pos, g.root_pos, "guides keep their place");
+            }
+        }
+        // More distinct roots means less scalp between them.
+        assert!(densify_hero_strands(&guides, 1, 0.004, 7).len() == guides.len());
+    }
+
     use super::*;
 
     fn sample_strand() -> HairStrand {

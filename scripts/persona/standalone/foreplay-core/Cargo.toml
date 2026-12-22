@@ -1,0 +1,8 @@
+[package]
+name = "foreplay-core"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+bevy_math = { workspace = true, features = ["serialize"] }
+serde = { workspace = true }
+thiserror = { workspace = true }
