@@ -324,7 +324,8 @@ fn sun_at(p: vec3f, n: vec3f, turn: f32) -> f32 {
     return lit / 9.0;
 }
 
-fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
+fn scatter_gbuffer(s: ScatterSurface, smooth_n: vec3f) -> GBufferOut {
+    let side = cross(dpdx(s.world_pos), dpdy(s.world_pos));
     SUN = env.sun.xyz; SUN_COL = env.sun_col.xyz; DRIFT = env.sun.w;
     if (s.material == 6u && s.sat > 0.02) {
         // a loose pane lets the picture behind it through: it is drawn in one sample of four
@@ -336,7 +337,13 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     let cam = frame.cam_pos_proj_scale.xyz;
     let dist = distance(cam, s.world_pos);
     let v = (cam - s.world_pos) / dist;
-    let k = look(s, n0, v, dist);
+    // loose stone blocks show their flat faces, whatever the detail they are drawn at
+    var facet = smooth_n;
+    if (s.material == 3u && s.sat > 0.001 && dot(side, side) > 0.0) {
+        facet = normalize(mix(smooth_n, normalize(side) * sign(dot(side, v)), min(s.sat * 2.0, 1.0)));
+    }
+    let n0 = facet;
+    let k = look(s, facet, v, dist);
     let n = k.n;
     let p = s.world_pos;
     let turn = 6.2831853 * h3(vec3i(floor(p * 1931.0)));

@@ -45,6 +45,8 @@ pub struct Piece {
     pub clock: usize,
     pub glass: bool,
     pub core: bool,
+    /// A stone block: its smooth far shape gets flat faces while it is loose.
+    pub block: bool,
 }
 
 fn smooth(x: f32) -> f32 {
@@ -71,7 +73,7 @@ pub fn hide(i: &mut ScatterInstance) {
 impl Piece {
     pub fn still(home: ScatterInstance) -> Self {
         let mid = Vec3::new(home.m[0][3], home.m[1][3], home.m[2][3]);
-        Self { home, mid, how: Move::Still, start: 0.0, takes: 1.0, apart: Vec3::ZERO, clock: 0, glass: false, core: false }
+        Self { home, mid, how: Move::Still, start: 0.0, takes: 1.0, apart: Vec3::ZERO, clock: 0, glass: false, core: false, block: false }
     }
 
     /// Where it is at house time `clock`. `pace` is how fast the clock runs against the film,
@@ -94,6 +96,9 @@ impl Piece {
         };
         if self.glass {
             o.sat = open.max(1.0 - smooth(p * 1.4 - 0.4));
+        }
+        if self.block {
+            o.sat = if matches!(self.how, Move::Fly { .. }) { 1.0 - smooth(p) } else { 0.0 };
         }
         match self.how {
             Move::Hidden => hide(&mut o),
@@ -247,7 +252,7 @@ pub fn house(s: &mut Scene, range: std::ops::Range<usize>, c: &House, clock: usi
         let rise = |over: f32| (top - 0.9) * spread + over;
         let chimney = |y: f32| 7.8 + (y - top - 1.3) / 3.9 * 1.6;
         let slating = |y: f32| (y - roof.0) / (roof.1 - roof.0).max(0.1);
-        let mut q = Piece { home: it, mid, how: Move::Still, start: 0.0, takes: FLIGHT, apart: Vec3::ZERO, clock, glass: material == mat::GLASS, core: false };
+        let mut q = Piece { home: it, mid, how: Move::Still, start: 0.0, takes: FLIGHT, apart: Vec3::ZERO, clock, glass: material == mat::GLASS, core: false, block: part == Part::BaseStone };
         let slide = |from: [f32; 3], swing: f32| Move::Slide { from: from.into(), swing };
         let grow = |x: f32, y: f32, z: f32| Move::Grow { base: Vec3::new(x0, y, 0.0), axes: Vec3::new(x, 0.0, z) };
         let mortar = |y: f32| match part {
@@ -429,7 +434,7 @@ pub fn house(s: &mut Scene, range: std::ops::Range<usize>, c: &House, clock: usi
         let pile = |x: f32, z: f32, n: [usize; 3], slot: [f32; 3]| Pile { at: Vec3::new(x0 + x, lie(x0 + x) - 0.02, z), n, slot: slot.into() };
         [
             vec![pile(0.35, 2.15, [5, 9, 6], [0.235, 0.0765, 0.114]), pile(2.0, 2.3, [5, 10, 6], [0.235, 0.0765, 0.114]), pile(w - 1.6, 2.2, [5, 9, 6], [0.235, 0.0765, 0.114])],
-            vec![pile(w - 3.3, 2.15, [2, 5, 5], [0.63, 0.31, 0.16])],
+            vec![pile(w - 3.4, 2.1, [2, 8, 3], [0.62, 0.143, 0.31])],
             vec![pile(0.5, 3.35, [4, 26, 1], [0.30, 0.018, 0.5]), pile(w - 1.5, 3.4, [4, 26, 1], [0.30, 0.018, 0.5])],
         ]
     };
