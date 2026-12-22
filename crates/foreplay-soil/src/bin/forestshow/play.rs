@@ -92,7 +92,7 @@ fn ball(r: &mut Rng) -> Vec3 {
 }
 fn chunk(r: &mut Rng, set: &std::ops::Range<u32>, at: Vec3, size: f32, a: f32, sat: f32) -> Piece {
     let d = r.dir();
-    let turn = Mat3::from_axis_angle(Vec3::new(d.x, d.y, d.z), r.f() * 6.28);
+    let turn = Mat3::from_axis_angle(Vec3::new(d.x, d.y, d.z), r.f() * std::f32::consts::TAU);
     let m =
         Mat4::from_translation(at) * Mat4::from_mat3(turn) * Mat4::from_scale(Vec3::splat(size));
     Piece {

@@ -11,6 +11,7 @@
 //! (what is held, falls or stands clear of the ground), and the floor remembers its own sky light:
 //! baked when it changes, only around the change if you say where, and read back with no depth
 //! map for it. The sky depth maps then draw the loose pieces alone.
+use crate::clock::{self, Clock};
 use crate::pieces::{DEPTH, Frame, M4, RANGE, SkyDir, clear_depth, frame, mul, ortho, sky_dir};
 use crate::render::{Failure, Shot};
 use crate::shapes::{Kind, Mesh};
@@ -132,6 +133,7 @@ pub struct LiveFloor {
     count: u32,
     stale: bool,
     blend: Blend,
+    clock: Option<Clock>,
     /// Sky directions to renew before the ring is right again, and how many a change renews.
     sky_due: u32,
     sky_turn: u32,
@@ -415,6 +417,7 @@ impl LiveFloor {
             count: 0,
             stale: true,
             blend: Blend::Cut,
+            clock: None,
             sky_due: SKIES,
             sky_turn: 0,
             renew: 1,
@@ -610,6 +613,7 @@ impl LiveFloor {
                 1.0,
                 map,
                 false,
+                None,
             );
             queue.submit([enc.finish()]);
         }
@@ -691,6 +695,9 @@ impl LiveFloor {
     /// # Panics
     /// If Tessera scatter refuses pieces it took before.
     pub fn draw(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, shot: &Shot) -> &wgpu::Texture {
+        if self.count == 0 {
+            self.clock = Clock::new(dev, queue);
+        }
         let size = (shot.width.max(1), shot.height.max(1));
         if self.screen.as_ref().is_none_or(|s| s.size != size) {
             self.screen = Some(self.screen(dev, size));
@@ -766,6 +773,7 @@ impl LiveFloor {
                 1.0,
                 &self.sky_layers[i as usize],
                 false,
+                self.clock.as_ref().and_then(|c| c.render(clock::SKY)),
             );
             queue.submit([enc.finish()]);
         }
@@ -789,6 +797,7 @@ impl LiveFloor {
                         1.0,
                         &map,
                         false,
+                        self.clock.as_ref().and_then(|c| c.render(clock::SUN)),
                     );
                     queue.submit([enc.finish()]);
                     enc = dev.create_command_encoder(&Default::default());
@@ -816,6 +825,7 @@ impl LiveFloor {
                 1.0,
                 &self.sun_map,
                 over,
+                self.clock.as_ref().and_then(|c| c.render(clock::SUN)),
             );
         }
 
@@ -855,6 +865,7 @@ impl LiveFloor {
             let g = &screen.gbuffer;
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("soil surface"),
+                timestamp_writes: self.clock.as_ref().and_then(|c| c.render(clock::SHAPES)),
                 color_attachments: &[colour(&g[0]), colour(&g[1]), colour(&g[2])],
                 depth_stencil_attachment: Some(clear_depth(&screen.depth)),
                 ..Default::default()
@@ -868,21 +879,34 @@ impl LiveFloor {
                 &self.lit.get_bind_group_layout(1),
                 &[(0, self.live_buf.as_entire_binding())],
             );
-            let mut pass = enc.begin_compute_pass(&Default::default());
+            let step = |enc: &mut wgpu::CommandEncoder, step| {
+                enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some(clock::STEPS[step]),
+                    timestamp_writes: self.clock.as_ref().and_then(|c| c.compute(step)),
+                })
+                .forget_lifetime()
+            };
             let (x, y) = (size.0.div_ceil(8), size.1.div_ceil(8));
+            let mut pass = step(&mut enc, clock::LIGHT);
             pass.set_pipeline(&self.lit);
             pass.set_bind_group(0, &self.groups[0], &[]);
             pass.set_bind_group(1, &live, &[]);
             pass.set_bind_group(2, &screen.lit, &[]);
             pass.set_bind_group(3, &self.memory.read, &[]);
             pass.dispatch_workgroups(x, y, 1);
+            drop(pass);
+            let mut pass = step(&mut enc, clock::BLENDING);
             pass.set_pipeline(&self.resolve);
             pass.set_bind_group(0, &self.groups[1], &[]);
             pass.set_bind_group(1, &self.groups[2], &[]);
             pass.set_bind_group(2, &screen.resolve[(self.count % 2) as usize], &[]);
             pass.dispatch_workgroups(x, y, 1);
         }
+        let asked = self.clock.as_mut().and_then(|c| c.finish(&mut enc));
         queue.submit([enc.finish()]);
+        if let Some(c) = &mut self.clock {
+            c.collect(dev, asked);
+        }
         self.before = Some((clip, sun));
         self.count = self.count.wrapping_add(1);
         self.stale = false;
@@ -900,7 +924,18 @@ impl LiveFloor {
         self.screen.as_ref().map(|s| &s.picture)
     }
 
-    /// Pieces and triangles drawn last frame: seen, in the sun's map, in one sky map. Waits
+    /// What to ask a device for so that [`Self::times`] has something to say.
+    pub fn features(adapter: &wgpu::Adapter) -> wgpu::Features {
+        adapter.features() & wgpu::Features::TIMESTAMP_QUERY
+    }
+
+    /// Mean milliseconds a frame the graphics card spent on each step ([`clock::STEPS`]) since
+    /// the last call, and over how many frames; None if it gave no sound numbers.
+    pub fn times(&mut self) -> Option<([f32; clock::STEPS.len()], u32)> {
+        self.clock.as_mut()?.ms()
+    }
+
+    /// Pieces and triangles drawn last frame: seen, moving in the sun's map, in one sky map. Waits
     /// for the graphics card; for tools.
     pub fn drawn(
         &self,
@@ -910,7 +945,7 @@ impl LiveFloor {
     ) -> [(u64, u64); 3] {
         [0, SUN_VIEW, SKY_VIEW].map(|view| {
             let mut sum = (0, 0);
-            let from = if view == SKY_VIEW && self.memory.on {
+            let from = if view != 0 && self.memory.on {
                 &self.aside
             } else {
                 &self.scatter
@@ -947,10 +982,12 @@ fn light_map(
     map: &wgpu::TextureView,
     // draw over what the map holds
     over: bool,
+    stamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
 ) {
     scatter.encode_cull_view(queue, enc, view, from, coarser);
     let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("soil light map"),
+        timestamp_writes: stamps,
         depth_stencil_attachment: Some(if over {
             wgpu::RenderPassDepthStencilAttachment {
                 depth_ops: Some(wgpu::Operations {
