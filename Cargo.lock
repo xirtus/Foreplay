@@ -1852,6 +1852,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-caves"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "foreplay-quarry",
+ "image",
+ "libm",
+ "naga",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-core"
 version = "1.1.0"
 dependencies = [
@@ -1860,9 +1874,11 @@ dependencies = [
  "bevy_reflect",
  "bytemuck",
  "cosmic-text",
+ "foreplay-caves",
  "foreplay-ir",
  "foreplay-quarry",
  "libm",
+ "rayon",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -1945,6 +1961,7 @@ dependencies = [
  "bytemuck",
  "foreplay-audio",
  "foreplay-core",
+ "foreplay-ground",
  "foreplay-ir",
  "gilrs",
  "image",
@@ -2461,9 +2478,11 @@ dependencies = [
 name = "foreplay-tessera-scatter"
 version = "1.1.0"
 dependencies = [
+ "bevy_math",
  "bytemuck",
  "foreplay-ground",
  "foreplay-iguazu",
+ "foreplay-polyamour",
  "foreplay-quarry",
  "image",
  "pollster",

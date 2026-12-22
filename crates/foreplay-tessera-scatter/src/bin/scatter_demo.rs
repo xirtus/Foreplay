@@ -366,6 +366,7 @@ fn main() -> Res<()> {
         mapped_at_creation: false,
     });
 
+    let mut wind = Wind { velocity: [0.8 * a.wind, -0.6 * a.wind], gusts: 0.9, ..Wind::default() };
     let mut report = Vec::new();
     for f in 0..a.frames {
         let t = if a.frames == 1 { a.at } else { f as f32 / (a.frames - 1) as f32 };
@@ -395,7 +396,8 @@ fn main() -> Res<()> {
         };
         demo_scene::visit(&mut map, steps, hole, heap);
         let sent = sc.update_ground(&queue, &map);
-        sc.set_wind(Wind { velocity: [0.8 * a.wind, -0.6 * a.wind], time, gusts: 0.9 });
+        sc.set_wind(wind);
+        wind.advance(1.0 / 15.0);
 
         let start = Instant::now();
         let mut enc = device.create_command_encoder(&Default::default());

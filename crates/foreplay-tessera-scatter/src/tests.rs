@@ -475,7 +475,7 @@ fn plants_and_litter_answer_the_ground_map() {
     // the wind widens what may come into view, on both sides alike
     let sway = demo_scene::sways();
     sc.set_sway(&queue, &sway).expect("sway");
-    sc.set_wind(Wind { velocity: [4.0, 1.0], time: 3.0, gusts: 1.0 });
+    sc.set_wind(Wind { velocity: [4.0, 1.0], time: 3.0, gusts: 1.0, drift: [12.0, 3.0] });
     let mut enc = device.create_command_encoder(&Default::default());
     sc.encode_cull(&queue, &mut enc, &cam, &crate::ScatterLight::default());
     queue.submit([enc.finish()]);
@@ -589,7 +589,7 @@ fn the_wind_bends_what_grows_and_leaves_its_foot_and_what_is_trodden() {
     let calm = shoot(&sc);
     assert!(there(&calm, -0.95, 0.9) && !there(&calm, 1.06, 0.7));
     for time in [0.0, 0.4, 1.7] {
-        sc.set_wind(Wind { velocity: [5.0, 0.0], time, gusts: 0.0 });
+        sc.set_wind(Wind { velocity: [5.0, 0.0], time, ..Wind::default() });
         let blown = shoot(&sc);
         assert!(!there(&blown, -0.95, 0.9) && there(&blown, 1.06, 0.7), "its top leans downwind at {time} s");
         assert!(there(&blown, -0.88, 0.04) && !there(&blown, 1.06, 0.04), "its foot stays at {time} s");
@@ -600,4 +600,60 @@ fn the_wind_bends_what_grows_and_leaves_its_foot_and_what_is_trodden() {
     let blown = shoot(&sc);
     sc.set_wind(Wind::default());
     assert!(blown == shoot(&sc), "what is trodden lies still");
+}
+
+#[test]
+fn the_gpu_feels_the_same_gusts_as_the_cpu() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        assert!(std::env::var_os("TESSERA_REQUIRE_GPU").is_none(), "no graphics adapter found");
+        return;
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    // x, z and how wide the thing is that feels the gust; the answer comes back in w
+    let asked: Vec<[f32; 4]> = (0..512).map(|k| [(k % 32) as f32 * 1.37 - 20.0, (k / 32) as f32 * 2.11 - 15.0, [0.0, 0.3, 3.0, 9.0][k % 4], 0.0]).collect();
+    let src = format!(
+        "{}\n@group(0) @binding(0) var<storage, read_write> asked: array<vec4f>;
+        @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {{
+            let a = asked[id.x];
+            asked[id.x].w = wind_gust(a.xy, vec2f(123.25, -61.5), 0.9, a.z);
+        }}",
+        foreplay_ground::WIND_WGSL
+    );
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(src.into()) });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module: &module,
+        entry_point: Some("main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let size = (asked.len() * 16) as u64;
+    let buffer = |usage| device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage, mapped_at_creation: false });
+    let work = buffer(wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST);
+    let back = buffer(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
+    queue.write_buffer(&work, 0, bytemuck::cast_slice(&asked));
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: work.as_entire_binding() }],
+    });
+    let mut enc = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind, &[]);
+        pass.dispatch_workgroups(asked.len() as u32 / 64, 1, 1);
+    }
+    enc.copy_buffer_to_buffer(&work, 0, &back, 0, size);
+    queue.submit([enc.finish()]);
+    back.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+    let data = back.slice(..).get_mapped_range().expect("read back");
+    let answers: &[[f32; 4]] = bytemuck::cast_slice(&data);
+    for a in answers {
+        let cpu = foreplay_ground::gust([a[0], a[1]], [123.25, -61.5], 0.9, a[2]);
+        assert!((a[3] - cpu).abs() < 1e-3, "at {a:?} the CPU says {cpu}");
+    }
 }
