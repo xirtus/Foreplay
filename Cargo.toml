@@ -21,6 +21,7 @@ members = [
     "crates/foreplay-lattice",
     "crates/foreplay-snow",
     "crates/foreplay-sand",
+    "crates/foreplay-raindrops",
     "crates/foreplay-physics",
     "crates/foreplay-audio",
     "crates/foreplay-net",
