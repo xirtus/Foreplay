@@ -14,10 +14,7 @@ use bevy_math::{Mat3, Mat4, Vec3};
 /// workspace.
 pub fn path() -> std::path::PathBuf {
     std::env::var_os("FOREPLAY_SNOW_BODY").map_or_else(
-        || {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../assets/snow/body.grig")
-        },
+        || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/snow/body.grig"),
         Into::into,
     )
 }
@@ -262,7 +259,9 @@ pub fn dress(g: &Grig, seg: &[(Vec3, Vec3); 13]) -> Option<(Mesh, Skin)> {
                 n[*i as usize] += f;
             }
         }
-        n.iter().map(|v| v.normalize_or(Vec3::Y)).collect::<Vec<_>>()
+        n.iter()
+            .map(|v| v.normalize_or(Vec3::Y))
+            .collect::<Vec<_>>()
     };
     let n0 = normals(&pos);
     for k in 0..nv {
@@ -280,8 +279,7 @@ pub fn dress(g: &Grig, seg: &[(Vec3, Vec3); 13]) -> Option<(Mesh, Skin)> {
     let mut m = Mesh::default();
     for k in 0..nv {
         let (p, n) = (pos[k], n1[k]);
-        m.v
-            .extend_from_slice(&[p.x, p.y, p.z, n.x, n.y, n.z, ids[k] as f32, 0.0]);
+        m.v.extend_from_slice(&[p.x, p.y, p.z, n.x, n.y, n.z, ids[k] as f32, 0.0]);
     }
     for t in &g.tris {
         if t.iter().any(|&i| hidden[i as usize]) {
@@ -303,8 +301,14 @@ mod tests {
         let (m, skin) = super::dress(&g, &seg).expect("the joints are all there");
         assert_eq!(m.v.len() / 8, skin.len());
         let ys: Vec<f32> = m.v.chunks(8).map(|v| v[1]).collect();
-        let (lo, hi) = ys.iter().fold((9f32, -9f32), |a, y| (a.0.min(*y), a.1.max(*y)));
-        eprintln!("{} verts {} tris, y {lo:.3}..{hi:.3}", ys.len(), m.i.len() / 3);
+        let (lo, hi) = ys
+            .iter()
+            .fold((9f32, -9f32), |a, y| (a.0.min(*y), a.1.max(*y)));
+        eprintln!(
+            "{} verts {} tris, y {lo:.3}..{hi:.3}",
+            ys.len(),
+            m.i.len() / 3
+        );
         assert!(hi > 1.7 && hi < 1.9 && lo < 0.2, "{lo} {hi}");
     }
 }

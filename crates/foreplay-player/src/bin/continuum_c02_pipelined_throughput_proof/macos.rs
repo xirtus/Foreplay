@@ -56,9 +56,7 @@
 //!     cargo run --release -p foreplay-player --bin continuum_c02_pipelined_throughput_proof -- \
 //!       --out docs/design/continuum-c02-pipelined-throughput-v1 --repo-root .
 
-#![cfg(target_os = "macos")]
 #![forbid(unsafe_code)]
-#![recursion_limit = "256"]
 
 use std::collections::{BTreeMap, VecDeque};
 use std::error::Error;
@@ -71,10 +69,10 @@ use std::time::{Duration, Instant};
 use foreplay_ir::{
     ContinuumEffectNode, ContinuumEffectRecipeSource, ContinuumRecipe, IrScene, IrValue, NodeId,
 };
-use foreplay_player::PlayerRuntime;
 use foreplay_player::continuum_metal_timing as mt;
 use foreplay_player::continuum_producer::ContinuumParticleProducer;
 use foreplay_player::runtime::create_ir_node;
+use foreplay_player::PlayerRuntime;
 use foreplay_render::gpu_particles_advanced::{
     AdvancedParticleSimInput, ParticleCompactionMetrics, ParticleCompactionReadback,
     ParticleResidencyMetrics,
@@ -83,7 +81,7 @@ use foreplay_render::gpu_scratch::{
     blocking_readback_map_batches, blocking_readback_mapped_buffers,
 };
 use foreplay_render::{GpuAllocMetrics, ZeroCopyViewportBridge};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 const RECEIPT_SCHEMA: &str = "continuum.c02-pipelined-throughput-receipt/v1";
@@ -95,19 +93,14 @@ const RECIPE_REL_PATH: &str =
 const RECIPE_RES_PATH: &str =
     "res://docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json";
 const RECIPE_JSON: &str = include_str!(
-    "../../../../docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json"
+    "../../../../../docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json"
 );
-const RECIPE_SHA256: &str =
-    "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e";
-const SEED_SHA256: &str =
-    "05dd768c1b637635c3f2f85c56033a04e1e7a5e95c805866a94a705d4d66c1f5";
+const RECIPE_SHA256: &str = "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e";
+const SEED_SHA256: &str = "05dd768c1b637635c3f2f85c56033a04e1e7a5e95c805866a94a705d4d66c1f5";
 /// G4q zero-copy shared-content verified hashes (RGBA8, 192x192): off tick 3, step 1, step 24.
-const REF_OFF_SHA256: &str =
-    "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340";
-const REF_STEP1_SHA256: &str =
-    "9f26554f4016656ef14dfd63220dae9ae8783d6f0ece40b3e72094d82690201a";
-const REF_STEP24_SHA256: &str =
-    "7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3";
+const REF_OFF_SHA256: &str = "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340";
+const REF_STEP1_SHA256: &str = "9f26554f4016656ef14dfd63220dae9ae8783d6f0ece40b3e72094d82690201a";
+const REF_STEP24_SHA256: &str = "7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3";
 
 const TARGET_PARTICLES: u32 = 100_000;
 const TARGET_TRAIL_CAPACITY: u32 = 8;
@@ -463,7 +456,10 @@ fn record_metrics(records: &[mt::CommandBufferTiming]) -> RecordMetrics {
     let (gpu_envelope_ms, gpu_windows) = if all_windows.is_empty() {
         (0.0, Vec::new())
     } else {
-        let min_s = all_windows.iter().map(|w| w.0).fold(f64::INFINITY, f64::min);
+        let min_s = all_windows
+            .iter()
+            .map(|w| w.0)
+            .fold(f64::INFINITY, f64::min);
         let max_e = all_windows
             .iter()
             .map(|w| w.1)
@@ -522,8 +518,7 @@ fn residency_delta(
     before: ParticleResidencyMetrics,
 ) -> ParticleResidencyMetrics {
     ParticleResidencyMetrics {
-        particle_state_uploads: after.particle_state_uploads
-            - before.particle_state_uploads,
+        particle_state_uploads: after.particle_state_uploads - before.particle_state_uploads,
         particle_state_bytes_uploaded: after.particle_state_bytes_uploaded
             - before.particle_state_bytes_uploaded,
         trail_ring_uploads: after.trail_ring_uploads - before.trail_ring_uploads,
@@ -539,11 +534,9 @@ fn compaction_delta(
     before: ParticleCompactionMetrics,
 ) -> ParticleCompactionMetrics {
     ParticleCompactionMetrics {
-        alive_compaction_steps: after.alive_compaction_steps
-            - before.alive_compaction_steps,
+        alive_compaction_steps: after.alive_compaction_steps - before.alive_compaction_steps,
         compaction_dispatches: after.compaction_dispatches - before.compaction_dispatches,
-        indirect_arg_cpu_uploads: after.indirect_arg_cpu_uploads
-            - before.indirect_arg_cpu_uploads,
+        indirect_arg_cpu_uploads: after.indirect_arg_cpu_uploads - before.indirect_arg_cpu_uploads,
         compaction_readbacks: after.compaction_readbacks - before.compaction_readbacks,
     }
 }
@@ -991,7 +984,9 @@ fn pipelined_round(
             .render_device
             .render_scene_unified_zero_copy(&input, &mut bridge)?;
         if !mt::wait_complete_since(&device, boundary, COMPLETION_WAIT) {
-            return Err(format!("round {round}: off warm-up command buffers did not complete").into());
+            return Err(
+                format!("round {round}: off warm-up command buffers did not complete").into(),
+            );
         }
         let records = mt::take_since(boundary);
         off_gpu_busy_union_ms = union_span_ms(
@@ -1012,9 +1007,10 @@ fn pipelined_round(
 
     let (alloc_before_enable, _, _) = snapshot_metrics(&mut rt);
     if !rt.set_continuum_particle_effect_enabled(true) {
-        return Err(
-            format!("round {round}: scene-defined producer missing after PlayerRuntime::new").into(),
-        );
+        return Err(format!(
+            "round {round}: scene-defined producer missing after PlayerRuntime::new"
+        )
+        .into());
     }
 
     let seed_for_predicate = rt
@@ -1051,10 +1047,14 @@ fn pipelined_round(
             let rec = record_metrics(&recs);
             let s = &mut samples[idx];
             s.rec = rec;
-            s.completion_latency_ms =
-                done_at.saturating_duration_since(submit_starts[idx]).as_secs_f64() * 1000.0;
-            s.completion_observed_ms =
-                done_at.saturating_duration_since(submit_starts[0]).as_secs_f64() * 1000.0;
+            s.completion_latency_ms = done_at
+                .saturating_duration_since(submit_starts[idx])
+                .as_secs_f64()
+                * 1000.0;
+            s.completion_observed_ms = done_at
+                .saturating_duration_since(submit_starts[0])
+                .as_secs_f64()
+                * 1000.0;
             last_completion_observed = Some(done_at);
             pending.pop_front();
         }
@@ -1100,14 +1100,9 @@ fn pipelined_round(
 
         let (alloc_post, res_post, comp_post) = snapshot_metrics(&mut rt);
         let alloc_delta = alloc_post.delta_since(alloc_pre);
-        let res_delta = residency_delta(
-            res_post.unwrap_or_default(),
-            res_pre.unwrap_or_default(),
-        );
-        let comp_delta = compaction_delta(
-            comp_post.unwrap_or_default(),
-            comp_pre.unwrap_or_default(),
-        );
+        let res_delta = residency_delta(res_post.unwrap_or_default(), res_pre.unwrap_or_default());
+        let comp_delta =
+            compaction_delta(comp_post.unwrap_or_default(), comp_pre.unwrap_or_default());
 
         let incomplete_after = mt::incomplete_since(round_record_start);
         let since_prev = if i > 0 {
@@ -1169,10 +1164,14 @@ fn pipelined_round(
         let rec = record_metrics(&recs);
         let s = &mut samples[idx];
         s.rec = rec;
-        s.completion_latency_ms =
-            done_at.saturating_duration_since(submit_starts[idx]).as_secs_f64() * 1000.0;
-        s.completion_observed_ms =
-            done_at.saturating_duration_since(submit_starts[0]).as_secs_f64() * 1000.0;
+        s.completion_latency_ms = done_at
+            .saturating_duration_since(submit_starts[idx])
+            .as_secs_f64()
+            * 1000.0;
+        s.completion_observed_ms = done_at
+            .saturating_duration_since(submit_starts[0])
+            .as_secs_f64()
+            * 1000.0;
         last_completion_observed = Some(done_at);
     }
     let last_completion = last_completion_observed.ok_or("no pipelined frame completed")?;
@@ -1271,9 +1270,7 @@ fn pipelined_round(
 
     let _ = (last_submit, alloc_before_enable);
     let final_draw_calls = draw_calls_of(&samples);
-    let final_particles_output_present = samples
-        .last()
-        .is_some_and(|s| s.particles_output_present);
+    let final_particles_output_present = samples.last().is_some_and(|s| s.particles_output_present);
     let final_tick = samples.last().map(|s| s.tick).unwrap_or(0);
 
     Ok(RoundResult {
@@ -1533,14 +1530,17 @@ fn serial_control_round(
         let wait_ms = wait_t0.elapsed().as_secs_f64() * 1000.0;
         let frame_wall_ms = frame_t0.elapsed().as_secs_f64() * 1000.0;
         if !settled {
-            return Err(format!("serial control: step {step} command buffers did not complete").into());
+            return Err(
+                format!("serial control: step {step} command buffers did not complete").into(),
+            );
         }
         let records = mt::take_since(boundary);
         let rec = record_metrics(&records);
 
         let (alloc_post, res_post, comp_post) = snapshot_metrics(&mut rt);
         let alloc_delta = alloc_post.delta_since(prev_alloc);
-        let res_now = res_post.ok_or("serial control: particle runner missing after enabled frame")?;
+        let res_now =
+            res_post.ok_or("serial control: particle runner missing after enabled frame")?;
         let res_delta = residency_delta(res_now, prev_res.unwrap_or_default());
         let _ = comp_post;
 
@@ -1774,7 +1774,7 @@ fn parse_args() -> Result<Args, String> {
     })
 }
 
-fn main() {
+pub fn main() {
     if let Err(err) = run() {
         eprintln!("continuum_c02_pipelined_throughput_proof failed: {err}");
         std::process::exit(1);
@@ -2065,7 +2065,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         rounds.iter().all(|r| {
             r.scene_error.is_none()
                 && r.binding_json.get("node_name").and_then(Value::as_str) == Some("EmberShell")
-                && r.binding_json.get("recipe_reference").and_then(Value::as_str)
+                && r.binding_json
+                    .get("recipe_reference")
+                    .and_then(Value::as_str)
                     == Some(RECIPE_RES_PATH)
         }),
         format!(
@@ -2139,7 +2141,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     checks.add(
         "all_labels_classified",
         samples.iter().all(|s| s.rec.unknown_labels.is_empty())
-            && checkpoint.samples.iter().all(|s| s.rec.unknown_labels.is_empty()),
+            && checkpoint
+                .samples
+                .iter()
+                .all(|s| s.rec.unknown_labels.is_empty()),
         "no unclassified native Metal command-buffer labels in pipelined frames",
     );
     let all_inflight = samples
@@ -2242,8 +2247,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     checks.add(
         "gpu_windows_consistent",
         samples.iter().all(|s| {
-            s.rec.gpu_busy_union_ms <= s.rec.gpu_envelope_ms + 1e-6
-                && s.rec.gpu_busy_union_ms > 0.0
+            s.rec.gpu_busy_union_ms <= s.rec.gpu_envelope_ms + 1e-6 && s.rec.gpu_busy_union_ms > 0.0
         }),
         "per pipelined frame: 0 < gpu_busy_union_ms <= gpu_envelope_ms",
     );
@@ -2313,16 +2317,17 @@ fn run() -> Result<(), Box<dyn Error>> {
                 .iter()
                 .map(|r| (r.final_alive, r.final_expected_alive))
                 .collect::<Vec<_>>(),
-            rounds.iter().map(|r| r.final_args_consistent).collect::<Vec<_>>(),
+            rounds
+                .iter()
+                .map(|r| r.final_args_consistent)
+                .collect::<Vec<_>>(),
             checkpoint.final_alive,
             checkpoint.final_expected_alive
         ),
     );
     checks.add(
         "pipelined_final_hash_matches_serial_control",
-        rounds
-            .iter()
-            .all(|r| r.final_sha256 == serial.final_sha256)
+        rounds.iter().all(|r| r.final_sha256 == serial.final_sha256)
             && rounds
                 .windows(2)
                 .all(|w| w[0].final_sha256 == w[1].final_sha256),
@@ -2627,6 +2632,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     if all_pass {
         Ok(())
     } else {
-        Err("one or more measurement-trust checks failed (see receipt.json)".to_string().into())
+        Err(
+            "one or more measurement-trust checks failed (see receipt.json)"
+                .to_string()
+                .into(),
+        )
     }
 }

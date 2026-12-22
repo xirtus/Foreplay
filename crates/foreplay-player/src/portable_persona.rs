@@ -4,6 +4,7 @@ mod animation;
 mod cloth_playback;
 mod glb;
 mod groom;
+mod hairline_fuzz;
 mod preview;
 mod regional_normals;
 mod scalp_underlay;

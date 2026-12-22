@@ -321,10 +321,11 @@
     ],
     "license": "MPL-2.0",
     "docs": [
-      "docs/design/continuum-100k-runtime-v1"
+      "docs/design/continuum-100k-runtime-v1",
+      "docs/design/continuum-c02-contract-v1"
     ],
     "repo": "",
-    "notes": "Like Niagara, our own. Put a ContinuumEffect3D node in the scene with a recipe (ContinuumRecipe::ember() and siblings, or a JSON recipe); the player builds a ContinuumParticleProducer for it. Proof bins: cargo run -p foreplay-player --bin continuum_scene_node_proof."
+    "notes": "Like Niagara, our own. Put a ContinuumEffect3D node in the scene with a recipe (ContinuumRecipe::ember() and siblings, or a JSON recipe); the player builds a ContinuumParticleProducer for it. Proof bins: cargo run -p foreplay-player --bin continuum_scene_node_proof. Steady streams: ContinuumParticleProducer::enable_sustained_emission(target_alive) keeps a live count with recycling bursts. The seed is bit-identical on every platform. C-02 timing: cargo run --release -p foreplay-player --bin continuum_c02_contract."
   },
   {
     "id": "destruction",
@@ -1376,25 +1377,41 @@
   },
   {
     "id": "polyamour",
-    "name": "Polyamour modelling",
+    "name": "Polymour procedural modelling",
     "category": "tools",
-    "summary": "Half-edge mesh modelling core shared with the Polyamour 3D suite.",
+    "summary": "Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout. Half-edge mesh core shared with the Polymour 3D suite.",
     "status": "shipping",
     "crate": "foreplay-polyamour",
     "paths": [
       "crates/foreplay-polyamour"
     ],
-    "entry": [],
+    "entry": [
+      "SopDag",
+      "SopOp",
+      "GeoDetail",
+      "SopOpManifest",
+      "FractureSet",
+      "ConstraintGraph",
+      "FhdaInterface",
+      "RemeshSpec"
+    ],
     "used_by": [],
     "controls": {},
     "depends": [],
     "tags": [
-      "tools"
+      "sandbox",
+      "tools",
+      "procedural",
+      "destruction"
     ],
     "license": "MPL-2.0",
-    "docs": [],
-    "repo": "",
-    "notes": ""
+    "docs": [
+      "docs/design/polymour-overhaul/README.md",
+      "docs/design/polymour-overhaul/sidefx-procedural-tools-portfolio.md",
+      "docs/design/polymour-overhaul/rea"
+    ],
+    "repo": "https://github.com/xirtus/polymour",
+    "notes": "Build level geometry, props and breakables as SopDag recipes instead of hand meshes: chain SopOp nodes (PolyBevel, PolyExtrude, Remesh, RbdMaterialFracture...) and cook; CookReport.trace says what each node cost. Each op's study card is in docs/design/polymour-overhaul/rea/. Standalone app repo xirtus/polymour (formerly polyamour)."
   },
   {
     "id": "ragdoll",

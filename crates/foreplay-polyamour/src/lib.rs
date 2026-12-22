@@ -2,6 +2,9 @@
 //! modifier stack, `.blend`/glTF/OBJ/STL/PLY I/O, `polyops 1` scripting, and SAH BVH AgX path tracer.
 
 pub mod arbor_geometry;
+pub mod constraint_graph;
+pub mod fhda_interface;
+pub mod fracture_asset;
 pub mod geo_detail;
 pub mod io;
 pub mod kinefx;
@@ -17,16 +20,27 @@ pub mod polyops;
 pub mod primitives;
 pub mod qem_impostor_baker;
 pub mod rainline_link;
+pub mod remesh;
 pub mod rock_authoring;
 pub mod scene_cow;
 pub mod sculpt_rig;
+pub mod sdf_morph;
 pub mod selection_raycast;
 pub mod selectors;
 pub mod semantic_tags;
 pub mod sop_dag;
+pub mod sop_manifest;
+pub mod sop_modeling;
+pub mod sop_topology_ops;
+pub mod sop_trace;
 pub mod sparse_sdf;
 pub mod terrain_pick;
+pub mod topo_delta;
 pub mod uv_atlas;
+pub mod uv_layout;
+pub mod uv_seams;
+pub mod vdb_mesh;
+pub mod vellum_authoring;
 pub mod wrangle_vm;
 
 pub use arbor_geometry::*;

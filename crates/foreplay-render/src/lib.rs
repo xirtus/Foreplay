@@ -2,6 +2,7 @@ pub mod anatomy;
 pub mod arbor_nanite_gpu;
 pub mod atmosphere;
 pub mod benchmark;
+pub mod det_math;
 pub mod bobbin_jit;
 pub mod canvas2d;
 pub mod canvas2d_gpu;
