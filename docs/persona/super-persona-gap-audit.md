@@ -1,8 +1,8 @@
 # Super Persona gap audit
 
-**Snapshot:** 2026-12-22 **03:48 CST**, round-62 status refresh (after round61
-shorts-boundary simulation alternative;no new gate receipt;G7 candidate PASS
-4/4 unsigned;G4 3/4,G5 1/4,G6 2/4;no G8). This
+**Snapshot:** 2026-12-22 **04:04 CST**, round-63 status refresh (after round62
+derived G5-2 cards persistence+physics defaults;card look fails quality;no new
+gate receipt;G7 candidate PASS4/4 unsigned;G4 3/4,G5 1/4,G6 2/4;no G8). This
 is the gap register for [super-persona.md](super-persona.md);
 [super-persona-status.md](super-persona-status.md) is the one-page state.
 Counts are reported evidence; this docs-only refresh did not re-run suites.
@@ -143,6 +143,19 @@ area1.0,dot1.0,flips0. One-step shape2 gravity-on:flips266,dot−.999,area
 .781–1.215,worst.467mm,stretch1.2128. No full gravity run;needs prepared
 shorts fit/settle;`garment_sim_tina_shorts_static_gate` FAILED(2 tests,exit101;
 305.2s/524.5s logs). **G5-3 remains FAIL;G5 1/4.**
+
+**Round-62 G5-2 derived cards — persistence PASS,quality FAIL (no new receipt):**
+[tina-hair-round62-g5-2-cards.md](tina-hair-round62-g5-2-cards.md):68,005
+MessyWavy strands/3,115,191 verts,715 guides→`StrandToCardBaker::bake_cards`
+8,564 quads,4×4 atlas;geometry sha bc6b8610…,atlas sha2ffe8be1…;provenance
+`strand_to_card_baker_derived`(not source cards). GroomCardsReceipt persisted
+on CharacterGroomReceipt.cards;Tina copy reopen verified;physics defaults
+damping.1/collision.01/gravity1.0 persisted,physics_enabled false;
+`character_document_groom`4 passed incl round62 save/reopen;Eq dropped for
+f32. Env-opt-in Studio card-only capture512²:mask85,873 vs strands35,459(2.4×),
+spec41.356 vs7.583,meanL12.79 vs23.42,chroma11.65 vs23.69,hairline97/97 vs
+63/97;broad dark face/eye/temple strips→over-coverage not quality. Physics is
+persisted defaults only/no solver. **G5-2 FAIL;G5 1/4.**
 
 **Round-53 G7 re-audit (prior):** FAIL — 2 PASS /2 FAIL; G7-1 PASS,G7-4
 PASS;G7-2 FAIL,G7-3 FAIL; no candidate,no G8. Attempted2026-12-22T07:40:56Z,
@@ -430,6 +443,7 @@ licence-boundary1,Python rights18. No full all-targets run.
 | **G5 — FAIL1/3 (round44), no candidate** | [G5-groom-cloth-receipt.md](gates/G5-groom-cloth-receipt.md)/JSON: HEAD`8b0c1cfa…`/digest`5f46545c…` at03:34:56Z (5,050 files/893,961,461 B);G5-1 PASS;G5-2,G5-3,G5-4 FAIL;no candidate;no G6. No new G5 receipt since round44. | G5-1 PASS;G5-2/G5-3/G5-4 open below. Round46 LOD/clips post-audit. **G5 not passed.** |
 | **G5-1 — PASS (retained)** | Count auth all pass (281,867 strands/3,380 guides/11,475,378 verts/99,181 guide verts);all3 full-follower clay full-body accepted(board1920×960,715,282B,sha0c9afc1e…;png232,032/241,289/244,869B;subdiv1 for G5 calls only). | PASS. No formal hole metric;clay diagnostic not G6 material. |
 | **G5-2 — FAIL; persisted LOD VERIFIED, hole still unproven** | hole metric15–25% root-hit;round45 geometry coverage98.9–99.6% mask-on-geometry consistent subpixel;high-res capture missing. **Round46 persisted LOD verified:** lod1 doc→`strand LOD ·1(persisted render_config)`,68,005 curves,3,047,186 segments,292,529,856B,PNGsha6283814a…=round24 LOD1;default→subdiv2,6,094,372 segments,585,059,712B,PNGshad21635aa…=round15;halves segment/bytes. | Persisted config reaches Studio hero draw;still no no-hole proof/no high-res/card actual geometry/physics state/no source card dump. Still FAIL. |
+| **Round62 G5-2 derived cards** | [report](tina-hair-round62-g5-2-cards.md):8,564 quads4×4 atlas from68,005 strands/715 guides;GroomCardsReceipt persisted,Tina copy reopen verified,4 tests passed;opt-in card render spec41.356 vs7.583,mask85,873 vs35,459,meanL12.79,over-covers face;provenance derived;physics defaults only. | Persistence PASS;quality FAIL;G5-2 remains FAIL. |
 | **G5-3 — FAIL; seam .36 area fails** | round43 static121/121 PASS;seam.55 1.516mm>1.0;gravity-on114/121 partial,14 fails,worst0.196mm,13 flips. Round44 seam.36:0.992mm PASS;area frame0 0.771–1.199<0.80,first25 measured frames0..200 all fail;worst clearance0.478mm,0 flips,max stretch1.0557,stoppedlabel200/no full121 run. | Per-residual clamp/additional iterations not completed;still need seam≤1.0 and complete121/121,zero flips. Synthetic shoulder33/121 unchanged. FAIL. |
 | **Round60 G5-3 solver-quality boundary** | 16×4 shape2 labels0–217(27/121):0 fail,worst.367mm,area.819–1.199,min_dot.731,flips0,stretch1.0359;16×2 worst.411,dot.537,stretch1.0557;no full run;seam topology1.516mm unaffected by substeps;32×2/ordering not run;defaults unchanged. | G5-3 still FAIL;seam needs geometry change. |
 | **Round61 G5-3 shorts boundary** | shorts seam0.000mm PASS;raw static0/121 both shapes,worst−1.485/−1.563mm,43,543/48,787 body pairs;one-step flips266/275;no full run;needs fit/settle pipeline. | G5-3 FAIL;no new receipt. |
@@ -462,12 +476,10 @@ licence-boundary1,Python rights18. No full all-targets run.
    gap0,hole pass,pop1×2/1×1/0,outsideδ1/0/0;L1 failed only6m pop3×4.
    G7-1/G7-3/G7-4 retained. G4 3/4,G5 1/3,G6 round49 2/4 still block
    program/release candidate and G8.
-3. **G5-1 PASS; G5-2/G5-3/G5-4 remain FAIL.** Round46 verified persisted LOD
-   and clip:neck/forearm sweeps;round47 adds profile+studio clip:neck;
-   round48 clip:wardrobe front/profile/studio but front hair silhouette
-   unchanged;no high-res no-hole proof,no cards/physics,G5-3 seam .36 area
-   fail;round61 shorts seam0.000mm PASS but static overlap0/121 both shapes,
-   worst−1.485/−1.563mm,43,543/48,787 body pairs;one-step flips266/275.
+3. **G5-1 PASS; G5-2/G5-3/G5-4 remain FAIL.** Round62 derived cards8,564
+   quads persist/reopen(4 tests pass)but look over-covers face(spec41.36 vs
+   7.58,mask85,873 vs35,459),so G5-2 FAIL;physics defaults only,no solver.
+   Round61 shorts seam pass but static overlap0/121 both shapes;G5-3 FAIL.
    No G5 candidate.
 4. **G4-4 only blocker after round55 eye maps:** authored local DCC2048² eye
    basecolour L/R+adapted1024² normal wired. Round60 proves eye roughness/
@@ -492,6 +504,9 @@ licence-boundary1,Python rights18. No full all-targets run.
 - Pre-round59 G7 text says round57 actual-distance capture still missing;
   round58 actual Player1280×720/FOV60 Metal hardware19 captures:4/5 checks
   pass,only boundary-pop fails all3;gate unchanged3/4,no new receipt.
+- Pre-round63 G5-2 text says no actual cards;round62 bakes8,564 derived quads
+  and persists/reopen verifies them(4 tests pass)but card look over-covers
+  face(spec41.36 vs7.58,mask85,873 vs35,459),so G5-2 still FAIL;no new receipt.
 - Pre-round62 G5-3 text stops at round60 solver boundary;round61 shorts seam
   PASS0.000mm but raw static overlap0/121 both shapes,worst−1.485/−1.563mm,
   43,543/48,787 pairs;one-step flips266/275;G5-3 FAIL/no new receipt.

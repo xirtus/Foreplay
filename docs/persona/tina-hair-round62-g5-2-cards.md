@@ -74,3 +74,39 @@ quality; no hole-free claim.
 - Physics: config fields are persisted authored defaults only; no solver and
   no simulated result.
 - LOD subdivision persists and is honoured (Round 46 / kept here).
+
+---
+
+## Round 63 — bounded card width repair (v2)
+
+Reworked `persona_g5_card_bake.rs`:
+- **Followers assigned**: all 67,290 non-guide MessyWavy strands assigned to the
+  nearest of the 715 guide roots (Euclidean root distance); counts stored in
+  cluster `strand_indices`.
+- **Spread measured**: mean follower-root distance per guide: min 0.0000,
+  p25 .0019, p50 .0027, p75 .0046, p95 .0071, max .0091 m.
+- **Narrow widths from spread**: the baker clamps every card to ≥2 mm; after
+  baking each lock's quads are scaled about their centreline to
+  target full width = clamp(0.25×spread, 0.2 mm, 2 mm) → factors min .10,
+  p50 .343, max 1.0. New geometry sha `bbf10d6b4e3e9b4e9a13aa1eb551d5ef7894eea732d4bab15db8ff02fff45941`
+  (atlas sha unchanged `2ffe8be1…`; quad count 8,564; doc receipt updated).
+
+Same 512² front capture `studio-cards-only-v2.png` (sha 8fcf457d…), metrics:
+
+| metric | strands H06 | cards v1 (2 mm clamp) | **cards v2 (spread width)** |
+| --- | ---: | ---: | ---: |
+| spec ratio | 7.583 | 41.36 | **47.16** |
+| mean L* | 23.42 | 12.79 | 16.75 |
+| a* / chroma | 13.81 / 23.69 | 6.82 / 11.65 | 7.48 / 13.87 |
+| mask px | 35,459 | 85,873 | **66,864** |
+| hairline | 63/97 | 97/97 | 95/97 |
+
+v2 reduces the mask by ~22 % and brightens, but still **not usable**: black
+stripes cover the forehead and both cheeks. Bbox 0–439×0–498 vs strands
+105–408×49–431; pixels in the face box 6,627 vs 1,242 strands (5.3×). This
+looks like guide strands crossing the face are rendered as solid 0.2–2 mm
+quads (seat/framing relative to the Studio authored groom also differs —
+these cards come from the clay source seat). **Stopped here (bounded); no
+cards-quality pass claim.** Next candidates: use Studio-authored-groom strands
+(pinned seat) for baking, cull face-crossing clusters, or use real source
+card alpha/atlas instead of the procedural atlas.

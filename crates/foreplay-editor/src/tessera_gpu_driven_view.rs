@@ -1204,7 +1204,7 @@ impl TesseraGpuDrivenViewState {
         }
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
-                texture: &hiz.depth_texture,
+                texture: &hiz.upload_texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
@@ -1221,6 +1221,32 @@ impl TesseraGpuDrivenViewState {
                 depth_or_array_layers: 1,
             },
         );
+        // wgpu forbids `write_texture` into a Depth32Float format: write the uploaded R32Float
+        // values into the Depth32Float source through a full-screen `@builtin(frag_depth)` pass.
+        let mut encoder = wgpu_device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("tessera_gpu_driven_view_hiz_depth_upload_encoder"),
+        });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("tessera_gpu_driven_view_hiz_depth_upload_pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &hiz.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&hiz.depth_write_pipeline);
+            pass.set_bind_group(0, &hiz.depth_upload_bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        queue.submit(Some(encoder.finish()));
         hiz.depth_view_proj = Some(view_proj);
         hiz.pyramid_dirty = true;
         hiz.depth_captures += 1;
@@ -1875,11 +1901,11 @@ mod tests {
     }
 
     /// Two instances of one displaced-sphere mesh: the back sphere at the origin and an
-    /// identical front sphere 12 m closer to the camera (camera eye z = 36).
+    /// identical front sphere 20 m closer to the camera (camera eye z = 36).
     fn hiz_two_instance_items(stacks: usize, slices: usize) -> Vec<HardwareDrawItem3D> {
         let back = tessera_gpu_driven_displaced_sphere_draw_item(stacks, slices, 5.0);
         let mut front = back.clone();
-        front.model_matrix = Mat4::from_translation(Vec3::new(0.0, 0.0, 12.0));
+        front.model_matrix = Mat4::from_translation(Vec3::new(0.0, 0.0, 20.0));
         front.albedo_color = [1.0, 0.55, 0.25, 1.0];
         vec![back, front]
     }
@@ -1912,6 +1938,7 @@ mod tests {
         // Baseline: the existing plain hierarchy cull.
         state.render_frame(&device, &cam, time, &[]).unwrap();
         let baseline = state.verification_cull_readback(&device).unwrap();
+        let baseline_produced = state.verification_work_items(&device).unwrap();
         let baseline_frame = state.verification_snapshot(&device).unwrap();
         let baseline_rgba = state.last_frame_rgba.clone();
         assert!(baseline.selected_count > 0);
@@ -1941,8 +1968,11 @@ mod tests {
         assert!(stats.pyramid_mips > 1);
 
         let hiz = state.verification_cull_readback(&device).unwrap();
+        let hiz_produced = state.verification_work_items(&device).unwrap();
         let hiz_frame = state.verification_snapshot(&device).unwrap();
         let hiz_rgba = state.last_frame_rgba.clone();
+        assert_eq!(baseline_produced.raster_dispatch[0], baseline.selected_count);
+        assert_eq!(hiz_produced.raster_dispatch[0], hiz.selected_count);
         eprintln!(
             "G3x test: baseline {} clusters / {} tris visited {} -> Hi-Z {} / {} visited {} (hiz tested {}, culled {}, skipped {})",
             baseline.selected_count,
@@ -1969,11 +1999,33 @@ mod tests {
         assert!(hiz.hiz_tested >= hiz.hiz_culled);
 
         // End-to-end no-false-cull: the shaded frame, depth and resolved identity are identical.
+        // (work_item_indices legitimately change when the selection compacts differently; the
+        // depth-resolved payloads — instance/meshlet/prim — must not.)
         assert_eq!(hiz_frame.covered_pixel_count(), baseline_frame.covered_pixel_count());
-        assert_eq!(hiz_frame.depth_bits, baseline_frame.depth_bits);
-        assert_eq!(hiz_rgba, baseline_rgba);
-        assert_eq!(hiz_frame.payloads, baseline_frame.payloads);
-        assert_eq!(hiz_frame.work_item_indices, baseline_frame.work_item_indices);
+        let depth_mismatches = hiz_frame
+            .depth_bits
+            .iter()
+            .zip(&baseline_frame.depth_bits)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(depth_mismatches, 0, "Hi-Z changed rendered depth");
+        // The raw payload meshlet field encodes the compacted work-item slot, so compare the
+        // *resolved* identity: work_item_indices -> produced work item -> (instance, cluster, prim).
+        let baseline_identity =
+            resolved_pixel_identities(&baseline_frame, &baseline_produced.work_items);
+        let hiz_identity = resolved_pixel_identities(&hiz_frame, &hiz_produced.work_items);
+        let identity_mismatches = baseline_identity
+            .iter()
+            .zip(&hiz_identity)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(identity_mismatches, 0, "Hi-Z changed resolved visbuf identity");
+        let rgba_mismatches = hiz_rgba
+            .chunks_exact(4)
+            .zip(baseline_rgba.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(rgba_mismatches, 0, "Hi-Z changed rendered pixels");
 
         // GPU Hi-Z selection == CPU mirror of the same conservative predicate (all GPU mips).
         let params = NaniteCullParams {
@@ -2053,6 +2105,30 @@ mod tests {
 
     fn baseline_params_flags() -> u32 {
         foreplay_render::nanite_cluster_gpu::DEFAULT_CULL_FLAGS
+    }
+
+    fn resolved_pixel_identities(
+        frame: &CompressedVisBufFrameOutput,
+        work_items: &[GpuCompressedClusterWorkItem],
+    ) -> Vec<u64> {
+        frame
+            .work_item_indices
+            .iter()
+            .enumerate()
+            .map(|(px, &wi)| {
+                if frame.depth_bits[px] == 0 {
+                    return 0;
+                }
+                if wi == u32::MAX {
+                    return u64::MAX;
+                }
+                let item = &work_items[wi as usize];
+                (1u64 << 63)
+                    | ((item.cluster_id as u64) << 32)
+                    | ((item.instance_id as u64) << 8)
+                    | u64::from(frame.payloads[px] & 0x3F)
+            })
+            .collect()
     }
 
     /// The Hi-Z reuse guard is a bitwise view-projection equality, not an epsilon comparison.
