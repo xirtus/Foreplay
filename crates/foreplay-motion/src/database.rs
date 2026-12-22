@@ -31,6 +31,8 @@ impl Default for Weights {
 
 /// Feature dims: feet pos (6), feet vel (6), hips vel (3), traj pos xz (6), traj dir xz (6).
 pub const DIMS: usize = 27;
+/// Clips with this in their name move some other way than they face.
+const SIDEWAYS: &str = "strafe";
 /// A match must leave at least this many frames to play (no end-of-clip ping-pong).
 pub const MIN_RUNWAY: usize = 10;
 /// See [`Database::prefer_steady`]; feature cost.
@@ -75,12 +77,29 @@ pub struct Database {
     pub reluctance: Vec<f32>,
 }
 
-/// Gaussian-smoothed per-frame ground point and heading.
+/// Gaussian-smoothed per-frame ground point and heading of the hips.
 pub(crate) fn ground_track(sk: &Skeleton, clip: &Clip, sigma_frames: f32) -> (Vec<Vec3>, Vec<f32>) {
+    track(sk, clip, sigma_frames, None)
+}
+
+/// The same with the heading of another joint (`None` = the hips).
+fn track(sk: &Skeleton, clip: &Clip, sigma_frames: f32, facing: Option<usize>) -> (Vec<Vec3>, Vec<f32>) {
     let n = clip.len();
     let raw_p: Vec<Vec3> = clip.root.iter().map(|p| Vec3::new(p.x, 0.0, p.z)).collect();
-    let raw_d: Vec<Vec3> = clip.rot.iter().map(|r| r[0] * Vec3::Z).map(|f| Vec3::new(f.x, 0.0, f.z).normalize_or_zero()).collect();
-    let _ = sk;
+    let raw_d: Vec<Vec3> = clip
+        .rot
+        .iter()
+        .map(|r| {
+            let mut q = r[facing.unwrap_or(0)];
+            let mut up = facing.and_then(|j| sk.parents[j]);
+            while let Some(p) = up {
+                q = r[p] * q;
+                up = sk.parents[p];
+            }
+            let f = q * Vec3::Z;
+            Vec3::new(f.x, 0.0, f.z).normalize_or_zero()
+        })
+        .collect();
     let r = (sigma_frames * 3.0).ceil() as isize;
     let mut p = Vec::with_capacity(n);
     let mut y = Vec::with_capacity(n);
@@ -100,18 +119,21 @@ pub(crate) fn ground_track(sk: &Skeleton, clip: &Clip, sigma_frames: f32) -> (Ve
 }
 
 impl Database {
-    /// Build from clips that share one skeleton.
+    /// Build from clips that share one skeleton. Clips named `*strafe*` move
+    /// some other way than they face; their heading is the chest's.
     pub fn build(skeleton: Skeleton, clips: &[(String, Clip)], weights: Weights) -> Database {
         let rig = Rig::detect(&skeleton).expect("legs not found in skeleton");
         let fps = clips.first().map(|c| c.1.fps).unwrap_or(30.0);
         let fut: [usize; 3] = FUTURE_S.map(|s| (s * fps).round() as usize);
+        // Moving sideways the hips turn along; the chest keeps the heading.
+        let chest = skeleton.find(&["Chest"]);
         let mut frames = Vec::new();
         let mut clip_start = Vec::new();
         let mut g = Globals::default();
-        for (ci, (_, clip)) in clips.iter().enumerate() {
+        for (ci, (name, clip)) in clips.iter().enumerate() {
             clip_start.push(frames.len());
             let n = clip.len();
-            let (gp, gy) = ground_track(&skeleton, clip, fps * 0.12);
+            let (gp, gy) = track(&skeleton, clip, fps * 0.12, chest.filter(|_| name.contains(SIDEWAYS)));
             // Global joints for every frame.
             let mut gl = Vec::with_capacity(n);
             for f in 0..n {
@@ -228,27 +250,40 @@ impl Database {
         o
     }
 
+    /// Does this clip move some other way than it faces?
+    pub fn is_sideways(&self, clip: usize) -> bool {
+        self.names[clip].contains(SIDEWAYS)
+    }
+
     /// Best searchable frame for a normalised query (brute force; a few
     /// thousand rows take microseconds). Returns (frame, cost).
     ///
+    /// `sideways` lets in the clips that move some other way than they face.
     /// `allowed` says per clip whether it may be used (empty = all): the
     /// gait the game asked for, a style, a stance.
-    pub fn search(&self, q: &[f32; DIMS], allowed: &[bool]) -> (usize, f32) {
+    pub fn search(&self, q: &[f32; DIMS], allowed: &[bool], sideways: bool) -> (usize, f32) {
         let mut best = (0usize, f32::INFINITY);
-        for (i, f) in self.features.iter().enumerate() {
-            if self.frames[i].runway < MIN_RUNWAY || !allowed.get(self.frames[i].clip).copied().unwrap_or(true) {
+        for (clip, &start) in self.clip_start.iter().enumerate() {
+            if !allowed.get(clip).copied().unwrap_or(true) || (!sideways && self.is_sideways(clip)) {
                 continue;
             }
-            let mut c = self.reluctance_of(i);
-            for d in 0..DIMS {
-                let e = f[d] - q[d];
-                c += e * e;
-                if c >= best.1 {
-                    break;
+            let end = self.clip_start.get(clip + 1).copied().unwrap_or(self.frames.len());
+            for i in start..end {
+                if self.frames[i].runway < MIN_RUNWAY {
+                    continue;
                 }
-            }
-            if c < best.1 {
-                best = (i, c);
+                let f = &self.features[i];
+                let mut c = self.reluctance_of(i);
+                for d in 0..DIMS {
+                    let e = f[d] - q[d];
+                    c += e * e;
+                    if c >= best.1 {
+                        break;
+                    }
+                }
+                if c < best.1 {
+                    best = (i, c);
+                }
             }
         }
         best

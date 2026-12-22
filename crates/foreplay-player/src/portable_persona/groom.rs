@@ -392,8 +392,10 @@ impl PortableGroom {
         self.look.tint_strands(&mut strands);
         // The radius clamp scales too, or widened LOD strands would be cut
         // back to the Hero maximum radius.
-        let mut draw = UnifiedAuthoredGroomDraw::from_world_strands_with_look(
+        let vertex_tints = root_to_tip_enabled().then(|| root_to_tip_tints(&strands));
+        let mut draw = UnifiedAuthoredGroomDraw::from_world_strands_with_look_and_vertex_tints(
             &strands,
+            vertex_tints.as_deref(),
             radial_scale * coverage_scale,
             self.look,
         );
@@ -412,6 +414,11 @@ impl PortableGroom {
             // Player uses sqrt(1/r) instead (wavy chroma=1 is unaffected);
             // fill stays 3*r^0.75. High/Low Bun → c≈0.565.
             chroma = chroma.sqrt();
+            // 2026-12-22 close-ups: the Studio fill (~1.5-3) re-lit the
+            // shadowed inside of the groom so evenly that the whole mass read
+            // as one flat orange shape. 0.35 keeps dark gaps between locks
+            // and lets the lit tops show the strand colour.
+            fill = fill.min(0.35);
             // Round-21 sweep/debug overrides (Player-only).
             if let Ok(v) = std::env::var("FOREPLAY_PLAYER_AUTHORED_GROOM_SELF_SHADOW_FILL")
                 && let Ok(v) = v.parse::<f32>()
@@ -471,9 +478,10 @@ fn lod_tier_index(tier: PersonaLodTier) -> usize {
 
 /// Tina's packet stores tint 0 (black) for about 12 % of curves, mostly
 /// short flyaways and baby hairs: an unset colour attribute, not black
-/// hair. Those take the groom's median tint. Every strand then gets a small
-/// deterministic brightness variation (+-18 %), so the mass shows light and
-/// dark strands instead of one flat colour.
+/// hair. Those take the groom's median tint. Then each lock (strands whose
+/// roots share a 6 mm cell) gets a brightness between 0.72 and 1.12, and
+/// each strand a further +-8 %, so the mass shows light and dark locks with
+/// shadow between them instead of one flat colour.
 pub(super) fn normalize_strand_tints(strands: &mut [foreplay_persona::HairStrand]) {
     let mut set: Vec<f32> = strands
         .iter()
@@ -485,17 +493,53 @@ pub(super) fn normalize_strand_tints(strands: &mut [foreplay_persona::HairStrand
     }
     set.sort_by(f32::total_cmp);
     let median = set[set.len() / 2];
+    let hash = |mut h: u32| {
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2c1b_3c6d);
+        h ^= h >> 12;
+        h = h.wrapping_mul(0x297a_2d39);
+        h ^= h >> 15;
+        (h >> 8) as f32 / (1u32 << 24) as f32
+    };
     for (index, strand) in strands.iter_mut().enumerate() {
         if strand.tint.max_element() <= 0.02 {
             strand.tint = Vec3::splat(median);
         }
-        let mut h = (index as u32).wrapping_mul(0x9e37_79b9) ^ 0x85eb_ca6b;
-        h ^= h >> 15;
-        h = h.wrapping_mul(0x2c1b_3c6d);
-        h ^= h >> 12;
-        let unit = (h >> 8) as f32 / (1u32 << 24) as f32;
-        strand.tint *= 0.82 + 0.36 * unit;
+        let cell = (strand.root_pos / 0.006).floor().as_ivec3();
+        let lock = hash(
+            (cell.x as u32).wrapping_mul(0x9e37_79b9)
+                ^ (cell.y as u32).wrapping_mul(0x85eb_ca6b)
+                ^ (cell.z as u32).wrapping_mul(0xc2b2_ae35),
+        );
+        let own = hash((index as u32).wrapping_mul(0x9e37_79b9) ^ 0x85eb_ca6b);
+        strand.tint *= (0.72 + 0.40 * lock) * (0.92 + 0.16 * own);
     }
+}
+
+fn root_to_tip_enabled() -> bool {
+    std::env::var("FOREPLAY_PERSONA_HAIR_ROOT_TIP").as_deref() != Ok("0")
+}
+
+/// Hair is not one colour along its length: the root is new, fully
+/// pigmented hair in the shade of the strands around it, and the length
+/// toward the tip is older, weathered and sun-bleached, so it carries less
+/// pigment and turns lighter and warmer. Per point (root first, then each
+/// control point): 0.75x the strand tint at the root rising to 1.25x at the
+/// tip, with blue falling 10 % toward the tip (golden ends).
+pub(super) fn root_to_tip_tints(strands: &[foreplay_persona::HairStrand]) -> Vec<Vec<Vec3>> {
+    strands
+        .iter()
+        .map(|strand| {
+            let last = strand.control_points.len().max(1) as f32;
+            (0..=strand.control_points.len())
+                .map(|k| {
+                    let u = k as f32 / last;
+                    let lift = 0.75 + 0.5 * u.powf(0.8);
+                    strand.tint * lift * Vec3::new(1.0, 1.0, 1.0 - 0.1 * u)
+                })
+                .collect()
+        })
+        .collect()
 }
 
 fn source_positions(head: &HardwareDrawItem3D, scalp: Scalp) -> Vec<Vec3> {
@@ -511,19 +555,36 @@ mod tests {
 
     #[test]
     fn unset_black_tints_take_the_median_and_all_vary() {
-        let strand = |tint: f32| foreplay_persona::HairStrand {
+        let strand = |tint: f32, x: f32| foreplay_persona::HairStrand {
             tint: Vec3::splat(tint),
+            root_pos: Vec3::new(x, 1.6, 0.0),
             ..Default::default()
         };
-        let mut strands = vec![strand(0.5), strand(0.5), strand(0.0), strand(0.5)];
+        let mut strands: Vec<_> = (0..40)
+            .map(|i| strand(if i % 4 == 2 { 0.0 } else { 0.5 }, i as f32 * 0.004))
+            .collect();
         normalize_strand_tints(&mut strands);
-        assert!(strands[2].tint.x > 0.5 * 0.8, "black became the median");
-        assert!(
-            strands
-                .iter()
-                .all(|s| (0.5 * 0.82..=0.5 * 1.18).contains(&s.tint.x))
-        );
-        assert!(strands.windows(2).any(|w| w[0].tint != w[1].tint));
+        let range = 0.5 * 0.72 * 0.92..=0.5 * 1.12 * 1.08;
+        assert!(strands.iter().all(|s| range.contains(&s.tint.x)), "black took the median");
+        let (lo, hi) = strands.iter().fold((f32::MAX, 0.0_f32), |(lo, hi), s| {
+            (lo.min(s.tint.x), hi.max(s.tint.x))
+        });
+        assert!(hi / lo > 1.25, "locks vary: {lo}..{hi}");
+    }
+
+    #[test]
+    fn strands_lighten_and_warm_from_root_to_tip() {
+        let strand = foreplay_persona::HairStrand {
+            tint: Vec3::splat(0.4),
+            control_points: vec![Vec3::ZERO; 4],
+            ..Default::default()
+        };
+        let tints = root_to_tip_tints(&[strand]);
+        assert_eq!(tints[0].len(), 5);
+        let (root, tip) = (tints[0][0], tints[0][4]);
+        assert!((root.x - 0.3).abs() < 1e-6 && (tip.x - 0.5).abs() < 1e-6);
+        assert!(tip.z < tip.x, "tips turn golden");
+        assert!(tints[0].windows(2).all(|w| w[1].x >= w[0].x));
     }
 
     #[test]
@@ -532,7 +593,7 @@ mod tests {
         assert_eq!(budget, 68_005);
         assert_eq!(look, AuthoredGroomLook::THICK);
         assert!((look.roughness_longitudinal - 0.25).abs() < 1e-6);
-        assert!((look.specular_scale - 0.2).abs() < 1e-6);
+        assert!((look.specular_scale - 0.08).abs() < 1e-6);
         assert!((look.roughness_azimuthal - 0.75).abs() < 1e-6);
         assert!((look.pheomelanin_redness - 0.60).abs() < 1e-6);
         assert_eq!(look.tint_rgb, [1.0, 0.85, 0.72]);

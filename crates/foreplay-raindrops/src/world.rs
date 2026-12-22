@@ -48,7 +48,7 @@ impl Default for RainWorldSettings {
             enabled: true,
             rain_mm_h: 20.0,
             wind: [0.4, 0.0, -0.2],
-            splash_distance_m: 9.0,
+            splash_distance_m: 4.5,
             ripple_distance_m: 30.0,
             debug: 0,
             leaf_film_m: 0.0,

@@ -470,7 +470,7 @@ fn weather(s: &mut Snow, t: f32, secs: f32) {
     s.f.thaw = 1.0;
     s.set_temp(t);
     for _ in 0..(secs * 10.0) as usize {
-        s.f.melt(0.1);
+        s.melt(0.1);
         s.f.relax(400);
     }
 }
@@ -534,6 +534,40 @@ fn frost_after_a_thaw_leaves_a_crust() {
     assert!(s.f.dried);
 }
 #[test]
+fn a_wall_melts_thin_and_keeps_its_footing() {
+    let mut s = fresh(BOTH[0], -3.0);
+    let y = s.f.surf(2.0, 3.0);
+    for i in 0..8 {
+        for j in 0..4 {
+            let c = v3(1.0 + i as f32 * 0.24, y + 0.02 + j as f32 * 0.2, 3.0);
+            let b = Blob {
+                c,
+                r: v3(0.19, 0.155, 0.17),
+                q: [0.0, 0.0, 0.0, 1.0],
+                rough: 0.28,
+                facets: 0.0,
+                seed: i as f32,
+            };
+            s.world_add(&b, 0.09, None);
+        }
+    }
+    let (v0, m0) = (s.w.volume(), s.total());
+    let mut seen = vec![];
+    for _ in 0..6 {
+        weather(&mut s, 4.0, 20.0);
+        let foot = s.w.sample(v3(1.9, s.f.surf(1.9, 3.0) + 0.03, 3.0));
+        seen.push((s.w.volume() / v0, foot));
+    }
+    println!("volume left, foot: {seen:.3?}, drift {:.4}", s.total() - m0);
+    assert!(seen.windows(2).all(|w| w[1].0 < w[0].0));
+    assert!(
+        seen[1].0 > 0.4 && seen[1].1 < 0.0,
+        "still standing on the ground after 40 s"
+    );
+    assert!(seen[5].0 < 0.35);
+    close(s.total(), m0, 0.02);
+}
+#[test]
 fn slush_lies_flat_and_will_not_pack() {
     let mut s = fresh(BOTH[0], -3.0);
     weather(&mut s, 1.0, 1.0);
@@ -546,4 +580,15 @@ fn slush_lies_flat_and_will_not_pack() {
     let (dry, damp, slush) = (packs(&s, 0.0), packs(&s, 0.03), packs(&s, 0.45));
     assert!(damp.cohesion > dry.cohesion && slush.cohesion < 0.3);
     assert!(slush.repose_tan < 0.5 * dry.repose_tan);
+}
+#[test]
+fn melting_does_not_depend_on_the_cores() {
+    let run = |parallel: bool| {
+        let mut s = fresh(BOTH[0], -3.0);
+        s.f.parallel = parallel;
+        weather(&mut s, 5.0, 25.0);
+        s.f
+    };
+    let (a, b) = (run(false), run(true));
+    assert!(a.h == b.h && a.rho == b.rho && a.liq == b.liq && a.drained == b.drained);
 }

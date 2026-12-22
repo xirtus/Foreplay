@@ -14,6 +14,8 @@ use foreplay_gameplay::{AnimState, AvatarMode};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 
+/// The last part of a leg's reach that is eased into.
+const EASE: f32 = 0.03;
 /// Faster than this (for a 1.75 m body) is a run, m/s.
 const RUN_FROM: f32 = 1.95;
 
@@ -129,12 +131,9 @@ impl Learned {
         })
     }
 
-    /// Does the learned motion cover this state? Walking and running the way
-    /// the body faces; strafing and everything else it leaves alone.
+    /// Does the learned motion cover this state? On foot in any direction.
     fn covers(a: &AnimState) -> bool {
-        let v = Vec3::new(a.velocity.x, 0.0, a.velocity.z);
-        let ahead = v.dot(Vec3::new(a.yaw.sin(), 0.0, a.yaw.cos()));
-        a.grounded && matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint) && (v.length() < 0.6 || ahead > 0.6 * v.length())
+        a.grounded && matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint)
     }
 
     /// The pose for this frame in character space, on a flat floor at the
@@ -209,7 +208,27 @@ impl Learned {
             }
         }
         let hips = f0.pos[HIPS].lerp(f1.pos[HIPS], t);
-        pose.hips = back * (hips - Vec3::new(a.pos.x, 0.0, a.pos.z)) - sk.bind[HIPS];
+        let here = Vec3::new(a.pos.x, 0.0, a.pos.z);
+        pose.hips = back * (hips - here) - sk.bind[HIPS];
+        // Half way between two bends of the knee the foot is a few millimetres
+        // off the line between them: a planted one would flutter. Put the ball
+        // of the foot on that line.
+        for l in [super::anim::LEFT, super::anim::RIGHT] {
+            let ball = back * (f0.pos[l.toe].lerp(f1.pos[l.toe], t) - here);
+            let g = Globals::solve(sk, &pose);
+            let target = ball - (g.pos[l.toe] - g.pos[l.foot]);
+            // Ease into a straight leg; reaching for it snaps the knee.
+            let to = target - g.pos[l.thigh];
+            let (len, d) = (sk.offset(l.shin).length() + sk.offset(l.foot).length(), to.length().max(1e-3));
+            let (soft, rest) = (len * (1.0 - EASE), len * EASE);
+            let eased = if d > soft { soft + rest * (1.0 - (-(d - soft) / rest).exp()) } else { d };
+            let target = g.pos[l.thigh] + to * (eased / d);
+            let mid = (g.pos[l.thigh] + g.pos[l.foot]) * 0.5;
+            let pole = (g.pos[l.shin] - mid).normalize_or(Vec3::Z) + Vec3::Z * 0.2;
+            rig::two_bone_ik(sk, &mut pose, l.thigh, l.shin, l.foot, target, pole);
+            let now = Globals::solve(sk, &pose);
+            pose.rot[l.foot] = (now.rot[l.shin].inverse() * g.rot[l.foot]).normalize();
+        }
         pose
     }
 

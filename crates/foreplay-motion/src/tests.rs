@@ -285,3 +285,14 @@ fn our_own_motion_never_floats() {
         assert!(air as f32 / db.fps < 0.31, "{} floats at frame {}", db.names[f.clip], f.index);
     }
 }
+
+#[test]
+fn side_steps_face_ahead_and_go_sideways() {
+    use crate::own::{Style, strafe};
+    let (sk, c) = (crate::own::skeleton(), strafe(&Style::default(), 90.0, 1.3));
+    let db = Database::build(sk, &[("walk_strafe_90".into(), c)], Weights::default());
+    let f = &db.frames[db.frames.len() / 2];
+    // One second ahead: to the left (+X), still facing +Z.
+    assert!(f.raw[19] > 1.0 && f.raw[20].abs() < 0.1, "goes to {} {}", f.raw[19], f.raw[20]);
+    assert!(f.raw[26] > 0.99, "faces {} {}", f.raw[25], f.raw[26]);
+}
