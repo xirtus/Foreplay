@@ -33,6 +33,8 @@ impl Default for Weights {
 pub const DIMS: usize = 27;
 /// A match must leave at least this many frames to play (no end-of-clip ping-pong).
 pub const MIN_RUNWAY: usize = 10;
+/// See [`Database::prefer_steady`]; feature cost.
+pub const RELUCTANCE: f32 = 0.5;
 const GROUPS: [(usize, usize); 5] = [(0, 6), (6, 12), (12, 15), (15, 21), (21, 27)];
 
 /// One database frame.
@@ -67,6 +69,10 @@ pub struct Database {
     pub scale: [f32; DIMS],
     pub features: Vec<[f32; DIMS]>,
     pub weights: Weights,
+    /// Per clip: extra cost of choosing it (empty = none). The first second
+    /// of a stop looks like a steady walk to the search; a small cost keeps
+    /// steady walking on the recorded walk.
+    pub reluctance: Vec<f32>,
 }
 
 /// Gaussian-smoothed per-frame ground point and heading.
@@ -180,6 +186,7 @@ impl Database {
             scale: [1.0; DIMS],
             features: Vec::new(),
             weights,
+            reluctance: Vec::new(),
         };
         db.normalise();
         db
@@ -232,7 +239,7 @@ impl Database {
             if self.frames[i].runway < MIN_RUNWAY || !allowed.get(self.frames[i].clip).copied().unwrap_or(true) {
                 continue;
             }
-            let mut c = 0.0;
+            let mut c = self.reluctance_of(i);
             for d in 0..DIMS {
                 let e = f[d] - q[d];
                 c += e * e;
@@ -248,7 +255,27 @@ impl Database {
     }
 
     pub fn cost(&self, i: usize, q: &[f32; DIMS]) -> f32 {
-        (0..DIMS).map(|d| (self.features[i][d] - q[d]).powi(2)).sum()
+        self.reluctance_of(i)
+            + (0..DIMS)
+                .map(|d| (self.features[i][d] - q[d]).powi(2))
+                .sum::<f32>()
+    }
+
+    fn reluctance_of(&self, frame: usize) -> f32 {
+        self.reluctance
+            .get(self.frames[frame].clip)
+            .copied()
+            .unwrap_or(0.0)
+    }
+
+    /// Choose clips for which `special` holds only when they fit clearly
+    /// better: starts, stops and turns, as opposed to steady gaits.
+    pub fn prefer_steady(&mut self, special: impl Fn(&str) -> bool) {
+        self.reluctance = self
+            .names
+            .iter()
+            .map(|n| if special(n) { RELUCTANCE } else { 0.0 })
+            .collect();
     }
 
     pub fn clip_index(&self, name: &str) -> Option<usize> {

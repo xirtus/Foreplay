@@ -12,6 +12,7 @@ use crate::ik::FootLocks;
 use crate::inertia::{Inertializer, PoseVel, ang_vel};
 use crate::skeleton::{Globals, wrap_pi, yaw_quat};
 use bevy_math::{Quat, Vec3};
+use std::sync::Arc;
 
 /// One displayed frame.
 #[derive(Clone, Debug, Default)]
@@ -59,8 +60,8 @@ fn place(db: &Database, pose: &PoseVel, pos: Vec3, yaw: f32, out: &mut Output) {
 }
 
 /// Motion matching runtime.
-pub struct Matcher<'a> {
-    pub db: &'a Database,
+pub struct Matcher {
+    pub db: Arc<Database>,
     pub sim: Simulation,
     pub cur: usize,
     pos: Vec3,
@@ -84,18 +85,22 @@ pub struct Matcher<'a> {
     pub last_search_us: f64,
 }
 
-impl<'a> Matcher<'a> {
-    pub fn new(db: &'a Database, start_clip: &str, pos: Vec3, yaw: f32) -> Self {
-        let cur = db.clip_index(start_clip).map(|c| db.clip_start[c]).unwrap_or(0);
+impl Matcher {
+    pub fn new(db: Arc<Database>, start_clip: &str, pos: Vec3, yaw: f32) -> Self {
+        let cur = db
+            .clip_index(start_clip)
+            .map(|c| db.clip_start[c])
+            .unwrap_or(0);
+        let (joints, shown) = (db.skeleton.len(), pose_vel(&db, cur));
         Self {
             db,
             sim: Simulation::new(pos, yaw),
             cur,
             pos,
             yaw,
-            inert: Inertializer::new(db.skeleton.len(), 0.1),
+            inert: Inertializer::new(joints, 0.1),
             locks: FootLocks::default(),
-            shown: pose_vel(db, cur),
+            shown,
             since_search: 0,
             search_every: 3,
             sync_halflife: 1.0,
@@ -122,10 +127,36 @@ impl<'a> Matcher<'a> {
         self.db.norm(&raw)
     }
 
+    /// One frame on from the player's or AI's wish.
     pub fn step(&mut self, wish: &Wish, out: &mut Output) {
-        let db = self.db;
+        self.sim.step(wish, 1.0 / self.db.fps);
+        self.advance(wish, out);
+    }
+
+    /// One frame on when the game moves the character itself (a crowd walker
+    /// on its route, a networked player): the body follows `pos` / `yaw`.
+    pub fn follow(&mut self, pos: Vec3, yaw: f32, velocity: Vec3, out: &mut Output) {
+        // A jump (respawn, teleport) is not something to walk to.
+        if pos.distance(self.sim.pos) > 2.0 {
+            (self.pos, self.yaw) = (pos, yaw);
+            self.locks = FootLocks::default();
+        }
+        self.sim.acc = Vec3::ZERO;
+        self.sim.yaw_vel = 0.0;
+        (self.sim.pos, self.sim.yaw, self.sim.vel) = (pos, yaw, velocity);
+        self.advance(
+            &Wish {
+                velocity,
+                facing: None,
+            },
+            out,
+        );
+    }
+
+    fn advance(&mut self, wish: &Wish, out: &mut Output) {
+        let db = self.db.clone();
+        let db = &*db;
         let dt = 1.0 / db.fps;
-        self.sim.step(wish, dt);
         // Play on.
         let f = &db.frames[self.cur];
         let banned = |m: &Self| !m.allowed.get(db.frames[m.cur].clip).copied().unwrap_or(true);
@@ -155,7 +186,12 @@ impl<'a> Matcher<'a> {
             }
         }
         // Pull the character toward the simulation (bounded lag).
-        let k = 1.0 - (-dt * std::f32::consts::LN_2 / self.sync_halflife).exp();
+        // Only a stepping body catches up; one that stands stays where it
+        // stands, or its feet would creep.
+        let stepping = (db.frames[self.cur].step_pos.length() / dt / 0.5
+            + db.frames[self.cur].step_yaw.abs() / dt)
+            .min(1.0);
+        let k = (1.0 - (-dt * std::f32::consts::LN_2 / self.sync_halflife).exp()) * stepping;
         self.pos = self.pos.lerp(self.sim.pos, k);
         let lag = self.sim.pos - self.pos;
         if lag.length() > self.sync_max {
