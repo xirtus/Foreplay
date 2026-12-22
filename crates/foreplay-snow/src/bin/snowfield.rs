@@ -29,6 +29,7 @@ struct Options {
     only: Option<String>,
     bench: bool,
     until: u32,
+    watch: Option<(f32, f32)>,
 }
 fn options() -> Result<Options, Failure> {
     let mut o = Options {
@@ -41,6 +42,7 @@ fn options() -> Result<Options, Failure> {
         only: None,
         bench: false,
         until: 690,
+        watch: None,
     };
     let mut a = std::env::args().skip(1);
     while let Some(k) = a.next() {
@@ -50,6 +52,11 @@ fn options() -> Result<Options, Failure> {
             "--bench" => o.bench = true,
             "--shots" => o.shots = Some(value()?),
             "--only" => o.only = Some(value()?),
+            "--watch" => {
+                let v = value()?;
+                let (d, t) = v.split_once(',').unwrap_or((&v, "0"));
+                o.watch = Some((d.parse()?, t.parse::<f32>()?.to_radians()));
+            }
             "--until" => o.until = value()?.parse()?,
             "--temp" => o.temp = value()?.parse()?,
             "--size" => {
@@ -176,6 +183,7 @@ fn scene(o: &Options) -> Result<(), Failure> {
         adapter.get_info().backend
     );
     let mut p = Play::new(o.detail, o.temp);
+    p.watch = o.watch;
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut r = Renderer::new(dev, queue, format, o.look, &mut p.snow);
     r.light = o.light;
