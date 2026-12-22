@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use bevy_math::{DVec2, DVec3, Vec3};
 use foreplay_flora::hornbeam::grow_hornbeam;
 use foreplay_ir::flora_recipe::FloraRecipe;
-use foreplay_people::{Motion, Person};
+use foreplay_people::{Motion, MotionLibrary, Mover, Person, Style};
 use foreplay_persona::face_cast::{cast_member, cast_person};
 use foreplay_persona::people_bridge::{people_face, people_hair};
 use foreplay_polyamour::building_openings::WallFrame;
@@ -137,8 +137,8 @@ pub fn land(s: &mut Scene, plots: &Plots, out: &mut Vec<Piece>, sway: &mut HashM
     let mut z = 4.55f32;
     let mut row = 0u32;
     while z < 10.5 {
-        let mut x = -20.0 - if row % 2 == 0 { 0.1 } else { 0.0 };
-        while x < 28.0 {
+        let mut x = -27.0 - if row % 2 == 0 { 0.1 } else { 0.0 };
+        while x < 42.0 {
             let y = lie(x) - 0.14 + 0.05 * (1.0 - ((z - 7.5) / 3.1).powi(2)) + (r() - 0.5) * 0.010;
             let mut i = at(setts[(r() * 7.99) as usize], Vec3::new(x, y, z), (r() - 0.5) * 0.05, Vec3::new(0.96 + 0.06 * r(), 1.0, 0.97 + 0.05 * r()), (x * 1000.0) as i32 as u32 ^ (row << 20), 0.0);
             i.a = r();
@@ -149,8 +149,8 @@ pub fn land(s: &mut Scene, plots: &Plots, out: &mut Vec<Piece>, sway: &mut HashM
         row += 1;
     }
     let kerb = s.proto(&soft_box(DVec3::new(-0.5, -0.3, -0.075), DVec3::new(0.5, 0.0, 0.075), 0.018), mat::STONE);
-    let mut x = -24.0;
-    while x < 32.0 {
+    let mut x = -28.0;
+    while x < 43.0 {
         let l = 0.8 + 0.25 * r();
         out.push(Piece::still(at(kerb, Vec3::new(x + l * 0.5, lie(x + l * 0.5) + 0.01 * r(), 10.62), 0.0, Vec3::new(l - 0.008, 1.0, 1.0), (x * 100.0) as i32 as u32, 6.0)));
         x += l;
@@ -161,7 +161,7 @@ pub fn land(s: &mut Scene, plots: &Plots, out: &mut Vec<Piece>, sway: &mut HashM
     for v in 0..5u32 {
         let (mut vs, mut ix) = (Vec::new(), Vec::new());
         let flower = v >= 3;
-        for b in 0..if flower { 9 } else { 16 } {
+        for b in 0..if flower { 8 } else { 11 } {
             let q = |n: u32| own(v * 991 + b * 37 + n);
             let (a, d) = (q(1) * 6.283, 0.09 * q(2).sqrt());
             let foot = Vec3::new(a.cos() * d, -0.02, a.sin() * d);
@@ -170,7 +170,7 @@ pub fn land(s: &mut Scene, plots: &Plots, out: &mut Vec<Piece>, sway: &mut HashM
             let bloom = flower && b < 4;
             let tall = if bloom { 0.26 + 0.12 * q(4) } else { 0.10 + 0.15 * q(4) };
             let bow = 0.10 * q(5);
-            let wide = if bloom { 0.0025 } else { 0.0055 };
+            let wide = if bloom { 0.0025 } else { 0.0075 };
             let n = vs.len() as u32;
             let nrm = (lean * 0.5 + Vec3::Y).normalize();
             for (j, t) in [0.0f32, 0.55, 1.0].into_iter().enumerate() {
@@ -244,7 +244,14 @@ pub fn land(s: &mut Scene, plots: &Plots, out: &mut Vec<Piece>, sway: &mut HashM
             }
         }
         println!("tree {seed}: {} leaves, {} wood triangles", tree.leaves.len(), ix.len() / 3);
-        s.protos.push(shape(vs, ix, BARK, false));
+        let near: Vec<(Vec3, Vec3, f32)> = vs.iter().map(|v| (v.pos.into(), v.normal.into(), 0.0)).collect();
+        let tris: Vec<[u32; 3]> = ix.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
+        let far = thin(&near, &tris, |_| 0.07);
+        s.protos.push(ScatterPrototype {
+            lods: vec![ScatterLod { vertices: vs, indices: ix, min_px: 230.0 }, ScatterLod { vertices: far.0, indices: far.1, min_px: 0.0 }],
+            material: BARK,
+            two_sided: false,
+        });
         let bark = s.protos.len() as u32 - 1;
         let leaves = |every: usize, grow: f32| {
             let (mut vs, mut ix) = (Vec::new(), Vec::new());
@@ -265,11 +272,13 @@ pub fn land(s: &mut Scene, plots: &Plots, out: &mut Vec<Piece>, sway: &mut HashM
             }
             (vs, ix)
         };
-        let keep = (tree.leaves.len() / 26_000).max(1);
-        let (a, b) = (leaves(keep, 1.25 * (keep as f32).sqrt()), leaves(keep * 5, 2.7 * (keep as f32).sqrt()));
-        println!("  drawn with {} leaves", a.1.len() / 6);
+        // fewer and larger leaves further away
+        let sets = [(2usize, 2.0f32, 430.0f32), (4, 2.7, 150.0), (10, 4.0, 0.0)].map(|(every, grow, min_px)| {
+            let (vertices, indices) = leaves(every, grow);
+            ScatterLod { vertices, indices, min_px }
+        });
         s.protos.push(ScatterPrototype {
-            lods: vec![ScatterLod { vertices: a.0, indices: a.1, min_px: 230.0 }, ScatterLod { vertices: b.0, indices: b.1, min_px: 0.0 }],
+            lods: sets.to_vec(),
             material: LEAF,
             two_sided: true,
         });
@@ -361,8 +370,7 @@ pub struct Walker {
     /// First of `poses` pairs of shapes (body, hair).
     first: u32,
     poses: usize,
-    /// How far forward they are at each pose, and the length of one loop. Standing people: 0.
-    along: Vec<f32>,
+    /// How far one loop carries them. Standing people: 0.
     stride: f32,
     /// Film frames per loop.
     frames: f32,
@@ -421,14 +429,14 @@ pub struct Cast {
 pub fn people(s: &mut Scene, full: bool) -> Res<Cast> {
     // name, top, trousers, hair colour, walks?, place, facing, when
     let street: [(&str, u32, u32, u32, bool, [f32; 2], f32, f32); 8] = [
-        ("Nova", 0xff2d95, 0x20208c, 0x07070a, true, [2.2, 6.3], 1.0, 14.0),
-        ("Kwame", 0xffd21a, 0x15233f, 0x060608, true, [7.6, 5.5], -1.0, 13.4),
-        ("Yuki", 0x14c8e8, 0xe8e8f0, 0x08080c, true, [-3.2, 7.4], 1.0, 13.2),
-        ("Finn", 0xff5a1f, 0x1c2f66, 0xd8a640, true, [11.5, 6.8], -1.0, 6.5),
-        ("Amara", 0x7be03a, 0x3a1a8c, 0x050506, true, [-2.0, 5.7], 1.0, 5.0),
-        ("Luca", 0x2f6bff, 0x14141c, 0x0a0a10, false, [-1.7, 11.9], 0.25, 0.0),
-        ("Sky", 0xf6f6ff, 0xc81e78, 0xe06018, false, [-2.5, 12.1], 0.42, 0.0),
-        ("Ren", 0xe8303a, 0x1a2a55, 0x070709, false, [9.9, 11.5], -0.35, 0.0),
+        ("Nova", 0xff2d95, 0x20208c, 0x07070a, true, [2.8, 5.5], 1.0, 14.0),
+        ("Kwame", 0xffd21a, 0x15233f, 0x060608, true, [-3.1, 6.75], -1.0, 14.0),
+        ("Yuki", 0x14c8e8, 0xe8e8f0, 0x08080c, true, [1.7, 7.9], 1.0, 14.0),
+        ("Finn", 0xff5a1f, 0x1c2f66, 0xd8a640, true, [1.0, 7.3], -1.0, 14.0),
+        ("Amara", 0x7be03a, 0x3a1a8c, 0x050506, true, [7.4, 6.1], 1.0, 14.0),
+        ("Luca", 0x2f6bff, 0x14141c, 0x0a0a10, false, [-2.6, 9.7], 0.35, 0.0),
+        ("Sky", 0xf6f6ff, 0xc81e78, 0xe06018, false, [-3.4, 9.9], 0.42, 0.0),
+        ("Ren", 0xe8303a, 0x1a2a55, 0x070709, false, [10.4, 8.9], -0.35, 0.0),
     ];
     let lin = |c: u32| [16, 8, 0].map(|k| (((c >> k) & 255) as f32 / 255.0).powf(2.2));
     let mut colours = String::from("const PEOPLE = array<vec3f, 40>(");
@@ -445,18 +453,51 @@ pub fn people(s: &mut Scene, full: bool) -> Res<Cast> {
         for c in [p.skin_albedo(), fit.hair_color, fit.top, fit.bottom, [0.75, 0.75, 0.8]] {
             colours += &format!("vec3f({:.4}, {:.4}, {:.4}),", c[0], c[1], c[2]);
         }
-        let (poses, frames, motion) = if walks { (25usize, 25.0, Motion::Walk) } else { (12, 96.0, Motion::Idle) };
-        let poses = if full { poses } else { 5 };
-        let first = s.protos.len() as u32;
-        let mut feet: Vec<Vec<[f32; 3]>> = Vec::new();
-        for k in 0..poses {
-            let mut pose = motion.pose(&p.anatomy, motion.period() * k as f32 / poses as f32);
-            if !walks {
-                pose.rotate("cervical_5", [1.0, 0.0, 0.0], -11.0);
+        // walkers: one loop of steady steps, with the feet held to the ground by the motion library
+        let (mut steps, mut stride, mut frames) = (Vec::new(), 0.0, 96.0);
+        if walks {
+            let beat = 25 + index % 3;
+            let pace = 1.32 + 0.05 * index as f32;
+            let library = MotionLibrary::own(&Style { walk_speed: pace, stride_s: beat as f32 / 24.0, ..if index % 2 == 0 { Style::confident() } else { Style::default() } });
+            let v = pace * p.height_m / 1.75;
+            let mut m = Mover::new(&library, &p, [0.0; 3], 0.0).ok_or("no legs to walk on")?;
+            for k in 1..=96 {
+                m.follow([0.0, 0.0, v * k as f32 / 24.0], 0.0, [0.0, 0.0, v], 1.0 / 24.0);
             }
-            let mut skin = p.pose(&pose)?;
-            let low = skin.iter().map(|v| v[1]).fold(f32::MAX, f32::min);
-            skin.iter_mut().for_each(|v| v[1] -= low);
+            for k in 97..=97 + 170 {
+                m.follow([0.0, 0.0, v * k as f32 / 24.0], 0.0, [0.0, 0.0, v], 1.0 / 24.0);
+                let mut skin = p.pose(&m.pose(0.0))?;
+                skin.iter_mut().for_each(|q| q[2] -= v * k as f32 / 24.0);
+                steps.push(skin);
+            }
+            let miss = |a: usize, n: usize| steps[a].iter().zip(&steps[a + n]).step_by(23).map(|(a, b)| Vec3::from(*a).distance(Vec3::from(*b))).sum::<f32>() * 23.0 / steps[0].len() as f32;
+            let (from, best) = (0..130usize).flat_map(|a| (20..=34usize).map(move |n| (a, n))).min_by(|a, b| miss(a.0, a.1).total_cmp(&miss(b.0, b.1))).unwrap_or((0, beat));
+            println!("{name}: loop of {best} pictures, {:.1} mm off where it closes", miss(from, best) * 1e3);
+            // what is left over is spread over the loop
+            let (head, tail) = (steps[from].clone(), steps[from + best].clone());
+            steps.drain(..from);
+            steps.truncate(best);
+            for (k, skin) in steps.iter_mut().enumerate() {
+                let f = k as f32 / best as f32;
+                for ((q, a), b) in skin.iter_mut().zip(&head).zip(&tail) {
+                    (0..3).for_each(|c| q[c] += (a[c] - b[c]) * f);
+                }
+            }
+            (stride, frames) = (v * best as f32 / 24.0, best as f32);
+        }
+        let poses = if !full { 5 } else if walks { steps.len() } else { 12 };
+        let first = s.protos.len() as u32;
+        for k in 0..poses {
+            let skin = if walks {
+                steps[k * steps.len() / poses].clone()
+            } else {
+                let mut pose = Motion::Idle.pose(&p.anatomy, Motion::Idle.period() * k as f32 / poses as f32);
+                pose.rotate("cervical_5", [1.0, 0.0, 0.0], -11.0);
+                let mut skin = p.pose(&pose)?;
+                let low = skin.iter().map(|v| v[1]).fold(f32::MAX, f32::min);
+                skin.iter_mut().for_each(|v| v[1] -= low);
+                skin
+            };
             let mesh = p.mesh(&skin);
             // one number per triangle for what covers it: colours of the mesh name it
             let code = |c: [f32; 3]| -> f32 {
@@ -480,7 +521,7 @@ pub fn people(s: &mut Scene, full: bool) -> Res<Cast> {
                     })
                 })
                 .collect();
-            let mut fine = thin(&vs, &tris, |p| if p.y > 1.38 { 0.006 } else { 0.012 });
+            let mut fine = thin(&vs, &tris, |p| if p.y > 1.38 { 0.0085 } else { 0.0145 });
             let coarse = thin(&vs, &tris, |_| 0.045);
             if let Ok(face) = people_face(&p, &skin, [0.0, 2.0, 5.0]) {
                 for e in &face.eyes {
@@ -508,7 +549,7 @@ pub fn people(s: &mut Scene, full: bool) -> Res<Cast> {
                     let root = pts[0];
                     let head = Vec3::new(0.0, root.y - 0.05, root.z * 0.5);
                     let n = vs.len() as u32;
-                    let m = 5.min(pts.len());
+                    let m = 4.min(pts.len());
                     for k in 0..m {
                         let q = pts[k * (pts.len() - 1) / (m - 1)];
                         let k2 = (k + 1).min(m - 1) * (pts.len() - 1) / (m - 1);
@@ -527,7 +568,7 @@ pub fn people(s: &mut Scene, full: bool) -> Res<Cast> {
                 }
                 (vs, ix)
             };
-            let (mut a, mut b) = (ribbons(2600, 0.0022), ribbons(500, 0.006));
+            let (mut a, mut b) = (ribbons(1300, 0.0034), ribbons(200, 0.010));
             for l in [&mut a, &mut b] {
                 if l.1.is_empty() {
                     l.0 = vec![ScatterVertex::default(); 3];
@@ -539,26 +580,9 @@ pub fn people(s: &mut Scene, full: bool) -> Res<Cast> {
                 material: HAIR,
                 two_sided: true,
             });
-            feet.push(skin);
         }
-        // the foot on the ground must not slide: the body moves on by what that foot moves back
-        let mut along = vec![0.0f32];
-        if walks {
-            for k in 0..poses {
-                let (a, b) = (&feet[k], &feet[(k + 1) % poses]);
-                let (mut d, mut n) = (0.0, 0.0f32);
-                for (p, q) in a.iter().zip(b) {
-                    let w = (0.02 - p[1]).max(0.0) * (0.02 - q[1]).max(0.0);
-                    d += (p[2] - q[2]) * w;
-                    n += w;
-                }
-                along.push(along[k] + if n > 0.0 { (d / n).max(0.0) } else { 0.05 });
-            }
-        }
-        let stride = along.pop().unwrap_or(0.0);
-        println!("{name}: {:.2} m tall, {:.2} m per step pair", p.height_m, stride);
         let yaw = if walks { yaw * std::f32::consts::FRAC_PI_2 } else { std::f32::consts::PI + yaw };
-        out.push(Walker { first, poses, along: if along.is_empty() { vec![0.0] } else { along }, stride, frames, place: Vec3::new(place[0], 0.0, place[1]), yaw, when, index });
+        out.push(Walker { first, poses, stride, frames, place: Vec3::new(place[0], 0.0, place[1]), yaw, when, index });
     }
     colours.pop();
     colours += ");\n";
@@ -577,8 +601,7 @@ impl Walker {
         let loops = (f / self.frames).floor();
         let u = (f / self.frames - loops) * self.poses as f32;
         let k = (u + 1e-3) as usize % self.poses;
-        let started = (self.index as f32 * 7.0 / self.frames * self.stride).max(0.0);
-        let d = if self.stride > 0.0 { loops * self.stride + self.along[k] - started } else { 0.0 };
+        let d = self.stride * ((t - self.when) * 24.0).round() / self.frames;
         let mut p = self.place + Vec3::new(self.yaw.sin(), 0.0, self.yaw.cos()) * d;
         p.y = if (4.5..10.5).contains(&p.z) { lie(p.x) - 0.14 + 0.05 * (1.0 - ((p.z - 7.5) / 3.1).powi(2)) + 0.004 } else { earth_height(p.x, p.z, plots) };
         [0, 1].map(|j| at(self.first + 2 * k as u32 + j, p, self.yaw, Vec3::ONE, 700 + self.index as u32, self.index as f32))

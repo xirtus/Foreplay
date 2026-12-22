@@ -16,7 +16,7 @@ use crate::stage::{lie, own};
 
 pub const DONE: f32 = 10.6;
 /// Seconds a brick is in the air.
-const FLIGHT: f32 = 0.62;
+const FLIGHT: f32 = 0.46;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Move {
@@ -245,7 +245,7 @@ pub fn house(s: &mut Scene, range: std::ops::Range<usize>, c: &House, clock: usi
         let sides = if mid.x < middle.x { -1.0 } else { 1.0 };
         let grid = Vec3::new((mid.x - middle.x) * spread, (mid.y - 0.9) * spread, 0.0);
         let rise = |over: f32| (top - 0.9) * spread + over;
-        let chimney = |y: f32| 7.4 + (y - top - 1.3) / 3.9 * 1.9;
+        let chimney = |y: f32| 7.8 + (y - top - 1.3) / 3.9 * 1.6;
         let slating = |y: f32| (y - roof.0) / (roof.1 - roof.0).max(0.1);
         let mut q = Piece { home: it, mid, how: Move::Still, start: 0.0, takes: FLIGHT, apart: Vec3::ZERO, clock, glass: material == mat::GLASS, core: false };
         let slide = |from: [f32; 3], swing: f32| Move::Slide { from: from.into(), swing };
@@ -274,8 +274,8 @@ pub fn house(s: &mut Scene, range: std::ops::Range<usize>, c: &House, clock: usi
                     let g = (wy0 - 0.9) * spread;
                     let apart = match part {
                         Part::BaseStone => Vec3::new(0.0, 0.0, if front { 0.35 } else { 0.0 }),
-                        Part::Chimney => Vec3::new(0.0, rise(1.7) + (wy0 - top) * 0.12, 0.0),
-                        Part::Slate => Vec3::new(0.0, rise(0.45), -0.2),
+                        Part::Chimney => Vec3::new(0.0, rise(2.2) + (wy0 - top) * 0.14, 0.0),
+                        Part::Slate => Vec3::new(0.0, rise(0.8), -0.2),
                         _ if front => Vec3::new(0.0, g, 0.25),
                         _ => Vec3::new(sides * 0.3, g, 0.0),
                     };
@@ -295,18 +295,18 @@ pub fn house(s: &mut Scene, range: std::ops::Range<usize>, c: &House, clock: usi
             }
             Part::Brick => {
                 q.start = wall(mid.y) - 0.1 + 0.20 * fx + 0.09 * r;
-                q.apart = if front { grid + Vec3::Z * 1.25 } else { Vec3::new(sides * 0.75, grid.y, (mid.z + 4.0) * 0.08) };
+                q.apart = if front { grid + Vec3::Z * 1.4 } else { Vec3::new(sides * 0.95, grid.y, (mid.z + 4.0) * 0.08) };
                 queue.push((out.len(), 0));
             }
             Part::Chimney => {
                 q.start = chimney(mid.y) - 0.1 + 0.08 * r;
-                q.apart = Vec3::new((mid.x - middle.x) * 0.12, rise(1.7) + (mid.y - top) * 0.12, 0.4);
+                q.apart = Vec3::new((mid.x - middle.x) * 0.12, rise(2.2) + (mid.y - top) * 0.14, 0.4);
                 queue.push((out.len(), 0));
             }
             Part::Slate => {
                 let f = slating(mid.y);
                 q.start = 8.0 + 1.4 * f + 0.12 * fx + 0.08 * r;
-                q.apart = Vec3::new(grid.x, rise(1.0) + 0.42 * (mid.y - top), 1.1 * ((mid.z + 4.0) / 4.3).clamp(-1.0, 1.0));
+                q.apart = Vec3::new(grid.x, rise(1.7) + 0.42 * (mid.y - top), 1.1 * ((mid.z + 4.0) / 4.3).clamp(-1.0, 1.0));
                 if material == mat::SLATE {
                     queue.push((out.len(), 2));
                 } else {
@@ -325,7 +325,7 @@ pub fn house(s: &mut Scene, range: std::ops::Range<usize>, c: &House, clock: usi
             }
             Part::Belt => {
                 (q.how, q.start, q.takes) = (grow(1.0, 0.0, 1.0), wall(mid.y) + 0.35, 0.7);
-                q.apart = Vec3::new(0.0, grid.y, 2.3);
+                q.apart = Vec3::new(0.0, grid.y, 2.7);
             }
             Part::Cornice => {
                 (q.how, q.start, q.takes) = (grow(1.0, 0.0, 1.0), wall(top) - 0.2, 0.9);
@@ -334,7 +334,7 @@ pub fn house(s: &mut Scene, range: std::ops::Range<usize>, c: &House, clock: usi
             Part::Bracket => {
                 q.start = 6.9 + if front { 1.1 * fx } else { -0.13 * mid.z };
                 q.how = slide([0.0, -0.3, 1.3], 0.8);
-                q.apart = if front { Vec3::new(grid.x, rise(-0.55), 2.9) } else { Vec3::new(sides * 0.5, rise(-0.1), 1.9) };
+                q.apart = if front { Vec3::new(grid.x, rise(-0.55), 3.1) } else { Vec3::new(sides * 0.5, rise(-0.1), 1.9) };
             }
             Part::Dentil => {
                 q.start = 7.0 + 1.1 * fx;
@@ -343,27 +343,27 @@ pub fn house(s: &mut Scene, range: std::ops::Range<usize>, c: &House, clock: usi
             }
             Part::Window => {
                 let y0 = it.m[1][3];
-                q.start = if y0 < 0.0 { 1.35 } else { wall(y0 + 2.0) + 0.25 } + 0.12 * fx + if material == mat::GLASS { 0.16 } else { 0.0 };
-                q.takes = 0.75;
+                q.start = if y0 < 0.0 { 1.35 } else { wall(y0 + 2.0) + 0.25 } + 0.12 * fx;
+                q.takes = 0.85;
                 q.how = slide([0.5, 0.25, 2.4], -0.9);
-                q.apart = Vec3::new((it.m[0][3] - middle.x) * spread, (y0 - 0.9).max(-1.0) * spread + 0.15, if material == mat::GLASS { 3.6 } else { 2.8 });
+                q.apart = Vec3::new((it.m[0][3] - middle.x) * spread, (y0 - 0.9).max(-1.0) * spread + 0.15, if material == mat::GLASS { 4.4 } else { 3.5 });
             }
             Part::Door => {
                 q.start = wall(3.9) + 0.35 + if matches!(material, mat::DOOR | mat::BRASS) { 0.3 } else { 0.0 };
                 q.takes = 0.85;
                 q.how = slide([-0.4, 0.1, 2.2], -1.3);
-                q.apart = Vec3::new(0.0, 0.25, match material { mat::DOOR => 3.9, mat::BRASS => 4.4, mat::GLASS => 3.5, _ => 3.0 });
+                q.apart = Vec3::new(0.0, 0.25, match material { mat::DOOR => 4.3, mat::BRASS => 4.8, mat::GLASS => 4.1, _ => 3.4 });
             }
             Part::Sill | Part::Key | Part::Hood | Part::Surround => {
                 q.start = wall(mid.y) + 0.25 + 0.15 * fx;
                 q.how = slide([0.0, 0.3, 1.8], 0.3);
-                let z = match part { Part::Sill => 3.2, Part::Key => 3.0, Part::Hood => 3.4, _ => 2.6 };
+                let z = match part { Part::Sill => 4.0, Part::Key => 3.8, Part::Hood => 4.1, _ => 2.9 };
                 q.apart = Vec3::new(grid.x, grid.y + 0.1, z);
             }
             Part::GuardRail => {
                 q.start = 8.7 + 0.5 * fx;
                 q.how = slide([0.0, 0.2, 1.4], 0.0);
-                q.apart = Vec3::new(grid.x, (4.9 - 0.9) * spread + (mid.y - 4.9) * 0.8, 4.4);
+                q.apart = Vec3::new(grid.x, (4.9 - 0.9) * spread + (mid.y - 4.9) * 0.8, 5.0);
             }
             Part::Bell => {
                 (q.start, q.how) = (9.9, slide([0.0, 0.0, 0.8], 0.0));
@@ -406,15 +406,19 @@ pub fn house(s: &mut Scene, range: std::ops::Range<usize>, c: &House, clock: usi
                 }
             }
             Part::Dormer => {
-                q.start = 7.9 + (mid.y - top - 0.4) / 1.9 * 0.9 + 0.35 * fx + if material == mat::GLASS { 0.3 } else { 0.0 };
+                q.start = 7.3 + (mid.y - top - 0.4) / 1.9 * 0.9 + 0.35 * fx;
                 q.how = slide([0.0, 0.6, 1.9], 0.3);
                 let lid = if material == mat::LEAD { 0.5 } else { 0.0 };
-                q.apart = Vec3::new((mid.x - middle.x) * spread, rise(1.2) + (mid.y - top - 1.0) * 0.45 + lid, 2.7 + if material == mat::GLASS { 0.8 } else { 0.0 });
+                q.apart = Vec3::new((mid.x - middle.x) * spread, rise(1.8) + (mid.y - top - 1.0) * 0.5 + lid, 2.7 + if material == mat::GLASS { 0.8 } else { 0.0 });
             }
             Part::Pot => {
                 (q.start, q.how) = (9.45 + 0.3 * r, slide([0.0, 1.0, 0.4], 1.5));
-                q.apart = Vec3::new((mid.x - middle.x) * 0.12, rise(2.75) + 0.3 * r, 0.4);
+                q.apart = Vec3::new((mid.x - middle.x) * 0.12, rise(3.7) + 0.4 * r, 0.4);
             }
+        }
+        // above people's heads there is room to hang further out
+        if front && q.apart.z > 1.0 && !matches!(part, Part::Brick | Part::BaseStone | Part::Slate | Part::Chimney | Part::Pot) {
+            q.apart.z *= 1.0 + 0.45 * ((mid.y - 3.6) / 1.2).clamp(0.0, 1.0);
         }
         out.push(q);
     }
@@ -453,7 +457,7 @@ pub fn house(s: &mut Scene, range: std::ops::Range<usize>, c: &House, clock: usi
         let turn = Quat::from_rotation_y(l.z.atan2(l.x) + if kind == 2 { PI * 0.5 } else { 0.0 }) * flat;
         let side = kind != 2 && q.mid.z < -0.4;
         let high = if side { 1.6 } else { 0.55 + 0.5 * own(q.home.seed ^ 5) };
-        let via = Vec3::new(q.mid.x + (from.x - q.mid.x) * 0.35, q.mid.y + high, q.mid.z + if side { 1.0 } else { 1.7 });
+        let via = Vec3::new(q.mid.x + (from.x - q.mid.x) * 0.55, q.mid.y + high, q.mid.z + if side { 1.0 } else { 1.7 });
         q.takes = FLIGHT * (0.85 + 0.03 * from.distance(q.mid)) * (0.92 + 0.16 * own(q.home.seed ^ 9));
         let appear = left.insert((kind, slot), q.start + 0.03).unwrap_or(-1e9);
         q.how = Move::Fly { from: from - Vec3::Y * up, turn, via, appear };

@@ -252,8 +252,8 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             c = mix(c, vec3f(0.33, 0.20, 0.11), (1.0 - smoothstep(0.5, 0.9, n0.y)) * 0.6);
             c *= 0.75 + 0.5 * g2 * near + 0.25 * (1.0 - near);
             let green = smoothstep(0.35, 0.65, s.aux + 0.5 * (g1 - 0.5) + 0.25 * (g2 - 0.5)) * smoothstep(0.5, 0.75, n0.y);
-            var turf = mix(vec3f(0.075, 0.150, 0.030), vec3f(0.150, 0.230, 0.055), g0);
-            turf = mix(turf, vec3f(0.24, 0.25, 0.09), smoothstep(0.55, 0.8, fbm3(w * vec3f(0.35, 1.0, 0.35) + 3.0)) * 0.6);
+            var turf = mix(vec3f(0.036, 0.080, 0.016), vec3f(0.080, 0.135, 0.030), g0);
+            turf = mix(turf, vec3f(0.145, 0.150, 0.055), smoothstep(0.55, 0.8, fbm3(w * vec3f(0.35, 1.0, 0.35) + 3.0)) * 0.6);
             turf *= 0.62 + 0.75 * g2;
             // far meadows: hedges and fields
             o.albedo = mix(c, turf, green); o.rough = 0.92; o.f0 = 0.02;
@@ -266,7 +266,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 if (k < 0.35) { c = vec3f(0.85, 0.09, 0.05); } else if (k < 0.6) { c = vec3f(0.95, 0.62, 0.03); } else if (k < 0.8) { c = vec3f(0.45, 0.12, 0.72); }
                 o.albedo = mix(vec3f(0.80, 0.50, 0.04), c, smoothstep(0.12, 0.3, s.uv.y));
             } else {
-                o.albedo = mix(vec3f(0.035, 0.080, 0.016), mix(vec3f(0.135, 0.255, 0.050), vec3f(0.26, 0.29, 0.10), s.a * s.a), s.aux);
+                o.albedo = mix(vec3f(0.020, 0.045, 0.010), mix(vec3f(0.075, 0.150, 0.028), vec3f(0.16, 0.18, 0.06), s.a * s.a), s.aux);
             }
             o.rough = 0.6; o.f0 = 0.03;
         }
@@ -276,8 +276,8 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.n = bump(w * vec3f(1.0, 0.25, 1.0), n0, 40.0, 0.35);
         }
         case 23u: {                                            // leaves
-            var c = mix(vec3f(0.070, 0.165, 0.026), vec3f(0.150, 0.270, 0.045), s.aux);
-            c = mix(c, vec3f(0.24, 0.29, 0.06), smoothstep(0.85, 1.0, s.aux) * 0.7);
+            var c = mix(vec3f(0.028, 0.075, 0.012), vec3f(0.070, 0.140, 0.022), s.aux);
+            c = mix(c, vec3f(0.13, 0.17, 0.030), smoothstep(0.85, 1.0, s.aux) * 0.7);
             c *= 1.0 + 0.35 * smoothstep(0.07, 0.0, abs(s.uv.x - 0.5)) * near;
             o.albedo = c; o.rough = 0.48; o.f0 = 0.04;
         }
@@ -297,7 +297,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                     let weave = vnoise(q * vec3f(420.0, 420.0, 420.0));
                     c *= 0.86 + 0.22 * weave;
                     let fold = select(vec3f(16.0, 30.0, 16.0), vec3f(34.0, 12.0, 34.0), kind == 3);
-                    o.n = bump(q * fold / 20.0, n0, 20.0, 0.55);
+                    o.n = bump(q * fold / 20.0, n0, 20.0, 0.32);
                 } else if (kind == 1) { c *= 0.55; }
                 o.albedo = c;
             }
@@ -316,16 +316,23 @@ fn sun_at(p: vec3f, n: vec3f, turn: f32) -> f32 {
     let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
     if (max(abs(q.x), abs(q.y)) >= 1.0) { return 1.0; }
     var lit = 0.0;
-    for (var i = 0; i < 14; i = i + 1) {
-        let r = sqrt((f32(i) + 0.5) / 14.0) * env.misc.y;
+    for (var i = 0; i < 9; i = i + 1) {
+        let r = sqrt((f32(i) + 0.5) / 9.0) * env.misc.y;
         let a = f32(i) * 2.3999632 + turn;
         lit += textureSampleCompareLevel(sun_map, cmp, uv + r * vec2f(cos(a), sin(a)), q.z);
     }
-    return lit / 14.0;
+    return lit / 9.0;
 }
 
 fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     SUN = env.sun.xyz; SUN_COL = env.sun_col.xyz; DRIFT = env.sun.w;
+    if (s.material == 6u && s.sat > 0.02) {
+        // a loose pane lets the picture behind it through: it is drawn in one sample of four
+        let h = frame.view_proj * vec4f(s.world_pos, 1.0);
+        let at = vec2i((h.xy / h.w * vec2f(0.5, -0.5) + 0.5) * vec2f(floor(env.misc.w / 4096.0), env.misc.w - 4096.0 * floor(env.misc.w / 4096.0)));
+        let k = (at.x & 1) + 2 * (at.y & 1);
+        if (f32(k) + 1.0 < 4.0 * s.sat) { discard; }
+    }
     let cam = frame.cam_pos_proj_scale.xyz;
     let dist = distance(cam, s.world_pos);
     let v = (cam - s.world_pos) / dist;

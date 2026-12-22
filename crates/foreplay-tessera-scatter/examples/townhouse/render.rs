@@ -278,24 +278,13 @@ impl Renderer {
     }
 
     /// Draws one picture. `sky` says which sky directions get a new shadow map; the others keep
-    /// theirs. Returns it with the milliseconds for the shadow maps and for the picture.
-    pub fn frame(&self, v: &View, sun_now: &Sun, streaks: &[[f32; 4]], sky: impl Fn(usize) -> bool) -> Res<(image::RgbImage, [f64; 2])> {
-        let (q, device, queue, sc) = (self.q, &self.device, &self.queue, &self.scatter);
+    /// theirs. `instances` is what is on the GPU, to leave out empty draws. Returns it with the milliseconds for the shadow maps and for the picture.
+    pub fn frame(&mut self, v: &View, sun_now: &Sun, streaks: &[[f32; 4]], instances: &[ScatterInstance], sky: impl Fn(usize) -> bool) -> Res<(image::RgbImage, [f64; 2])> {
+        let q = self.q;
         let (w, h) = q.size;
         let bpr = (w * 4).div_ceil(256) * 256;
+        let (device, queue) = (&self.device, &self.queue);
         let light = ScatterLight { sun_dir: sun_now.dir, ..Default::default() };
-        let depth_pass = |enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, k: u32| {
-            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("shadow"),
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            sc.draw_depth(&mut p, k);
-        };
         let (centre, radius) = v.sun;
         let sun = SunShadow { center: centre, radius, reach: v.reach, softness: 0.02 };
         let sun_vp = camera::sun_ortho(&sun, sun_now.dir, q.sun_size);
@@ -309,7 +298,7 @@ impl Renderer {
         let count = streaks.len();
         streaks.resize(64, [0.0; 4]);
         u.extend(streaks.concat());
-        u.extend([count as f32, 0.013 / (2.0 * radius), 0.0025 + radius / q.sun_size as f32 * 1.5, 0.0]);
+        u.extend([count as f32, 0.013 / (2.0 * radius), 0.0025 + radius / q.sun_size as f32 * 1.5, (w * q.samples * 4096 + h * q.samples) as f32]);
         let glow = [sun_now.dir[0], sun_now.dir[1], sun_now.dir[2], sun_now.drift, sun_now.color[0], sun_now.color[1], sun_now.color[2], radius * 2.24 / q.sky_size as f32];
         u.extend(glow);
         queue.write_buffer(&self.env_buf, 0, bytemuck::cast_slice(&u));
@@ -320,6 +309,25 @@ impl Renderer {
         u.extend(glow);
         queue.write_buffer(&self.post_buf, 0, bytemuck::cast_slice(&u));
 
+        self.scatter.skip_unused(0, instances, &v.cam, 0.0);
+        for (k, vp) in std::iter::once(&sun_vp).chain(&sky_vp).enumerate() {
+            if k == 0 || sky(k - 1) {
+                self.scatter.skip_unused(k as u32 + 1, instances, &ScatterCamera { view_proj: *vp, ..v.cam }, if k == 0 { 0.0 } else { q.sky_bias });
+            }
+        }
+        let sc = &self.scatter;
+        let depth_pass = |enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, k: u32| {
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadow"),
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            sc.draw_depth(&mut p, k);
+        };
         let start = Instant::now();
         let mut enc = device.create_command_encoder(&Default::default());
         for (k, vp) in std::iter::once(&sun_vp).chain(&sky_vp).enumerate() {
@@ -386,9 +394,9 @@ impl Renderer {
 #[allow(dead_code)]
 pub fn draw(s: &Scene, material: &str, views: &[View], opt: &Options) -> Res<()> {
     let ((w, h), samples) = (opt.size, opt.samples);
-    let r = Renderer::new(&s.protos, &s.instances, &[], material, Quality::still(opt.size, samples))?;
+    let mut r = Renderer::new(&s.protos, &s.instances, &[], material, Quality::still(opt.size, samples))?;
     for v in views.iter().filter(|v| opt.view == "all" || v.name.ends_with(&opt.view)) {
-        let (img, [shadow_ms, ms]) = r.frame(v, &Sun::default(), &s.streaks, |_| true)?;
+        let (img, [shadow_ms, ms]) = r.frame(v, &Sun::default(), &s.streaks, &s.instances, |_| true)?;
         img.save(opt.out.join(format!("{}.png", v.name)))?;
         let (mut seen, mut tris) = (0usize, 0usize);
         for (i, l) in s.instances.iter().zip(select_cpu(&s.protos, &s.instances, &v.cam)) {

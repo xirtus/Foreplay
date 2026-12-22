@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use foreplay_tessera_scatter::{ScatterInstance, Sway, Wind};
+use foreplay_tessera_scatter::{ScatterInstance, Sway, Wind, prototype_bounds};
 use house::{House, Scene, Shared};
 use render::{Quality, Renderer, Res, Sun, View, look};
 use timeline::{DONE, ramp};
@@ -40,10 +40,10 @@ const CAMERA: [(f32, [f32; 7]); 9] = [
     (4.9, [2.3, 3.5, 9.6, 3.4, 3.7, 48.0, 0.0]),
     (7.3, [4.6, 6.0, 14.0, 3.6, 6.2, 48.0, 0.0]),
     (10.0, [6.6, 8.6, 19.5, 3.6, 7.6, 49.0, 0.0]),
-    (12.6, [5.6, 4.4, 20.5, 3.5, 7.6, 49.0, 0.0]),
-    (15.0, [3.2, 3.6, 20.5, 3.4, 7.7, 49.0, 0.0]),
-    (17.8, [0.4, 5.4, 26.5, 3.3, 9.6, 49.0, 0.0]),
-    (20.8, [-0.9, 6.8, 24.0, 3.1, 6.0, 48.0, 0.0]),
+    (12.6, [5.6, 4.4, 22.0, 3.5, 6.9, 49.0, 0.0]),
+    (15.0, [1.6, 3.6, 22.8, 3.4, 6.7, 49.0, 0.0]),
+    (17.9, [-10.5, 6.0, 24.0, 3.6, 10.3, 53.0, 0.0]),
+    (21.4, [-6.0, 7.0, 22.0, 3.1, 6.0, 49.0, 0.0]),
 ];
 
 /// One smooth closed curve through the keys.
@@ -74,7 +74,7 @@ fn camera(t: f32) -> [f32; 7] {
 /// Clock of each house (main, left, right, pavement): time, pace against the film.
 fn clocks(t: f32) -> [(f32, f32); 4] {
     // start, pace, start of the end, end of the end
-    [(1.0, 1.0, 17.9, 22.6), (0.2, 1.0, 15.5, 20.6), (1.7, 1.04, 16.0, 21.4), (10.6, 1.0, 19.4, 21.6)].map(|(a, pace, b, c)| {
+    [(1.0, 1.0, 19.1, 22.9), (0.2, 1.0, 15.1, 18.8), (1.7, 1.04, 15.3, 19.6), (10.6, 1.0, 14.8, 16.4)].map(|(a, pace, b, c)| {
         if t < b {
             return ((t - a) * pace, pace);
         }
@@ -88,7 +88,7 @@ fn clocks(t: f32) -> [(f32, f32); 4] {
 fn sun(t: f32) -> Sun {
     let s = if t < 14.0 { ramp(-3.0, 15.5, t) } else { ramp(-3.0, 15.5, 14.0) * (1.0 - ramp(15.0, 24.0, t)) + ramp(-3.0, 15.5, 0.0) * ramp(15.0, 24.0, t) };
     let mix = |a: f32, b: f32| a + (b - a) * s;
-    let (turn, high) = (mix(-66.0, 26.0).to_radians(), (22.0 + 24.0 * (s * std::f32::consts::PI * 0.62).sin()).to_radians());
+    let (turn, high) = (mix(-66.0, 50.0).to_radians(), (22.0 + 24.0 * (s * std::f32::consts::PI * 0.62).sin()).to_radians());
     Sun {
         dir: [turn.sin() * high.cos(), high.sin(), turn.cos() * high.cos()],
         color: [6.1, mix(4.2, 4.85), mix(2.65, 3.6)],
@@ -107,7 +107,7 @@ struct Args {
 
 fn args() -> Res<Args> {
     let total = (LENGTH * FPS) as usize;
-    let q = Quality { size: (1280, 720), samples: 2, sun_size: 4096, sky_views: 24, sky_size: 1024, sky_bias: 2.5 };
+    let q = Quality { size: (1600, 900), samples: 2, sun_size: 4096, sky_views: 16, sky_size: 1024, sky_bias: 3.5 };
     let mut o = Args { q, out: "townhouse_film".into(), frames: (0, total), every: 1, people: true, moves: None };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
@@ -172,13 +172,13 @@ fn main() -> Res<()> {
     let mut sway = HashMap::new();
     stage::paving(&mut s, &[(-1.05, 0.0), (wide, wide + 1.05)], &mut pieces)?;
     stage::land(&mut s, &plots, &mut pieces, &mut sway)?;
-    let cast = if opt.people { stage::people(&mut s, opt.every < 12)? } else { stage::Cast { people: Vec::new(), colours: "const PEOPLE = array<vec3f, 1>(vec3f(0.5));\n".into() } };
+    let cast = if opt.people { stage::people(&mut s, true)? } else { stage::Cast { people: Vec::new(), colours: "const PEOPLE = array<vec3f, 1>(vec3f(0.5));\n".into() } };
     let still: Vec<bool> = pieces.iter().map(|p| matches!(p.how, timeline::Move::Still) && p.apart == bevy_math::Vec3::ZERO && !p.core).collect();
     let moving = still.iter().rposition(|s| !s).map_or(0, |i| i + 1);
 
     let picture = |t: f32, out: &mut Vec<ScatterInstance>| {
         let clock = clocks(t);
-        let open = if t < 23.0 { ramp(APART + 0.1, 17.7, t) } else { 0.0 };
+        let open = if t < 23.0 { ramp(APART, 17.6, t) } else { 0.0 };
         out.clear();
         out.extend(pieces.iter().map(|p| {
             let (now, pace) = clock[p.clock];
@@ -201,10 +201,25 @@ fn main() -> Res<()> {
         ranges[2].end, now.len(), s.protos.len(), t0.elapsed().as_secs_f32()
     );
 
+    // small pieces are left out of the coarse sky maps: what stands behind them keeps the light out
+    let per_px = opt.q.size.1 as f32 / 900.0;
+    for p in s.protos.iter_mut().filter(|p| matches!(p.material, house::mat::BRICK | house::mat::RUBBED | house::mat::SLATE | house::mat::SETT | stage::GRASS)) {
+        let size = 2.0 * prototype_bounds(p).1;
+        if let Some(l) = p.lods.last_mut() {
+            l.min_px = 13.0 * size * per_px;
+        }
+        for k in (1..p.lods.len()).rev() {
+            p.lods[k - 1].min_px = p.lods[k - 1].min_px.max(p.lods[k].min_px * 1.01);
+        }
+    }
+
     let material = format!("{}{}", cast.colours, include_str!("material.wgsl"));
     let mut r = Renderer::new(&s.protos, &now, &room, &material, opt.q)?;
     let sways: Vec<Sway> = (0..s.protos.len() as u32).map(|i| sway.get(&i).copied().unwrap_or_default()).collect();
     let calm = |k: f32| -> Vec<Sway> { sways.iter().map(|s| Sway { bend: s.bend * k, shake: s.shake * k }).collect() };
+
+    let streaks = std::mem::take(&mut s.streaks);
+    drop(s); // the shapes are on the GPU now
 
     let mut fresh = true;
     for f in (opt.frames.0..opt.frames.1).step_by(opt.every) {
@@ -234,10 +249,10 @@ fn main() -> Res<()> {
         r.wind(Wind { velocity: [4.2, 1.2], time: t, gusts: 0.7 }, &calm(ramp(0.0, 1.2, t).min(1.0 - ramp(22.8, 24.0, t))))?;
         let c = camera(t);
         let tan = (c[5].to_radians() * 0.5).tan();
-        let cam = look(opt.q.size, [c[0], c[1], c[2]], [c[3], c[1], 0.0], c[5], (c[4] - c[1]) / (c[2] * tan), 0.1, 220.0);
+        let cam = look(opt.q.size, [c[0], c[1], c[2]], [c[3], c[1], 0.0], c[5], (c[4] - c[1]) / ((c[3] - c[0]).hypot(c[2]) * tan), 0.1, 220.0);
         let v = View { name: "film", cam, sun: ([3.8, 6.0, 1.0], 21.0), reach: 40.0, exposure: 0.70 };
         // a third of the sky's shadow maps is new in each picture
-        let (img, ms) = r.frame(&v, &sun(t), &s.streaks, |k| fresh || opt.every > 1 || k % 3 == f % 3)?;
+        let (img, ms) = r.frame(&v, &sun(t), &streaks, &now, |k| fresh || opt.every > 1 || k % 3 == f % 3)?;
         fresh = false;
         img.save(&file)?;
         println!("picture {f}: shadows {:.0} ms, picture {:.0} ms, {:.0} s so far", ms[0], ms[1], t0.elapsed().as_secs_f32());
