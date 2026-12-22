@@ -10,6 +10,7 @@
 //! every [`Person`] without any data download. Vertex order is the same as
 //! [`Person::skin`], so everything works on posed skin.
 
+use crate::anatomy::{DefinitionParams, PersonaRig, sculpt_definition};
 use crate::face_form::FormMix;
 use crate::face_range::FaceRange;
 use crate::lid_shape::EyeShape;
@@ -579,15 +580,59 @@ fn with_face(recipe: &PersonRecipe, face: &FormMix) -> PersonRecipe {
     }
 }
 
-/// A person with Persona's natural face.
+/// The people basis's skeleton as a [`PersonaRig`] for Persona's anatomy layer.
+#[must_use]
+pub fn people_rig() -> &'static PersonaRig {
+    static R: OnceLock<PersonaRig> = OnceLock::new();
+    R.get_or_init(|| {
+        let b = Basis::builtin();
+        PersonaRig {
+            names: b.joints.iter().map(|j| j.name.clone()).collect(),
+            parents: b.joints.iter().map(|j| j.parent).collect(),
+            rest: b.joint_rest.iter().map(|&p| v3(p)).collect(),
+            influences: 8,
+            skin_joint: b.skin_joints.iter().flatten().map(|&j| u32::from(j)).collect(),
+            skin_weight: b.skin_weights.iter().flatten().copied().collect(),
+        }
+    })
+}
+
+/// [`Person::new`] with Persona's muscle definition under the skin: the
+/// recipe's `body_fat` and `muscle` decide how much of it shows. `face` is
+/// as in [`Person::with_scan_face`].
+///
+/// # Errors
+/// As [`Person::new`].
+pub fn defined_person(recipe: &PersonRecipe, face: Option<&[f32]>) -> Result<Person, foreplay_people::PersonError> {
+    let params = DefinitionParams {
+        body_fat: recipe.body_fat,
+        muscle: recipe.muscle,
+        amount: 1.0,
+        female: 1.0 - recipe.sex,
+    };
+    Person::sculpted(recipe, face, &|skin, joints| {
+        let mut body: Vec<Vec3> = skin.iter().map(|&p| v3(p)).collect();
+        let joints: Vec<Vec3> = joints.iter().map(|&p| v3(p)).collect();
+        let faces = &Basis::builtin().triangles;
+        let _ = sculpt_definition(&mut body, faces, people_rig(), &joints, params);
+        for (o, p) in skin.iter_mut().zip(body) {
+            *o = p.to_array();
+        }
+    })
+}
+
+/// A person with Persona's natural face. Bodies with moved sliders
+/// ([`PersonRecipe::body`]) also get their muscle definition.
 ///
 /// # Errors
 /// As [`Person::new`].
 pub fn persona_person(recipe: &PersonRecipe) -> Result<Person, foreplay_people::PersonError> {
     let face = natural_face(recipe);
     let own = with_face(recipe, &face);
-    let mut p = match &face.scan {
-        Some(scan) => Person::with_scan_face(&own, &scan[..])?,
+    let scan = face.scan.as_ref().map(|s| &s[..]);
+    let mut p = match scan {
+        _ if !recipe.body.is_scan() => defined_person(&own, scan)?,
+        Some(scan) => Person::with_scan_face(&own, scan)?,
         None => Person::new(&own)?,
     };
     face.apply(&mut p);
