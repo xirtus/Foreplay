@@ -117,6 +117,8 @@ pub struct PersonaInstance {
     body_control_rest_positions: Option<Vec<Vec3>>,
     draws: Vec<PersonaDraw>,
     draw_sources: Vec<(usize, usize)>,
+    /// Authored ChaosCloth/Tina draw indices in source order (top then shorts).
+    cloth_draws: Vec<usize>,
     playback: Option<glb::Playback>,
     groom: Option<groom::PortableGroom>,
     take: Option<PortableTake>,
@@ -138,11 +140,10 @@ impl PersonaInstance {
     /// document's GroomReceipt to the live Player geometry.
     ///
     /// Hair/roots use `ContactCorrectionReceipt::apply_to_sampled_strands` in
-    /// `PortableGroom::draw`. Cloth offsets are applied to the cloth playback
-    /// draw's staged vertices now: receipt indices are global top+shorts order,
-    /// and the current single-draw cloth playback addresses the first cloth
-    /// mesh (top, vertex indices 0..vertex_count). Offsets beyond that draw are
-    /// counted as skipped rather than silently dropped.
+    /// `PortableGroom::draw`. Cloth offsets are applied across every authored
+    /// cloth draw in source order (Tina top then shorts), matching the receipt's
+    /// global top+shorts vertex order. This is independent of whether a
+    /// persona_cloth_playback sidecar is present.
     fn apply_contact_correction(
         &mut self,
         receipt: ContactCorrectionReceipt,
@@ -153,48 +154,51 @@ impl PersonaInstance {
         self.contact_correction = Some(receipt.clone());
         self.contact_correction_cloth_applied = 0;
         self.contact_correction_cloth_skipped = receipt.cloth_offsets.len();
-        if let Some(playback) = &self.cloth_playback {
+        if !receipt.cloth_offsets.is_empty() {
             let normalization_height = self
                 .groom
                 .as_ref()
                 .map(|groom| groom.scalp.height)
                 .filter(|height| height.is_finite() && *height > 1e-5)
-                .ok_or("G5-4 contact correction requires a groom normalization height for cloth playback")?;
-            let draw = self
-                .draws
-                .get_mut(playback.draw_index)
-                .ok_or("G5-4 contact correction cloth playback draw is missing")?;
-            if draw.item.vertices.len() != playback.vertex_count {
-                return Err("G5-4 contact correction cloth playback draw vertex count mismatch".into());
+                .ok_or("G5-4 contact correction requires a groom normalization height for cloth")?;
+            let mut positions: Vec<[f32; 3]> = Vec::new();
+            let mut ranges: Vec<(usize, usize)> = Vec::new();
+            for &draw_index in &self.cloth_draws {
+                let draw = self
+                    .draws
+                    .get(draw_index)
+                    .ok_or("G5-4 contact correction cloth draw is missing")?;
+                let start = positions.len();
+                positions.extend(draw.item.vertices.iter().map(|vertex| vertex.position));
+                ranges.push((draw_index, start));
             }
-            let mut positions: Vec<[f32; 3]> = draw
-                .item
-                .vertices
-                .iter()
-                .map(|vertex| vertex.position)
-                .collect();
-            let mut in_range: Vec<foreplay_persona::contact_correction::ClothOffset> = receipt
-                .cloth_offsets
-                .iter()
-                .filter(|offset| offset.vertex < positions.len())
-                .cloned()
-                .collect();
-            for offset in &mut in_range {
+            if positions.is_empty() {
+                return Err(
+                    "G5-4 contact correction has cloth offsets but the document has no authored cloth draws"
+                        .into(),
+                );
+            }
+            let mut scaled = receipt.clone();
+            for offset in &mut scaled.cloth_offsets {
                 for channel in &mut offset.offset_m {
                     *channel /= normalization_height;
                 }
             }
-            let applied_count = in_range.len();
-            let scaled = ContactCorrectionReceipt {
-                cloth_offsets: in_range,
-                ..receipt.clone()
-            };
             scaled.apply_to_cloth_positions(&mut positions)?;
-            for (vertex, position) in draw.item.vertices.iter_mut().zip(positions) {
-                vertex.position = position;
+            for (draw_index, start) in ranges {
+                let draw = &mut self.draws[draw_index];
+                let end = start + draw.item.vertices.len();
+                for (vertex, position) in draw
+                    .item
+                    .vertices
+                    .iter_mut()
+                    .zip(&positions[start..end])
+                {
+                    vertex.position = *position;
+                }
             }
-            self.contact_correction_cloth_applied = applied_count;
-            self.contact_correction_cloth_skipped = receipt.cloth_offsets.len() - applied_count;
+            self.contact_correction_cloth_applied = receipt.cloth_offsets.len();
+            self.contact_correction_cloth_skipped = 0;
         }
         Ok(())
     }
@@ -241,7 +245,7 @@ impl PersonaInstance {
     pub fn contact_correction_log(&self) -> Option<String> {
         let report = self.contact_correction_report()?;
         Some(format!(
-            "G5-4 contact correction · applied {} hair point offsets + {} root offsets to {} rendered strands (budget {}, receipt sampled-1000 basis); {} cloth offsets applied to cloth playback ({} vertices, {} skipped outside playback draw)",
+            "G5-4 contact correction · applied {} hair point offsets + {} root offsets to {} rendered strands (budget {}, receipt sampled-1000 basis); {} cloth offsets applied across authored cloth draws ({} playback vertices, {} skipped)",
             report.hair_offsets_applied,
             report.root_offsets_applied,
             report.rendered_strands,
@@ -713,6 +717,7 @@ fn stage_instance(
         contact_correction_cloth_skipped: 0,
         draws: staged.draws,
         draw_sources: staged.draw_sources,
+        cloth_draws: staged.cloth_draws,
         playback: staged.playback,
         groom,
         take,
@@ -1879,7 +1884,7 @@ mod tests {
         let mut scene = IrScene::new("G5-4 Player contact correction");
         scene.nodes.insert(id, actor);
 
-        let loaded = PortablePersonaScene::load(&scene_path, &scene).unwrap();
+        let mut loaded = PortablePersonaScene::load(&scene_path, &scene).unwrap();
         let instance = &loaded.instances()[&id];
         assert_eq!(instance.revision, 1);
         let before = instance.contact_correction_report().unwrap();
@@ -1902,10 +1907,49 @@ mod tests {
         assert_eq!(report.root_offsets_applied, 1000);
         assert_eq!(report.rendered_strands, 68005);
         assert_eq!(report.rendered_strand_budget, 68005);
-        assert_eq!(report.cloth_offsets_applied, 0);
+        assert_eq!(report.cloth_offsets_applied, 459);
+        assert_eq!(report.cloth_offsets_skipped, 0);
         let log = loaded.instances()[&id].contact_correction_log().unwrap();
         assert!(log.contains("applied 124 hair point offsets + 1000 root offsets to 68005 rendered strands"), "{log}");
         assert!(log.contains("receipt sampled-1000 basis"), "{log}");
+
+        // Verify the receipt still applies at the actual Player tier budgets
+        // through the real camera-distance update path (default 1/2, 1/4, 0
+        // ladder for this 68,005-curve groom).
+        let origin = loaded.instances()[&id].placement_origin(node);
+        for (distance, expected_tier, expected_budget, expect_applied) in [
+            (6.0_f32, PersonaLodTier::NearLod1, 34_002usize, true),
+            (18.0, PersonaLodTier::CrowdLod2, 17_001, true),
+            (45.0, PersonaLodTier::ImpostorLod3, 0, false),
+        ] {
+            loaded.update_lod_tiers(&scene, origin + Vec3::Z * distance);
+            assert_eq!(loaded.instances()[&id].lod_tier, expected_tier);
+            let drawn: Vec<_> = loaded
+                .draws(node, 0.0)
+                .unwrap()
+                .map(|draw| draw.item)
+                .collect();
+            let _ = loaded.groom_draw(node, &drawn).unwrap().unwrap();
+            let tier_report = loaded.instances()[&id].contact_correction_report().unwrap();
+            assert_eq!(tier_report.rendered_strand_budget, expected_budget, "{expected_tier:?}");
+            assert_eq!(tier_report.rendered_strands, expected_budget, "{expected_tier:?}");
+            if expect_applied {
+                assert!(tier_report.hair_offsets_applied > 0, "{expected_tier:?}");
+                assert!(tier_report.root_offsets_applied > 0, "{expected_tier:?}");
+                assert!(tier_report.hair_offsets_applied <= 124);
+                assert!(tier_report.root_offsets_applied <= 1000);
+            } else {
+                assert_eq!(tier_report.hair_offsets_applied, 0);
+                assert_eq!(tier_report.root_offsets_applied, 0);
+            }
+            eprintln!(
+                "G5-4 tier budget check: {:?} budget {} → hair {} root {}",
+                expected_tier,
+                tier_report.rendered_strand_budget,
+                tier_report.hair_offsets_applied,
+                tier_report.root_offsets_applied,
+            );
+        }
     }
 
     #[test]
@@ -1978,8 +2022,8 @@ mod tests {
         let report = instance.contact_correction_report().unwrap();
         assert_eq!(report.receipt_cloth_offsets, 459);
         assert_eq!(report.cloth_playback_vertices, 5184);
-        assert_eq!(report.cloth_offsets_applied, 300);
-        assert_eq!(report.cloth_offsets_skipped, 159);
+        assert_eq!(report.cloth_offsets_applied, 459);
+        assert_eq!(report.cloth_offsets_skipped, 0);
 
         // Geometry proof: the corrected cloth playback draw differs from the
         // uncorrected baseline at an offset vertex (the cloth playback frame 0
@@ -2002,6 +2046,33 @@ mod tests {
         assert_ne!(corrected, untouched, "contact correction must move cloth vertex 374");
         assert!(corrected.iter().zip(untouched).all(|(value, base)| value.is_finite() && base.is_finite()));
 
+        // Shorts draw (global cloth order 5184..11216): a shorts-only receipt
+        // offset must also move its local vertex, proving the 159 non-top
+        // offsets are applied in the live Player load rather than skipped.
+        let shorts_global = instance
+            .cloth_draws
+            .get(1)
+            .copied()
+            .expect("Tina has a shorts cloth draw");
+        let shorts_local = 9063usize - 5184;
+        let shorts_corrected = loaded
+            .draws(&scene.nodes[&id], 0.0)
+            .unwrap()
+            .nth(shorts_global)
+            .unwrap()
+            .item
+            .vertices[shorts_local]
+            .position;
+        let shorts_untouched = baseline
+            .draws(&baseline_scene.nodes[&baseline_id], 0.0)
+            .unwrap()
+            .nth(shorts_global)
+            .unwrap()
+            .item
+            .vertices[shorts_local]
+            .position;
+        assert_ne!(shorts_corrected, shorts_untouched, "contact correction must move shorts vertex 9063");
+
         // Reopen after the save: the document on disk still carries the receipt
         // and a fresh load applies the same 300 top offsets / 159 clipped ones.
         let reopened = CharacterDocument::open(&temporary_document).unwrap();
@@ -2018,8 +2089,8 @@ mod tests {
         );
         let reloaded = PortablePersonaScene::load(&scene_path, &scene).unwrap();
         let reloaded_report = reloaded.instances()[&id].contact_correction_report().unwrap();
-        assert_eq!(reloaded_report.cloth_offsets_applied, 300);
-        assert_eq!(reloaded_report.cloth_offsets_skipped, 159);
+        assert_eq!(reloaded_report.cloth_offsets_applied, 459);
+        assert_eq!(reloaded_report.cloth_offsets_skipped, 0);
 
         fs::remove_file(&temporary_document).unwrap();
     }

@@ -670,4 +670,163 @@ mod tests {
         }
     }
 
+
+    fn named_clip_worlds(asset: &LoadedGlbAsset, clip_name: &str) -> Vec<Mat4> {
+        let clip = asset.animations.iter().find(|clip| clip.name == clip_name).unwrap();
+        let mut nodes = asset.nodes.clone();
+        for track in &clip.tracks {
+            let GlbTrackValues::Rotations(values) = &track.values else { continue };
+            let index = track
+                .timestamps
+                .iter()
+                .position(|time| (*time - 0.6).abs() < 1e-5)
+                .unwrap_or(1);
+            nodes[track.target_node].rotation = values[index];
+        }
+        let posed = LoadedGlbAsset {
+            nodes,
+            default_scene: None,
+            scenes: Vec::new(),
+            meshes: Vec::new(),
+            materials: Vec::new(),
+            skins: Vec::new(),
+            animations: Vec::new(),
+        };
+        posed.compute_node_world_matrices()
+    }
+
+    #[test]
+    fn mc_tina_contact_actual_lod_budgets_rest_pose9_neck_forearm() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dir = root.join("port_mounts/persona-g6-1-matrix-round49");
+        let glb_path = dir.join("Character.glb");
+        let binding_path = dir.join("groom/Roots.pgbind");
+        let curves_path = dir.join("groom/Curves.pgdraw");
+        if !glb_path.is_file() || !binding_path.is_file() || !curves_path.is_file() {
+            eprintln!("skipping round84 actual-budget contact probe: source/groom copies are absent");
+            return;
+        }
+        let bytes = fs::read(&glb_path).unwrap();
+        let binding = fs::read(&binding_path).unwrap();
+        let curves = fs::read(&curves_path).unwrap();
+        let asset = load_glb_or_gltf_bytes(&bytes).unwrap();
+        let groom = AuthoredGroom::from_bytes(&bytes, &binding, &curves).unwrap();
+        let head_node = asset.nodes.iter().position(|node| node.name.as_deref() == Some("Head")).unwrap();
+        let body_node = asset.nodes.iter().position(|node| node.name.as_deref() == Some("body_lod0_mesh")).unwrap();
+        let poses: Vec<(&str, Vec<Mat4>)> = vec![
+            ("rest", asset.compute_node_world_matrices()),
+            ("pose9", turn_worlds(&asset, 9)),
+            ("neck", neck_clip_worlds(&asset)),
+            ("forearm", named_clip_worlds(&asset, "Persona forearm check")),
+        ];
+        for (pose_name, worlds) in &poses {
+            let head = skinned_positions(&asset, head_node, 0, worlds);
+            let head_mesh = &asset.meshes[asset.nodes[head_node].mesh_index.unwrap()];
+            let body = skinned_positions(&asset, body_node, 0, worlds);
+            let head_tris = triangles(&head_mesh.primitives[0].indices, head.len());
+            let body_tris = triangles(
+                &asset.meshes[asset.nodes[body_node].mesh_index.unwrap()].primitives[0].indices,
+                body.len(),
+            );
+            let mut sp = head.clone();
+            sp.extend_from_slice(&body);
+            let hc = head.len() as u32;
+            let mut st = head_tris;
+            st.extend(body_tris.iter().map(|[a, b, c]| [a + hc, b + hc, c + hc]));
+            for (pi, primitive) in head_mesh.primitives.iter().enumerate().skip(1) {
+                let pts = skinned_positions(&asset, head_node, pi, worlds);
+                let base = sp.len() as u32;
+                sp.extend_from_slice(&pts);
+                st.extend(triangles(&primitive.indices, primitive.positions.len()).iter().map(|[a, b, c]| {
+                    [a + base, b + base, c + base]
+                }));
+            }
+            let surface = GarmentContactSurface::try_new(&sp, &st).unwrap();
+            for (tier, budget) in [("hero", 68_005usize), ("near", 34_002), ("crowd", 17_001), ("impostor", 0)] {
+                let strands = groom.strands_at_pose(&head, budget).unwrap();
+                assert_eq!(strands.len(), budget.min(groom.curve_count()));
+                let step = (strands.len().div_ceil(1000)).max(1);
+                let measured: Vec<_> = strands.iter().step_by(step).collect();
+                let mut points = 0_usize;
+                let mut deep = 0_usize;
+                let mut worst = f64::INFINITY;
+                let mut root_max = 0.0_f64;
+                let margin = 0.25_f64;
+                let mut pushed = 0_usize;
+                let mut worst_after = f64::INFINITY;
+                let mut deep_after = 0_usize;
+                for strand in &measured {
+                    root_max = root_max.max(surface.closest_point(strand.root_pos).unwrap().distance_m * 1000.0);
+                    for p in &strand.control_points {
+                        points += 1;
+                        let (s, _) = signed_side_mm(&surface, *p);
+                        if s < -0.5 { deep += 1; }
+                        worst = worst.min(s);
+                        let (_, normal) = signed_side_mm(&surface, *p);
+                        let corrected = if s < margin {
+                            pushed += 1;
+                            *p + normal * ((margin - s) as f32 / 1000.0)
+                        } else { *p };
+                        let (sa, _) = signed_side_mm(&surface, corrected);
+                        if sa < -0.5 { deep_after += 1; }
+                        worst_after = worst_after.min(sa);
+                    }
+                }
+                eprintln!(
+                    "G5_4_ACTUAL_BUDGET pose={} tier={} budget={} rendered={} measured_strands={} step={} points={} deep={} worst={:.4} root_max={:.4} | after pushed={} deep={} worst={:.4}",
+                    pose_name, tier, budget, strands.len(), measured.len(), step, points, deep, worst, root_max, pushed, deep_after, worst_after
+                );
+            }
+        }
+    }
+
+
+    #[test]
+    fn mc_tina_hair_cloth_pair_proximity_rest_hero_sample() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dir = root.join("port_mounts/persona-g6-1-matrix-round49");
+        let glb_path = dir.join("Character.glb");
+        let binding_path = dir.join("groom/Roots.pgbind");
+        let curves_path = dir.join("groom/Curves.pgdraw");
+        if !glb_path.is_file() || !binding_path.is_file() || !curves_path.is_file() {
+            eprintln!("skipping round84 hair-cloth pair proxy: source/groom copies are absent");
+            return;
+        }
+        let bytes = fs::read(&glb_path).unwrap();
+        let binding = fs::read(&binding_path).unwrap();
+        let curves = fs::read(&curves_path).unwrap();
+        let asset = load_glb_or_gltf_bytes(&bytes).unwrap();
+        let groom = AuthoredGroom::from_bytes(&bytes, &binding, &curves).unwrap();
+        let head = asset.meshes.iter().find(|mesh| mesh.name.as_deref() == Some("Head")).unwrap();
+        let head_positions: Vec<Vec3> = head.primitives[0].positions.iter().map(|p| Vec3::from_array(*p)).collect();
+        let mut cloth_positions = Vec::new();
+        let mut cloth_triangles = Vec::new();
+        for mesh in asset.meshes.iter().filter(|mesh| mesh.name.as_deref().is_some_and(|name| name.starts_with("Tina"))) {
+            for primitive in &mesh.primitives {
+                let base = cloth_positions.len() as u32;
+                cloth_positions.extend(primitive.positions.iter().map(|p| Vec3::from_array(*p)));
+                cloth_triangles.extend(triangles(&primitive.indices, primitive.positions.len()).iter().map(|[a, b, c]| [a + base, b + base, c + base]));
+            }
+        }
+        let cloth = GarmentContactSurface::try_new(&cloth_positions, &cloth_triangles).unwrap();
+        let strands = groom.strands_at_pose(&head_positions, 1000).unwrap();
+        let mut points = 0_usize;
+        let mut within_0p5 = 0_usize;
+        let mut within_0p1 = 0_usize;
+        let mut signed_deep = 0_usize;
+        let mut min_mm = f64::INFINITY;
+        for strand in &strands {
+            for p in &strand.control_points {
+                let closest = cloth.closest_point(*p).unwrap();
+                let d_mm = closest.distance_m * 1000.0;
+                points += 1;
+                min_mm = min_mm.min(d_mm);
+                if d_mm < 0.5 { within_0p5 += 1; }
+                if d_mm < 0.1 { within_0p1 += 1; }
+                if (*p - closest.point).dot(closest.normal) < 0.0 && d_mm > 0.0 { signed_deep += 1; }
+            }
+        }
+        eprintln!("G5_4_HAIR_CLOTH_PAIR points={} within_0.5mm={} within_0.1mm={} nearest_mm={:.4} backside_of_cloth_normal={} cloth_tris={}", points, within_0p5, within_0p1, min_mm, signed_deep, cloth_triangles.len());
+    }
+
 }
