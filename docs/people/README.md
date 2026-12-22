@@ -24,6 +24,13 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
   starts from Blender Studio's CC0 realistic female/male sculpts (Human Base Meshes, by Dan Ulrich)
   wrapped onto the MHR mesh (`data/cc0_heads.bin`, `PersonRecipe::sculpted_head`, default 1), and the
   MHR head components then vary it per person.
+- **Scanned faces** (`PersonRecipe::scan_face`, 0 to 1, default 0): faces from Google's GNM Head (Apache-2.0),
+  learned from real head scans and carried onto the MHR mesh (`foreplay_people::scan_face`). At 1 the seed picks
+  a person from the real spread of noses, jaws, eyes and ears, and it replaces the CC0 sculpt and the MHR head
+  components. The face gets fuller or leaner with the person's body mass index (`ScanFaces::set_weight`). `Person::with_scan_face(&recipe, &numbers)` takes 170 numbers of your own, for example from a fit,
+  and `people_bridge::scan_face_offsets` puts the same face on the lod0 hero mesh.
+- **Scanned expressions**: `Person::set_scan_expression(ScanExpression::Smile, 0.9)`. 20 averages from the same
+  scans plus a closed-lip smile. Brows, eyes, cheeks and mouth move together, so they look calmer than a muscle mix.
 - **Head size**: the scan mean is about 8.4 heads tall because its skull is low. `head_size_offset`
   brings every person to an adult's 7.2 to 8 heads (`PersonRecipe::head_size`, default 1).
 - **Persona layer** (`foreplay_persona::people_bridge`): `persona_person` adds Persona's face sculpt
@@ -62,6 +69,9 @@ Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook
 - No real hair, clothes, or textures yet: `skin_albedo` is a flat tone stand-in for Matsynth skin.
 - Face muscles are a linear control layer on learned shapes; a physical face-muscle simulation is next.
 
+- Scanned expressions that part the lips a little (`Happy`, `SmileWide`) leave a ragged edge where Persona cuts
+  the welded lip seam; use `Smile`, or open the mouth further.
+
 ## In games
 - `fpkit new` projects get plugin `persona-people` (tag `sandbox`); the island showcase then turns its
   passers-by into Persona people (`play/crowd.rs`, `Crowd::use_persona_people`) and the player into
@@ -94,3 +104,6 @@ See a face in the portrait renderer (`--cast NAME`, `--person SEED [--expr smile
 ```sh
 cargo run --release -p foreplay-persona --example persona_face_portrait -- out.ppm --person 21
 ```
+
+Add `--scan SEED` for a scanned face on a cast member's or a generated person's styling, and
+`--scan-expr Smile=0.9` for a scanned expression.

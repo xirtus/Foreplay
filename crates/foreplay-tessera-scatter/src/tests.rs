@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use crate::{
-    camera, demo_scene, respond, select_cpu_on_ground, select_cpu, validate_prototypes, GroundMap, GroundResponse, ScatterInstance, ScatterLod,
+    camera, demo_scene, respond, select_cpu, select_cpu_in, validate_prototypes, Surroundings, Sway, Wind, GroundMap, GroundResponse, ScatterInstance, ScatterLod,
     ScatterPrototype,
 };
 
@@ -445,7 +445,7 @@ fn plants_and_litter_answer_the_ground_map() {
     };
     let reference = |map: &GroundMap| {
         let mut cpu: Vec<Vec<u32>> = protos.iter().map(|p| vec![0; p.lods.len()]).collect();
-        for (i, s) in select_cpu_on_ground(&protos, &insts, &cam, map, &how).iter().enumerate() {
+        for (i, s) in select_cpu_in(&protos, &insts, &cam, &Surroundings { ground: Some((map, &how)), sway: None }).iter().enumerate() {
             if let Some(l) = s {
                 cpu[insts[i].proto as usize][*l as usize] += 1;
             }
@@ -472,23 +472,27 @@ fn plants_and_litter_answer_the_ground_map() {
     let all: u32 = cpu.iter().flatten().sum();
     assert!(off * 1000 <= all, "{off} of {all} differ");
     assert!(insts.len() > standing.len() && untouched != gpu);
+    // the wind widens what may come into view, on both sides alike
+    let sway = demo_scene::sways();
+    sc.set_sway(&queue, &sway).expect("sway");
+    sc.set_wind(Wind { velocity: [4.0, 1.0], time: 3.0, gusts: 1.0 });
+    let mut enc = device.create_command_encoder(&Default::default());
+    sc.encode_cull(&queue, &mut enc, &cam, &crate::ScatterLight::default());
+    queue.submit([enc.finish()]);
+    let gpu: u32 = sc.read_lod_counts(&device, &queue).iter().flatten().sum();
+    let around = Surroundings { ground: Some((&map, &how)), sway: Some(&sway) };
+    let cpu = select_cpu_in(&protos, &insts, &cam, &around).iter().flatten().count() as u32;
+    assert!(cpu > all && gpu.abs_diff(cpu) * 1000 <= cpu, "{gpu} on the GPU, {cpu} on the CPU, {all} without wind");
     let in_hole = |i: &&ScatterInstance| (i.m[0][3] - 0.3).hypot(i.m[2][3] - 0.6) < 0.2;
     let there = insts.iter().filter(in_hole).count();
     assert!(there >= 20, "only {there} things where the hole is");
     assert_eq!(standing.iter().filter(in_hole).filter(|i| how[i.proto as usize] != GroundResponse::Ignore).count(), 0);
 }
 
-#[test]
-fn a_trodden_fence_lies_flat_only_where_the_boot_was() {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
-        assert!(std::env::var_os("TESSERA_REQUIRE_GPU").is_none(), "no graphics adapter found");
-        return;
-    };
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
-    // A fence of 40 upright boards that touch each other nowhere, 2 m wide and 1 m tall.
+/// A fence of 40 upright boards that touch each other nowhere, 2 m wide and 1 m tall.
+fn fence() -> ScatterPrototype {
     let boards = 40u32;
-    let fence = ScatterPrototype {
+    ScatterPrototype {
         lods: vec![ScatterLod {
             vertices: (0..boards)
                 .flat_map(|i| [(0.0, 0.0), (0.0, 1.0), (0.049, 0.0), (0.049, 1.0)].map(|(x, y)| [i as f32 * 0.05 - 1.0 + x, y, 0.0]))
@@ -499,7 +503,18 @@ fn a_trodden_fence_lies_flat_only_where_the_boot_was() {
         }],
         material: 0,
         two_sided: true,
+    }
+}
+
+#[test]
+fn a_trodden_fence_lies_flat_only_where_the_boot_was() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        assert!(std::env::var_os("TESSERA_REQUIRE_GPU").is_none(), "no graphics adapter found");
+        return;
     };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    let fence = fence();
     let white = "fn scatter_material(s: ScatterSurface) -> vec4f { return vec4f(1.0); }";
     let formats = (wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Depth32Float);
     let mut sc = crate::ScatterRenderer::new(&device, &[fence], white, formats.0, formats.1).expect("renderer");
@@ -546,4 +561,43 @@ fn a_part_is_what_holds_together() {
     assert!(p[..6].iter().all(|q| *q == p[0]) && p[6..].iter().all(|q| *q == p[6]) && p[0] != p[6]);
     let at = |q: [i16; 4], k: usize| f32::from(q[k]) / 32_767.0 * 2.5 + [2.0, 1.5, 0.0][k];
     assert!((at(p[6], 0) - 10.0 / 3.0).abs() < 1e-3 && (at(p[6], 1) - 1.0).abs() < 1e-3, "the foot is the middle, at the lowest point");
+}
+
+#[test]
+fn the_wind_bends_what_grows_and_leaves_its_foot_and_what_is_trodden() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        assert!(std::env::var_os("TESSERA_REQUIRE_GPU").is_none(), "no graphics adapter found");
+        return;
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    let white = "fn scatter_material(s: ScatterSurface) -> vec4f { return vec4f(1.0); }";
+    let formats = (wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Depth32Float);
+    let mut sc = crate::ScatterRenderer::new(&device, &[fence()], white, formats.0, formats.1).expect("renderer");
+    let upright = ScatterInstance { m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], ..Default::default() };
+    sc.set_instances(&device, &[upright]).expect("instances");
+    assert!(sc.set_sway(&queue, &[]).is_err());
+    sc.set_sway(&queue, &[Sway { bend: 0.8, shake: 0.0 }]).expect("sway");
+    let cam = camera::look_at([0.0, 0.5, 3.0], [0.0, 0.5, 0.0], 50f32.to_radians(), 64, 64, 0.1, 20.0);
+    let shoot = |sc: &crate::ScatterRenderer| {
+        picture(&device, &queue, sc, |enc| sc.encode_cull(&queue, enc, &cam, &crate::ScatterLight::default()))
+    };
+    let there = |d: &[u8], x: f32, y: f32| {
+        let px = |v: f32| (32.0 + v * cam.proj_scale / 3.0) as usize;
+        d[px(0.5 - y) * 256 + px(x) * 4] > 0
+    };
+    let calm = shoot(&sc);
+    assert!(there(&calm, -0.95, 0.9) && !there(&calm, 1.06, 0.7));
+    for time in [0.0, 0.4, 1.7] {
+        sc.set_wind(Wind { velocity: [5.0, 0.0], time, gusts: 0.0 });
+        let blown = shoot(&sc);
+        assert!(!there(&blown, -0.95, 0.9) && there(&blown, 1.06, 0.7), "its top leans downwind at {time} s");
+        assert!(there(&blown, -0.88, 0.04) && !there(&blown, 1.06, 0.04), "its foot stays at {time} s");
+    }
+    let mut map = GroundMap::new([64, 8], 0.05, [-1.6, -0.2]);
+    map.update(|_, c| c.wear = 1.0);
+    sc.set_ground(&device, &queue, &map, &[GroundResponse::Living]).expect("ground");
+    let blown = shoot(&sc);
+    sc.set_wind(Wind::default());
+    assert!(blown == shoot(&sc), "what is trodden lies still");
 }
