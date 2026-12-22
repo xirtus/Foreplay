@@ -1177,7 +1177,8 @@ fn causal_split_grip_braking_mirrors_contact_and_yaw() {
         let yaw = car.yaw();
         let stop_distance = if measure_stop {
             // Stop measuring above the automatic reverse threshold.
-            for _ in 24..720 {
+            // 12 s window: wet tyres stay slick on the film (grime.tyre_wet), so the wet stop runs past 6 s
+            for _ in 24..1440 {
                 if car.vel.length() < 0.85 {
                     break;
                 }
