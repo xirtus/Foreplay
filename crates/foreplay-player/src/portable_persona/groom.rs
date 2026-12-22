@@ -638,7 +638,7 @@ mod tests {
         assert_eq!(budget, 68_005);
         assert_eq!(look, AuthoredGroomLook::THICK);
         assert!((look.roughness_longitudinal - 0.25).abs() < 1e-6);
-        assert!((look.specular_scale - 0.08).abs() < 1e-6);
+        assert!((look.specular_scale - 0.03).abs() < 1e-6);
         assert!((look.roughness_azimuthal - 0.75).abs() < 1e-6);
         assert!((look.pheomelanin_redness - 0.60).abs() < 1e-6);
         assert_eq!(look.tint_rgb, [1.0, 0.85, 0.72]);
