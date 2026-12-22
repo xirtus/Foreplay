@@ -39,6 +39,7 @@
 #![forbid(unsafe_code)]
 
 pub mod basis;
+pub mod extremities;
 pub mod face;
 pub mod motion;
 pub mod outfit;

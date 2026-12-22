@@ -220,8 +220,8 @@ impl FootAnatomy {
                 end: 0.80 * self.frame.length,
             }),
             k_body: 0.0065 * sc,
-            k_digit: 0.0032 * sc,
-            k_join: 0.0065 * sc,
+            k_digit: 0.0045 * sc,
+            k_join: 0.0085 * sc,
             floor,
             limit_digits: false,
         }
