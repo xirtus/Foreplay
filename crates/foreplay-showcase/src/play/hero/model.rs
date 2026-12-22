@@ -17,8 +17,8 @@ use crate::play::models::clip::{ClipPlayer, LocalPose};
 use crate::play::models::skel::{normalise, Bone, Retarget, Skel, Trs};
 use crate::play::models::{procedural_local, procedural_skel, CharacterAsset, Instance};
 use crate::play::TexturedDraw;
-use bevy_math::{Mat4, Quat, Vec3};
-use super::motion::{gait_sync, Gaze, GroundIn, Grounding, Inertia};
+use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use super::motion::{gait_sync, FootPrint, Gaze, GroundIn, Grounding, Inertia};
 use foreplay_core::locomotion_crafter::FootPhaseSyncGroup;
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use std::sync::Arc;
@@ -111,6 +111,8 @@ pub struct ModelBody {
     pub proc_upper: f32,
     /// The procedural pose is the learned motion this frame: take all of it.
     pub learned: bool,
+    /// Its feet standing (left, right).
+    pub stands: [bool; 2],
 }
 
 /// Character-space hips height while paddling (the procedural paddle
@@ -231,6 +233,7 @@ impl ModelBody {
             layers: (false, false),
             proc_upper: 0.0,
             learned: false,
+            stands: [false; 2],
         }
         .with_surf_fix()
     }
@@ -500,7 +503,19 @@ impl ModelBody {
             Src::Proc => v < 0.12 && a.mode != AvatarMode::Crouch,
             _ => v < 0.12,
         };
-        let gi = GroundIn { world, scene_to_world, ref_y: a.pos.y, dt, active: on_feet, idle, dip: dip * 0.16 };
+        let feet = (self.learned && src == Src::Loco).then(|| {
+            let g = rig::Globals::solve(sk, pose);
+            [(rig::L_FOOT, rig::L_TOE), (rig::R_FOOT, rig::R_TOE)].map(|(foot, toe)| {
+                let ball = model.transform_point3(g.pos[toe]);
+                let up = |j: usize| g.pos[j].y - sk.bind[j].y;
+                let k = (foot == rig::R_FOOT) as usize;
+                // The heel lies behind and under the ankle.
+                let heel = g.rot[foot] * Vec3::new(0.0, -sk.bind[foot].y, -0.05);
+                let heel = g.pos[foot].y + heel.y;
+                FootPrint { ball: Vec2::new(ball.x, ball.z), lift: if self.stands[k] { 0.0 } else { up(toe).min(heel).max(0.0) }, stands: self.stands[k] }
+            })
+        });
+        let gi = GroundIn { world, scene_to_world, ref_y: a.pos.y, dt, active: on_feet, idle, dip: dip * 0.16, feet };
         self.grounding.apply(&skel, &mut out, &gi);
         self.player.last = Some(out.clone());
         self.inst.pose(&out);

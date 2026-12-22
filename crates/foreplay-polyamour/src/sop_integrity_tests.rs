@@ -455,6 +455,7 @@ fn moving_a_wire_to_another_port_is_not_served_from_the_cache() {
             SopOp::AutoUv {
                 scale: 1.0,
                 padding: 0.0,
+                mode: Default::default(),
             },
         );
         dag.connect(node, 0, tail, 0).unwrap();
@@ -816,6 +817,10 @@ fn probe_input(kind: &str, port: usize) -> GeoDetail {
                 .set_value(p, AttrValue::Vec3([1.0, 0.2, 0.0]));
         }
     }
+    if kind == "RestoreFit" {
+        let fit = crate::sop_match_size::FitAlignParams::default();
+        crate::sop_match_size::fit_align(&mut g, None, &fit).unwrap();
+    }
     mark_all(&mut g, port);
     g.set_group_member(GroupDomain::Edge, "one", 0, true);
     g.set_group_member(GroupDomain::Prim, "one", 0, true);
@@ -860,6 +865,14 @@ fn every_operator_carries_exactly_what_its_manifest_declares() {
         mode: crate::sop_dag::CopyToPointsMode::Realized,
         align_to_normal: false,
     });
+    samples.push(SopOp::InstanceCopy(
+        crate::sop_instance_copy::InstanceCopyParams {
+            mode: crate::sop_dag::CopyToPointsMode::Packed(
+                crate::geo_detail::PackedGeoKind::Geometry,
+            ),
+            ..Default::default()
+        },
+    ));
     for mut op in samples {
         // Work on one element, so untouched neighbours exist.
         match &mut op {
@@ -867,6 +880,11 @@ fn every_operator_carries_exactly_what_its_manifest_declares() {
                 p.selection = crate::sop_modeling::BevelSelection::Edges(Some("one".into()));
             }
             SopOp::PolyExtrude(p) => p.group = Some("one".into()),
+            SopOp::Bevel(p) => p.edge_group = Some("one".into()),
+            SopOp::Extrude(p) => p.group = Some("one".into()),
+            SopOp::UvFlatten(p) => p.seam_group = "one".into(),
+            // Both probes lie in the same place, so whole-size obstacles would clear it.
+            SopOp::ScatterAlign(p) => p.obstacle_scale = 0.001,
             _ => {}
         }
         let m = op.manifest();
@@ -891,4 +909,79 @@ fn every_operator_carries_exactly_what_its_manifest_declares() {
         }
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+// ------------------------------------------------------------------------------------------
+// Attribute glue, fit, copy with variants, scatter
+// ------------------------------------------------------------------------------------------
+
+#[test]
+fn layout_operators_cook_the_same_twice_and_survive_empty_and_broken_input() {
+    let kinds = [
+        "CornerNormals", "AttrPromote", "SurfaceTransfer", "GroupConvert", "Fuse", "Clean",
+        "Measure", "FitAlign", "RestoreFit", "InstanceCopy", "ScatterAlign",
+    ];
+    let mut seen = 0;
+    for op in crate::sop_manifest::tests::sample_ops() {
+        let kind = op.manifest().kind;
+        if !kinds.contains(&kind.as_str()) {
+            continue;
+        }
+        seen += 1;
+        let ports = op.manifest().inputs.len();
+        let a = cook_probe(&op, &kind, ports).unwrap();
+        let b = cook_probe(&op, &kind, ports).unwrap();
+        assert!(a == b, "{kind} differs between two cooks");
+        // A result or a typed error, never a panic.
+        let _ = run(op.clone(), &vec![GeoDetail::new(); ports]);
+        let mut broken = probe_input(&kind, 0);
+        broken.set_point_position(0, Vec3::NAN);
+        for p in 1..broken.point_count {
+            broken.set_point_position(p, Vec3::ONE);
+        }
+        let _ = run(op, &vec![broken; ports]);
+    }
+    assert_eq!(seen, kinds.len());
+}
+
+#[test]
+fn stored_scatter_and_copy_nodes_still_load_and_cook() {
+    let load = |json: &str| serde_json::from_str::<SopOp>(json).unwrap();
+    let scatter = load(
+        r#"{"Scatter":{"count":50,"min_radius":0.01,"seed":7,"viability_attr":null,"min_viability":0.0}}"#,
+    );
+    let copy = load(r#"{"CopyToPoints":{"mode":"Realized","align_to_normal":true}}"#);
+    let ground = cube_at(4.0, Vec3::ZERO);
+    let points = run(scatter, &[ground]).unwrap();
+    assert_eq!(points.point_count, 50);
+    let cube = cube_at(0.1, Vec3::ZERO);
+    let out = run(copy, &[cube.clone(), (*points).clone()]).unwrap();
+    assert_eq!(out.prim_count, 50 * cube.prim_count);
+    // New nodes accept a partial record.
+    for json in [r#"{"InstanceCopy":{}}"#, r#"{"ScatterAlign":{}}"#, r#"{"FitAlign":{}}"#] {
+        load(json);
+    }
+}
+
+#[test]
+fn attr_transfer_node_works_outside_the_point_class() {
+    let (dst, mut src) = (cube_at(1.0, Vec3::ZERO), cube_at(1.0, Vec3::ZERO));
+    for (d, n) in [(AttrDomain::Primitive, src.prim_count), (AttrDomain::Vertex, src.vertex_count)] {
+        let v = (0..n).map(|i| i as f32 + 1.0).collect();
+        src.domain_attrs_mut(d)
+            .insert("tag".into(), AttrColumn::F32(PagedColumn::from_vec(v, 0.0)));
+    }
+    let node = |domain, name: &str| SopOp::AttrTransfer {
+        domain,
+        attrs: vec![name.into()],
+        radius: 1.0,
+        max_samples: 3,
+    };
+    let out = run(node(AttrDomain::Primitive, "tag"), &[dst.clone(), src.clone()]).unwrap();
+    assert!(out.prim_attrs["tag"] == src.prim_attrs["tag"]);
+    assert!(!out.vertex_attrs.contains_key("tag"));
+    let out = run(node(AttrDomain::Vertex, "tag"), &[dst.clone(), src.clone()]).unwrap();
+    assert!(out.vertex_attrs.contains_key("tag"));
+    let err = run(node(AttrDomain::Primitive, "nope"), &[dst, src]).unwrap_err();
+    assert!(err.to_string().contains("nope"), "{err}");
 }

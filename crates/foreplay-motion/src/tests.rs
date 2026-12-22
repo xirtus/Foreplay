@@ -253,6 +253,7 @@ fn body_driver_puts_feet_where_the_motion_puts_them() {
         spine: &[("Hips", "Hips", "Hips", 0.0)],
         limbs: &[("Leg", "Leg", "Shin"), ("Shin", "Shin", "Foot"), ("Foot", "Foot", ""), ("ToeBase", "ToeBase", "")],
         leg: ["Leg", "Shin", "Foot", "ToeBase", "Heel"],
+        arm: ["Arm", "ForeArm", "", "Hand"],
         sides: [".l", ".r"],
     };
     let mut d = BodyDriver::new(&sk, &names, bones).expect("all legs found");

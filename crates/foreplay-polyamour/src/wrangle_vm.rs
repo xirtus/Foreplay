@@ -6,27 +6,38 @@
 //! Licensed under `MPL-2.0`.
 
 use crate::geo_detail::{AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, PAGE_SIZE};
+use crate::wrangle_exec::{Chunk, ExecEnv, IrLoop, backward, emit_wgsl, eval_block, forward};
 use crate::wrangle_geo::{
-    GeoCmd, MAX_ARRAY_CAP, PointGrid, SurfaceIndex, WrangleReport, WrangleRuntime, apply_geo_cmds,
+    GeoCmd, MAX_ARRAY_CAP, PointGrid, SurfaceIndex, WrangleBudget, WrangleReport, WrangleRuntime, apply_geo_cmds,
 };
+use crate::wrangle_math::{self as wm, Fn1, Fn2};
 use bevy_math::Vec3;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 use thiserror::Error;
 
-/// Largest unroll count of a `for` loop.
+/// Largest unroll count of a `for` loop. Longer or data-dependent loops run as native loops.
 pub const MAX_UNROLL: usize = 32;
+/// Largest number of loop bodies that nested unrolling may produce.
+const MAX_UNROLL_NESTED: usize = 64;
+/// A constant loop longer than this is refused when compiling.
+pub const MAX_STATIC_LOOP: usize = 1_000_000;
+/// Name of the "returned" flag inside a function or program (`#` cannot appear in source).
+const RET: &str = "#ret";
+const RETVAL: &str = "#retval";
 
 /// Errors returned during wrangle parsing, compilation, or execution.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum WrangleError {
     #[error("syntax error at token {pos}: {msg}")]
     Syntax { pos: usize, msg: String },
-    #[error("unknown function '{0}'")]
+    #[error("unknown function {0}")]
     UnknownFunction(String),
     #[error("type/arity error for '{0}': {1}")]
     Arity(String, String),
-    #[error("unknown attribute or parameter '{0}'")]
+    #[error("unknown attribute or parameter {0}")]
     UnknownSymbol(String),
     #[error("type error: {0}")]
     Type(String),
@@ -98,6 +109,8 @@ pub enum BinOp {
     Ne,
     And,
     Or,
+    /// Remainder with the sign of the dividend.
+    Rem,
 }
 
 /// AST expressions.
@@ -137,11 +150,31 @@ pub enum Stmt {
         then_body: Vec<Stmt>,
         else_body: Vec<Stmt>,
     },
+    /// `for`, `while`, `do` and `foreach` all become this.
     For {
-        init: Box<Stmt>,
+        init: Vec<Stmt>,
         cond: Expr,
-        step: Box<Stmt>,
+        step: Vec<Stmt>,
         body: Vec<Stmt>,
+    },
+    /// `{ .. }` with its own scope.
+    Block(Vec<Stmt>),
+    /// Several declarations in one statement (`int i, j = 2;`), no scope of its own.
+    Group(Vec<Stmt>),
+    Break,
+    Continue,
+    Return(Option<Expr>),
+    /// Function definition; `ret` is `None` for `void`.
+    Function {
+        name: String,
+        params: Vec<(ValType, String)>,
+        ret: Option<ValType>,
+        body: Vec<Stmt>,
+    },
+    /// Source position of the next statement, for error messages.
+    At {
+        line: u32,
+        col: u32,
     },
     ExprStmt(Expr),
 }
@@ -162,6 +195,13 @@ enum Tok {
     Minus,
     Star,
     Slash,
+    Percent,
+    Not,
+    Question,
+    Colon,
+    PlusPlus,
+    MinusMinus,
+    PercentEq,
     Eq,
     PlusEq,
     MinusEq,
@@ -187,11 +227,24 @@ enum Tok {
     Eof,
 }
 
-fn tokenize(src: &str) -> Result<Vec<Tok>, WrangleError> {
+/// One-based line and column of a byte offset.
+fn line_col(src: &str, at: usize) -> (u32, u32) {
+    let head = &src.as_bytes()[..at.min(src.len())];
+    let line = head.iter().filter(|&&b| b == b'\n').count() + 1;
+    let col = head.iter().rev().take_while(|&&b| b != b'\n').count() + 1;
+    (line as u32, col as u32)
+}
+
+/// Tokens plus the byte offset each one starts at.
+fn tokenize(src: &str) -> Result<(Vec<Tok>, Vec<usize>), WrangleError> {
     let bytes = src.as_bytes();
     let mut i = 0;
-    let mut out = Vec::new();
+    let mut out: Vec<Tok> = Vec::new();
+    let mut at: Vec<usize> = Vec::new();
+    let mut token_start = 0;
     while i < bytes.len() {
+        at.resize(out.len(), token_start);
+        token_start = i;
         let c = bytes[i] as char;
         if c.is_ascii_whitespace() {
             i += 1;
@@ -297,7 +350,27 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, WrangleError> {
                     break;
                 }
             }
+            // Exponent (`1e-5`) and the optional `f` suffix.
+            if i < bytes.len() && matches!(bytes[i], b'e' | b'E') {
+                let sign = usize::from(matches!(bytes.get(i + 1), Some(b'+' | b'-')));
+                if bytes.get(i + 1 + sign).is_some_and(u8::is_ascii_digit) {
+                    has_dot = true;
+                    i += 1 + sign;
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                }
+            }
             let slice = &src[start..i];
+            if i < bytes.len()
+                && bytes[i] == b'f'
+                && !bytes
+                    .get(i + 1)
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'@')
+            {
+                has_dot = true;
+                i += 1;
+            }
             if has_dot {
                 let val: f32 = slice.parse().map_err(|_| WrangleError::Syntax {
                     pos: start,
@@ -332,6 +405,9 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, WrangleError> {
             ""
         };
         let two_tok = match two {
+            "++" => Some(Tok::PlusPlus),
+            "--" => Some(Tok::MinusMinus),
+            "%=" => Some(Tok::PercentEq),
             "+=" => Some(Tok::PlusEq),
             "-=" => Some(Tok::MinusEq),
             "*=" => Some(Tok::StarEq),
@@ -355,6 +431,10 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, WrangleError> {
             '-' => Tok::Minus,
             '*' => Tok::Star,
             '/' => Tok::Slash,
+            '%' => Tok::Percent,
+            '!' => Tok::Not,
+            '?' => Tok::Question,
+            ':' => Tok::Colon,
             '=' => Tok::Eq,
             '<' => Tok::Lt,
             '>' => Tok::Gt,
@@ -367,28 +447,48 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, WrangleError> {
             ',' => Tok::Comma,
             ';' => Tok::Semi,
             '.' => Tok::Dot,
+            '^' => {
+                return Err(WrangleError::Syntax {
+                    pos: i,
+                    msg: "'^' is not an operator; use pow(a, b)".into(),
+                });
+            }
             _ => {
                 return Err(WrangleError::Syntax {
                     pos: i,
-                    msg: format!("unexpected char '{c}'"),
+                    msg: format!(
+                        "unexpected char '{}'",
+                        src.get(i..).and_then(|t| t.chars().next()).unwrap_or(c)
+                    ),
                 });
             }
         };
         out.push(one_tok);
         i += 1;
     }
+    at.resize(out.len(), token_start);
     out.push(Tok::Eof);
-    Ok(out)
+    at.push(src.len());
+    Ok((out, at))
 }
 
 struct Parser {
     toks: Vec<Tok>,
+    /// Line and column per token.
+    spans: Vec<(u32, u32)>,
     pos: usize,
+    /// Counter for compiler-made names.
+    temps: usize,
 }
 
 impl Parser {
-    fn new(toks: Vec<Tok>) -> Self {
-        Self { toks, pos: 0 }
+    fn new(toks: Vec<Tok>, spans: Vec<(u32, u32)>) -> Self {
+        Self {
+            toks,
+            spans,
+            pos: 0,
+            temps: 0,
+        }
     }
 
     fn peek(&self) -> &Tok {
@@ -415,65 +515,325 @@ impl Parser {
         }
     }
 
+    fn syntax<T>(&self, msg: impl Into<String>) -> Result<T, WrangleError> {
+        Err(WrangleError::Syntax {
+            pos: self.pos,
+            msg: msg.into(),
+        })
+    }
+
+    fn eat(&mut self, t: &Tok) -> bool {
+        let hit = self.peek() == t;
+        if hit {
+            self.bump();
+        }
+        hit
+    }
+
+    fn eat_word(&mut self, w: &str) -> bool {
+        let hit = matches!(self.peek(), Tok::Ident(k) if k == w);
+        if hit {
+            self.bump();
+        }
+        hit
+    }
+
+    fn ident(&mut self, what: &str) -> Result<String, WrangleError> {
+        match self.peek().clone() {
+            Tok::Ident(n) => {
+                self.bump();
+                Ok(n)
+            }
+            other => self.syntax(format!("expected {what}, got {other:?}")),
+        }
+    }
+
+    fn temp(&mut self, what: &str) -> String {
+        self.temps += 1;
+        format!("#{what}{}", self.temps)
+    }
+
+    fn marker(&self) -> Stmt {
+        let (line, col) = self.spans.get(self.pos).copied().unwrap_or((0, 0));
+        Stmt::At { line, col }
+    }
+
     fn parse_program(&mut self) -> Result<Vec<Stmt>, WrangleError> {
         let mut stmts = Vec::new();
         while *self.peek() != Tok::Eof {
+            stmts.push(self.marker());
+            let saved = self.pos;
+            if let Some(f) = self.parse_function()? {
+                stmts.push(f);
+                continue;
+            }
+            self.pos = saved;
             stmts.push(self.parse_stmt()?);
         }
         Ok(stmts)
     }
 
-    fn parse_stmt(&mut self) -> Result<Stmt, WrangleError> {
-        match self.peek().clone() {
-            Tok::Ident(kw) if kw == "if" => {
-                self.bump();
-                self.expect(&Tok::LParen)?;
-                let cond = self.parse_expr()?;
-                self.expect(&Tok::RParen)?;
-                let then_body = self.parse_block()?;
-                let else_body = if matches!(self.peek(), Tok::Ident(e) if e == "else") {
-                    self.bump();
-                    self.parse_block()?
-                } else {
-                    Vec::new()
-                };
-                Ok(Stmt::If {
-                    cond,
-                    then_body,
-                    else_body,
-                })
+    /// `type name(type a; type b) { .. }`; `None` when the tokens are something else.
+    fn parse_function(&mut self) -> Result<Option<Stmt>, WrangleError> {
+        self.eat_word("function");
+        let ret = if self.eat_word("void") {
+            None
+        } else {
+            match self.parse_type() {
+                Some(t) => Some(t),
+                None => return Ok(None),
             }
-            Tok::Ident(kw) if kw == "for" => {
-                self.bump();
-                self.expect(&Tok::LParen)?;
-                let init = self.parse_simple_stmt()?;
-                self.expect(&Tok::Semi)?;
-                let cond = self.parse_expr()?;
-                self.expect(&Tok::Semi)?;
-                let step = self.parse_simple_stmt()?;
-                self.expect(&Tok::RParen)?;
-                let body = self.parse_block()?;
-                Ok(Stmt::For {
-                    init: Box::new(init),
-                    cond,
-                    step: Box::new(step),
-                    body,
-                })
-            }
-            _ => {
-                let s = self.parse_simple_stmt()?;
-                if *self.peek() == Tok::Semi {
-                    self.bump();
-                }
-                Ok(s)
+        };
+        let Tok::Ident(name) = self.bump() else {
+            return Ok(None);
+        };
+        if !self.eat(&Tok::LParen) {
+            return Ok(None);
+        }
+        let mut params = Vec::new();
+        let mut ty = None;
+        while !self.eat(&Tok::RParen) {
+            // `float a, b; int c`: a name without a type repeats the last one.
+            ty = self.parse_type().or(ty);
+            let Some(t) = ty else {
+                return self.syntax(format!("parameter of '{name}' needs a type"));
+            };
+            params.push((t, self.ident("a parameter name")?));
+            if !self.eat(&Tok::Semi) {
+                self.eat(&Tok::Comma);
             }
         }
+        let body = self.parse_block()?;
+        Ok(Some(Stmt::Function {
+            name,
+            params,
+            ret,
+            body,
+        }))
+    }
+
+    /// A type name (with optional `[]`), consumed only when it is one.
+    fn parse_type(&mut self) -> Option<ValType> {
+        let Tok::Ident(t) = self.peek() else {
+            return None;
+        };
+        let ty = match t.as_str() {
+            "float" => ValType::F32,
+            "int" => ValType::I32,
+            "vec2" | "vector2" => ValType::Vec2,
+            "vec3" | "vector" => ValType::Vec3,
+            "vec4" | "vector4" => ValType::Vec4,
+            _ => return None,
+        };
+        let next = |k: usize| self.toks.get(self.pos + k);
+        // `int(x)` and `vec3(..)` are calls, not declarations.
+        if matches!(next(1), Some(Tok::LParen)) {
+            return None;
+        }
+        let array = ty == ValType::I32
+            && matches!((next(1), next(2)), (Some(Tok::LBracket), Some(Tok::RBracket)));
+        self.bump();
+        if array {
+            self.pos += 2;
+            return Some(ValType::IntArray(0));
+        }
+        Some(ty)
+    }
+
+    fn parse_stmt(&mut self) -> Result<Stmt, WrangleError> {
+        if *self.peek() == Tok::LBrace {
+            return Ok(Stmt::Block(self.parse_block()?));
+        }
+        if self.eat(&Tok::Semi) {
+            return Ok(Stmt::Group(Vec::new()));
+        }
+        if self.eat_word("if") {
+            self.expect(&Tok::LParen)?;
+            let cond = self.parse_expr()?;
+            self.expect(&Tok::RParen)?;
+            let then_body = self.parse_body()?;
+            let else_body = if self.eat_word("else") {
+                self.parse_body()?
+            } else {
+                Vec::new()
+            };
+            return Ok(Stmt::If {
+                cond,
+                then_body,
+                else_body,
+            });
+        }
+        if self.eat_word("for") {
+            self.expect(&Tok::LParen)?;
+            let init = self.parse_list(&Tok::Semi)?;
+            let cond = if *self.peek() == Tok::Semi {
+                Expr::Int(1)
+            } else {
+                self.parse_expr()?
+            };
+            self.expect(&Tok::Semi)?;
+            let step = self.parse_list(&Tok::RParen)?;
+            let body = self.parse_body()?;
+            return Ok(Stmt::For {
+                init,
+                cond,
+                step,
+                body,
+            });
+        }
+        if self.eat_word("while") {
+            self.expect(&Tok::LParen)?;
+            let cond = self.parse_expr()?;
+            self.expect(&Tok::RParen)?;
+            let body = self.parse_body()?;
+            return Ok(Stmt::For {
+                init: Vec::new(),
+                cond,
+                step: Vec::new(),
+                body,
+            });
+        }
+        if self.eat_word("do") {
+            let body = self.parse_body()?;
+            if !self.eat_word("while") {
+                return self.syntax("expected 'while' after a 'do' body");
+            }
+            self.expect(&Tok::LParen)?;
+            let cond = self.parse_expr()?;
+            self.expect(&Tok::RParen)?;
+            self.eat(&Tok::Semi);
+            let first = self.temp("first");
+            let var = || Box::new(Expr::Var(first.clone()));
+            return Ok(Stmt::For {
+                init: vec![Stmt::VarDecl {
+                    ty: ValType::I32,
+                    name: first.clone(),
+                    init: Expr::Int(1),
+                }],
+                cond: Expr::Binary(BinOp::Or, var(), Box::new(cond)),
+                step: vec![Stmt::AssignVar {
+                    name: first.clone(),
+                    swizzle: None,
+                    rhs: Expr::Int(0),
+                }],
+                body,
+            });
+        }
+        if self.eat_word("foreach") {
+            return self.parse_foreach();
+        }
+        let s = if self.eat_word("break") {
+            Stmt::Break
+        } else if self.eat_word("continue") {
+            Stmt::Continue
+        } else if self.eat_word("return") {
+            if matches!(self.peek(), Tok::Semi | Tok::RBrace | Tok::Eof) {
+                Stmt::Return(None)
+            } else {
+                Stmt::Return(Some(self.parse_expr()?))
+            }
+        } else {
+            self.parse_simple_stmt()?
+        };
+        if !self.eat(&Tok::Semi) && !matches!(self.peek(), Tok::RBrace | Tok::Eof) {
+            // Statements always end at `;`. Old sources could leave it out before a new
+            // statement, which stays legal when the next token cannot continue this one.
+            if !matches!(
+                self.peek(),
+                Tok::Ident(_) | Tok::Attr { .. } | Tok::Param(_)
+            ) {
+                let got = self.peek().clone();
+                return self.syntax(format!("expected ';', got {got:?}"));
+            }
+        }
+        Ok(s)
+    }
+
+    /// `foreach (int x; array)` or `foreach (int i; int x; array)`.
+    fn parse_foreach(&mut self) -> Result<Stmt, WrangleError> {
+        self.expect(&Tok::LParen)?;
+        let mut names = Vec::new();
+        loop {
+            let saved = self.pos;
+            self.parse_type();
+            if let Tok::Ident(n) = self.bump()
+                && matches!(self.peek(), Tok::Semi | Tok::Comma)
+                && names.len() < 2
+            {
+                self.bump();
+                names.push(n);
+            } else {
+                self.pos = saved;
+                break;
+            }
+        }
+        let array = self.parse_expr()?;
+        self.expect(&Tok::RParen)?;
+        let Some(item) = names.pop() else {
+            return self.syntax("foreach needs `(int item; array)`");
+        };
+        let index = names.pop().unwrap_or_else(|| self.temp("i"));
+        let arr = self.temp("arr");
+        let var = |n: &str| Expr::Var(n.to_string());
+        let mut body = vec![Stmt::VarDecl {
+            ty: ValType::I32,
+            name: item,
+            init: Expr::Call("__index".into(), vec![var(&arr), var(&index)]),
+        }];
+        body.extend(self.parse_body()?);
+        Ok(Stmt::For {
+            init: vec![
+                Stmt::VarDecl {
+                    ty: ValType::IntArray(0),
+                    name: arr.clone(),
+                    init: array,
+                },
+                Stmt::VarDecl {
+                    ty: ValType::I32,
+                    name: index.clone(),
+                    init: Expr::Int(0),
+                },
+            ],
+            cond: Expr::Binary(
+                BinOp::Lt,
+                Box::new(var(&index)),
+                Box::new(Expr::Call("len".into(), vec![var(&arr)])),
+            ),
+            step: vec![Stmt::AssignVar {
+                name: index.clone(),
+                swizzle: None,
+                rhs: Expr::Binary(BinOp::Add, Box::new(var(&index)), Box::new(Expr::Int(1))),
+            }],
+            body,
+        })
+    }
+
+    /// Comma-separated simple statements up to and including `end`.
+    fn parse_list(&mut self, end: &Tok) -> Result<Vec<Stmt>, WrangleError> {
+        let mut out = Vec::new();
+        while !self.eat(end) {
+            out.push(self.parse_simple_stmt()?);
+            if !self.eat(&Tok::Comma) {
+                self.expect(end)?;
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// A block, or one statement without braces.
+    fn parse_body(&mut self) -> Result<Vec<Stmt>, WrangleError> {
+        if *self.peek() == Tok::LBrace {
+            return self.parse_block();
+        }
+        Ok(vec![self.marker(), self.parse_stmt()?])
     }
 
     fn parse_block(&mut self) -> Result<Vec<Stmt>, WrangleError> {
         self.expect(&Tok::LBrace)?;
         let mut out = Vec::new();
         while *self.peek() != Tok::RBrace && *self.peek() != Tok::Eof {
+            out.push(self.marker());
             out.push(self.parse_stmt()?);
         }
         self.expect(&Tok::RBrace)?;
@@ -481,156 +841,138 @@ impl Parser {
     }
 
     fn parse_simple_stmt(&mut self) -> Result<Stmt, WrangleError> {
-        // Variable declaration: `float x = ...` / `vec3 p = ...` / `int k = ...`
-        if let Tok::Ident(ty_name) = self.peek().clone()
-            && let Some(ty) = match ty_name.as_str() {
-                "float" => Some(ValType::F32),
-                "int" => Some(ValType::I32),
-                "vec2" => Some(ValType::Vec2),
-                "vec3" | "vector" => Some(ValType::Vec3),
-                "vec4" => Some(ValType::Vec4),
-                _ => None,
-            }
-        {
-            self.bump();
-            let ty = if ty == ValType::I32 && *self.peek() == Tok::LBracket {
-                self.bump();
-                self.expect(&Tok::RBracket)?;
-                ValType::IntArray(0)
-            } else {
-                ty
-            };
-            let name = match self.bump() {
-                Tok::Ident(n) => n,
-                other => {
-                    return Err(WrangleError::Syntax {
-                        pos: self.pos,
-                        msg: format!("expected variable identifier, got {other:?}"),
-                    });
-                }
-            };
-            self.expect(&Tok::Eq)?;
-            let init = self.parse_expr()?;
-            return Ok(Stmt::VarDecl { ty, name, init });
-        }
-
-        // Attribute assignment: `@P = ...` or `@P.y += ...`
-        if let Tok::Attr { name, hint } = self.peek().clone() {
-            self.bump();
-            let swizzle = if *self.peek() == Tok::Dot {
-                self.bump();
-                match self.bump() {
-                    Tok::Ident(sw) => Some(sw),
-                    other => {
-                        return Err(WrangleError::Syntax {
-                            pos: self.pos,
-                            msg: format!("expected swizzle after '.', got {other:?}"),
-                        });
-                    }
-                }
-            } else {
-                None
-            };
-            let attr = AttrRef {
-                name,
-                type_hint: hint,
-            };
-            let lhs_expr = match &swizzle {
-                Some(sw) => Expr::Swizzle(Box::new(Expr::Attr(attr.clone())), sw.clone()),
-                None => Expr::Attr(attr.clone()),
-            };
-            let rhs = match self.peek().clone() {
-                Tok::Eq => {
-                    self.bump();
+        // Declarations: `float x = ..`, `vec3 p`, `int i, j = 2`.
+        if let Some(ty) = self.parse_type() {
+            let mut decls = Vec::new();
+            loop {
+                let name = self.ident("a variable name")?;
+                let init = if self.eat(&Tok::Eq) {
                     self.parse_expr()?
-                }
-                Tok::PlusEq => {
+                } else if ty.is_array() {
+                    return self.syntax(format!("array '{name}' needs an initialiser"));
+                } else {
+                    Expr::Int(0)
+                };
+                decls.push(Stmt::VarDecl { ty, name, init });
+                // `int i, j`: a comma followed by a name (a type would start a new list item).
+                if *self.peek() == Tok::Comma
+                    && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_)))
+                {
                     self.bump();
-                    Expr::Binary(BinOp::Add, Box::new(lhs_expr), Box::new(self.parse_expr()?))
+                    continue;
                 }
-                Tok::MinusEq => {
-                    self.bump();
-                    Expr::Binary(BinOp::Sub, Box::new(lhs_expr), Box::new(self.parse_expr()?))
-                }
-                Tok::StarEq => {
-                    self.bump();
-                    Expr::Binary(BinOp::Mul, Box::new(lhs_expr), Box::new(self.parse_expr()?))
-                }
-                Tok::SlashEq => {
-                    self.bump();
-                    Expr::Binary(BinOp::Div, Box::new(lhs_expr), Box::new(self.parse_expr()?))
-                }
-                other => {
-                    return Err(WrangleError::Syntax {
-                        pos: self.pos,
-                        msg: format!("expected assignment operator, got {other:?}"),
-                    });
-                }
-            };
-            return Ok(Stmt::AssignAttr { attr, swizzle, rhs });
+                break;
+            }
+            return Ok(if decls.len() == 1 {
+                decls.remove(0)
+            } else {
+                Stmt::Group(decls)
+            });
         }
 
-        // Variable assignment or expression statement
-        if let Tok::Ident(name) = self.peek().clone() {
-            let saved_pos = self.pos;
+        // `++x` / `--x`
+        let prefix = match self.peek() {
+            Tok::PlusPlus => Some(BinOp::Add),
+            Tok::MinusMinus => Some(BinOp::Sub),
+            _ => None,
+        };
+        if prefix.is_some() {
             self.bump();
-            let swizzle = if *self.peek() == Tok::Dot {
+        }
+        let start = self.pos;
+        let target = self.peek().clone();
+        if matches!(target, Tok::Attr { .. } | Tok::Ident(_)) {
+            self.bump();
+            let mut swizzle = None;
+            if *self.peek() == Tok::Dot {
                 self.bump();
                 match self.bump() {
-                    Tok::Ident(sw) => Some(sw),
-                    _ => {
-                        self.pos = saved_pos;
-                        return Ok(Stmt::ExprStmt(self.parse_expr()?));
-                    }
+                    Tok::Ident(sw) => swizzle = Some(sw),
+                    other => return self.syntax(format!("expected a component, got {other:?}")),
                 }
-            } else {
-                None
-            };
-            let lhs_expr = match &swizzle {
-                Some(sw) => Expr::Swizzle(Box::new(Expr::Var(name.clone())), sw.clone()),
-                None => Expr::Var(name.clone()),
-            };
-            match self.peek().clone() {
-                Tok::Eq => {
-                    self.bump();
-                    let rhs = self.parse_expr()?;
-                    return Ok(Stmt::AssignVar { name, swizzle, rhs });
-                }
-                Tok::PlusEq => {
-                    self.bump();
-                    let rhs =
-                        Expr::Binary(BinOp::Add, Box::new(lhs_expr), Box::new(self.parse_expr()?));
-                    return Ok(Stmt::AssignVar { name, swizzle, rhs });
-                }
-                Tok::MinusEq => {
-                    self.bump();
-                    let rhs =
-                        Expr::Binary(BinOp::Sub, Box::new(lhs_expr), Box::new(self.parse_expr()?));
-                    return Ok(Stmt::AssignVar { name, swizzle, rhs });
-                }
-                Tok::StarEq => {
-                    self.bump();
-                    let rhs =
-                        Expr::Binary(BinOp::Mul, Box::new(lhs_expr), Box::new(self.parse_expr()?));
-                    return Ok(Stmt::AssignVar { name, swizzle, rhs });
-                }
-                Tok::SlashEq => {
-                    self.bump();
-                    let rhs =
-                        Expr::Binary(BinOp::Div, Box::new(lhs_expr), Box::new(self.parse_expr()?));
-                    return Ok(Stmt::AssignVar { name, swizzle, rhs });
-                }
-                _ => {
-                    self.pos = saved_pos;
-                }
+            } else if let (Tok::LBracket, Some(Tok::Int(k)), Some(Tok::RBracket)) = (
+                self.peek().clone(),
+                self.toks.get(self.pos + 1).cloned(),
+                self.toks.get(self.pos + 2),
+            ) && let Some(c) = usize::try_from(k)
+                .ok()
+                .and_then(|k| ["x", "y", "z", "w"].get(k))
+            {
+                self.pos += 3;
+                swizzle = Some((*c).to_string());
             }
+            let base = match &target {
+                Tok::Attr { name, hint } => Expr::Attr(AttrRef {
+                    name: name.clone(),
+                    type_hint: *hint,
+                }),
+                Tok::Ident(n) => Expr::Var(n.clone()),
+                _ => Expr::Int(0),
+            };
+            let lhs = match &swizzle {
+                Some(sw) => Expr::Swizzle(Box::new(base), sw.clone()),
+                None => base,
+            };
+            let compound = match (prefix, self.peek()) {
+                (Some(op), _) => Some((op, true)),
+                (_, Tok::PlusPlus) => Some((BinOp::Add, true)),
+                (_, Tok::MinusMinus) => Some((BinOp::Sub, true)),
+                (_, Tok::PlusEq) => Some((BinOp::Add, false)),
+                (_, Tok::MinusEq) => Some((BinOp::Sub, false)),
+                (_, Tok::StarEq) => Some((BinOp::Mul, false)),
+                (_, Tok::SlashEq) => Some((BinOp::Div, false)),
+                (_, Tok::PercentEq) => Some((BinOp::Rem, false)),
+                _ => None,
+            };
+            let rhs = match compound {
+                Some((op, one)) => {
+                    if prefix.is_none() {
+                        self.bump();
+                    }
+                    let r = if one { Expr::Int(1) } else { self.parse_expr()? };
+                    Some(Expr::Binary(op, Box::new(lhs), Box::new(r)))
+                }
+                None if self.eat(&Tok::Eq) => Some(self.parse_expr()?),
+                None => None,
+            };
+            match (target, rhs) {
+                (Tok::Attr { name, hint }, Some(rhs)) => {
+                    return Ok(Stmt::AssignAttr {
+                        attr: AttrRef {
+                            name,
+                            type_hint: hint,
+                        },
+                        swizzle,
+                        rhs,
+                    });
+                }
+                (Tok::Ident(name), Some(rhs)) => {
+                    return Ok(Stmt::AssignVar { name, swizzle, rhs });
+                }
+                (Tok::Attr { .. }, None) => {
+                    let got = self.peek().clone();
+                    return self.syntax(format!("expected an assignment, got {got:?}"));
+                }
+                _ => self.pos = start,
+            }
+        } else if prefix.is_some() {
+            return self.syntax("'++' and '--' need a variable or attribute");
         }
-
         Ok(Stmt::ExprStmt(self.parse_expr()?))
     }
 
     fn parse_expr(&mut self) -> Result<Expr, WrangleError> {
-        self.parse_or()
+        let c = self.parse_or()?;
+        if matches!(self.peek(), Tok::PlusPlus | Tok::MinusMinus) {
+            return self.syntax("'++' and '--' are statements; write them on their own line");
+        }
+        if !self.eat(&Tok::Question) {
+            return Ok(c);
+        }
+        let a = self.parse_expr()?;
+        self.expect(&Tok::Colon)?;
+        let b = self.parse_expr()?;
+        Ok(Expr::Call("__cond".into(), vec![c, a, b]))
     }
 
     fn parse_or(&mut self) -> Result<Expr, WrangleError> {
@@ -693,6 +1035,7 @@ impl Parser {
             let op = match self.peek() {
                 Tok::Star => BinOp::Mul,
                 Tok::Slash => BinOp::Div,
+                Tok::Percent => BinOp::Rem,
                 _ => break,
             };
             self.bump();
@@ -711,6 +1054,11 @@ impl Parser {
         if *self.peek() == Tok::Plus {
             self.bump();
             return self.parse_unary();
+        }
+        if *self.peek() == Tok::Not {
+            self.bump();
+            let inner = self.parse_unary()?;
+            return Ok(Expr::Call("__not".into(), vec![inner]));
         }
         self.parse_postfix()
     }
@@ -782,18 +1130,45 @@ impl Parser {
             // String literals are encoded as `Var("\"text")`; only intrinsics that take a
             // name accept them.
             Tok::Str(text) => Ok(Expr::Var(format!("\"{text}"))),
-            other => Err(WrangleError::Syntax {
-                pos: self.pos,
-                msg: format!("unexpected token {other:?}"),
-            }),
+            // Vector literal `{x, y, z}`.
+            Tok::LBrace => {
+                let mut args = vec![self.parse_expr()?];
+                while *self.peek() == Tok::Comma {
+                    self.bump();
+                    args.push(self.parse_expr()?);
+                }
+                self.expect(&Tok::RBrace)?;
+                Ok(Expr::Call("__vec".into(), args))
+            }
+            other => {
+                self.pos = self.pos.saturating_sub(1);
+                self.syntax(format!("unexpected token {other:?}"))
+            }
         }
     }
 }
 
 pub fn parse_wrangle(src: &str) -> Result<Vec<Stmt>, WrangleError> {
-    let toks = tokenize(src)?;
-    let mut parser = Parser::new(toks);
-    parser.parse_program()
+    let locate = |e: WrangleError, (line, col): (u32, u32)| match e {
+        WrangleError::Syntax { pos, msg } => WrangleError::Syntax {
+            pos,
+            msg: format!("line {line}, column {col}: {msg}"),
+        },
+        other => other,
+    };
+    let (toks, at) = tokenize(src).map_err(|e| {
+        let pos = match &e {
+            WrangleError::Syntax { pos, .. } => *pos,
+            _ => 0,
+        };
+        locate(e, line_col(src, pos))
+    })?;
+    let spans: Vec<(u32, u32)> = at.iter().map(|&a| line_col(src, a)).collect();
+    let mut parser = Parser::new(toks, spans);
+    parser.parse_program().map_err(|e| {
+        let i = parser.pos.min(parser.spans.len() - 1);
+        locate(e, parser.spans[i])
+    })
 }
 
 // ============================================================================
@@ -853,6 +1228,18 @@ pub enum ENode {
     NearPoints(EId, EId, EId, EId),
     /// CPU-only query against the frozen input snapshot or a runtime field (T14).
     Spatial(SpatialOp, Vec<EId>),
+    Fn1(Fn1, EId),
+    Fn2(Fn2, EId, EId),
+    /// One lane of a hash of the seed bits.
+    Rand(u8, Vec<EId>),
+    /// Value handed to a loop body (carried or captured).
+    Slot(u32),
+    /// Carried value `lane` after native loop `id`; args are its slots on entry.
+    LoopOut {
+        id: u32,
+        lane: u32,
+        args: Vec<EId>,
+    },
 }
 
 /// Spatial / field / foreign-element read intrinsics (CPU only; see [`crate::wrangle_geo`]).
@@ -873,15 +1260,37 @@ pub enum SpatialOp {
     Field { name: String },
     /// `point_attr("name", id)`; args `[id]`. Out-of-range ids read 0.
     PointAttr { name: String, lane: u8 },
+    /// `prim_attr("name", id)`; args `[id]`.
+    PrimAttr { name: String, lane: u8 },
+    /// `detail_attr("name")`; no args.
+    DetailAttr { name: String, lane: u8 },
+    /// `prim_points(prim)`; args `[prim]`, slot layout of [`Self::NearIds`].
+    PrimPoints { cap: u8, slot: u8 },
+    /// `neighbours(point)`: points joined by a polygon edge, ascending; args `[point]`.
+    Neighbours { cap: u8, slot: u8 },
 }
 
 impl SpatialOp {
+    /// Lane of the query row this op reads.
+    pub(crate) fn row_lane(&self) -> usize {
+        match self {
+            Self::NearIds { slot, .. }
+            | Self::KnnIds { slot, .. }
+            | Self::PrimPoints { slot, .. }
+            | Self::Neighbours { slot, .. } => *slot as usize,
+            Self::Surface { lane } => *lane as usize,
+            _ => 0,
+        }
+    }
+
     /// Query-cache key: ops with the same key and argument registers share one query.
-    fn cache_key(&self) -> Option<(u8, u8)> {
+    pub(crate) fn cache_key(&self) -> Option<(u8, u8)> {
         match self {
             Self::NearIds { cap, .. } => Some((0, *cap)),
             Self::KnnIds { k, .. } => Some((1, *k)),
             Self::Surface { .. } => Some((2, 0)),
+            Self::PrimPoints { cap, .. } => Some((3, *cap)),
+            Self::Neighbours { cap, .. } => Some((4, *cap)),
             _ => None,
         }
     }
@@ -889,14 +1298,22 @@ impl SpatialOp {
 
 impl ENode {
     fn children(&self) -> Vec<EId> {
-        if let Self::Spatial(_, args) = self {
+        if let Self::Spatial(_, args) | Self::Rand(_, args) | Self::LoopOut { args, .. } = self {
             return args.clone();
         }
         match *self {
-            Self::Const(_) | Self::InputAttr { .. } | Self::InputParam(_) | Self::Builtin(_) => {
-                Vec::new()
-            }
-            Self::Neg(a) | Self::Sin(a) | Self::Cos(a) | Self::Sqrt(a) | Self::Abs(a) => vec![a],
+            Self::Const(_)
+            | Self::InputAttr { .. }
+            | Self::InputParam(_)
+            | Self::Builtin(_)
+            | Self::Slot(_) => Vec::new(),
+            Self::Neg(a)
+            | Self::Sin(a)
+            | Self::Cos(a)
+            | Self::Sqrt(a)
+            | Self::Abs(a)
+            | Self::Fn1(_, a) => vec![a],
+            Self::Fn2(_, a, b) => vec![a, b],
             Self::Add(a, b)
             | Self::Sub(a, b)
             | Self::Mul(a, b)
@@ -912,15 +1329,25 @@ impl ENode {
             | Self::Fbm3(a, b, c)
             | Self::XyzDist(a, b, c) => vec![a, b, c],
             Self::Curl3(a, b, c, _) | Self::NearPoints(a, b, c, _) => vec![a, b, c],
-            Self::Spatial(..) => Vec::new(),
+            Self::Spatial(..) | Self::Rand(..) | Self::LoopOut { .. } => Vec::new(),
         }
     }
 
     fn map_children(&self, mut f: impl FnMut(EId) -> EId) -> Self {
         match self {
-            Self::Const(_) | Self::InputAttr { .. } | Self::InputParam(_) | Self::Builtin(_) => {
-                self.clone()
-            }
+            Self::Const(_)
+            | Self::InputAttr { .. }
+            | Self::InputParam(_)
+            | Self::Builtin(_)
+            | Self::Slot(_) => self.clone(),
+            Self::Fn1(k, a) => Self::Fn1(*k, f(*a)),
+            Self::Fn2(k, a, b) => Self::Fn2(*k, f(*a), f(*b)),
+            Self::Rand(lane, args) => Self::Rand(*lane, args.iter().map(|a| f(*a)).collect()),
+            Self::LoopOut { id, lane, args } => Self::LoopOut {
+                id: *id,
+                lane: *lane,
+                args: args.iter().map(|a| f(*a)).collect(),
+            },
             Self::Neg(a) => Self::Neg(f(*a)),
             Self::Sin(a) => Self::Sin(f(*a)),
             Self::Cos(a) => Self::Cos(f(*a)),
@@ -950,7 +1377,14 @@ impl ENode {
 
     fn op_cost(&self) -> u32 {
         match self {
-            Self::Const(_) | Self::InputAttr { .. } | Self::InputParam(_) | Self::Builtin(_) => 1,
+            Self::Const(_)
+            | Self::InputAttr { .. }
+            | Self::InputParam(_)
+            | Self::Builtin(_)
+            | Self::Slot(_) => 1,
+            Self::Fn1(_, _) => 8,
+            Self::Fn2(_, _, _) | Self::Rand(..) => 12,
+            Self::LoopOut { .. } => 64,
             Self::Neg(_) | Self::Abs(_) | Self::Min(_, _) | Self::Max(_, _) => 2,
             Self::Add(_, _) | Self::Sub(_, _) | Self::Mul(_, _) | Self::CmpLt(_, _) => 3,
             Self::Fma(_, _, _) | Self::Select(_, _, _) | Self::Clamp(_, _, _) => 4,
@@ -997,6 +1431,15 @@ impl EGraph {
             id = EId(p);
         }
         id
+    }
+
+    /// Slot number of a class made from [`ENode::Slot`].
+    fn slot_of(&self, id: EId) -> Option<u32> {
+        let nodes = &self.classes.get(&self.find(id).0)?.nodes;
+        nodes.iter().find_map(|n| match n {
+            ENode::Slot(s) => Some(*s),
+            _ => None,
+        })
     }
 
     pub fn find_mut(&mut self, id: EId) -> EId {
@@ -1140,7 +1583,17 @@ impl EGraph {
             ENode::Abs(a) => c(a)?.abs(),
             ENode::Min(a, b) => c(a)?.min(c(b)?),
             ENode::Max(a, b) => c(a)?.max(c(b)?),
-            ENode::Clamp(x, lo, hi) => c(x)?.clamp(c(lo)?, c(hi)?),
+            ENode::Clamp(x, lo, hi) => wm::clamp(c(x)?, c(lo)?, c(hi)?),
+            ENode::Fn1(f, a) => f.eval(c(a)?),
+            ENode::Fn2(f, a, b) => f.eval(c(a)?, c(b)?),
+            ENode::CmpLt(a, b) => f32::from(u8::from(c(a)? < c(b)?)),
+            ENode::Select(k, t, f) => {
+                if c(k)? != 0.0 {
+                    c(t)?
+                } else {
+                    c(f)?
+                }
+            }
             ENode::Mix(a, b, t) => {
                 let va = c(a)?;
                 let vb = c(b)?;
@@ -1166,6 +1619,12 @@ impl EGraph {
             .get(&r.0)
             .and_then(|c| c.const_val)
             .is_some_and(|v| (v - 1.0).abs() <= 1e-7)
+    }
+
+    /// Node limit for [`Self::saturate`]: room to rewrite, in proportion to the program, so that
+    /// compile time stays near linear for long wrangles.
+    fn node_budget(&self) -> usize {
+        (2048 + 4 * self.parents.len()).min(16_384)
     }
 
     /// Runs equality saturation rewrite rules up to `max_iters` or `node_limit`.
@@ -1447,6 +1906,15 @@ pub enum IrInstr {
     XyzDist(usize, usize, usize),
     NearPoints(usize, usize, usize, usize),
     Spatial { op: SpatialOp, args: Vec<usize> },
+    Fn1(Fn1, usize),
+    Fn2(Fn2, usize, usize),
+    Rand { lane: u8, seed: Vec<usize> },
+    /// Slot read inside a loop body.
+    Slot(usize),
+    /// Native loop; `args` are the slots on entry (carried first).
+    Loop { body: Box<IrLoop>, args: Vec<usize> },
+    /// Carried slot `lane` after the loop in register `of`.
+    LoopOut { of: usize, lane: usize },
 }
 
 /// Deferred geometry edit kinds (CPU only).
@@ -1463,6 +1931,8 @@ pub enum GeoOpKind {
     RemovePoint,
     /// `remove_prim(id)`; args `[id]`.
     RemovePrim,
+    /// Reached when an unrolled loop with geometry ops wants more than [`MAX_UNROLL`] rounds.
+    LoopLimit { line: u32 },
 }
 
 /// One geometry op in program order. `guard` is the SSA predicate of the enclosing branches /
@@ -1573,8 +2043,10 @@ impl CompiledWrangle {
         for st in &self.ir.stores {
             w.writes.insert((self.domain, st.attr_name.clone()));
         }
-        for i in &self.ir.instrs {
+        let mut todo: Vec<&IrInstr> = self.ir.instrs.iter().collect();
+        while let Some(i) = todo.pop() {
             match i {
+                IrInstr::Loop { body, .. } => todo.extend(&body.instrs),
                 IrInstr::LoadAttr { name, .. } => {
                     w.reads.insert((self.domain, name.clone()));
                 }
@@ -1583,6 +2055,24 @@ impl CompiledWrangle {
                     ..
                 } => {
                     w.reads.insert((AttrDomain::Point, name.clone()));
+                }
+                IrInstr::Spatial {
+                    op: SpatialOp::PrimAttr { name, .. },
+                    ..
+                } => {
+                    w.reads.insert((AttrDomain::Primitive, name.clone()));
+                }
+                IrInstr::Spatial {
+                    op: SpatialOp::DetailAttr { name, .. },
+                    ..
+                } => {
+                    w.reads.insert((AttrDomain::Detail, name.clone()));
+                }
+                IrInstr::Spatial {
+                    op: SpatialOp::PrimPoints { .. } | SpatialOp::Neighbours { .. },
+                    ..
+                } => {
+                    w.reads.insert((AttrDomain::Vertex, "point_ref".into()));
                 }
                 IrInstr::Spatial { .. } | IrInstr::XyzDist(..) | IrInstr::NearPoints(..) => {
                     w.reads.insert((AttrDomain::Point, "P".into()));
@@ -1612,6 +2102,7 @@ impl CompiledWrangle {
                 }
                 GeoOpKind::RemovePoint => w.removes_points = true,
                 GeoOpKind::RemovePrim => w.removes_prims = true,
+                GeoOpKind::LoopLimit { .. } => {}
             }
         }
         w
@@ -1648,6 +2139,15 @@ impl CompiledWrangle {
                 *entry = AttrType::Vec2;
             }
         }
+        let mut keep = vec![false; self.ir.instrs.len()];
+        for st in &self.ir.stores {
+            keep[st.ssa_idx] = true;
+        }
+        for op in &self.ir.geo_ops {
+            for &r in op.args.iter().chain(&op.guard) {
+                keep[r] = true;
+            }
+        }
         for (name, ty) in &attr_types {
             let rule = match name.as_str() {
                 "N" | "tangent" => AttrInterpRule::RecomputeNormal,
@@ -1657,12 +2157,10 @@ impl CompiledWrangle {
             geo.ensure_attr(self.domain, name, *ty, rule);
         }
 
-        // Snapshot read-only inputs for spatial queries / pure chunking
+        // Frozen input: every read sees the state before this wrangle ran.
         let snapshot = geo.clone();
-        let num_instrs = self.ir.instrs.len();
-        let mut chunk_regs = vec![vec![0.0f32; PAGE_SIZE]; num_instrs];
-        let grid: std::cell::OnceCell<PointGrid> = std::cell::OnceCell::new();
-        let surf: std::cell::OnceCell<SurfaceIndex> = std::cell::OnceCell::new();
+        let env = ExecEnv::new(&snapshot, self.domain, ctx, rt);
+        report.missing_attrs = self.missing_attrs(&snapshot);
         let mut cmds: Vec<GeoCmd> = Vec::new();
         let mut next_pt = snapshot.point_count as u64;
         let mut next_prim = snapshot.prim_count as u64;
@@ -1670,251 +2168,35 @@ impl CompiledWrangle {
             (0usize, 0usize, 0usize, 0usize);
         let mut handles: Vec<Option<u32>> = vec![None; self.ir.geo_ops.len()];
 
-        let mut start = 0usize;
-        while start < len {
-            let end = (start + PAGE_SIZE).min(len);
-            let count = end - start;
-            let mut qcache: BTreeMap<(u8, u8, Vec<usize>), Vec<f32>> = BTreeMap::new();
-
-            for (r_idx, instr) in self.ir.instrs.iter().enumerate() {
-                match instr {
-                    IrInstr::Const(c) => {
-                        chunk_regs[r_idx][..count].fill(*c);
-                    }
-                    IrInstr::LoadParam(p) => {
-                        let v = ctx.params.get(p).copied().unwrap_or(0.0);
-                        chunk_regs[r_idx][..count].fill(v);
-                    }
-                    IrInstr::LoadBuiltin(b) => match b.as_str() {
-                        "Time" => chunk_regs[r_idx][..count].fill(ctx.time),
-                        "numpt" => chunk_regs[r_idx][..count].fill(len as f32),
-                        "ptnum" => {
-                            for (k, slot) in chunk_regs[r_idx].iter_mut().enumerate().take(count) {
-                                *slot = (start + k) as f32;
-                            }
-                        }
-                        _ => chunk_regs[r_idx][..count].fill(0.0),
-                    },
-                    IrInstr::LoadAttr { name, lane } => {
-                        load_attr_chunk(
-                            &snapshot,
-                            self.domain,
-                            name,
-                            *lane,
-                            start,
-                            count,
-                            &mut chunk_regs[r_idx],
-                        );
-                    }
-                    IrInstr::Add(a, b) => {
-                        let (a, b) = (*a, *b);
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            *d = left[a][k] + left[b][k];
-                        }
-                    }
-                    IrInstr::Sub(a, b) => {
-                        let (a, b) = (*a, *b);
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            *d = left[a][k] - left[b][k];
-                        }
-                    }
-                    IrInstr::Mul(a, b) => {
-                        let (a, b) = (*a, *b);
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            *d = left[a][k] * left[b][k];
-                        }
-                    }
-                    IrInstr::Div(a, b) => {
-                        let (a, b) = (*a, *b);
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            let den = left[b][k];
-                            *d = if den.abs() > 1e-12 {
-                                left[a][k] / den
-                            } else {
-                                0.0
-                            };
-                        }
-                    }
-                    IrInstr::Neg(a) => {
-                        let a = *a;
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            *d = -left[a][k];
-                        }
-                    }
-                    IrInstr::Fma(a, b, c) => {
-                        let (a, b, c) = (*a, *b, *c);
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            *d = left[a][k].mul_add(left[b][k], left[c][k]);
-                        }
-                    }
-                    IrInstr::Sin(a) => {
-                        let a = *a;
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            *d = left[a][k].sin();
-                        }
-                    }
-                    IrInstr::Cos(a) => {
-                        let a = *a;
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            *d = left[a][k].cos();
-                        }
-                    }
-                    IrInstr::Sqrt(a) => {
-                        let a = *a;
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            *d = left[a][k].max(0.0).sqrt();
-                        }
-                    }
-                    IrInstr::Abs(a) => {
-                        let a = *a;
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            *d = left[a][k].abs();
-                        }
-                    }
-                    IrInstr::Min(a, b) => {
-                        let (a, b) = (*a, *b);
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            *d = left[a][k].min(left[b][k]);
-                        }
-                    }
-                    IrInstr::Max(a, b) => {
-                        let (a, b) = (*a, *b);
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            *d = left[a][k].max(left[b][k]);
-                        }
-                    }
-                    IrInstr::Clamp(x, lo, hi) => {
-                        let (x, lo, hi) = (*x, *lo, *hi);
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            *d = left[x][k].clamp(left[lo][k], left[hi][k]);
-                        }
-                    }
-                    IrInstr::Mix(a, b, t) => {
-                        let (a, b, t) = (*a, *b, *t);
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            let va = left[a][k];
-                            let vb = left[b][k];
-                            *d = va + (vb - va) * left[t][k];
-                        }
-                    }
-                    IrInstr::CmpLt(a, b) => {
-                        let (a, b) = (*a, *b);
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            *d = if left[a][k] < left[b][k] { 1.0 } else { 0.0 };
-                        }
-                    }
-                    IrInstr::Select(cond, t_br, f_br) => {
-                        let (cond, t_br, f_br) = (*cond, *t_br, *f_br);
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            *d = if left[cond][k] != 0.0 {
-                                left[t_br][k]
-                            } else {
-                                left[f_br][k]
-                            };
-                        }
-                    }
-                    IrInstr::Noise3(x, y, z) => {
-                        let (x, y, z) = (*x, *y, *z);
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            let p = Vec3::new(left[x][k], left[y][k], left[z][k]);
-                            *d = eval_noise3(p);
-                        }
-                    }
-                    IrInstr::Fbm3(x, y, z) => {
-                        let (x, y, z) = (*x, *y, *z);
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            let p = Vec3::new(left[x][k], left[y][k], left[z][k]);
-                            *d = eval_fbm3(p, 4);
-                        }
-                    }
-                    IrInstr::Curl3(x, y, z, lane) => {
-                        let (x, y, z, lane) = (*x, *y, *z, *lane);
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            let p = Vec3::new(left[x][k], left[y][k], left[z][k]);
-                            let c = crate::sparse_sdf::curl_noise_3d(p);
-                            *d = c[lane as usize];
-                        }
-                    }
-                    IrInstr::XyzDist(x, y, z) => {
-                        let (x, y, z) = (*x, *y, *z);
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            let p = Vec3::new(left[x][k], left[y][k], left[z][k]);
-                            *d = eval_xyzdist(&snapshot, p);
-                        }
-                    }
-                    IrInstr::NearPoints(x, y, z, rad) => {
-                        let (x, y, z, rad) = (*x, *y, *z, *rad);
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                            let p = Vec3::new(left[x][k], left[y][k], left[z][k]);
-                            let r = left[rad][k].max(0.0);
-                            *d = eval_nearpoints_count(&snapshot, p, r) as f32;
-                        }
-                    }
-                    IrInstr::Spatial { op, args } => {
-                        let (left, right) = chunk_regs.split_at_mut(r_idx);
-                        if let Some((kind, param)) = op.cache_key() {
-                            let key = (kind, param, args.clone());
-                            if !qcache.contains_key(&key) {
-                                let width = match op {
-                                    SpatialOp::Surface { .. } => 8,
-                                    _ => param as usize + 1,
-                                };
-                                let mut rows = vec![0.0f32; count * width];
-                                for k in 0..count {
-                                    let a: Vec<f32> = args.iter().map(|&i| left[i][k]).collect();
-                                    let row = spatial_query_row(&snapshot, op, &a, &grid, &surf);
-                                    rows[k * width..(k + 1) * width].copy_from_slice(&row);
-                                }
-                                qcache.insert(key.clone(), rows);
-                            }
-                            let rows = &qcache[&key];
-                            let width = rows.len() / count.max(1);
-                            let lane = match op {
-                                SpatialOp::NearIds { slot, .. }
-                                | SpatialOp::KnnIds { slot, .. } => *slot,
-                                SpatialOp::Surface { lane } => *lane,
-                                _ => 0,
-                            } as usize;
-                            for (k, d) in right[0].iter_mut().enumerate().take(count) {
-                                *d = rows[k * width + lane];
-                            }
-                        } else {
-                            for k in 0..count {
-                                let a: Vec<f32> = args.iter().map(|&i| left[i][k]).collect();
-                                right[0][k] = spatial_scalar(
-                                    &snapshot,
-                                    rt,
-                                    op,
-                                    &a,
-                                    Some(&grid),
-                                    Some(&surf),
-                                )?;
-                            }
-                        }
-                    }
+        // Chunks run in parallel; stores and geometry ops are applied in chunk order below, so
+        // the result does not depend on the thread count.
+        let num_instrs = self.ir.instrs.len();
+        let eval_chunk = |start: usize| -> Result<Vec<Vec<f32>>, WrangleError> {
+            let mut chunk = Chunk {
+                start,
+                count: PAGE_SIZE.min(len - start),
+                steps: vec![0; PAGE_SIZE],
+            };
+            let mut regs = vec![vec![0.0f32; PAGE_SIZE]; num_instrs];
+            eval_block(&env, &mut chunk, &self.ir.instrs, &[], &mut regs, None)?;
+            // Keep only what the ordered phase reads.
+            for (r, reg) in regs.iter_mut().enumerate() {
+                if !keep[r] {
+                    *reg = Vec::new();
                 }
             }
+            Ok(regs)
+        };
+        let starts: Vec<usize> = (0..len).step_by(PAGE_SIZE).collect();
+        for batch in starts.chunks(64) {
+            let done: Vec<Result<Vec<Vec<f32>>, WrangleError>> = if batch.len() == 1 {
+                vec![eval_chunk(batch[0])]
+            } else {
+                batch.par_iter().map(|&s| eval_chunk(s)).collect()
+            };
+            for (&start, chunk_regs) in batch.iter().zip(done) {
+            let chunk_regs = chunk_regs?;
+            let count = PAGE_SIZE.min(len - start);
 
             // Deferred geometry ops, element order then op order.
             for k in 0..count {
@@ -1927,6 +2209,16 @@ impl CompiledWrangle {
                     }
                     let arg = |ai: usize| chunk_regs[op.args[ai]][k];
                     match &op.kind {
+                        GeoOpKind::LoopLimit { line } => {
+                            return Err(WrangleError::Budget {
+                                what: format!(
+                                    "rounds of a loop with geometry ops at line {line}, element \
+                                     {}; collect the ids first or split the loop",
+                                    start + k
+                                ),
+                                limit: MAX_UNROLL,
+                            });
+                        }
                         GeoOpKind::AddPoint => {
                             n_add_pts += 1;
                             if n_add_pts > rt.budget.max_new_points {
@@ -2041,12 +2333,29 @@ impl CompiledWrangle {
                 );
             }
 
-            start = end;
+            }
         }
+        report.bad_index_reads = env.bad_index.into_inner();
         if !self.ir.geo_ops.is_empty() {
             apply_geo_cmds(geo, &cmds, &mut report);
         }
         Ok(report)
+    }
+
+    /// True when the whole program has a WGSL form: no spatial or indexed reads and no geometry
+    /// ops. Loops and branches are fine.
+    pub fn runs_on_gpu(&self) -> bool {
+        !self.ir.uses_spatial_query && self.ir.geo_ops.is_empty()
+    }
+
+    /// Attributes read by the program that `geo` does not have (they read as 0).
+    fn missing_attrs(&self, geo: &GeoDetail) -> Vec<String> {
+        self.writer_set()
+            .reads
+            .into_iter()
+            .filter(|(d, n)| !geo.domain_attrs(*d).contains_key(n) && n != "pscale")
+            .map(|(_, n)| n)
+            .collect()
     }
 
     /// Backend 2: Emits a `naga`-verified WGSL compute shader executing this [`WrangleIr`].
@@ -2110,60 +2419,26 @@ impl CompiledWrangle {
              \tlet dy_x = (noise3(p + vec3<f32>(0.0, e, 0.0)) - noise3(p - vec3<f32>(0.0, e, 0.0))) / (2.0 * e);\n\
              \treturn vec3<f32>(dy_z - dz_y, dz_x - dx_z, dx_y - dy_x);\n\
              }\n\n\
-             @compute @workgroup_size(64, 1, 1)\n\
+             var<private> w_steps: u32;\n\n",
+        );
+        s.push_str(wm::MATH_WGSL);
+        s.push_str(
+            "@compute @workgroup_size(64, 1, 1)\n\
              fn cs_wrangle(@builtin(global_invocation_id) gid: vec3<u32>) {\n\
              \tlet idx = gid.x;\n\
              \tif (idx >= u_wrangle.count) { return; }\n",
         );
 
-        let mut param_map: BTreeMap<String, usize> = BTreeMap::new();
-        for (i, instr) in self.ir.instrs.iter().enumerate() {
-            let expr = match instr {
-                // `{:?}` is the shortest text that parses back to the same `f32`.
-                IrInstr::Const(v) => format!("{:?}", if v.is_finite() { *v } else { 0.0 }),
-                IrInstr::LoadBuiltin(b) => match b.as_str() {
-                    "Time" => "u_wrangle.time".to_string(),
-                    "ptnum" => "f32(idx)".to_string(),
-                    "numpt" => "f32(u_wrangle.count)".to_string(),
-                    _ => "0.0".to_string(),
-                },
-                IrInstr::LoadParam(name) => {
-                    let next = param_map.len();
-                    let slot = *param_map.entry(name.clone()).or_insert(next);
-                    let vec_i = (slot / 4).min(3);
-                    let lane_c = ["x", "y", "z", "w"][slot % 4];
-                    format!("u_wrangle.params[{vec_i}].{lane_c}")
-                }
-                IrInstr::LoadAttr { name, lane } => wgsl_load_attr(name, *lane),
-                IrInstr::Add(a, b) => format!("(r_{a} + r_{b})"),
-                IrInstr::Sub(a, b) => format!("(r_{a} - r_{b})"),
-                IrInstr::Mul(a, b) => format!("(r_{a} * r_{b})"),
-                IrInstr::Div(a, b) => format!("(r_{a} / select(r_{b}, 1.0, abs(r_{b}) < 1e-12))"),
-                IrInstr::Neg(a) => format!("(-r_{a})"),
-                IrInstr::Fma(a, b, c) => format!("fma(r_{a}, r_{b}, r_{c})"),
-                IrInstr::Sin(a) => format!("sin(r_{a})"),
-                IrInstr::Cos(a) => format!("cos(r_{a})"),
-                IrInstr::Sqrt(a) => format!("sqrt(max(r_{a}, 0.0))"),
-                IrInstr::Abs(a) => format!("abs(r_{a})"),
-                IrInstr::Min(a, b) => format!("min(r_{a}, r_{b})"),
-                IrInstr::Max(a, b) => format!("max(r_{a}, r_{b})"),
-                IrInstr::Clamp(x, lo, hi) => format!("clamp(r_{x}, r_{lo}, r_{hi})"),
-                IrInstr::Mix(a, b, t) => format!("mix(r_{a}, r_{b}, r_{t})"),
-                IrInstr::CmpLt(a, b) => format!("select(0.0, 1.0, r_{a} < r_{b})"),
-                IrInstr::Select(c, t, f) => format!("select(r_{f}, r_{t}, r_{c} != 0.0)"),
-                IrInstr::Noise3(x, y, z) => format!("noise3(vec3<f32>(r_{x}, r_{y}, r_{z}))"),
-                IrInstr::Fbm3(x, y, z) => format!("fbm3(vec3<f32>(r_{x}, r_{y}, r_{z}))"),
-                IrInstr::Curl3(x, y, z, lane) => {
-                    let lc = ["x", "y", "z"][(*lane as usize).min(2)];
-                    format!("curl3(vec3<f32>(r_{x}, r_{y}, r_{z})).{lc}")
-                }
-                // CPU-only queries: programs using them are never marked pure/fusible.
-                IrInstr::XyzDist(_, _, _)
-                | IrInstr::NearPoints(_, _, _, _)
-                | IrInstr::Spatial { .. } => "0.0".to_string(),
-            };
-            s.push_str(&format!("\tlet r_{i}: f32 = {expr};\n"));
-        }
+        let limit = WrangleBudget::default().max_loop_steps;
+        emit_wgsl(
+            &mut s,
+            &self.ir.instrs,
+            "r_",
+            &[],
+            &mut BTreeMap::new(),
+            limit,
+            &wgsl_load_attr,
+        );
 
         for store in &self.ir.stores {
             let lhs = wgsl_store_attr(&store.attr_name, store.lane);
@@ -2193,88 +2468,18 @@ impl CompiledWrangle {
             ));
         }
 
-        let mut param_map = BTreeMap::new();
-        for (&name, &val) in param_names.iter().zip(param_values.iter()) {
-            param_map.insert(name.to_string(), val);
-        }
-
-        let n = self.ir.instrs.len();
-        let mut primal = vec![0.0f32; n];
-        let len = geo.domain_len(self.domain).max(1);
-
-        // Forward pass recording primal values on Wengert tape
-        for (i, instr) in self.ir.instrs.iter().enumerate() {
-            primal[i] = match instr {
-                IrInstr::Const(c) => *c,
-                IrInstr::LoadParam(p) => param_map.get(p).copied().unwrap_or(0.0),
-                IrInstr::LoadBuiltin(b) => match b.as_str() {
-                    "Time" => time,
-                    "ptnum" => element_idx as f32,
-                    "numpt" => len as f32,
-                    _ => 0.0,
-                },
-                IrInstr::LoadAttr { name, lane } => {
-                    read_attr_scalar(geo, self.domain, name, *lane, element_idx)
-                }
-                IrInstr::Add(a, b) => primal[*a] + primal[*b],
-                IrInstr::Sub(a, b) => primal[*a] - primal[*b],
-                IrInstr::Mul(a, b) => primal[*a] * primal[*b],
-                IrInstr::Div(a, b) => {
-                    if primal[*b].abs() > 1e-12 {
-                        primal[*a] / primal[*b]
-                    } else {
-                        0.0
-                    }
-                }
-                IrInstr::Neg(a) => -primal[*a],
-                IrInstr::Fma(a, b, c) => primal[*a].mul_add(primal[*b], primal[*c]),
-                IrInstr::Sin(a) => primal[*a].sin(),
-                IrInstr::Cos(a) => primal[*a].cos(),
-                IrInstr::Sqrt(a) => primal[*a].max(0.0).sqrt(),
-                IrInstr::Abs(a) => primal[*a].abs(),
-                IrInstr::Min(a, b) => primal[*a].min(primal[*b]),
-                IrInstr::Max(a, b) => primal[*a].max(primal[*b]),
-                IrInstr::Clamp(x, lo, hi) => primal[*x].clamp(primal[*lo], primal[*hi]),
-                IrInstr::Mix(a, b, t) => primal[*a] + (primal[*b] - primal[*a]) * primal[*t],
-                IrInstr::CmpLt(a, b) => {
-                    if primal[*a] < primal[*b] {
-                        1.0
-                    } else {
-                        0.0
-                    }
-                }
-                IrInstr::Select(c, t, f) => {
-                    if primal[*c] != 0.0 {
-                        primal[*t]
-                    } else {
-                        primal[*f]
-                    }
-                }
-                IrInstr::Noise3(x, y, z) => {
-                    eval_noise3(Vec3::new(primal[*x], primal[*y], primal[*z]))
-                }
-                IrInstr::Fbm3(x, y, z) => {
-                    eval_fbm3(Vec3::new(primal[*x], primal[*y], primal[*z]), 4)
-                }
-                IrInstr::Curl3(x, y, z, lane) => {
-                    crate::sparse_sdf::curl_noise_3d(Vec3::new(primal[*x], primal[*y], primal[*z]))
-                        [*lane as usize]
-                }
-                IrInstr::XyzDist(x, y, z) => {
-                    eval_xyzdist(geo, Vec3::new(primal[*x], primal[*y], primal[*z]))
-                }
-                IrInstr::NearPoints(x, y, z, r) => eval_nearpoints_count(
-                    geo,
-                    Vec3::new(primal[*x], primal[*y], primal[*z]),
-                    primal[*r],
-                ) as f32,
-                // Queries are piecewise constant in their inputs: value only, zero gradient.
-                IrInstr::Spatial { op, args } => {
-                    let a: Vec<f32> = args.iter().map(|&i| primal[i]).collect();
-                    spatial_scalar(geo, &WrangleRuntime::default(), op, &a, None, None)?
-                }
-            };
-        }
+        let ctx = WrangleEvalContext {
+            time,
+            params: param_names
+                .iter()
+                .map(|n| (*n).to_string())
+                .zip(param_values.iter().copied())
+                .collect(),
+            seed: 0,
+        };
+        let rt = WrangleRuntime::default();
+        let env = ExecEnv::new(geo, self.domain, &ctx, &rt);
+        let tape = forward(&env, &self.ir.instrs, &[], element_idx, &mut 0)?;
 
         let target_store = self
             .ir
@@ -2282,119 +2487,25 @@ impl CompiledWrangle {
             .iter()
             .rfind(|st| st.attr_name == target_attr && st.lane == target_lane)
             .ok_or_else(|| WrangleError::UnknownSymbol(format!("{target_attr}[{target_lane}]")))?;
-
-        let out_val = primal[target_store.ssa_idx];
-        let mut adj = vec![0.0f32; n];
+        let mut adj = vec![0.0f32; self.ir.instrs.len()];
         adj[target_store.ssa_idx] = 1.0;
-
-        // Reverse pass (VJP / backpropagation along the SSA tape)
-        for (i, instr) in self.ir.instrs.iter().enumerate().rev() {
-            let g = adj[i];
-            if g == 0.0 {
-                continue;
-            }
-            match *instr {
-                IrInstr::Add(a, b) => {
-                    adj[a] += g;
-                    adj[b] += g;
-                }
-                IrInstr::Sub(a, b) => {
-                    adj[a] += g;
-                    adj[b] -= g;
-                }
-                IrInstr::Mul(a, b) => {
-                    adj[a] += g * primal[b];
-                    adj[b] += g * primal[a];
-                }
-                IrInstr::Div(a, b) => {
-                    let denom = primal[b];
-                    if denom.abs() > 1e-12 {
-                        adj[a] += g / denom;
-                        adj[b] -= g * primal[a] / (denom * denom);
-                    }
-                }
-                IrInstr::Neg(a) => {
-                    adj[a] -= g;
-                }
-                IrInstr::Fma(a, b, c) => {
-                    adj[a] += g * primal[b];
-                    adj[b] += g * primal[a];
-                    adj[c] += g;
-                }
-                IrInstr::Sin(a) => {
-                    adj[a] += g * primal[a].cos();
-                }
-                IrInstr::Cos(a) => {
-                    adj[a] -= g * primal[a].sin();
-                }
-                IrInstr::Sqrt(a) => {
-                    let x = primal[a];
-                    if x > 1e-12 {
-                        adj[a] += g * 0.5 / x.sqrt();
-                    }
-                }
-                IrInstr::Abs(a) => {
-                    let s = if primal[a] > 0.0 {
-                        1.0
-                    } else if primal[a] < 0.0 {
-                        -1.0
-                    } else {
-                        0.0
-                    };
-                    adj[a] += g * s;
-                }
-                IrInstr::Min(a, b) => {
-                    if primal[a] <= primal[b] {
-                        adj[a] += g;
-                    } else {
-                        adj[b] += g;
-                    }
-                }
-                IrInstr::Max(a, b) => {
-                    if primal[a] >= primal[b] {
-                        adj[a] += g;
-                    } else {
-                        adj[b] += g;
-                    }
-                }
-                IrInstr::Clamp(x, lo, hi) => {
-                    if primal[x] >= primal[lo] && primal[x] <= primal[hi] {
-                        adj[x] += g;
-                    } else if primal[x] < primal[lo] {
-                        adj[lo] += g;
-                    } else {
-                        adj[hi] += g;
-                    }
-                }
-                IrInstr::Mix(a, b, t) => {
-                    let vt = primal[t];
-                    adj[a] += g * (1.0 - vt);
-                    adj[b] += g * vt;
-                    adj[t] += g * (primal[b] - primal[a]);
-                }
-                IrInstr::Select(c, t, f) => {
-                    if primal[c] != 0.0 {
-                        adj[t] += g;
-                    } else {
-                        adj[f] += g;
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        let mut grads = vec![0.0f32; param_names.len()];
-        for (i, instr) in self.ir.instrs.iter().enumerate() {
-            if let IrInstr::LoadParam(pname) = instr {
-                for (pi, &target_name) in param_names.iter().enumerate() {
-                    if pname == target_name {
-                        grads[pi] += adj[i];
-                    }
-                }
-            }
-        }
-
-        Ok((out_val, grads))
+        let mut grads = BTreeMap::new();
+        backward(
+            &env,
+            &self.ir.instrs,
+            &tape,
+            &mut adj,
+            &mut [],
+            &mut grads,
+            element_idx,
+        )?;
+        Ok((
+            tape.primal[target_store.ssa_idx],
+            param_names
+                .iter()
+                .map(|&n| grads.get(n).copied().unwrap_or(0.0))
+                .collect(),
+        ))
     }
 }
 
@@ -2427,6 +2538,15 @@ struct LowerVal {
     lanes: Vec<EId>,
 }
 
+/// A user function; calls are inlined.
+#[derive(Clone, Debug)]
+struct UserFn {
+    params: Vec<(ValType, String)>,
+    ret: Option<ValType>,
+    /// Body with early exits already turned into flags.
+    body: Vec<Stmt>,
+}
+
 struct Lowerer {
     eg: EGraph,
     vars: BTreeMap<String, LowerVal>,
@@ -2437,6 +2557,16 @@ struct Lowerer {
     /// Predicate of the enclosing branches / predicated loop iterations.
     pred: Option<EId>,
     geo_ops: Vec<(GeoOpKind, Vec<EId>, Option<EId>)>,
+    funcs: BTreeMap<String, UserFn>,
+    /// Functions being inlined, outermost first.
+    inlining: Vec<String>,
+    /// Shadowed variables per open scope: name and the value it had before.
+    scopes: Vec<Vec<(String, Option<LowerVal>)>>,
+    loops: Vec<IrLoop>,
+    /// Bodies produced per iteration by the enclosing unrolled loops.
+    unrolled: usize,
+    /// Position of the statement being lowered.
+    at: (u32, u32),
 }
 
 impl Lowerer {
@@ -2450,6 +2580,12 @@ impl Lowerer {
             has_loops_or_branches: false,
             pred: None,
             geo_ops: Vec::new(),
+            funcs: BTreeMap::new(),
+            inlining: Vec::new(),
+            scopes: vec![Vec::new()],
+            loops: Vec::new(),
+            unrolled: 1,
+            at: (0, 0),
         }
     }
 
@@ -2458,7 +2594,7 @@ impl Lowerer {
             return h;
         }
         match name {
-            "P" | "N" | "v" => ValType::Vec3,
+            "P" | "N" | "v" | "Cd" | "color" | "up" | "rest" => ValType::Vec3,
             "orient" | "tangent" => ValType::Vec4,
             "uv0" | "uv1" => ValType::Vec2,
             "ptnum" | "numpt" | "material_id" | "fracture_piece_id" | "hole_flag" => ValType::I32,
@@ -2648,7 +2784,9 @@ impl Lowerer {
             ENode::Abs(a) => c(a)?.abs(),
             ENode::Min(a, b) => c(a)?.min(c(b)?),
             ENode::Max(a, b) => c(a)?.max(c(b)?),
-            ENode::Clamp(x, lo, hi) => c(x)?.clamp(c(lo)?, c(hi)?),
+            ENode::Clamp(x, lo, hi) => wm::clamp(c(x)?, c(lo)?, c(hi)?),
+            ENode::Fn1(f, a) => f.eval(c(a)?),
+            ENode::Fn2(f, a, b) => f.eval(c(a)?, c(b)?),
             ENode::Mix(a, b, t) => {
                 let (va, vb) = (c(a)?, c(b)?);
                 va + (vb - va) * c(t)?
@@ -2772,10 +2910,15 @@ impl Lowerer {
             }
             "__index" => {
                 let a = self.lower_expr(&args[0])?;
-                let ValType::IntArray(cap) = a.ty else {
-                    return Err(WrangleError::Type("only arrays can be indexed".into()));
-                };
                 let i = self.lower_expr(&args[1])?;
+                let ValType::IntArray(cap) = a.ty else {
+                    if a.lanes.len() < 2 {
+                        return Err(WrangleError::Type(
+                            "only arrays and vectors can be indexed".into(),
+                        ));
+                    }
+                    return Ok(Some(self.vector_component(&a, i.lanes[0])?));
+                };
                 if let Some(k) = self.const_value(i.lanes[0]) {
                     let k = k as i64;
                     if k < 0 || k >= i64::from(cap) {
@@ -2853,6 +2996,124 @@ impl Lowerer {
                     }
                 }
             }
+            "prim_attr" | "prim_attr3" => {
+                arity(2, 2, "expected (\"name\", prim_id)")?;
+                let attr = Self::str_arg(args.first(), name)?;
+                let id = self.lower_expr(&args[1])?.lanes[0];
+                self.indexed_read(name == "prim_attr3", vec![id], |lane| SpatialOp::PrimAttr {
+                    name: attr.clone(),
+                    lane,
+                })
+            }
+            "detail_attr" | "detail_attr3" => {
+                arity(1, 1, "expected (\"name\")")?;
+                let attr = Self::str_arg(args.first(), name)?;
+                self.indexed_read(name == "detail_attr3", Vec::new(), |lane| {
+                    SpatialOp::DetailAttr {
+                        name: attr.clone(),
+                        lane,
+                    }
+                })
+            }
+            "prim_points" | "neighbours" => {
+                arity(1, 1, "expected (id)")?;
+                let id = self.lower_expr(&args[0])?.lanes[0];
+                let cap = MAX_ARRAY_CAP as u8;
+                let lanes = (0..=cap)
+                    .map(|slot| {
+                        let op = if name == "prim_points" {
+                            SpatialOp::PrimPoints { cap, slot }
+                        } else {
+                            SpatialOp::Neighbours { cap, slot }
+                        };
+                        self.spatial(op, vec![id])
+                    })
+                    .collect();
+                LowerVal {
+                    ty: ValType::IntArray(cap),
+                    lanes,
+                }
+            }
+            "point_count" | "prim_count" => {
+                arity(0, 0, "expected no arguments")?;
+                self.uses_spatial = true;
+                let b = if name == "point_count" {
+                    "ptcount"
+                } else {
+                    "primcount"
+                };
+                let id = self.eg.add(ENode::Builtin(b.into()));
+                self.scalar(id, ValType::I32)
+            }
+            "ch" | "chf" | "chi" | "chv" => {
+                arity(1, 1, "expected (\"parameter name\")")?;
+                let p = Self::str_arg(args.first(), name)?;
+                match name {
+                    "chv" => {
+                        let lanes = ["x", "y", "z"]
+                            .iter()
+                            .map(|c| self.eg.add(ENode::InputParam(format!("{p}.{c}"))))
+                            .collect();
+                        LowerVal {
+                            ty: ValType::Vec3,
+                            lanes,
+                        }
+                    }
+                    _ => {
+                        let id = self.eg.add(ENode::InputParam(p));
+                        let v = self.scalar(id, ValType::F32);
+                        if name == "chi" {
+                            self.coerce(v, ValType::I32)?
+                        } else {
+                            v
+                        }
+                    }
+                }
+            }
+            "chramp" => {
+                return Err(WrangleError::Arity(
+                    name.into(),
+                    "named ramps are not supported; write the keys: ramp(x, pos0, value0, pos1, \
+                     value1, ..)"
+                        .into(),
+                ));
+            }
+            "__cond" | "select" => {
+                arity(3, 3, "expected (condition, if_true, if_false)")?;
+                let c = self.lower_expr(&args[0])?;
+                // Geometry ops inside an arm happen only when that arm is taken.
+                let saved = self.pred;
+                let (yes, no) = self.truth(c.lanes[0]);
+                self.pred = Some(self.and_pred(yes));
+                let a = self.lower_expr(&args[1])?;
+                self.pred = saved;
+                self.pred = Some(self.and_pred(no));
+                let b = self.lower_expr(&args[2])?;
+                self.pred = saved;
+                if a.ty.is_array() != b.ty.is_array()
+                    || (a.ty.is_array() && a.lanes.len() != b.lanes.len())
+                {
+                    return Err(WrangleError::Type(
+                        "both arms of a condition must be arrays of the same capacity".into(),
+                    ));
+                }
+                let n = a.lanes.len().max(b.lanes.len());
+                let lanes = (0..n)
+                    .map(|i| {
+                        let pick = |v: &LowerVal| v.lanes.get(i).copied().unwrap_or(v.lanes[0]);
+                        let ci = if name == "select" && c.lanes.len() == n {
+                            c.lanes[i]
+                        } else {
+                            c.lanes[0]
+                        };
+                        self.eg.add(ENode::Select(ci, pick(&a), pick(&b)))
+                    })
+                    .collect();
+                LowerVal {
+                    ty: wider(&a, &b),
+                    lanes,
+                }
+            }
             "point_attr" | "point_attr3" => {
                 arity(2, 2, "expected (\"name\", point_id)")?;
                 let attr = Self::str_arg(args.first(), name)?;
@@ -2928,6 +3189,487 @@ impl Lowerer {
         Ok(Some(out))
     }
 
+    fn indexed_read(
+        &mut self,
+        vec3: bool,
+        args: Vec<EId>,
+        op: impl Fn(u8) -> SpatialOp,
+    ) -> LowerVal {
+        let lanes = (0..if vec3 { 3 } else { 1 })
+            .map(|l| self.spatial(op(l), args.clone()))
+            .collect();
+        LowerVal {
+            ty: if vec3 { ValType::Vec3 } else { ValType::F32 },
+            lanes,
+        }
+    }
+
+    /// `v[i]` on a vector; out of range reads 0.
+    fn vector_component(&mut self, v: &LowerVal, i: EId) -> Result<LowerVal, WrangleError> {
+        if let Some(k) = self.const_value(i) {
+            let lane = (k >= 0.0).then(|| v.lanes.get(k as usize).copied()).flatten();
+            return lane
+                .map(|l| self.scalar(l, ValType::F32))
+                .ok_or_else(|| {
+                    WrangleError::Type(format!(
+                        "index {k} outside a vector of {} components",
+                        v.lanes.len()
+                    ))
+                });
+        }
+        let half = self.eg.add_const(0.5);
+        let mut acc = self.eg.add_const(0.0);
+        for (k, &lane) in v.lanes.iter().enumerate() {
+            let kc = self.eg.add_const(k as f32);
+            let d = self.eg.add(ENode::Sub(i, kc));
+            let ad = self.eg.add(ENode::Abs(d));
+            let hit = self.eg.add(ENode::CmpLt(ad, half));
+            acc = self.eg.add(ENode::Select(hit, lane, acc));
+        }
+        Ok(self.scalar(acc, ValType::F32))
+    }
+
+    /// Converts `v` to declared type `ty`: one lane spreads, missing lanes are 0, extra lanes
+    /// are dropped, float to int cuts the fraction.
+    fn coerce(&mut self, mut v: LowerVal, ty: ValType) -> Result<LowerVal, WrangleError> {
+        if ty.is_array() || v.ty.is_array() {
+            let fits = match (ty, v.ty) {
+                (ValType::IntArray(0), ValType::IntArray(_)) => true,
+                (a, b) => a == b,
+            };
+            if !fits {
+                return Err(WrangleError::Type(format!(
+                    "cannot use {:?} as {ty:?}; arrays are declared as `int[] name = ..` and need \
+                     an array of the same capacity",
+                    v.ty
+                )));
+            }
+            return Ok(v);
+        }
+        let n = ty.lanes();
+        if v.lanes.len() == 1 {
+            v.lanes.resize(n, v.lanes[0]);
+        } else if v.lanes.len() < n {
+            let zero = self.eg.add_const(0.0);
+            v.lanes.resize(n, zero);
+        } else {
+            v.lanes.truncate(n);
+        }
+        if ty == ValType::I32 && v.ty != ValType::I32 {
+            v.lanes[0] = self.eg.add(ENode::Fn1(Fn1::Trunc, v.lanes[0]));
+        }
+        v.ty = ty;
+        Ok(v)
+    }
+
+    /// Functions first (they may be used before their definition), then the statements.
+    fn lower_program(&mut self, stmts: &[Stmt]) -> Result<(), WrangleError> {
+        self.funcs.clear();
+        self.vars.clear();
+        for s in stmts {
+            match s {
+                Stmt::At { line, col } => self.at = (*line, *col),
+                Stmt::Function {
+                    name,
+                    params,
+                    ret,
+                    body,
+                } => {
+                    let f = UserFn {
+                        params: params.clone(),
+                        ret: *ret,
+                        body: flag_exits(body, 0)?,
+                    };
+                    if self.funcs.insert(name.clone(), f).is_some() {
+                        return Err(WrangleError::Type(format!(
+                            "function '{name}' is defined twice"
+                        )));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let main = flag_exits(stmts, 0)?;
+        let zero = self.eg.add_const(0.0);
+        self.vars
+            .insert(RET.into(), self.scalar(zero, ValType::I32));
+        // `return 0;` is allowed at the top level; the value is not used.
+        self.vars
+            .insert(RETVAL.into(), self.scalar(zero, ValType::F32));
+        self.lower_stmts(&main)
+    }
+
+    fn lower_user_call(
+        &mut self,
+        name: &str,
+        f: &UserFn,
+        args: &[Expr],
+    ) -> Result<LowerVal, WrangleError> {
+        if args.len() != f.params.len() {
+            return Err(WrangleError::Arity(
+                name.into(),
+                format!("expected {} args, got {}", f.params.len(), args.len()),
+            ));
+        }
+        if self.inlining.iter().any(|n| n == name) {
+            return Err(WrangleError::Type(format!(
+                "function '{name}' calls itself; write the recursion as a loop"
+            )));
+        }
+        let mut vars = BTreeMap::new();
+        for ((ty, p), a) in f.params.iter().zip(args) {
+            let v = self.lower_expr(a)?;
+            vars.insert(p.clone(), self.coerce(v, *ty)?);
+        }
+        let zero = self.eg.add_const(0.0);
+        vars.insert(RET.into(), self.scalar(zero, ValType::I32));
+        let ret = f.ret.unwrap_or(ValType::F32);
+        if ret.is_array() {
+            return Err(WrangleError::Type(format!(
+                "function '{name}' cannot return an array"
+            )));
+        }
+        let blank = self.scalar(zero, ValType::I32);
+        vars.insert(RETVAL.into(), self.coerce(blank, ret)?);
+        let caller = std::mem::replace(&mut self.vars, vars);
+        self.inlining.push(name.to_string());
+        self.scopes.push(Vec::new());
+        self.lower_stmts(&f.body)?;
+        self.scopes.pop();
+        self.inlining.pop();
+        let mut vars = std::mem::replace(&mut self.vars, caller);
+        vars.remove(RETVAL)
+            .ok_or_else(|| WrangleError::Type(format!("function '{name}' lost its result")))
+    }
+
+    /// Maths built from the scalar kernels. `None` = unknown name.
+    fn lower_math(
+        &mut self,
+        name: &str,
+        args: &[LowerVal],
+    ) -> Result<Option<LowerVal>, WrangleError> {
+        if args.iter().any(|a| a.ty.is_array()) {
+            return Err(WrangleError::Type(format!(
+                "'{name}' does not take an array; index it or loop over it"
+            )));
+        }
+        let need = |n: usize, what: &str| {
+            if args.len() == n {
+                Ok(())
+            } else {
+                Err(WrangleError::Arity(
+                    name.into(),
+                    format!("expected ({what}), got {} args", args.len()),
+                ))
+            }
+        };
+        let width = args.iter().map(|a| a.lanes.len()).max().unwrap_or(1);
+        let at = |i: usize, l: usize| {
+            let a = &args[i];
+            a.lanes.get(l).copied().unwrap_or(a.lanes[0])
+        };
+        let shape = args
+            .iter()
+            .max_by_key(|a| a.lanes.len())
+            .map_or(ValType::F32, |a| a.ty);
+        let float = if shape == ValType::I32 {
+            ValType::F32
+        } else {
+            shape
+        };
+        let unary = match name {
+            "floor" => Some(Fn1::Floor),
+            "ceil" => Some(Fn1::Ceil),
+            "rint" | "round" => Some(Fn1::Round),
+            "trunc" => Some(Fn1::Trunc),
+            "sign" => Some(Fn1::Sign),
+            "exp" => Some(Fn1::Exp),
+            "log" => Some(Fn1::Log),
+            "tan" => Some(Fn1::Tan),
+            "asin" => Some(Fn1::Asin),
+            "acos" => Some(Fn1::Acos),
+            "atan" if args.len() != 2 => Some(Fn1::Atan),
+            _ => None,
+        };
+        if let Some(f) = unary {
+            need(1, "x")?;
+            let lanes = (0..width)
+                .map(|l| self.eg.add(ENode::Fn1(f, at(0, l))))
+                .collect();
+            return Ok(Some(LowerVal { ty: float, lanes }));
+        }
+        let each = |me: &mut Self, f: &mut dyn FnMut(&mut Self, usize) -> EId| LowerVal {
+            ty: float,
+            lanes: (0..width).map(|l| f(me, l)).collect(),
+        };
+        let out = match name {
+            "fract" => {
+                need(1, "x")?;
+                each(self, &mut |s, l| {
+                    let f = s.eg.add(ENode::Fn1(Fn1::Floor, at(0, l)));
+                    s.eg.add(ENode::Sub(at(0, l), f))
+                })
+            }
+            "saturate" => {
+                need(1, "x")?;
+                each(self, &mut |s, l| s.unit(at(0, l)))
+            }
+            "radians" | "degrees" => {
+                need(1, "angle")?;
+                let k = if name == "radians" {
+                    std::f32::consts::PI / 180.0
+                } else {
+                    180.0 / std::f32::consts::PI
+                };
+                each(self, &mut |s, l| {
+                    let k = s.eg.add_const(k);
+                    s.eg.add(ENode::Mul(at(0, l), k))
+                })
+            }
+            "pow" | "atan2" | "atan" => {
+                need(2, if name == "pow" { "base, exponent" } else { "y, x" })?;
+                let f = if name == "pow" { Fn2::Pow } else { Fn2::Atan2 };
+                each(self, &mut |s, l| s.eg.add(ENode::Fn2(f, at(0, l), at(1, l))))
+            }
+            "mod" => {
+                // Floored: the result has the sign of the divisor (`%` keeps the dividend's).
+                need(2, "x, period")?;
+                each(self, &mut |s, l| {
+                    let q = s.eg.add(ENode::Div(at(0, l), at(1, l)));
+                    let q = s.eg.add(ENode::Fn1(Fn1::Floor, q));
+                    let p = s.eg.add(ENode::Mul(q, at(1, l)));
+                    let r = s.eg.add(ENode::Sub(at(0, l), p));
+                    let zero = s.eg.add_const(0.0);
+                    s.eg.add(ENode::Select(at(1, l), r, zero))
+                })
+            }
+            "step" => {
+                need(2, "edge, x")?;
+                each(self, &mut |s, l| {
+                    let below = s.eg.add(ENode::CmpLt(at(1, l), at(0, l)));
+                    let (zero, one) = (s.eg.add_const(0.0), s.eg.add_const(1.0));
+                    s.eg.add(ENode::Select(below, zero, one))
+                })
+            }
+            "smoothstep" => {
+                need(3, "edge0, edge1, x")?;
+                each(self, &mut |s, l| {
+                    let t = s.range01(at(2, l), at(0, l), at(1, l));
+                    // t * t * (3 - 2 t)
+                    let (three, two) = (s.eg.add_const(3.0), s.eg.add_const(-2.0));
+                    let k = s.eg.add(ENode::Fma(two, t, three));
+                    let tt = s.eg.add(ENode::Mul(t, t));
+                    s.eg.add(ENode::Mul(tt, k))
+                })
+            }
+            "fit" | "remap" => {
+                need(5, "x, in_start, in_end, out_start, out_end")?;
+                each(self, &mut |s, l| {
+                    let t = if name == "fit" {
+                        s.range01(at(0, l), at(1, l), at(2, l))
+                    } else {
+                        s.range(at(0, l), at(1, l), at(2, l))
+                    };
+                    s.eg.add(ENode::Mix(at(3, l), at(4, l), t))
+                })
+            }
+            "fit01" | "fit11" => {
+                need(3, "x, out_start, out_end")?;
+                each(self, &mut |s, l| {
+                    let t = if name == "fit01" {
+                        s.unit(at(0, l))
+                    } else {
+                        let half = s.eg.add_const(0.5);
+                        let t = s.eg.add(ENode::Fma(at(0, l), half, half));
+                        s.unit(t)
+                    };
+                    s.eg.add(ENode::Mix(at(1, l), at(2, l), t))
+                })
+            }
+            "ramp" => {
+                // Piecewise linear through (position, value) keys, flat outside.
+                if args.len() < 3 || args.len() % 2 == 0 || args.len() > 65 {
+                    return Err(WrangleError::Arity(
+                        name.into(),
+                        "expected (x, pos0, value0, pos1, value1, ..), at most 32 keys".into(),
+                    ));
+                }
+                let keys = (args.len() - 1) / 2;
+                let values = args[1..].iter().skip(1).step_by(2);
+                let n = values.map(|v| v.lanes.len()).max().unwrap_or(1);
+                let mut lanes = Vec::with_capacity(n);
+                for l in 0..n {
+                    let mut acc = at(2, l);
+                    for k in 1..keys {
+                        let t = self.range01(at(0, 0), at(2 * k - 1, 0), at(2 * k + 1, 0));
+                        acc = self.eg.add(ENode::Mix(acc, at(2 * k + 2, l), t));
+                    }
+                    lanes.push(acc);
+                }
+                LowerVal {
+                    ty: vec_type(n),
+                    lanes,
+                }
+            }
+            "rand" | "rand2" | "rand3" | "rand4" => {
+                let seed: Vec<EId> = args.iter().flat_map(|a| a.lanes.iter().copied()).collect();
+                if !(1..=4).contains(&seed.len()) {
+                    return Err(WrangleError::Arity(
+                        name.into(),
+                        "expected 1 to 4 seed numbers (a vector counts per component)".into(),
+                    ));
+                }
+                let n = name[4..].parse().unwrap_or(1);
+                LowerVal {
+                    ty: vec_type(n),
+                    lanes: (0..n)
+                        .map(|l| self.eg.add(ENode::Rand(l as u8, seed.clone())))
+                        .collect(),
+                }
+            }
+            "distance" | "distance2" | "length2" => {
+                let v = if name == "length2" {
+                    need(1, "v")?;
+                    args[0].lanes.clone()
+                } else {
+                    need(2, "a, b")?;
+                    (0..width)
+                        .map(|l| self.eg.add(ENode::Sub(at(0, l), at(1, l))))
+                        .collect()
+                };
+                let d2 = self.dot_lanes(&v, &v);
+                let id = if name == "distance" {
+                    self.eg.add(ENode::Sqrt(d2))
+                } else {
+                    d2
+                };
+                self.scalar(id, ValType::F32)
+            }
+            "sum" | "avg" => {
+                let all: Vec<EId> = args.iter().flat_map(|a| a.lanes.iter().copied()).collect();
+                let Some((&first, rest)) = all.split_first() else {
+                    need(1, "values")?;
+                    return Ok(None);
+                };
+                let mut acc = first;
+                for &x in rest {
+                    acc = self.eg.add(ENode::Add(acc, x));
+                }
+                if name == "avg" {
+                    let n = self.eg.add_const(all.len() as f32);
+                    acc = self.eg.add(ENode::Div(acc, n));
+                }
+                self.scalar(acc, ValType::F32)
+            }
+            "any" | "all" => {
+                need(1, "v")?;
+                let start = f32::from(u8::from(name == "all"));
+                let (zero, one) = (self.eg.add_const(0.0), self.eg.add_const(1.0));
+                let mut acc = self.eg.add_const(start);
+                for &x in &args[0].lanes {
+                    acc = self.eg.add(if name == "all" {
+                        ENode::Select(x, acc, zero)
+                    } else {
+                        ENode::Select(x, one, acc)
+                    });
+                }
+                self.scalar(acc, ValType::I32)
+            }
+            "reflect" | "project" => {
+                need(2, if name == "project" { "v, onto" } else { "v, unit_normal" })?;
+                let v: Vec<EId> = (0..width).map(|l| at(0, l)).collect();
+                let n: Vec<EId> = (0..width).map(|l| at(1, l)).collect();
+                let d = self.dot_lanes(&v, &n);
+                let k = if name == "project" {
+                    let nn = self.dot_lanes(&n, &n);
+                    self.eg.add(ENode::Div(d, nn))
+                } else {
+                    let m2 = self.eg.add_const(-2.0);
+                    self.eg.add(ENode::Mul(d, m2))
+                };
+                each(self, &mut |s, l| {
+                    if name == "project" {
+                        s.eg.add(ENode::Mul(k, n[l]))
+                    } else {
+                        s.eg.add(ENode::Fma(k, n[l], v[l]))
+                    }
+                })
+            }
+            "int" => {
+                need(1, "x")?;
+                self.coerce(args[0].clone(), ValType::I32)?
+            }
+            "float" => {
+                need(1, "x")?;
+                self.coerce(args[0].clone(), ValType::F32)?
+            }
+            "__not" => {
+                need(1, "x")?;
+                let lanes = args[0].lanes.iter().map(|&x| self.truth(x).1).collect();
+                LowerVal {
+                    ty: if width == 1 { ValType::I32 } else { shape },
+                    lanes,
+                }
+            }
+            "__vec" => {
+                if !(2..=4).contains(&args.len()) || width != 1 {
+                    return Err(WrangleError::Arity(
+                        "{..}".into(),
+                        "a vector literal has 2 to 4 numbers".into(),
+                    ));
+                }
+                LowerVal {
+                    ty: vec_type(args.len()),
+                    lanes: args.iter().map(|a| a.lanes[0]).collect(),
+                }
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(out))
+    }
+
+    fn dot_lanes(&mut self, a: &[EId], b: &[EId]) -> EId {
+        let mut acc = self.eg.add(ENode::Mul(a[0], b[0]));
+        for (&x, &y) in a.iter().zip(b).skip(1) {
+            acc = self.eg.add(ENode::Fma(x, y, acc));
+        }
+        acc
+    }
+
+    /// `(x - a) / (b - a)`, 0 for an empty range.
+    fn range(&mut self, x: EId, a: EId, b: EId) -> EId {
+        let num = self.eg.add(ENode::Sub(x, a));
+        let den = self.eg.add(ENode::Sub(b, a));
+        self.eg.add(ENode::Div(num, den))
+    }
+
+    fn range01(&mut self, x: EId, a: EId, b: EId) -> EId {
+        let t = self.range(x, a, b);
+        self.unit(t)
+    }
+
+    fn unit(&mut self, x: EId) -> EId {
+        let (zero, one) = (self.eg.add_const(0.0), self.eg.add_const(1.0));
+        self.eg.add(ENode::Clamp(x, zero, one))
+    }
+
+    /// Lowers `stmts` in a scope of their own.
+    fn lower_scoped(&mut self, stmts: &[Stmt]) -> Result<(), WrangleError> {
+        self.scopes.push(Vec::new());
+        self.lower_stmts(stmts)?;
+        self.close_scope();
+        Ok(())
+    }
+
+    fn close_scope(&mut self) {
+        for (name, before) in self.scopes.pop().unwrap_or_default().into_iter().rev() {
+            match before {
+                Some(v) => self.vars.insert(name, v),
+                None => self.vars.remove(&name),
+            };
+        }
+    }
+
     fn lower_stmts(&mut self, stmts: &[Stmt]) -> Result<(), WrangleError> {
         for stmt in stmts {
             self.lower_stmt(stmt)?;
@@ -2937,41 +3679,49 @@ impl Lowerer {
 
     fn lower_stmt(&mut self, stmt: &Stmt) -> Result<(), WrangleError> {
         match stmt {
+            Stmt::At { line, col } => self.at = (*line, *col),
+            Stmt::Function { .. } => {}
+            Stmt::Block(b) => self.lower_scoped(b)?,
+            Stmt::Group(b) => self.lower_stmts(b)?,
+            // `flag_exits` has replaced these.
+            Stmt::Break | Stmt::Continue | Stmt::Return(_) => {}
             Stmt::VarDecl { ty, name, init } => {
-                let mut val = self.lower_expr(init)?;
-                if ty.is_array() || val.ty.is_array() {
-                    if !(ty.is_array() && val.ty.is_array()) {
-                        return Err(WrangleError::Type(format!(
-                            "'{name}': arrays are declared as `int[] {name} = ...` and need an array initialiser"
-                        )));
+                // `vector r = rand(seed)` fills every component, not one value spread.
+                let val = match init {
+                    Expr::Call(f, args)
+                        if f == "rand" && ty.lanes() > 1 && !self.funcs.contains_key(f) =>
+                    {
+                        self.lower_call(&format!("rand{}", ty.lanes()), args)?
                     }
-                    self.vars.insert(name.clone(), val);
-                    return Ok(());
+                    _ => self.lower_expr(init)?,
+                };
+                let val = self.coerce(val, *ty)?;
+                let before = self.vars.insert(name.clone(), val);
+                if let Some(scope) = self.scopes.last_mut() {
+                    scope.push((name.clone(), before));
                 }
-                if val.lanes.len() < ty.lanes() {
-                    let fill = val.lanes[0];
-                    val.lanes.resize(ty.lanes(), fill);
-                }
-                val.ty = *ty;
-                self.vars.insert(name.clone(), val);
             }
             Stmt::AssignVar { name, swizzle, rhs } => {
                 let rval = self.lower_expr(rhs)?;
-                if let Some(sw) = swizzle {
-                    let cur = self.vars.get(name).cloned().unwrap_or_else(|| rval.clone());
+                let Some(cur) = self.vars.get(name).cloned() else {
+                    let known = self.vars.keys().map(String::as_str);
+                    let near = wm::near_names(name, known);
+                    return Err(WrangleError::UnknownSymbol(with_hint(name, near)));
+                };
+                let val = if let Some(sw) = swizzle {
                     let mut lanes = cur.lanes;
                     for (si, ch) in sw.chars().enumerate() {
-                        if let Some(li) = swizzle_char_to_lane(ch)
-                            && li < lanes.len()
-                        {
-                            lanes[li] = rval.lanes.get(si).copied().unwrap_or(rval.lanes[0]);
-                        }
+                        let li = swizzle_char_to_lane(ch).filter(|&l| l < lanes.len());
+                        let Some(li) = li else {
+                            return Err(WrangleError::Type(format!("'{name}' has no '.{sw}'")));
+                        };
+                        lanes[li] = rval.lanes.get(si).copied().unwrap_or(rval.lanes[0]);
                     }
-                    self.vars
-                        .insert(name.clone(), LowerVal { ty: cur.ty, lanes });
+                    LowerVal { ty: cur.ty, lanes }
                 } else {
-                    self.vars.insert(name.clone(), rval);
-                }
+                    self.coerce(rval, cur.ty)?
+                };
+                self.vars.insert(name.clone(), val);
             }
             Stmt::AssignAttr { attr, swizzle, rhs } => {
                 let rval = self.lower_expr(rhs)?;
@@ -2992,90 +3742,17 @@ impl Lowerer {
                 let (yes, no) = self.truth(cond_id);
 
                 self.pred = Some(self.and_pred(yes));
-                self.lower_stmts(then_body)?;
+                self.lower_scoped(then_body)?;
                 let then_vars = self.vars.clone();
                 let then_attrs = self.attr_env.clone();
 
                 self.vars = saved_vars;
-                self.attr_env = saved_attrs.clone();
-                self.pred = Some(self.and_pred(no));
-                self.lower_stmts(else_body)?;
+                self.attr_env = saved_attrs;
                 self.pred = saved_pred;
-                let else_vars = self.vars.clone();
-                let else_attrs = self.attr_env.clone();
-
-                // Merge written attributes via ENode::Select
-                let all_attr_keys: BTreeSet<String> = then_attrs
-                    .keys()
-                    .chain(else_attrs.keys())
-                    .cloned()
-                    .collect();
-                for k in all_attr_keys {
-                    // An attribute first touched in only one branch merges against its
-                    // input value on the other side (otherwise the write would leak out of
-                    // the branch unconditionally).
-                    let input_of = |eg: &mut EGraph, v: &LowerVal| LowerVal {
-                        ty: v.ty,
-                        lanes: (0..v.lanes.len())
-                            .map(|l| {
-                                eg.add(ENode::InputAttr {
-                                    name: k.clone(),
-                                    lane: l as u8,
-                                })
-                            })
-                            .collect(),
-                    };
-                    let tv = match then_attrs.get(&k) {
-                        Some(t) => Some(t.clone()),
-                        None => else_attrs.get(&k).map(|e| input_of(&mut self.eg, e)),
-                    };
-                    let ev = match else_attrs.get(&k) {
-                        Some(e) => Some(e.clone()),
-                        None => then_attrs.get(&k).map(|t| input_of(&mut self.eg, t)),
-                    };
-                    if let (Some(t), Some(e)) = (tv.as_ref(), ev.as_ref())
-                        && t.lanes != e.lanes
-                        && t.lanes.len() == e.lanes.len()
-                    {
-                        let mut merged = Vec::with_capacity(t.lanes.len());
-                        for (tl, el) in t.lanes.iter().zip(e.lanes.iter()) {
-                            let s = self.eg.add(ENode::Select(cond_id, *tl, *el));
-                            merged.push(s);
-                        }
-                        let ty = t.ty;
-                        let attr_ty = match ty {
-                            ValType::Vec2 => AttrType::Vec2,
-                            ValType::Vec3 => AttrType::Vec3,
-                            ValType::Vec4 => AttrType::Vec4,
-                            ValType::I32 | ValType::IntArray(_) => AttrType::I32,
-                            ValType::F32 => AttrType::F32,
-                        };
-                        for (li, &lane_id) in merged.iter().enumerate() {
-                            self.written_attrs
-                                .insert((k.clone(), li as u8), (attr_ty, lane_id));
-                        }
-                        self.attr_env.insert(k, LowerVal { ty, lanes: merged });
-                    }
-                }
-                for (k, tv) in then_vars {
-                    if let Some(ev) = else_vars.get(&k)
-                        && tv.lanes != ev.lanes
-                    {
-                        let merged: Vec<EId> = tv
-                            .lanes
-                            .iter()
-                            .zip(ev.lanes.iter())
-                            .map(|(&tl, &el)| self.eg.add(ENode::Select(cond_id, tl, el)))
-                            .collect();
-                        self.vars.insert(
-                            k,
-                            LowerVal {
-                                ty: tv.ty,
-                                lanes: merged,
-                            },
-                        );
-                    }
-                }
+                self.pred = Some(self.and_pred(no));
+                self.lower_scoped(else_body)?;
+                self.pred = saved_pred;
+                self.merge_branches(cond_id, then_vars, then_attrs);
             }
             Stmt::For {
                 init,
@@ -3083,56 +3760,425 @@ impl Lowerer {
                 step,
                 body,
             } => {
-                // Bounded unrolling (at most MAX_UNROLL iterations, else a budget error). A
-                // constant condition unrolls plainly; a data-dependent one is predicated: each
-                // iteration's variable / attribute updates are merged with `Select(cond, new,
-                // old)` and geometry ops inside it are guarded, so the loop runs as many
-                // iterations as the condition allows per element (e.g. `k < len(ids)`).
                 self.has_loops_or_branches = true;
-                self.lower_stmt(init)?;
-                let mut finished = false;
-                for _ in 0..MAX_UNROLL {
-                    let c = self.lower_expr(cond)?;
-                    let c_id = c.lanes[0];
-                    match self.const_value(c_id) {
-                        Some(v) if v == 0.0 => {
-                            finished = true;
-                            break;
-                        }
-                        Some(_) => {
-                            self.lower_stmts(body)?;
-                            self.lower_stmt(step)?;
-                        }
-                        None => {
-                            let saved_vars = self.vars.clone();
-                            let saved_attrs = self.attr_env.clone();
-                            let saved_pred = self.pred;
-                            let (yes, _) = self.truth(c_id);
-                            self.pred = Some(self.and_pred(yes));
-                            self.lower_stmts(body)?;
-                            self.lower_stmt(step)?;
-                            self.pred = saved_pred;
-                            self.merge_predicated(yes, saved_vars, saved_attrs);
-                        }
-                    }
-                }
-                if !finished {
-                    // Data-dependent loops end when the bound is reached; constant loops must
-                    // terminate inside the bound.
-                    let c = self.lower_expr(cond)?;
-                    if self.const_value(c.lanes[0]).is_some_and(|v| v != 0.0) {
-                        return Err(WrangleError::Budget {
-                            what: "loop unroll".into(),
-                            limit: MAX_UNROLL,
-                        });
-                    }
-                }
+                self.scopes.push(Vec::new());
+                self.lower_stmts(init)?;
+                self.lower_loop(cond, step, body)?;
+                self.close_scope();
             }
             Stmt::ExprStmt(e) => {
                 let _ = self.lower_expr(e)?;
             }
         }
         Ok(())
+    }
+
+    /// Merges the then-branch state with the current (else-branch) state.
+    fn merge_branches(
+        &mut self,
+        cond_id: EId,
+        then_vars: BTreeMap<String, LowerVal>,
+        then_attrs: BTreeMap<String, LowerVal>,
+    ) {
+        let else_vars = self.vars.clone();
+        let else_attrs = self.attr_env.clone();
+        // Merge written attributes via ENode::Select
+        let all_attr_keys: BTreeSet<String> = then_attrs
+            .keys()
+            .chain(else_attrs.keys())
+            .cloned()
+            .collect();
+        for k in all_attr_keys {
+            // An attribute first touched in only one branch merges against its
+            // input value on the other side (otherwise the write would leak out of
+            // the branch unconditionally).
+            let input_of = |eg: &mut EGraph, v: &LowerVal| LowerVal {
+                ty: v.ty,
+                lanes: (0..v.lanes.len())
+                    .map(|l| {
+                        eg.add(ENode::InputAttr {
+                            name: k.clone(),
+                            lane: l as u8,
+                        })
+                    })
+                    .collect(),
+            };
+            let tv = match then_attrs.get(&k) {
+                Some(t) => Some(t.clone()),
+                None => else_attrs.get(&k).map(|e| input_of(&mut self.eg, e)),
+            };
+            let ev = match else_attrs.get(&k) {
+                Some(e) => Some(e.clone()),
+                None => then_attrs.get(&k).map(|t| input_of(&mut self.eg, t)),
+            };
+            if let (Some(t), Some(e)) = (tv.as_ref(), ev.as_ref())
+                && t.lanes != e.lanes
+                && t.lanes.len() == e.lanes.len()
+            {
+                let mut merged = Vec::with_capacity(t.lanes.len());
+                for (tl, el) in t.lanes.iter().zip(e.lanes.iter()) {
+                    let s = self.eg.add(ENode::Select(cond_id, *tl, *el));
+                    merged.push(s);
+                }
+                let ty = t.ty;
+                let attr_ty = match ty {
+                    ValType::Vec2 => AttrType::Vec2,
+                    ValType::Vec3 => AttrType::Vec3,
+                    ValType::Vec4 => AttrType::Vec4,
+                    ValType::I32 | ValType::IntArray(_) => AttrType::I32,
+                    ValType::F32 => AttrType::F32,
+                };
+                for (li, &lane_id) in merged.iter().enumerate() {
+                    self.written_attrs
+                        .insert((k.clone(), li as u8), (attr_ty, lane_id));
+                }
+                self.attr_env.insert(k, LowerVal { ty, lanes: merged });
+            }
+        }
+        for (k, tv) in then_vars {
+            if let Some(ev) = else_vars.get(&k)
+                && tv.lanes != ev.lanes
+            {
+                let merged: Vec<EId> = tv
+                    .lanes
+                    .iter()
+                    .zip(ev.lanes.iter())
+                    .map(|(&tl, &el)| self.eg.add(ENode::Select(cond_id, tl, el)))
+                    .collect();
+                self.vars.insert(
+                    k,
+                    LowerVal {
+                        ty: tv.ty,
+                        lanes: merged,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Lowers a loop after its init ran. Short constant loops are unrolled (cheapest, and the
+    /// optimiser sees through them), loops with geometry ops are unrolled up to [`MAX_UNROLL`]
+    /// rounds because handles are per call site, everything else becomes a native loop.
+    fn lower_loop(
+        &mut self,
+        cond: &Expr,
+        step: &[Stmt],
+        body: &[Stmt],
+    ) -> Result<(), WrangleError> {
+        let (line, _) = self.at;
+        let has_geo = self.edits_geometry(body);
+        let trips = self.const_trips(cond, step, body);
+        if let Some(n) = trips
+            && n > MAX_STATIC_LOOP
+        {
+            return Err(WrangleError::Budget {
+                what: format!("a loop of {n} steps"),
+                limit: MAX_STATIC_LOOP,
+            });
+        }
+        let short = trips
+            .is_some_and(|n| n <= MAX_UNROLL && n * self.unrolled <= MAX_UNROLL_NESTED && n > 0);
+        if !has_geo && !short && trips != Some(0) {
+            return self.lower_native_loop(cond, step, body, line);
+        }
+        let outer = self.unrolled;
+        self.unrolled *= trips.unwrap_or(1).max(1);
+        for _ in 0..MAX_UNROLL {
+            let c = self.lower_expr(cond)?;
+            let c_id = c.lanes[0];
+            match self.const_value(c_id) {
+                Some(v) if v == 0.0 => {
+                    self.unrolled = outer;
+                    return Ok(());
+                }
+                Some(_) => {
+                    self.lower_scoped(body)?;
+                    self.lower_stmts(step)?;
+                }
+                None => {
+                    let saved_vars = self.vars.clone();
+                    let saved_attrs = self.attr_env.clone();
+                    let saved_pred = self.pred;
+                    let (yes, _) = self.truth(c_id);
+                    self.pred = Some(self.and_pred(yes));
+                    self.lower_scoped(body)?;
+                    self.lower_stmts(step)?;
+                    self.pred = saved_pred;
+                    self.merge_predicated(yes, saved_vars, saved_attrs);
+                }
+            }
+        }
+        self.unrolled = outer;
+        let c = self.lower_expr(cond)?;
+        match self.const_value(c.lanes[0]) {
+            Some(v) if v == 0.0 => Ok(()),
+            Some(_) => Err(WrangleError::Budget {
+                what: "rounds of a loop with geometry ops".into(),
+                limit: MAX_UNROLL,
+            }),
+            None => {
+                // Data-dependent: an element that still wants to go on is an error at run time.
+                let saved = self.pred;
+                let (yes, _) = self.truth(c.lanes[0]);
+                self.pred = Some(self.and_pred(yes));
+                self.push_geo_op(GeoOpKind::LoopLimit { line }, Vec::new());
+                self.pred = saved;
+                Ok(())
+            }
+        }
+    }
+
+    /// Builds the loop as its own e-graph over slots (see [`crate::wrangle_exec`]).
+    fn lower_native_loop(
+        &mut self,
+        cond: &Expr,
+        step: &[Stmt],
+        body: &[Stmt],
+        line: u32,
+    ) -> Result<(), WrangleError> {
+        let mut info = AstInfo::default();
+        info.expr(cond);
+        info.stmts(step);
+        info.stmts(body);
+        self.close_over_calls(&mut info);
+        for a in &info.attrs {
+            self.read_attr(a);
+        }
+
+        let mut sub = Lowerer::new();
+        sub.funcs = self.funcs.clone();
+        sub.inlining = self.inlining.clone();
+        sub.at = self.at;
+        // Slot table: outer value, and which variable or attribute lane it belongs to.
+        let mut slots: Vec<EId> = Vec::new();
+        let import = |me: &Self, sub: &mut Self, v: &LowerVal, fixed: bool, slots: &mut Vec<EId>| {
+            let lanes = v
+                .lanes
+                .iter()
+                .map(|&id| match me.const_value(id) {
+                    Some(k) if fixed => sub.eg.add_const(k),
+                    _ => {
+                        slots.push(id);
+                        sub.eg.add(ENode::Slot(slots.len() as u32 - 1))
+                    }
+                })
+                .collect();
+            LowerVal { ty: v.ty, lanes }
+        };
+        let outer_vars = self.vars.clone();
+        for (name, v) in &outer_vars {
+            let fixed = !info.assigned.contains(name);
+            let val = import(self, &mut sub, v, fixed, &mut slots);
+            sub.vars.insert(name.clone(), val);
+        }
+        let outer_attrs = self.attr_env.clone();
+        for (name, v) in &outer_attrs {
+            let val = import(self, &mut sub, v, false, &mut slots);
+            sub.attr_env.insert(name.clone(), val);
+        }
+        let entry_vars = sub.vars.clone();
+        let entry_attrs = sub.attr_env.clone();
+
+        // The body is evaluated for finished elements too, so everything inside runs under the
+        // loop condition (and the outer branch condition): nested loops then stop at once.
+        if let Some(p) = self.pred {
+            slots.push(p);
+            sub.pred = Some(sub.eg.add(ENode::Slot(slots.len() as u32 - 1)));
+        }
+        let run = |sub: &mut Self| -> Result<EId, WrangleError> {
+            let c = sub.lower_expr(cond)?;
+            let (yes, _) = sub.truth(c.lanes[0]);
+            let live = sub.and_pred(yes);
+            sub.pred = Some(live);
+            sub.lower_scoped(body)?;
+            sub.lower_stmts(step)?;
+            Ok(live)
+        };
+        let live = run(&mut sub);
+        self.at = sub.at;
+        let live = live?;
+        self.uses_spatial |= sub.uses_spatial;
+
+        // Lanes that change are carried.
+        let mut carried: Vec<(usize, EId)> = Vec::new();
+        let mut targets: Vec<(bool, String, usize)> = Vec::new();
+        for (is_attr, before, after) in [
+            (false, &entry_vars, &sub.vars),
+            (true, &entry_attrs, &sub.attr_env),
+        ] {
+            for (name, b) in before {
+                let Some(a) = after.get(name) else { continue };
+                for (l, (&bl, &al)) in b.lanes.iter().zip(&a.lanes).enumerate() {
+                    if sub.eg.find(bl) == sub.eg.find(al) {
+                        continue;
+                    }
+                    if let Some(slot) = sub.eg.slot_of(bl) {
+                        carried.push((slot as usize, al));
+                        targets.push((is_attr, name.clone(), l));
+                    }
+                }
+            }
+        }
+
+        sub.eg.saturate(8, sub.eg.node_budget());
+        let best = sub.eg.extract_best();
+        let mut instrs = Vec::new();
+        let mut memo = EmitMemo::new(&sub.loops);
+        let mut emit = |id: EId, instrs: &mut Vec<IrInstr>| {
+            emit_ssa_rec(&sub.eg, &best, sub.eg.find(id), instrs, &mut memo)
+        };
+        let cond_reg = emit(live, &mut instrs);
+        let next: Vec<usize> = carried
+            .iter()
+            .map(|&(_, id)| emit(id, &mut instrs))
+            .collect();
+
+        // Renumber: carried slots first, then the captures the body really reads.
+        let mut order: Vec<usize> = carried.iter().map(|c| c.0).collect();
+        for i in &mut instrs {
+            if let IrInstr::Slot(s) = i {
+                let at = order.iter().position(|o| o == s).unwrap_or_else(|| {
+                    order.push(*s);
+                    order.len() - 1
+                });
+                *s = at;
+            }
+        }
+        let variant = variant_regs(&instrs, carried.len());
+        let args: Vec<EId> = order.iter().map(|&s| slots[s]).collect();
+        let id = self.loops.len() as u32;
+        self.loops.push(IrLoop {
+            carry: carried.len(),
+            instrs,
+            cond: cond_reg,
+            next,
+            variant,
+            line,
+        });
+        for (j, (is_attr, name, lane)) in targets.into_iter().enumerate() {
+            let out = self.eg.add(ENode::LoopOut {
+                id,
+                lane: j as u32,
+                args: args.clone(),
+            });
+            if is_attr {
+                if let Some(v) = self.attr_env.get_mut(&name)
+                    && let Some(l) = v.lanes.get_mut(lane)
+                {
+                    *l = out;
+                }
+                let key = (name, lane as u8);
+                if let Some((ty, _)) = sub.written_attrs.get(&key) {
+                    self.written_attrs.insert(key, (*ty, out));
+                }
+            } else if let Some(v) = self.vars.get_mut(&name) {
+                v.lanes[lane] = out;
+            }
+        }
+        // An attribute first seen (or widened) inside the body has no outer lane to carry it.
+        if let Some(((name, _), _)) = sub.written_attrs.iter().find(|((n, l), _)| {
+            self.attr_env
+                .get(n)
+                .is_none_or(|v| v.lanes.len() <= *l as usize)
+        }) {
+            return Err(WrangleError::Type(format!(
+                "'@{name}' changes its size inside a loop; give it a type, for example `v@{name}`"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Adds what the called user functions touch.
+    fn close_over_calls(&self, info: &mut AstInfo) {
+        let mut todo: Vec<String> = info.calls.iter().cloned().collect();
+        let mut seen = BTreeSet::new();
+        while let Some(n) = todo.pop() {
+            if let Some(f) = self.funcs.get(&n)
+                && seen.insert(n)
+            {
+                let mut inner = AstInfo::default();
+                inner.stmts(&f.body);
+                todo.extend(inner.calls.iter().cloned());
+                // Function locals are separate; only attributes and calls reach the caller.
+                info.attrs.extend(inner.attrs);
+                info.calls.extend(inner.calls);
+            }
+        }
+    }
+
+    fn edits_geometry(&self, body: &[Stmt]) -> bool {
+        let mut info = AstInfo::default();
+        info.stmts(body);
+        self.close_over_calls(&mut info);
+        info.calls.iter().any(|c| {
+            !self.funcs.contains_key(c)
+                && matches!(
+                    c.as_str(),
+                    "add_point"
+                        | "add_prim"
+                        | "add_line"
+                        | "set_point_attr"
+                        | "set_prim_attr"
+                        | "remove_point"
+                        | "remove_prim"
+                )
+        })
+    }
+
+    /// Trip count of `for (i = a; i < b; i += c)` when everything is constant and the body does
+    /// not touch `i` or `b`. Counts stop just above [`MAX_STATIC_LOOP`].
+    fn const_trips(&mut self, cond: &Expr, step: &[Stmt], body: &[Stmt]) -> Option<usize> {
+        let Expr::Binary(op, l, limit) = cond else {
+            return None;
+        };
+        let (Expr::Var(i), [Stmt::AssignVar { name, swizzle, rhs }]) = (l.as_ref(), step) else {
+            return None;
+        };
+        let Expr::Binary(step_op, s, by) = rhs else {
+            return None;
+        };
+        if name != i || swizzle.is_some() || **s != Expr::Var(i.clone()) {
+            return None;
+        }
+        let mut in_body = AstInfo::default();
+        in_body.stmts(body);
+        let mut used = AstInfo::default();
+        used.expr(limit);
+        used.expr(by);
+        if in_body.assigned.contains(i)
+            || used.vars.contains(i)
+            || used.vars.iter().any(|v| in_body.assigned.contains(v))
+            || !used.attrs.is_empty()
+            || !used.calls.is_empty()
+        {
+            return None;
+        }
+        let mut value = |e: &Expr| {
+            let v = self.lower_expr(e).ok()?;
+            self.const_value(v.lanes[0])
+        };
+        let (mut at, end, by) = (value(l)?, value(limit)?, value(by)?);
+        let by = match step_op {
+            BinOp::Add => by,
+            BinOp::Sub => -by,
+            _ => return None,
+        };
+        let holds = |x: f32| match op {
+            BinOp::Lt => Some(x < end),
+            BinOp::Le => Some(x <= end),
+            BinOp::Gt => Some(x > end),
+            BinOp::Ge => Some(x >= end),
+            _ => None,
+        };
+        let mut n = 0;
+        while holds(at)? {
+            n += 1;
+            at += by;
+            if n > MAX_STATIC_LOOP {
+                break;
+            }
+        }
+        Some(n)
     }
 
     fn lower_expr(&mut self, expr: &Expr) -> Result<LowerVal, WrangleError> {
@@ -3153,7 +4199,10 @@ impl Lowerer {
                 .vars
                 .get(name)
                 .cloned()
-                .ok_or_else(|| WrangleError::UnknownSymbol(name.clone())),
+                .ok_or_else(|| {
+                    let known = self.vars.keys().map(String::as_str);
+                    WrangleError::UnknownSymbol(with_hint(name, wm::near_names(name, known)))
+                }),
             Expr::Attr(a) => Ok(self.read_attr(a)),
             Expr::Param(p) => Ok(LowerVal {
                 ty: ValType::F32,
@@ -3172,7 +4221,11 @@ impl Lowerer {
                 let v = self.lower_expr(base)?;
                 let mut lanes = Vec::with_capacity(sw.len());
                 for ch in sw.chars() {
-                    let li = swizzle_char_to_lane(ch).unwrap_or(0);
+                    let li = swizzle_char_to_lane(ch).ok_or_else(|| {
+                        WrangleError::Type(format!(
+                            "'.{sw}' is not a component; use x y z w or r g b a"
+                        ))
+                    })?;
                     lanes.push(v.lanes.get(li).copied().unwrap_or(v.lanes[0]));
                 }
                 let ty = match lanes.len() {
@@ -3196,11 +4249,28 @@ impl Lowerer {
                 for i in 0..n {
                     let a = l.lanes.get(i).copied().unwrap_or(l.lanes[0]);
                     let b = r.lanes.get(i).copied().unwrap_or(r.lanes[0]);
+                    if matches!(op, BinOp::And | BinOp::Or) {
+                        let (tb, _) = self.truth(b);
+                        let k = self.eg.add_const(f32::from(u8::from(*op == BinOp::Or)));
+                        let node = if *op == BinOp::And {
+                            ENode::Select(a, tb, k)
+                        } else {
+                            ENode::Select(a, k, tb)
+                        };
+                        lanes.push(self.eg.add(node));
+                        continue;
+                    }
+                    let both_int = l.ty == ValType::I32 && r.ty == ValType::I32;
                     let node = match op {
                         BinOp::Add => ENode::Add(a, b),
                         BinOp::Sub => ENode::Sub(a, b),
                         BinOp::Mul => ENode::Mul(a, b),
+                        BinOp::Div if both_int => {
+                            let q = self.eg.add(ENode::Div(a, b));
+                            ENode::Fn1(Fn1::Trunc, q)
+                        }
                         BinOp::Div => ENode::Div(a, b),
+                        BinOp::Rem => ENode::Fn2(Fn2::Rem, a, b),
                         BinOp::Lt => ENode::CmpLt(a, b),
                         BinOp::Gt => ENode::CmpLt(b, a),
                         BinOp::Le => {
@@ -3227,13 +4297,20 @@ impl Lowerer {
                             let eps = self.eg.add_const(1e-6);
                             ENode::CmpLt(eps, ad)
                         }
-                        BinOp::And => ENode::Mul(a, b),
-                        BinOp::Or => ENode::Max(a, b),
+                        BinOp::And | BinOp::Or => continue,
                     };
                     lanes.push(self.eg.add(node));
                 }
+                let arithmetic = matches!(
+                    op,
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
+                );
                 let ty = if n == 1 {
-                    ValType::F32
+                    if !arithmetic || (l.ty == ValType::I32 && r.ty == ValType::I32) {
+                        ValType::I32
+                    } else {
+                        ValType::F32
+                    }
                 } else if l.lanes.len() >= r.lanes.len() {
                     l.ty
                 } else {
@@ -3246,6 +4323,9 @@ impl Lowerer {
     }
 
     fn lower_call(&mut self, name: &str, args: &[Expr]) -> Result<LowerVal, WrangleError> {
+        if let Some(f) = self.funcs.get(name).cloned() {
+            return self.lower_user_call(name, &f, args);
+        }
         if let Some(v) = self.lower_intrinsic(name, args)? {
             return Ok(v);
         }
@@ -3545,8 +4625,29 @@ impl Lowerer {
                     lanes: vec![id],
                 })
             }
-            _ => Err(WrangleError::UnknownFunction(name.into())),
+            _ => match self.lower_math(name, &eval_args)? {
+                Some(v) => Ok(v),
+                None => {
+                    let known = wm::FUNCTION_NAMES
+                        .iter()
+                        .copied()
+                        .chain(self.funcs.keys().map(String::as_str));
+                    Err(WrangleError::UnknownFunction(with_hint(
+                        name,
+                        wm::near_names(name, known),
+                    )))
+                }
+            },
         }
+    }
+}
+
+/// `'name'` plus the nearest known names.
+fn with_hint(name: &str, near: Vec<&str>) -> String {
+    if near.is_empty() {
+        format!("'{name}'")
+    } else {
+        format!("'{name}' (did you mean '{}'?)", near.join("', '"))
     }
 }
 
@@ -3556,16 +4657,18 @@ fn compile_stmts_to_ir(
 ) -> Result<WrangleIr, WrangleError> {
     let mut lowerer = Lowerer::new();
     for stmts in programs {
-        lowerer.lower_stmts(stmts)?;
+        lowerer
+            .lower_program(stmts)
+            .map_err(|e| locate_error(e, lowerer.at))?;
     }
 
     // Run E-Graph Equality Saturation (M-003)
-    let unions = lowerer.eg.saturate(8, 16_384);
+    let unions = lowerer.eg.saturate(8, lowerer.eg.node_budget());
     let best_map = lowerer.eg.extract_best();
 
     // Emit compact SSA only for live written attributes (Dead-Store Elimination + identity skip)
     let mut instrs = Vec::new();
-    let mut memo: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut memo = EmitMemo::new(&lowerer.loops);
     let mut stores = Vec::new();
 
     for ((attr_name, lane), (attr_type, eid)) in &lowerer.written_attrs {
@@ -3618,21 +4721,372 @@ fn compile_stmts_to_ir(
     })
 }
 
+/// Type of a value with `n` float lanes.
+fn vec_type(n: usize) -> ValType {
+    match n {
+        1 => ValType::F32,
+        2 => ValType::Vec2,
+        3 => ValType::Vec3,
+        _ => ValType::Vec4,
+    }
+}
+
+/// Common type of two values: the wider one; int only when both are int.
+fn wider(a: &LowerVal, b: &LowerVal) -> ValType {
+    if a.lanes.len() > b.lanes.len() || a.ty == b.ty {
+        a.ty
+    } else if b.lanes.len() > a.lanes.len() {
+        b.ty
+    } else {
+        vec_type(a.lanes.len())
+    }
+}
+
+/// Names a piece of source touches.
+#[derive(Default)]
+struct AstInfo {
+    vars: BTreeSet<String>,
+    assigned: BTreeSet<String>,
+    calls: BTreeSet<String>,
+    attrs: Vec<AttrRef>,
+}
+
+impl AstInfo {
+    fn attr(&mut self, a: &AttrRef) {
+        match self.attrs.iter_mut().find(|x| x.name == a.name) {
+            Some(x) => x.type_hint = x.type_hint.or(a.type_hint),
+            None => self.attrs.push(a.clone()),
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        match e {
+            Expr::Float(_) | Expr::Int(_) | Expr::Param(_) => {}
+            Expr::Var(n) => {
+                if !n.starts_with('"') {
+                    self.vars.insert(n.clone());
+                }
+            }
+            Expr::Attr(a) => self.attr(a),
+            Expr::UnaryNeg(x) | Expr::Swizzle(x, _) => self.expr(x),
+            Expr::Binary(_, a, b) => {
+                self.expr(a);
+                self.expr(b);
+            }
+            Expr::Call(n, args) => {
+                if !n.starts_with("__") {
+                    self.calls.insert(n.clone());
+                }
+                args.iter().for_each(|a| self.expr(a));
+            }
+        }
+    }
+
+    fn stmts(&mut self, list: &[Stmt]) {
+        for s in list {
+            match s {
+                Stmt::VarDecl { name, init, .. } => {
+                    self.assigned.insert(name.clone());
+                    self.expr(init);
+                }
+                Stmt::AssignVar { name, rhs, .. } => {
+                    self.assigned.insert(name.clone());
+                    self.expr(rhs);
+                }
+                Stmt::AssignAttr { attr, rhs, .. } => {
+                    self.attr(attr);
+                    self.expr(rhs);
+                }
+                Stmt::If {
+                    cond,
+                    then_body,
+                    else_body,
+                } => {
+                    self.expr(cond);
+                    self.stmts(then_body);
+                    self.stmts(else_body);
+                }
+                Stmt::For {
+                    init,
+                    cond,
+                    step,
+                    body,
+                } => {
+                    self.stmts(init);
+                    self.expr(cond);
+                    self.stmts(step);
+                    self.stmts(body);
+                }
+                Stmt::Block(b) | Stmt::Group(b) => self.stmts(b),
+                Stmt::Return(Some(e)) | Stmt::ExprStmt(e) => self.expr(e),
+                Stmt::Function { .. }
+                | Stmt::At { .. }
+                | Stmt::Break
+                | Stmt::Continue
+                | Stmt::Return(None) => {}
+            }
+        }
+    }
+}
+
+/// Which early exits a statement can take, seen from the list it stands in.
+#[derive(Clone, Copy, Default)]
+struct Exits {
+    brk: bool,
+    cont: bool,
+    ret: bool,
+}
+
+impl Exits {
+    fn of(list: &[Stmt]) -> Self {
+        let mut e = Self::default();
+        for s in list {
+            let x = match s {
+                Stmt::Break => Self { brk: true, ..e },
+                Stmt::Continue => Self { cont: true, ..e },
+                Stmt::Return(_) => Self { ret: true, ..e },
+                Stmt::Block(b) | Stmt::Group(b) => Self::of(b),
+                Stmt::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    let (a, b) = (Self::of(then_body), Self::of(else_body));
+                    Self {
+                        brk: a.brk || b.brk,
+                        cont: a.cont || b.cont,
+                        ret: a.ret || b.ret,
+                    }
+                }
+                // A loop catches its own break and continue.
+                Stmt::For { body, .. } => Self {
+                    ret: Self::of(body).ret,
+                    ..Self::default()
+                },
+                _ => Self::default(),
+            };
+            e.brk |= x.brk;
+            e.cont |= x.cont;
+            e.ret |= x.ret;
+        }
+        e
+    }
+}
+
+/// Rewrites `break`, `continue` and `return` into flag variables: what follows an exit is
+/// wrapped in `if (no flag set)`, and loop conditions test the flags. `depth` numbers the loop
+/// the statements belong to (0 = none).
+fn flag_exits(list: &[Stmt], depth: usize) -> Result<Vec<Stmt>, WrangleError> {
+    let set = |name: String, v: i32| Stmt::AssignVar {
+        name,
+        swizzle: None,
+        rhs: Expr::Int(v),
+    };
+    let decl = |name: String| Stmt::VarDecl {
+        ty: ValType::I32,
+        name,
+        init: Expr::Int(0),
+    };
+    let clear = |names: &[String]| {
+        names
+            .iter()
+            .map(|n| Expr::Call("__not".into(), vec![Expr::Var(n.clone())]))
+            .reduce(|a, b| Expr::Binary(BinOp::And, Box::new(a), Box::new(b)))
+    };
+    let (brk, cont) = (format!("#brk{depth}"), format!("#cont{depth}"));
+    let mut out = Vec::new();
+    for (i, s) in list.iter().enumerate() {
+        match s {
+            Stmt::Break | Stmt::Continue if depth == 0 => {
+                return Err(WrangleError::Type(
+                    "'break' and 'continue' belong inside a loop".into(),
+                ));
+            }
+            Stmt::Break => out.push(set(brk.clone(), 1)),
+            Stmt::Continue => out.push(set(cont.clone(), 1)),
+            Stmt::Return(v) => {
+                if let Some(e) = v {
+                    out.push(Stmt::AssignVar {
+                        name: RETVAL.into(),
+                        swizzle: None,
+                        rhs: e.clone(),
+                    });
+                }
+                out.push(set(RET.into(), 1));
+            }
+            Stmt::Block(b) => out.push(Stmt::Block(flag_exits(b, depth)?)),
+            Stmt::Group(b) => out.push(Stmt::Group(flag_exits(b, depth)?)),
+            Stmt::If {
+                cond,
+                then_body,
+                else_body,
+            } => out.push(Stmt::If {
+                cond: cond.clone(),
+                then_body: flag_exits(then_body, depth)?,
+                else_body: flag_exits(else_body, depth)?,
+            }),
+            Stmt::For {
+                init,
+                cond,
+                step,
+                body,
+            } => {
+                let inner = depth + 1;
+                let e = Exits::of(body);
+                let mut init = init.clone();
+                let mut stmts = Vec::new();
+                let mut flags = Vec::new();
+                if e.brk {
+                    init.push(decl(format!("#brk{inner}")));
+                    flags.push(format!("#brk{inner}"));
+                }
+                if e.ret {
+                    flags.push(RET.to_string());
+                }
+                if e.cont {
+                    init.push(decl(format!("#cont{inner}")));
+                    stmts.push(set(format!("#cont{inner}"), 0));
+                }
+                stmts.extend(flag_exits(body, inner)?);
+                let (cond, step) = match clear(&flags) {
+                    Some(go) => (
+                        Expr::Binary(BinOp::And, Box::new(go.clone()), Box::new(cond.clone())),
+                        vec![Stmt::If {
+                            cond: go,
+                            then_body: step.clone(),
+                            else_body: Vec::new(),
+                        }],
+                    ),
+                    None => (cond.clone(), step.clone()),
+                };
+                out.push(Stmt::For {
+                    init,
+                    cond,
+                    step,
+                    body: stmts,
+                });
+            }
+            other => out.push(other.clone()),
+        }
+        let e = Exits::of(std::slice::from_ref(s));
+        let mut flags = Vec::new();
+        if e.brk {
+            flags.push(brk.clone());
+        }
+        if e.cont {
+            flags.push(cont.clone());
+        }
+        if e.ret {
+            flags.push(RET.to_string());
+        }
+        if let Some(go) = clear(&flags) {
+            let rest = flag_exits(&list[i + 1..], depth)?;
+            if !rest.is_empty() {
+                out.push(Stmt::If {
+                    cond: go,
+                    then_body: rest,
+                    else_body: Vec::new(),
+                });
+            }
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// Marks registers that depend on a carried slot (`< carry`).
+fn variant_regs(instrs: &[IrInstr], carry: usize) -> Vec<bool> {
+    let mut v = vec![false; instrs.len()];
+    for (i, instr) in instrs.iter().enumerate() {
+        v[i] = match instr {
+            IrInstr::Slot(s) => *s < carry,
+            IrInstr::Const(_)
+            | IrInstr::LoadAttr { .. }
+            | IrInstr::LoadParam(_)
+            | IrInstr::LoadBuiltin(_) => false,
+            IrInstr::Neg(a)
+            | IrInstr::Sin(a)
+            | IrInstr::Cos(a)
+            | IrInstr::Sqrt(a)
+            | IrInstr::Abs(a)
+            | IrInstr::Fn1(_, a)
+            | IrInstr::LoopOut { of: a, .. } => v[*a],
+            IrInstr::Add(a, b)
+            | IrInstr::Sub(a, b)
+            | IrInstr::Mul(a, b)
+            | IrInstr::Div(a, b)
+            | IrInstr::Min(a, b)
+            | IrInstr::Max(a, b)
+            | IrInstr::CmpLt(a, b)
+            | IrInstr::Fn2(_, a, b) => v[*a] || v[*b],
+            IrInstr::Fma(a, b, c)
+            | IrInstr::Clamp(a, b, c)
+            | IrInstr::Mix(a, b, c)
+            | IrInstr::Select(a, b, c)
+            | IrInstr::Noise3(a, b, c)
+            | IrInstr::Fbm3(a, b, c)
+            | IrInstr::XyzDist(a, b, c)
+            | IrInstr::Curl3(a, b, c, _) => v[*a] || v[*b] || v[*c],
+            IrInstr::NearPoints(a, b, c, d) => v[*a] || v[*b] || v[*c] || v[*d],
+            IrInstr::Spatial { args, .. }
+            | IrInstr::Rand { seed: args, .. }
+            | IrInstr::Loop { args, .. } => args.iter().any(|&a| v[a]),
+        };
+    }
+    v
+}
+
+/// Registers already emitted per e-class and per native loop.
+struct EmitMemo<'a> {
+    regs: BTreeMap<u32, usize>,
+    loop_regs: BTreeMap<u32, usize>,
+    loops: &'a [IrLoop],
+}
+
+impl<'a> EmitMemo<'a> {
+    fn new(loops: &'a [IrLoop]) -> Self {
+        Self {
+            regs: BTreeMap::new(),
+            loop_regs: BTreeMap::new(),
+            loops,
+        }
+    }
+}
+
+/// Adds the source position to an error raised while lowering.
+fn locate_error(e: WrangleError, (line, col): (u32, u32)) -> WrangleError {
+    if line == 0 {
+        return e;
+    }
+    let at = |m: String| format!("{m} (line {line}, column {col})");
+    match e {
+        WrangleError::Arity(f, m) => WrangleError::Arity(f, at(m)),
+        WrangleError::Type(m) => WrangleError::Type(at(m)),
+        WrangleError::UnknownFunction(m) => WrangleError::UnknownFunction(at(m)),
+        WrangleError::UnknownSymbol(m) => WrangleError::UnknownSymbol(at(m)),
+        WrangleError::Budget { what, limit } => WrangleError::Budget {
+            what: at(what),
+            limit,
+        },
+        other => other,
+    }
+}
+
 fn emit_ssa_rec(
     eg: &EGraph,
     best_map: &BTreeMap<u32, (u32, ENode)>,
     id: EId,
     instrs: &mut Vec<IrInstr>,
-    memo: &mut BTreeMap<u32, usize>,
+    memo: &mut EmitMemo<'_>,
 ) -> usize {
     let root = eg.find(id).0;
-    if let Some(&ssa) = memo.get(&root) {
+    if let Some(&ssa) = memo.regs.get(&root) {
         return ssa;
     }
     let Some((_, node)) = best_map.get(&root) else {
         let ssa = instrs.len();
         instrs.push(IrInstr::Const(0.0));
-        memo.insert(root, ssa);
+        memo.regs.insert(root, ssa);
         return ssa;
     };
     let instr = match node {
@@ -3748,10 +5202,46 @@ fn emit_ssa_rec(
                 args: a,
             }
         }
+        ENode::Fn1(f, a) => IrInstr::Fn1(*f, emit_ssa_rec(eg, best_map, *a, instrs, memo)),
+        ENode::Fn2(f, a, b) => {
+            let sa = emit_ssa_rec(eg, best_map, *a, instrs, memo);
+            let sb = emit_ssa_rec(eg, best_map, *b, instrs, memo);
+            IrInstr::Fn2(*f, sa, sb)
+        }
+        ENode::Rand(lane, args) => IrInstr::Rand {
+            lane: *lane,
+            seed: args
+                .iter()
+                .map(|x| emit_ssa_rec(eg, best_map, *x, instrs, memo))
+                .collect(),
+        },
+        ENode::Slot(s) => IrInstr::Slot(*s as usize),
+        ENode::LoopOut { id, lane, args } => {
+            let of = match memo.loop_regs.get(id) {
+                Some(&r) => r,
+                None => {
+                    let a = args
+                        .iter()
+                        .map(|x| emit_ssa_rec(eg, best_map, *x, instrs, memo))
+                        .collect();
+                    let r = instrs.len();
+                    instrs.push(IrInstr::Loop {
+                        body: Box::new(memo.loops[*id as usize].clone()),
+                        args: a,
+                    });
+                    memo.loop_regs.insert(*id, r);
+                    r
+                }
+            };
+            IrInstr::LoopOut {
+                of,
+                lane: *lane as usize,
+            }
+        }
     };
     let ssa = instrs.len();
     instrs.push(instr);
-    memo.insert(root, ssa);
+    memo.regs.insert(root, ssa);
     ssa
 }
 
@@ -3770,7 +5260,7 @@ fn swizzle_char_to_lane(ch: char) -> Option<usize> {
 // Attribute Chunk Readers / Writers & Spatial / Noise Helpers
 // ============================================================================
 
-fn read_attr_scalar(geo: &GeoDetail, domain: AttrDomain, name: &str, lane: u8, idx: usize) -> f32 {
+pub(crate) fn read_attr_scalar(geo: &GeoDetail, domain: AttrDomain, name: &str, lane: u8, idx: usize) -> f32 {
     let Some(col) = geo.domain_attrs(domain).get(name) else {
         return if name == "pscale" { 1.0 } else { 0.0 };
     };
@@ -3802,7 +5292,7 @@ fn read_attr_scalar(geo: &GeoDetail, domain: AttrDomain, name: &str, lane: u8, i
     }
 }
 
-fn load_attr_chunk(
+pub(crate) fn load_attr_chunk(
     geo: &GeoDetail,
     domain: AttrDomain,
     name: &str,
@@ -3915,7 +5405,7 @@ fn store_attr_chunk(
 }
 
 #[inline]
-fn eval_noise3(p: Vec3) -> f32 {
+pub(crate) fn eval_noise3(p: Vec3) -> f32 {
     let i = p.floor();
     let f = p - i;
     let u = f * f * (Vec3::splat(3.0) - 2.0 * f);
@@ -3927,20 +5417,22 @@ fn eval_noise3(p: Vec3) -> f32 {
         h ^= h >> 16;
         (h & 0x00FF_FFFF) as f32 / 16_777_215.0
     };
+    // Wrapping steps: huge coordinates saturate at `i32::MAX` and must not overflow.
     let ix = i.x as i32;
     let iy = i.y as i32;
     let iz = i.z as i32;
-    let n00 = h3(ix, iy, iz) + (h3(ix + 1, iy, iz) - h3(ix, iy, iz)) * u.x;
-    let n10 = h3(ix, iy + 1, iz) + (h3(ix + 1, iy + 1, iz) - h3(ix, iy + 1, iz)) * u.x;
-    let n01 = h3(ix, iy, iz + 1) + (h3(ix + 1, iy, iz + 1) - h3(ix, iy, iz + 1)) * u.x;
-    let n11 = h3(ix, iy + 1, iz + 1) + (h3(ix + 1, iy + 1, iz + 1) - h3(ix, iy + 1, iz + 1)) * u.x;
+    let (ix1, iy1, iz1) = (ix.wrapping_add(1), iy.wrapping_add(1), iz.wrapping_add(1));
+    let n00 = h3(ix, iy, iz) + (h3(ix1, iy, iz) - h3(ix, iy, iz)) * u.x;
+    let n10 = h3(ix, iy1, iz) + (h3(ix1, iy1, iz) - h3(ix, iy1, iz)) * u.x;
+    let n01 = h3(ix, iy, iz1) + (h3(ix1, iy, iz1) - h3(ix, iy, iz1)) * u.x;
+    let n11 = h3(ix, iy1, iz1) + (h3(ix1, iy1, iz1) - h3(ix, iy1, iz1)) * u.x;
     let ny0 = n00 + (n10 - n00) * u.y;
     let ny1 = n01 + (n11 - n01) * u.y;
     (ny0 + (ny1 - ny0) * u.z) * 2.0 - 1.0
 }
 
 #[inline]
-fn eval_fbm3(mut p: Vec3, octaves: u32) -> f32 {
+pub(crate) fn eval_fbm3(mut p: Vec3, octaves: u32) -> f32 {
     let mut sum = 0.0f32;
     let mut amp = 0.5f32;
     for _ in 0..octaves {
@@ -3966,7 +5458,7 @@ pub fn query_nearpoints(geo: &GeoDetail, pos: Vec3, radius: f32, max_pts: usize)
     hits.into_iter().map(|(_, idx)| idx).collect()
 }
 
-fn eval_nearpoints_count(geo: &GeoDetail, pos: Vec3, radius: f32) -> usize {
+pub(crate) fn eval_nearpoints_count(geo: &GeoDetail, pos: Vec3, radius: f32) -> usize {
     let r2 = radius * radius;
     let mut count = 0usize;
     for pt in 0..geo.point_count {
@@ -3977,7 +5469,7 @@ fn eval_nearpoints_count(geo: &GeoDetail, pos: Vec3, radius: f32) -> usize {
     count
 }
 
-fn eval_xyzdist(geo: &GeoDetail, pos: Vec3) -> f32 {
+pub(crate) fn eval_xyzdist(geo: &GeoDetail, pos: Vec3) -> f32 {
     let mut best = f32::INFINITY;
     for pt in 0..geo.point_count {
         let d2 = geo.point_position(pt).distance_squared(pos);
@@ -4033,12 +5525,12 @@ fn resolve_elem(
 
 /// One cached multi-lane query row (`NearIds` / `KnnIds`: `[len, ids.., -1..]`; `Surface`:
 /// `[dist, prim, u, v, fan, px, py, pz]` with `dist = prim = -1` when nothing is found).
-fn spatial_query_row(
+pub(crate) fn spatial_query_row(
     geo: &GeoDetail,
     op: &SpatialOp,
     a: &[f32],
-    grid: &std::cell::OnceCell<PointGrid>,
-    surf: &std::cell::OnceCell<SurfaceIndex>,
+    grid: &OnceLock<PointGrid>,
+    surf: &OnceLock<SurfaceIndex>,
 ) -> Vec<f32> {
     let p = Vec3::new(a[0], a[1], a[2]);
     let grid = || {
@@ -4081,62 +5573,6 @@ fn spatial_query_row(
             }
         }
         _ => vec![0.0],
-    }
-}
-
-/// Uncached single-lane queries (fields, foreign point reads) and the reference path used by
-/// the gradient evaluator.
-fn spatial_scalar(
-    geo: &GeoDetail,
-    rt: &WrangleRuntime,
-    op: &SpatialOp,
-    a: &[f32],
-    grid: Option<&std::cell::OnceCell<PointGrid>>,
-    surf: Option<&std::cell::OnceCell<SurfaceIndex>>,
-) -> Result<f32, WrangleError> {
-    match op {
-        SpatialOp::Field { name } => {
-            let p = Vec3::new(a[0], a[1], a[2]);
-            if let Some(f) = rt.fields.get(name) {
-                return Ok(f.sample(p));
-            }
-            geo.vdb_volumes
-                .iter()
-                .find(|v| v.name == *name)
-                .map(|v| v.tree.sample_trilinear(p))
-                .ok_or_else(|| WrangleError::UnknownField(name.clone()))
-        }
-        SpatialOp::PointAttr { name, lane } => {
-            let id = a[0].round();
-            if id >= 0.0 && (id as usize) < geo.point_count {
-                Ok(read_attr_scalar(
-                    geo,
-                    AttrDomain::Point,
-                    name,
-                    *lane,
-                    id as usize,
-                ))
-            } else {
-                Ok(0.0)
-            }
-        }
-        _ => {
-            let local_grid = std::cell::OnceCell::new();
-            let local_surf = std::cell::OnceCell::new();
-            let row = spatial_query_row(
-                geo,
-                op,
-                a,
-                grid.unwrap_or(&local_grid),
-                surf.unwrap_or(&local_surf),
-            );
-            let lane = match op {
-                SpatialOp::NearIds { slot, .. } | SpatialOp::KnnIds { slot, .. } => *slot,
-                SpatialOp::Surface { lane } => *lane,
-                _ => 0,
-            } as usize;
-            Ok(row.get(lane).copied().unwrap_or(0.0))
-        }
     }
 }
 
@@ -4527,7 +5963,7 @@ mod tests {
             Err(WrangleError::Arity(..))
         ));
         assert!(matches!(
-            compile("float s = 0.0; for (int i = 0; i < 100; i += 1) { s += 1.0; } @s = s;"),
+            compile("float s = 0.0; for (int i = 0; i < 2000000; i += 1) { s += 1.0; } @s = s;"),
             Err(WrangleError::Budget { .. })
         ));
         // Budget overflow at run time is an error, not a panic.

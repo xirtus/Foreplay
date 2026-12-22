@@ -67,6 +67,8 @@ pub struct FootLock {
     pub shown: Vec3,
     /// Stretched out of a lock: wait for the motion to lift this foot.
     pub wait_lift: bool,
+    /// Seconds this foot has stood beside where a standing body wants it.
+    pub beside: f32,
 }
 
 pub struct FootLocks {
@@ -75,11 +77,14 @@ pub struct FootLocks {
     pub fade: f32,
     /// Unlock when the animation foot drifts further than this, metres.
     pub max_stretch: f32,
+    /// Standing on both feet, a foot this far (metres) from where the motion
+    /// has it gets put right by a small step.
+    pub settle: f32,
 }
 
 impl Default for FootLocks {
     fn default() -> Self {
-        Self { feet: [FootLock::default(); 2], fade: 0.15, max_stretch: 0.3 }
+        Self { feet: [FootLock::default(); 2], fade: 0.15, max_stretch: 0.3, settle: 0.035 }
     }
 }
 
@@ -89,7 +94,10 @@ impl FootLocks {
     pub fn solve(&mut self, sk: &Skeleton, legs: [Leg; 2], contact: [bool; 2], rot: &mut [Quat], root: Vec3, g: &mut Globals, dt: f32) {
         for (k, leg) in legs.iter().enumerate() {
             let anim = g.pos[leg.ankle];
+            let standing = contact == [true; 2] && self.feet.iter().all(|f| f.locked);
             let f = &mut self.feet[k];
+            let off = Vec3::new(anim.x - f.lock_pos.x, 0.0, anim.z - f.lock_pos.z).length();
+            f.beside = if standing && off > self.settle { f.beside + dt } else { 0.0 };
             if !contact[k] {
                 f.wait_lift = false;
             }
@@ -100,7 +108,7 @@ impl FootLocks {
                 f.lock_pos = if f.weight > 0.0 { f.shown } else { anim };
                 f.weight = 1.0;
             }
-            if f.locked && (!contact[k] || (anim - f.lock_pos).length() > self.max_stretch) {
+            if f.locked && (!contact[k] || (anim - f.lock_pos).length() > self.max_stretch || f.beside > 0.25) {
                 f.wait_lift = contact[k];
                 f.locked = false;
             }
@@ -116,7 +124,7 @@ impl FootLocks {
                     // The print is out of reach but the motion still stands:
                     // take a quick step to the new one, never drag the foot.
                     let far = Vec3::new(anim.x - f.target.x, 0.0, anim.z - f.target.z).length();
-                    target.y += (far * 0.35).min(0.08) * (std::f32::consts::PI * f.weight).sin();
+                    target.y += (far * 0.45).min(0.08) * (std::f32::consts::PI * f.weight).sin();
                 }
                 two_bone(sk, rot, g, root, *leg, target);
             }

@@ -19,6 +19,8 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 foreplay-gameplay = { path = "../foreplay-gameplay" }
+# Tests only: polyamour does not depend on this crate, so no cycle.
+foreplay-polyamour = { path = "../foreplay-polyamour" }
 
 [lints]
 workspace = true
