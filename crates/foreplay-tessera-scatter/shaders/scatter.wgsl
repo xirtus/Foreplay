@@ -76,29 +76,36 @@ fn respond(inst: Instance) -> Stand {
 
 struct Point { at: vec3f, normal: vec3f };
 
-// Bends one point of a mesh to the ground below that very point, so a boot leaves its shape in
-// whatever it steps on. `root` is where the instance stands.
-fn on_ground(proto: u32, root: vec3f, at: vec3f, normal: vec3f) -> Point {
+// Moves one point of a mesh with the ground. `root` is where the instance stands. A plant or a
+// leaf moves in whole parts (a blade, a leaflet, a stem), so nothing stretches: `part` is the foot
+// of the part this point belongs to, and `turn` a number 0..1 of the part's own.
+fn on_ground(proto: u32, root: vec3f, part: vec3f, turn: f32, at: vec3f, normal: vec3f) -> Point {
     let how = response_of(proto);
     if (how == IGNORE || how == RIGID) { return Point(at, normal); }
-    let g = scatter_ground(at.xz);
     if (how == SURFACE) {
         // the slope of the change is added to the slope of the mesh
         let e = frame.ground.z;
         let dx = scatter_ground(at.xz + vec2f(e, 0.0)).height - scatter_ground(at.xz - vec2f(e, 0.0)).height;
         let dz = scatter_ground(at.xz + vec2f(0.0, e)).height - scatter_ground(at.xz - vec2f(0.0, e)).height;
-        return Point(at + vec3f(0.0, g.height, 0.0), normalize(normal - vec3f(dx, 0.0, dz) * (normal.y / (2.0 * e))));
+        return Point(at + vec3f(0.0, scatter_ground(at.xz).height, 0.0),
+            normalize(normal - vec3f(dx, 0.0, dz) * (normal.y / (2.0 * e))));
     }
-    // It sinks with the ground; under a heap it stays where it was and is buried. Worn ground
-    // means a foot was here: what stood above it lies flat.
-    // Where the ground falls away from the root by more than a boot's depth, it overhangs.
-    let foot = scatter_ground(root.xz).height;
-    let follow = 1.0 - smoothstep(0.03, 0.05, abs(g.height - foot));
-    let sink = min(mix(foot, g.height, follow), 0.0);
-    let press = 1.0 - 0.9 * g.wear * follow;
-    let up = max(at.y - root.y, 0.0);
-    return Point(at + vec3f(0.0, sink - up * (1.0 - press), 0.0),
-        normalize(vec3f(normal.x, normal.y / press, normal.z)));
+    let g = scatter_ground(part.xz);
+    let fall = scatter_ground(root.xz).height - g.height;
+    // Over a hole the part is torn off; a little of it may overhang.
+    if (fall > 0.06) { return Point(root, normal); }
+    // It sinks with the ground; under a heap it stays where it was and is buried.
+    let sink = min(g.height, 0.0);
+    // Worn ground means a foot was here. The part comes down, and what was upright in it lies
+    // over sideways at its full length.
+    let press = 1.0 - 0.88 * g.wear;
+    let foot = max(part.y - root.y, 0.0);
+    let h = at.y - part.y;
+    // it keeps the thickness of a crushed leaf, so it lies on the ground and not in it
+    let down = (max(foot + h, 0.0) - min(max(foot + h, 0.0), 0.009)) * (1.0 - press);
+    let lie = vec2f(cos(turn * 6.2831853), sin(turn * 6.2831853)) * sqrt(1.0 - press * press);
+    return Point(at + vec3f(lie.x * h, sink - down, lie.y * h),
+        normalize(vec3f(normal.x, (normal.y - dot(lie, normal.xz)) / press, normal.z)));
 }
 
 // ---- cull ----
@@ -130,7 +137,8 @@ fn cs_cull(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) n
     let c = xform(inst, pr.center_radius.xyz);
     let r = pr.center_radius.w * max_scale(inst);
     let how = response_of(inst.proto);
-    let reach = r + select(frame.ground.w, 0.0, how == IGNORE || how == RIGID);
+    var reach = r + select(frame.ground.w, 0.0, how == IGNORE || how == RIGID);
+    if (how >= LITTER && frame.ground.w > 0.0) { reach += r; }   // it may lie over to the side
     for (var k = 0u; k < 6u; k = k + 1u) {
         let pl = frame.planes[k];
         if (dot(pl.xyz, c) + pl.w < -reach) { return; }
@@ -157,7 +165,13 @@ struct VsIn {
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
     @location(3) aux: f32,
+    @location(4) part: vec4f,           // foot of the vertex's part in the bounding sphere, own number
 };
+
+fn part_of(i: Instance, part: vec4f) -> vec3f {
+    let ball = protos[i.proto].center_radius;
+    return xform(i, ball.xyz + part.xyz * ball.w);
+}
 
 struct VsOut {
     @builtin(position) clip: vec4f,
@@ -181,7 +195,7 @@ fn vs_main(v: VsIn, @builtin(instance_index) ii: u32) -> VsOut {
     let cz = vec3f(inst.r0.z, inst.r1.z, inst.r2.z);
     let n = normalize(cx * (v.normal.x / dot(cx, cx)) + cy * (v.normal.y / dot(cy, cy))
         + cz * (v.normal.z / dot(cz, cz)));
-    let p = on_ground(inst.proto, root_of(inst), xform(inst, v.pos), n);
+    let p = on_ground(inst.proto, root_of(inst), part_of(inst, v.part), v.part.w, xform(inst, v.pos), n);
     o.world = p.at;
     o.clip = frame.view_proj * vec4f(p.at, 1.0);
     o.normal = p.normal;
@@ -195,9 +209,10 @@ fn vs_main(v: VsIn, @builtin(instance_index) ii: u32) -> VsOut {
 
 // Depth-only views (shadow maps): same selection lists, position only, no fragment stage.
 @vertex
-fn vs_depth(@location(0) pos: vec3f, @builtin(instance_index) ii: u32) -> @builtin(position) vec4f {
+fn vs_depth(@location(0) pos: vec3f, @location(4) part: vec4f, @builtin(instance_index) ii: u32) -> @builtin(position) vec4f {
     let inst = respond(instances[visible[buckets[dp.bucket].segment + ii]]).inst;
-    return frame.view_proj * vec4f(on_ground(inst.proto, root_of(inst), xform(inst, pos), vec3f(0.0, 1.0, 0.0)).at, 1.0);
+    let p = on_ground(inst.proto, root_of(inst), part_of(inst, part), part.w, xform(inst, pos), vec3f(0.0, 1.0, 0.0));
+    return frame.view_proj * vec4f(p.at, 1.0);
 }
 
 struct ScatterSurface {

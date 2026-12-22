@@ -621,13 +621,13 @@ pub fn responses() -> Vec<GroundResponse> {
     use GroundResponse::{Ignore, Litter, Living, Rigid, Surface};
     let mut r = vec![Ignore; id::FOLIAGE as usize + 1];
     r[id::GROUND as usize] = Surface;
-    for p in [id::MOSS, id::FERN, id::FERN + 1, id::SORREL, id::GRASS] {
+    for p in [id::MOSS, id::FERN, id::FERN + 1, id::SORREL, id::GRASS, id::MUSHROOMS] {
         r[p as usize] = Living;
     }
     for p in [id::LEAF, id::OAK_LEAF] {
         r[p as usize] = Litter;
     }
-    for p in [id::PEBBLE, id::TWIG, id::MUSHROOMS] {
+    for p in [id::PEBBLE, id::TWIG] {
         r[p as usize] = Rigid;
     }
     r
@@ -921,19 +921,36 @@ pub fn visit(map: &mut GroundMap, steps: usize, dug: f32) {
         let (x, z) = (x0 + ((k % nx) as f32 + 0.5) * cell, z0 + ((k / nx) as f32 + 0.5) * cell);
         let rough = fbm([x * 45.0, 90.0, z * 45.0], 3) - 0.45;
         *c = crate::GroundCell::default();
+        // The trail: trodden by many feet, so its edge is ragged and the clover thin.
+        let trail = STEPS[..steps.min(STEPS.len())]
+            .windows(2)
+            .map(|w| {
+                // the middle between the left and the right foot
+                let mid = |s: (f32, f32, f32), side: f32| (s.0 + side * 0.09, s.1);
+                let side = if w[0].0 > w[1].0 { -1.0 } else { 1.0 };
+                let (a, b) = (mid(w[0], side), mid(w[1], -side));
+                let (dx, dz) = (b.0 - a.0, b.1 - a.1);
+                let t = (((x - a.0) * dx + (z - a.1) * dz) / (dx * dx + dz * dz)).clamp(0.0, 1.0);
+                (x - a.0 - t * dx).hypot(z - a.1 - t * dz)
+            })
+            .fold(f32::MAX, f32::min);
+        let trodden = smooth(0.19, 0.11, trail + 0.10 * rough);
+        c.height -= 0.010 * trodden;
+        c.wear = 0.80 * trodden;
+        c.growth = -0.60 * trodden;
         for (n, &(px, pz, turn)) in STEPS.iter().enumerate().take(steps) {
             let (dx, dz, (s, co)) = (x - px, z - pz, turn.sin_cos());
             // along the boot and across it, toes at -v
             let (u, v) = (dx * co + dz * s, dz * co - dx * s);
             let side = if n % 2 == 0 { 0.008 } else { -0.008 };
             let oval = |cv: f32, half: f32, wide: f32, off: f32| 1.0 - ((v - cv) / half).hypot((u - off) / wide);
-            let sole = oval(-0.045, 0.095, 0.050, side).max(oval(0.095, 0.045, 0.036, 0.0));
-            let inside = smooth(-0.05, 0.12, sole);
+            let sole = oval(-0.045, 0.100, 0.054, side).max(oval(0.095, 0.050, 0.041, 0.0));
+            let inside = smooth(-0.14, 0.18, sole);
             let lug = 0.5 + 0.5 * smooth(-0.3, 0.3, (v * TAU / 0.034).sin());
             let rim = smooth(-0.45, -0.08, sole) * (1.0 - inside);
-            c.height += inside * (-0.021 - 0.008 * lug) + rim * (0.005 + 0.010 * rough.max(0.0));
-            c.wear = c.wear.max(0.92 * inside);
-            c.growth = c.growth.min(-0.45 * inside);
+            c.height += inside * (-0.015 - 0.005 * lug) + rim * (0.002 + 0.006 * rough.max(0.0));
+            c.wear = c.wear.max(inside);
+            c.growth = c.growth.min(-0.75 * inside);
         }
         let (hx, hz, hr) = HOLE;
         let r = (x - hx).hypot(z - hz) / hr + 0.35 * rough;
