@@ -108,10 +108,10 @@ struct ToeRow {
 // big toe ("Egyptian" foot), lesser toes curling slightly at the PIP).
 const TOES: [ToeRow; 5] = [
     ToeRow { mtp: (0.725, -0.60, 0.019), pip: (0.865, 0.017), dip: (0.865, 0.017), tip: (0.995, -0.50, 0.011), r_base: 0.0118, r_tip: 0.0108, mt_base: (0.53, -0.42, 0.036), mt_r: 0.0078 },
-    ToeRow { mtp: (0.735, -0.15, 0.0145), pip: (0.845, 0.0178), dip: (0.915, 0.0110), tip: (0.975, -0.10, 0.0068), r_base: 0.0078, r_tip: 0.0066, mt_base: (0.50, -0.12, 0.040), mt_r: 0.0045 },
-    ToeRow { mtp: (0.712, 0.19, 0.0135), pip: (0.815, 0.0168), dip: (0.884, 0.0102), tip: (0.942, 0.19, 0.0064), r_base: 0.0074, r_tip: 0.0063, mt_base: (0.505, 0.12, 0.037), mt_r: 0.0043 },
-    ToeRow { mtp: (0.686, 0.50, 0.0125), pip: (0.783, 0.0156), dip: (0.848, 0.0095), tip: (0.902, 0.46, 0.0061), r_base: 0.0071, r_tip: 0.0060, mt_base: (0.50, 0.35, 0.032), mt_r: 0.0042 },
-    ToeRow { mtp: (0.652, 0.80, 0.0115), pip: (0.738, 0.0138), dip: (0.795, 0.0088), tip: (0.850, 0.72, 0.0058), r_base: 0.0069, r_tip: 0.0058, mt_base: (0.47, 0.70, 0.022), mt_r: 0.0042 },
+    ToeRow { mtp: (0.735, -0.15, 0.0145), pip: (0.845, 0.0160), dip: (0.915, 0.0110), tip: (0.975, -0.10, 0.0068), r_base: 0.0078, r_tip: 0.0066, mt_base: (0.50, -0.12, 0.040), mt_r: 0.0045 },
+    ToeRow { mtp: (0.712, 0.19, 0.0135), pip: (0.815, 0.0152), dip: (0.884, 0.0102), tip: (0.942, 0.19, 0.0064), r_base: 0.0074, r_tip: 0.0063, mt_base: (0.505, 0.12, 0.037), mt_r: 0.0043 },
+    ToeRow { mtp: (0.686, 0.50, 0.0125), pip: (0.783, 0.0142), dip: (0.848, 0.0095), tip: (0.902, 0.46, 0.0061), r_base: 0.0071, r_tip: 0.0060, mt_base: (0.50, 0.35, 0.032), mt_r: 0.0042 },
+    ToeRow { mtp: (0.652, 0.80, 0.0115), pip: (0.738, 0.0126), dip: (0.795, 0.0088), tip: (0.850, 0.72, 0.0058), r_base: 0.0069, r_tip: 0.0058, mt_base: (0.47, 0.70, 0.022), mt_r: 0.0042 },
 ];
 
 
@@ -384,7 +384,7 @@ pub fn foot_tissues(frame: &FootFrame, fj: &FootJoints, rig: &PersonaRig, joints
         let head = joints[fj.toes[i][0]];
         let shaft = base.lerp(head, 0.55) + up * (0.002 * sc);
         let r = row.mt_r;
-        let head_r = if i == 0 { 0.0076 } else { 0.0062 };
+        let head_r = if i == 0 { 0.0068 } else { 0.0060 };
         chain(["first metatarsal", "second metatarsal", "third metatarsal", "fourth metatarsal", "fifth metatarsal"][i], TissueKind::Bone, body, &[
             (base, mid, r * 1.45),
             (shaft, mid, r),
@@ -403,6 +403,23 @@ pub fn foot_tissues(frame: &FootFrame, fj: &FootJoints, rig: &PersonaRig, joints
             (heads[2] - fw * (0.004 * sc) - up * (0.003 * sc), mid, 0.0095),
             (heads[4] - fw * (0.003 * sc) - up * (0.001 * sc), mid, 0.0080),
         ], 0.0015);
+        // The inner border runs smoothly from the arch over the ball.
+        chain("medial forefoot fat", TissueKind::Fat, body, &[
+            (at(0.50, -0.58, 0.024), mid, 0.0130),
+            (at(0.60, -0.66, 0.0215), mid, 0.0125),
+            (at(0.69, -0.70, 0.0190), mid, 0.0120),
+            (heads[0] + fw * (0.010 * sc), mid, 0.0105),
+        ], 0.0015);
+        // The web: skin and fat bridge the toe roots well past the joints, so
+        // only the front half of each toe stands free.
+        let web = |i: usize, ahead: f32| heads[i] + fw * (ahead * sc) - up * (0.001 * sc);
+        chain("toe web", TissueKind::Fat, body, &[
+            (web(0, 0.012) + lat * (0.006 * sc), mid, 0.0080),
+            (web(1, 0.017), mid, 0.0076),
+            (web(2, 0.016), mid, 0.0072),
+            (web(3, 0.014), mid, 0.0068),
+            (web(4, 0.010), mid, 0.0062),
+        ], 0.0010);
         chain("interossei (shafts)", TissueKind::Muscle, body, &[
             (shafts[0], mid, 0.0115),
             (shafts[2] - up * (0.002 * sc), mid, 0.0120),
@@ -447,7 +464,7 @@ pub fn foot_tissues(frame: &FootFrame, fj: &FootJoints, rig: &PersonaRig, joints
         let tip_joint = if i == 0 { jp } else { jd };
         let mut pts = vec![
             (mtp + up * (0.0015 * sc), jm, rb * if i == 0 { 0.96 } else { 1.04 }),
-            (mtp.lerp(pip, 0.5) + up * (0.0004 * sc), jm, rb * 0.93),
+            (mtp.lerp(pip, 0.5) + up * (0.0010 * sc), jm, rb * 0.99),
             (pip, jp, rb * 0.96),
         ];
         if i != 0 {
@@ -475,7 +492,7 @@ pub fn foot_tissues(frame: &FootFrame, fj: &FootJoints, rig: &PersonaRig, joints
             name: "toe knuckle",
             kind: TissueKind::Bone,
             group: g,
-            shape: Shape::Ellipsoid { center: tied(kn + up * (rb * 0.45 * sc), jm), rotation: rot, radii: Vec3::new(0.62, 0.42, 0.55) * (rb * sc) },
+            shape: Shape::Ellipsoid { center: tied(kn + up * (rb * 0.30 * sc), jm), rotation: rot, radii: Vec3::new(0.62, 0.42, 0.55) * (rb * sc) },
             cover: 0.0008 + thin * 0.5,
             activation: 0.0,
         });
