@@ -28,6 +28,7 @@ fn invert(m: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {
     bevy_math::DMat4::from_cols_array_2d(&m.map(|c| c.map(f64::from))).inverse().as_mat4().to_cols_array_2d()
 }
 
+#[derive(Clone, Copy)]
 pub struct View {
     pub name: &'static str,
     pub cam: ScatterCamera,
@@ -248,7 +249,7 @@ pub fn draw(s: &Scene, clear: &Scene, material: &str, views: &[View], opt: &Opti
     let join_step = step("fs_join", HDR, &[0, 2, 3, 4, 5, 6, 7], false);
     let air_step = step("fs_air", HDR, &[2, 7, 8, 9], false);
     let glare_step = step("fs_glare", HDR, &[10], false);
-    let final_step = step("fs_final", OUT, &[1, 2, 10, 11, 12], true);
+    let final_step = step("fs_final", OUT, &[1, 2, 7, 10, 11, 12], true);
     let bpr = (w * 4).div_ceil(256) * 256;
     let readback = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: u64::from(bpr * h), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
 

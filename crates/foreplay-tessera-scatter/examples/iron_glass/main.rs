@@ -85,7 +85,7 @@ fn main() -> Res<()> {
                 cam: look(size, [72.3, 7.15, 4.2], [0.0, 5.2, -5.0], 64.0, -0.03, 0.15, 900.0),
                 sun: ([0.0, 6.0, 0.0], 88.0),
                 reach: 90.0,
-                exposure: 0.70,
+                exposure: 0.76,
                 mirror: WATER_LEVEL as f32,
                 hall,
                 haze: 0.0022,

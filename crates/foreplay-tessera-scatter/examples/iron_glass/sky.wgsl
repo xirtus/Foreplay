@@ -26,5 +26,5 @@ fn sky(d: vec3f) -> vec3f {
     let q = d / max(d.y + 0.14, 0.07);
     let n = fbm3(vec3f(q.x * 1.0 + 3.0, q.z * 1.7, 4.0)) + 0.25 * (fbm3(vec3f(q.x * 5.0, q.z * 8.0, 9.0)) - 0.5);
     let cloud = smoothstep(0.44, 0.70, n) * smoothstep(0.0, 0.16, y);
-    return mix(c, vec3f(1.30, 1.24, 1.16), cloud * 0.62);
+    return mix(c, vec3f(1.62, 1.55, 1.46), cloud * 0.66);
 }

@@ -38,7 +38,7 @@ fn bump(p: vec3f, n: vec3f, freq: f32, amount: f32) -> vec3f {
 fn sun_at(p: vec3f, n: vec3f, turn: f32) -> vec2f {
     let q = env.sun_vp * vec4f(p + n * env.misc.z + normalize(SUN) * env.misc.z, 1.0);
     let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
-    if (max(abs(q.x), abs(q.y)) >= 1.0) { return vec2f(1.0); }
+    if (max(max(abs(q.x), abs(q.y)), q.z) >= 1.0) { return vec2f(1.0); }
     var lit = 0.0;
     for (var i = 0; i < 12; i = i + 1) {
         let r = sqrt((f32(i) + 0.5) / 12.0) * env.misc.y;
@@ -171,9 +171,11 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             let turf = smoothstep(0.72, 0.88, n0.y + 0.22 * (fbm3(w * 0.5) - 0.5)) * smoothstep(-2.0, 3.0, w.y);
             let g = mix(vec3f(0.036, 0.050, 0.016), vec3f(0.110, 0.100, 0.040), fbm3(w * 0.33 + 9.0)) * (0.6 + 0.8 * vnoise(w * 5.0));
             c = mix(c, g, turf);
-            let wet = smoothstep(-3.6, -5.4, w.y + 1.5 * (vnoise(w * 0.6) - 0.5));
+            let wet = smoothstep(-4.2, -5.6, w.y + 1.5 * (vnoise(w * 0.6) - 0.5));
+            c *= 0.78 + 0.44 * fbm3(w * 9.0);
             c = mix(c, vec3f(0.050, 0.046, 0.030), wet * 0.85);
-            o.albedo = c; o.rough = mix(0.88, 0.30, wet);
+            o.n = bump(w, o.n, 21.0, 0.30 * smoothstep(110.0, 25.0, dist));
+            o.albedo = c; o.rough = mix(0.90, 0.48, wet);
         }
         case 11u: { o.albedo = vec3f(0.33, 0.135, 0.070) * (0.8 + 0.4 * fbm3(w * 8.0)); }
         default: { o.albedo = vec3f(0.03); }
@@ -291,7 +293,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
         if (c <= 0.0 || c0 <= 0.0) { continue; }
         let q = env.sky_vp[i] * vec4f(p + n0 * texel * 1.3 + d * texel * 0.6, 1.0);
         var vis = 1.0;
-        if (max(abs(q.x), abs(q.y)) < 0.995) {
+        if (max(max(abs(q.x), abs(q.y)), q.z) < 0.995) {
             vis = textureSampleCompareLevel(sky_maps, cmp, q.xy * vec2f(0.5, -0.5) + 0.5 + jit, i, q.z);
         }
         amb += sky(d) * (c * vis); open += c0 * vis;
@@ -301,7 +303,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     // light thrown back by floors, water and walls: warm and plentiful in the hall
     let down = clamp(0.5 - 0.5 * n.y, 0.0, 1.0);
     let side = 1.0 - abs(n.y);
-    amb += mix(vec3f(0.10, 0.10, 0.09) * (0.4 + down), vec3f(0.33, 0.315, 0.27) * (0.70 * down + 0.42 * side + 0.22), home);
+    amb += mix(vec3f(0.17, 0.165, 0.15) * (0.6 + down), vec3f(0.33, 0.315, 0.27) * (0.70 * down + 0.42 * side + 0.22), home);
     amb *= k.occ * (1.0 + 0.9 * under);
 
     let ndv = max(dot(n, v), 1e-3);

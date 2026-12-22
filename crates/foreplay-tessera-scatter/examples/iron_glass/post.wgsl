@@ -181,10 +181,18 @@ fn fs_final(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     // the open air between far things and the eye
     let ray = normalize(world_at(uv, 0.999) - post.eye.xyz);
     if (d < 1.0) { c = mix(c, vec3f(0.70, 0.77, 0.84), (1.0 - exp(-max(dist - 60.0, 0.0) * 0.0009)) * 0.8); }
-    var a = vec4f(0.0);
+    // blurred, but only among points about as far away
+    let reach = min(dist, distance(world_at(uv, min(textureLoad(clear_depth, px(uv), 0), 0.99999)), post.eye.xyz));
+    var a = vec4f(0.0); var aw = 0.0;
     for (var y = -2; y <= 2; y = y + 1) {
-        for (var x = -2; x <= 2; x = x + 1) { a += textureSampleLevel(air, smooth_, uv + vec2f(f32(x), f32(y)) * 2.0 / post.size.xy, 0.0) / 25.0; }
+        for (var x = -2; x <= 2; x = x + 1) { 
+            let u = uv + vec2f(f32(x), f32(y)) * 2.0 / post.size.xy;
+            let there = distance(world_at(u, min(min(textureLoad(depths, px(u), 0), textureLoad(clear_depth, px(u), 0)), 0.99999)), post.eye.xyz);
+            let g = exp(-abs(there - reach) / (0.04 * reach + 0.1)) + 1e-4;
+            a += textureSampleLevel(air, smooth_, u, 0.0) * g; aw += g;
+        }
     }
+    a /= aw;
     c = c * a.a + a.rgb;
     c = mix(c, textureSampleLevel(glare, smooth_, uv, 0.0).rgb, 0.085);
     let e = uv - 0.5;

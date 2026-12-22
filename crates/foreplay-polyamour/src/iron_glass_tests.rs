@@ -17,14 +17,26 @@ fn sound(m: &BuildingModel) {
             }
         }
     }
-    assert!(m.pieces.iter().all(|p| p.m.iter().flatten().all(|x| x.is_finite())
-        && (p.storey as usize) < m.storeys.len().max(1)));
+    assert!(
+        m.pieces
+            .iter()
+            .all(|p| p.m.iter().flatten().all(|x| x.is_finite())
+                && (p.storey as usize) < m.storeys.len().max(1))
+    );
     let loose = loose_contacts(m, 0.02);
-    assert!(loose.is_empty(), "{} loose, first {:?}", loose.len(), loose[0]);
+    assert!(
+        loose.is_empty(),
+        "{} loose, first {:?}",
+        loose.len(),
+        loose[0]
+    );
 }
 
 fn near(what: &str, got: f64, want: f64, share: f64) {
-    assert!((got / want - 1.0).abs() <= share, "{what}: {got:.1}, wanted {want:.1}");
+    assert!(
+        (got / want - 1.0).abs() <= share,
+        "{what}: {got:.1}, wanted {want:.1}"
+    );
 }
 
 #[test]
@@ -33,7 +45,12 @@ fn iron_glass_sutro_holds_to_published_numbers() {
     let (m, f) = sutro_baths(&SutroSpec::default()).unwrap();
     println!(
         "sutro: {} pieces, {} triangles, {:.2} s; glass {:.0} m2, water {:.0} m3, {} seats",
-        m.pieces.len(), m.triangles(0), t.elapsed().as_secs_f64(), f.hall.glass_area, f.water, f.seats
+        m.pieces.len(),
+        m.triangles(0),
+        t.elapsed().as_secs_f64(),
+        f.hall.glass_area,
+        f.water,
+        f.seats
     );
     sound(&m);
     // en.wikipedia.org/wiki/Sutro_Baths, after an article of 1912: 499.5 ft by 254.1 ft, 100,000
@@ -48,7 +65,11 @@ fn iron_glass_sutro_holds_to_published_numbers() {
     assert_eq!(f.pools[0].z[1], f.pools[1].z[0]);
     assert!(m.pieces.len() < 40_000);
     // every pane is a slab of its own
-    let panes = m.pieces.iter().filter(|p| m.shapes[p.shape as usize].stuff == Stuff::Glass).count();
+    let panes = m
+        .pieces
+        .iter()
+        .filter(|p| m.shapes[p.shape as usize].stuff == Stuff::Glass)
+        .count();
     assert!(panes > 6000, "{panes}");
 }
 
@@ -62,7 +83,11 @@ fn iron_glass_same_input_same_model() {
 fn iron_glass_sizes_change_counts() {
     let base = SutroSpec::default();
     let count = |k: f64| {
-        let s = SutroSpec { length: base.length * k, width: base.width * k, ..base.clone() };
+        let s = SutroSpec {
+            length: base.length * k,
+            width: base.width * k,
+            ..base.clone()
+        };
         let (m, f) = sutro_baths(&s).unwrap();
         sound(&m);
         near("length", f.hall.length, s.length, 1e-6);
@@ -71,7 +96,13 @@ fn iron_glass_sizes_change_counts() {
     assert!(count(0.6) < count(1.4));
     for k in [0.6, 1.4] {
         let d = FairSpec::default();
-        let s = FairSpec { length: d.length * k, width: d.width * k, span: d.span * k, shown: 4, ..d };
+        let s = FairSpec {
+            length: d.length * k,
+            width: d.width * k,
+            span: d.span * k,
+            shown: 4,
+            ..d
+        };
         let (m, f) = exposition_hall(&s).unwrap();
         sound(&m);
         near("width", f.width, s.width, 1e-6);
@@ -82,7 +113,12 @@ fn iron_glass_sizes_change_counts() {
 fn iron_glass_fair_hall_full_size() {
     let t = Instant::now();
     let (m, f) = exposition_hall(&FairSpec::default()).unwrap();
-    println!("fair: {} pieces, {} triangles, {:.2} s", m.pieces.len(), m.triangles(0), t.elapsed().as_secs_f64());
+    println!(
+        "fair: {} pieces, {} triangles, {:.2} s",
+        m.pieces.len(),
+        m.triangles(0),
+        t.elapsed().as_secs_f64()
+    );
     sound(&m);
     // 1,687 ft by 787 ft, arches of 375 ft: sites.google.com/site/1893expo
     near("length", f.length, 514.2, 0.02);
@@ -103,7 +139,13 @@ fn iron_glass_bad_input_is_refused() {
     bad(&|s| s.bay = 0.0);
     bad(&|s| s.tanks = 0);
     bad(&|s| s.slides = 1000);
-    assert!(exposition_hall(&FairSpec { span: f64::INFINITY, ..Default::default() }).is_err());
+    assert!(
+        exposition_hall(&FairSpec {
+            span: f64::INFINITY,
+            ..Default::default()
+        })
+        .is_err()
+    );
     let mut m = BuildingModel::default();
     assert!(half_dome(&mut m, 0.0, 1.0, 8, 4, DVec3::ZERO, DMat3::IDENTITY).is_err());
 }

@@ -225,14 +225,8 @@ pub fn lattice_field(q: [DVec2; 4], w: f64, posts: [bool; 2], level: u32) -> Pie
         join(&mut m, &bar(Rolled::Tee(w, w * 0.75, t), ia, ib, ui));
     } else {
         let flat = Rolled::Flat(w, w * 0.45);
-        join(
-            &mut m,
-            &bar(flat, oa - uo * w * 0.2, ob - uo * w * 0.2, uo),
-        );
-        join(
-            &mut m,
-            &bar(flat, ia - ui * w * 0.2, ib - ui * w * 0.2, ui),
-        );
+        join(&mut m, &bar(flat, oa - uo * w * 0.2, ob - uo * w * 0.2, uo));
+        join(&mut m, &bar(flat, ia - ui * w * 0.2, ib - ui * w * 0.2, ui));
     }
     let mid = (oa + ob + ia + ib) * 0.25;
     let thin = Rolled::Flat(t, w * 0.55);
@@ -824,7 +818,11 @@ pub fn flight(m: &mut BuildingModel, at: DVec3, yaw: f64, width: f64, run: f64, 
     let mut t = soft_box(v3(-0.03, -0.045, 0.0), v3(g, 0.0, width), 0.012);
     join(
         &mut t,
-        &soft_box(v3(g - 0.05, -r, 0.02), v3(g - 0.02, -0.045, width - 0.02), 0.004),
+        &soft_box(
+            v3(g - 0.05, -r, 0.02),
+            v3(g - 0.02, -0.045, width - 0.02),
+            0.004,
+        ),
     );
     let tread = part_one(m, t, Stuff::Timber);
     for i in 0..n {
@@ -925,11 +923,7 @@ pub fn glaze(
             };
             let bars = part(m, at_levels(make, [500.0, 120.0]), Stuff::Steel);
             let t = g.thickness;
-            let slab = soft_box(
-                v3(0.012, 0.0, 0.0),
-                v3(w - 0.012, h + g.lap, t),
-                t * 0.2,
-            );
+            let slab = soft_box(v3(0.012, 0.0, 0.0), v3(w - 0.012, h + g.lap, t), t * 0.2);
             let pane = part_one(m, slab, Stuff::Glass);
             cache.0.push((key, bars, pane));
             (bars, pane)
@@ -1041,7 +1035,12 @@ pub fn end_screen(
                         Stuff::PaintedWood,
                     );
                 }
-                let mut o = vec![edge(s0, w[0]), edge(s1, w[0]), edge(s1, w[1]), edge(s0, w[1])];
+                let mut o = vec![
+                    edge(s0, w[0]),
+                    edge(s1, w[0]),
+                    edge(s1, w[1]),
+                    edge(s0, w[1]),
+                ];
                 let twice: f64 = (0..4).map(|i| o[i].perp_dot(o[(i + 1) % 4])).sum();
                 area += twice.abs() * 0.5;
                 if twice < 0.0 {
@@ -1152,8 +1151,8 @@ impl HallSpec {
                 });
             }
             let roof = 1.3 * a.span * (a.glazed[1] - a.glazed[0]) as f64 / a.fields as f64;
-            panes += roof * self.bay * self.bays as f64
-                / (self.glazing.pane.x * self.glazing.pane.y);
+            panes +=
+                roof * self.bay * self.bays as f64 / (self.glazing.pane.x * self.glazing.pane.y);
         }
         if panes > MAX_HALL_PIECES as f64 {
             return Err(IronError::TooMany(panes as usize, MAX_HALL_PIECES));
@@ -1343,22 +1342,21 @@ pub fn lay_hall(m: &mut BuildingModel, s: &HallSpec) -> Result<HallFacts, IronEr
                     let (y0, y1) = (l * b as f64 / nb as f64, l * (b + 1) as f64 / nb as f64);
                     join(
                         &mut boards,
-                        &soft_box(
-                            v3(0.0, y0, -0.03),
-                            v3(s.bay, y1, 0.0),
-                            0.008,
-                        ),
+                        &soft_box(v3(0.0, y0, -0.03), v3(s.bay, y1, 0.0), 0.003),
                     );
                 }
                 let boards = part_one(m, boards, Stuff::PaintedWood);
-                let mut lead =
-                    soft_box(v3(-0.02, -0.08, 0.0), v3(s.bay + 0.02, l + 0.08, 0.008), 0.002);
+                let mut lead = soft_box(
+                    v3(-0.02, -0.08, 0.0),
+                    v3(s.bay + 0.02, l + 0.08, 0.030),
+                    0.004,
+                );
                 let rolls = (s.bay / 0.7).round() as usize;
                 for r in 0..rolls {
                     let x = s.bay * (r as f64 + 0.5) / rolls as f64;
                     join(
                         &mut lead,
-                        &tube(&[v3(x, 0.0, 0.01), v3(x, l, 0.01)], 0.022, 6),
+                        &tube(&[v3(x, 0.0, 0.03), v3(x, l, 0.03)], 0.024, 6),
                     );
                 }
                 let lead = part_one(m, lead, Stuff::Lead);
@@ -1389,13 +1387,7 @@ pub fn lay_hall(m: &mut BuildingModel, s: &HallSpec) -> Result<HallFacts, IronEr
                 // just inside the first and last rib
                 let inset = if e == 0 { -a.chord } else { a.chord };
                 let fan = ((a.span / 2.2) as usize).clamp(8, 20) / 2 * 2;
-                f.glass_area += end_screen(
-                    m,
-                    &rib.outer,
-                    v3(x + inset, foot, zc),
-                    turn,
-                    fan,
-                );
+                f.glass_area += end_screen(m, &rib.outer, v3(x + inset, foot, zc), turn, fan);
             }
         }
     }
@@ -1481,17 +1473,37 @@ fn lantern(
     let mut l = PieceMesh::default();
     for i in 0..slats {
         let y = h * (i as f64 + 0.5) / slats as f64;
-        let mut b = soft_box(v3(0.05, -0.006, -0.075), v3(pitch - 0.05, 0.006, 0.075), 0.002);
+        let mut b = soft_box(
+            v3(0.05, -0.006, -0.075),
+            v3(pitch - 0.05, 0.006, 0.075),
+            0.002,
+        );
         let t = DMat3::from_rotation_x(0.7);
         for v in &mut b.vertices {
             v.pos = (t * DVec3::from(v.pos.map(f64::from)) + DVec3::Y * y)
                 .as_vec3()
                 .to_array();
-            v.normal = (t * DVec3::from(v.normal.map(f64::from))).as_vec3().to_array();
+            v.normal = (t * DVec3::from(v.normal.map(f64::from)))
+                .as_vec3()
+                .to_array();
         }
         join(&mut l, &b);
     }
-    let louvre = part_one(m, l, Stuff::PaintedWood);
+    let shut = soft_box(v3(0.05, 0.0, -0.05), v3(pitch - 0.05, h, 0.05), 0.002);
+    let louvre = part(
+        m,
+        vec![
+            PieceLod {
+                mesh: l,
+                min_px: 60.0,
+            },
+            PieceLod {
+                mesh: shut,
+                min_px: 0.0,
+            },
+        ],
+        Stuff::PaintedWood,
+    );
     let plate_ = part_one(
         m,
         soft_box(v3(0.0, -0.1, -0.09), v3(bay, 0.0, 0.09), 0.01),
@@ -1587,7 +1599,12 @@ pub fn half_dome(
         put(m, r, at, turn);
         for i in 0..ribs {
             // the pane in its own plane
-            let (a, b, c, d) = (point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1));
+            let (a, b, c, d) = (
+                point(i, j),
+                point(i + 1, j),
+                point(i + 1, j + 1),
+                point(i, j + 1),
+            );
             let x = (b - a).normalize_or(DVec3::X);
             let n = x
                 .cross((c + d) * 0.5 - (a + b) * 0.5)
