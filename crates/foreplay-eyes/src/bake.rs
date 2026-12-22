@@ -114,7 +114,8 @@ impl Eye {
         // The ball turns away from the light and into the socket toward the
         // corners; the upper lid and lashes shade the top of the eye.
         let round = 1.0 - 0.3 * smoothstep(0.5, 1.25, phi);
-        let lid = smoothstep(0.12, 0.55, d.y) * 0.5 + smoothstep(-0.2, -0.55, d.y) * 0.2;
+        let top = self.surface.lid_shadow_top;
+        let lid = smoothstep(top, top + 0.43, d.y) * 0.5 + smoothstep(-0.2, -0.55, d.y) * 0.2;
         sclera *= round * (1.0 - 0.6 * lid);
         let lid_occ = 1.0 - 0.6 * lid;
         if d.z < 0.0 || r > a.limbus_radius + a.limbus_width {
@@ -129,6 +130,14 @@ impl Eye {
             let rho = ((r - a.pupil_radius) / (lim - a.pupil_radius)).min(1.0);
             let s = self.iris.sample(rho, th);
             (s.albedo * s.shade * (0.45 + 0.55 * s.cavity) * (1.0 - 0.6 * lid), 0.35 + 0.35 * s.cavity, s.height)
+        };
+        // A small painted catchlight where the lid would hide the real one.
+        let inside = match self.surface.catchlight {
+            Some((cx, cy, cr)) if r < lim => {
+                let k = smoothstep(cr, cr * 0.45, (p.x - cx).hypot(p.y - cy));
+                inside.lerp(Vec3::splat(0.9), k)
+            }
+            _ => inside,
         };
         let ring = smoothstep(lim - 0.45, lim - 0.05, r) * smoothstep(lim + 0.45, lim, r);
         let edge = smoothstep(lim - 0.1, lim + 0.5, r);
