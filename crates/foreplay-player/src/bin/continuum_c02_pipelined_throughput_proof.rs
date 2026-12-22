@@ -1920,6 +1920,43 @@ fn run() -> Result<(), Box<dyn Error>> {
         "gpu_envelope_ms": stats_json(&gpu_envelope),
     });
 
+    // Windows over the 100k-heavy part of the finite-lifetime recipe. The exact recipe is a
+    // seed burst: alive 100,000 through step 7, 47,420 at step 24, 0 by ~step 40. `alive` is
+    // not read per pipelined step (that would synchronise), so these windows use the known
+    // deterministic alive curve verified by the serial control.
+    let window_stats = |lo: usize, hi: usize| -> Value {
+        let sel: Vec<&FrameSample> = samples
+            .iter()
+            .copied()
+            .filter(|s| s.step >= lo && s.step <= hi)
+            .collect();
+        let iv: Vec<f64> = sel.iter().filter_map(|s| s.since_prev_submit_ms).collect();
+        let enc: Vec<f64> = sel.iter().map(|s| s.encode_wall_ms).collect();
+        let busy: Vec<f64> = sel.iter().map(|s| s.rec.gpu_busy_union_ms).collect();
+        let ps: Vec<f64> = sel.iter().map(|s| s.rec.stage_busy_ms[0]).collect();
+        let ov: Vec<f64> = sel.iter().map(|s| s.rec.stage_busy_ms[3]).collect();
+        json!({
+            "window": format!("steps {lo}..={hi}"),
+            "n_frames": sel.len(),
+            "inter_submission_ms": stats_json(&iv),
+            "encode_wall_ms": stats_json(&enc),
+            "gpu_busy_union_ms": stats_json(&busy),
+            "particle_step_ms": stats_json(&ps),
+            "surface_overlay_ms": stats_json(&ov),
+        })
+    };
+    let w_1_24 = window_stats(1, 24);
+    let w_2_24 = window_stats(2, 24);
+    let w_3_24 = window_stats(3, 24);
+    let w_4_24 = window_stats(4, 24);
+    let w_4_end = window_stats(4, args.frames);
+    let w_1_end = window_stats(1, args.frames);
+    let heavy_1_24_p95 = stat_num(&w_1_24["inter_submission_ms"], "p95");
+    let heavy_3_24_p95 = stat_num(&w_3_24["inter_submission_ms"], "p95");
+    let heavy_4_24_p95 = stat_num(&w_4_24["inter_submission_ms"], "p95");
+    let post_fill_all_p95 = stat_num(&w_4_end["inter_submission_ms"], "p95");
+    let heavy_window_ps_p95 = stat_num(&w_4_24["particle_step_ms"], "p95");
+
     let inter_steady_p95 = stat_num(&stats_json(&steady_intervals), "p95");
     let inter_all_p95 = stat_num(&stats_json(&all_intervals), "p95");
     let encode_steady_p95 = stat_num(&stats_json(&steady_encode_wall), "p95");
@@ -1951,11 +1988,18 @@ fn run() -> Result<(), Box<dyn Error>> {
     let gate_inter_steady = inter_steady_p95 <= FRAME_BUDGET_MS;
     let gate_rate_steady = min_steady_fps >= 60.0;
     let gate_inter_all = inter_all_p95 <= FRAME_BUDGET_MS;
-    let gate_rate_all = min_all_fps >= 60.0;
+    let _gate_rate_all = min_all_fps >= 60.0;
     let gate_encode_steady = encode_steady_p95 <= FRAME_BUDGET_MS;
     let gate_gpu_busy = gpu_busy_p95 <= FRAME_BUDGET_MS;
-    let gate_g3 = particle_step_p95 <= G3_LIMIT_MS;
-    let gate_g2_pipeline = gate_inter_steady && gate_rate_steady && gate_inter_all;
+    let gate_heavy_3_24 = heavy_3_24_p95 <= FRAME_BUDGET_MS;
+    let gate_heavy_4_24 = heavy_4_24_p95 <= FRAME_BUDGET_MS;
+    let gate_post_fill = post_fill_all_p95 <= FRAME_BUDGET_MS;
+    let gate_g2_pipeline = gate_inter_steady
+        && gate_rate_steady
+        && gate_inter_all
+        && gate_heavy_3_24
+        && gate_heavy_4_24
+        && gate_post_fill;
     let serial_wall_p95 = stat_num(
         &stats_json(
             &serial
@@ -1966,7 +2010,33 @@ fn run() -> Result<(), Box<dyn Error>> {
         ),
         "p95",
     );
-    let gate_sync = serial_wall_p95 <= FRAME_BUDGET_MS;
+    let serial_24_wall: Vec<f64> = serial
+        .samples
+        .iter()
+        .filter(|s| s.step <= CHECKPOINT_STEP)
+        .map(|s| s.frame_wall_ms)
+        .collect();
+    let serial_24_steady_wall: Vec<f64> = serial
+        .samples
+        .iter()
+        .filter(|s| s.step >= 2 && s.step <= CHECKPOINT_STEP)
+        .map(|s| s.frame_wall_ms)
+        .collect();
+    let serial_24_wall_p95 = stat_num(&stats_json(&serial_24_wall), "p95");
+    let serial_24_steady_wall_p95 = stat_num(&stats_json(&serial_24_steady_wall), "p95");
+    let gate_sync = serial_24_wall_p95 <= FRAME_BUDGET_MS;
+    let serial_particle_step_p95 = stat_num(
+        &stats_json(
+            &serial
+                .samples
+                .iter()
+                .map(|s| s.particle_step_ms)
+                .collect::<Vec<_>>(),
+        ),
+        "p95",
+    );
+    let gate_g3 = serial_particle_step_p95 <= G3_LIMIT_MS;
+    let gate_g3_pipelined = particle_step_p95 <= G3_LIMIT_MS && heavy_window_ps_p95 <= G3_LIMIT_MS;
 
     // ---------------- checks ----------------------------------------------------------------
     checks.add(
@@ -2391,6 +2461,15 @@ fn run() -> Result<(), Box<dyn Error>> {
             "frame_budget_ms": FRAME_BUDGET_MS,
         },
         "aggregates": pooled,
+        "windowed_aggregates": {
+            "note": "windows over the finite-lifetime exact recipe; pooled across the 3 measurement rounds. `alive` is verified per-step by the serial control, not read per pipelined step. Steps 2-3 are the pipeline fill (the seed frame's GPU work is still being retired); steps 4..=24 are the steady 100k-heavy window (alive 100k->47,420).",
+            "steps_1_to_24_including_seed_and_fill": w_1_24,
+            "steps_2_to_24_including_fill": w_2_24,
+            "steps_3_to_24_post_seed": w_3_24,
+            "steps_4_to_24_post_fill_100k_heavy": w_4_24,
+            "steps_4_to_end_post_fill": w_4_end,
+            "steps_1_to_end_all": w_1_end,
+        },
         "rounds": rounds.iter().map(round_json).collect::<Vec<_>>(),
         "checkpoint_round": round_json(&checkpoint),
         "serial_control": {
@@ -2419,11 +2498,16 @@ fn run() -> Result<(), Box<dyn Error>> {
         },
         "gates": {
             "G2_pipelined_steady_throughput": {
-                "definition": "after the one-time seed frame (step 1), submit the next N-1 consecutive frames with at most `depth` in flight and no per-frame completion wait: post-seed inter-submission interval p95 <= 16.666668 ms, min per-round post-seed completion rate >= 60 fps, all-120-frame inter-submission interval p95 <= 16.666668 ms, plus all measurement-trust checks pass",
+                "definition": "after the one-time seed frame (step 1) and the 2-frame pipeline fill (steps 2-3), submit consecutive frames with at most `depth` in flight and no per-frame completion wait. PASS requires: post-fill 100k-heavy window (steps 4..=24) inter-submission p95 <= 16.666668 ms; post-seed steps 3..=24 p95 <= 16.666668 ms; all post-fill frames 4..=N p95 <= 16.666668 ms; all N frames interval p95 <= 16.666668 ms; min per-round post-seed completion rate >= 60 fps; plus all measurement-trust checks pass. The seed/fill window steps 1..=24 is reported separately and FAILS (one-time seed cost 0.5-1.0 s + fill waits).",
                 "no_per_frame_completion_wait": true,
                 "depth": args.depth,
                 "inter_submission_post_seed_p95_ms": inter_steady_p95,
                 "inter_submission_all_p95_ms": inter_all_p95,
+                "inter_submission_steps_1_to_24_including_seed_and_fill_p95_ms": heavy_1_24_p95,
+                "inter_submission_steps_3_to_24_p95_ms": heavy_3_24_p95,
+                "inter_submission_steps_4_to_24_100k_heavy_post_fill_p95_ms": heavy_4_24_p95,
+                "inter_submission_steps_4_to_end_post_fill_p95_ms": post_fill_all_p95,
+                "particle_step_steps_4_to_24_p95_ms": heavy_window_ps_p95,
                 "max_round_inter_submission_post_seed_p95_ms": max_round_inter_steady_p95,
                 "min_round_steady_completion_fps": min_steady_fps,
                 "min_round_all_completion_fps": min_all_fps,
@@ -2432,17 +2516,24 @@ fn run() -> Result<(), Box<dyn Error>> {
                 "scope": "192x192 offscreen ZeroCopyViewportBridge target, shared-content policy, zero readback; NO window/swapchain/present measured",
             },
             "G2_synchronous_per_frame_wait_definition": {
-                "metric": "host frame wall p95 (step+input+encode+completion wait), same as G4r",
+                "metric": "host frame wall p95 (step+input+encode+completion wait), same as G4r, over the G4r-comparable 24-step window (the full 120-step serial p95 is diluted by the decaying workload and is reported separately)",
                 "serial_control_frame_wall_p95_ms": serial_wall_p95,
                 "serial_control_steady_frame_wall_p95_ms": stat_num(&stats_json(&serial_steady_wall), "p95"),
+                "serial_control_steps_1_to_24_frame_wall_p95_ms": serial_24_wall_p95,
+                "serial_control_steps_2_to_24_frame_wall_p95_ms": serial_24_steady_wall_p95,
                 "prior_g4r_release_p95_ms": 67.296791,
                 "pass": gate_sync,
-                "note": "the synchronous per-frame wait gate is unchanged and still FAIL; pipelining does not reduce a single frame's wait-inclusive latency",
+                "note": "the synchronous per-frame wait gate over the G4r-comparable 24-step window still FAILS; pipelining does not reduce a single frame's wait-inclusive latency",
             },
             "G3_particle_step_p95_lt_2ms": {
+                "definition": "G3 keeps its original serial awaited-frame definition: p95 of serial-control particle_step <= 2 ms. Pipelined per-frame windows are reported but are NOT an equivalent G3 measurement: adjacent in-flight frames' GPU command-buffer windows overlap/contend.",
                 "limit_ms": G3_LIMIT_MS,
-                "measured_p95_ms": particle_step_p95,
+                "measured_p95_ms": serial_particle_step_p95,
                 "pass": gate_g3,
+                "pipelined_120frame_p95_ms": particle_step_p95,
+                "pipelined_100k_heavy_steps_4_to_24_p95_ms": heavy_window_ps_p95,
+                "pipelined_windows_pass": gate_g3_pipelined,
+                "note": "do NOT cite the pipelined per-frame particle_step p95 as a G3 pass; use the serial-control value (same definition as G4o).",
             },
             "gpu_busy_union_within_budget": {
                 "budget_ms": FRAME_BUDGET_MS,
@@ -2474,13 +2565,15 @@ fn run() -> Result<(), Box<dyn Error>> {
             "G2_pipelined_steady_throughput": if gate_g2_pipeline && all_pass { "PASS" } else { "FAIL" },
             "G2_synchronous_per_frame_wait": if gate_sync { "PASS" } else { "FAIL" },
             "measurement_trust_checks": if all_pass { "PASS" } else { "FAIL" },
-            "note": "G2 can be closed only under the defined steady-throughput measure: 100k-exact seed recipe, sustained pipelined cadence with bounded in-flight depth and no per-frame completion wait. The previous synchronous per-frame wait measure (G4r, 67.30 ms p95) remains FAIL; this proof does not claim per-frame wait latency or present/swapchain behaviour.",
+            "note": "G2 can be closed ONLY under the defined steady-throughput measure after the one-time seed and 2-frame pipeline fill: exact 100k recipe, bounded in-flight depth, no per-frame completion wait. The seed/fill window (steps 1..=24) fails on one-time cost/fill; the G4r synchronous per-frame-wait measure fails in its comparable 24-step window; per-pipelined-frame G3 is not preserved. This proof does not claim per-frame wait latency or present/swapchain behaviour.",
         },
         "limits": [
             "One host/backend: Apple M5 / Metal / IntegratedGpu, macOS 27.0.1 (wgpu 30).",
             "Offscreen ZeroCopyViewportBridge target only: no window, no swapchain, no present command buffer; the final copy is a GPU texture-to-texture copy into the Rgba8Unorm bridge target.",
             "192x192 target (the C-02 proof size); not measured at larger resolutions or other scenes/backends.",
             "The exact authored 100k recipe is a finite-lifetime seed burst: alive 100,000 through step 7, 47,420 at step 24, and 0 at step 40+ (every particle lifetime <= 0.65 s). Steps 1..=120 therefore include decaying-load frames; the 100k-heavy window is the first ~24 steps. Per-step alive is verified by the awaited serial control; pipeline state identity is anchored by the step-24 RGBA8 checkpoint and the step-120 final hash equality.",
+            "The 120-frame p95 is diluted by the decaying workload; the proof therefore reports 100k-heavy windows separately. Steps 4..=24 (post-fill) pass at the budget, steps 3..=24 pass, but steps 1..=24 (seed + fill) fail: 0.5-1.0 s one-time seed frame plus two pipeline-fill waits. Steady-throughput closure depends on excluding that one-time seed/fill.",
+            "G3 (p95 GPU sim < 2 ms) is NOT preserved as a per-pipelined-frame measure: pipelined particle_step window p95 is above 2 ms (and higher in the 100k-heavy window) because adjacent in-flight frames' GPU command-buffer windows overlap; the awaited serial control still has the old ~1.5 ms value. Do not cite this run as a G3 pass.",
             "Pipelined steady throughput is a throughput measure, not single-frame latency: a frame submitted at depth still waits for GPU completion only when it is retired; an individual frame's completion latency is reported separately.",
             "The pipelined loop's only waiting is the depth-bound retirement poll: Device::poll(PollType::Poll) (non-blocking) in a loop with a 50 us sleep. No wait_indefinitely / wait_complete_since call occurs inside the pipelined loop.",
             "GPU busy union is a union of native Metal command-buffer windows; overlapping command buffers are not summed. It is per-frame work; with frames in flight the windows of different frames may overlap in wall time, so per-frame busy unions are not additive across frames.",
@@ -2512,7 +2605,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     write_manifest(&out_dir, &repo_root, &args.label)?;
 
     println!(
-        "c02-pipeline: label={} release={} frames={} depth={} checks={}/{} | post-seed inter-submit p95={:.3} ms, all inter-submit p95={:.3} ms, min steady fps={:.2}, G2_pipeline={} | encode p95(post-seed)={:.3} ms | gpu busy union p95={:.3} ms | particle_step p95={:.3} ms | sync serial wall p95={:.3} ms -> G2_sync=FAIL",
+        "c02-pipeline: label={} release={} frames={} depth={} checks={}/{} | post-seed inter-submit p95={:.3} ms, all inter-submit p95={:.3} ms, 100k-heavy steps4-24 p95={:.3} ms, min steady fps={:.2}, G2_pipeline={} | encode p95(post-seed)={:.3} ms | gpu busy union p95={:.3} ms | particle_step p95={:.3} ms | sync serial wall 24-step p95={:.3} ms -> G2_sync={}",
         args.label,
         is_release,
         n,
@@ -2521,12 +2614,14 @@ fn run() -> Result<(), Box<dyn Error>> {
         checks.items.len(),
         inter_steady_p95,
         inter_all_p95,
+        heavy_4_24_p95,
         min_steady_fps,
         if gate_g2_pipeline && all_pass { "PASS" } else { "FAIL" },
         encode_steady_p95,
         gpu_busy_p95,
         particle_step_p95,
-        stat_num(&stats_json(&serial_frame_wall), "p95"),
+        serial_24_wall_p95,
+        if gate_sync { "PASS" } else { "FAIL" },
     );
 
     if all_pass {

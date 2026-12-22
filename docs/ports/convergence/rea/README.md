@@ -1,36 +1,34 @@
-# Continuum / Tessera / MatSynth — REA evidence ledger (Wave J-M refresh)
+# Continuum / Tessera / MatSynth — REA evidence ledger (Wave N-O refresh)
 
 **Snapshot date:** 2026-12-22
-**Pinned source commit:** `4e4511ca39d354d751d2acaa76c949367cc29003` (`4e4511ca`, current clean HEAD at snapshot; includes the Wave M closure commit `633317bd`)
+**Pinned source commit:** `63705c68df4c2864f20d8618f743ce6a3944700f` (`63705c68`, current HEAD at snapshot; includes the Wave O closure commit `8b6231f8` and Round 81, 13 commits after the prior pin `4e4511ca`)
 **Mode:** ENGINE R&D / Track X convergence
 **Authorities:** [completion report](../../../design/continuum-tessera-rea-completion-report.md) ·
 [next-wave brief](../../../design/continuum-tessera-next-wave-brief.md) ·
 [closure board](../../../design/continuum-tessera-closure-board.md)
 
-This is the Wave J-M refresh of the ledger for closure-board gaps **G5** (no REA evidence
+This is the Wave N-O refresh of the ledger for closure-board gaps **G5** (no REA evidence
 ledger or recorded source manifest) and **G6** (no enforced CI/GPU/perf gate). It re-pins the
-Wave H/I snapshot from `4f881f9a` to the current HEAD `4e4511ca`, re-reads every commit-pinned
-source and target, and adds the Wave J-M evidence: hardware `RenderPass`, GPU-originated page
-faults, indirect hierarchy dispatch, the GPU-driven editor main view, native Metal timing,
-Hi-Z occlusion (culler and view), the 1M view and its persistent scene node, the C-02 closure
-dossier, cascade unified pixels, exact-production C-02 timing, the readback-free frame path,
-the particle-step optimization (**G3 now PASS, G2 still FAIL**), the persistent Continuum scene
-node, shared-content zero-copy parity and the T-01 closure audit.
+Wave J-M snapshot from `4e4511ca` to current HEAD `63705c68`, re-reads every commit-pinned
+source and target, and adds the Wave N/O evidence: the T-01 gap fixes (dispatch count 13,
+same-view IoU, release per-view host timing, authored beech-2 GLB hero), the Wave N release
+60 Hz measurement (G2 still FAIL), the Wave O pipelined throughput proof (4 repeats, 1 PASS /
+3 FAIL), the Wave O second-backend probe (no cross-backend frame) and refreshed T-01/C-02
+remaining-gap records.
 
 It is still **not** the full UE source-boundary disposition, not an exported REA Evidence bundle,
 and not proof that Tessera or Continuum is live, complete or superseding.
 
-Snapshot counts: **114 claim records, 314 source citations, 16 unknowns (10 open, 3 blocked,
-3 resolved), 6 owners and 63 gates**. Claims by status: **open 14, partial 33, unknown 2,
-superseded 31, verified 34, closed 0**. Authority: observed 96, derived 17, inferred 1.
+Snapshot counts: **121 claim records, 353 source citations, 16 unknowns (10 open, 3 blocked,
+3 resolved), 6 owners and 69 gates**. Claims by status: **open 14, partial 36, unknown 2,
+superseded 35, verified 34, closed 0**. Authority: observed 103, derived 17, inferred 1.
 
-**Snapshot caveat.** `4e4511ca` is current HEAD at snapshot time (Round 70) and contains the
-Wave M closure commit `633317bd`; every commit-pinned source and target is read with
-`git show 4e4511ca:<path>`. The working tree was **not clean** at snapshot time (concurrent
-Round 68-70 and Wave N work-in-progress edits existed; `manifest.pin` records this and
-`dirty_source_paths`). The refreshed ledger files themselves are uncommitted worktree files and
-are cited only through the worktree-pinned ledger README source `REA-S-0118`. The Wave N plan
-rows now present at the end of the closure board are plan text, not cited as evidence.
+**Snapshot caveat.** `63705c68` is current HEAD at snapshot time (includes the Wave O closure commit and Round 81). Every
+commit-pinned source and target is read with `git show 63705c68:<path>`. The working tree was
+**not clean** at snapshot time (concurrent Round 71-81 and Wave P edits existed;
+`manifest.pin` records this and `dirty_source_paths`). The refreshed ledger files themselves
+are uncommitted worktree files and are cited only through the worktree-pinned ledger README
+source `REA-S-0118`. The Wave P plan rows now present on the closure board are plan text only and are not cited as evidence.
 
 ## What "verified" means in this snapshot (read this first)
 
@@ -76,16 +74,16 @@ Wave C-I proof claims are joined by 15 true Wave J-M receipt-backed, hardware-ga
 
 Each meets the schema's `verified` rule: observed authority, low uncertainty, a passing
 runtime/perf/visual gate with a named hardware adapter and no open high/critical unknown attached
-to that claim. They do **not** close a closure-board row. **No claim is `closed`.** In particular
-`REA-E-0102` (C-02 dossier, 3 PASS / 4 PARTIAL), `REA-E-0106` (exact timing, G3 FAIL / G2 FAIL),
-`REA-E-0111` (T-01 audit, 7 PASS / 3 PARTIAL / 3 NOT_MEASURED), `REA-E-0112` (this refresh) and
-the two open remaining-gap records `REA-E-0113` (T-01) and `REA-E-0114` (C-02) are not verified
-closure claims. The T-01/T-A and C-02 open gap records still carry the high-severity unknowns
+to that claim. They do **not** close a closure-board row. **No claim is `closed`.** The Wave N/O
+records `REA-E-0115` (T-01 gap fixes), `REA-E-0116` (release 60 Hz), `REA-E-0117` (pipelined
+throughput), `REA-E-0118` (second-backend probe), `REA-E-0119` (this refresh) and the open
+remaining-gap records `REA-E-0120` (T-01) and `REA-E-0121` (C-02) are `partial`/`open` or
+`superseded`, not verified. The T-01/C-02 open gap records still carry the high-severity unknowns
 `REA-U-0002` (T-01), `REA-U-0012` (C-02) and the blocked `REA-U-0016` (real window capture).
 
-The Wave J-M proof gates `REA-G-0045`…`0063` are local gates backed by receipts at the pin.
-They are not CI jobs: the convergence workflow runs Python ledger checks and one path-filtered
-CPU Cargo job, and has never run on GitHub Actions.
+The Wave J-M proof gates `REA-G-0045`…`0063` and the Wave N/O gates `REA-G-0064`…`0069` are local
+gates backed by receipts at the pin. They are not CI jobs: the convergence workflow runs Python
+ledger checks and one path-filtered CPU Cargo job, and has never run on GitHub Actions.
 
 ## Files
 
@@ -93,47 +91,102 @@ CPU Cargo job, and has never run on GitHub Actions.
 |---|---|
 | [manifest.json](manifest.json) | Versioned manifest: pin, file SHA-256s/counts, coverage floor, required gates, CI wiring. |
 | [schema.json](schema.json) | Ledger-local JSON Schema for every record and the manifest (draft 2020-12 subset). |
-| [sources.json](sources.json) | 314 `REA-S-…` citations: repo path + line range + whole-file and excerpt SHA-256, or an unfetched URL reference. |
-| [claims.json](claims.json) | 114 `REA-E-…` evidence/claim records, status/uncertainty, links, closure gate and target file hash. |
+| [sources.json](sources.json) | 353 `REA-S-…` citations: repo path + line range + whole-file and excerpt SHA-256, or an unfetched URL reference. |
+| [claims.json](claims.json) | 121 `REA-E-…` evidence/claim records, status/uncertainty, links, closure gate and target file hash. |
 | [unknowns.json](unknowns.json) | 16 `REA-U-…` unknowns, severity, next probe and resolution. |
 | [owners.json](owners.json) | 6 `REA-O-…` owners / lanes. |
-| [gates.json](gates.json) | 63 `REA-G-…` gates: 58 pass, 1 failed timing gate, 3 GPU gates `skipped-unavailable`, 1 CI record `not-run`. |
+| [gates.json](gates.json) | 69 `REA-G-…` gates: 63 pass, 2 fail, 3 GPU gates `skipped-unavailable`, 1 CI record `not-run`. |
 | [gate_wrapper.py](gate_wrapper.py) | Small stdlib wrapper: runs the validator and emits a deterministic JSON receipt. |
 | [test_ledger_validator.py](test_ledger_validator.py) | 16 standalone tests for the validator (stdlib `unittest`). |
 | [verify_rea_evidence_ledger.py](../../../../scripts/verify_rea_evidence_ledger.py) | Fail-closed stdlib validator. |
 | [convergence-gates.yml](../../../../.github/workflows/convergence-gates.yml) | Required-check candidate workflow: validator, self-tests, wrapper, receipt artifact, path-filtered `cargo-foreplay-ir-tests`, `gpu-gate-guard` skipped-unavailable. No GPU job. |
 
-## Wave J-M refresh: what changed from the Wave H/I snapshot
+## Wave N-O refresh: what changed from the Wave J-M snapshot
 
-- **Pin migrated** `4f881f9a` → `4e4511ca` (current HEAD at snapshot; includes Wave M closure
-  `633317bd`). All commit-pinned sources were re-read at the new pin: **79 source entries
-  changed whole-file SHA-256**, **38 source excerpt ranges were re-pointed** (12 manual
-  non-exact moves), and **22 of the 93 old claim targets changed hash** (5 line ranges moved).
-  Every one of the old targets was re-hashed from the pinned commit.
-- **62 new source citations** (`REA-S-0253`…`0314`): closure-board Wave J/K/L/M outcome rows, all
-  18 Wave J-M proof READMEs, focused receipt/gate-table anchors, and code anchors for the new
-  RenderPass, page-fault kernel, indirect/Hi-Z culling, editor view, native timing, readback-free
-  runtime, scene node, particle-step and parity paths.
-- **21 new claim records** `REA-E-0094`…`0114`: 18 Wave J-M proof claims (15 verified,
-  proof-scoped), this ledger refresh, and two open remaining-gap records for T-01 and C-02.
-- **19 new gate records** `REA-G-0045`…`0063`: one pass runtime/perf gate per proof whose
-  receipt passed, plus the C-02 dossier verifier, the T-01 audit verifier and the 16-test
-  validator self-test gate. Gates 58 pass / 1 fail / 3 skipped-unavailable / 1 not-run overall.
-- **Three claims were superseded**: `REA-E-0089` → `0112` (this refresh),
-  `REA-E-0090` → `0113` (T-01 gap), `REA-E-0091` → `0114` (C-02 gap). Old claim IDs are not
-  renumbered.
-- **Unknowns updated**: `REA-U-0002` (T-01) and `REA-U-0012` (C-02) reworded to the Wave M state
-  with new claim links; `REA-U-0016` (blocked real-window capture) notes the T-01 audit
-  reconfirmed it; `REA-U-0009`/`REA-U-0011` carry the refresh record. Active unknowns: **13**
-  (10 open + 3 blocked); total 16.
-- **Manifest** pin/scope/authority/floors/file hashes are recomputed. The worktree was dirty
-  (concurrent edits) so `worktree_clean_at_snapshot=false`, and `dirty_source_paths` lists the
-  observed paths; no concurrent uncommitted material is cited.
-- **No row closed.** T-01 is NOT CLOSED (7 PASS / 3 PARTIAL / 3 NOT_MEASURED), C-02 is NOT
-  CLOSED (G3 now PASS, G2 still FAIL; the Wave K dossier was not re-scored after Wave M),
+- **Pin migrated** `4e4511ca` → `63705c68` (current HEAD at snapshot; includes Wave O closure `8b6231f8`). All
+  commit-pinned sources were re-read at the new pin: **67 source entries changed whole-file
+  SHA-256**, **59 excerpt anchors matched at the same lines**, **6 were remapped by exact text**
+  (`REA-S-0104`, `0149`, `0150`, `0193`, `0217`, `0305`) and **2 were re-anchored**
+  (`REA-S-0034` gpu_particles_advanced upload branch, `REA-S-0105` unified_pipeline resident
+  consumer) after the Wave N edits. **22 claim targets changed hash** and **1 target range moved**
+  (`REA-E-0015`). Every old target was re-hashed from the pinned commit. After the Wave O commit `8b6231f8` moved to HEAD `63705c68`, only the closure board changed among cited files: 19 closure-board sources and 7 closure-board targets were re-hashed at identical line anchors.
+- **39 new source citations** (`REA-S-0315`…`0353`): closure-board Wave N/O outcome rows and
+  plan row, the four Wave N/O proof READMEs, focused receipt/gate-table anchors (including the
+  three Wave O repeat receipts), and code anchors for the dispatch formula, authored-GLB loader,
+  seed-payload omission, fail-closed seedless check, capacity-aware draw count, proof binaries,
+  the gap-fix verifier and the second-backend probe.
+- **7 new claim records** `REA-E-0115`…`0121`: four Wave N/O result claims, this ledger refresh,
+  and two open remaining-gap records for T-01 and C-02.
+- **6 new gate records** `REA-G-0064`…`0069`: T-01 gap-fix proof (runtime pass, Apple M5 Metal),
+  T-01 gap-fix verifier (test pass), release 60 Hz proof (runtime pass), pipelined throughput
+  proof (runtime pass), second-backend probe (runtime fail: no cross-backend frame), and the
+  16-test validator self-test gate. Gates: **63 pass / 2 fail / 3 skipped-unavailable / 1 not-run**.
+- **Four claims were superseded**: `REA-E-0111` → `0115` (Wave M clause verdicts, by the Wave N
+  gap-fix claim), `REA-E-0112` → `0119` (this refresh), `REA-E-0113` → `0120` (T-01 gap),
+  `REA-E-0114` → `0121` (C-02 gap). Old claim IDs are not renumbered.
+- **Unknowns updated**: `REA-U-0002` (T-01), `REA-U-0012` (C-02) and `REA-U-0016` (blocked real
+  window capture) are reworded to the Wave O state; `REA-U-0009`/`REA-U-0011` carry the refresh
+  record. Active unknowns: **13** (10 open + 3 blocked); total 16. No unknown was resolved.
+- **Manifest** pin/scope/file hashes are recomputed. The worktree was dirty at snapshot time, so
+  `worktree_clean_at_snapshot=false`, and `dirty_source_paths` lists the observed paths; no
+  concurrent uncommitted material is cited.
+- **No row closed.** T-01 is NOT CLOSED (11 PASS / 0 PARTIAL / 2 NOT_MEASURED), C-02 is NOT
+  CLOSED (G3 PASS on the serial definition, G2 still FAIL, pipelined G2-P 1 PASS / 3 FAIL),
   MatSynth gaps are unchanged, and T-A still refers only to the Wave E capture scope.
 
-## What the Wave J-M evidence adds (summary)
+## Wave N/O evidence added (summary)
+
+- **Wave N G3z T-01 gap fixes (Apple M5 Metal, release)**: dispatch total corrected to **13**
+  compute dispatches/frame = 4 cull + 3 single-workgroup prepare + produce 1 + clear 1 + indirect
+  raster 1 + finalize 1 + indirect HW fallback 1 + shade 1 (+1 composite); receipt reports 13,
+  source formula fixed, old Wave M receipts frozen at 10. New same-view real-editor-UI pair
+  (legacy `LitPbrAgx` default RT-Shadows tier, then GPU-driven; same persistent 1M node / camera
+  / tick): coverage **IoU 0.999967771**, both 31,027 / only-legacy 1 / only-GPU 0; whole-frame
+  pixel diff 144,000/144,000 (different shading colours). Release per-view host-wall timing at
+  512×300: GPU-driven presenting **p95 11.810 ms** vs legacy `UnifiedSceneRenderer` p95
+  **92.757 ms**; 48-frame blocks identical RGBA SHA-256; host wall only, no GPU timestamps.
+  Authored **beech-2.glb** (5,708 tris / 6,837 verts, 3 primitives) through a persistent
+  `MeshInstance3D` `tessera_authored_glb_path` node: 345 DAG clusters, 87 selected, 9,035
+  covered px, 2 builds total. Limits: one static merged mesh (not a 1M-class hero or multi-mesh
+  hierarchy), headless offscreen only, no second backend. **Flagged source inconsistency**:
+  `tessera-t01-gap-fixes-v1/gates.json` overall.summary carries stale
+  "1.945 ms vs 175.215 ms" numbers while the receipt, the T01-11 clause and the README agree on
+  11.810 / 92.757 ms; the ledger follows the receipt and records the stale text.
+- **Wave N G4r C-02 release 60 Hz**: fresh release exact-production 100k run via the persistent
+  `ContinuumEffect3D` node, zero-copy shared-content policy, 192×192 offscreen, 3×24 steps,
+  **22/22 checks**, no per-frame readback. **G2 FAIL**: wait-inclusive frame wall p50 10.174 /
+  **p95 67.297 ms** vs 16.667 budget (before 81.050). CPU encode p50 4.191 / p95 **11.808 ms**
+  and GPU busy union p95 **8.354 ms** are inside budget; blocker is the GPU completion-wait tail
+  / idle envelope (host load 31-36). **G3 PASS** particle_step p95 1.783 ms. Alive 100k→47,420,
+  RGBA checkpoints match G4q shared content. CPU hotspot fixed: seed payload only on the first
+  frame then header-only (19.2 MB clone eliminated); resident non-seed steps skip the 12.8 MB
+  trail-ring scratch copy / event clear; capacity-aware resident draw count; seedless seeding
+  fails closed. Release player tests: 10 pass + 3 fail on pre-existing debug seed-hash constants;
+  debug rerun 13 pass.
+- **Wave O G4s C-02 pipelined throughput**: release, depth 2, 3×120 frames per repeat, **4
+  repeats**. **G2 NOT CLOSED — G2-P 1 PASS / 3 FAIL**. Repeat A: post-seed inter-submit p95
+  11.848 ms, heavy steps 4-24 12.305 ms, min steady 143.29 fps, PASS. B/C/D fail (post-seed p95
+  59.82 / 38.91 / 16.86 ms; heavy 41.23 / 17.64 / 43.89 ms). The schedule is genuinely
+  non-blocking (`in_flight {1:1, 2:119}`, up to 98 incomplete CBs after submit, same-queue step
+  seq < overlay seq, 0 map probes, post-seed 0 uploads/allocs, hashes/alive correct); GPU busy
+  union p95 5.3-7.6 ms all repeats; failed repeats are CPU encode stalls under host load. The
+  synchronous 24-step control fails all repeats (31.28 / 31.71 / 23.07 / 45.19 ms). Serial G3
+  passes (1.456 / 1.388 / 1.520 / 1.458 ms); pipelined per-command-buffer G3 is not equivalent.
+  24/24 checks every repeat. The finite-lifetime exact recipe decays to 0 alive by ~step 40, so
+  the 120-frame p95 is diluted; no sustained 100k-alive workload. Repeat A's older sync-gate
+  field was computed on the diluted window and is stale.
+- **Wave O G3aa second-backend probe**: **no second-backend GPU-driven Tessera frame**;
+  T01-13 remains NOT_MEASURED, `t01_closed=false`. Default wgpu build on Apple is Metal-only.
+  With `wgpu/vulkan-portability` + MoltenVK 1.4.2, the Apple M5/Vulkan/IntegratedGpu adapter
+  works and minimal compute/render readbacks match Metal SHA-256, but the 1M GPU-driven view
+  fails at `NaniteClusterHierarchyCullerGpu::new` (MoltenVK MSL compile: undeclared
+  `gl_WorkGroupSize`, `spvArrayCopyFromConstantToThreadGroup`; device lost, then create_buffer
+  panic); the CPU-selected VisBuf fallback also fails (`float4[8]` MSL conversion). With
+  `wgpu/angle` + host-bundled ANGLE, GLES 3.0 is render-only (compute/storage limits 0; four
+  host bundles same). Metal 1M baseline reproduces G3n hashes. Vulkan via MoltenVK is still the
+  same Apple M5 hardware. No engine changes.
+
+## What the Wave J-M evidence added (historical summary)
 
 - **Wave J**: opt-in real graphics `RenderPass` + `draw_indirect` + vertex pulling for mode-2
   hw clusters (IoU 1.0 vs compute fallback); first GPU-originated page-miss request loop
@@ -161,25 +214,30 @@ CPU Cargo job, and has never run on GitHub Actions.
 
 ## Remaining gaps after this refresh
 
-- **T-01 (open, `REA-E-0113`, `REA-U-0002`)**: NOT CLOSED. The audit says PASS = real persistent
-  1M node in the editor view, GPU indirect dispatch, oracle agreement, steady no-readback/HAL
-  delta 0, visible pixels, validation clean, actual 1M source. PARTIAL = dispatch-count total
-  (actual **13 compute dispatches/frame**, receipts said 10; 4 cull + 3 prepare + produce +
-  clear + raster + finalize + HW fallback + shade), before/after (legacy-control pair, not
-  same-view off→on with equal config), perf (standalone benchmark only; no presented total-frame
-  p95). NOT_MEASURED = hero asset class, windowed/presented (console locked, **Occluded
-  479/479**; no zero-copy present route for the GPU-driven view), non-Apple backend. Every
-  receipt still records `t01_closed=false`.
-- **C-02 (open, `REA-E-0114`, `REA-U-0012`)**: NOT CLOSED. Exact-production **G3 now PASSES**
-  (particle_step p95 1.596292 ms, 20/20, final HDR identical), but **G2 still FAILS** (192×192
-  BlockingCapture wall p50 80.73 / p95 122.84 ms; no presented 60 Hz frame). Default SSGI/SSR
-  parity is not implemented (shared policy is opt-in), windowed/presented zero-copy at 100k,
-  cook/catalog consumer and cross-backend validation remain unproven. The Wave K gate table was
-  not re-scored after Wave L/M; do not quote its stale G3 PARTIAL as current.
+- **T-01 (open, `REA-E-0120`, `REA-U-0002`)**: NOT CLOSED after Wave N — **11 PASS / 0 PARTIAL
+  / 0 FAIL / 2 NOT_MEASURED**. The Wave N gap fixes supply: dispatch count 13, same-view pair
+  (IoU 0.999967771), per-view host-wall timing (11.810 vs 92.757 ms), authored beech-2 GLB
+  (5,708 tris, 9,035 px). NOT_MEASURED = on-screen presented/windowed frame (headless offscreen
+  UI only, console locked, no zero-copy present for the GPU-driven view) and non-Apple backend
+  (Wave O G3aa found no cross-backend frame). Scope is still one static merged GLB or procedural
+  sphere; no multi-mesh hero hierarchy, streaming/skinning or presented whole-frame p95. Every
+  receipt records `t01_closed=false`.
+- **C-02 (open, `REA-E-0121`, `REA-U-0012`)**: NOT CLOSED. Exact-production **G3 PASSES** on
+  the serial awaited definition (release particle_step p95 1.783 ms; Wave O serial control
+  1.456-1.458 ms), but **G2 still FAILS**: release frame wall p95 67.297 ms on the exact 100k
+  zero-copy/shared 192×192 path (22/22 checks) — CPU encode p95 11.808 ms and GPU busy union
+  p95 8.354 ms are inside budget, the residual is the GPU completion-wait tail / idle envelope
+  under host load. The Wave O pipelined depth-2 trial is genuinely non-blocking but G2-P is
+  **1 PASS / 3 FAIL** across 4 repeats; the synchronous 24-step control fails all repeats and
+  the 120-frame p95 is diluted by the decaying workload. Default SSGI/SSR parity is not
+  implemented (shared policy opt-in), windowed/presented zero-copy at 100k, cook/catalog
+  consumer and cross-backend validation remain unproven. Do not quote the stale Wave K dossier
+  G3 PARTIAL as current.
 - **Real eframe window (`REA-U-0016`)**: blocked by the locked macOS console; no presented
-  frame or screenshot, OS screencapture black.
+  frame or screenshot, OS screencapture black. Wave N G3z stayed headless offscreen and Wave O
+  G3aa did not attempt a presented frame.
 - **MatSynth gaps unchanged**: mip-tail production consumption, dense truth, relief parity
-  remain open (`REA-U-0013`…`0015`); no MatSynth evidence was added by Waves J-M.
+  remain open (`REA-U-0013`…`0015`); no MatSynth evidence was added by Waves N/O.
 - **No closure-board row is closed by this refresh**, and no scorecard row is flipped.
 
 ## ID namespace and provenance (important)
@@ -299,9 +357,9 @@ python3 docs/ports/convergence/rea/gate_wrapper.py --output /tmp/rea-gate-receip
 Recorded local result for this snapshot:
 
 ```text
-REA evidence ledger: OK (114 claims, 314 sources, 16 unknowns, 6 owners, 63 gates; verified=34; open unknowns=13; skipped gates=3; pin=4e4511c)
+REA evidence ledger: OK (121 claims, 353 sources, 16 unknowns, 6 owners, 69 gates; verified=34; open unknowns=13; skipped gates=3; pin=63705c6)
 Ran 16 tests ... OK
-gate_wrapper: exit 0, gpu_checks_executed=false, gpu_gate_pass_records=43, verified_claims=34, gate_status_counts={"fail":1,"not-run":1,"pass":58,"skipped-unavailable":3}
+gate_wrapper: exit 0, gpu_checks_executed=false, gpu_gate_pass_records=46, verified_claims=34, gate_status_counts={"fail":2,"not-run":1,"pass":63,"skipped-unavailable":3}
 ```
 
 The wrapper receipt is deterministic (sorted JSON, no timestamps/absolute paths) and includes the
@@ -336,7 +394,7 @@ this static check; the recorded proof gates are local receipts only.
 
 ## Coverage and what is deliberately not claimed
 
-Claims by family: ledger 9, tessera 38, continuum 32, verification 8, matsynth 23, foil 4.
+Claims by family: ledger 10, tessera 41, continuum 35, verification 8, matsynth 23, foil 4.
 
 The ledger covers these report rows: `T-01`, `T-02`, `T-03`, `C-01`, `C-02`, `C-11`, `C-12`, `C-18`,
 `P-01`, `P-03`, `P-05`, `P-08`, `M-01` … `M-06`, and closure-board gaps `G1`, `G2`, `G3`, `G4`, `G5`, `G6`, `G7`.
@@ -350,11 +408,13 @@ references (`REA-U-0010`). MatSynth parity, dense truth and production routes re
 `skipped-unavailable` records (`REA-U-0002`); verification receipt/CI gaps are open
 (`REA-U-0004`, `REA-U-0011`).
 
-**Explicitly not claimed at this pin:** T-01 closed; C-02 closed; an actual eframe-window
-zero-copy presented frame (blocked by the locked console); a 60 Hz frame budget; windowed or
-zero-copy presentation at 100k; hero asset class, multi-mesh or authored material/skinning in
-the GPU-driven view; a zero-copy present route for that view; non-Apple backend validation;
-default SSGI/SSR parity in zero-copy; a production cook/catalog/scene consumer beyond the
+**Explicitly not claimed at this pin:** T-01 closed; C-02 closed; a 60 Hz frame budget (release
+G2 FAIL, pipelined G2-P 1 PASS / 3 FAIL); a second-backend GPU-driven Tessera frame;
+an actual eframe-window zero-copy presented frame (blocked by the locked console); windowed or
+zero-copy presentation at 100k; hero asset class beyond one static beech-2 GLB merged into one
+DAG geometry (no multi-mesh hierarchy, authored material binding or skinning); a zero-copy
+present route for that view; non-Apple backend validation; default SSGI/SSR parity in zero-copy;
+a sustained 100k-alive workload; a production cook/catalog/scene consumer beyond the
 `ContinuumEffect3D` scene node; a production mip-tail sampler, gutter GPU/GI capture or mesh
 bake; UV assignment or per-triangle density; relief parity; T2/T4/AAA dense truth, an
 engine-renderer AO comparison or full plan-gate closure; a UE source boundary; or a GitHub

@@ -1,0 +1,75 @@
+{
+  "gate": "G5 \u2014 Groom / garment / cloth / material",
+  "round": 79,
+  "attempted_at_utc": "2026-12-22T12:26:07Z",
+  "recorded_at_utc": "2026-12-22T12:36:00Z",
+  "result": "fail",
+  "signed": false,
+  "candidate_signed_receipt_issued": false,
+  "summary": "Round79 G5 re-audit after rounds70\u201378: **G5 still FAIL \u2014 1 PASS / 3 FAIL.** G5-1 PASS. G5-2 still FAIL: connected-hole metric fails (front 11 holes/689px vs strand3/75; profile36/6,145 vs22/2,272; 5mm non-cross front/profile); XPBD full state now persisted/re-injected but example-only, not Studio/render path; a*8.90 vs13.81 etc residual. G5-3 unchanged FAIL. G5-4: rest-pose contact contract predeclared and in-memory correction fit passes rest thresholds (hair deep0, worst+.25mm, root.0001mm, cloth deep0, worst+.249mm) but it is 100-strand/4,515-point rest geometry proxy (normal-sign not parity) only, no authored asset change, no posed/LOD/combined-intersection recheck. G7-2 covers neutral-pose Player groom-budget LOD continuity only, not pose attachment or cloth LOD. G5-4 remains FAIL. No G5 candidate; no G6.",
+  "snapshot": {
+    "head": "beb80e59cb1f2a16fbf422f6a0eabd32badcd19e",
+    "head_message": "Round 78: in-memory contact correction fit passes G5-4 rest contract",
+    "content_sha256": "7d41eedc96c972cf03d8749427e01e5a1567a3c5c79938834dd44685decff123",
+    "computed_at_utc": "2026-12-22T12:26:56Z",
+    "files": 5624,
+    "total_bytes": 966108237,
+    "method": "git archive HEAD; docs/persona/gates excluded",
+    "digest_log": "docs/persona/gates/logs/G5-groom-cloth-r79-tree-digest.txt",
+    "worktree_note": "HEAD beb80e59; 4 unrelated dirty files excluded."
+  },
+  "bullets": [
+    {
+      "id": "G5-1",
+      "status": "pass",
+      "evidence": "Round41/42 complete: verify_g5_groom_full_counts.py all checks pass (per-strand vertex_count sum, guide_flag, group_index, manifest bytes/hash) \u2014 Updo112,791 strands/1,087 guides/5,702,644 vertices; HighPonytail101,071/1,578/2,657,543; MessyWavy68,005/715/3,115,191; totals281,867/3,380/11,475,378/99,181 guide vertices; groups match. All three full-follower grooms rendered full-body clay assembly via load_groom_full_strands (subdiv=1 after subdiv2 buffer limit): board g5-full-three-groom-fullbody-board.png 1920x960 715,282B sha 0c9afc1e...; per-groom g5-full-updo-dutch-braid-fullbody.png232,032B/e25d0e7b..., high-ponytail241,289B/076e9505..., messy244,869B/f62aa138..., logs clay-r42b.log lines239-246 exit0. Full follower counts not guide subset. Right-scalp sparse guide look filled; formal hole metric not run but G5-1 clause is counts/authenticity/render.",
+      "smallest_gap": "None for G5-1 (PASS)."
+    },
+    {
+      "id": "G5-2",
+      "status": "fail",
+      "evidence": "Rounds62\u201369: real derived cards from Studio-seat 68,005 strands +715 pgdraw guide ids persisted (8,564 quads,4\u00d74 atlas,geometry f2f5b33f\u2026,atlas8962f7d0\u2026 r20,width5mm,melanin.55,redness1.0,guide_ids,provenance derived); reopen tests4 passed. Rounds70\u201373 connected-hole metric: 5mm non-cross cards front 11 holes/689px vs strands3/75; profile36 holes/6,145px vs strands22/2,272; worst profile largest hole 2,959 vs623; cross/wider variants worsen front holes (rejected). Metrics mask29,004/hairline47 (raw-diff differs from earlier30,497/67), a*8.90 vs13.81, spec6.74 vs7.58,L21.93 vs23.42,chroma22.78 vs23.69. XPBD: 16-guide-strand 288-particle/13,824B full state persisted/re-injected on reopen and one more GPU step changed hash; but consumer is example-only, not Studio render path; no broad hole-free claim. Still FAIL: hole/bald-strip proof fails (profile visible bald strips), physics state not in render path/only16 guide strands, colour/spec below strand target. Authored width/colour defaults explicitly allowed, not source recovered.",
+      "smallest_gap": "Add Studio/Player card physics state consumption (not example-only) and reach the strand coverage/no-hole target at front+profile (currently 11/689 and 36/6,145 hole metrics; mask/spec/a* short); re-audit G5-2 only then."
+    },
+    {
+      "id": "G5-3",
+      "status": "fail",
+      "evidence": "G5-3 unchanged from round44/75: second-shape static G1 121/121, seam .36\u2192.992mm PASS but frame0 area ratios .771\u20131.199 fail predeclared .80; seam-only/+area etc fail; gravity-on partial114/121 with13 flips; synthetic shoulder33/121 fail. No complete gravity/zero-flip pass; G5-3 FAIL.",
+      "smallest_gap": "Fix second-shape seam residual to <=1.0mm and complete gravity-on to 121/121 with zero flips within threshold so accepted thresholds are met on two shapes."
+    },
+    {
+      "id": "G5-4",
+      "status": "fail",
+      "evidence": "Round77 predeclared contract G5-4-tolerance-contract-round77.json (rest-pose geometry proxy): tolerance .5mm deep frac\u2264.5%, worst\u22641.0mm, root\u2264.05mm. Initial: hair5 behind/3 deep(.0664%), worst\u22121.0257mm; root.1801mm; cloth134 deep(1.195%), worst\u22121.7240mm\u2192fail. Round78 in-memory fit margin.25mm (100 sampled strands/4,515 control points of68,005; all11,216 top+shorts verts; head+body108,820 tris; normal-sign proxy not watertight): roots snap max .0001mm; hair deep0, worst+.25mm; cloth deep0,worst+.2488mm; all predeclared rest thresholds PASS; fit pushed10 hair points(max1.2757mm) and459 cloth verts(max1.974mm),100/100 roots. BUT corrections are in-memory only, authored asset/sidecar/GLB unchanged; rest-pose raw accessor positions only, no skinning/animation; excludes eyes/teeth/cartilage; no posed or LOD recheck; no combined hair+cloth pair intersection; no attachment stability across pose changes; sample100 strands not full68,005. G7-2 round59 adds neutral-rest Player1280\u00d7720 FOV60 four-tier groom-budget LOD silhouettes (no pop) but hair-only/one neutral pose, no cloth LOD and no contact or pose test. G5-4 remains FAIL.",
+      "smallest_gap": "Persist/apply the contact correction into actual authored asset+runtime; re-run contract at posed states (pose/clip) and combined hair+cloth-body intersection with a LOD recheck; cover more than100 sampled strands and show posed attachment stability. Rest-only pass does not satisfy G5-4."
+    }
+  ],
+  "pass_count": 1,
+  "partial_count": 0,
+  "fail_count": 3,
+  "gaps": [
+    "G5-2: hole metric fails (front11/689px vs3/75; profile36/6,145 vs22/2,272), a*/spec short; XPBD state persists example-only not Studio.",
+    "G5-3: seam .36 area .771\u20131.199 fail .80 threshold; gravity-on partial114/121/13flips; second shoulder fail; unchanged.",
+    "G5-4: only rest-pose 100-strand in-memory contact fit passes predeclared proxy; no posed/LOD/combined-intersection; authored asset unchanged; G7-2 neutral groom-only LOD does not cover it."
+  ],
+  "evidence_sources": [
+    "docs/persona/mhpkg-groom-cpp-findings.md",
+    "docs/persona/mhpkg-groom-outfit-findings.md",
+    "docs/persona/mhpkg-cloth-cpp-findings.md",
+    "docs/persona/mhpkg-visual-board.md",
+    "docs/persona/research/cloth-research.md",
+    "docs/persona/tina-hair-round24.md",
+    "docs/persona/authored-groom-documents.md",
+    "docs/persona/super-persona-status.md",
+    "docs/persona/tina-hair-round62-g5-2-cards.md",
+    "port_mounts/persona-tina-g5-2-cards/cards_metrics_strandatlas_50mm_dil20_red10.json",
+    "docs/persona/research/g5-4-geometry-proxy-round77.md",
+    "docs/persona/research/g5-4-contact-correction-round78.md",
+    "docs/persona/gates/G5-4-tolerance-contract-round77.json",
+    "docs/persona/tina-hair-round62-g5-2-cards.md"
+  ],
+  "verification_limits": [
+    "Round79 evidence is checked-in round70\u201378 docs/probes and code review; no G5 suites rerun by this audit. Round78 reports hair_contact_probe 2 passed. G7-2 round59 is separate Player LOD evidence (candidate PASS4/4); G6 remains2/4; no G5 candidate/no G6."
+  ],
+  "prior_receipt": "docs/persona/gates/G5-groom-cloth-receipt-round70.md"
+}

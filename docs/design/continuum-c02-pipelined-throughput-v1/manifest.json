@@ -1,0 +1,111 @@
+{
+  "evidence_files": [
+    {
+      "path": "receipt.json",
+      "sha256": "941befae9b76662b779c907986b31172b2ec747f28734467915221ee06c2ea6b",
+      "bytes": 42220
+    },
+    {
+      "path": "series.json",
+      "sha256": "32140c24420cc2d8cb9ac30b7911bf53401f5a8478593ca0bcb034d73aa60399",
+      "bytes": 3632160
+    },
+    {
+      "path": "receipt-repeat-a.json",
+      "sha256": "5bb1eae0cdde495e60d3b1d3b05755e43f01a838976937630914c3ff191e5838",
+      "bytes": 33613
+    },
+    {
+      "path": "series-repeat-a.json",
+      "sha256": "e1572198e61784c95ac986a6bc2378f9814a7cd65adb5b816f8be562e945ce2b",
+      "bytes": 3631070
+    },
+    {
+      "path": "receipt-repeat-b.json",
+      "sha256": "fa46dab674b748a7cb0dde10726680646682cb3ea3d9711a5442a5efdeb6c9d3",
+      "bytes": 41777
+    },
+    {
+      "path": "series-repeat-b.json",
+      "sha256": "8d9143b68a691d10c123a665ed24543f4335c7f9c4b38bd92b398bafe652e7d3",
+      "bytes": 3634332
+    },
+    {
+      "path": "receipt-repeat-c.json",
+      "sha256": "ac4a6a12150c6c27bc8f61b4279f07941833aa2bea101132a939306b92221d65",
+      "bytes": 41854
+    },
+    {
+      "path": "series-repeat-c.json",
+      "sha256": "aa6d53cab1e650fc698d0e45c1dec013b3652ce5a753bf80ab8a1872fc1e6414",
+      "bytes": 3634073
+    },
+    {
+      "path": "README.md",
+      "sha256": "8849871df1a1a1b8a1407610854734eb4d08872cd6030ba1edaaa90c7523f37f",
+      "bytes": 16552
+    }
+  ],
+  "generated_by": "continuum_c02_pipelined_throughput_proof",
+  "git_head": "c0df942f29ec3d06a558962d3ef3fd538bb55939",
+  "label": "pipelined",
+  "note": "receipt.json/series.json are the final repeat D measured run written by the proof; receipt-repeat-a/b/c.json + series-repeat-a/b/c.json are earlier identical repeats of the same binary/protocol (A passed, B/C failed); README.md documents the verdict; manifest hashes were refreshed after copying the repeats and writing README.",
+  "schema": "continuum.c02-pipelined-throughput-manifest/v1",
+  "source_files": [
+    {
+      "bytes": 110038,
+      "path": "crates/foreplay-player/src/bin/continuum_c02_pipelined_throughput_proof.rs",
+      "sha256": "574c2f4dda8c81e4571b4a40475d7ad185f3349320ae41cc6db63374deedb9f1"
+    },
+    {
+      "bytes": 19384,
+      "path": "crates/foreplay-player/src/continuum_metal_timing.rs",
+      "sha256": "1fa2aec06046d405ddd8f407f27bff772296872bec88bfdc85222aefd2c122bb"
+    },
+    {
+      "bytes": 41606,
+      "path": "crates/foreplay-player/src/continuum_producer.rs",
+      "sha256": "0954c18b8cd3a6746b6aef467d3ba9ff30bc9c63319b497fb56920f3ad4b93fb"
+    },
+    {
+      "bytes": 100597,
+      "path": "crates/foreplay-player/src/runtime.rs",
+      "sha256": "677394e0654da8acad07a738c8d7f6c57de6882a6bbb5ba418432057b08761b8"
+    },
+    {
+      "bytes": 297496,
+      "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
+      "sha256": "5024654e0d5aabb6999ced8aa20abf795176c66311c7e43c582cb1d30f4f9cf1"
+    },
+    {
+      "bytes": 390632,
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "sha256": "d5c86e77c1de8755f27f254cf1f9e2af4b6fe0a25766723c35b62d1eba2e67c1"
+    },
+    {
+      "bytes": 20449,
+      "path": "crates/foreplay-render/src/zero_copy_viewport.rs",
+      "sha256": "668f3dde8c55e9138af889e09c168cd04fd96746f38af19182704f3acb2b737d"
+    },
+    {
+      "bytes": 47594,
+      "path": "crates/foreplay-render/src/gpu_scratch.rs",
+      "sha256": "bb9b42ddc47f802a48f74d7d87c5b25c3fd41441177d208c44ee4def3b3c683f"
+    },
+    {
+      "bytes": 2705,
+      "path": "crates/foreplay-player/Cargo.toml",
+      "sha256": "ae0fce345f1b79b933c0c140ff3dc19eedadcf224f5a3ee362b33b7f5e461426"
+    },
+    {
+      "bytes": 3049,
+      "path": "crates/foreplay-player/src/lib.rs",
+      "sha256": "139bcd2ef6479311ef766d56986f6495e3cb24121e7b93b97ed9714d63148550"
+    },
+    {
+      "bytes": 1744,
+      "path": "docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+      "sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e"
+    }
+  ]
+}

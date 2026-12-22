@@ -118,7 +118,10 @@ def probe(label: str, probe_args: list[str], env_extra: dict[str, str] | None = 
         "label": label,
         "command": cmd,
         "cwd": str(ROOT),
-        "env": {k: env.get(k) for k in DROP_ENV},
+        "env": {
+            k: env.get(k)
+            for k in sorted(set(DROP_ENV) | set((env_extra or {}).keys()))
+        },
         "exit_code": p.returncode,
         "elapsed_s": round(time.time() - t0, 2),
         "started_utc": now(),
@@ -155,9 +158,10 @@ def main() -> int:
     cargo_build("vulkan-portability", "vulkan-portability")
     # loader not on the dyld search path either -> see the compile-vs-runtime distinction
     probe("vulkan-portability-no-loader", ["--backend", "vulkan", "--skip-dag"])
-    # loader present, no ICD -> adapter selection fails
+    # loader present only: the Homebrew Vulkan loader auto-discovers the Homebrew
+    # MoltenVK ICD (it is in the loader's compiled-in icd.d search path).
     probe(
-        "vulkan-portability-no-icd",
+        "vulkan-loader-only-autodiscovered-moltenvk",
         ["--backend", "vulkan", "--skip-dag"],
         env_extra={"DYLD_LIBRARY_PATH": str(BREW_LIB)},
     )
@@ -171,6 +175,25 @@ def main() -> int:
                 "VK_DRIVER_FILES": str(MOLTENVK_ICD),
                 "VK_ICD_FILENAMES": str(MOLTENVK_ICD),
                 "DYLD_LIBRARY_PATH": str(BREW_LIB),
+                # capture MoltenVK's MSL compile error text in run.log (the GPU-driven path
+                # fails with VK_ERROR_INITIALIZATION_FAILED, see README)
+                "MVK_CONFIG_LOG_LEVEL": "4",
+                "TESSERA_PROBE_LOG_UNCAPTURED": "1",
+            },
+        )
+        # CPU-selected capability fallback (NOT the GPU-driven path): CPU hierarchy cull ->
+        # compressed VisBuf GPU raster/shade pipeline, isolated in its own process because the
+        # failed culler shader invalidates the first device.
+        probe(
+            "vulkan-moltenvk-cpu-selected-fallback-1m",
+            ["--backend", "vulkan", "--cpu-selected-fallback", "--stacks", "700",
+             "--slices", "720", "--width", "1024", "--height", "576", "--warmup", "0"],
+            env_extra={
+                "VK_DRIVER_FILES": str(MOLTENVK_ICD),
+                "VK_ICD_FILENAMES": str(MOLTENVK_ICD),
+                "DYLD_LIBRARY_PATH": str(BREW_LIB),
+                "MVK_CONFIG_LOG_LEVEL": "4",
+                "TESSERA_PROBE_LOG_UNCAPTURED": "1",
             },
         )
     else:
@@ -187,7 +210,9 @@ def main() -> int:
             env_extra={"DYLD_LIBRARY_PATH": str(angle_dir)},
         )
         gl_phase = phase_summary(gl_receipt, "gl")
-        if gl_phase.get("request_adapter_ok") and gl_phase.get("request_device_ok"):
+        # The host ANGLE bundles expose GLES 3.0 only: adapter OK, device only with WebGL2
+        # downlevel limits, and the compute readback fails (storage-buffer / compute limit 0).
+        if gl_phase.get("minimal_ok") is True:
             # Adapter exists: try the GPU-driven DAG view (small first, then the 1M view)
             small = probe(
                 "angle-host-electron-dag-small",
@@ -205,22 +230,6 @@ def main() -> int:
                 )
     else:
         print("[skip] no host Electron/CEF ANGLE bundle found")
-
-    # ------------------------------------------------------------------ 4. SwiftShader Vulkan fallback (soft)
-    swift = next((p for p in SWIFTSHADER_ICD_CANDIDATES if p.is_file()), None)
-    if swift is not None and MOLTENVK_ICD.is_file():
-        # Rebuild the vulkan-portability binary (the last build was the angle feature set).
-        cargo_build("vulkan-portability", "vulkan-portability-swiftshader")
-        probe(
-            "vulkan-swiftshader-small",
-            ["--backend", "vulkan", "--stacks", "64", "--slices", "64",
-             "--width", "256", "--height", "144", "--warmup", "1"],
-            env_extra={
-                "VK_DRIVER_FILES": str(swift),
-                "VK_ICD_FILENAMES": str(swift),
-                "DYLD_LIBRARY_PATH": str(BREW_LIB),
-            },
-        )
 
     print(f"[done] evidence under {OUT}", flush=True)
     return 0

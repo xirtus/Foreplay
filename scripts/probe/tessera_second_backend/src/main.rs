@@ -60,8 +60,8 @@ use foreplay_render::nanite_cluster_gpu::{
 };
 use foreplay_render::nanite_compressed_visbuf::{
     CompressedVisBufFrameOutput, CompressedVisBufShadeConfig, GpuCityLight,
-    GpuCompressedClusterWorkItem, GpuDrivenWorkItemReadback, HardwareCompressedVisBufRenderer,
-    MAT_DEFAULT,
+    GpuCompressedClusterWorkItem, GpuDrivenWorkItemReadback, HardwareCompressedVisBufPipeline,
+    HardwareCompressedVisBufRenderer, MAT_DEFAULT,
 };
 use foreplay_render::nanite_sw_raster::SwRasterConfig;
 use foreplay_render::tessera::TesseraDagVisBufSelection;
@@ -82,6 +82,9 @@ USAGE:
   --height <px>        Viewport height (default 576)
   --warmup <n>         GPU-driven frames submitted before the verification frame (default 1)
   --skip-dag           Only adapter/device/minimal compute+render readback (default: off)
+  --cpu-selected-fallback
+                       After the minimal tests, run the GPU VisBuf raster/shade path with a
+                       CPU hierarchy cull selection (skips the GPU hierarchy culler shader).
   --label <text>       Receipt label (e.g. metal-default, vulkan-moltenvk)
 ";
 
@@ -100,6 +103,7 @@ struct Args {
     height: u32,
     warmup: u32,
     skip_dag: bool,
+    cpu_selected_fallback: bool,
     label: String,
 }
 
@@ -113,6 +117,7 @@ impl Args {
         let mut height = 576u32;
         let mut warmup = 1u32;
         let mut skip_dag = false;
+        let mut cpu_selected_fallback = false;
         let mut label = "unlabeled".to_string();
 
         let mut it = std::env::args().skip(1);
@@ -151,6 +156,7 @@ impl Args {
                         .map_err(|_| "--warmup must be a non-negative integer".to_string())?
                 }
                 "--skip-dag" => skip_dag = true,
+                "--cpu-selected-fallback" => cpu_selected_fallback = true,
                 "--label" => label = next("--label")?,
                 other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
             }
@@ -176,6 +182,7 @@ impl Args {
             height,
             warmup,
             skip_dag,
+            cpu_selected_fallback,
             label,
         })
     }
@@ -1156,6 +1163,211 @@ fn run_dag_view(device: &wgpu::Device, queue: &wgpu::Queue, args: &Args) -> Valu
     Value::Object(out)
 }
 
+
+/// Canonical per-pixel identity from a CPU-selected compressed VisBuf frame: its work-item
+/// cluster_id indexes the *selected* pool, so map it back through `source_cluster_of_pool`
+/// before hashing.
+fn resolve_identities_mapped(
+    frame: &CompressedVisBufFrameOutput,
+    work_items: &[GpuCompressedClusterWorkItem],
+    source_cluster_of_pool: &[u32],
+) -> Result<Vec<u64>, String> {
+    let mut ids = Vec::with_capacity(frame.work_item_indices.len());
+    for (px, &wi) in frame.work_item_indices.iter().enumerate() {
+        if frame.depth_bits[px] == 0 {
+            if wi != u32::MAX {
+                return Err(format!("pixel {px}: background depth but work-item index {wi}"));
+            }
+            ids.push(0);
+            continue;
+        }
+        if wi == u32::MAX {
+            return Err(format!("pixel {px}: covered depth but background work-item index"));
+        }
+        let item = work_items
+            .get(wi as usize)
+            .ok_or_else(|| format!("pixel {px}: work-item index {wi} out of range"))?;
+        let cluster = *source_cluster_of_pool
+            .get(item.cluster_id as usize)
+            .ok_or_else(|| format!("pixel {px}: cluster_id {} outside source map", item.cluster_id))?;
+        let prim = frame.payloads[px] & 0x3F;
+        ids.push(
+            (1u64 << 63)
+                | ((cluster as u64) << 32)
+                | ((item.instance_id as u64) << 8)
+                | prim as u64,
+        );
+    }
+    Ok(ids)
+}
+
+/// Fallback capability test: CPU hierarchy cull selection -> compressed VisBuf GPU raster/shade
+/// pipeline (`HardwareCompressedVisBufPipeline::execute`). This is NOT the GPU-driven path (it
+/// does not run the GPU hierarchy culler or GPU work-item produce pass); it isolates whether the
+/// remaining GPU VisBuf kernels work on a backend whose hierarchy-culler shader fails to compile.
+fn run_cpu_selected_dag(device: &wgpu::Device, queue: &wgpu::Queue, args: &Args) -> Value {
+    let mut out = Map::new();
+    let result = (|| -> Result<(), String> {
+        let (positions, normals, uvs, indices) = displaced_sphere(args.stacks, args.slices, 5.0);
+        let vertex_count = positions.len();
+        let triangle_count = indices.len() / 3;
+        let (mesh, _diag): (ClusteredMesh, ClusterDagBuildDiagnostics) =
+            ClusterDagBuilder::try_build_with_diagnostics(
+                &ClusterBuildConfig::default(),
+                &positions,
+                &normals,
+                &uvs,
+                &indices,
+            )
+            .map_err(|e| format!("ClusterDagBuilder: {e:?}"))?;
+        mesh.validate_cluster_dag()
+            .map_err(|e| format!("validate_cluster_dag: {e}"))?;
+
+        let mut max_axis_span_m = 0.0_f32;
+        for cluster in &mesh.clusters {
+            let start = cluster.first_index as usize;
+            let end = start + cluster.index_count as usize;
+            let mut mn = [f32::INFINITY; 3];
+            let mut mx = [f32::NEG_INFINITY; 3];
+            for &vi in &mesh.indices[start..end] {
+                let p = mesh.vertices[vi as usize].pos;
+                for k in 0..3 {
+                    mn[k] = mn[k].min(p[k]);
+                    mx[k] = mx[k].max(p[k]);
+                }
+            }
+            for k in 0..3 {
+                max_axis_span_m = max_axis_span_m.max(mx[k] - mn[k]);
+            }
+        }
+        let mut grid_snap_exponent = -12i32;
+        loop {
+            let step = 2.0_f32.powi(grid_snap_exponent);
+            let max_cells = (max_axis_span_m / step).ceil() as i64 + 2;
+            if max_cells <= 65_535 {
+                break;
+            }
+            grid_snap_exponent += 1;
+            if grid_snap_exponent > 0 {
+                return Err("no global grid snap exponent fits the cluster span".into());
+            }
+        }
+        let encode_options = ClusterEncodeOptions {
+            profile: ClusterVertexProfile::HighPrecision16B,
+            global_grid_snap: Some(GlobalGridSnap::power_of_two(grid_snap_exponent)),
+        };
+
+        let culler_instances = vec![GpuClusterInstance::new(
+            Mat4::IDENTITY,
+            [1.0; 4],
+            0,
+            mesh.clusters.len() as u32,
+            0,
+            0,
+        )];
+        let visbuf_instances = vec![GpuVisBufInstance {
+            model: Mat4::IDENTITY.to_cols_array_2d(),
+            albedo_roughness: [0.42, 0.36, 0.30, 0.78],
+            emissive_metallic: [0.0; 4],
+            material_params: [0, MAT_DEFAULT, 0, 0],
+        }];
+        let no_lights: Vec<GpuCityLight> = Vec::new();
+        let raster_cfg = SwRasterConfig {
+            max_sw_raster_extent_px: 120.0,
+            ..SwRasterConfig::default()
+        };
+        let radius = mesh.mesh_radius.max(1.0);
+        let aspect = args.width as f32 / args.height as f32;
+        let view = make_primary_view(radius, aspect, args.width, args.height);
+
+        let t = Instant::now();
+        let cpu_cut = hierarchical_cull_clusters_top_down(&mesh, &culler_instances, &view.params)
+            .map_err(|e| format!("hierarchical_cull_clusters_top_down: {e:?}"))?;
+        let mut selection: Vec<(u32, u32)> = cpu_cut
+            .selected
+            .iter()
+            .map(|d| (d.cluster_index, d.instance_index))
+            .collect();
+        selection.sort_unstable();
+        let bridge = TesseraDagVisBufSelection::from_dag_selection_with_options(
+            &mesh,
+            &selection,
+            encode_options,
+        )
+        .map_err(|e| format!("TesseraDagVisBufSelection: {e:?}"))?;
+        let cpu_cull_ms = t.elapsed().as_secs_f64() * 1000.0;
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let t = Instant::now();
+        let pipeline = HardwareCompressedVisBufPipeline::new(device);
+        let frame = pipeline
+            .execute(
+                device,
+                queue,
+                args.width,
+                args.height,
+                view.view_proj,
+                &raster_cfg,
+                &view.shade,
+                &bridge.packed_pool,
+                &bridge.work_items,
+                &visbuf_instances,
+                &no_lights,
+            )
+            .map_err(|e| format!("HardwareCompressedVisBufPipeline::execute: {e:?}"))?;
+        let validation_error = pollster::block_on(scope.pop()).map(|e| e.to_string());
+        if let Some(err) = &validation_error {
+            out.insert("validation_error".into(), json!(err));
+        }
+        let execute_ms = t.elapsed().as_secs_f64() * 1000.0;
+
+        let ids = resolve_identities_mapped(&frame, &bridge.work_items, &bridge.source_cluster_indices)?;
+        let covered = frame.covered_pixel_count();
+        let pixels = (args.width as usize) * (args.height as usize);
+        let png_path = args.out.join("cpu_selected_fallback_primary.png");
+        image::RgbaImage::from_raw(args.width, args.height, frame.to_rgba8_bytes())
+            .ok_or("could not build RgbaImage from CPU-selected VisBuf frame")?
+            .save(&png_path)
+            .map_err(|e| format!("save {png_path:?}: {e}"))?;
+        let png_sha256 = sha256_hex(&fs::read(&png_path).map_err(|e| format!("read png: {e}"))?);
+        out.insert(
+            "result".into(),
+            json!({
+                "path": "CPU hierarchy cull selection -> TesseraDagVisBufSelection -> HardwareCompressedVisBufPipeline::execute (CPU-uploaded work items; NOT gpu-driven)",
+                "mesh": {"stacks": args.stacks, "slices": args.slices, "triangles": triangle_count, "vertices": vertex_count, "total_clusters": mesh.clusters.len()},
+                "viewport": [args.width, args.height],
+                "cpu_selected": cpu_cut.selected.len(),
+                "cpu_selected_triangles": cpu_cut.selected_triangles,
+                "cpu_visited_nodes": cpu_cut.nodes_visited,
+                "covered_pixels": covered,
+                "covered_pixels_percent": (covered as f64 / pixels as f64) * 100.0,
+                "identity_hash": format!("0x{:016x}", fnv1a64_u64s(&ids)),
+                "rgba8_hash": format!("0x{:016x}", fnv1a64_words(&frame.rgba8)),
+                "depth_hash": format!("0x{:016x}", fnv1a64_words(&frame.depth_bits)),
+                "routing_counters": {
+                    "sw_clusters": frame.routing_counters.sw_clusters_count,
+                    "sw_triangles": frame.routing_counters.sw_triangles_count,
+                    "sw_pixels_written": frame.routing_counters.sw_pixels_written,
+                    "culled_triangles": frame.routing_counters.culled_triangles_count,
+                    "contested_pixels": frame.routing_counters.contested_pixels_count,
+                },
+                "hw_fallback_dispatch": frame.hw_fallback_dispatch,
+                "png": "cpu_selected_fallback_primary.png",
+                "png_sha256": png_sha256,
+                "validation_error": validation_error,
+                "timings_ms": {"cpu_cull_and_bridge": cpu_cull_ms, "pipeline_execute": execute_ms},
+                "used_hardware_gpu": frame.used_hardware_gpu,
+            }),
+        );
+        Ok(())
+    })();
+    out.insert("ok".into(), json!(result.is_ok()));
+    if let Err(e) = result {
+        out.insert("error".into(), json!(e));
+    }
+    Value::Object(out)
+}
+
 // ---------------------------------------------------------------------------------------------
 // One backend probe
 // ---------------------------------------------------------------------------------------------
@@ -1247,6 +1459,11 @@ fn probe_backend(name: &str, args: &Args) -> Value {
             wgpu::Features::empty(),
             fallback_limits,
         ),
+        (
+            "empty_features__downlevel_webgl2_limits",
+            wgpu::Features::empty(),
+            wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter_limits.clone()),
+        ),
     ];
     let mut attempt_rows = Vec::new();
     let mut success = None;
@@ -1286,6 +1503,17 @@ fn probe_backend(name: &str, args: &Args) -> Value {
         return Value::Object(phase);
     };
     phase.insert("request_device_ok".into(), json!(true));
+    device.set_device_lost_callback(|reason, message| {
+        eprintln!("[probe-device-lost] reason={reason:?} message={message}");
+    });
+    // Optional diagnostic: log uncaptured wgpu errors instead of wgpu's default fatal panic.
+    // This lets a backend's first validation error be recorded before any later contagious
+    // invalidity (e.g. an invalid buffer) turns into a util::create_buffer_init panic.
+    if std::env::var("TESSERA_PROBE_LOG_UNCAPTURED").ok().as_deref() == Some("1") {
+        device.on_uncaptured_error(std::sync::Arc::new(|err| {
+            eprintln!("[probe-uncaptured] {err}");
+        }));
+    }
     phase.insert(
         "device_features".into(),
         feature_summary(device.features()),
@@ -1301,12 +1529,65 @@ fn probe_backend(name: &str, args: &Args) -> Value {
     phase.insert("minimal_readback".into(), minimal);
 
     if args.skip_dag {
+        phase.insert("minimal_ok".into(), json!(minimal_ok));
         phase.insert("outcome".into(), json!("minimal_only"));
         return Value::Object(phase);
     }
 
+    if args.cpu_selected_fallback {
+        // Fallback capability path only (does NOT run the GPU hierarchy culler / GPU work-item
+        // produce). Used in its own invocation because a failed culler shader invalidates the
+        // device.
+        phase.insert("minimal_ok".into(), json!(minimal_ok));
+        let fallback = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_cpu_selected_dag(&device, &queue, args)
+        })) {
+            Ok(v) => v,
+            Err(payload) => {
+                let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+                    (*s).to_string()
+                } else if let Some(s) = payload.downcast_ref::<String>() {
+                    s.clone()
+                } else {
+                    "panic with non-string payload".to_string()
+                };
+                eprintln!("[probe-panic] run_cpu_selected_dag panicked: {msg}");
+                json!({"ok": false, "error": format!("panicked: {msg}")})
+            }
+        };
+        let fallback_ok = fallback.get("ok").and_then(Value::as_bool).unwrap_or(false);
+        phase.insert("dag_cpu_selected_fallback".into(), fallback);
+        phase.insert("cpu_selected_fallback_ok".into(), json!(fallback_ok));
+        phase.insert(
+            "outcome".into(),
+            json!(if minimal_ok && fallback_ok {
+                "cpu_selected_fallback_passed"
+            } else {
+                "cpu_selected_fallback_failed"
+            }),
+        );
+        return Value::Object(phase);
+    }
+
     // ---- Tessera GPU-driven DAG view ----------------------------------------------------
-    let dag = run_dag_view(&device, &queue, args);
+    // A backend can leave the wgpu device invalid after an earlier backend-level error;
+    // record that as a failed probe instead of aborting the whole receipt.
+    let dag = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_dag_view(&device, &queue, args)
+    })) {
+        Ok(v) => v,
+        Err(payload) => {
+            let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+                (*s).to_string()
+            } else if let Some(s) = payload.downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "panic with non-string payload".to_string()
+            };
+            eprintln!("[probe-panic] run_dag_view panicked: {msg}");
+            json!({"ok": false, "error": format!("panicked: {msg}")})
+        }
+    };
     let dag_ok = dag.get("ok").and_then(Value::as_bool).unwrap_or(false);
     phase.insert("dag_gpu_driven".into(), dag);
     phase.insert("minimal_ok".into(), json!(minimal_ok));
@@ -1396,6 +1677,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             "height": args.height,
             "warmup": args.warmup,
             "skip_dag": args.skip_dag,
+            "cpu_selected_fallback": args.cpu_selected_fallback,
         }),
     );
     receipt.insert("elapsed_ms".into(), json!(elapsed * 1000.0));

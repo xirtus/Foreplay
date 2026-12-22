@@ -392,3 +392,42 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 |---|---|---|---|
 | G4s C-02 frame pacing | Current release frame wall p95 67ms is GPU completion-wait tail even though CPU encode p95 11.8 and GPU busy p95 8.35. Test asynchronous/pipelined submission (no per-frame wait) for true steady throughput; maybe fix runtime path to avoid wait. | runtime/unified new proof/docs; no semantic change | true frame throughput p95 <=16.67 (submission+GPU) or exact reason impossible |
 | G3aa second backend | Try wgpu GL/Vulkan-other backend availability on this host or explicit adapter fallback for the GPU-driven 1M view; document if impossible. | new test/docs only; no core changes unless safe | cross-backend frame receipt or explicit unsupported evidence |
+
+---
+
+## Wave O outcome — pipelined 60Hz attempt and second backend
+
+| Gap | Status | Measured result / evidence |
+|---|---|---|
+| G4s C-02 frame pacing | **Pipelined path is real but G2 NOT CLOSED — 1 PASS / 3 FAIL across repeats** | 4 release repeats, 3×120 frames, depth2, exact 100k recipe zero-copy/shared, 192²: genuinely non-blocking (`in_flight {1:1,2:119}`, up to 98 incomplete CBs after submit), per-frame step seq < overlay seq, 0 map probes, post-seed 0 uploads/allocs, correct hashes/alive. Repeat A: post-seed inter-submit p95 **11.848**, heavy steps4–24 **12.305**, min steady 143.29 fps PASS. B/C/D: post-seed p95 59.82/38.91/16.86; heavy 41.23/17.64/43.89 FAIL. GPU busy union p95 5.3–7.6 all repeats; CPU encode p95 rose to 54.87/35.56/11.55 in failed repeats (host load 25–31). 120-frame p95 diluted by finite-lifetime dead frames (0 by ~step40); steps1–24 50.94/81.45/59.10/140.01 fail; serial 24-step p95 31.28/31.71/23.07/45.19 fail. Cannot cherry-pick A. G3 serial passes 1.456/1.388/1.520/1.458; pipelined per-CB G3 not preserved (2.53/1.40/1.63/1.86). [README](continuum-c02-pipelined-throughput-v1/README.md) |
+| G3aa second backend | **No second-backend GPU-driven Tessera frame; T01-13 remains NOT_MEASURED** | Default wgpu build Apple = Metal only (Vulkan/GL compile-time absent). With `wgpu/vulkan-portability` + MoltenVK 1.4.2: adapter Apple M5/Vulkan/IntegratedGpu works; minimal compute/render readbacks pass, but 1M GPU-driven fails `NaniteClusterHierarchyCullerGpu::new` at MoltenVK MSL compile: undeclared `gl_WorkGroupSize`, `spvArrayCopyFromConstantToThreadGroup`; device lost then create_buffer panic. CPU-selected fallback also fails VisBuf shader MSL (`float4[8]` conversion). `wgpu/angle` GL with host ANGLE gets ES3.0 render-only (compute limits all 0; compute readback fails). Metal 1M baseline reproduced G3n exactly. Vulkan via MoltenVK remains same Apple M5 hardware—not independent non-Apple proof. [README](tessera-second-backend-probe-v1/README.md) |
+
+**Lead verification:** Wave O artifacts present. No gate closure: G2 still not reproducible on loaded host; T01-13 remains NOT_MEASURED. Goal active.
+
+---
+
+## Wave P — consolidate the record and issue the closure verdict
+
+| Gap | Work package | Agent scope | Closure condition |
+|---|---|---|---|
+| G4t C-02 closure dossier v2 | Rewrite gate verdicts against Wave L–O evidence: G3 pass after optimization, shared-content zero-copy pass, scene node pass, G2 still fail. | docs/design/continuum-c02-closure-v2 + verifier | accurate per-gate verdict; overall not closed |
+| G5f Ledger refresh 5 | Refresh REA ledger through Wave O/pin current. | docs/ports/convergence/rea/** only | validator+tests pass |
+| G3ab Final T-01/closure verdict | Consolidate T-01 v2 and overall closure verdict with remaining blocked/NOT_MEASURED clauses and exact blockers. | new final report/script | no overclaim; blocker list precise |
+
+### Wave P outcomes
+
+| Gap | Status | Measured result / evidence |
+|---|---|---|
+| G4t C-02 closure dossier v2 | **NOT CLOSED — 5 PASS / 1 PARTIAL / 1 FAIL / 0 NOT_MEASURED** | G1 PARTIAL (persistent ContinuumEffect3D node delivered; all 192² offscreen, no window/editor/cook/inspector); G2 FAIL (release wall p95 67.297 ms; pipelined 1 PASS/3 FAIL); G3 PASS (1.596292 ms exact recipe); G4 PASS scoped to shared-content zero-copy (0 maps/frame; default SSGI/SSR gap 25.16% remains); G5/G6/G7 PASS. Supersedes v1 3P/4Pa. [README](continuum-c02-closure-v2/README.md) |
+| G5f Ledger refresh 5 | **Refreshed through Wave O, pin 63705c68** | 121 claims / 353 sources / 16 unknowns / 69 gates (63 pass, 2 fail, 3 skipped-unavailable, 1 not-run); 34 verified, 0 closed; new claims REA-E-0115..0121. Validator exit 0; 16 tests pass. Known gate fails: REA-G-0035 / REA-G-0068; not-run G-0004. [README](../ports/convergence/rea/README.md) |
+| G3ab Final closure verdict | **NOT CLOSED — goal_achieved=false** | C02 v2 is authoritative (5 PASS/1 PARTIAL/1 FAIL); T-01 11 PASS/0 PARTIAL/2 NOT_MEASURED at time of write; G1–G8 original board not all measured; CI Actions never run (gpu_checks_executed=false), broad ledger sampled only. [README](continuum-tessera-final-closure-verdict-v1/README.md) |
+
+---
+
+## Wave Q — unlocked console: actual presented window captured
+
+| Gap | Status | Measured result / evidence |
+|---|---|---|
+| T01-12 windowed/present | **DELIVERED — real presented eframe window screenshot captured** | After console unlocked, first retry still Occluded 640/640 because window behind frontmost fullscreen app; capture-only env fixes (always-on-top + Focus) make it succeed. Real 2880×1732 eframe screenshot, Metal Apple M5, same instance/adapter/device/queue, gate sphere `TesseraVisBuf`: zero_copy_present_frames=3, presentation_readbacks=1, registrations=1, builds=1, frames=4; screenshot at UI pass6; flags g3o_actual_eframe_window_zero_copy_verified=true, g3o_window_screenshot_captured=true. GPU-driven 1M view in actual window: 1,006,560 tris / 505,421 verts, draw_items1, DAG20,997 clusters 4 LOD, builds1, frames3, presentation_readbacks3, screenshot 2880×1732, flags g3o_gpu_driven_1m_window_captured=true; **present via CPU copy** (zero_copy_present_frames=0) — not zero-copy. Gate sphere zero-copy path proven in real window. [README](tessera-eframe-window-unlocked-v1/README.md) |
+
+**Lead note:** this resolves the old console-lock blocker for T01-12; second backend (T01-13) remains NOT_MEASURED. Updated clause counts are being applied by `t01-window-integrate`.

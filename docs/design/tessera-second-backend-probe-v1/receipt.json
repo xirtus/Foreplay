@@ -1,0 +1,360 @@
+{
+ "schema": "foreplay.tessera_second_backend_probe.receipt.v1",
+ "date": "2026-12-22",
+ "board_item": "Wave O G3aa — second backend",
+ "mode": "ENGINE R&D / Track X convergence (not Track H parity)",
+ "verdict": "NO second-backend GPU-driven Tessera frame on this macOS host. Explicit Vulkan/MoltenVK adapter exists and passes both minimal compute and render readbacks (exact source hashes); the 1M GPU-driven DAG view fails when MoltenVK compiles the hierarchy-culler compute shader. GL/ANGLE adapter exists only via host-app-bundled ANGLE (GLES 3.0, compute/storage limits 0): downlevel device render readback passes, compute fails. The default Metal path is unchanged and reproduces the G3n 1M hashes.",
+ "second_backend_gpu_driven_frame": false,
+ "t01_closed": false,
+ "t01_13_second_backend": "still NOT_MEASURED / NOT CLOSED — no cross-backend GPU-driven frame receipt; only adapter + minimal readback evidence",
+ "core_modified": false,
+ "wgpu_version": "30.0.2",
+ "host": {
+  "os": "macOS 27.0.1 (26A434)",
+  "kernel": "Darwin 27.0.0 arm64",
+  "chip": "Apple M5",
+  "metal": "Metal 4",
+  "rustc": "1.96.0",
+  "cargo": "1.96.0",
+  "moltenvk": "1.4.2 (/opt/homebrew/Cellar/molten-vk/1.4.2, /opt/homebrew/etc/vulkan/icd.d/MoltenVK_icd.json)",
+  "vulkan_loader": "1.4.363.0 (/opt/homebrew/Cellar/vulkan-loader)",
+  "isolated_target_dir": "/tmp/foreplay-tessera-second-backend-target"
+ },
+ "compile_time_feature_audit": {
+  "engine_manifest": "Cargo.toml:57 wgpu = \"30.0.2\" (default features only); wgpu_backend.rs:1609-1616 new_or_fallback uses wgpu::Instance::default() + force_fallback_adapter:false",
+  "default_enabled_backend_features": "Backends(METAL)",
+  "with_wgpu_vulkan_portability": "Backends(VULKAN | METAL)",
+  "with_wgpu_angle": "Backends(GL | METAL)",
+  "apple_opt_in": {
+   "vulkan": "wgpu/vulkan-portability → wgpu-core/vulkan-portability → wgpu-core-deps-apple/vulkan-portability → wgpu-hal/vulkan. Plain wgpu/vulkan maps to windows/linux/android only on Apple (wgpu 30.0.2 cfg_aliases).",
+   "gl": "wgpu/angle → wgpu-core/angle → wgpu-core-deps-apple/angle → wgpu-hal/gles. Plain wgpu/gles is not compiled for Apple."
+  },
+  "default_probe_request_adapter_errors": {
+   "vulkan": "No suitable graphics adapter found; noop not requested, vulkan support not compiled in, metal not requested, dx12 not requested, gl not requested, webgpu not requested",
+   "gl": "No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl support not compiled in, webgpu not requested"
+  },
+  "runtime_library_lookup": {
+   "vulkan_loader": "wgpu-hal loads libvulkan.dylib via dlopen; without a loader on dyld path: InstanceError { message: \"missing Vulkan entry points\", ... dlopen(libvulkan.dylib...) }",
+   "gl_egl": "wgpu-hal-30.0.2/src/gles/egl.rs loads 'libEGL.dylib' by filename via load_required_from_filename on Apple; without it: InstanceError { message: \"unable to open libEGL\", ... dlopen(libEGL.dylib...) }",
+   "moltenvk_autodiscovery": "With DYLD_LIBRARY_PATH=/opt/homebrew/lib only, the Homebrew loader auto-discovers the MoltenVK ICD (no VK_DRIVER_FILES needed); run vulkan-loader-only-autodiscovered-moltenvk outcome minimal_only passes."
+  }
+ },
+ "env_needed_for_vulkan": {
+  "DYLD_LIBRARY_PATH": "/opt/homebrew/lib",
+  "VK_DRIVER_FILES": "/opt/homebrew/etc/vulkan/icd.d/MoltenVK_icd.json",
+  "VK_ICD_FILENAMES": "/opt/homebrew/etc/vulkan/icd.d/MoltenVK_icd.json"
+ },
+ "metal_baseline": {
+  "run": "runs/default-all",
+  "adapter": {
+   "backend": "Metal",
+   "device": 0,
+   "device_type": "IntegratedGpu",
+   "driver": "",
+   "driver_info": "",
+   "name": "Apple M5",
+   "subgroup_max_size": 64,
+   "subgroup_min_size": 4,
+   "vendor": 0
+  },
+  "outcome": "passed",
+  "minimal_readback": {
+   "compute_sha256": "538b7db3936aef9c447b129b975538c4b7a05869113e10f4589c7a75a346a908",
+   "render_sha256": "41579a8914f35e22ff6b363be418f3e119496facbb7657f99c99967d2f108e17",
+   "all_ok": true
+  },
+  "dag_gpu_driven": {
+   "gpu_selected": 4096,
+   "gpu_selected_triangles": 519658,
+   "gpu_visited_nodes": 15210,
+   "gpu_selected_by_lod": [
+    2840,
+    200,
+    75,
+    981
+   ],
+   "covered_pixels": 114396,
+   "covered_pixels_percent": 19.394938151041664,
+   "gpu_raster_dispatch": [
+    4096,
+    1,
+    1
+   ],
+   "identity_hash": "0x365700ccda0f82f7",
+   "rgba8_hash": "0x4bbdd0e26f5805f5",
+   "depth_hash": "0xf82540e5c1c87093",
+   "png_sha256": "58f84ef5c8a7e5c41a102d35e806ed31d6413c9221416502268e58e394c229dd",
+   "hw_fallback_dispatch": [
+    0,
+    0,
+    1
+   ]
+  },
+  "mesh": {
+   "stacks": 700,
+   "slices": 720,
+   "triangles": 1006560,
+   "vertices": 505421,
+   "total_clusters": 20971,
+   "lod_cluster_counts": [
+    7923,
+    4647,
+    4276,
+    4125
+   ],
+   "dag_valid": true
+  },
+  "identity_pool": {
+   "grid_snap_exponent": -12,
+   "headers": 20971,
+   "index_count": 7946250,
+   "index_words": 1987308,
+   "max_axis_span_m": 8.875625610351562,
+   "vertex_words": 9148200,
+   "work_items_ignored": 20971
+  },
+  "note": "Probe's reduced driver reproduces the G3n receipt exactly: selected 4096, 519658 tris, visited 15210, by-lod [2840,200,75,981], covered 114396 px, identity/rgba8/depth hashes identical (0x365700ccda0f82f7 / 0x4bbdd0e26f5805f5 / 0xf82540e5c1c87093).",
+  "timings_ms": {
+   "culler_build_ms": 1178.818292,
+   "dag_build_ms": 5112.658708999999,
+   "device_max_buffer_size": 2147483648,
+   "device_max_storage_buffer_binding_size": 1073741824,
+   "encode_submit_warmup_ms": 5.730207999999999,
+   "identity_pool_ms": 565.855584,
+   "renderer_build_ms": 3411.152958,
+   "verification_readback_ms": 30.570667
+  }
+ },
+ "vulkan_moltenvk": {
+  "run": "runs/vulkan-moltenvk-1m",
+  "outcome": "dag_gpu_driven_failed",
+  "adapter": {
+   "backend": "Vulkan",
+   "device": 452985354,
+   "device_type": "IntegratedGpu",
+   "driver": "MoltenVK",
+   "driver_info": "1.4.2",
+   "name": "Apple M5",
+   "subgroup_max_size": 32,
+   "subgroup_min_size": 4,
+   "vendor": 4203
+  },
+  "adapter_limits": {
+   "max_compute_workgroup_size_x": 1024,
+   "max_storage_buffers_per_shader_stage": 31,
+   "max_compute_workgroup_storage_size": 32768,
+   "max_buffer_size": 4294967295,
+   "max_storage_buffer_binding_size": 2147483644
+  },
+  "adapter_features_raw": "Features { features_wgpu: FeaturesWGPU(SHADER_FLOAT32_ATOMIC | TEXTURE_FORMAT_16BIT_NORM | TEXTURE_COMPRESSION_ASTC_HDR | TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES | TIMESTAMP_QUERY_INSIDE_ENCODERS | TIMESTAMP_QUERY_INSIDE_PASSES | MAPPABLE_PRIMARY_BUFFERS | TEXTURE_BINDING_ARRAY | BUFFER_BINDING_ARRAY | STORAGE_RESOURCE_BINDING_ARRAY | SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING | STORAGE_TEXTURE_ARRAY_NON_UNIFORM_INDEXING | PARTIALLY_BOUND_BINDING_ARRAY | ADDRESS_MODE_CLAMP_TO_ZERO | ADDRESS_MODE_CLAMP_TO_BORDER | POLYGON_MODE_LINE | POLYGON_MODE_POINT | VERTEX_WRITABLE_STORAGE | CLEAR_TEXTURE | MULTIVIEW | TEXTURE_ATOMIC | SHADER_I16 | SHADER_EARLY_DEPTH_TEST | SHADER_INT64 | SUBGROUP | SUBGROUP_BARRIER | PIPELINE_CACHE | VULKAN_GOOGLE_DISPLAY_TIMING | PASSTHROUGH_SHADERS | SHADER_BARYCENTRICS | SELECTIVE_MULTIVIEW | MULTISAMPLE_ARRAY | SHADER_PER_VERTEX | SHADER_DRAW_INDEX | MEMORY_DECORATION_COHERENT | MEMORY_DECORATION_VOLATILE), features_webgpu: FeaturesWebGPU(DEPTH_CLIP_CONTROL | DEPTH32FLOAT_STENCIL8 | TEXTURE_COMPRESSION_BC | TEXTURE_COMPRESSION_BC_SLICED_3D | TEXTURE_COMPRESSION_ETC2 | TEXTURE_COMPRESSION_ASTC | TEXTURE_COMPRESSION_ASTC_SLICED_3D | TIMESTAMP_QUERY | INDIRECT_FIRST_INSTANCE | SHADER_F16 | RG11B10UFLOAT_RENDERABLE | BGRA8UNORM_STORAGE | FLOAT32_FILTERABLE | FLOAT32_BLENDABLE | DUAL_SOURCE_BLENDING | CLIP_DISTANCES | IMMEDIATES) }",
+  "request_device_attempts": [
+   {
+    "label": "stable_desired_features__raised_limits",
+    "ok": true,
+    "requested_features": "Features { features_wgpu: FeaturesWGPU(TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES | TIMESTAMP_QUERY_INSIDE_ENCODERS | POLYGON_MODE_LINE | SHADER_INT64 | SUBGROUP | SUBGROUP_BARRIER | PIPELINE_CACHE), features_webgpu: FeaturesWebGPU(TIMESTAMP_QUERY | INDIRECT_FIRST_INSTANCE | SHADER_F16 | FLOAT32_FILTERABLE) }"
+   }
+  ],
+  "minimal_readback": {
+   "all_ok": true,
+   "compute_ok": true,
+   "compute_expected_sha256": "538b7db3936aef9c447b129b975538c4b7a05869113e10f4589c7a75a346a908",
+   "compute_readback_sha256": "538b7db3936aef9c447b129b975538c4b7a05869113e10f4589c7a75a346a908",
+   "render_ok": true,
+   "render_readback_sha256": "41579a8914f35e22ff6b363be418f3e119496facbb7657f99c99967d2f108e17",
+   "validation_error": null
+  },
+  "gpu_driven_1m": {
+   "ok": false,
+   "failure_stage": "NaniteClusterHierarchyCullerGpu::new → compute pipeline creation → device lost (wgpu DeviceError::Unexpected; MoltenVK VK_ERROR_INITIALIZATION_FAILED shader compile failed) → first later create_buffer_init panics on invalid buffer",
+   "wgpu_error": "[probe-panic] run_dag_view panicked: Failed to get mapped range for buffer created with mapped_at_creation: MapRangeError(\"Validation Error\\n\\nCaused by:\\n  Buffer with 'nanite_hierarchy_frame_uniforms' label is invalid\\n\")",
+   "device_lost": "[probe-device-lost] reason=Unknown message=Unexpected error variant (driver implementation is at fault)",
+   "moltenvk_msl_compile_errors": [
+    "[mvk-error] VK_ERROR_INITIALIZATION_FAILED: Shader library compile failed (Error code 3):",
+    "program_source:561:27: error: use of undeclared identifier 'gl_WorkGroupSize'",
+    "program_source:561:48: error: use of undeclared identifier 'gl_WorkGroupSize'",
+    "program_source:561:69: error: use of undeclared identifier 'gl_WorkGroupSize'",
+    "program_source:589:9: error: no matching function for call to 'spvArrayCopyFromConstantToThreadGroup'",
+    "[mvk-error] VK_ERROR_INITIALIZATION_FAILED: Compute shader function could not be compiled into pipeline. See previous logged error.",
+    "[probe-device-lost] reason=Unknown message=Unexpected error variant (driver implementation is at fault)",
+    "[probe-panic] run_dag_view panicked: Failed to get mapped range for buffer created with mapped_at_creation: MapRangeError(\"Validation Error\\n\\nCaused by:\\n  Buffer with 'nanite_hierarchy_frame_uniforms' label is invalid\\n\")"
+   ],
+   "note": "naga WGSL validation of the culler shader passes; the failure is MoltenVK/SPIRV-Cross generating and compiling MSL from that valid SPIR-V. Exact MSL diagnostics are in run.log (MVK_CONFIG_LOG_LEVEL=4).",
+   "receipt_path": "runs/vulkan-moltenvk-1m/receipt.json"
+  }
+ },
+ "vulkan_cpu_selected_fallback": {
+  "run": "runs/vulkan-moltenvk-cpu-selected-fallback-1m",
+  "outcome": "cpu_selected_fallback_failed",
+  "not_gpu_driven": true,
+  "description": "CPU hierarchy cull selection → TesseraDagVisBufSelection → HardwareCompressedVisBufPipeline::execute (CPU-uploaded work items). Isolates the rest of the compressed VisBuf GPU pipeline without the failed hierarchy-culler shader.",
+  "ok": false,
+  "error": "panicked: Failed to get mapped range for buffer created with mapped_at_creation: MapRangeError(\"Validation Error\\n\\nCaused by:\\n  Buffer with 'nanite_compressed_raster_uniforms' label is invalid\\n\")",
+  "moltenvk_msl_compile_errors": [
+   "[mvk-error] VK_ERROR_INITIALIZATION_FAILED: Shader library compile failed (Error code 3):",
+   "program_source:361:35: error: no viable conversion from 'float4[8]' to 'spvUnsafeArray<float4, 8>'",
+   "program_source:363:35: error: no viable conversion from 'float4[8]' to 'spvUnsafeArray<float4, 8>'",
+   "[mvk-error] VK_ERROR_INITIALIZATION_FAILED: Compute shader function could not be compiled into pipeline. See previous logged error.",
+   "[probe-device-lost] reason=Unknown message=Unexpected error variant (driver implementation is at fault)",
+   "[probe-panic] run_cpu_selected_dag panicked: Failed to get mapped range for buffer created with mapped_at_creation: MapRangeError(\"Validation Error\\n\\nCaused by:\\n  Buffer with 'nanite_compressed_raster_uniforms' label is invalid\\n\")"
+  ],
+  "note": "Also fails: another SPIRV-Cross MSL compile error in the compressed VisBuf raster shader (no viable conversion from 'float4[8]' to 'spvUnsafeArray<float4, 8>'). So no Vulkan fallback GPU VisBuf path in this build either."
+ },
+ "gl_angle": {
+  "run": "runs/angle-host-electron-minimal",
+  "outcome": "minimal_only",
+  "adapter": {
+   "backend": "Gl",
+   "device": 0,
+   "device_type": "IntegratedGpu",
+   "driver": "",
+   "driver_info": "OpenGL ES 3.0.0 (ANGLE 2.1.25848 git hash: 59f3324df832)",
+   "name": "ANGLE (Apple, Apple M5, OpenGL 4.1 Metal - 91.7)",
+   "subgroup_max_size": 128,
+   "subgroup_min_size": 4,
+   "vendor": 4203
+  },
+  "adapter_limits_zero_compute": {
+   "max_compute_workgroups_per_dimension": 0,
+   "max_compute_workgroup_size_x": 0,
+   "max_compute_invocations_per_workgroup": 0,
+   "max_compute_workgroup_storage_size": 0,
+   "max_storage_buffers_per_shader_stage": 0,
+   "max_storage_buffer_binding_size": 0
+  },
+  "request_device_attempts": [
+   {
+    "error": "Limit 'max_compute_workgroups_per_dimension' value 65535 is better than allowed 0",
+    "label": "stable_desired_features__raised_limits",
+    "ok": false,
+    "requested_features": "Features { features_wgpu: FeaturesWGPU(TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES), features_webgpu: FeaturesWebGPU(FLOAT32_FILTERABLE) }"
+   },
+   {
+    "error": "Limit 'max_compute_workgroups_per_dimension' value 65535 is better than allowed 0",
+    "label": "empty_features__fallback_limits",
+    "ok": false,
+    "requested_features": "Features { features_wgpu: FeaturesWGPU(0x0), features_webgpu: FeaturesWebGPU(0x0) }"
+   },
+   {
+    "label": "empty_features__downlevel_webgl2_limits",
+    "ok": true,
+    "requested_features": "Features { features_wgpu: FeaturesWGPU(0x0), features_webgpu: FeaturesWebGPU(0x0) }"
+   }
+  ],
+  "device_created_with_downlevel_webgl2_limits": true,
+  "minimal_readback": {
+   "all_ok": false,
+   "compute_ok": false,
+   "compute_readback_sha256": "5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+   "render_ok": true,
+   "render_readback_sha256": "41579a8914f35e22ff6b363be418f3e119496facbb7657f99c99967d2f108e17",
+   "validation_error": "Validation Error\n\nCaused by:\n  In Device::create_bind_group_layout, label = 'probe_min_compute_bgl'\n    Too many bindings of type StorageBuffers in Stage ShaderStages(COMPUTE), limit is 0, count was 1. Check the limit `max_storage_buffers_per_shader_stage` passed to `Adapter::request_device`\n"
+  },
+  "no_angle_library": {
+   "run": "runs/angle-no-libegl",
+   "request_adapter_error": "No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl drivers/libraries could not be loaded, webgpu not requested",
+   "instance_error": "wgpu-core debug log: Instance::new: failed to create Gl backend: InstanceError { message: \"unable to open libEGL\", ... dlopen(libEGL.dylib...) }"
+  },
+  "angle_library_source": "/Applications/VidBee.app/.../Electron Framework.framework/Versions/A/Libraries (app-bundled, not a system framework); DYLD_LIBRARY_PATH was pointed at its libEGL.dylib/libGLESv2.dylib for this run.",
+  "other_host_bundles": [
+   "obs-cef: ANGLE 2.1.23296 ES 3.0.0, compute limits 0",
+   "ik-product-manager: Electron ANGLE ES 3.0.0, compute limits 0",
+   "bionic: ANGLE 2.1.27949 ES 3.0, compute limits 0"
+  ]
+ },
+ "negative_controls": {
+  "vulkan_no_loader": {
+   "run": "runs/vulkan-portability-no-loader",
+   "request_adapter_error": "No suitable graphics adapter found; noop not requested, vulkan drivers/libraries could not be loaded, metal not requested, dx12 not requested, gl not requested, webgpu not requested"
+  },
+  "vulkan_loader_only_autodiscovered_moltenvk": {
+   "run": "runs/vulkan-loader-only-autodiscovered-moltenvk",
+   "outcome": "minimal_only",
+   "request_adapter_ok": true
+  },
+  "gl_no_angle_lib": {
+   "run": "runs/angle-no-libegl",
+   "request_adapter_error": "No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl drivers/libraries could not be loaded, webgpu not requested"
+  }
+ },
+ "safe_capability_fallback": {
+  "available": "Default Metal path only (unchanged engine behaviour). The probe's Metal run reproduces the G3n 1M GPU-driven hashes; that remains the only cross-checked GPU-driven Tessera path on this host.",
+  "vulkan_partial": "Adapter/device/minimal compute+render readback pass (identical readback SHA-256 to Metal). Not enough for Tessera: GPU hierarchy cull shader (and even the CPU-selected VisBuf raster shader) fail MoltenVK MSL compile.",
+  "gl_partial": "With host-bundled ANGLE + WebGL2 downlevel limits: render-only readback passes (identical RGBA); no compute/storage-buffer capability → Tessera GPU-driven view impossible (all compute limits 0).",
+  "no_core_change": "No engine crate or feature was changed; the probe is a standalone workspace under scripts/probe/tessera_second_backend with opt-in wgpu features."
+ },
+ "all_runs": [
+  {
+   "label": "default-all",
+   "receipt": "runs/default-all/receipt.json",
+   "receipt_sha256": "32927c2040385a043eb07616485209a602d18267e0cb7f1eb1a288d68782d317",
+   "run_log": "runs/default-all/run.log",
+   "run_log_bytes": 4350048
+  },
+  {
+   "label": "vulkan-portability-no-loader",
+   "receipt": "runs/vulkan-portability-no-loader/receipt.json",
+   "receipt_sha256": "848905cb30328130a7efa27aaaccb4ab14a45ba24b595ee42a057912c89b0fb9",
+   "run_log": "runs/vulkan-portability-no-loader/run.log",
+   "run_log_bytes": 1367
+  },
+  {
+   "label": "vulkan-loader-only-autodiscovered-moltenvk",
+   "receipt": "runs/vulkan-loader-only-autodiscovered-moltenvk/receipt.json",
+   "receipt_sha256": "84b9427981b48123fad8cc9efd62ab64df44d119e5af757aade2a14ef7fdc3b0",
+   "run_log": "runs/vulkan-loader-only-autodiscovered-moltenvk/run.log",
+   "run_log_bytes": 66169
+  },
+  {
+   "label": "vulkan-moltenvk-1m",
+   "receipt": "runs/vulkan-moltenvk-1m/receipt.json",
+   "receipt_sha256": "ba17f052e86fdaf17975f826653289764c2c9fa47ed8fb355638e395a85564a7",
+   "run_log": "runs/vulkan-moltenvk-1m/run.log",
+   "run_log_bytes": 702205
+  },
+  {
+   "label": "vulkan-moltenvk-cpu-selected-fallback-1m",
+   "receipt": "runs/vulkan-moltenvk-cpu-selected-fallback-1m/receipt.json",
+   "receipt_sha256": "e7f8f5141740c960164a45ff16cd85dc1e19f254695038777dcae0f5b718ae21",
+   "run_log": "runs/vulkan-moltenvk-cpu-selected-fallback-1m/run.log",
+   "run_log_bytes": 3528498
+  },
+  {
+   "label": "angle-no-libegl",
+   "receipt": "runs/angle-no-libegl/receipt.json",
+   "receipt_sha256": "d8f9f10f4b63e2faa4205090498cf75242f15003ac01a507d6ce9a80d0e3c02f",
+   "run_log": "runs/angle-no-libegl/run.log",
+   "run_log_bytes": 1271
+  },
+  {
+   "label": "angle-host-electron-minimal",
+   "receipt": "runs/angle-host-electron-minimal/receipt.json",
+   "receipt_sha256": "cd2d0d0c7ce2a2bb5807db36a63c9877c3ede9b816120bd5b9b0d27f8355e1b4",
+   "run_log": "runs/angle-host-electron-minimal/run.log",
+   "run_log_bytes": 21463
+  }
+ ],
+ "run_scripts": {
+  "probe_crate": "scripts/probe/tessera_second_backend (Cargo.toml, src/main.rs, Cargo.lock)",
+  "orchestrator": "scripts/probe/tessera_second_backend_probe.py",
+  "reproduce": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-second-backend-target python3 scripts/probe/tessera_second_backend_probe.py"
+ },
+ "known_limits": [
+  "No cross-backend GPU-driven Tessera frame was produced; T01-13 stays NOT_MEASURED and T-01 stays NOT CLOSED.",
+  "Vulkan via MoltenVK is still the same Apple M5 GPU over Metal at the driver layer; it is not an independent non-Apple GPU proof.",
+  "GL/ANGLE adapter exists here only because app-bundled ANGLE dylibs exist on this host (not installed system-wide); it is GLES 3.0 with zero compute limits, so no compute readback.",
+  "Readbacks are verification-only; no steady-state zero-readback or timing claim is made. Host was under heavy parallel load; timings are host wall only.",
+  "No presented/on-screen frame, no T-01 gate flips, no core modifications."
+ ],
+ "exact_errors": {
+  "vulkan_default_build": "No suitable graphics adapter found; ... vulkan support not compiled in ...",
+  "gl_default_build": "No suitable graphics adapter found; ... gl support not compiled in ...",
+  "vulkan_no_loader": "No suitable graphics adapter found; noop not requested, vulkan drivers/libraries could not be loaded, metal not requested, dx12 not requested, gl not requested, webgpu not requested",
+  "gl_no_libegl": "No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl drivers/libraries could not be loaded, webgpu not requested",
+  "gl_device_default_limits": "Limit 'max_compute_workgroups_per_dimension' value 65535 is better than allowed 0",
+  "gl_compute_validation": "Validation Error\n\nCaused by:\n  In Device::create_bind_group_layout, label = 'probe_min_compute_bgl'\n    Too many bindings of type StorageBuffers in Stage ShaderStages(COMPUTE), limit is 0, count was 1. Check the limit `max_storage_buffers_per_shader_stage` passed to `Adapter::request_device`\n",
+  "vulkan_msl_first_line": "program_source:561:27: error: use of undeclared identifier 'gl_WorkGroupSize'",
+  "vulkan_msl_second_line": "program_source:589:9: error: no matching function for call to 'spvArrayCopyFromConstantToThreadGroup'",
+  "vulkan_device_lost": "[probe-device-lost] reason=Unknown message=Unexpected error variant (driver implementation is at fault)",
+  "vulkan_panic": "[probe-panic] run_dag_view panicked: Failed to get mapped range for buffer created with mapped_at_creation: MapRangeError(\"Validation Error\\n\\nCaused by:\\n  Buffer with 'nanite_hierarchy_frame_uniforms' label is invalid\\n\")"
+ }
+}

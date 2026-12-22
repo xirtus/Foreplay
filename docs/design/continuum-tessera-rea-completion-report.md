@@ -697,3 +697,15 @@ Lead verification was recorded through the six agents (Tessera gate 10 tests, DA
 - **C-02 release 60Hz metric: G2 still FAIL.** Release exact recipe zero-copy shared path, 3×24 steps, 22/22 checks: frame wall p50 10.174/p95 **67.297 ms** vs 16.667 ms; CPU encode p50 4.191/p95 11.808 (steady 7.701); GPU busy union p95 8.354; G3 1.783 ms. Blocker is GPU completion-wait tail (wait p95 28.64 steady), not CPU submit. Producer seed clone hotspot removed (header-only after seed); runner skips 12.8 MB trail scratch copy; all pixel hashes/alive preserved.
 - **T-01 gap fixes:** 11 PASS /0 PARTIAL /2 NOT_MEASURED. Dispatch count corrected to13; same-view real-editor-UI pair legacy vs GPU-driven IoU .999967771; release view presenting p95 11.810 vs legacy UnifiedSceneRenderer p95 92.757 (host wall, no GPU timestamp claim); authored beech-2.glb hero path 5,708 tris,345 clusters,87 selected,9,035 px. Still NOT_MEASURED: on-screen present (locked console) and second backend.
 - **REA ledger refresh4** pin4e4511ca: 114 claims/314 sources/16 unknowns/63 gates; 34 verified,0 closed; validator+16 tests.
+
+## Post-closure remediation — Wave O
+
+- **C-02 pipelined throughput:** real depth-2 non-blocking submission proven (4 release repeats, 3×120, exact 100k zero-copy shared path; no per-frame readback; correct hashes). Repeat A passes post-seed p95 11.85ms / heavy window 12.305ms / min steady 143fps; repeats B/C/D fail (p95 59.82/38.91/16.86; encode p95 54.87/35.56/11.55 from host CPU noise; GPU busy p95 5.3–7.6ms all). G2 stays NOT CLOSED; don't cherry-pick A. Pipelined per-CB G3 not preserved (2.53/1.40/1.63/1.86ms); serial G3 passes 1.46/1.39/1.52/1.46ms.
+- **Second backend probe:** Metal only default; MoltenVK adapter/minimal readbacks work but 1M GPU-driven fails at MSL compile (`gl_WorkGroupSize`, `spvArrayCopyFromConstantToThreadGroup`) and CPU-selected fallback shader also fails; ANGLE GL is ES3.0 render-only with no compute. T01-13 remains NOT_MEASURED.
+
+## Post-closure remediation — Wave P/Q
+
+- **C-02 closure v2**: NOT CLOSED 5 PASS/1 PARTIAL/1 FAIL: G2 60Hz FAIL (release wall p95 67.297ms, pipelined 1P/3F), G1 PARTIAL (scene node but offscreen-only at 100k), G3 PASS 1.596ms, G4 PASS scoped shared-content zero-copy, G5/G6/G7 PASS.
+- **REA ledger refresh5** pin63705c68: 121 claims/353 sources/16 unknowns/69 gates; 34 verified, 0 closed; 16 tests pass.
+- **Final closure verdict**: NOT CLOSED; original board G1–G8 not all measured/explicitly blocked; CI Actions never run; broad ledger sampled.
+- **REAL WINDOW CAPTURE ACHIEVED after console unlock**: capture-only always-on-top/focus needed (first retry still Occluded 640/640 behind fullscreen app). Actual eframe 2880×1732 screenshot, Metal Apple M5, gate sphere zero-copy present frames=3/readbacks1/build1; GPU-driven 1M window captured (20,997 clusters, 1,006,560 tris, 3 presentation readbacks) but via CPU copy (zero-copy frames0). Old `G3o` zero-copy window blocker resolved; T01-12 no longer NOT_MEASURED.
