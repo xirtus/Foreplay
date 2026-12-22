@@ -341,7 +341,9 @@ impl Shovel {
             Step::Cut { at, wall } => {
                 let k = self.t / 0.62;
                 let (y, g) = (s.surf(at.x, at.z), s.base(at.x, at.z));
-                let dp = (g + 0.03).max(y - 0.24);
+                // heavy stuff is taken in thin slices, or one bite is more than can be lifted
+                let bite = if self.most() < LIFT { 0.24 } else { 0.04 };
+                let dp = (g + 0.03).max(y - bite);
                 let t = smooth(0.12, 0.55, k);
                 let mut q = at + f * lerp(-0.22, 0.12, t);
                 q.y = lerp(y + 0.18, dp, smooth(0.0, 0.35, k));
@@ -370,6 +372,8 @@ impl Shovel {
                             },
                             0.03,
                         )
+                    } else if self.most() >= LIFT && self.kg >= LIFT {
+                        0.0 // as much as anyone can lift: leave the rest in the ground
                     } else {
                         s.carve_strip(tip.x, tip.z, yaw, 0.17, 0.10, dp, 0.015, 0.025)
                     };

@@ -5,9 +5,13 @@ use super::{
     body::Landed,
     stage::*,
     tools::{Bucket, Hold, Reach, Spade, Turned, turn_out},
+    works::{Fort, Stance},
 };
 use bevy_math::{Quat, Vec3};
 use std::f32::consts::PI;
+
+/// How far off the big shovel cuts, in metres along the ground.
+const SHOVEL: f32 = 1.25;
 
 /// What is pressed. `pack`, `put`, `arch` and `jump` hold for one step.
 #[derive(Clone, Copy, Debug, Default)]
@@ -35,6 +39,10 @@ pub enum Tool {
     Drip,
     /// roll a big ball over damp sand, set it down, stack the next
     Roller,
+    /// the snow's big shovel: heaves a load, or lays it as a block
+    Shovel,
+    /// a round fort, block by block
+    Fort,
 }
 #[derive(Clone, Copy, Debug, Default)]
 enum Dig {
@@ -100,6 +108,8 @@ pub struct You {
     pail: Doing<Pail>,
     /// the button that started or set the rolled ball is still down
     roll_lock: bool,
+    /// the button that marked the fort out, or laid its last block, is still down
+    fort_lock: bool,
     /// true speed over the ground
     pub speed: f32,
     /// bent low over the work
@@ -165,6 +175,8 @@ impl Play {
         if self.you.tool == Tool::Roller && self.rolling.r.on {
             self.rolling.set(st, None);
         }
+        self.digger.stow(st);
+        self.fort.drop_held();
         self.you.tool = t;
         s.show(st, t == Tool::Spade);
         self.bucket.show(st, t == Tool::Bucket);
@@ -211,7 +223,9 @@ impl Play {
         let w = w.normalize_or_zero();
         let you = &mut self.you;
         let run = i.run && i.walk[0] > 0.0 && you.crouch < 0.4 && !self.arms.busy();
-        let busy = !matches!(you.spade.st, Dig::Idle) || !matches!(you.pail.st, Pail::Idle);
+        let busy = self.digger.s.busy()
+            || !matches!(you.spade.st, Dig::Idle)
+            || !matches!(you.pail.st, Pail::Idle);
         let mut sp = if run { 4.6 } else { 1.9 } * (1.0 - 0.5 * you.crouch);
         if busy {
             sp *= 0.45;
@@ -250,6 +264,7 @@ impl Play {
         let mut to = p + you.vel * dt;
         self.env.push(&mut to, 0.24);
         self.wall_push(&mut to, 0.20);
+        self.fort.push(&mut to, 0.24);
         let d = flat(to - p) / dt;
 
         let you = &mut self.you;
@@ -402,6 +417,16 @@ impl Play {
                 o.hold = Some(self.rolling_ball(dt, i));
                 (!self.rolling.r.on).then(|| self.dig_point())
             }
+            Tool::Shovel => {
+                o.hold = Some(self.with_shovel(dt, i));
+                (!self.digger.s.busy())
+                    .then(|| seen(self, SHOVEL, 0.17))
+                    .flatten()
+            }
+            Tool::Fort => {
+                o.hold = Some(self.building(dt, i));
+                None
+            }
             Tool::Drip => {
                 self.dripping(dt, i, &mut o);
                 (!self.you.drip_to)
@@ -459,6 +484,77 @@ impl Play {
             r: Some(r),
             l: Some(l),
             rate: 1.0,
+            curl: None,
+        }
+    }
+
+    // ---- the big shovel and the fort ----
+    /// Left button cuts and heaves; right button lays the load down as a block.
+    fn with_shovel(&mut self, dt: f32, i: &Input) -> Hold {
+        let rest = |p: &Play, max| p.look(5.0).map(|l| (p.within(l.p, max), l.built));
+        let a = Stance {
+            eye: self.eye.0,
+            ahead: self.you.fwd(),
+            aim: self.aim_dir(),
+            vel: self.you.vel,
+            cut: rest(self, SHOVEL),
+            lay: rest(self, SHOVEL + 0.3),
+        };
+        let (g, fell) = self.digger.work(&mut self.st, dt, i.fire, i.scoop, &a);
+        if fell {
+            self.say("Only damp sand stands as a block.");
+        }
+        let hand = |(p, f, g), d| Some(Reach { p, f, g, d });
+        Hold {
+            r: hand(g.right, 0.004),
+            l: hand(g.left, 0.008),
+            rate: 60.0,
+            curl: Some([0.66, 0.66, 0.66, 0.66, 0.55]),
+        }
+    }
+    /// Left button marks the fort out, then sends each block to its place.
+    fn building(&mut self, dt: f32, i: &Input) -> Hold {
+        let f = self.you.fwd();
+        if !self.fort.on() {
+            if !i.fire {
+                self.you.fort_lock = false;
+            } else if !self.you.fort_lock {
+                self.you.fort_lock = true;
+                let p = self.st.down(flat(self.body.pos) + f * 2.6);
+                let mut clear = p;
+                self.env.push(&mut clear, 1.7);
+                if clear == p && Fort::fits(&self.st, p) {
+                    self.fort.start(&mut self.st, p, -f);
+                    self.st.hear(Sound::Scoop(1.4, 0.5));
+                    self.say("Hold the left button to lay the blocks. The door faces you.");
+                } else {
+                    self.say("No room for a fort there: find level sand away from the water.");
+                }
+            }
+            return Hold::default();
+        }
+        let Some(g) = &mut self.fort.g else {
+            return Hold::default();
+        };
+        // the button that marks it out does not also lay the first block
+        if !i.fire {
+            self.you.fort_lock = false;
+        }
+        let go = i.fire && !self.you.fort_lock;
+        let Some((palms, seated)) = g.carry(dt, go, self.eye.0, f) else {
+            return Hold::default();
+        };
+        if g.done() {
+            self.you.fort_lock = true;
+        }
+        if seated {
+            self.st.hear(Sound::Pat(1.2));
+        }
+        let [r, l] = palms.map(|(p, f, g)| Some(Reach { p, f, g, d: 0.004 }));
+        Hold {
+            r,
+            l,
+            rate: 30.0,
             curl: None,
         }
     }

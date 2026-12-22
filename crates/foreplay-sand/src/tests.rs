@@ -647,10 +647,16 @@ fn the_shared_igloo_rises_as_a_sand_fort() {
     let m0 = s.ledger().total;
     let mut g = Igloo::new(&mut *s, x, z, 0.0);
     let drift = s.ledger().total - m0;
-    println!("{} blocks, floor cleared, books drift {drift:.4} kg", g.blocks.len());
+    println!(
+        "{} blocks, floor cleared, books drift {drift:.4} kg",
+        g.blocks.len()
+    );
     assert!(g.blocks.len() > 30, "a full dome is planned");
     // grams of rounding on all that is moved: the same bound as the sand tour
-    assert!(drift.abs() < 0.12, "the floor is heaped round, not lost: {drift}");
+    assert!(
+        drift.abs() < 0.12,
+        "the floor is heaped round, not lost: {drift}"
+    );
     let (eye, f) = (Vec3::new(x, g.c.y + 1.6, z - 3.0), Vec3::Z);
     let mut frames = 0;
     while !g.done() && frames < 20000 {

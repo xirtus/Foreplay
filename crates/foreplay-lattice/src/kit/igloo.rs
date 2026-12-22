@@ -133,7 +133,7 @@ impl Igloo {
     /// Plan an igloo at (x, z) with its door facing `door` (radians round y), and clear its floor:
     /// what is dug out is heaped round the outside.
     pub fn new(s: &mut impl Ground, x: f32, z: f32, door: f32) -> Igloo {
-        let y0 = s.base(x, z) + 0.06;
+        let y0 = s.footing(x, z, RO) + 0.06;
         let mut g = Igloo {
             c: Vec3::new(x, y0, z),
             door,
@@ -301,6 +301,10 @@ impl Igloo {
             put(&mut m, b, self.c + b.c, b.q, 0.0);
         }
         m
+    }
+    /// The block in hand, about its own centre; it is at `held`.
+    pub fn held_mesh(&self) -> Option<&Mesh> {
+        self.held.and(self.blocks.get(self.placed)).map(|b| &b.mesh)
     }
     /// The block in hand and the outline of where it goes, in the world.
     pub fn moving_mesh(&self) -> Mesh {
