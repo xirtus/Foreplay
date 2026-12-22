@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sha2::{Digest, Sha256};
 use super_persona::{
     CharacterDocument, CharacterDocumentError, CharacterGroomReceipt, CharacterSourceOrigin,
-    CharacterSourceProvenance, SuperPersonaCommand, SuperPersonaError, SuperPersonaProgram,
+    CharacterSourceProvenance, GroomRenderConfig, SuperPersonaCommand, SuperPersonaError,
+    SuperPersonaProgram,
 };
 
 static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
@@ -493,4 +494,68 @@ fn program_groom_commands_are_revisioned_validated_and_survive_undo_redo_reopen(
             .authored_groom(),
         Some(&receipt)
     );
+}
+
+#[test]
+fn round43_groom_render_config_persists_and_survives_reopen() {
+    let fixture = Fixture::new();
+    let document = fixture.create();
+    let (binding_file, curves_file, _, _) = write_valid_groom(&fixture);
+    let receipt = document
+        .validated_authored_groom(&fixture.document, &binding_file, &curves_file)
+        .unwrap();
+    assert_eq!(*receipt.render_config(), GroomRenderConfig::default());
+    assert_eq!(receipt.render_config().strand_lod_subdivisions, 2);
+    assert!(!receipt.render_config().cards_enabled);
+    assert!(!receipt.render_config().physics_enabled);
+
+    // Persisted authored strand LOD + explicit authored-default placeholders.
+    let config = GroomRenderConfig {
+        strand_lod_subdivisions: 1,
+        cards_enabled: false,
+        physics_enabled: false,
+    };
+    let receipt = receipt.with_render_config(config).unwrap();
+    let groom_doc = document
+        .with_revised_authored_groom(Some(receipt.clone()))
+        .unwrap();
+    assert_eq!(groom_doc.authored_groom().unwrap().render_config().strand_lod_subdivisions, 1);
+
+    // serde round-trip keeps the configuration.
+    let json = serde_json::to_string(&groom_doc).unwrap();
+    assert!(json.contains("\"render_config\""));
+    let reparsed: CharacterDocument = serde_json::from_str(&json).unwrap();
+    assert_eq!(reparsed, groom_doc);
+    let reparsed_config = reparsed.authored_groom().unwrap().render_config();
+    assert_eq!(reparsed_config.strand_lod_subdivisions, 1);
+    assert!(!reparsed_config.cards_enabled && !reparsed_config.physics_enabled);
+
+    // Legacy documents without render_config default to 2 subdivisions.
+    let mut raw: serde_json::Value = serde_json::from_str(&json).unwrap();
+    raw["authored_groom"].as_object_mut().unwrap().remove("render_config");
+    let legacy: CharacterDocument = serde_json::from_value(raw).unwrap();
+    assert_eq!(legacy.authored_groom().unwrap().render_config().strand_lod_subdivisions, 2);
+
+    // Invalid strand LOD is rejected.
+    let bad = GroomRenderConfig { strand_lod_subdivisions: 5, ..GroomRenderConfig::default() };
+    assert!(receipt.clone().with_render_config(bad).is_err());
+
+    // Save + reopen through the program keeps the persisted configuration.
+    let mut program = SuperPersonaProgram::new_project("Round 43 groom render config").unwrap();
+    program
+        .apply(0, attach(groom_doc.clone()), "user", Some("attach"))
+        .unwrap();
+    let dir = fixture.root.join("round43_program_out");
+    let saved = program.save(&dir).unwrap();
+    let reopened = SuperPersonaProgram::open(&saved).unwrap();
+    assert_eq!(reopened.character_document().unwrap(), &groom_doc);
+    let reopened_config = reopened
+        .character_document()
+        .unwrap()
+        .authored_groom()
+        .unwrap()
+        .render_config();
+    assert_eq!(reopened_config.strand_lod_subdivisions, 1);
+    assert_eq!(reopened_config.cards_enabled, false);
+    assert_eq!(reopened_config.physics_enabled, false);
 }

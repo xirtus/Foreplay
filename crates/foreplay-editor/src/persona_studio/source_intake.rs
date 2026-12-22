@@ -352,7 +352,7 @@ pub(super) fn inspect_with_hair(
     strand_budget: Option<usize>,
     hair_self_shadow: bool,
     hair_vertex_colours: Option<&Path>,
-    hair_look: super::PersonaSourceHairLook,
+    mut hair_look: super::PersonaSourceHairLook,
 ) -> Result<SourceReport, String> {
     let title = path
         .file_name()
@@ -375,6 +375,18 @@ pub(super) fn inspect_with_hair(
         let groom = document
             .verified_authored_groom(path, &bytes)
             .map_err(|error| error.to_string())?;
+        // Round 43: honor the persisted authored-groom strand LOD
+        // (render_config.strand_lod_subdivisions) unless a CLI look override
+        // set hero_subdivisions explicitly.
+        if hair_look.hero_subdivisions.is_none()
+            && let Some(receipt) = document.authored_groom()
+        {
+            let subdivisions = receipt.render_config().strand_lod_subdivisions;
+            hair_look.hero_subdivisions = Some(subdivisions);
+            report.details.push(format!(
+                "Authored groom strand LOD · {subdivisions} subdivisions (persisted render_config)"
+            ));
+        }
         let nodes = if document.controls().is_empty() {
             None
         } else {

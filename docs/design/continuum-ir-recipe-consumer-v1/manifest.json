@@ -1,0 +1,109 @@
+{
+  "base_commit": "93d6a32db1ba98b9c142509373fcbfcdacf4fa2d",
+  "board": "docs/design/continuum-tessera-closure-board.md (Wave E G1c)",
+  "checks": {
+    "passed": 13,
+    "total": 13
+  },
+  "evidence_files": [
+    {
+      "bytes": 15583,
+      "path": "README.md",
+      "sha256": "4286c9d21ffae9399f1253edd0cc76cf65c188443a05f903b22c97b380c5d77d"
+    },
+    {
+      "bytes": 19178,
+      "path": "capture-off-control.png",
+      "sha256": "b8f7a44005afba10293ac3cb9ae2e84fd3ed96ae40494eb40ed7263e9b57cc96"
+    },
+    {
+      "bytes": 19085,
+      "path": "capture-off.png",
+      "sha256": "953f02d99746bc205896c4c13e7937aae95c82606ea211662d79569dde899598"
+    },
+    {
+      "bytes": 17570,
+      "path": "capture-on-minus-off.png",
+      "sha256": "13ee9307c91906b5d8f47cfa8b9ad1eea3ef2b6e6aa55a31f98ae54d5f83a471"
+    },
+    {
+      "bytes": 22982,
+      "path": "capture-on-step01.png",
+      "sha256": "83d9e377e6a6eccb5fbc195e8b6f04b344c0eab48ea91ac839bd69743efb69c0"
+    },
+    {
+      "bytes": 23376,
+      "path": "capture-on.png",
+      "sha256": "7f3b72a3b55cb45c393c86269b102465a39169ff0d13ed6ff92f83f41cb6bb43"
+    },
+    {
+      "bytes": 1752,
+      "path": "continuum.ember_shell.resident.v1.json",
+      "sha256": "0c709133ca01e6befd3ae9256bd9b0467cfc1425d4d34db8409827f75fc62887"
+    },
+    {
+      "bytes": 24379,
+      "path": "receipt.json",
+      "sha256": "5639760edfde2c5190c2b8ad24a0aa88de24758642792b12c1e8da92d21f4ec4"
+    }
+  ],
+  "generated_by": "cargo run -p foreplay-player --bin continuum_production_producer_proof -- --out docs/design/continuum-ir-recipe-consumer-v1 --steps <n>",
+  "linked_inputs": [
+    {
+      "bytes": 1752,
+      "path": "docs/design/continuum-ir-recipe-consumer-v1/continuum.ember_shell.resident.v1.json",
+      "sha256": "0c709133ca01e6befd3ae9256bd9b0467cfc1425d4d34db8409827f75fc62887"
+    }
+  ],
+  "parameters": {
+    "size": 160,
+    "steps": 12
+  },
+  "recipe_asset_id": "continuum.ember_shell.resident.v1",
+  "recipe_document": {
+    "bytes": 1752,
+    "path": "docs/design/continuum-ir-recipe-consumer-v1/continuum.ember_shell.resident.v1.json",
+    "sha256": "0c709133ca01e6befd3ae9256bd9b0467cfc1425d4d34db8409827f75fc62887"
+  },
+  "recipe_format_version": 1,
+  "recipe_matches_on_disk": true,
+  "recipe_schema": "foreplay.ir.continuum-recipe/v1",
+  "recipe_sha256": "0c709133ca01e6befd3ae9256bd9b0467cfc1425d4d34db8409827f75fc62887",
+  "recipe_source": "embedded: docs/design/continuum-ir-recipe-consumer-v1/continuum.ember_shell.resident.v1.json",
+  "recipe_source_revision": "continuum-persistent-runtime-v1/authored_effect.json",
+  "schema": "continuum.production-producer-manifest/v1",
+  "slice": "Wave E G1c — ContinuumParticleProducer consumes a foreplay-ir ContinuumRecipe v1 document; PlayerRuntime::unified_scene_input sets particles: Some via the persistent producer",
+  "source_files": [
+    {
+      "bytes": 27732,
+      "path": "crates/foreplay-player/src/continuum_producer.rs",
+      "sha256": "5ed25645be94bec1ca441c3c66713540ae06a5fb6696c93b3e4b91841ef7bb46"
+    },
+    {
+      "bytes": 69378,
+      "path": "crates/foreplay-player/src/runtime.rs",
+      "sha256": "bd3766dac8b483bd36d0ee2a59afede1b83aa813dc99c2584d23359a633bc2d2"
+    },
+    {
+      "bytes": 2964,
+      "path": "crates/foreplay-player/src/lib.rs",
+      "sha256": "3b8229835e1ca3ca5650ef6597e47d569f389ae8fe0a48b02b106c338384e0a7"
+    },
+    {
+      "bytes": 49875,
+      "path": "crates/foreplay-player/src/bin/continuum_production_producer_proof.rs",
+      "sha256": "36254b95ac4bcd52b534c37f007e4917752d61db9ffa0431eda509cd07093873"
+    },
+    {
+      "bytes": 48223,
+      "path": "crates/foreplay-ir/src/continuum_recipe.rs",
+      "sha256": "cbdeca6d5a8a5b0e3636c770c7146932925f3ba8ff7de0f72769647426c57c25"
+    },
+    {
+      "bytes": 50487,
+      "path": "crates/foreplay-ir/src/lib.rs",
+      "sha256": "a8e395ccc2bc8eabf563590b37330485e31d71f5912d35be668fbd3f39a1c67b"
+    }
+  ],
+  "verify": "for each entry in evidence_files/source_files/linked_inputs, sha256(file) == sha256 field"
+}

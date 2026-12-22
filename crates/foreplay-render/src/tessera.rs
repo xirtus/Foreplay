@@ -41,9 +41,11 @@ use crate::gpu_grass_compute::{GpuGrassUniforms, GrassCpuResult, generate_and_cu
 use crate::gpu_visbuf_3dgs_sr::GpuVisBufVertex;
 use crate::meshlet::{GpuDrawIndexedIndirect, MAX_MESHLET_VERTICES};
 use crate::nanite_breakthroughs::GpuMegaLight;
-use crate::nanite_cluster_codec::{ClusterCodecError, ClusterEncodeOptions, PackedClusterPool};
+use crate::nanite_cluster_codec::{
+    ClusterCodecError, ClusterEncodeOptions, ClusterVertexProfile, PackedClusterPool,
+};
 use crate::nanite_cluster_gpu::{
-    ClusterDagBuilder, GpuClusterBounds, GpuClusterDrawDesc, GpuClusterInstance,
+    ClusterDagBuilder, ClusteredMesh, GpuClusterBounds, GpuClusterDrawDesc, GpuClusterInstance,
 };
 use crate::nanite_compressed_visbuf::{
     CompressedVisBufShadeConfig, GpuCityLight, GpuCompressedClusterWorkItem,
@@ -1723,6 +1725,148 @@ impl TesseraWorkGraphStage {
     }
 }
 
+// ============================================================================
+// 3b. DAG cluster selection -> compressed VisBuf work-item bridge
+// ============================================================================
+
+/// DAG-selected clusters encoded into the compressed-VisBuf work-item form.
+///
+/// This is the bridge between a [`ClusteredMesh`] hierarchy (built by [`ClusterDagBuilder`]) and
+/// [`crate::nanite_compressed_visbuf::HardwareCompressedVisBufRenderer`]: the caller supplies the
+/// cluster indices an LOD / visibility selection produced (for example the
+/// `GpuVisibleClusterDraw::cluster_index` values read back from
+/// [`crate::nanite_cluster_gpu::NaniteClusterCullerGpu::readback_indirect_draws`]) and gets one
+/// encoded `PackedClusterPool` cluster plus one `GpuCompressedClusterWorkItem` per entry.
+///
+/// The selection is validated: the cluster index and its `index_count` range must be in range
+/// and the cluster must fit the codec limits ([`crate::nanite_cluster_codec::MAX_CODEC_CLUSTER_TRIS`]
+/// triangles, [`crate::nanite_cluster_codec::MAX_CODEC_CLUSTER_VERTS`] vertices — always true
+/// for `ClusterDagBuilder` output). Emitted work-item count is reported so the caller can check
+/// `MAX_COMPRESSED_WORK_ITEMS` (the flat visbuf cap) before building a renderer; this bridge
+/// does **not** silently clip a selection.
+#[derive(Clone, Debug, Default)]
+pub struct TesseraDagVisBufSelection {
+    /// One encoded cluster per selected DAG cluster, in selection order. The pool header index
+    /// equals the emitted `GpuCompressedClusterWorkItem::cluster_id`.
+    pub packed_pool: PackedClusterPool,
+    /// One work item per selection entry (`instance_id` from the entry; zero constant overrides).
+    pub work_items: Vec<GpuCompressedClusterWorkItem>,
+    /// Source `ClusteredMesh::clusters` index for each emitted work item.
+    pub source_cluster_indices: Vec<u32>,
+    /// Source DAG LOD level for each emitted work item.
+    pub lod_levels: Vec<u32>,
+    /// The `instance_id` supplied with each selection entry.
+    pub instance_ids: Vec<u32>,
+    /// Exact sum of `index_count` over the selected source clusters.
+    pub index_count: u64,
+    /// Number of selected clusters per LOD level (index `0` = LOD0).
+    pub clusters_per_lod: Vec<u32>,
+}
+
+impl TesseraDagVisBufSelection {
+    /// Encode `selection` = `(cluster_index, instance_id)` pairs against `mesh`.
+    ///
+    /// Order is preserved: work item `i` corresponds to selection entry `i`. Duplicate entries
+    /// are encoded as given (they are counted, not de-duplicated); a caller that needs a
+    /// watertight DAG cut must validate its cluster set (the `tessera_dag_first_slice` proof
+    /// does: no selected cluster may have a selected ancestor).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClusterCodecError::InvalidInput`] for an out-of-range cluster index, an
+    /// `index_count` that is not a multiple of 3, an out-of-range source vertex, or a cluster
+    /// that exceeds the codec's vertex / triangle budget. Codec encoding errors are propagated.
+    pub fn from_dag_selection(
+        mesh: &ClusteredMesh,
+        selection: &[(u32, u32)],
+    ) -> Result<Self, ClusterCodecError> {
+        let mut out = Self::default();
+        for &(cluster_index, instance_id) in selection {
+            let cluster = mesh.clusters.get(cluster_index as usize).ok_or_else(|| {
+                ClusterCodecError::InvalidInput(format!(
+                    "DAG selection cluster index {cluster_index} out of range ({} clusters)",
+                    mesh.clusters.len()
+                ))
+            })?;
+            let start = cluster.first_index as usize;
+            let end = start
+                .checked_add(cluster.index_count as usize)
+                .ok_or_else(|| {
+                    ClusterCodecError::InvalidInput(format!(
+                        "DAG cluster {cluster_index} index range overflows"
+                    ))
+                })?;
+            let tri_indices = mesh.indices.get(start..end).ok_or_else(|| {
+                ClusterCodecError::InvalidInput(format!(
+                    "DAG cluster {cluster_index} index range {start}..{end} is out of bounds ({} indices)",
+                    mesh.indices.len()
+                ))
+            })?;
+            if tri_indices.is_empty() || !tri_indices.len().is_multiple_of(3) {
+                return Err(ClusterCodecError::InvalidInput(format!(
+                    "DAG cluster {cluster_index} has {} indices, not a positive multiple of 3",
+                    tri_indices.len()
+                )));
+            }
+            let mut local_of_global: HashMap<u32, u8> = HashMap::new();
+            let mut local_vertices: Vec<GpuVisBufVertex> = Vec::new();
+            let mut local_triangles: Vec<[u8; 3]> = Vec::with_capacity(tri_indices.len() / 3);
+            for tri in tri_indices.chunks_exact(3) {
+                let mut local = [0u8; 3];
+                for (slot, &g) in tri.iter().enumerate() {
+                    if let Some(&index) = local_of_global.get(&g) {
+                        local[slot] = index;
+                        continue;
+                    }
+                    let vertex = mesh.vertices.get(g as usize).ok_or_else(|| {
+                        ClusterCodecError::InvalidInput(format!(
+                            "DAG cluster {cluster_index} references vertex {g} out of bounds ({} vertices)",
+                            mesh.vertices.len()
+                        ))
+                    })?;
+                    let index = u8::try_from(local_vertices.len()).map_err(|_| {
+                        ClusterCodecError::InvalidInput(format!(
+                            "DAG cluster {cluster_index} has more than 255 unique source vertices"
+                        ))
+                    })?;
+                    local_of_global.insert(g, index);
+                    local_vertices.push(GpuVisBufVertex::new(vertex.pos, vertex.normal, vertex.uv));
+                    local[slot] = index;
+                }
+                local_triangles.push(local);
+            }
+            if local_triangles.len() > crate::nanite_cluster_codec::MAX_CODEC_CLUSTER_TRIS {
+                return Err(ClusterCodecError::InvalidInput(format!(
+                    "DAG cluster {cluster_index} has {} triangles, above MAX_CODEC_CLUSTER_TRIS",
+                    local_triangles.len()
+                )));
+            }
+            let cid = out.packed_pool.push_cluster(
+                &local_vertices,
+                &local_triangles,
+                ClusterEncodeOptions {
+                    profile: ClusterVertexProfile::Full12B,
+                    global_grid_snap: None,
+                },
+            )?;
+            debug_assert_eq!(cid, out.work_items.len());
+            out.work_items
+                .push(GpuCompressedClusterWorkItem::new(instance_id, cid as u32));
+            out.source_cluster_indices.push(cluster_index);
+            out.lod_levels.push(cluster.lod_level);
+            out.instance_ids.push(instance_id);
+            out.index_count += cluster.index_count as u64;
+            let lod = cluster.lod_level as usize;
+            if out.clusters_per_lod.len() <= lod {
+                out.clusters_per_lod.resize(lod + 1, 0);
+            }
+            out.clusters_per_lod[lod] += 1;
+        }
+        out.clusters_per_lod.resize(mesh.lod_count as usize, 0);
+        Ok(out)
+    }
+}
+
 /// Output of [`TesseraWorkGraphStage::evaluate_workgraph_cpu`].
 #[derive(Clone, Debug)]
 pub struct TesseraWorkGraphOutput {
@@ -2348,5 +2492,63 @@ mod tests {
         assert!(pool.blocks.is_empty());
         assert_eq!(pool.total_triangles, 0);
         assert_eq!(pool.total_vertices, 0);
+    }
+
+    #[test]
+    fn dag_selection_bridge_encodes_a_mixed_lod_cut_into_visbuf_work_items() {
+        let (positions, triangles) = make_strip_grid_mesh(40, 40);
+        let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+        let uvs: Vec<[f32; 2]> = positions.iter().map(|p| [p[0], p[2]]).collect();
+        let indices: Vec<u32> = triangles.iter().flat_map(|t| t.iter().copied()).collect();
+        let mesh = ClusterDagBuilder::build(&positions, &normals, &uvs, &indices);
+        assert!(mesh.lod_count >= 2, "test mesh must produce a multi-level DAG");
+        assert!(mesh.clusters.len() > 2);
+
+        // Pick one cluster from LOD0 and root-level clusters from the coarser level(s): a set
+        // that is deliberately not a cut, to check the bridge preserves whatever it is given.
+        let mut selection: Vec<(u32, u32)> = vec![(0, 0)];
+        for (i, c) in mesh.clusters.iter().enumerate() {
+            if c.lod_level >= 1 && selection.len() < 4 {
+                selection.push((i as u32, 0));
+            }
+        }
+        let expected_index_count: u64 = selection
+            .iter()
+            .map(|&(ci, _)| mesh.clusters[ci as usize].index_count as u64)
+            .sum();
+
+        let bridge = TesseraDagVisBufSelection::from_dag_selection(&mesh, &selection)
+            .expect("encode selected DAG clusters");
+        assert_eq!(bridge.work_items.len(), selection.len());
+        assert_eq!(bridge.packed_pool.headers.len(), selection.len());
+        assert_eq!(bridge.index_count, expected_index_count);
+        for (i, &(cluster_index, instance_id)) in selection.iter().enumerate() {
+            let src = &mesh.clusters[cluster_index as usize];
+            assert_eq!(bridge.work_items[i].cluster_id, i as u32);
+            assert_eq!(bridge.work_items[i].instance_id, instance_id);
+            assert_eq!(bridge.source_cluster_indices[i], cluster_index);
+            assert_eq!(bridge.lod_levels[i], src.lod_level);
+            assert_eq!(bridge.instance_ids[i], instance_id);
+            assert_eq!(
+                bridge.packed_pool.headers[i].triangle_count(),
+                src.index_count / 3
+            );
+            assert_eq!(
+                bridge.packed_pool.headers[i].vertex_count(),
+                src.unique_vertex_count
+            );
+        }
+        let mut per_lod = vec![0u32; mesh.lod_count as usize];
+        for &(ci, _) in &selection {
+            per_lod[mesh.clusters[ci as usize].lod_level as usize] += 1;
+        }
+        assert_eq!(bridge.clusters_per_lod, per_lod);
+
+        // Out-of-range cluster index is a typed error, never a silent clip.
+        let bad = TesseraDagVisBufSelection::from_dag_selection(
+            &mesh,
+            &[(mesh.clusters.len() as u32, 0)],
+        );
+        assert!(matches!(bad, Err(ClusterCodecError::InvalidInput(_))));
     }
 }

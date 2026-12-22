@@ -206,4 +206,58 @@ mod tests {
             report.lod1_bbox
         );
     }
+
+    #[test]
+    fn mc_tina_hair_lod0_vs_lod1_head_turn_frame9_silhouette_continuity() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dir = root.join("port_mounts/persona-mc-tina-hair-round43");
+        let baseline_path = dir.join("baseline-pose9.png");
+        let lod0_path = dir.join("lod0-subdiv2-pose9.png");
+        let lod1_path = dir.join("lod1-subdiv1-pose9.png");
+        if !baseline_path.is_file() || !lod0_path.is_file() || !lod1_path.is_file() {
+            eprintln!("skipping head-turn hair LOD silhouette continuity: round43 PNGs are absent");
+            return;
+        }
+        let (baseline, bw, bh) = load_rgba(&baseline_path).unwrap();
+        let (lod0, w0, h0) = load_rgba(&lod0_path).unwrap();
+        let (lod1, w1, h1) = load_rgba(&lod1_path).unwrap();
+        assert_eq!((bw, bh), (512, 512));
+        assert_eq!((w0, h0), (512, 512));
+        assert_eq!((w1, h1), (512, 512));
+        let report = compare_hair_lod_silhouettes(&lod0, &lod1, &baseline, 512, 512)
+            .expect("pinned head-turn captures must yield a non-empty hair mask");
+        assert_eq!(report.lod0_mask_px, 22_187);
+        assert_eq!(report.lod1_mask_px, 22_134);
+        assert_eq!(report.symmetric_difference_px, 439);
+        assert_eq!(report.lod0_bbox, [54, 43, 298, 347]);
+        assert_eq!(report.lod1_bbox, [54, 43, 298, 347]);
+        assert_eq!(report.bbox_shift_px, [0, 0, 0, 0]);
+        assert!(report.iou > 0.98, "head-turn hair silhouette IoU {}", report.iou);
+
+        // Frame 9 is a real pose change: the groomless baseline differs from the
+        // pinned neutral baseline by 116,686 RGB pixels.
+        let neutral_path =
+            root.join("port_mounts/persona-mc-tina-hair-round10/pinned-face-front-0k-baseline.png");
+        if let Some((neutral, nw, nh)) = load_rgba(&neutral_path) {
+            assert_eq!((nw, nh), (512, 512));
+            let changed = neutral
+                .chunks_exact(4)
+                .zip(baseline.chunks_exact(4))
+                .filter(|(left, right)| left[..3] != right[..3])
+                .count();
+            assert_eq!(changed, 116_686);
+        }
+        eprintln!(
+            "G5_4_HAIR_LOD_POSE9 mask {}->{} inter {} union {} symdiff {} iou {:.6} bbox {:?} shift {:?}",
+            report.lod0_mask_px,
+            report.lod1_mask_px,
+            report.intersection_px,
+            report.union_px,
+            report.symmetric_difference_px,
+            report.iou,
+            report.lod0_bbox,
+            report.bbox_shift_px
+        );
+    }
+
 }

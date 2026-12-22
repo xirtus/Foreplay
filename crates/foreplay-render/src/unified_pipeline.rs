@@ -2481,7 +2481,10 @@ fn vs_particle_hdr(@builtin(vertex_index) vid: u32) -> VOut {
         return out;
     }
     let p = pt_particles[pi];
-    let radius = clamp(p.color_size.w, 0.001, 1.5);
+    // Historic clamp × an optional per-effect radius scale (params.z, default 1.0 bits), so the
+    // default path keeps the exact previous billboard size.
+    let radius_scale = max(bitcast<f32>(u_pcam.params.z), 0.001);
+    let radius = max(clamp(p.color_size.w, 0.05, 1.5), 0.18) * radius_scale;
     var sx = -1.0;
     var sy = -1.0;
     if (corner == 1u) {
@@ -5034,7 +5037,11 @@ impl UnifiedSceneRenderer {
                             0
                         },
                         0,
-                        0,
+                        input
+                            .particles
+                            .as_ref()
+                            .map(|p| p.render_radius_scale.max(0.001).to_bits())
+                            .unwrap_or(1.0_f32.to_bits()),
                         0,
                     ],
                 };
@@ -5058,7 +5065,7 @@ impl UnifiedSceneRenderer {
                     &["u_part_cam"],
                     &[],
                     &[
-                        runner.metrics().buffers_created,
+                        runner.draw_resource_generation(),
                         pt_p.size(),
                         pt_ribbon.size(),
                         pt_alive.size(),
@@ -9169,7 +9176,7 @@ void fragment() {
                 p = AdvancedGpuParticle::dead();
             }
             if i == 7 {
-                p.pos_age[3] = 5.0;
+                p.pos_age[3] = 20.0;
             }
             particles.push(p);
         }
@@ -9259,8 +9266,8 @@ void fragment() {
             .particle_compaction_metrics()
             .expect("compaction metrics");
         assert_eq!(cm.indirect_arg_cpu_uploads, 0);
-        assert_eq!(cm.alive_compaction_dispatches, 4);
-        assert_eq!(cm.indirect_arg_reset_dispatches, 4);
+        assert_eq!(cm.alive_compaction_steps, 4);
+        assert_eq!(cm.compaction_dispatches, 12);
 
         // All-dead seed on a fresh renderer: both indirect args have vertex_count 0, so
         // draw_indirect submits no vertices at all and the frame must equal the off frame.

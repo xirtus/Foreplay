@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Continuum production-producer slice (G4b / C-02) proof.
+//! Continuum production-producer slice (Wave E G1c IR consumer / C-02) proof.
 //!
 //! Wave C proved the stateful `AdvancedParticlesGpuRunner::step_resident` path through a
 //! proof-local `UnifiedRenderFrameInput`. This binary proves the **next slice**: the effect is
@@ -32,7 +32,7 @@
 //!
 //! Usage:
 //!   cargo run -p foreplay-player --bin continuum_production_producer_proof -- \
-//!       --out docs/design/continuum-production-producer-v1 --steps 12
+//!       --out docs/design/continuum-ir-recipe-consumer-v1 --steps 12
 
 #![forbid(unsafe_code)]
 
@@ -43,11 +43,11 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Instant;
 
-use foreplay_ir::{ContinuumRecipe, IrScene, IrValue, NodeId, CONTINUUM_RECIPE_SCHEMA};
+use foreplay_ir::{CONTINUUM_RECIPE_SCHEMA, ContinuumRecipe, IrScene, IrValue, NodeId};
 use foreplay_player::PlayerRuntime;
 use foreplay_player::continuum_producer::{
-    ContinuumParticleProducer, ContinuumProducerStats, CONTINUUM_IR_RECIPE_JSON,
-    CONTINUUM_IR_RECIPE_PATH,
+    CONTINUUM_IR_RECIPE_JSON, CONTINUUM_IR_RECIPE_PATH, ContinuumParticleProducer,
+    ContinuumProducerStats,
 };
 use foreplay_player::runtime::create_ir_node;
 use foreplay_render::gpu_particles_advanced::ParticleResidencyMetrics;
@@ -645,7 +645,7 @@ fn write_manifest(
         "recipe_source": recipe_source,
         "recipe_sha256": recipe_sha,
         "recipe_matches_on_disk": recipe_matches_on_disk,
-        "recipe_document": recipe_on_disk,
+        "recipe_document": recipe_on_disk.clone(),
         "evidence_files": evidence,
         "source_files": source,
         "linked_inputs": [recipe_on_disk],
@@ -1027,7 +1027,7 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     let receipt = json!({
         "schema": RECEIPT_SCHEMA,
-        "slice": "G4b — Continuum production producer through PlayerRuntime::unified_scene_input (stateful step_resident)",
+        "slice": "Wave E G1c — ContinuumParticleProducer consumes a foreplay-ir ContinuumRecipe v1 document through PlayerRuntime::unified_scene_input (stateful step_resident)",
         "status": if all_pass { "pass" } else { "fail" },
         "adapter": adapter,
         "adapter_info": adapter_info,
@@ -1045,17 +1045,23 @@ fn run() -> Result<(), Box<dyn Error>> {
         },
         "recipe": {
             "id": producer_seed.recipe_id(),
-            "schema": producer_seed.recipe().schema.clone(),
+            "asset_id": producer_seed.recipe().asset_id.clone(),
+            "schema": CONTINUUM_RECIPE_SCHEMA,
+            "format_version": producer_seed.recipe().format_version,
+            "source_revision": producer_seed.recipe().source_revision.clone(),
+            "owner": producer_seed.recipe().owner.clone(),
+            "fallback": producer_seed.recipe().fallback,
+            "capabilities": &producer_seed.recipe().capabilities,
             "seed": producer_seed.recipe().seed,
             "particle_count": producer_seed.particle_count(),
             "dt_seconds": producer_seed.recipe().dt_seconds,
             "trail_capacity": producer_seed.trail_capacity(),
             "ribbon_sections": producer_seed.recipe().ribbon.sections,
-            "budget_tier": producer_seed.recipe().budget.tier.clone(),
+            "budget_tier": producer_seed.recipe().budget.tier,
             "sha256": recipe_sha,
             "source": recipe_source,
-            "authored_doc_matches_on_disk": authored_doc_matches_on_disk,
-            "note": "proof-local authored data document; NOT a foreplay-ir ContinuumRecipe",
+            "ir_recipe_matches_on_disk": ir_recipe_matches_on_disk,
+            "note": "validated foreplay_ir::ContinuumRecipe v1 document (data-only); the proof-local authored_effect.json document is no longer this producer's source",
         },
         "producer": {
             "type": "foreplay_player::continuum_producer::ContinuumParticleProducer",
@@ -1155,7 +1161,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         "not_claimed": [
             "100k particles / 60 Hz / p95 GPU sim < 2 ms: NOT_MEASURED (160-particle authored spike)",
             "alive compaction + indirect draw: not implemented (full-array draw 0..count*6, dead particles degenerate in-shader)",
-            "ContinuumRecipe in foreplay-ir: not added (authored recipe is still a proof-local data document)",
+            "IR consumer scope: only the player producer seed path reads ContinuumRecipe; no editor/catalog binding, cook artifact, content-addressed cache, asset registry, migration, or editor scene node",
+            "AdvancedParticleSimInput carries only gravity and drag for forces; the full 13-field ContinuumEmitterConfig conversion is exposed, but this gpu_particles_advanced resident path does not consume curl, bounce, fluid, or SDF fields",
+            "IR budget caps/tiers are authored declarations validated for consistency; max_state_bytes / target_frame_time_ms are not enforced or measured here",
             "spawn/burst input channel: not implemented (authored initial state uploaded once, then stepped in place)",
             "persistent sub-emitter: rejected by step_resident (stateless oracle only)",
             "scene-authored trigger for the producer: no IR scene node property; attached through the public PlayerRuntime API in this slice",
@@ -1169,7 +1177,17 @@ fn run() -> Result<(), Box<dyn Error>> {
     )?;
 
     // Manifest last: it hashes README/recipe/receipt/captures that exist in the output directory.
-    write_manifest(&out_dir, &repo_root, &recipe_sha, &checks, steps, size)?;
+    write_manifest(
+        &out_dir,
+        &repo_root,
+        producer_seed.recipe(),
+        &recipe_sha,
+        &recipe_source,
+        ir_recipe_matches_on_disk,
+        &checks,
+        steps,
+        size,
+    )?;
 
     println!("wrote {}", out_dir.join("receipt.json").display());
     println!("wrote {}", out_dir.join("manifest.json").display());

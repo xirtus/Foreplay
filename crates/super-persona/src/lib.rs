@@ -39,7 +39,8 @@ pub mod wizard;
 pub use character::{
     CHARACTER_DOCUMENT_SCHEMA, CharacterAnimationClip, CharacterDocument, CharacterDocumentError,
     CharacterFacePose, CharacterGarmentAttachment, CharacterGroomReceipt, CharacterSource,
-    CharacterSourceOrigin, CharacterSourceProvenance, MAX_CHARACTER_ANIMATION_CLIPS,
+    CharacterSourceOrigin, CharacterSourceProvenance, GroomRenderConfig,
+    MAX_CHARACTER_ANIMATION_CLIPS,
     MAX_CHARACTER_GARMENT_ATTACHMENTS, MAX_CHARACTER_GARMENT_GLB_BYTES,
 };
 pub use control_take::ControlTake;

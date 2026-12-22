@@ -519,11 +519,25 @@ impl ShoreSim {
     /// never writes back into the water solver.
     fn update_contact_memory(&mut self) {
         let grid = &self.grid;
+        let band = self.micro_band.as_ref();
         let contact = &mut self.contact;
         contact
             .step(DT, |index| {
                 let column = index % WIDTH;
                 let row = index / WIDTH;
+                if let Some(band) = band {
+                    let point = grid.cell_world_center(column, row);
+                    let sample = band.sample_world(point.x, point.y);
+                    if sample.valid {
+                        let speed =
+                            (sample.flow[0] * sample.flow[0] + sample.flow[1] * sample.flow[1]).sqrt();
+                        return WetForcing {
+                            depth_m: sample.depth.max(0.0),
+                            speed_mps: if speed.is_finite() { speed } else { 0.0 },
+                            blocked: grid.is_cell_solid(column, row),
+                        };
+                    }
+                }
                 let raw_depth = grid.water_depth[index];
                 let depth = if raw_depth.is_finite() {
                     raw_depth.max(0.0)
@@ -620,6 +634,7 @@ impl ShoreSim {
 
     fn update_contacts(&mut self) {
         let grid = &mut self.grid;
+        let band = self.micro_band.as_ref();
         let film_keep = (-DT / 1.55).exp();
         let pore_keep = (-DT / 7.5).exp();
         for contact in &mut self.rock_contacts {
@@ -633,11 +648,18 @@ impl ShoreSim {
                 face.current_stage = -0.25;
                 let ContactFace { column, row, .. } = *face;
                 let index = row * WIDTH + column;
-                let depth = grid.water_depth[index];
-                if depth < MIN_WET || grid.is_cell_solid(column, row) {
+                let solid = grid.is_cell_solid(column, row);
+                let band_sample = band.and_then(|band| {
+                    let point = grid.cell_world_center(column, row);
+                    let sample = band.sample_world(point.x, point.y);
+                    sample.valid.then_some(sample)
+                });
+                let depth = band_sample.map_or(grid.water_depth[index], |sample| sample.depth);
+                if depth < MIN_WET || solid {
                     continue;
                 }
-                let stage = grid.surface_elevation(column, row);
+                let stage = band_sample
+                    .map_or_else(|| grid.surface_elevation(column, row), |sample| sample.surface_height);
                 face.current_stage = stage;
                 wet_stage = wet_stage.max(stage);
                 if stage >= face.film.top - 0.045 {
@@ -653,11 +675,15 @@ impl ShoreSim {
                 } else {
                     0.0
                 };
-                let velocity = Vec3::new(
-                    0.5 * (grid.flux_x[index] + left),
-                    0.0,
-                    grid.flux_z[index - WIDTH],
-                ) / depth.max(0.08);
+                let velocity = if let Some(sample) = band_sample {
+                    Vec3::new(sample.flow[0], 0.0, sample.flow[1])
+                } else {
+                    Vec3::new(
+                        0.5 * (grid.flux_x[index] + left),
+                        0.0,
+                        grid.flux_z[index - WIDTH],
+                    ) / depth.max(0.08)
+                };
                 let entering = -velocity.dot(face.normal);
                 let entering = entering.max(0.0);
                 let energy = (0.14 + stage).clamp(0.0, 0.75) * depth.sqrt() * entering;

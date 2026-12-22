@@ -75,12 +75,9 @@ pub struct BandLedger {
     pub seed_parent_debit_m3: f64,
     /// Coarse water absorbed from the owned strip after parent steps.
     pub absorbed_from_parent_m3: f64,
-    /// Reserved boundary-path field (always 0 in the ghost-strip coupling;
-    /// parent -> band exchange is recorded in `absorbed_from_parent_m3`).
-    pub boundary_to_band_m3: f64,
     /// Volume returned band -> parent through a negative owned-cell delta.
     pub band_to_parent_m3: f64,
-    /// All volume taken from the parent: seed + absorbed + boundary_to_band.
+    /// All volume taken from the parent: seed + absorbed ghost-strip gain.
     pub parent_debit_m3: f64,
     /// All volume returned to the parent: band_to_parent.
     pub parent_credit_m3: f64,
@@ -104,11 +101,9 @@ pub struct BandReceipt {
     pub band_volume_after_m3: f64,
     /// Coarse water absorbed out of the owned strip this tick.
     pub absorbed_from_parent_m3: f64,
-    /// Reserved boundary-path field (always 0 in the ghost-strip coupling).
-    pub boundary_to_band_m3: f64,
     /// Volume returned band -> parent this tick by a negative ghost delta.
     pub band_to_parent_m3: f64,
-    /// absorbed_from_parent_m3 + boundary_to_band_m3.
+    /// absorbed_from_parent_m3 (ghost-strip gain).
     pub parent_debit_m3: f64,
     /// band_to_parent_m3.
     pub parent_credit_m3: f64,
@@ -546,8 +541,6 @@ impl ShoreBand {
                 }
             }
         }
-        let boundary_to_band = 0.0_f64;
-
         // 2. Fine Neptune solve.
         let substeps = self.grid.step(dt);
 
@@ -558,7 +551,7 @@ impl ShoreBand {
         // 5. Receipt and cumulative ledger.
         self.tick = self.tick.wrapping_add(1);
         let after = self.total_volume_m3();
-        let debit = absorbed + boundary_to_band;
+        let debit = absorbed;
         let credit = band_to_parent;
         let exchanged = debit + credit;
         let residual = (after - before) - (debit - credit);
@@ -586,7 +579,6 @@ impl ShoreBand {
             band_volume_before_m3: before,
             band_volume_after_m3: after,
             absorbed_from_parent_m3: absorbed,
-            boundary_to_band_m3: boundary_to_band,
             band_to_parent_m3: band_to_parent,
             parent_debit_m3: debit,
             parent_credit_m3: credit,
@@ -604,7 +596,6 @@ impl ShoreBand {
             front_peak,
         };
         self.ledger.absorbed_from_parent_m3 += absorbed;
-        self.ledger.boundary_to_band_m3 += boundary_to_band;
         self.ledger.band_to_parent_m3 += band_to_parent;
         self.ledger.parent_debit_m3 += debit;
         self.ledger.parent_credit_m3 += credit;
@@ -1455,7 +1446,6 @@ fn hash_grid(hasher: &mut Hasher, grid: &ShallowWaterGrid) {
 fn hash_ledger(hasher: &mut Hasher, ledger: &BandLedger) {
     hasher.f64(ledger.seed_parent_debit_m3);
     hasher.f64(ledger.absorbed_from_parent_m3);
-    hasher.f64(ledger.boundary_to_band_m3);
     hasher.f64(ledger.band_to_parent_m3);
     hasher.f64(ledger.parent_debit_m3);
     hasher.f64(ledger.parent_credit_m3);

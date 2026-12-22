@@ -22,6 +22,7 @@ use super::{
     renderer::IslandRenderer,
     rocky_shore_sim::{DT, ShoreSim, bed_height, offshore_wave},
     shore_bed::{self, ShoreBed},
+    shore_band::{BandLedger, BandReceipt},
     shore_breakers::ShoreBreakers,
     shore_camps::{
         CAMP_ANCHORS, CampAnchor, CampConditions, CampId, RestOutcome, assess_rest, select_rest,
@@ -52,6 +53,15 @@ struct Droplet {
     age: f32,
     radius: f32,
     opacity: f32,
+}
+
+/// Opt-in T1 nested swash band. Off unless the environment asks for it:
+/// `FOREPLAY_SHORE_MICRO=1` (also accepts `true` / `on`).
+fn micro_swash_requested() -> bool {
+    matches!(
+        std::env::var("FOREPLAY_SHORE_MICRO").ok().as_deref(),
+        Some("1") | Some("true") | Some("on")
+    )
 }
 
 struct Study {
@@ -107,7 +117,11 @@ impl Study {
             Vec::new()
         };
         let stamps: Vec<_> = rocks.iter().map(Rock::stamp).collect();
-        let sim = ShoreSim::new(&stamps)?;
+        let sim = if micro_swash_requested() {
+            ShoreSim::new_with_micro_swash(&stamps)?
+        } else {
+            ShoreSim::new(&stamps)?
+        };
         let mut bed =
             ShoreBed::new_for_shore(bed_height).map_err(|err| format!("shore bed: {err}"))?;
         bed.bind_grid(&sim.grid)
@@ -425,6 +439,7 @@ impl Study {
     fn observe(&mut self) {
         let g = &self.sim.grid;
         let x = g.width / 2;
+        let center_x = g.cell_world_center(x, 0).x;
         let mut edge = -8.0_f32;
         for z in 0..g.height {
             let i = z * g.width + x;
@@ -437,9 +452,36 @@ impl Study {
             }
             self.peak_foam = self.peak_foam.max(g.foam[i]);
         }
+        // T1: the band-owned coarse column is empty; read the fine band on the
+        // same centreline at its own resolution for wash reach and flow range.
+        if let Some(band) = self.sim.micro_band() {
+            let rect = band.rect_xz();
+            if center_x >= rect[0] && center_x <= rect[2] {
+                for row in 0..band.height() {
+                    let z = rect[1] + (row as f32 + 0.5) * band.cell_size();
+                    let sample = band.sample_world(center_x, z);
+                    if !sample.valid {
+                        continue;
+                    }
+                    if sample.depth > 0.025 {
+                        edge = edge.max(z);
+                    }
+                    if z > -1.3 {
+                        let qz = sample.flow[1] * sample.depth;
+                        self.fastest_inflow = self.fastest_inflow.max(qz);
+                        self.fastest_return = self.fastest_return.min(qz);
+                    }
+                    self.peak_foam = self.peak_foam.max(sample.foam);
+                }
+            }
+        }
         self.furthest_wash = self.furthest_wash.max(edge);
         self.smallest_wash = self.smallest_wash.min(edge);
-        let stage = g.sample_world(-6.5, -7.4).map_or(0.0, |v| v.0);
+        let stage = self
+            .sim
+            .band_surface_at(-6.5, -7.4)
+            .or_else(|| g.sample_world(-6.5, -7.4).map(|v| v.0))
+            .unwrap_or(0.0);
         self.peak_damp_above_water = self
             .peak_damp_above_water
             .max(self.sim.rock_wet_height(1) - stage);
@@ -469,9 +511,9 @@ impl Study {
         let bed = bed_height(p.x, p.y);
         let stage = self
             .sim
-            .grid
-            .sample_world(p.x, p.y)
-            .map_or(bed, |(y, _, _)| y);
+            .band_surface_at(p.x, p.y)
+            .or_else(|| self.sim.grid.sample_world(p.x, p.y).map(|(y, _, _)| y))
+            .unwrap_or(bed);
         let normal = Vec3::new(
             terrain_height(p.x - 0.2, p.y) - terrain_height(p.x + 0.2, p.y),
             0.4,
@@ -543,7 +585,7 @@ impl Study {
         let last = grid.cell_world_center(grid.width - 1, grid.height - 1);
         self.water.truncate(self.water_count);
         self.water_indices.truncate(self.water_index_count);
-        self.breakers.update(grid, time);
+        refresh_breakers(&mut self.breakers, &self.sim, time);
         self.visible_crest = self.breakers.crest_z();
 
         let downwash = self.dragon.downwash();
@@ -574,7 +616,23 @@ impl Study {
             };
             let transition = (outside_x / 18.0).max(offshore / 4.0).clamp(0.0, 1.0);
             let weight = transition * transition * (3.0 - 2.0 * transition);
-            let (y, normal, mut foam, flow) = if p.z <= last.y + 0.001 && weight < 1.0 {
+            let band_sample = self.sim.band_sample_at(p.x, p.z);
+            let (y, normal, mut foam, flow) = if let Some(sample) = band_sample {
+                // T1: inside the band rect the fine Neptune solve owns the
+                // surface, normal, depth, flow and foam. Never read the coarse
+                // hole there. Same encoding as the coarse branch below.
+                let velocity = sample.flow[1];
+                let edge = (1.0 - sample.depth / 0.19).clamp(0.0, 1.0);
+                let rim = edge * (0.16 + 0.44 * (velocity * 0.66).clamp(0.0, 1.0));
+                let foam = (sample.foam * 1.15 + rim).min(0.97);
+                let flow = velocity.mul_add(0.22, 0.5).clamp(0.0, 1.0);
+                (
+                    sample.surface_height,
+                    Vec3::from_array(sample.normal),
+                    foam,
+                    flow,
+                )
+            } else if p.z <= last.y + 0.001 && weight < 1.0 {
                 // The T5 shoreline mesh is refined to 0.10 m, so sample the
                 // 0.40 m breaker reconstruction bilinearly at the actual vertex
                 // position. A nearest-cell lookup would turn the water sheet
@@ -623,7 +681,7 @@ impl Study {
             } else {
                 open_sea()
             };
-            let depth = y - p.y;
+            let depth = band_sample.map_or(y - p.y, |sample| sample.depth);
             if let Some((center, strength)) = downwash {
                 let spot = p + SURF_COVE_POS - center;
                 let range = Vec2::new(spot.x, spot.z).length();
@@ -790,7 +848,8 @@ impl Study {
             "max_shear_excess": bed.max_shear_excess(),
             "rock_moat_cells": bed.rock_moat_cells(),
             "background_erosion_scale": shore_bed::BACKGROUND_EROSION_SCALE,
-            "water_volume_residual_m3": self.sim.volume_error_m3(),
+            "water_volume_residual_m3": self.sim.total_volume_error_m3(),
+            "coarse_volume_residual_m3": self.sim.volume_error_m3(),
         })
     }
 
@@ -805,12 +864,84 @@ impl Study {
             "shore_flux_range_m2s": [self.fastest_return, self.fastest_inflow],
             "centerline_peak_foam": self.peak_foam,
             "windward_damp_band_above_water_m": self.peak_damp_above_water,
-            "volume_residual_m3": self.sim.volume_error_m3(),
+            "volume_residual_m3": self.sim.total_volume_error_m3(),
+            "coarse_volume_residual_m3": self.sim.volume_error_m3(),
+            "micro_swash_enabled": self.sim.band_enabled(),
+            "band_ledger": self.sim.band_ledger().as_ref().map(band_ledger_json),
+            "band_last_receipt": self.sim.band_receipt().as_ref().map(band_receipt_json),
             "rendered_crest_z_m": self.visible_crest,
             "dragon_state": self.dragon.phase().label(),
             "shore_contact": self.contact_receipt(),
         })
     }
+}
+
+/// Rebuild the render-only breaker reconstruction. With the T1 band on,
+/// resample the fine band onto the coarse breaker lattice at cell centres
+/// first, so the existing 0.40 m breaker/front fit sees the real fine solve
+/// instead of the emptied band-owned coarse cells. With the band off this is
+/// exactly the previous `breakers.update(&sim.grid, time)` call.
+fn refresh_breakers(breakers: &mut ShoreBreakers, sim: &ShoreSim, time: f32) {
+    let grid = &sim.grid;
+    let Some(band) = sim.micro_band() else {
+        breakers.update(grid, time);
+        return;
+    };
+    let mut mirror = grid.clone();
+    for z in 0..mirror.height {
+        for x in 0..mirror.width {
+            let point = mirror.cell_world_center(x, z);
+            let sample = band.sample_world(point.x, point.y);
+            if !sample.valid {
+                continue;
+            }
+            let index = z * mirror.width + x;
+            mirror.water_depth[index] = sample.depth;
+            mirror.bed_height[index] = sample.surface_height - sample.depth;
+            mirror.flux_x[index] = sample.flow[0] * sample.depth;
+            mirror.flux_z[index] = sample.flow[1] * sample.depth;
+            mirror.foam[index] = sample.foam;
+        }
+    }
+    breakers.update(&mirror, time);
+}
+
+fn band_ledger_json(ledger: &BandLedger) -> serde_json::Value {
+    serde_json::json!({
+        "seed_parent_debit_m3": ledger.seed_parent_debit_m3,
+        "absorbed_from_parent_m3": ledger.absorbed_from_parent_m3,
+        "band_to_parent_m3": ledger.band_to_parent_m3,
+        "parent_debit_m3": ledger.parent_debit_m3,
+        "parent_credit_m3": ledger.parent_credit_m3,
+        "exchanged_m3": ledger.exchanged_m3,
+        "closure_residual_m3": ledger.closure_residual_m3,
+        "closure_ratio": if ledger.exchanged_m3 > 0.0 {
+            ledger.closure_residual_m3.abs() / ledger.exchanged_m3
+        } else {
+            0.0
+        },
+    })
+}
+
+fn band_receipt_json(receipt: &BandReceipt) -> serde_json::Value {
+    serde_json::json!({
+        "tick": receipt.tick,
+        "substeps": receipt.substeps,
+        "band_volume_before_m3": receipt.band_volume_before_m3,
+        "band_volume_after_m3": receipt.band_volume_after_m3,
+        "absorbed_from_parent_m3": receipt.absorbed_from_parent_m3,
+        "band_to_parent_m3": receipt.band_to_parent_m3,
+        "parent_debit_m3": receipt.parent_debit_m3,
+        "parent_credit_m3": receipt.parent_credit_m3,
+        "exchanged_m3": receipt.exchanged_m3,
+        "closure_residual_m3": receipt.closure_residual_m3,
+        "closure_ratio": receipt.closure_ratio,
+        "max_depth_m": receipt.max_depth_m,
+        "breaking_cells": receipt.breaking_cells,
+        "front_cells": receipt.front_cells,
+        "breaking_peak": receipt.breaking_peak,
+        "front_peak": receipt.front_peak,
+    })
 }
 
 fn camp_position(site: CampAnchor) -> Vec3 {
@@ -1201,7 +1332,7 @@ fn inspection(sim: &Study) -> Result<(), String> {
         || sim.furthest_wash - sim.smallest_wash < 0.65
         || sim.peak_damp_above_water < 0.2
         || sim.peak_foam < 0.2
-        || sim.sim.volume_error_m3().abs() > 0.2
+        || sim.sim.total_volume_error_m3().abs() > 0.2
     {
         return Err(format!("rocky shore acceptance failed: {}", sim.receipt()));
     }
@@ -1233,10 +1364,10 @@ fn bed_gate(study: &Study, label: &str) -> Result<(), String> {
     {
         return Err(format!("{label}: shore bed diagnostics are not finite"));
     }
-    if study.sim.volume_error_m3().abs() > 0.01 {
+    if study.sim.total_volume_error_m3().abs() > 0.01 {
         return Err(format!(
             "{label}: water volume residual {} left the accounting envelope",
-            study.sim.volume_error_m3()
+            study.sim.total_volume_error_m3()
         ));
     }
     // Calibrated after the root review found 22 m³ of gross erosion left
@@ -1324,9 +1455,7 @@ pub(super) fn verify() -> Result<(), String> {
         study.step();
         clean.step();
         if study.sim.tick % 2 == 0 {
-            study
-                .breakers
-                .update(&study.sim.grid, study.sim.tick as f32 * DT);
+            refresh_breakers(&mut study.breakers, &study.sim, study.sim.tick as f32 * DT);
             let crest = (!study.breakers.indices.is_empty())
                 .then(|| study.breakers.crest_z())
                 .flatten();
@@ -1347,7 +1476,7 @@ pub(super) fn verify() -> Result<(), String> {
         ));
     }
     let g = &study.sim.grid;
-    let deflection = g
+    let coarse_deflection = g
         .water_depth
         .iter()
         .zip(&clean.sim.grid.water_depth)
@@ -1355,6 +1484,21 @@ pub(super) fn verify() -> Result<(), String> {
         .sum::<f32>()
         * g.cell_size
         * g.cell_size;
+    let band_deflection = match (study.sim.micro_band(), clean.sim.micro_band()) {
+        (Some(rocky), Some(calm)) => {
+            rocky
+                .grid()
+                .water_depth
+                .iter()
+                .zip(&calm.grid().water_depth)
+                .map(|(a, b)| (a - b).abs())
+                .sum::<f32>()
+                * rocky.grid().cell_size
+                * rocky.grid().cell_size
+        }
+        _ => 0.0,
+    };
+    let deflection = coarse_deflection + band_deflection;
     if clean.sim.impact_count != 0 || deflection < 1.0 {
         return Err(format!(
             "obstacle control did not isolate interactions ({deflection:.3} m³)"
@@ -1405,7 +1549,7 @@ pub(super) fn verify() -> Result<(), String> {
         && feedback.sim.grid.flux_x == frozen.sim.grid.flux_x
         && feedback.sim.grid.flux_z == frozen.sim.grid.flux_z
         && feedback.sim.grid.foam == frozen.sim.grid.foam
-        && feedback.sim.volume_error_m3() == frozen.sim.volume_error_m3();
+        && feedback.sim.total_volume_error_m3() == frozen.sim.total_volume_error_m3();
     if !water_identical
         || feedback.sim.contact_field().state_hash() == frozen.sim.contact_field().state_hash()
     {
@@ -1472,6 +1616,18 @@ pub(super) fn verify() -> Result<(), String> {
         study.step();
     }
     receipt["shore_contact_at_tick_1200"] = study.contact_receipt();
+    receipt["volume_residual_at_tick_1200_m3"] = study.sim.total_volume_error_m3().into();
+    receipt["coarse_volume_residual_at_tick_1200_m3"] = study.sim.volume_error_m3().into();
+    receipt["band_ledger_at_tick_1200"] = study
+        .sim
+        .band_ledger()
+        .as_ref()
+        .map_or(serde_json::Value::Null, band_ledger_json);
+    receipt["band_receipt_at_tick_1200"] = study
+        .sim
+        .band_receipt()
+        .as_ref()
+        .map_or(serde_json::Value::Null, band_receipt_json);
     receipt["shore_bed"] = study.bed_receipt();
     receipt["shore_bed_at_tick_1200"] = study.bed_receipt();
     bed_gate(&study, "live 1200-tick sweep")?;
@@ -1663,7 +1819,11 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
                 beach_tick = Some(tick);
             }
         }
-        let stage = study.sim.grid.sample_world(-6.5, -7.4).map_or(0.0, |v| v.0);
+        let stage = study
+            .sim
+            .band_surface_at(-6.5, -7.4)
+            .or_else(|| study.sim.grid.sample_world(-6.5, -7.4).map(|v| v.0))
+            .unwrap_or(0.0);
         if recession_tick.is_none()
             && tick > peak + 36
             && study.sim.rock_wet_height(1) > stage + 0.36

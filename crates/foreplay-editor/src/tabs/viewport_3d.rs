@@ -156,6 +156,13 @@ pub struct Viewport3dResidentState {
     pub tessera_view: Option<crate::tessera_view::TesseraVisBufViewState>,
     /// egui texture showing the Tessera visbuf composite frame.
     pub tessera_view_tex: Option<egui::TextureHandle>,
+    /// Wave E G3c: optional same-device zero-copy present. When a host has registered the
+    /// [`crate::tessera_view::TesseraVisBufViewState::composite_texture`] view with an
+    /// egui-wgpu renderer that shares the editor's wgpu device, it stores the returned
+    /// `egui::TextureId` here. `draw_tessera_visbuf_viewport` then paints that native texture
+    /// directly (`render_frame_gpu_only`, no RGBA readback / no `ctx.load_texture`).
+    /// Cleared when the persistent renderer is rebuilt (the bridge texture is recreated).
+    pub tessera_native_present_tex: Option<egui::TextureId>,
     /// Number of times the persistent Tessera renderer was (re)built for this resident state.
     pub tessera_view_builds: u32,
     /// Last Tessera view construction/render error (shown in the viewport when set).
@@ -220,6 +227,7 @@ impl Viewport3dResidentState {
             used_hardware_gpu: render_device.is_some_and(|d| d.is_hardware_accelerated()),
             tessera_view: None,
             tessera_view_tex: None,
+            tessera_native_present_tex: None,
             tessera_view_builds: 0,
             tessera_view_error: None,
             tessera_last_camera: None,
@@ -549,6 +557,31 @@ impl Viewport3dResidentState {
         width: u32,
         height: u32,
     ) -> bool {
+        self.render_tessera_visbuf_frame_impl(app, cam, width, height, false)
+    }
+
+    /// Wave E G3c: same draw path **without** the CPU presentation copy. The composed
+    /// `ZeroCopyViewportBridge` texture stays GPU-resident for a same-device egui-wgpu present
+    /// (`Viewport3dResidentState::tessera_native_present_tex`). No staging buffer, no map_async,
+    /// no `device.poll`, no `ctx.load_texture`.
+    pub fn render_tessera_visbuf_frame_gpu_only(
+        &mut self,
+        app: &ForeplayEditorApp,
+        cam: &foreplay_render::PerspectiveCamera3D,
+        width: u32,
+        height: u32,
+    ) -> bool {
+        self.render_tessera_visbuf_frame_impl(app, cam, width, height, true)
+    }
+
+    fn render_tessera_visbuf_frame_impl(
+        &mut self,
+        app: &ForeplayEditorApp,
+        cam: &foreplay_render::PerspectiveCamera3D,
+        width: u32,
+        height: u32,
+        gpu_only_present: bool,
+    ) -> bool {
         let Some(device) = app.render_device.as_ref() else {
             self.tessera_view_error = Some("no wgpu render device".into());
             return false;
@@ -571,6 +604,9 @@ impl Viewport3dResidentState {
                 ) {
                     Ok(view) => {
                         self.tessera_view = Some(view);
+                        // The old bridge texture (and any egui-wgpu native texture id that
+                        // pointed at it) is gone after a rebuild.
+                        self.tessera_native_present_tex = None;
                         self.tessera_view_builds = self.tessera_view_builds.saturating_add(1);
                         self.tessera_view_error = None;
                     }
@@ -595,7 +631,12 @@ impl Viewport3dResidentState {
         let Some(view) = self.tessera_view.as_mut() else {
             return false;
         };
-        match view.render_frame(device, view_proj, cam.position, time_sec, &lights) {
+        let result = if gpu_only_present {
+            view.render_frame_gpu_only(device, view_proj, cam.position, time_sec, &lights)
+        } else {
+            view.render_frame(device, view_proj, cam.position, time_sec, &lights)
+        };
+        match result {
             Ok(()) => true,
             Err(error) => {
                 self.tessera_view_error = Some(error);
@@ -2496,26 +2537,53 @@ fn draw_pbr_agx_viewport(app: &mut ForeplayEditorApp, painter: &egui::Painter, r
 /// `ZeroCopyViewportBridge` `Rgba8Unorm` target. The composed pixels are then uploaded to an
 /// egui `TextureHandle` — the editor's existing presentation route (a CPU presentation copy,
 /// labelled in the receipt; not the GPU zero-copy present).
+///
+/// Wave E G3c: the render target width is padded to a multiple of 64 for the visbuf GPU
+/// texture copy. The projection now uses that padded target's aspect (`width / height`) and the
+/// padded columns are cropped back out when the texture is painted (`uv`). Before this the camera
+/// aspect stayed the unpadded `480 / 300 = 1.6` while the frame and the legacy control were
+/// `512 x 300 = 1.7067`, giving the false mask IoU 0.9314 (the mesh/raster path never differed).
+///
+/// When a host has registered the bridge texture view with an egui-wgpu renderer that shares the
+/// editor's wgpu device (`Viewport3dResidentState::tessera_native_present_tex`), the view paints
+/// that native texture id directly: no RGBA copy to the CPU and no egui `TextureHandle` upload.
 fn draw_tessera_visbuf_viewport(app: &mut ForeplayEditorApp, painter: &egui::Painter, rect: Rect) {
+    let ctx = painter.ctx().clone();
+    let (raw_w, raw_h) = pbr_viewport_size(app, rect, ctx.pixels_per_point());
+    let raw_w = raw_w.max(1);
+    let raw_h = raw_h.max(1);
+    // HardwareCompressedVisBufRenderer requires width * 4 % 256 == 0 (width multiple of 64).
+    let width = raw_w.max(64).div_ceil(64) * 64;
+    let height = raw_h;
+    // Padded columns are cropped out on present (centred), so the on-screen framing is the same
+    // as the unpadded rect had. Only the projection aspect changes to match the padded target.
+    let pad_x = width.saturating_sub(raw_w) as f32;
+    let uv = Rect::from_min_max(
+        Pos2::new(0.5 * pad_x / width as f32, 0.0),
+        Pos2::new(1.0 - 0.5 * pad_x / width as f32, 1.0),
+    );
     let forward = app.camera_3d.forward();
     let rot = bevy_math::Quat::from_rotation_arc(Vec3::NEG_Z, forward);
     let cam = foreplay_render::PerspectiveCamera3D {
         position: app.camera_3d.eye(),
         rotation: rot,
         fov_y_radians: app.camera_3d.fov_y,
-        aspect_ratio: (rect.width() / rect.height().max(1.0)).clamp(0.1, 10.0),
+        aspect_ratio: width as f32 / height as f32,
         near: 0.1,
         far: 1000.0,
     };
 
-    let ctx = painter.ctx().clone();
-    let (raw_w, raw_h) = pbr_viewport_size(app, rect, ctx.pixels_per_point());
-    // HardwareCompressedVisBufRenderer requires width * 4 % 256 == 0 (width multiple of 64).
-    let width = raw_w.max(64).div_ceil(64) * 64;
-    let height = raw_h.max(1);
-
     let tex_id = with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
         state.sync_scene_into_reusable_input(app);
+        // Wave E G3c: same-device zero-copy present path (no RGBA copy, no TextureHandle upload).
+        if let Some(native_id) = state.tessera_native_present_tex {
+            if state.render_tessera_visbuf_frame_gpu_only(app, &cam, width, height)
+                && state.tessera_native_present_tex.is_some()
+            {
+                return Some(native_id);
+            }
+            // A rebuild cleared the native texture id; fall through to the CPU upload route.
+        }
         if !state.render_tessera_visbuf_frame(app, &cam, width, height) {
             return None;
         }
@@ -2544,12 +2612,7 @@ fn draw_tessera_visbuf_viewport(app: &mut ForeplayEditorApp, painter: &egui::Pai
     });
 
     if let Some(tex_id) = tex_id {
-        painter.image(
-            tex_id,
-            rect,
-            Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
-        );
+        painter.image(tex_id, rect, uv, Color32::WHITE);
     } else {
         let error = with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
             state.tessera_view_error.clone()
@@ -3150,5 +3213,41 @@ mod tests {
         let legacy = legacy.expect("legacy unified control frame");
         assert!(legacy.used_hardware_gpu);
         assert_eq!(legacy.rgba8.len(), (width * height * 4) as usize);
+
+        // Wave E G3c regression guard: the 512-wide visbuf target is projected with the padded
+        // target aspect (`width / height`), not the unpadded 480/300 rect aspect. Before that
+        // fix the Wave D capture measured mask IoU 0.9314 / depth p95 9.08e-4.
+        let snapshot = {
+            let device = app.render_device.as_ref().expect("hw device");
+            with_resident_viewport_state(&ctx, Some(device), |state| {
+                state
+                    .tessera_view
+                    .as_ref()
+                    .map(|view| view.verification_snapshot(device))
+            })
+        }
+        .expect("tessera view")
+        .expect("verification snapshot");
+        let mut both = 0usize;
+        let mut union = 0usize;
+        let mut diffs: Vec<f32> = Vec::new();
+        for i in 0..(width as usize * height as usize) {
+            let vis = snapshot.depth_bits[i] != 0;
+            let leg = legacy.depth_ndc.get(i).is_some_and(|d| d.is_finite() && *d < 0.99999);
+            if vis && leg {
+                both += 1;
+                let ours = 1.0 - f32::from_bits(snapshot.depth_bits[i]);
+                diffs.push((ours as f64 - legacy.depth_ndc[i] as f64).abs() as f32);
+            }
+            if vis || leg {
+                union += 1;
+            }
+        }
+        diffs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let iou = both as f64 / union as f64;
+        let p95 = diffs[((both as f64 * 0.95).floor() as usize).min(both - 1)];
+        eprintln!("tessera visbuf vs legacy: mask_iou={iou:.5} depth_p95={p95:.6}");
+        assert!(iou >= 0.995, "visbuf / legacy mask IoU regressed: {iou}");
+        assert!(p95 <= 5.0e-4, "visbuf / legacy depth p95 regressed: {p95}");
     }
 }

@@ -4,6 +4,13 @@
 **Status:** data-only authoring schemas landed in `foreplay-ir`; roundtrip and validation tests
 pass. This is **not** a runtime, editor, cook, or closure claim.
 
+> **Consumer update (Wave E G1c):** the player `ContinuumParticleProducer` now consumes
+> `ContinuumRecipe` directly (compiled-in IR document, load validation, conversion to particle
+> input/forces, 5 canonical-effect tests). See
+> [continuum-ir-recipe-consumer-v1](../continuum-ir-recipe-consumer-v1/README.md). The "no runtime
+> consumer" statements below describe the Wave D state and are superseded for the player producer;
+> editor/catalog/cook and Tessera consumer remain open.
+
 Authorities: [closure board](../continuum-tessera-closure-board.md) ·
 [completion report §2.3 P-01](../continuum-tessera-rea-completion-report.md) ·
 [next-wave brief](../continuum-tessera-next-wave-brief.md) ·

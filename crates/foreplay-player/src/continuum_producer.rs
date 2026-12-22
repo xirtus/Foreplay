@@ -39,6 +39,9 @@ use sha2::{Digest, Sha256};
 pub const CONTINUUM_IR_RECIPE_PATH: &str =
     "docs/design/continuum-ir-recipe-consumer-v1/continuum.ember_shell.resident.v1.json";
 
+/// Schema identifier of the IR recipe documents expected by this producer.
+pub const CONTINUUM_PRODUCER_RECIPE_SCHEMA: &str = CONTINUUM_RECIPE_SCHEMA;
+
 /// The authored IR recipe document compiled into the player.
 ///
 /// This is a validated `foreplay.ir.continuum-recipe/v1` document: a serialized
@@ -239,7 +242,7 @@ pub struct ContinuumProducerStats {
 /// so toggling it back on continues from the same resident state (no re-seed, no re-upload).
 #[derive(Debug, Clone)]
 pub struct ContinuumParticleProducer {
-    recipe: ContinuumEffectRecipe,
+    recipe: ContinuumRecipe,
     recipe_sha256: String,
     seed: AdvancedParticleSimInput,
     seed_sha256: String,

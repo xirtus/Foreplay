@@ -934,3 +934,5 @@ math/algorithm in original Rust. Papers/course slides are references.
 > board 1920×960; subdiv=1 after the subdiv=2 Updo buffer hit the 1 GiB
 > binding limit). G5-2 still FAIL: packet has no cards/LOD/physics
 > fields. See [tina-hair-round41-g5-groom.md](../tina-hair-round41-g5-groom.md).
+
+> **Round 43 G5-2 config (partial):** `CharacterGroomReceipt.render_config` persists strand LOD subdivisions (1..=4, default 2) + explicit authored-default cards_enabled=false / physics_enabled=false; legacy defaults, serde round-trip & program reopen test added (3 passed). Studio reads persisted LOD when no CLI override. Cards/physics remain placeholders (no source data) → G5-2 still FAIL. See [tina-hair-round43-g5-2-config.md](../tina-hair-round43-g5-2-config.md).

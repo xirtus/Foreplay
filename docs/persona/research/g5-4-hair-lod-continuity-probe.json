@@ -49,5 +49,59 @@
     "no Player LOD continuity",
     "no temporal/pose pop threshold"
   ],
-  "g5_4": "still FAIL / not re-audited"
+  "g5_4": "still FAIL / not re-audited",
+  "round43_pose9": {
+    "schema": "foreplay.persona.g5-4-hair-lod-pose9/1",
+    "pose": "TurnRig head frame 9 (36-frame cycle; head yaw ~0.56 rad)",
+    "mode": "groom:9, --strand-budget 68005, --hair-look subdiv=2|1",
+    "files": {
+      "lod0": "port_mounts/persona-mc-tina-hair-round43/lod0-subdiv2-pose9.png",
+      "lod1": "port_mounts/persona-mc-tina-hair-round43/lod1-subdiv1-pose9.png",
+      "baseline": "port_mounts/persona-mc-tina-hair-round43/baseline-pose9.png"
+    },
+    "metrics": {
+      "lod0_mask_px": 22187,
+      "lod1_mask_px": 22134,
+      "intersection_px": 21941,
+      "union_px": 22380,
+      "symmetric_difference_px": 439,
+      "iou": 0.980384271671135,
+      "lod0_bbox": [
+        54,
+        43,
+        298,
+        347
+      ],
+      "lod1_bbox": [
+        54,
+        43,
+        298,
+        347
+      ],
+      "bbox_shift_px": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "area_ratio_lod1_over_lod0": 0.9976112137738316
+    },
+    "pose_change": {
+      "groomless_pose9_vs_neutral_px": 116686,
+      "neutral_hair_mask_px": 35362,
+      "pose9_hair_mask_px": 22187,
+      "pose_vs_neutral_hair_mask_iou": 0.14388789505068575,
+      "pose_vs_neutral_hair_mask_symdiff": 43071
+    },
+    "test": "hair_lod_continuity::tests::mc_tina_hair_lod0_vs_lod1_head_turn_frame9_silhouette_continuity",
+    "gaps": [
+      "single non-neutral head-turn pose only",
+      "no neck/shoulder/arm poses",
+      "hair only, no cloth",
+      "no intersections/tolerance",
+      "front view only",
+      "no Player LOD continuity",
+      "no temporal pop threshold"
+    ]
+  }
 }

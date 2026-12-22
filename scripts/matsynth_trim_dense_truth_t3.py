@@ -42,7 +42,7 @@ Candidates, all rendered with the same sweep, camera and supersampling:
 Metrics: silhouette mask (alpha >= 0.5 after 4x4 downsample of the 4x
 supersampled mask), symmetric boundary pixel distance (Euclidean, both
 directions pooled), IoU, changed silhouette pixel count (XOR), truth-only
-pixels (uncovored truth) and candidate-only area; depth error on commonly
+pixels (uncovered truth) and candidate-only area; depth error on commonly
 covered pixels (p95 <= 1 mm, RMS <= 1% PTV, max <= 5% PTV; zero depth holes =
 no non-finite depth inside the candidate mask) and, separately, on a stated
 border subset (drop pixels within 1 output pixel of a silhouette boundary or

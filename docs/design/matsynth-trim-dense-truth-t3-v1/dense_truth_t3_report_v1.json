@@ -396,13 +396,13 @@
               "verdict": "fail"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 78.22946637825667,
-              "threshold": 1.0,
+              "value": 0.7822946637825667,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 104.35911060937933,
-              "threshold": 5.0,
+              "value": 1.0435911060937932,
+              "threshold": 0.05,
               "verdict": "fail"
             },
             "coverage_zero_depth_holes": {
@@ -418,19 +418,19 @@
               "verdict": "fail"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 81.76247115212617,
-              "threshold": 1.0,
+              "value": 0.8176247115212617,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 104.35911060937933,
-              "threshold": 5.0,
+              "value": 1.0435911060937932,
+              "threshold": 0.05,
               "verdict": "fail"
             }
           },
           "all_listed_gates_pass": false,
           "all_depth_gates_pass_stated_border_subset": false,
-          "seconds": 0.459
+          "seconds": 0.989
         },
         "grid_8tex": {
           "kind": "sampled_displaced_grid",
@@ -538,13 +538,13 @@
               "verdict": "fail"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 8.414323770790663,
-              "threshold": 1.0,
+              "value": 0.08414323770790663,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 87.78220647879577,
-              "threshold": 5.0,
+              "value": 0.8778220647879578,
+              "threshold": 0.05,
               "verdict": "fail"
             },
             "coverage_zero_depth_holes": {
@@ -560,19 +560,19 @@
               "verdict": "pass"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 2.677601532919388,
-              "threshold": 1.0,
+              "value": 0.026776015329193877,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 76.40019460479394,
-              "threshold": 5.0,
+              "value": 0.7640019460479394,
+              "threshold": 0.05,
               "verdict": "fail"
             }
           },
           "all_listed_gates_pass": false,
           "all_depth_gates_pass_stated_border_subset": false,
-          "seconds": 0.849
+          "seconds": 1.679
         },
         "grid_4tex": {
           "kind": "sampled_displaced_grid",
@@ -680,13 +680,13 @@
               "verdict": "fail"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 4.957352359404124,
-              "threshold": 1.0,
+              "value": 0.04957352359404124,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 94.46326547876262,
-              "threshold": 5.0,
+              "value": 0.9446326547876263,
+              "threshold": 0.05,
               "verdict": "fail"
             },
             "coverage_zero_depth_holes": {
@@ -702,19 +702,19 @@
               "verdict": "pass"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 0.5665916060701717,
-              "threshold": 1.0,
+              "value": 0.005665916060701717,
+              "threshold": 0.01,
               "verdict": "pass"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 8.041888001016703,
-              "threshold": 5.0,
+              "value": 0.08041888001016703,
+              "threshold": 0.05,
               "verdict": "fail"
             }
           },
           "all_listed_gates_pass": false,
           "all_depth_gates_pass_stated_border_subset": false,
-          "seconds": 0.583
+          "seconds": 1.515
         },
         "grid_2tex": {
           "kind": "sampled_displaced_grid",
@@ -822,13 +822,13 @@
               "verdict": "pass"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 2.2079300059140183,
-              "threshold": 1.0,
+              "value": 0.022079300059140182,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 77.81401800878024,
-              "threshold": 5.0,
+              "value": 0.7781401800878024,
+              "threshold": 0.05,
               "verdict": "fail"
             },
             "coverage_zero_depth_holes": {
@@ -844,19 +844,19 @@
               "verdict": "pass"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 0.15815470999717207,
-              "threshold": 1.0,
+              "value": 0.0015815470999717208,
+              "threshold": 0.01,
               "verdict": "pass"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 2.931734210501625,
-              "threshold": 5.0,
+              "value": 0.029317342105016252,
+              "threshold": 0.05,
               "verdict": "pass"
             }
           },
           "all_listed_gates_pass": false,
           "all_depth_gates_pass_stated_border_subset": true,
-          "seconds": 1.201
+          "seconds": 1.439
         },
         "grid_1tex": {
           "kind": "sampled_displaced_grid",
@@ -964,13 +964,13 @@
               "verdict": "pass"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 0.9788243115826123,
-              "threshold": 1.0,
+              "value": 0.009788243115826123,
+              "threshold": 0.01,
               "verdict": "pass"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 33.958416775911296,
-              "threshold": 5.0,
+              "value": 0.33958416775911293,
+              "threshold": 0.05,
               "verdict": "fail"
             },
             "coverage_zero_depth_holes": {
@@ -986,19 +986,19 @@
               "verdict": "pass"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 0.050732744193877355,
-              "threshold": 1.0,
+              "value": 0.0005073274419387736,
+              "threshold": 0.01,
               "verdict": "pass"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 0.8806509323345966,
-              "threshold": 5.0,
+              "value": 0.008806509323345965,
+              "threshold": 0.05,
               "verdict": "pass"
             }
           },
           "all_listed_gates_pass": false,
           "all_depth_gates_pass_stated_border_subset": true,
-          "seconds": 1.264
+          "seconds": 1.648
         },
         "grid_half_tex": {
           "kind": "sampled_displaced_grid",
@@ -1106,13 +1106,13 @@
               "verdict": "pass"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 0.3462750557507704,
-              "threshold": 1.0,
+              "value": 0.0034627505575077037,
+              "threshold": 0.01,
               "verdict": "pass"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 18.204674558976595,
-              "threshold": 5.0,
+              "value": 0.18204674558976597,
+              "threshold": 0.05,
               "verdict": "fail"
             },
             "coverage_zero_depth_holes": {
@@ -1128,19 +1128,19 @@
               "verdict": "pass"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 0.015002088049121334,
-              "threshold": 1.0,
+              "value": 0.00015002088049121334,
+              "threshold": 0.01,
               "verdict": "pass"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 0.23480016694100891,
-              "threshold": 5.0,
+              "value": 0.002348001669410089,
+              "threshold": 0.05,
               "verdict": "pass"
             }
           },
           "all_listed_gates_pass": false,
           "all_depth_gates_pass_stated_border_subset": true,
-          "seconds": 1.775
+          "seconds": 1.776
         },
         "control_constant_mean": {
           "kind": "negative_control",
@@ -1248,13 +1248,13 @@
               "verdict": "fail"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 28.961459218255527,
-              "threshold": 1.0,
+              "value": 0.28961459218255525,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 69.11544204341945,
-              "threshold": 5.0,
+              "value": 0.6911544204341945,
+              "threshold": 0.05,
               "verdict": "fail"
             },
             "coverage_zero_depth_holes": {
@@ -1270,19 +1270,19 @@
               "verdict": "fail"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 29.070792363291854,
-              "threshold": 1.0,
+              "value": 0.29070792363291853,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 68.29901105188739,
-              "threshold": 5.0,
+              "value": 0.6829901105188739,
+              "threshold": 0.05,
               "verdict": "fail"
             }
           },
           "all_listed_gates_pass": false,
           "all_depth_gates_pass_stated_border_subset": false,
-          "seconds": 1.311
+          "seconds": 2.495
         },
         "control_v_flipped": {
           "kind": "negative_control",
@@ -1390,13 +1390,13 @@
               "verdict": "fail"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 44.44417549899493,
-              "threshold": 1.0,
+              "value": 0.4444417549899493,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 97.28926320367279,
-              "threshold": 5.0,
+              "value": 0.9728926320367279,
+              "threshold": 0.05,
               "verdict": "fail"
             },
             "coverage_zero_depth_holes": {
@@ -1412,22 +1412,22 @@
               "verdict": "fail"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 45.795500288413066,
-              "threshold": 1.0,
+              "value": 0.45795500288413066,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 95.11110023024226,
-              "threshold": 5.0,
+              "value": 0.9511110023024226,
+              "threshold": 0.05,
               "verdict": "fail"
             }
           },
           "all_listed_gates_pass": false,
           "all_depth_gates_pass_stated_border_subset": false,
-          "seconds": 2.144
+          "seconds": 3.372
         }
       },
-      "seconds": 28.053
+      "seconds": 26.873
     },
     "view_60deg": {
       "polar_deg": 60.0,
@@ -1583,13 +1583,13 @@
               "verdict": "fail"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 78.38548928159756,
-              "threshold": 1.0,
+              "value": 0.7838548928159755,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 104.16960807665407,
-              "threshold": 5.0,
+              "value": 1.0416960807665407,
+              "threshold": 0.05,
               "verdict": "fail"
             },
             "coverage_zero_depth_holes": {
@@ -1605,19 +1605,19 @@
               "verdict": "fail"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 84.09565576219723,
-              "threshold": 1.0,
+              "value": 0.8409565576219723,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 104.16960807665407,
-              "threshold": 5.0,
+              "value": 1.0416960807665407,
+              "threshold": 0.05,
               "verdict": "fail"
             }
           },
           "all_listed_gates_pass": false,
           "all_depth_gates_pass_stated_border_subset": false,
-          "seconds": 0.565
+          "seconds": 0.787
         },
         "grid_8tex": {
           "kind": "sampled_displaced_grid",
@@ -1725,13 +1725,13 @@
               "verdict": "fail"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 9.117817276165088,
-              "threshold": 1.0,
+              "value": 0.09117817276165088,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 87.54732858692095,
-              "threshold": 5.0,
+              "value": 0.8754732858692096,
+              "threshold": 0.05,
               "verdict": "fail"
             },
             "coverage_zero_depth_holes": {
@@ -1747,19 +1747,19 @@
               "verdict": "pass"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 2.3968974552962603,
-              "threshold": 1.0,
+              "value": 0.023968974552962603,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 75.8580791936998,
-              "threshold": 5.0,
+              "value": 0.7585807919369979,
+              "threshold": 0.05,
               "verdict": "fail"
             }
           },
           "all_listed_gates_pass": false,
           "all_depth_gates_pass_stated_border_subset": false,
-          "seconds": 0.821
+          "seconds": 1.404
         },
         "grid_4tex": {
           "kind": "sampled_displaced_grid",
@@ -1867,13 +1867,13 @@
               "verdict": "fail"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 5.56861786615648,
-              "threshold": 1.0,
+              "value": 0.0556861786615648,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 87.52282865907343,
-              "threshold": 5.0,
+              "value": 0.8752282865907343,
+              "threshold": 0.05,
               "verdict": "fail"
             },
             "coverage_zero_depth_holes": {
@@ -1889,19 +1889,19 @@
               "verdict": "pass"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 0.5025238377007235,
-              "threshold": 1.0,
+              "value": 0.005025238377007235,
+              "threshold": 0.01,
               "verdict": "pass"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 6.5076435282651115,
-              "threshold": 5.0,
+              "value": 0.06507643528265111,
+              "threshold": 0.05,
               "verdict": "fail"
             }
           },
           "all_listed_gates_pass": false,
           "all_depth_gates_pass_stated_border_subset": false,
-          "seconds": 1.03
+          "seconds": 1.721
         },
         "grid_2tex": {
           "kind": "sampled_displaced_grid",
@@ -2009,13 +2009,13 @@
               "verdict": "pass"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 2.7046725262369526,
-              "threshold": 1.0,
+              "value": 0.027046725262369526,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 63.64660740038348,
-              "threshold": 5.0,
+              "value": 0.6364660740038348,
+              "threshold": 0.05,
               "verdict": "fail"
             },
             "coverage_zero_depth_holes": {
@@ -2031,19 +2031,19 @@
               "verdict": "pass"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 0.14308996500579263,
-              "threshold": 1.0,
+              "value": 0.0014308996500579263,
+              "threshold": 0.01,
               "verdict": "pass"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 1.9582294146002255,
-              "threshold": 5.0,
+              "value": 0.019582294146002256,
+              "threshold": 0.05,
               "verdict": "pass"
             }
           },
           "all_listed_gates_pass": false,
           "all_depth_gates_pass_stated_border_subset": true,
-          "seconds": 1.722
+          "seconds": 2.117
         },
         "grid_1tex": {
           "kind": "sampled_displaced_grid",
@@ -2151,13 +2151,13 @@
               "verdict": "pass"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 1.1422190570856552,
-              "threshold": 1.0,
+              "value": 0.011422190570856552,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 39.32691910228268,
-              "threshold": 5.0,
+              "value": 0.3932691910228268,
+              "threshold": 0.05,
               "verdict": "fail"
             },
             "coverage_zero_depth_holes": {
@@ -2173,19 +2173,19 @@
               "verdict": "pass"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 0.04564630813284426,
-              "threshold": 1.0,
+              "value": 0.0004564630813284426,
+              "threshold": 0.01,
               "verdict": "pass"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 1.1209489953285416,
-              "threshold": 5.0,
+              "value": 0.011209489953285417,
+              "threshold": 0.05,
               "verdict": "pass"
             }
           },
           "all_listed_gates_pass": false,
           "all_depth_gates_pass_stated_border_subset": true,
-          "seconds": 1.034
+          "seconds": 1.841
         },
         "grid_half_tex": {
           "kind": "sampled_displaced_grid",
@@ -2293,13 +2293,13 @@
               "verdict": "pass"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 0.5288420381602585,
-              "threshold": 1.0,
+              "value": 0.005288420381602586,
+              "threshold": 0.01,
               "verdict": "pass"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 18.60338518117398,
-              "threshold": 5.0,
+              "value": 0.18603385181173981,
+              "threshold": 0.05,
               "verdict": "fail"
             },
             "coverage_zero_depth_holes": {
@@ -2315,19 +2315,19 @@
               "verdict": "pass"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 0.013832862326293972,
-              "threshold": 1.0,
+              "value": 0.00013832862326293972,
+              "threshold": 0.01,
               "verdict": "pass"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 0.3611374747852988,
-              "threshold": 5.0,
+              "value": 0.003611374747852988,
+              "threshold": 0.05,
               "verdict": "pass"
             }
           },
           "all_listed_gates_pass": false,
           "all_depth_gates_pass_stated_border_subset": true,
-          "seconds": 1.773
+          "seconds": 1.723
         },
         "control_constant_mean": {
           "kind": "negative_control",
@@ -2435,13 +2435,13 @@
               "verdict": "fail"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 26.726506213295192,
-              "threshold": 1.0,
+              "value": 0.2672650621329519,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 68.59641979602166,
-              "threshold": 5.0,
+              "value": 0.6859641979602167,
+              "threshold": 0.05,
               "verdict": "fail"
             },
             "coverage_zero_depth_holes": {
@@ -2457,19 +2457,19 @@
               "verdict": "fail"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 27.06117729630302,
-              "threshold": 1.0,
+              "value": 0.2706117729630302,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 68.22410536145391,
-              "threshold": 5.0,
+              "value": 0.6822410536145391,
+              "threshold": 0.05,
               "verdict": "fail"
             }
           },
           "all_listed_gates_pass": false,
           "all_depth_gates_pass_stated_border_subset": false,
-          "seconds": 0.297
+          "seconds": 0.692
         },
         "control_v_flipped": {
           "kind": "negative_control",
@@ -2577,13 +2577,13 @@
               "verdict": "fail"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 40.806841757166616,
-              "threshold": 1.0,
+              "value": 0.4080684175716662,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 94.96279134092654,
-              "threshold": 5.0,
+              "value": 0.9496279134092654,
+              "threshold": 0.05,
               "verdict": "fail"
             },
             "coverage_zero_depth_holes": {
@@ -2599,22 +2599,22 @@
               "verdict": "fail"
             },
             "depth_rms_fraction_of_ptv": {
-              "value": 42.64782973134904,
-              "threshold": 1.0,
+              "value": 0.4264782973134904,
+              "threshold": 0.01,
               "verdict": "fail"
             },
             "depth_max_fraction_of_ptv": {
-              "value": 94.96279134092654,
-              "threshold": 5.0,
+              "value": 0.9496279134092654,
+              "threshold": 0.05,
               "verdict": "fail"
             }
           },
           "all_listed_gates_pass": false,
           "all_depth_gates_pass_stated_border_subset": false,
-          "seconds": 1.901
+          "seconds": 1.783
         }
       },
-      "seconds": 24.965
+      "seconds": 23.137
     }
   },
   "ao": {
@@ -3253,5 +3253,5 @@
       "truth_shaded_view_60deg.png": "c8a4703993d3ba68f832b6be6b5e76f9e4d68f1dc96d03bb5795e790cb0985f8"
     }
   },
-  "runtime_seconds": 59.94
+  "runtime_seconds": 57.17
 }

@@ -26,6 +26,11 @@
 //!   It is **not** a zero-copy present: eframe's egui-wgpu renderer owns a different wgpu device
 //!   than the editor's `WgpuRenderDevice`, so a `ZeroCopyViewportBridge` texture cannot be
 //!   registered with it (see the slice README for the exact blocker).
+//!   A host whose egui-wgpu renderer *does* share the editor's wgpu device can instead call
+//!   [`TesseraVisBufViewState::render_frame_gpu_only`] and paint the bridge texture through
+//!   `egui_wgpu::Renderer::register_native_texture` (`Viewport3dResidentState::tessera_native_present_tex`).
+//!   That path makes no presentation copy and is counted separately as
+//!   [`TesseraVisBufViewState::zero_copy_present_frames`].
 //!
 //! `HardwareCompressedVisBufRenderer::read_back_frame` is **verification-only** and is exposed as
 //! [`TesseraVisBufViewState::verification_snapshot`] for the receipt binary; it is never called
@@ -295,12 +300,26 @@ pub struct TesseraVisBufViewState {
     /// Copy of the composed bridge texture made after the draw submission so the editor's egui
     /// `TextureHandle` can show it (the existing editor presentation route; NOT the draw path).
     pub presentation_readbacks: u64,
+    /// Frames rendered with [`Self::render_frame_gpu_only`] — composited into the bridge texture,
+    /// presented by reference from a same-device egui-wgpu renderer, no RGBA copy to the CPU.
+    pub zero_copy_present_frames: u64,
     /// Last frame's composed RGBA8 (row 0 = top), i.e. what the editor view texture shows.
     pub last_frame_rgba: Vec<u8>,
     pub last_dispatch: HardwareCompressedVisBufDispatchCounts,
     pub last_submit_ms: f64,
     /// Adapter name the renderer was built with (`None` when no adapter info is available).
     pub adapter_name: String,
+    /// Wave E G3c wgpu error-scope instrumentation: was the construction scope popped?
+    pub validation_creation_checked: bool,
+    /// First wgpu `Validation` error reported while constructing the renderer / bridge target.
+    pub validation_creation_error: Option<String>,
+    /// Number of per-frame `Validation` error scopes popped around `render_and_composite`.
+    pub validation_render_scopes: u64,
+    /// Last wgpu `Validation` error reported by a per-frame render scope (`None` = clean).
+    pub validation_render_error: Option<String>,
+    /// Enable the per-frame `Validation` error scope (off by default: popping the scope waits for
+    /// the device, so it is a capture/verification cost, not a steady-state default).
+    validation_scope_enabled: bool,
 }
 
 impl TesseraVisBufViewState {
@@ -316,19 +335,28 @@ impl TesseraVisBufViewState {
         let (Some(wgpu_device), Some(_queue)) = (device.device(), device.queue()) else {
             return Err("Tessera VisBuf view: no live wgpu device/queue".into());
         };
-        let renderer = HardwareCompressedVisBufRenderer::new(
+        // Wave E G3c: wgpu Validation error scope around renderer + bridge target creation.
+        let scope = wgpu_device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let renderer_result = HardwareCompressedVisBufRenderer::new(
             wgpu_device,
             width,
             height,
             &scene.pool,
             &scene.work_items,
             &scene.instances,
-        )
-        .map_err(|e| format!("HardwareCompressedVisBufRenderer::new failed: {e:?}"))?;
+        );
         // The editor's existing GPU viewport texture type; the same view the Wave C slice said
         // should be passed to `render_and_composite`.
         let mut bridge = ZeroCopyViewportBridge::new();
         bridge.ensure_target(wgpu_device, width, height);
+        let creation_error = pollster::block_on(scope.pop());
+        let renderer = renderer_result
+            .map_err(|e| format!("HardwareCompressedVisBufRenderer::new failed: {e:?}"))?;
+        if let Some(error) = creation_error {
+            return Err(format!(
+                "Tessera VisBuf view: wgpu validation error during creation: {error}"
+            ));
+        }
         let adapter_name = device
             .adapter()
             .map(|a| a.get_info().name)
@@ -343,11 +371,28 @@ impl TesseraVisBufViewState {
             bridge,
             frames_rendered: 0,
             presentation_readbacks: 0,
+            zero_copy_present_frames: 0,
             last_frame_rgba: Vec::new(),
             last_dispatch,
             last_submit_ms: 0.0,
             adapter_name,
+            validation_creation_checked: true,
+            validation_creation_error: None,
+            validation_render_scopes: 0,
+            validation_render_error: None,
+            validation_scope_enabled: false,
         })
+    }
+
+    /// Enable/disable the per-frame wgpu `Validation` error scope. Disabled by default because
+    /// popping a scope waits for the device; capture/verification code enables it explicitly.
+    pub fn set_validation_scope(&mut self, enabled: bool) {
+        self.validation_scope_enabled = enabled;
+    }
+
+    #[must_use]
+    pub fn validation_scope_enabled(&self) -> bool {
+        self.validation_scope_enabled
     }
 
     /// The GPU-resident composed view texture (editor `ZeroCopyViewportBridge` target).
@@ -398,9 +443,10 @@ impl TesseraVisBufViewState {
         cfg
     }
 
-    /// One steady-state editor view frame: `render_and_composite` into the bridge target, then
-    /// the explicitly separate presentation copy for the egui `TextureHandle`.
-    pub fn render_frame(
+    /// The draw submission shared by both presentation routes: `render_and_composite` into the
+    /// bridge target. When validation scope instrumentation is enabled, it wraps this call in a
+    /// wgpu `Validation` error scope and returns `Err` on the first reported error.
+    fn submit_draw(
         &mut self,
         device: &WgpuRenderDevice,
         view_proj: Mat4,
@@ -420,6 +466,11 @@ impl TesseraVisBufViewState {
             ..SwRasterConfig::default()
         };
         let shade_config = Self::shade_config(camera_pos, time_sec, lights);
+        let validation_scope = if self.validation_scope_enabled {
+            Some(wgpu_device.push_error_scope(wgpu::ErrorFilter::Validation))
+        } else {
+            None
+        };
         let started = std::time::Instant::now();
         self.renderer.render_and_composite(
             wgpu_device,
@@ -431,7 +482,34 @@ impl TesseraVisBufViewState {
             &[],
         );
         self.last_submit_ms = started.elapsed().as_secs_f64() * 1000.0;
+        if let Some(scope) = validation_scope {
+            let error = pollster::block_on(scope.pop());
+            self.validation_render_scopes += 1;
+            if let Some(error) = error {
+                self.validation_render_error = Some(error.to_string());
+                return Err(format!(
+                    "Tessera VisBuf view: wgpu validation error during render: {error}"
+                ));
+            }
+        }
+        self.last_dispatch = self.renderer.dispatch_counts();
+        Ok(())
+    }
 
+    /// One steady-state editor view frame: `render_and_composite` into the bridge target, then
+    /// the explicitly separate presentation copy for the egui `TextureHandle`.
+    pub fn render_frame(
+        &mut self,
+        device: &WgpuRenderDevice,
+        view_proj: Mat4,
+        camera_pos: Vec3,
+        time_sec: f32,
+        lights: &[ClusteredLight3D],
+    ) -> Result<(), String> {
+        self.submit_draw(device, view_proj, camera_pos, time_sec, lights)?;
+        let (Some(wgpu_device), Some(queue)) = (device.device(), device.queue()) else {
+            return Err("Tessera VisBuf view: no live wgpu device/queue".into());
+        };
         // ---- presentation copy (NOT the draw path) --------------------------------
         // egui's TextureHandle needs bytes on the CPU; this is the editor's existing display
         // route for every viewport mode. It runs after `render_and_composite` submitted, and
@@ -444,7 +522,24 @@ impl TesseraVisBufViewState {
         self.last_frame_rgba = rgba;
         self.presentation_readbacks += 1;
         self.frames_rendered += 1;
-        self.last_dispatch = self.renderer.dispatch_counts();
+        Ok(())
+    }
+
+    /// Same draw path **without** the presentation copy: the composed bridge texture is left
+    /// GPU-resident for a same-device zero-copy egui-wgpu present
+    /// (`egui_wgpu::Renderer::register_native_texture`). No staging buffer, no `map_async`, no
+    /// `device.poll` and no egui `TextureHandle` upload happen here.
+    pub fn render_frame_gpu_only(
+        &mut self,
+        device: &WgpuRenderDevice,
+        view_proj: Mat4,
+        camera_pos: Vec3,
+        time_sec: f32,
+        lights: &[ClusteredLight3D],
+    ) -> Result<(), String> {
+        self.submit_draw(device, view_proj, camera_pos, time_sec, lights)?;
+        self.frames_rendered += 1;
+        self.zero_copy_present_frames += 1;
         Ok(())
     }
 

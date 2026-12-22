@@ -20,6 +20,50 @@ use super::{
     document_path, validate_portable_path,
 };
 
+/// Round-43 persisted authored-groom render configuration.
+///
+/// `strand_lod_subdivisions` is the authored Catmull-Rom sub-segment count
+/// per authored edge (1..=4; 2 = Studio default, 1 = compact tier).
+///
+/// `cards_enabled` and `physics_enabled` are **explicit authored defaults**
+/// (false): a `pgdraw` packet carries no card or simulation data, so these
+/// are not recovered source data. They persist with the receipt and survive
+/// reopen. Setting them true records intent only (no card/physics renderer
+/// effect exists yet).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct GroomRenderConfig {
+    /// Catmull-Rom sub-segments per authored edge (1..=4; 2 = Studio default).
+    pub strand_lod_subdivisions: u32,
+    /// Authored placeholder default: no card representation exists (false).
+    pub cards_enabled: bool,
+    /// Authored placeholder default: no groom simulation exists (false).
+    pub physics_enabled: bool,
+}
+
+impl Default for GroomRenderConfig {
+    fn default() -> Self {
+        Self { strand_lod_subdivisions: 2, cards_enabled: false, physics_enabled: false }
+    }
+}
+
+impl GroomRenderConfig {
+    pub fn new(strand_lod_subdivisions: u32) -> Result<Self, CharacterDocumentError> {
+        let config = Self { strand_lod_subdivisions, ..Self::default() };
+        config.validate()?;
+        Ok(config)
+    }
+
+    fn validate(&self) -> Result<(), CharacterDocumentError> {
+        if !(1..=4).contains(&self.strand_lod_subdivisions) {
+            return Err(groom_error(
+                "authored groom strand LOD subdivisions must be 1..=4",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// A validated receipt for one authored-groom sidecar pair.
 ///
 /// It pins the relative portable paths, byte counts and SHA-256 digests of the
@@ -41,6 +85,11 @@ pub struct GroomReceipt {
     /// Byte length of the source GLB these sidecars were validated against.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_bytes: Option<u64>,
+    /// Round-43 authored groom render configuration (strand LOD subdivision
+    /// + explicit authored-default cards/physics placeholders). Legacy
+    /// receipts without this field deserialize to the defaults.
+    #[serde(default)]
+    render_config: GroomRenderConfig,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -206,6 +255,7 @@ impl GroomReceipt {
             curves,
             source_sha256: Some(expected_digest.to_owned()),
             source_bytes: Some(expected_bytes),
+            render_config: GroomRenderConfig::default(),
         };
         receipt.validate()?;
         Ok(receipt)
@@ -214,6 +264,7 @@ impl GroomReceipt {
     pub(super) fn validate(&self) -> Result<(), CharacterDocumentError> {
         self.binding.validate("pgbind", MAX_GROOM_BINDING_BYTES)?;
         self.curves.validate("pgdraw", MAX_GROOM_CURVE_BYTES)?;
+        self.render_config.validate()?;
         match (&self.source_sha256, self.source_bytes) {
             (Some(sha256), Some(bytes)) => {
                 if bytes == 0
@@ -291,6 +342,25 @@ impl GroomReceipt {
     #[must_use]
     pub fn source_bytes(&self) -> Option<u64> {
         self.source_bytes
+    }
+
+    /// Round-43 persisted authored-groom render configuration (strand LOD
+    /// subdivisions + explicit authored-default card/physics placeholders).
+    #[must_use]
+    pub fn render_config(&self) -> &GroomRenderConfig {
+        &self.render_config
+    }
+
+    /// Return this receipt with a persisted render configuration (validated
+    /// 1..=4 strand LOD subdivisions).
+    pub fn with_render_config(
+        mut self,
+        config: GroomRenderConfig,
+    ) -> Result<Self, CharacterDocumentError> {
+        config.validate()?;
+        self.render_config = config;
+        self.validate()?;
+        Ok(self)
     }
 
     fn read(&self, base: &Path) -> Result<[Vec<u8>; 2], CharacterDocumentError> {

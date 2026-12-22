@@ -511,6 +511,10 @@ pub struct AdvancedParticleSimInput {
     /// authored **initial state**, uploaded once when the resident layout is seeded; later frames
     /// upload only the per-step uniform/dynamics blocks and step the same GPU buffers in place.
     pub resident_state: bool,
+    /// Renderer-only billboard radius multiplier read by the unified particle draw (default
+    /// `1.0` preserves the historic radius clamp exactly). It is a per-effect visual knob, not
+    /// simulation state: it is never uploaded into `pt_p` and does not change particle digests.
+    pub render_radius_scale: f32,
 }
 
 impl AdvancedParticleSimInput {
@@ -541,6 +545,7 @@ impl AdvancedParticleSimInput {
             frame_index: 0,
             debug_readback: false,
             resident_state: false,
+            render_radius_scale: 1.0,
         }
     }
 
@@ -560,6 +565,13 @@ impl AdvancedParticleSimInput {
     #[must_use]
     pub const fn with_resident_state(mut self, enabled: bool) -> Self {
         self.resident_state = enabled;
+        self
+    }
+
+    /// Scale the unified billboard radius only (default `1.0` = unchanged historic clamp).
+    #[must_use]
+    pub const fn with_render_radius_scale(mut self, scale: f32) -> Self {
+        self.render_radius_scale = scale;
         self
     }
 }
@@ -1547,10 +1559,10 @@ pub struct ParticleResidencyMetrics {
 /// no per-frame CPU upload. `indirect_arg_cpu_uploads` exists to make that check explicit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ParticleCompactionMetrics {
-    /// `cs_compact_alive` dispatches (one per simulation step).
-    pub alive_compaction_dispatches: u64,
-    /// `cs_reset_draw_args` dispatches (one per simulation step, GPU-side).
-    pub indirect_arg_reset_dispatches: u64,
+    /// Logical alive-compaction sequences (one per simulation step).
+    pub alive_compaction_steps: u64,
+    /// Raw compaction compute dispatches: 3 per step (block counts → block scan → scatter).
+    pub compaction_dispatches: u64,
     /// CPU `queue.write_buffer` uploads into `pt_args` / `pt_ribbon_args` (always 0).
     pub indirect_arg_cpu_uploads: u64,
     /// Verification-only readbacks of the compacted index lists / indirect args.
@@ -1562,7 +1574,8 @@ pub struct ParticleCompactionMetrics {
 /// `billboard_args` / `ribbon_args` are the raw non-indexed `draw_indirect` argument blocks
 /// (`[vertex_count, instance_count, first_vertex, first_instance]`) consumed by the unified
 /// renderer. `alive_indices` / `trail_indices` are the compacted particle-slot index lists the
-/// vertex shaders dereference; their order is atomic-scheduling order, not slot order.
+/// vertex shaders dereference, in **stable ascending slot order** (deterministic: block counts →
+/// single-workgroup block prefix scan → rank-ordered scatter; no atomic append order).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ParticleCompactionReadback {
     /// `[alive_count * 6, 1, 0, 0]`.
@@ -1635,9 +1648,9 @@ impl ParticleGpuTimers {
         let queries = device.create_query_set(&wgpu::QuerySetDescriptor {
             label: Some("gpu_particles_adv_timing_queries"),
             ty: wgpu::QueryType::Timestamp,
-            count: 5,
+            count: 12,
         });
-        let size = 5 * std::mem::size_of::<u64>() as u64;
+        let size = 12 * std::mem::size_of::<u64>() as u64;
         let resolve = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gpu_particles_adv_timing_resolve"),
             size,
@@ -1658,6 +1671,35 @@ impl ParticleGpuTimers {
     }
 }
 
+/// Encode one compute pass with an optional begin/end timestamp pair (the
+/// `ComputePassTimestampWrites` path for devices with `TIMESTAMP_QUERY` but without
+/// `TIMESTAMP_QUERY_INSIDE_ENCODERS` — e.g. Apple Metal).
+#[allow(clippy::too_many_arguments)]
+fn encode_particle_pass(
+    encoder: &mut wgpu::CommandEncoder,
+    label: &str,
+    pipeline: &wgpu::ComputePipeline,
+    bind_group: &wgpu::BindGroup,
+    workgroups: [u32; 3],
+    timestamps: Option<(&wgpu::QuerySet, u32, u32)>,
+) {
+    let timestamp_writes = timestamps.map(|(query_set, begin, end)| {
+        wgpu::ComputePassTimestampWrites {
+            query_set,
+            beginning_of_pass_write_index: Some(begin),
+            end_of_pass_write_index: Some(end),
+        }
+    });
+    let desc = wgpu::ComputePassDescriptor {
+        label: Some(label),
+        timestamp_writes,
+    };
+    let mut pass = encoder.begin_compute_pass(&desc);
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, bind_group, &[]);
+    pass.dispatch_workgroups(workgroups[0], workgroups[1], workgroups[2]);
+}
+
 /// Reusable cached GPU runner for Advanced Particles + Sub-Emitters + Ribbon Trails (0 allocs in steady state).
 ///
 /// Two calling conventions share the same compiled pipelines and buffer pool:
@@ -1676,8 +1718,9 @@ pub struct AdvancedParticlesGpuRunner {
     step_pipe: wgpu::ComputePipeline,
     sub_pipe: wgpu::ComputePipeline,
     trail_pipe: wgpu::ComputePipeline,
-    compact_pipe: wgpu::ComputePipeline,
-    reset_args_pipe: wgpu::ComputePipeline,
+    compact_count_pipe: wgpu::ComputePipeline,
+    compact_scan_pipe: wgpu::ComputePipeline,
+    compact_scatter_pipe: wgpu::ComputePipeline,
     pool: GpuBufferPool,
     trail_ring_scratch: Vec<[f32; 4]>,
     empty_events_scratch: Vec<GpuSpawnEvent>,
@@ -1725,6 +1768,7 @@ impl AdvancedParticlesGpuRunner {
                 B::StorageRw,
                 B::StorageRw,
                 B::StorageRw,
+                B::StorageRw,
             ],
         );
         let mut step_pipes = create_compute_pipelines(
@@ -1752,11 +1796,16 @@ impl AdvancedParticlesGpuRunner {
             "gpu_particles_compact_wgsl",
             GPU_PARTICLES_COMPACT_WGSL,
             &compact_bgl,
-            &["cs_reset_draw_args", "cs_compact_alive"],
+            &[
+                "cs_compact_block_counts",
+                "cs_compact_scan_blocks",
+                "cs_compact_scatter",
+            ],
             cache,
         );
-        let compact_pipe = compact_pipes.pop().expect("compact");
-        let reset_args_pipe = compact_pipes.pop().expect("reset args");
+        let compact_scatter_pipe = compact_pipes.pop().expect("compact scatter");
+        let compact_scan_pipe = compact_pipes.pop().expect("compact scan");
+        let compact_count_pipe = compact_pipes.pop().expect("compact count");
 
         Self {
             bgl,
@@ -1765,8 +1814,9 @@ impl AdvancedParticlesGpuRunner {
             step_pipe,
             sub_pipe,
             trail_pipe,
-            compact_pipe,
-            reset_args_pipe,
+            compact_count_pipe,
+            compact_scan_pipe,
+            compact_scatter_pipe,
             pool: GpuBufferPool::new(),
             trail_ring_scratch: Vec::new(),
             empty_events_scratch: Vec::new(),
@@ -1845,6 +1895,21 @@ impl AdvancedParticlesGpuRunner {
     pub(crate) fn ribbon_indirect_buffer(&self) -> Option<&wgpu::Buffer> {
         self.has_dispatched
             .then(|| self.pool.buffer("pt_ribbon_args"))
+    }
+
+    /// Generation hash of exactly the storage buffers the unified particle draw binds
+    /// (`pt_p`, `pt_ribbon`, `pt_alive`, `pt_trail_alive`).
+    ///
+    /// Verification readback staging buffers are intentionally excluded: creating them must not
+    /// invalidate the renderer's cached particle bind group.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) fn draw_resource_generation(&self) -> u64 {
+        self.pool.generation_hash(
+            &["pt_p", "pt_ribbon", "pt_alive", "pt_trail_alive"],
+            &[],
+            &[],
+        )
     }
 
     /// Dispatch the 3-pass advanced GPU particle pipeline with ZERO mandatory CPU readback stalls
@@ -1991,10 +2056,7 @@ impl AdvancedParticlesGpuRunner {
     ) -> Result<(AdvancedParticleSimOutput, Option<ParticleGpuStepTimings>), RenderHardwareError>
     {
         let t0 = Instant::now();
-        let timing_active = timed
-            && device.features().contains(
-                wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
-            );
+        let timing_active = timed && device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
         if timing_active && self.timers.is_none() {
             self.timers = Some(ParticleGpuTimers::new(device));
         }
@@ -2094,9 +2156,9 @@ impl AdvancedParticlesGpuRunner {
             ribbon_bytes,
             wgpu::BufferUsages::COPY_SRC,
         );
-        // GPU-side alive compaction outputs. These are never written from the CPU: the reset
-        // pass (`cs_reset_draw_args`) zeroes the args on the GPU every step, the compaction pass
-        // fills the index lists, and the renderer consumes the args via `draw_indirect`.
+        // GPU-side alive compaction outputs. These are never written from the CPU: the
+        // deterministic block-count -> block-scan -> stable-scatter passes fill the index lists
+        // and write both indirect argument blocks on the GPU.
         let alive_bytes = (p_count * std::mem::size_of::<u32>()).max(16) as u64;
         self.pool.ensure_buffer(
             device,
@@ -2117,6 +2179,14 @@ impl AdvancedParticlesGpuRunner {
             .ensure_buffer(device, "pt_args", 16, indirect_usage);
         self.pool
             .ensure_buffer(device, "pt_ribbon_args", 16, indirect_usage);
+        let block_count_bytes =
+            (p_count.div_ceil(64) * 2 * std::mem::size_of::<u32>()).max(16) as u64;
+        self.pool.ensure_buffer(
+            device,
+            "pt_block_counts",
+            block_count_bytes,
+            wgpu::BufferUsages::STORAGE,
+        );
 
         let _ = self.pool.ensure_buffer_bind_group(
             device,
@@ -2143,71 +2213,116 @@ impl AdvancedParticlesGpuRunner {
                 "pt_trail_alive",
                 "pt_args",
                 "pt_ribbon_args",
+                "pt_block_counts",
             ],
         );
 
         let wg_p = (p_count as u32).div_ceil(64);
         let mut enc = ComputeEncoderHelper::new(device, "gpu_particles_adv_enc");
-        if timing_active {
-            if let Some(t) = &self.timers {
-                enc.encoder_mut().write_timestamp(&t.queries, 0);
+        // Two timestamp modes, same 12 query slots (begin/end per compute pass):
+        // - TIMESTAMP_QUERY_INSIDE_ENCODERS: encoder.write_timestamp around each pass.
+        // - TIMESTAMP_QUERY only (e.g. Apple Metal): ComputePassTimestampWrites on each pass.
+        //   This is the same fallback UnifiedEncoderTimestamps uses.
+        let enc_ts = timing_active
+            && device
+                .features()
+                .contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
+        let pass_ts = timing_active && !enc_ts;
+        let queries: Option<&wgpu::QuerySet> =
+            if timing_active { self.timers.as_ref().map(|t| &t.queries) } else { None };
+        let pass_window = |begin: u32, end: u32| -> Option<(&wgpu::QuerySet, u32, u32)> {
+            if pass_ts {
+                queries.map(|q| (q, begin, end))
+            } else {
+                None
+            }
+        };
+
+        if let Some(q) = queries {
+            if enc_ts {
+                enc.encoder_mut().write_timestamp(q, 0);
             }
         }
-        enc.dispatch(
+        encode_particle_pass(
+            enc.encoder_mut(),
             "cs_particles_step_pass",
             &self.step_pipe,
             self.pool.bind_group("pt_bg"),
             [wg_p, 1, 1],
+            pass_window(0, 1),
         );
-        if timing_active {
-            if let Some(t) = &self.timers {
-                enc.encoder_mut().write_timestamp(&t.queries, 1);
+        if let Some(q) = queries {
+            if enc_ts {
+                enc.encoder_mut().write_timestamp(q, 1);
             }
         }
-        enc.dispatch(
+        encode_particle_pass(
+            enc.encoder_mut(),
             "cs_consume_sub_emitters_pass",
             &self.sub_pipe,
             self.pool.bind_group("pt_bg"),
             [(max_events as u32).div_ceil(64), 1, 1],
+            pass_window(2, 3),
         );
-        if timing_active {
-            if let Some(t) = &self.timers {
-                enc.encoder_mut().write_timestamp(&t.queries, 2);
+        if let Some(q) = queries {
+            if enc_ts {
+                enc.encoder_mut().write_timestamp(q, 2);
+                enc.encoder_mut().write_timestamp(q, 3);
             }
         }
         // Alive compaction runs after the step/sub-emitter updates and before trail geometry, so
         // newly spawned particles are visible in the same frame and the compacted trail list
-        // matches the freshly built ribbon vertices.
-        enc.dispatch(
-            "cs_reset_draw_args_pass",
-            &self.reset_args_pipe,
-            self.pool.bind_group("pt_compact_bg"),
-            [1, 1, 1],
-        );
-        enc.dispatch(
-            "cs_compact_alive_pass",
-            &self.compact_pipe,
+        // matches the freshly built ribbon vertices. Three deterministic passes, no atomics.
+        encode_particle_pass(
+            enc.encoder_mut(),
+            "cs_compact_block_counts_pass",
+            &self.compact_count_pipe,
             self.pool.bind_group("pt_compact_bg"),
             [wg_p, 1, 1],
+            pass_window(4, 5),
         );
-        self.compaction.indirect_arg_reset_dispatches += 1;
-        self.compaction.alive_compaction_dispatches += 1;
-        self.last_particle_count = p_count;
-        self.last_sections = sections;
-        if timing_active {
-            if let Some(t) = &self.timers {
-                enc.encoder_mut().write_timestamp(&t.queries, 3);
+        encode_particle_pass(
+            enc.encoder_mut(),
+            "cs_compact_scan_blocks_pass",
+            &self.compact_scan_pipe,
+            self.pool.bind_group("pt_compact_bg"),
+            [1, 1, 1],
+            pass_window(6, 7),
+        );
+        encode_particle_pass(
+            enc.encoder_mut(),
+            "cs_compact_scatter_pass",
+            &self.compact_scatter_pipe,
+            self.pool.bind_group("pt_compact_bg"),
+            [wg_p, 1, 1],
+            pass_window(8, 9),
+        );
+        if let Some(q) = queries {
+            if enc_ts {
+                enc.encoder_mut().write_timestamp(q, 4);
+                enc.encoder_mut().write_timestamp(q, 5);
+                enc.encoder_mut().write_timestamp(q, 6);
+                enc.encoder_mut().write_timestamp(q, 7);
+                enc.encoder_mut().write_timestamp(q, 8);
+                enc.encoder_mut().write_timestamp(q, 9);
             }
         }
-        enc.dispatch(
+        self.compaction.alive_compaction_steps += 1;
+        self.compaction.compaction_dispatches += 3;
+        self.last_particle_count = p_count;
+        self.last_sections = sections;
+        encode_particle_pass(
+            enc.encoder_mut(),
             "cs_build_trail_geometry_pass",
             &self.trail_pipe,
             self.pool.bind_group("pt_trail_bg"),
             [wg_p, 1, 1],
+            pass_window(10, 11),
         );
-        if timing_active {
-            if let Some(t) = &self.timers {
-                enc.encoder_mut().write_timestamp(&t.queries, 4);
+        if let Some(q) = queries {
+            if enc_ts {
+                enc.encoder_mut().write_timestamp(q, 10);
+                enc.encoder_mut().write_timestamp(q, 11);
             }
         }
 
@@ -2257,28 +2372,28 @@ impl AdvancedParticlesGpuRunner {
                     device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                         label: Some("gpu_particles_adv_timing_resolve"),
                     });
-                resolve_enc.resolve_query_set(&t.queries, 0..5, &t.resolve, 0);
+                resolve_enc.resolve_query_set(&t.queries, 0..12, &t.resolve, 0);
                 resolve_enc.copy_buffer_to_buffer(
                     &t.resolve,
                     0,
                     &t.staging,
                     0,
-                    5 * std::mem::size_of::<u64>() as u64,
+                    12 * std::mem::size_of::<u64>() as u64,
                 );
                 queue.submit(Some(resolve_enc.finish()));
                 map_and_wait_read_buffers(device, &[&t.staging])?;
-                let mut ticks: Vec<u64> = Vec::with_capacity(5);
-                copy_mapped_pod_into(&t.staging, 5, &mut ticks)?;
+                let mut ticks: Vec<u64> = Vec::with_capacity(12);
+                copy_mapped_pod_into(&t.staging, 12, &mut ticks)?;
                 if ticks.iter().all(|&tick| tick != 0) {
                     let ns_per_tick = f64::from(queue.get_timestamp_period());
                     let span_ms =
                         |a: u64, b: u64| b.saturating_sub(a) as f64 * ns_per_tick / 1_000_000.0;
                     Some(ParticleGpuStepTimings {
                         particle_step_ms: span_ms(ticks[0], ticks[1]),
-                        sub_emitter_ms: span_ms(ticks[1], ticks[2]),
-                        alive_compaction_ms: span_ms(ticks[2], ticks[3]),
-                        trail_geometry_ms: span_ms(ticks[3], ticks[4]),
-                        total_ms: span_ms(ticks[0], ticks[4]),
+                        sub_emitter_ms: span_ms(ticks[2], ticks[3]),
+                        alive_compaction_ms: span_ms(ticks[4], ticks[9]),
+                        trail_geometry_ms: span_ms(ticks[10], ticks[11]),
+                        total_ms: span_ms(ticks[0], ticks[11]),
                     })
                 } else {
                     None
@@ -2459,15 +2574,21 @@ pub fn step_advanced_particles_gpu(
     AdvancedParticlesGpuRunner::new(device, None).run_with_readback(device, queue, input)
 }
 
-/// WGSL alive compaction + GPU-side indirect draw argument generation.
+/// WGSL deterministic alive compaction + GPU-side indirect draw argument generation.
 ///
-/// `cs_reset_draw_args` is a single-invocation pass that zeroes the atomic vertex counters and
-/// sets `instance_count = 1` **on the GPU** (no CPU upload). `cs_compact_alive` then scans the
-/// freshly stepped particle array: every alive slot index is appended to `alive_indices` and
-/// atomically adds 6 to the billboard `vertex_count`; every alive trail emitter is appended to
-/// `trail_indices` and adds `sections * 6` to the ribbon `vertex_count`. The unified renderer
-/// consumes the two `DrawArgs` blocks with `draw_indirect`, so neither the vertex count nor the
-/// alive set is computed on the CPU and dead particles are never submitted as vertices.
+/// Three compute dispatches per step, **no CPU upload and no atomic append order**:
+/// 1. `cs_compact_block_counts` counts alive slots and alive trail emitters per 64-particle
+///    block (`block_counts[2*i .. 2*i+2]`).
+/// 2. `cs_compact_scan_blocks` is one workgroup that exclusive-scans those block counts (Hillis-
+///    Steele over 64 lanes, chunked over all blocks), writes the exclusive per-block prefixes
+///    back in place, and writes both `DrawArgs` blocks from the totals on the GPU.
+/// 3. `cs_compact_scatter` ranks each lane inside its block and scatters slot indices into
+///    `alive_indices` / `trail_indices` in ascending particle-slot order.
+///
+/// The unified renderer consumes the two `DrawArgs` blocks with `draw_indirect` (`vertex_count`
+/// = alive count * 6 for billboards / trail count * sections * 6 for ribbons), so the alive set
+/// and the vertex count are never computed on the CPU and dead particles are never submitted.
+/// Stable slot order also makes the additive-blended particle image bit-reproducible.
 pub const GPU_PARTICLES_COMPACT_WGSL: &str = r#"
 struct ParticleSimUniforms {
     gravity_and_dt: vec4<f32>,
@@ -2487,12 +2608,12 @@ struct AdvancedGpuParticle {
 };
 
 // Same 16-byte layout as the non-indexed `draw_indirect` argument block
-// `[vertex_count, instance_count, first_vertex, first_instance]`.
+// [vertex_count, instance_count, first_vertex, first_instance].
 struct DrawArgs {
-    vertex_count: atomic<u32>,
-    instance_count: atomic<u32>,
-    first_vertex: atomic<u32>,
-    first_instance: atomic<u32>,
+    vertex_count: u32,
+    instance_count: u32,
+    first_vertex: u32,
+    first_instance: u32,
 };
 
 @group(0) @binding(0) var<uniform> u: ParticleSimUniforms;
@@ -2501,47 +2622,142 @@ struct DrawArgs {
 @group(0) @binding(3) var<storage, read_write> trail_indices: array<u32>;
 @group(0) @binding(4) var<storage, read_write> billboard_args: DrawArgs;
 @group(0) @binding(5) var<storage, read_write> ribbon_args: DrawArgs;
+// 2 u32 per 64-particle block: [alive_count, trail_emitter_count]; then exclusive prefixes.
+@group(0) @binding(6) var<storage, read_write> block_counts: array<u32>;
 
 const FLAG_ALIVE: u32 = 1u;
 const FLAG_EMIT_TRAIL: u32 = 8u;
 
-@compute @workgroup_size(1, 1, 1)
-fn cs_reset_draw_args(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if gid.x != 0u {
-        return;
-    }
-    atomicStore(&billboard_args.vertex_count, 0u);
-    atomicStore(&billboard_args.instance_count, 1u);
-    atomicStore(&billboard_args.first_vertex, 0u);
-    atomicStore(&billboard_args.first_instance, 0u);
-    atomicStore(&ribbon_args.vertex_count, 0u);
-    atomicStore(&ribbon_args.instance_count, 1u);
-    atomicStore(&ribbon_args.first_vertex, 0u);
-    atomicStore(&ribbon_args.first_instance, 0u);
-}
+var<workgroup> s_alive_flags: array<u32, 64>;
+var<workgroup> s_trail_flags: array<u32, 64>;
+var<workgroup> s_scan_alive: array<u32, 64>;
+var<workgroup> s_scan_trail: array<u32, 64>;
 
-@compute @workgroup_size(64, 1, 1)
-fn cs_compact_alive(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let pi = gid.x;
-    if pi >= u.counts.x {
-        return;
+fn particle_flags(pi: u32) -> vec2<u32> {
+    var flags = vec2<u32>(0u, 0u);
+    if (pi >= u.counts.x) {
+        return flags;
     }
     let p = particles[pi];
     let alive = (p.state_meta.x & FLAG_ALIVE) != 0u
         && p.vel_life.w > 0.0
         && p.pos_age.w < p.vel_life.w;
-    if !alive {
-        return;
+    if (alive) {
+        flags.x = 1u;
+        if ((p.state_meta.x & FLAG_EMIT_TRAIL) != 0u) {
+            flags.y = 1u;
+        }
     }
-    // Atomic slot order is scheduling order (the set and count are exact). Additive particle
-    // blending is order-independent, and the count/args are always consistent with the list.
-    let slot = atomicAdd(&billboard_args.vertex_count, 6u) / 6u;
-    alive_indices[slot] = pi;
-    if (p.state_meta.x & FLAG_EMIT_TRAIL) != 0u {
-        let sections = max(u.trail_and_sub.y, 1u);
-        let stride = sections * 6u;
-        let trail_slot = atomicAdd(&ribbon_args.vertex_count, stride) / stride;
-        trail_indices[trail_slot] = pi;
+    return flags;
+}
+
+// Pass 1: per-64-particle-block alive / trail-emitter counts (order-independent).
+@compute @workgroup_size(64, 1, 1)
+fn cs_compact_block_counts(
+    @builtin(local_invocation_id) lid: vec3<u32>,
+    @builtin(workgroup_id) wid: vec3<u32>,
+) {
+    let lane = lid.x;
+    let block = wid.x;
+    let f = particle_flags(block * 64u + lane);
+    s_alive_flags[lane] = f.x;
+    s_trail_flags[lane] = f.y;
+    workgroupBarrier();
+    if (lane == 0u) {
+        var ca = 0u;
+        var ct = 0u;
+        for (var k = 0u; k < 64u; k = k + 1u) {
+            ca = ca + s_alive_flags[k];
+            ct = ct + s_trail_flags[k];
+        }
+        block_counts[block * 2u] = ca;
+        block_counts[block * 2u + 1u] = ct;
+    }
+}
+
+// Pass 2: a single workgroup turns the per-block counts into exclusive block prefixes and
+// writes the indirect draw argument blocks from the totals. Deterministic (no atomics).
+@compute @workgroup_size(64, 1, 1)
+fn cs_compact_scan_blocks(@builtin(local_invocation_id) lid: vec3<u32>) {
+    let lane = lid.x;
+    let blocks = (u.counts.x + 63u) / 64u;
+    var running_alive = 0u;
+    var running_trail = 0u;
+    for (var base = 0u; base < blocks; base = base + 64u) {
+        let bi = base + lane;
+        var a = 0u;
+        var t = 0u;
+        if (bi < blocks) {
+            a = block_counts[bi * 2u];
+            t = block_counts[bi * 2u + 1u];
+        }
+        s_scan_alive[lane] = a;
+        s_scan_trail[lane] = t;
+        workgroupBarrier();
+        // Inclusive Hillis-Steele scan over the 64 lanes of this chunk.
+        for (var off = 1u; off < 64u; off = off * 2u) {
+            var pa = s_scan_alive[lane];
+            var pt = s_scan_trail[lane];
+            if (lane >= off) {
+                pa = pa + s_scan_alive[lane - off];
+                pt = pt + s_scan_trail[lane - off];
+            }
+            workgroupBarrier();
+            s_scan_alive[lane] = pa;
+            s_scan_trail[lane] = pt;
+            workgroupBarrier();
+        }
+        let incl_a = s_scan_alive[lane];
+        let incl_t = s_scan_trail[lane];
+        if (bi < blocks) {
+            // Replace the per-block count with its exclusive prefix (stable slot order).
+            block_counts[bi * 2u] = running_alive + incl_a - a;
+            block_counts[bi * 2u + 1u] = running_trail + incl_t - t;
+        }
+        running_alive = running_alive + s_scan_alive[63u];
+        running_trail = running_trail + s_scan_trail[63u];
+        workgroupBarrier();
+    }
+    if (lane == 0u) {
+        billboard_args.vertex_count = running_alive * 6u;
+        billboard_args.instance_count = 1u;
+        billboard_args.first_vertex = 0u;
+        billboard_args.first_instance = 0u;
+        let stride = max(u.trail_and_sub.y, 1u) * 6u;
+        ribbon_args.vertex_count = running_trail * stride;
+        ribbon_args.instance_count = 1u;
+        ribbon_args.first_vertex = 0u;
+        ribbon_args.first_instance = 0u;
+    }
+}
+
+// Pass 3: stable scatter. Each block reads its exclusive prefix; each lane counts the alive
+// flags of lower lanes, so the final index list is ascending particle-slot order.
+@compute @workgroup_size(64, 1, 1)
+fn cs_compact_scatter(
+    @builtin(local_invocation_id) lid: vec3<u32>,
+    @builtin(workgroup_id) wid: vec3<u32>,
+) {
+    let lane = lid.x;
+    let block = wid.x;
+    let pi = block * 64u + lane;
+    let f = particle_flags(pi);
+    s_alive_flags[lane] = f.x;
+    s_trail_flags[lane] = f.y;
+    workgroupBarrier();
+    var rank_alive = 0u;
+    var rank_trail = 0u;
+    for (var k = 0u; k < lane; k = k + 1u) {
+        rank_alive = rank_alive + s_alive_flags[k];
+        rank_trail = rank_trail + s_trail_flags[k];
+    }
+    if (f.x == 1u) {
+        let slot = block_counts[block * 2u] + rank_alive;
+        alive_indices[slot] = pi;
+    }
+    if (f.y == 1u) {
+        let slot = block_counts[block * 2u + 1u] + rank_trail;
+        trail_indices[slot] = pi;
     }
 }
 "#;
@@ -3695,8 +3911,8 @@ mod tests {
         assert_eq!(r.ribbon_args, [r.trail_count() * 2 * 6, 1, 0, 0]);
 
         let cm = runner.compaction_metrics();
-        assert_eq!(cm.alive_compaction_dispatches, 1);
-        assert_eq!(cm.indirect_arg_reset_dispatches, 1);
+        assert_eq!(cm.alive_compaction_steps, 1);
+        assert_eq!(cm.compaction_dispatches, 3);
         assert_eq!(cm.indirect_arg_cpu_uploads, 0);
         assert_eq!(cm.compaction_readbacks, 1);
 
@@ -3738,7 +3954,14 @@ mod tests {
             .read_compaction_state(device, queue)
             .expect("oracle compaction readback");
         assert_eq!(lr.billboard_args, r.billboard_args);
+        // Stable deterministic compaction (block counts -> block scan -> rank-ordered scatter):
+        // the list is ascending particle-slot order and identical for the resident and the
+        // stateless fresh runner (no atomic append order).
+        assert!(r.alive_indices.windows(2).all(|w| w[0] < w[1]));
+        assert!(r.trail_indices.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(lr.alive_indices, r.alive_indices);
         assert_eq!(lr.trail_indices, r.trail_indices);
+        assert!(lr.args_consistent());
         assert_eq!(legacy.residency_metrics().particle_state_uploads, 1);
     }
 }

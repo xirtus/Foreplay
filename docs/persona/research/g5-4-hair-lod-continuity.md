@@ -68,3 +68,61 @@ computed from the same PNGs with an ffmpeg raw-RGBA probe).
    tolerance; this is exploratory measurement (IoU 0.976, 1 px bbox shift).
 
 No G5 claim; G5-4 remains FAIL pending a real combined pose/LOD sweep.
+
+---
+
+## Round 43 — head-turn pose (`groom:9`) LOD0/LOD1 hair silhouette
+
+Bounded new renders with the existing `foreplay-editor --persona-source`
+authored-groom preview path (TurnRig head frame 9 = head yaw/pitch turn;
+36-frame cycle, frame 9 ≈ 0.56 rad yaw). Same 512² front camera and camera
+setup as round 24. Outputs are git-ignored under
+`port_mounts/persona-mc-tina-hair-round43/`:
+
+- `lod0-subdiv2-pose9.png`, `lod1-subdiv1-pose9.png` (all 68,005 curves,
+  `--strand-budget 68005`, `--hair-look subdiv=2|1`, mode `groom:9`)
+- `baseline-pose9.png` (`groom:9 --strand-budget 0`, same pose, no hair)
+
+Commands (from repo root; `SRC` is the local Tina persona JSON):
+
+```sh
+foreplay-editor --persona-source "$SRC" OUT/lod0-subdiv2-pose9.png front head groom:9 --hair-look subdiv=2 --strand-budget 68005
+foreplay-editor --persona-source "$SRC" OUT/lod1-subdiv1-pose9.png front head groom:9 --hair-look subdiv=1 --strand-budget 68005
+foreplay-editor --persona-source "$SRC" OUT/baseline-pose9.png front head groom:9 --strand-budget 0
+```
+
+All three exited 0. Logs recorded `68005 rendered curves · 68005 pinned roots`;
+LOD0 segments 6,094,372 (585,059,712 B), LOD1 3,047,186 (292,529,856 B).
+
+| metric | LOD0 (subdiv 2) | LOD1 (subdiv 1) |
+| --- | ---: | ---: |
+| hair mask pixels | 22,187 | 22,134 |
+| bbox (incl.) | [54,43,298,347] | [54,43,298,347] |
+| intersection | 21,941 | |
+| union | 22,380 | |
+| symmetric difference | 439 | |
+| **IoU** | **0.980384** | |
+| area ratio LOD1/LOD0 | 0.997611 (−0.24 %) | |
+| bbox shift | [0,0,0,0] | |
+
+**Pose actually changed:** pose9 groomless baseline differs from the pinned
+neutral baseline in **116,686** RGB pixels; neutral hair mask 35,362 px vs
+pose9 hair mask 22,187 px (hair-visible silhouette differs). Pose9 hair-vs-
+neutral hair mask IoU 0.143888 (not an identity claim; shows the pose is not
+the neutral frame).
+
+Missing still (after round 43): only one non-neutral pose (head turn frame 9),
+still no articulated neck/shoulder or arm poses; still hair-only (no cloth in
+these previews, no combined hair+cloth assembled render); no hair/cloth-body
+intersection or tolerance; no three-quarter/profile LOD continuity; no Player
+LOD1 continuity; no temporal pop threshold; no predeclared acceptance
+threshold (IoU 0.980384 is a measurement). G5-4 remains FAIL/un-audited.
+
+**Round-43 test run status:** `hair_lod_continuity::tests::mc_tina_hair_lod0_vs_lod1_head_turn_frame9_silhouette_continuity`
+was added with the exact assertions above (masks 22,187/22,134, symdiff 439,
+IoU>0.98, bbox, pose baseline changed 116,686 px). `cargo test -p
+foreplay-editor --lib hair_lod_continuity` was started (background
+`bash-5d1ba21e0aa441a5`) but at the round-43 wrap it was still blocked
+compiling on the shared cargo lock — **not recorded as passing**. The numbers
+were independently computed from the same PNGs via an ffmpeg raw-RGBA probe
+(and match the round-24 neutral probe).
