@@ -195,6 +195,7 @@ impl EditableGlb {
                 false,
                 None,
                 super::PersonaSourceHairLook::default(),
+                None,
             )?;
             report
                 .preview
@@ -377,6 +378,19 @@ pub(super) fn inspect_with_hair(
         let groom = document
             .verified_authored_groom(path, &bytes)
             .map_err(|error| error.to_string())?;
+        let contact_correction = document
+            .authored_groom()
+            .and_then(|receipt| receipt.contact_correction())
+            .cloned();
+        if let Some(receipt) = &contact_correction {
+            report.details.push(format!(
+                "G5-4 contact correction · persisted receipt round {} · {} hair point offsets · {} root offsets · {} cloth offsets (opt-in; authored asset unchanged)",
+                receipt.round,
+                receipt.hair_offsets.len(),
+                receipt.root_offsets.len(),
+                receipt.cloth_offsets.len()
+            ));
+        }
         // Round 43: honor the persisted authored-groom strand LOD
         // (render_config.strand_lod_subdivisions) unless a CLI look override
         // set hero_subdivisions explicitly.
@@ -451,6 +465,7 @@ pub(super) fn inspect_with_hair(
             hair_self_shadow,
             hair_vertex_colours,
             hair_look,
+            contact_correction.as_ref(),
         )?;
         return Ok(report);
     }
@@ -625,6 +640,7 @@ fn open_editable_glb(
         false,
         None,
         super::PersonaSourceHairLook::default(),
+        None,
     )
 }
 
@@ -640,6 +656,7 @@ fn open_editable_glb_with_groom(
     hair_self_shadow: bool,
     hair_vertex_colours: Option<&Path>,
     hair_look: super::PersonaSourceHairLook,
+    contact_correction: Option<&foreplay_persona::contact_correction::ContactCorrectionReceipt>,
 ) -> Result<(), String> {
     let dimensions = Basis::open(&bytes)?.map(|basis| (Arc::new(basis), Dimensions::default()));
     let wardrobe = Wardrobe::open(&bytes)?;
@@ -660,6 +677,7 @@ fn open_editable_glb_with_groom(
         hair_self_shadow,
         hair_vertex_colours,
         hair_look,
+        contact_correction,
     )?;
     let mut groom = std::mem::take(&mut report.loaded_groom);
     if let Some(preview) = report
@@ -1442,6 +1460,7 @@ fn inspect_glb_hair(
         false,
         None,
         super::PersonaSourceHairLook::default(),
+        None,
     )
 }
 
@@ -1462,6 +1481,7 @@ pub(crate) fn load_scene_person(path: &Path) -> Result<ScenePerson, String> {
         false,
         None,
         super::PersonaSourceHairLook::default(),
+        None,
     )?;
     Ok(person)
 }
@@ -1480,6 +1500,7 @@ fn inspect_glb_geometry(
     hair_self_shadow: bool,
     hair_vertex_colours: Option<&Path>,
     hair_look: super::PersonaSourceHairLook,
+    contact_correction: Option<&foreplay_persona::contact_correction::ContactCorrectionReceipt>,
 ) -> Result<Vec<MorphNode>, String> {
     let asset = load_glb_or_gltf_bytes(bytes).map_err(|e| e.to_string())?;
     let glb = gltf::binary::Glb::from_slice(bytes).map_err(|e| e.to_string())?;
@@ -1804,6 +1825,44 @@ fn inspect_glb_geometry(
     }
     if meshes.is_empty() {
         return Err("No triangular meshes to preview in this GLB".into());
+    }
+    if let Some(contact_correction) = contact_correction {
+        // Receipt cloth vertex order is global over the two Tina outfit meshes
+        // (top then shorts), exactly the source-primitive order below.
+        let cloth_meshes: Vec<usize> = source_primitives
+            .iter()
+            .enumerate()
+            .filter_map(|(index, primitive)| {
+                asset
+                    .nodes
+                    .get(primitive.node as usize)
+                    .and_then(|node| node.name.as_deref())
+                    .is_some_and(|name| name.starts_with("Tina"))
+                    .then_some(index)
+            })
+            .collect();
+        if cloth_meshes.is_empty() {
+            return Err("G5-4 contact correction present but no cloth meshes found".into());
+        }
+        let mut cloth_positions: Vec<bevy_math::Vec3> = cloth_meshes
+            .iter()
+            .flat_map(|index| meshes[*index].positions.iter().copied())
+            .collect();
+        contact_correction
+            .apply_to_cloth_vec3(&mut cloth_positions)
+            .map_err(|error| error.to_string())?;
+        let mut cursor = 0usize;
+        for index in cloth_meshes {
+            let count = meshes[index].positions.len();
+            meshes[index].positions.copy_from_slice(&cloth_positions[cursor..cursor + count]);
+            cursor += count;
+        }
+        report.details.push(format!(
+            "G5-4 contact correction · applied {} cloth vertex offsets across {} cloth meshes ({} vertices)",
+            contact_correction.cloth_offsets.len(),
+            source_primitives.iter().filter(|p| asset.nodes.get(p.node as usize).and_then(|n| n.name.as_deref()).is_some_and(|name| name.starts_with("Tina"))).count(),
+            cloth_positions.len()
+        ));
     }
     if let Some(person) = scene_items {
         person.source_skins = asset.skins.len();
@@ -2168,6 +2227,15 @@ fn inspect_glb_geometry(
         let mut strands = authored_groom
             .strands_at_pose(scalp, strand_budget)
             .map_err(|error| error.to_string())?;
+        if let Some(contact_correction) = contact_correction {
+            let (hair_applied, roots_applied) = contact_correction
+                .apply_to_sampled_strands(&mut strands, authored_groom.curve_count())
+                .map_err(|error| error.to_string())?;
+            report.details.push(format!(
+                "G5-4 contact correction · applied {hair_applied} hair point offsets + {roots_applied} root offsets to {} rendered strands (budget {strand_budget}, receipt sampled-1000 basis)",
+                strands.len()
+            ));
+        }
         // Round-64 G5-2: optional dump of the Studio-authored-groom seat strands
         // (same vec used for the hero upload) for offline card baking.
         if let Ok(dump) = std::env::var("FOREPLAY_G5_DUMP_STRANDS") {
@@ -3693,5 +3761,58 @@ mod tests {
         if requested_output.is_none() {
             fs::remove_dir_all(destination).unwrap();
         }
+    }
+
+
+    #[test]
+    fn round82_contact_correction_receipt_roundtrips_and_preview_logs_apply() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let input = root.join("port_mounts/persona-g6-1-matrix-round49/Tina.persona.json");
+        let receipt_path = root.join("docs/persona/research/g5-4-contact-correction-receipt-round80.json");
+        if !input.is_file() || !receipt_path.is_file() {
+            eprintln!("skipping round82 contact-correction document roundtrip: fixture absent");
+            return;
+        }
+        let receipt = foreplay_persona::contact_correction::ContactCorrectionReceipt::from_json_str(
+            &fs::read_to_string(&receipt_path).unwrap(),
+        )
+        .unwrap();
+        let document = super_persona::CharacterDocument::open(&input).unwrap();
+        let groom = document
+            .authored_groom()
+            .unwrap()
+            .clone()
+            .with_contact_correction(Some(receipt.clone()))
+            .unwrap();
+        let revised = document.with_revised_authored_groom(Some(groom)).unwrap();
+        let out_path = input.parent().unwrap().join("Tina.round82-contact.persona.json");
+        fs::write(&out_path, serde_json::to_vec_pretty(&revised).unwrap()).unwrap();
+        let reopened = super_persona::CharacterDocument::open(&out_path).unwrap();
+        let persisted = reopened
+            .authored_groom()
+            .unwrap()
+            .contact_correction()
+            .unwrap();
+        assert_eq!(persisted, &receipt);
+        assert_eq!(persisted.hair_offsets.len(), 124);
+        assert_eq!(persisted.root_offsets.len(), 1000);
+        assert_eq!(persisted.cloth_offsets.len(), 459);
+
+        let report = inspect_with_hair(
+            &out_path,
+            PersonaSourceAngle::Studio,
+            false,
+            PersonaSourceHair::Cards,
+            Some(68_005),
+            false,
+            None,
+            crate::persona_studio::PersonaSourceHairLook::default(),
+        )
+        .unwrap();
+        let logs = report.details.join("\n");
+        assert!(logs.contains("G5-4 contact correction · persisted receipt round 80"), "{logs}");
+        assert!(logs.contains("G5-4 contact correction · applied 124 hair point offsets + 1000 root offsets"), "{logs}");
+        assert!(logs.contains("G5-4 contact correction · applied 459 cloth vertex offsets"), "{logs}");
+        eprintln!("G5_4_PREVIEW_LOGS\n{}", logs.lines().filter(|line| line.contains("G5-4 contact correction")).collect::<Vec<_>>().join("\n"));
     }
 }

@@ -173,12 +173,39 @@ fn view_mode_3d_from_env() -> Result<Option<ViewMode3D>, String> {
     }
 }
 
+/// Wave I G3o retry: which deterministic probe scene the window capture adds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowCaptureScene {
+    /// The original gate-style scene: one Polyamour Sphere + the Wave E/F camera.
+    GateSphere,
+    /// Wave L G3w's persistent 1M-triangle displaced sphere (`700 x 720`, radius 5.0 m) with
+    /// the 1M proof camera, for the GPU-driven VisBuf window capture.
+    Tessera1m,
+}
+
+fn parse_window_capture_scene(value: &str) -> Result<WindowCaptureScene, String> {
+    let key: String = value
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    match key.as_str() {
+        "gate" | "gatesphere" | "sphere" => Ok(WindowCaptureScene::GateSphere),
+        "tessera1m" | "tessera1msphere" | "1m" | "million"
+        | "tesseradisplacedsphere1m" | "displacedsphere1m" => Ok(WindowCaptureScene::Tessera1m),
+        _ => Err(format!(
+            "unknown FOREPLAY_WINDOW_CAPTURE_SCENE {value:?}; expected gate-sphere or tessera-1m"
+        )),
+    }
+}
+
 #[derive(Clone)]
 struct WindowCaptureConfig {
     dir: std::path::PathBuf,
     zero_copy_frames: u64,
     timeout: std::time::Duration,
     hold: std::time::Duration,
+    scene: WindowCaptureScene,
 }
 
 fn window_capture_config_from_env() -> Result<Option<WindowCaptureConfig>, String> {
@@ -202,6 +229,10 @@ fn window_capture_config_from_env() -> Result<Option<WindowCaptureConfig>, Strin
             number("FOREPLAY_WINDOW_CAPTURE_TIMEOUT_MS", 60_000)?.max(1_000),
         ),
         hold: std::time::Duration::from_millis(number("FOREPLAY_WINDOW_CAPTURE_HOLD_MS", 0)?),
+        scene: match env::var("FOREPLAY_WINDOW_CAPTURE_SCENE") {
+            Ok(value) if !value.trim().is_empty() => parse_window_capture_scene(&value)?,
+            _ => WindowCaptureScene::GateSphere,
+        },
     }))
 }
 
@@ -253,6 +284,21 @@ struct WindowHostSnapshot {
     vram: Option<serde_json::Value>,
     validation_render_scopes: u64,
     validation_render_error: Option<String>,
+    // Wave J G3s / Wave L G3w GPU-driven VisBuf view (ViewMode3D::TesseraVisBufGpuDriven).
+    gpu_driven_view_available: bool,
+    gpu_driven_view_builds: u32,
+    gpu_driven_view_width: u32,
+    gpu_driven_view_height: u32,
+    gpu_driven_frames_rendered: u64,
+    gpu_driven_presentation_readbacks: u64,
+    gpu_driven_draw_only_frames: u64,
+    gpu_driven_view_error: Option<String>,
+    gpu_driven_tex_set: bool,
+    gpu_driven_scene_counts: Option<serde_json::Value>,
+    gpu_driven_dispatch_counts: Option<serde_json::Value>,
+    gpu_driven_validation_render_scopes: u64,
+    gpu_driven_validation_render_error: Option<String>,
+    gpu_driven_validation_creation_error: Option<String>,
 }
 
 fn snapshot_window_host_state(
@@ -280,6 +326,7 @@ fn snapshot_window_host_state(
         app.render_device.as_ref(),
         |state| {
             let view = state.tessera_view.as_ref();
+            let gd = state.tessera_gpu_driven_view.as_ref();
             let dispatch = view.map(|v| v.dispatch_counts());
             let vram = view.map(|v| v.vram_stats());
             WindowHostSnapshot {
@@ -351,14 +398,64 @@ fn snapshot_window_host_state(
                 }),
                 validation_render_scopes: view.map_or(0, |v| v.validation_render_scopes),
                 validation_render_error: view.and_then(|v| v.validation_render_error.clone()),
+                gpu_driven_view_available: gd.is_some(),
+                gpu_driven_view_builds: state.tessera_gpu_driven_view_builds,
+                gpu_driven_view_width: gd.map_or(0, |v| v.width),
+                gpu_driven_view_height: gd.map_or(0, |v| v.height),
+                gpu_driven_frames_rendered: gd.map_or(0, |v| v.frames_rendered),
+                gpu_driven_presentation_readbacks: gd.map_or(0, |v| v.presentation_readbacks),
+                gpu_driven_draw_only_frames: gd.map_or(0, |v| v.draw_only_frames),
+                gpu_driven_view_error: state.tessera_gpu_driven_view_error.clone(),
+                gpu_driven_tex_set: state.tessera_gpu_driven_view_tex.is_some(),
+                gpu_driven_scene_counts: gd.map(|v| {
+                    serde_json::json!({
+                        "draw_items": v.counts.draw_items,
+                        "instances": v.counts.instances,
+                        "source_vertices": v.counts.source_vertices,
+                        "source_triangles": v.counts.source_triangles,
+                        "dag_clusters": v.counts.dag_clusters,
+                        "dag_lod_count": v.counts.dag_lod_count,
+                        "dag_clusters_per_lod": v.counts.dag_clusters_per_lod,
+                        "dag_triangles_per_lod": v.counts.dag_triangles_per_lod,
+                        "dag_total_cluster_triangles": v.counts.dag_total_cluster_triangles,
+                        "dag_edges": v.counts.dag_edges,
+                        "dag_roots": v.counts.dag_roots,
+                        "dag_leaves": v.counts.dag_leaves,
+                    })
+                }),
+                gpu_driven_dispatch_counts: gd.map(|v| {
+                    let d = &v.last_dispatch;
+                    serde_json::json!({
+                        "clear_workgroups": d.clear_workgroups,
+                        "raster_workgroups": d.raster_workgroups,
+                        "finalize_workgroups": d.finalize_workgroups,
+                        "shade_workgroups": d.shade_workgroups,
+                        "composite_vertices": d.composite_vertices,
+                        "composite_instances": d.composite_instances,
+                        "hw_fallback_indirect": d.hw_fallback_indirect,
+                        "hw_render_pass_indirect": d.hw_render_pass_indirect,
+                        "hw_render_pass_draw_indirect_calls": d.hw_render_pass_draw_indirect_calls,
+                        "raster_indirect": d.raster_indirect,
+                    })
+                }),
+                gpu_driven_validation_render_scopes: gd.map_or(0, |v| v.validation_render_scopes),
+                gpu_driven_validation_render_error: gd
+                    .and_then(|v| v.validation_render_error.clone()),
+                gpu_driven_validation_creation_error: gd
+                    .and_then(|v| v.validation_creation_error.clone()),
             }
         },
     )
 }
 
-/// Deterministic gate-style scene for the window probe: one real Polyamour sphere and the
-/// camera used by the Wave E/F captures, so the actual window's TesseraVisBuf view has geometry.
-fn add_tessera_window_capture_scene(app: &mut ForeplayEditorApp) {
+/// Deterministic probe scene for the window probe.
+///
+/// - `GateSphere`: one real Polyamour sphere and the camera used by the Wave E/F captures, so
+///   the actual window's TesseraVisBuf view has geometry.
+/// - `Tessera1m`: Wave L G3w's persistent 1M-triangle displaced sphere, inserted as a normal
+///   `IrScene` `MeshInstance3D` node through `EditorCommand::InsertNode` (parameters only, no
+///   mesh arrays), with the 1M proof's camera (yaw π/2, distance 58.041, fov 15°).
+fn add_tessera_window_capture_scene(app: &mut ForeplayEditorApp, scene: WindowCaptureScene) {
     use foreplay_ir::{EditorCommand, IrNode, NodeId};
     let id = NodeId {
         index: app
@@ -373,28 +470,45 @@ fn add_tessera_window_capture_scene(app: &mut ForeplayEditorApp) {
             + 1,
         generation: std::num::NonZeroU32::MIN,
     };
-    let mut node = IrNode {
-        id,
-        name: "TesseraWindowCaptureSphere".into(),
-        class_name: "MeshInstance3D".into(),
-        parent: None,
-        instance_scene: None,
-        properties: std::collections::BTreeMap::new(),
-        groups: Vec::new(),
+    let node = match scene {
+        WindowCaptureScene::GateSphere => {
+            let mut node = IrNode {
+                id,
+                name: "TesseraWindowCaptureSphere".into(),
+                class_name: "MeshInstance3D".into(),
+                parent: None,
+                instance_scene: None,
+                properties: std::collections::BTreeMap::new(),
+                groups: Vec::new(),
+            };
+            node.properties.insert(
+                "polyamour_primitive".into(),
+                IrValue::String("Sphere".into()),
+            );
+            node
+        }
+        WindowCaptureScene::Tessera1m => {
+            foreplay_editor::tessera_gpu_driven_view::tessera_gpu_driven_1m_scene_node(id)
+        }
     };
-    node.properties.insert(
-        "polyamour_primitive".into(),
-        IrValue::String("Sphere".into()),
-    );
     app.execute_command(EditorCommand::InsertNode { node });
     app.selected_node = None;
     app.set_workspace(EditorWorkspace::Workspace3D);
-    app.camera_3d = foreplay_editor::camera::Camera3D {
-        yaw: -0.62,
-        pitch: 0.30,
-        distance: 3.5,
-        target: Vec3::ZERO,
-        fov_y: 52.0_f32.to_radians(),
+    app.camera_3d = match scene {
+        WindowCaptureScene::GateSphere => foreplay_editor::camera::Camera3D {
+            yaw: -0.62,
+            pitch: 0.30,
+            distance: 3.5,
+            target: Vec3::ZERO,
+            fov_y: 52.0_f32.to_radians(),
+        },
+        WindowCaptureScene::Tessera1m => foreplay_editor::camera::Camera3D {
+            yaw: std::f32::consts::FRAC_PI_2,
+            pitch: 0.0,
+            distance: 58.041,
+            target: Vec3::ZERO,
+            fov_y: 15.0_f32.to_radians(),
+        },
     };
 }
 
@@ -512,15 +626,57 @@ impl WindowProbeApp {
             && snapshot.adapter_same
             && snapshot.device_same
             && snapshot.queue_same;
-        let zero_copy_verified = self.status == "captured"
+        let captured = self.status == "captured";
+        let gpu_driven_mode = self.inner.view_mode_3d == ViewMode3D::TesseraVisBufGpuDriven;
+        let zero_copy_verified = captured
+            && !gpu_driven_mode
             && snapshot.host_installed
             && host_same
             && snapshot.native_present_tex_set
             && snapshot.zero_copy_present_frames > 0;
+        let gpu_driven_captured = captured
+            && gpu_driven_mode
+            && snapshot.gpu_driven_frames_rendered > 0
+            && snapshot.gpu_driven_tex_set;
+        let gpu_driven_scene_triangles = snapshot
+            .gpu_driven_scene_counts
+            .as_ref()
+            .and_then(|counts| counts.get("source_triangles"))
+            .and_then(|triangles| triangles.as_u64());
+        let gpu_driven_1m_scene = cfg.scene == WindowCaptureScene::Tessera1m
+            && gpu_driven_scene_triangles.is_some_and(|triangles| triangles >= 1_006_560);
+        let gpu_driven_1m_captured = gpu_driven_captured && gpu_driven_1m_scene;
+        let occluded_calls = surface_status.occluded;
+        let mut limitations: Vec<String> = Vec::new();
+        if captured {
+            limitations.push("Captured by eframe/egui-wgpu's own in-window screenshot: egui::ViewportCommand::Screenshot -> egui-wgpu readback of the rendered window surface texture, delivered as egui::Event::Screenshot; not an OS-level desktop screenshot.".to_string());
+            limitations.push(format!("capture_host.surface_status.acquire_occluded_calls={occluded_calls} counts every non-success surface acquire observed during this run (for example the first frames before the capture window was frontmost). The capture only commits after a successful surface acquire and a delivered screenshot."));
+            limitations.push("Counters are per editor UI pass (egui may run more than one pass per presented window frame); they show the production draw path was reached, not a timing measurement.".to_string());
+            if gpu_driven_mode {
+                limitations.push("ViewMode3D::TesseraVisBufGpuDriven presents through the editor's CPU presentation copy (ZeroCopyViewportBridge texture -> ColorImage -> egui TextureHandle), NOT the same-device zero-copy bridge: g3o_actual_eframe_window_zero_copy_verified is false for this run.".to_string());
+                limitations.push("The GPU-driven scene is the starter scene plus one persistent IrScene MeshInstance3D node inserted with EditorCommand::InsertNode (polyamour_primitive=tessera_displaced_sphere, 700x720, radius 5.0); no frame_input.draw_items injection. Not a general scene or a timing measurement; t01_closed remains false.".to_string());
+            } else {
+                limitations.push("Only ViewMode3D::TesseraVisBuf with the gate-style Polyamour sphere scene is exercised; the 1M GPU-driven window capture is a separate receipt.".to_string());
+            }
+            limitations.push("The window was launched from a background terminal session; no interactive user input (menu/drag/focus) was given to the window.".to_string());
+        } else if gpu_driven_mode {
+            limitations.push(format!("TIMEOUT: no egui::Event::Screenshot arrived within the window capture timeout (surface_status.acquire_occluded_calls={occluded_calls}). This run does not verify any presented-frame capture."));
+            limitations.push("ViewMode3D::TesseraVisBufGpuDriven presents through the editor's CPU presentation copy, not the same-device zero-copy bridge.".to_string());
+            limitations.push("t01_closed remains false.".to_string());
+        } else {
+            limitations.push(format!("TIMEOUT: no egui::Event::Screenshot arrived within the window capture timeout (surface_status.acquire_occluded_calls={occluded_calls}). A non-zero count means wgpu reported Occluded/other non-success surface acquires and egui-wgpu skipped the paint/present; g3o_actual_eframe_window_zero_copy_verified is false."));
+            limitations.push("When a screenshot is captured it is eframe's own in-window screenshot (egui-wgpu readback of the rendered window surface texture), not an OS-level desktop screenshot.".to_string());
+            limitations.push("Counters are per editor UI pass; they show the production draw path was reached, not a timing measurement.".to_string());
+            limitations.push("Only ViewMode3D::TesseraVisBuf with the gate-style Polyamour sphere scene is exercised in this receipt. t01_closed remains false.".to_string());
+        }
         serde_json::json!({
             "schema": "foreplay.tessera_eframe_window.v1",
             "date": "2026-12-22",
-            "mode": "ENGINE R&D / Track X convergence / Wave I G3o (actual eframe window, same-device Tessera VisBuf zero-copy present)",
+            "mode": if gpu_driven_mode {
+                "ENGINE R&D / Track X / Wave I G3o retry + Wave J G3s/Wave L G3w (actual eframe window, ViewMode3D::TesseraVisBufGpuDriven, persistent 1M displaced sphere)"
+            } else {
+                "ENGINE R&D / Track X convergence / Wave I G3o (actual eframe window, same-device Tessera VisBuf zero-copy present)"
+            },
             "status": self.status,
             "elapsed_ms": self.started.elapsed().as_secs_f64() * 1000.0,
             "adapter": {
@@ -541,6 +697,10 @@ impl WindowProbeApp {
                     "FOREPLAY_WINDOW_CAPTURE_ZERO_COPY_FRAMES": cfg.zero_copy_frames,
                     "FOREPLAY_WINDOW_CAPTURE_TIMEOUT_MS": cfg.timeout.as_millis() as u64,
                     "FOREPLAY_WINDOW_CAPTURE_HOLD_MS": cfg.hold.as_millis() as u64,
+                    "FOREPLAY_WINDOW_CAPTURE_SCENE": match cfg.scene {
+                        WindowCaptureScene::GateSphere => "gate-sphere",
+                        WindowCaptureScene::Tessera1m => "tessera-1m",
+                    },
                 },
                 "screenshot_requested_at_ui_pass": if self.requested_snapshot.is_some() { Some(self.requested_at_pass) } else { None },
                 "screenshot_requested_at_ms": if self.requested_snapshot.is_some() { Some(self.requested_at_ms) } else { None },
@@ -586,22 +746,39 @@ impl WindowProbeApp {
                 "vram": snapshot.vram,
                 "error": snapshot.tessera_view_error,
             },
+            "gpu_driven_view": {
+                "view_mode": "ViewMode3D::TesseraVisBufGpuDriven",
+                "available": snapshot.gpu_driven_view_available,
+                "builds": snapshot.gpu_driven_view_builds,
+                "width": snapshot.gpu_driven_view_width,
+                "height": snapshot.gpu_driven_view_height,
+                "frames_rendered": snapshot.gpu_driven_frames_rendered,
+                "presentation_readbacks": snapshot.gpu_driven_presentation_readbacks,
+                "draw_only_frames": snapshot.gpu_driven_draw_only_frames,
+                "texture_handle_set": snapshot.gpu_driven_tex_set,
+                "error": snapshot.gpu_driven_view_error,
+                "scene_counts": snapshot.gpu_driven_scene_counts,
+                "source_triangles": gpu_driven_scene_triangles,
+                "dispatch_counts": snapshot.gpu_driven_dispatch_counts,
+                "validation_render_scopes": snapshot.gpu_driven_validation_render_scopes,
+                "validation_render_error": snapshot.gpu_driven_validation_render_error,
+                "validation_creation_error": snapshot.gpu_driven_validation_creation_error,
+                "basis": "production editor UI passes in the real eframe window reaching ViewMode3D::TesseraVisBufGpuDriven: sync_scene_into_reusable_input -> render_tessera_gpu_driven_frame (cluster DAG cull + GPU-produced visbuf work items + indirect raster/shade/composite) -> last_frame_rgba -> egui::TextureHandle via the CPU presentation copy. NOT a zero-copy native-texture present."
+            },
             "frame_history": self.history,
             "gate_flags": {
                 "g3o_actual_eframe_window_opened": self.ui_passes > 0 && self.window_info.is_some(),
                 "g3o_same_device_host_installed_in_window": snapshot.host_installed && host_same,
                 "g3o_actual_eframe_window_zero_copy_verified": zero_copy_verified,
                 "g3o_window_screenshot_captured": screenshot_facts_present(&self.status),
+                "g3o_actual_eframe_window_gpu_driven_view_rendered": snapshot.gpu_driven_frames_rendered > 0,
+                "g3o_actual_eframe_window_gpu_driven_screenshot_captured": gpu_driven_captured,
+                "g3o_gpu_driven_1m_scene_present_in_window": gpu_driven_1m_scene,
+                "g3o_gpu_driven_1m_window_captured": gpu_driven_1m_captured,
                 "t01_closed": false,
                 "ta_closed_for_gate_capture_wave_e": true,
             },
-            "limitations": [
-                "BLOCKED: the macOS console screen was locked (CGSSessionScreenIsLocked=1) during this run. wgpu surface acquire returned CurrentSurfaceTexture::Occluded on every attempt (see capture_host.surface_status); egui-wgpu's default SurfaceErrorAction::SkipFrame meant no egui render pass, no queue.present and no window screenshot capture. g3o_actual_eframe_window_zero_copy_verified is therefore false even though the same-device host and the app-side gpu-only TesseraVisBuf draw path ran in the real eframe window.",
-                "When a screenshot is captured it is eframe's own in-window screenshot (egui-wgpu readback of the rendered window surface texture), not an OS-level desktop screenshot. On this locked run `screencapture -x` returned an all-black 3024x1964 frame.",
-                "Counters are per editor UI pass (egui may run more than one pass per presented window frame); they show the production draw path was reached and the zero-copy branch taken, not a timing measurement.",
-                "Only ViewMode3D::TesseraVisBuf is exercised; the fixed 168-triangle sphere scene is the gate-style scene, not a general scene or a 1M-triangle test. t01_closed remains false.",
-                "The window was launched from a non-interactive terminal session with a locked console display; no user input was given to the window (no menu/drag/focus interaction tested).",
-            ],
+            "limitations": limitations,
         })
     }
 
@@ -765,6 +942,12 @@ impl WindowProbeApp {
             return;
         };
         self.ui_passes += 1;
+        if self.ui_passes == 1 {
+            // A window created by a background terminal process can be created behind the
+            // frontmost window; wgpu then reports the surface as Occluded. Request focus for
+            // the capture window so it is frontmost and actually drawable.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
         let snapshot = snapshot_window_host_state(ctx, &self.inner);
         let elapsed_ms = self.started.elapsed().as_secs_f64() * 1000.0;
         if self.verbose && (self.ui_passes <= 20 || self.ui_passes % 100 == 0) {
@@ -800,25 +983,42 @@ impl WindowProbeApp {
                 "view_size": [snapshot.view_width, snapshot.view_height],
                 "tessera_view_error": snapshot.tessera_view_error,
                 "native_present_error": snapshot.native_present_error,
+                "gpu_driven_view_builds": snapshot.gpu_driven_view_builds,
+                "gpu_driven_frames_rendered": snapshot.gpu_driven_frames_rendered,
+                "gpu_driven_presentation_readbacks": snapshot.gpu_driven_presentation_readbacks,
+                "gpu_driven_texture_handle_set": snapshot.gpu_driven_tex_set,
+                "gpu_driven_view_error": snapshot.gpu_driven_view_error,
             }));
         }
-        if !self.finished
-            && self.requested_snapshot.is_none()
-            && snapshot.host_installed
-            && snapshot.native_present_tex_set
-            && snapshot.zero_copy_present_frames >= cfg.zero_copy_frames
-        {
+        let gpu_driven_mode = self.inner.view_mode_3d == ViewMode3D::TesseraVisBufGpuDriven;
+        let capture_ready = if gpu_driven_mode {
+            snapshot.gpu_driven_view_builds > 0
+                && snapshot.gpu_driven_tex_set
+                && snapshot.gpu_driven_frames_rendered >= cfg.zero_copy_frames
+                && snapshot.gpu_driven_view_error.is_none()
+        } else {
+            snapshot.host_installed
+                && snapshot.native_present_tex_set
+                && snapshot.zero_copy_present_frames >= cfg.zero_copy_frames
+        };
+        if !self.finished && self.requested_snapshot.is_none() && capture_ready {
             self.requested_snapshot = Some(snapshot.clone());
             self.requested_at_pass = self.ui_passes;
             self.requested_at_ms = elapsed_ms;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
             eprintln!(
-                "Tessera eframe window capture: requested window screenshot at ui_pass={} zero_copy_present_frames={} presentation_readbacks={} view={}x{}",
+                "Tessera eframe window capture: requested window screenshot at ui_pass={} mode={} zero_copy_present_frames={} gpu_driven_frames_rendered={} presentation_readbacks={} view={}x{}",
                 self.ui_passes,
+                if gpu_driven_mode { "TesseraVisBufGpuDriven" } else { "TesseraVisBuf" },
                 snapshot.zero_copy_present_frames,
-                snapshot.presentation_readbacks,
-                snapshot.view_width,
-                snapshot.view_height
+                snapshot.gpu_driven_frames_rendered,
+                if gpu_driven_mode {
+                    snapshot.gpu_driven_presentation_readbacks
+                } else {
+                    snapshot.presentation_readbacks
+                },
+                if gpu_driven_mode { snapshot.gpu_driven_view_width } else { snapshot.view_width },
+                if gpu_driven_mode { snapshot.gpu_driven_view_height } else { snapshot.view_height }
             );
         }
         if self.requested_snapshot.is_some()
@@ -1349,14 +1549,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // is unaffected (both env vars unset -> the wrapper below is a pass-through).
         let window_capture =
             window_capture_config_from_env().map_err(std::io::Error::other)?;
-        if let Some(mode) = view_mode_3d_from_env().map_err(std::io::Error::other)? {
+        let env_view_mode = view_mode_3d_from_env().map_err(std::io::Error::other)?;
+        if let Some(mode) = env_view_mode {
             app.view_mode_3d = mode;
         }
-        if window_capture.is_some() {
-            // Deterministic gate-style scene (one real Polyamour sphere + capture camera) so the
-            // real window presents an actual TesseraVisBuf view rather than the empty starter set.
-            add_tessera_window_capture_scene(&mut app);
-            app.view_mode_3d = ViewMode3D::TesseraVisBuf;
+        if let Some(capture) = window_capture.as_ref() {
+            // Deterministic probe scene: the gate-style Polyamour sphere by default, or Wave L
+            // G3w's persistent 1M displaced sphere for the GPU-driven VisBuf window capture.
+            add_tessera_window_capture_scene(&mut app, capture.scene);
+            if env_view_mode.is_none() {
+                app.view_mode_3d = match capture.scene {
+                    WindowCaptureScene::GateSphere => ViewMode3D::TesseraVisBuf,
+                    WindowCaptureScene::Tessera1m => ViewMode3D::TesseraVisBufGpuDriven,
+                };
+            }
         }
         let starter = env::var("FOREPLAY_PERSONA_CHARACTER")
             .ok()
@@ -1426,6 +1632,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .with_title(window_title),
             ..Default::default()
         };
+        if window_capture.is_some() {
+            // A window created by a background terminal launch can sit behind the frontmost app;
+            // wgpu then reports its surface as Occluded and egui-wgpu skips every paint. Keep the
+            // capture window above other windows so it is actually drawable.
+            native_options.viewport = native_options.viewport.with_always_on_top();
+        }
         // Wave F G3g: hand the editor's own wgpu instance/adapter/device/queue to eframe through
         // its public `WgpuSetup::Existing` (no second device). The stock host's egui-wgpu
         // renderer then shares the wgpu device that owns the Tessera VisBuf bridge texture, so
@@ -1852,7 +2064,7 @@ mod hair_legacy_look_tests {
 
 #[cfg(test)]
 mod tessera_window_view_mode_tests {
-    use super::parse_view_mode_3d;
+    use super::{WindowCaptureScene, parse_view_mode_3d, parse_window_capture_scene};
     use foreplay_editor::tabs::viewport_3d::ViewMode3D;
 
     #[test]
@@ -1865,5 +2077,22 @@ mod tessera_window_view_mode_tests {
             ViewMode3D::LitPbrAgx
         );
         assert!(parse_view_mode_3d("nope").is_err());
+    }
+
+    #[test]
+    fn tessera_window_capture_scene_names_parse() {
+        assert_eq!(
+            parse_window_capture_scene("gate-sphere").unwrap(),
+            WindowCaptureScene::GateSphere
+        );
+        assert_eq!(
+            parse_window_capture_scene("sphere").unwrap(),
+            WindowCaptureScene::GateSphere
+        );
+        assert_eq!(
+            parse_window_capture_scene("tessera-1m").unwrap(),
+            WindowCaptureScene::Tessera1m
+        );
+        assert!(parse_window_capture_scene("nope").is_err());
     }
 }

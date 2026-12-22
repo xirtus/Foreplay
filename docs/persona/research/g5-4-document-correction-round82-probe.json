@@ -1,0 +1,21 @@
+{
+  "schema": "foreplay.persona.g5-4-document-correction-round82/1",
+  "round": 82,
+  "status": "persisted GroomReceipt.contact_correction field + source-intake preview apply with save/reopen/log proof; proxy only, G5-4 not PASS",
+  "field": "GroomReceipt.contact_correction Option<ContactCorrectionReceipt> serde default; GroomReceipt::with_contact_correction; validate",
+  "preview_hook": "inspect_with_hair passes document.authored_groom().contact_correction() through inspect_glb_geometry; applies via apply_to_sampled_strands and apply_to_cloth_vec3",
+  "saved_document": "port_mounts/persona-g6-1-matrix-round49/Tina.round82-contact.persona.json (revision 1, 264874 B)",
+  "preview_logs": [
+    "G5-4 contact correction \u00b7 persisted receipt round 80 \u00b7 124 hair point offsets \u00b7 1000 root offsets \u00b7 459 cloth offsets (opt-in; authored asset unchanged)",
+    "G5-4 contact correction \u00b7 applied 459 cloth vertex offsets across 2 cloth meshes (11216 vertices)",
+    "G5-4 contact correction \u00b7 applied 124 hair point offsets + 1000 root offsets to 68005 rendered strands (budget 68005, receipt sampled-1000 basis)"
+  ],
+  "test": "persona_studio::source_intake::tests::round82_contact_correction_receipt_roundtrips_and_preview_logs_apply; 1 passed, 277 filtered, 62.14s",
+  "limitations": [
+    "Editor source-intake preview wired; live foreplay-player runtime not wired",
+    "normal-sign proxy not parity",
+    "only budget 68005 preview path exercised",
+    "no combined hair+cloth pair",
+    "authored assets unchanged"
+  ]
+}

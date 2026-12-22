@@ -1,0 +1,9 @@
+macOS console lock probe (oracle: CGSessionCopyCurrentDictionary, XML plist serialization)
+date: Tue Dec 22 06:53:55 CST 2026
+launchctl managername: Aqua
+CGSSessionScreenIsLocked key present: False
+CGSSessionScreenLockedTime key present: False
+raw XML excerpt:
+   <key>kCGSSessionOnConsoleKey</key>
+   <key>kCGSSessionUserNameKey</key>
+   <key>kCGSessionLoginDoneKey</key>

@@ -1,0 +1,179 @@
+{
+  "schema": "foreplay.continuum_tessera_final_closure_verdict.manifest.v1",
+  "date": "2026-12-22",
+  "board_item": "Wave P G3ab",
+  "as_of_head": "8b6231f8",
+  "note": "SHA-256 + byte size of every file this verdict reads. Manifest covers the verdict files, the verifier, the upstream gates/receipts quoted, and the REA ledger snapshot at pin 4e4511ca. Re-verify with scripts/verify_continuum_tessera_final_closure_verdict.py. No GPU run was executed.",
+  "files": [
+    {
+      "path": "docs/design/continuum-100k-runtime-v1/receipt.json",
+      "bytes": 83835,
+      "sha256": "9dd4c733c554579f40f2ca7d03bb3cac0e25db056aedbb1ff7f15d321f6db5ab"
+    },
+    {
+      "path": "docs/design/continuum-c02-closure-v1/gates.json",
+      "bytes": 23076,
+      "sha256": "ccb1840e681cc149f47843ce39617fccaafdd8a66b1f20802281eb4c16fe6cde"
+    },
+    {
+      "path": "docs/design/continuum-c02-closure-v2/README.md",
+      "bytes": 23951,
+      "sha256": "622dddd4029b94e3378d5525fb5df218069fc7a0dc44a188922adaef12f0ed5d"
+    },
+    {
+      "path": "docs/design/continuum-c02-closure-v2/gates.json",
+      "bytes": 41287,
+      "sha256": "946f1071d37380c28e17ac892b0bf6d476eff2fbfc8fea7ce93d6ee806d23d97"
+    },
+    {
+      "path": "docs/design/continuum-c02-closure-v2/manifest.json",
+      "bytes": 9865,
+      "sha256": "e05312faaf4efac2c5325efb12315f5a5335c9926fdf6c37046136e081b332bf"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-a.json",
+      "bytes": 33613,
+      "sha256": "5bb1eae0cdde495e60d3b1d3b05755e43f01a838976937630914c3ff191e5838"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-b.json",
+      "bytes": 41777,
+      "sha256": "fa46dab674b748a7cb0dde10726680646682cb3ea3d9711a5442a5efdeb6c9d3"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-c.json",
+      "bytes": 41854,
+      "sha256": "ac4a6a12150c6c27bc8f61b4279f07941833aa2bea101132a939306b92221d65"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt.json",
+      "bytes": 42220,
+      "sha256": "941befae9b76662b779c907986b31172b2ec747f28734467915221ee06c2ea6b"
+    },
+    {
+      "path": "docs/design/continuum-c02-readback-free-v1/receipt.json",
+      "bytes": 56068,
+      "sha256": "80086d9c3e1340f66c20fd60360860d05ecfac9133791af01fa8d7304b97a8c0"
+    },
+    {
+      "path": "docs/design/continuum-c02-release-60hz-v1/receipt.json",
+      "bytes": 26482,
+      "sha256": "1081f4586961e06c4f16b4f29efbc9532c5aaa6eaa4e3e98263c648a94afe57a"
+    },
+    {
+      "path": "docs/design/continuum-c02-sim-optimization-v1/receipt.json",
+      "bytes": 30362,
+      "sha256": "692ba1b22687d764673bd52d0e69f46746a36e3371ce5b041b0f54f3f03557ec"
+    },
+    {
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/receipt.json",
+      "bytes": 145630,
+      "sha256": "b4e26ddca68b8bf7a6987413bda671d45922065570922d036d1708b46fa5adfa"
+    },
+    {
+      "path": "docs/design/continuum-gpu-timing-native-v1/receipt.json",
+      "bytes": 48135,
+      "sha256": "3cbd7f749cb2cdb46657bab1012d827abd06bf94f46ad9dac482d2a5093d36d3"
+    },
+    {
+      "path": "docs/design/continuum-scene-node-v1/receipt.json",
+      "bytes": 18867,
+      "sha256": "2bce2f00822c6d635067f16418638d7b52c409307f5008078621ea9b13f9ec7a"
+    },
+    {
+      "path": "docs/design/continuum-tessera-final-closure-verdict-v1/README.md",
+      "bytes": 17520,
+      "sha256": "397d3db3b7cbc68b5242bb67e991a2857dfda81709fa02e27d43ef58275bc62a"
+    },
+    {
+      "path": "docs/design/continuum-tessera-final-closure-verdict-v1/gates.json",
+      "bytes": 15778,
+      "sha256": "8183ba3b5a69590c519125334237dbe231bfecede513ae398863d2167c3f8ce4"
+    },
+    {
+      "path": "docs/design/continuum-tessera-final-closure-verdict-v1/screen_lock_reprobe.txt",
+      "bytes": 1041,
+      "sha256": "3b67c330cefc9c1dd91295bbb08dd8c25d220828523ad5f640fd66f9a5e98b63"
+    },
+    {
+      "path": "docs/design/tessera-eframe-window-v1/receipt.json",
+      "bytes": 54100,
+      "sha256": "a715ba2ba0d0a134a303fcec91331125142315efcec968a493037d5ad6121355"
+    },
+    {
+      "path": "docs/design/tessera-second-backend-probe-v1/receipt.json",
+      "bytes": 21694,
+      "sha256": "bc97e578b7d76c43efc98afd07979342d006a63cacc2ba6fa9bc4a26d4fca3f2"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/gates.json",
+      "bytes": 49051,
+      "sha256": "b10a565f1203196f4500026afbf0da08f2c728d0e307869de73be7f4dc9e412f"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/screen_lock_reprobe.txt",
+      "bytes": 203,
+      "sha256": "c0095d90465b8ff11ac2165a64c82549e3b9f7f9e9c7ce10a359a341b02a0f05"
+    },
+    {
+      "path": "docs/design/tessera-t01-gap-fixes-v1/dispatch_correction.json",
+      "bytes": 2417,
+      "sha256": "6b822f74fcbf298024075f6e3d47cffa0511c8a77f82a54835290e8541922c27"
+    },
+    {
+      "path": "docs/design/tessera-t01-gap-fixes-v1/gates.json",
+      "bytes": 6581,
+      "sha256": "b000c64e7bec64d47a400c5176bc2b39b094b5ca63d874b53c0073c704f3596f"
+    },
+    {
+      "path": "docs/design/tessera-t01-gap-fixes-v1/receipt.json",
+      "bytes": 22435,
+      "sha256": "25a77023c336c6d457ab2a0d9d92a85f0ee8ee50a9db9a1a0cb43c4578b89903"
+    },
+    {
+      "path": "docs/ports/convergence/rea/README.md",
+      "bytes": 32669,
+      "sha256": "227dafe72984b1f49f3f40a977a8bbd0f780bbd351bfa8c97778257262acae80"
+    },
+    {
+      "path": "docs/ports/convergence/rea/claims.json",
+      "bytes": 218962,
+      "sha256": "07b7a1012aa1a2fd365d9ba9affe443d8078e037a4b7e434f83e1388c2d26ec7"
+    },
+    {
+      "path": "docs/ports/convergence/rea/gates.json",
+      "bytes": 60235,
+      "sha256": "8c6557877913847fc29364de733aa03a1fd307c09308c1876b8d46b608bfee26"
+    },
+    {
+      "path": "docs/ports/convergence/rea/manifest.json",
+      "bytes": 4698,
+      "sha256": "8f1270d8715d8feaaa7bd3aedbd3dfa921dcda94012c1be250147e7c4ecf7581"
+    },
+    {
+      "path": "docs/ports/convergence/rea/owners.json",
+      "bytes": 2492,
+      "sha256": "6ccc7e2b8ea6299336f9496ac0468437bac00835fc078c3664939f83bee320c2"
+    },
+    {
+      "path": "docs/ports/convergence/rea/sources.json",
+      "bytes": 202033,
+      "sha256": "3c50c9c4c981e21de2093908dae8a92784d517bf070fa95934222864c10f6e98"
+    },
+    {
+      "path": "docs/ports/convergence/rea/unknowns.json",
+      "bytes": 17657,
+      "sha256": "ddeb8aa104c5fd8eefac036b23b1096d7b86b0bef69e9375294da12b9617a32c"
+    },
+    {
+      "path": "scripts/verify_continuum_c02_closure_v2.py",
+      "bytes": 29464,
+      "sha256": "160ac56ab2406a832fec5637a6dd1cc96e59605fbf6da58042442a0a7e10264c"
+    },
+    {
+      "path": "scripts/verify_continuum_tessera_final_closure_verdict.py",
+      "bytes": 14923,
+      "sha256": "e566fe0bd0e4e8886b1ef9daec1f84fd7f9fd54a4eb93ed52788b9cb1834c0c7"
+    }
+  ]
+}

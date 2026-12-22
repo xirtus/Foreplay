@@ -2,23 +2,23 @@
   "schema": "foreplay.rea-evidence-ledger.manifest",
   "schema_version": "1.0.0",
   "ledger_id": "continuum-tessera-rea-evidence-ledger",
-  "title": "Continuum / Tessera / MatSynth - REA evidence ledger (Wave J-M refresh)",
+  "title": "Continuum / Tessera / MatSynth - REA evidence ledger (Wave N-O refresh)",
   "created": "2026-12-22",
-  "scope": "Wave J-M refresh of repo-grounding for closure board G5/G6: pins the current clean HEAD 4e4511ca (Wave M closure commit 633317bd is an ancestor), re-reads every commit-pinned source/target (hash, excerpt/hash, relocated lines), and adds the Wave J-M evidence: hardware RenderPass, GPU page-originated fault loop, indirect hierarchy dispatch, GPU-driven editor main view, native Metal timing, Hi-Z, 1M view, RenderPass in view, C-02 dossier, cascade pixels, Hi-Z view, persistent 1M scene node, exact-production timing, readback-free path, particle-step optimization (G3 PASS, G2 still FAIL), persistent Continuum scene node, shared-content zero-copy parity and the T-01 closure audit. Context: worktree was not clean at snapshot time (concurrent Round 68-70 and Wave N edits); none of that uncommitted material is cited. Not a complete UE source-boundary disposition and not a production/runtime closure claim.",
+  "scope": "Wave N/O refresh of repo-grounding for closure board G5/G6: pins the current HEAD 63705c68 (includes the Wave O closure commit 8b6231f8; Round 81 adds no cited evidence) from the Wave M snapshot 4e4511ca, re-reads every commit-pinned source/target (hash, excerpt, relocated lines), and adds the Wave N/O evidence: T-01 gap fixes (dispatch count 13, same-view IoU, host timing, beech-2 GLB hero), the Wave N release 60Hz measurement (G2 FAIL), the Wave O pipelined throughput proof (4 repeats, 1 PASS / 3 FAIL), the Wave O second-backend probe (no cross-backend frame) and refreshed T-01/C-02 remaining-gap records. Context: the worktree was not clean at snapshot time (concurrent Round 71-81 and Wave P edits); none of that uncommitted material is cited. Not a complete UE source-boundary disposition and not a production/runtime closure claim.",
   "authority": "Ledger-local citations only: REA-E/REA-U/REA-S/REA-G ids are not REA-exported ev_/unk_ evidence. The validator checks byte-level citations and cross-references, not semantic truth or runtime execution. Verified claims are proof-scoped receipt records and close no closure-board row.",
   "pin": {
-    "repository_base_commit": "4e4511ca39d354d751d2acaa76c949367cc29003",
-    "repository_base_commit_short": "4e4511ca",
+    "repository_base_commit": "63705c68df4c2864f20d8618f743ce6a3944700f",
+    "repository_base_commit_short": "63705c68",
     "worktree_clean_at_snapshot": false,
     "dirty_source_paths": [
-      "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_capture.rs",
-      "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_scene_capture.rs",
-      "crates/foreplay-editor/examples/tessera_t01_gap_fixes_capture.rs",
-      "crates/foreplay-editor/src/lib.rs",
-      "crates/foreplay-editor/src/tabs/viewport_3d.rs",
-      "crates/foreplay-editor/src/tessera_authored_glb.rs",
-      "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
-      "crates/foreplay-player/src/bin/continuum_c02_release_60hz_proof.rs",
+      "crates/foreplay-editor/src/persona_studio/source_intake.rs",
+      "crates/foreplay-persona/src/contact_correction.rs",
+      "crates/super-persona/src/character/groom.rs",
+      "docs/design/continuum-c02-closure-v2/README.md",
+      "docs/design/continuum-c02-closure-v2/gates.json",
+      "docs/design/continuum-c02-closure-v2/manifest.json",
+      "docs/design/continuum-tessera-final-closure-verdict-v1/",
+      "docs/design/tessera-eframe-window-unlocked-v1/",
       "docs/ports/convergence/rea/README.md",
       "docs/ports/convergence/rea/claims.json",
       "docs/ports/convergence/rea/gates.json",
@@ -26,8 +26,9 @@
       "docs/ports/convergence/rea/sources.json",
       "docs/ports/convergence/rea/test_ledger_validator.py",
       "docs/ports/convergence/rea/unknowns.json",
-      "scripts/g5_cards_hole_metric.py",
-      "scripts/verify_tessera_t01_gap_fixes.py"
+      "scripts/test_verify_continuum_c02_closure_v2.py",
+      "scripts/verify_continuum_c02_closure_v2.py",
+      "scripts/verify_continuum_tessera_final_closure_verdict.py"
     ],
     "ue_reference": {
       "version": "5.9.0",
@@ -39,17 +40,17 @@
   "files": {
     "sources": {
       "path": "sources.json",
-      "sha256": "4f1e78ec5d20e6d0b1a42e821b1a45e9c8673d989e52fb5e77eff43bb6ea3e9b",
-      "record_count": 314
+      "sha256": "c1efea1ca244e7c101890f9313a1965988a96787fbaaa6751706edf6778f235d",
+      "record_count": 353
     },
     "claims": {
       "path": "claims.json",
-      "sha256": "345f085b38801007d635855bd4134d8d98dc05214b45994900fc4db00b5ee5fa",
-      "record_count": 114
+      "sha256": "ddb7fde2458eae3f7f52a750b1c504f5def978081fd5310a730f1d7d4c5e490a",
+      "record_count": 121
     },
     "unknowns": {
       "path": "unknowns.json",
-      "sha256": "9133cbcda8d15d3e78e90a4edbc67e713a39342b6aa5d6eb037c934e6e6cbd18",
+      "sha256": "ddeb8aa104c5fd8eefac036b23b1096d7b86b0bef69e9375294da12b9617a32c",
       "record_count": 16
     },
     "owners": {
@@ -59,8 +60,8 @@
     },
     "gates": {
       "path": "gates.json",
-      "sha256": "d1c69d5c9564441bc8c033b31da628e19b2e9d74177597548d20edd7e12d88ff",
-      "record_count": 63
+      "sha256": "8c6557877913847fc29364de733aa03a1fd307c09308c1876b8d46b608bfee26",
+      "record_count": 69
     },
     "schema": {
       "path": "schema.json",

@@ -74,3 +74,10 @@ Round80 evidence is checked-in round79 report/probe and code review; no G5
 suites rerun. Round79 reports hair_contact_probe 3 passed. G7-2 round59
 candidate PASS4/4 remains separate; G6 remains2/4; no G5 candidate; no G6.
 Digest: [G5-groom-cloth-r80-tree-digest.txt](logs/G5-groom-cloth-r80-tree-digest.txt).
+
+**Round 82 note (uncommitted, not re-audited):** GroomReceipt gained optional
+persisted `contact_correction` (ContactCorrectionReceipt; validated). Source
+intake preview applies it to hair/roots via sampled-budget mapping and cloth
+via top+shorts global vertex order; save→reopen→preview log test passed with
+124 hair offsets + 1000 root offsets (68005 strands) and 459 cloth offsets
+(11216 vertices). Live Player runtime not wired; proxy only. G5-4 still FAIL.

@@ -127,7 +127,14 @@
         "REA-E-0111",
         "REA-E-0112",
         "REA-E-0113",
-        "REA-E-0114"
+        "REA-E-0114",
+        "REA-E-0115",
+        "REA-E-0116",
+        "REA-E-0117",
+        "REA-E-0118",
+        "REA-E-0119",
+        "REA-E-0120",
+        "REA-E-0121"
       ]
     },
     {
@@ -1282,6 +1289,112 @@
       "hardware": null,
       "skip_reason": null,
       "receipt": "Local validator run on the Wave J-M snapshot: validator OK on 114 claims / 314 sources / 16 unknowns / 6 owners / 63 gates (verified 34 proof-scoped); 16 unittest tests OK; deterministic wrapper exit 0, gpu_checks_executed=false."
+    },
+    {
+      "gate_id": "REA-G-0064",
+      "name": "Tessera T-01 gap-fix proof (Wave N, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-t01-gaps-target cargo build --release -p foreplay-editor --example tessera_t01_gap_fixes_capture && tessera_t01_gap_fixes_capture --out docs/design/tessera-t01-gap-fixes-v1 --timing-frames 48 --legacy-timing-frames 5 --warmup 16",
+      "claim_ids": [
+        "REA-E-0115"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/tessera-t01-gap-fixes-v1/receipt.json: all_checks_pass=true (10/10); dispatch total 13; same-view IoU 0.999967771; GPU-driven presenting p95 11.810 vs legacy 92.757 ms; beech-2 GLB 9,035 px; t01_closed=false. Headless offscreen only; host wall only; no GPU timestamps."
+    },
+    {
+      "gate_id": "REA-G-0065",
+      "name": "Tessera T-01 gap-fix verifier (Wave N)",
+      "kind": "test",
+      "status": "pass",
+      "command": "python3 scripts/verify_tessera_t01_gap_fixes.py",
+      "claim_ids": [
+        "REA-E-0115"
+      ],
+      "required": false,
+      "hardware_required": false,
+      "hardware": null,
+      "skip_reason": null,
+      "receipt": "scripts/verify_tessera_t01_gap_fixes.py: read-only fail-closed verifier checks hashes, the 10->13 dispatch correction, same-view IoU/pixel arithmetic, timing percentile recomputation, GLB hero and the updated 13-clause table (11 PASS / 0 PARTIAL / 2 NOT_MEASURED, NOT CLOSED)."
+    },
+    {
+      "gate_id": "REA-G-0066",
+      "name": "Continuum C-02 release 60 Hz frame-wall proof (Wave N, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-c02-release-60hz-target continuum_c02_release_60hz_proof --out docs/design/continuum-c02-release-60hz-v1 --repo-root . --rounds 3 --steps 24 --size 192 --label after",
+      "claim_ids": [
+        "REA-E-0116"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/continuum-c02-release-60hz-v1/receipt.json: status pass, 22/22 checks; G2 FAIL frame wall p95 67.297 ms (p50 10.174); encode wall p95 11.808; GPU busy union p95 8.354; G3 particle_step p95 1.783 ms PASS; 100k->47,420; hashes match G4q; offscreen 192x192 one host."
+    },
+    {
+      "gate_id": "REA-G-0067",
+      "name": "Continuum C-02 pipelined steady-throughput proof (Wave O, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-c02-pipeline-target continuum_c02_pipelined_throughput_proof --out docs/design/continuum-c02-pipelined-throughput-v1 --repo-root . --rounds 3 --frames 120 --depth 2 --size 192 --label pipelined",
+      "claim_ids": [
+        "REA-E-0117"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/continuum-c02-pipelined-throughput-v1/receipt.json: repeat D status pass, 24/24 checks, G2-P FAIL; repeats A PASS / B FAIL / C FAIL / D FAIL = 1 PASS / 3 FAIL; sync 24-step p95 45.185 ms FAIL; serial G3 p95 1.458 ms PASS; 24/24 checks every repeat."
+    },
+    {
+      "gate_id": "REA-G-0068",
+      "name": "Tessera second-backend GPU-driven probe (Wave O; no cross-backend frame)",
+      "kind": "runtime",
+      "status": "fail",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-second-backend-target python3 scripts/probe/tessera_second_backend_probe.py",
+      "claim_ids": [
+        "REA-E-0118"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Vulkan-MoltenVK / GL-ANGLE probe (Metal baseline)",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": "No second-backend GPU-driven Tessera frame: default wgpu build is Metal-only; Vulkan/MoltenVK adapter+device and minimal readbacks pass but the 1M hierarchy-culler compute pipeline fails MSL compile (device lost); CPU-selected VisBuf fallback fails its raster shader; GL/ANGLE is ES3.0 render-only with compute limits 0; T01-13 stays NOT_MEASURED.",
+      "receipt": "docs/design/tessera-second-backend-probe-v1/receipt.json: second_backend_gpu_driven_frame=false, t01_closed=false; Vulkan/GL minimal results and exact MSL errors recorded; Metal 1M baseline reproduces G3n hashes; core_modified=false."
+    },
+    {
+      "gate_id": "REA-G-0069",
+      "name": "REA ledger validator self-tests (Wave N/O refresh)",
+      "kind": "test",
+      "status": "pass",
+      "command": "python3 docs/ports/convergence/rea/test_ledger_validator.py",
+      "claim_ids": [
+        "REA-E-0119"
+      ],
+      "required": false,
+      "hardware_required": false,
+      "hardware": null,
+      "skip_reason": null,
+      "receipt": "Local validator run on the Wave N/O snapshot: validator OK on 121 claims / 353 sources / 16 unknowns / 6 owners / 69 gates (verified 34 proof-scoped); 16 unittest tests OK; deterministic wrapper exit 0 with gpu_checks_executed=false."
     }
   ]
 }
