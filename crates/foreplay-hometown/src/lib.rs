@@ -8,6 +8,8 @@ pub mod items;
 pub mod layout;
 pub mod model;
 pub mod parts;
+#[cfg(feature = "render")]
+pub mod render;
 
 #[cfg(test)]
 mod tests;
