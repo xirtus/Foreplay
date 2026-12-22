@@ -402,12 +402,12 @@ fn finger_params(e: Event, k: u32, tau: f32) -> vec4<f32> {
     let grow = smoothstep(0.15, 0.9, tau / tp);
     let pinch = tp * (0.75 + 0.9 * hf1(s ^ 11u));
     let lr = hf1(s ^ 7u);
-    var len = d * (0.25 + 1.6 * lr * lr) * grow;
+    var len = d * (0.2 + 1.1 * lr * lr) * grow;
     // After pinch-off the finger retracts into the rim.
     let after = clamp((tau - pinch) / (0.8 * tp), 0.0, 1.0);
     len = len * (1.0 - 0.75 * after);
-    let r = d * (0.034 + 0.016 * hf1(s ^ 5u));
-    let tip = select(d * (0.06 + 0.04 * hf1(s ^ 3u)), r * 1.1, tau > pinch);
+    let r = d * (0.055 + 0.025 * hf1(s ^ 5u));
+    let tip = select(d * (0.12 + 0.07 * hf1(s ^ 3u)), r * 1.1, tau > pinch);
     return vec4<f32>(len, r, tip, pinch);
 }
 
@@ -745,14 +745,14 @@ fn make_drop(e: Event, idx: u32, nm: u32, t: f32) -> Drop {
         let up = normalize(vec2<f32>(0.55 + 0.6 * cwp.flare, 1.0));
         let fdir = normalize(vec3<f32>(dir_r.x * up.x, up.y, dir_r.y * up.x));
         let lr = hf1((seed ^ (k * 2654435761u)) ^ 7u);
-        let flen = d * (0.25 + 1.6 * lr * lr);
+        let flen = d * (0.2 + 1.1 * lr * lr);
         let p0 = hit + vec3<f32>(dir_r.x * rimx, cwp.h, dir_r.y * rimx) + fdir * flen;
         let sp = u * (0.10 + 0.14 * hf1(s ^ 21u)) + 0.15;
         let v0 = fdir * sp + vec3<f32>(dir_r.x, 0.0, dir_r.y) * 0.08;
         dr.c = ballistic(p0, v0, age);
         if (dr.c.y < -0.0003) { return dr; }
         dr.v = v0 + vec3<f32>(0.0, -G * age, 0.0);
-        dr.r = d * select(0.05 + 0.04 * hf1(s ^ 23u), 0.03 + 0.025 * hf1(s ^ 23u), j == 1u);
+        dr.r = d * select(0.11 + 0.06 * hf1(s ^ 23u), 0.05 + 0.03 * hf1(s ^ 23u), j == 1u);
         dr.squash = 1.0 + 0.08 * sin(TAU * 90.0 * age + f32(k));
         return dr;
     }
@@ -1081,7 +1081,15 @@ fn shade_drop(ro: vec3<f32>, rd: vec3<f32>, h: DropHit) -> vec3<f32> {
     // Absorption along the path inside (dyed drops go deep blue).
     let path = length(p2 - p);
     let absorb = exp(-(WATER_ABS + DYE_ABS * h.dye) * path);
-    let seen = shade_far(p2 + out * 1e-5, out) * absorb + inner;
+    var seen = shade_far(p2 + out * 1e-5, out) * absorb + inner;
+    if (set_id() == 0 && h.dye > 0.0) {
+        // Dyed liquid glows with the key light it scatters (as the sheet),
+        // plus the softbox highlight that makes a bead read wet.
+        let sc = 1.0 - exp(-3000.0 * path * h.dye);
+        seen = seen + vec3<f32>(0.02, 0.10, 0.75) * (lambert_light(n) + vec3<f32>(0.08)) * sc * 0.9;
+        let key = normalize(vec3<f32>(0.1, 0.85, 0.5));
+        seen = seen + vec3<f32>(1.0, 0.97, 0.92) * pow(max(dot(reflect(rd, n), key), 0.0), 80.0) * 2.0;
+    }
     return mix(seen, refl, f);
 }
 
