@@ -1,0 +1,4 @@
+== probe backend: vulkan
+[probe-log ERROR wgpu_hal::vulkan::instance] enumerate_adapters: Initialization of an object has failed
+[probe-log ERROR wgpu_hal::vulkan::instance] enumerate_adapters: Initialization of an object has failed
+wrote /mnt/x17stick/x17vk/results/20261222T185829Z/nvk-1m-c/receipt.json

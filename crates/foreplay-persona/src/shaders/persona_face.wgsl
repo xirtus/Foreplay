@@ -42,6 +42,7 @@ struct SkinLook {
     squint: f32,
     flush: f32,
     lip_colour: f32,
+    bare: f32,
 }
 
 struct Light {
@@ -358,6 +359,37 @@ fn skin_roughness(r: Region) -> f32 {
     return 0.5 - 0.13 * t_zone - 0.04 * r.lids - 0.2 * r.lips + 0.05 * r.cheeks;
 }
 
+fn face_spot(q: vec3<f32>, x: f32, y: f32, rx: f32, ry: f32) -> f32 {
+    let d = vec2<f32>((q.x - x) / rx, (q.y - y) / ry);
+    return exp(-dot(d, d));
+}
+
+fn face_tint(to: vec3<f32>, w: f32) -> vec3<f32> {
+    return mix(vec3<f32>(1.0), to, clamp(w, 0.0, 1.0));
+}
+
+// face_detail::face_colour_map.
+fn face_colour_map(p: vec3<f32>, seed: u32, bare: f32) -> vec3<f32> {
+    let q = vec3<f32>(abs(p.x), p.y, p.z);
+    let ry = select(1.55, 1.7, q.y > 162.35);
+    let ex = (q.x - 3.35) / 2.35;
+    let ey = (q.y - 162.35) / ry;
+    var c = face_tint(mix(vec3<f32>(0.56, 0.42, 0.5), vec3<f32>(0.86, 0.76, 0.76), bare), smoothstep_r(1.0, 0.12, ex * ex + ey * ey));
+    c *= face_tint(vec3<f32>(0.78, 0.78, 0.74), face_spot(q, 1.35, 162.9, 0.6, 0.9));
+    let patchy = 0.8 + 0.4 * value_noise(p * 1.7, seed ^ 0xc0u);
+    c *= face_tint(vec3<f32>(0.86, 0.55, 0.62), patchy * face_spot(q, 0.0, 161.6, 0.85, 1.5));
+    c *= vec3<f32>(1.0) + vec3<f32>(0.12, 0.04, 0.09) * face_spot(q, 0.0, 159.3, 0.8, 0.7);
+    c *= face_tint(vec3<f32>(0.66, 0.5, 0.5), face_spot(q, 1.95, 158.6, 0.3, 0.7));
+    c *= face_tint(vec3<f32>(0.6, 0.54, 0.52), face_spot(q, 2.75, 155.42, 0.5, 0.26));
+    c *= face_tint(vec3<f32>(0.8, 0.83, 0.8), face_spot(q, 0.0, 154.2, 1.5, 0.5));
+    c *= face_tint(vec3<f32>(0.96, 0.99, 0.96), face_spot(q, 0.0, 155.6, 3.0, 1.9));
+    let blotch = 0.5 + 0.5 * fbm(p * 1.4 + vec3<f32>(4.0), 3u, seed ^ 0xf1u);
+    c *= face_tint(vec3<f32>(0.98, 0.82, 0.84), blotch * face_spot(q, 4.6, 159.6, 2.2, 1.9));
+    c *= face_tint(vec3<f32>(1.0, 0.9, 0.93), blotch * face_spot(q, 0.0, 152.4, 1.6, 0.9));
+    let fine = fbm(p * 4.5, 3u, seed ^ 0xf2u);
+    return c * (vec3<f32>(1.0) + vec3<f32>(0.07, 0.13, 0.14) * fine);
+}
+
 fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
     let m = clamp(look.melanin, 0.0, 1.0);
     var mel = melanin_from_complexion(m) * (1.0
@@ -366,11 +398,10 @@ fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
                 + 0.07 * fbm(p * 5.5, 2u, look.seed ^ 0x78u)));
     var blood = 0.3 + 0.32 * r.cheeks + 0.28 * r.nose + 0.35 * r.ears + 0.12 * r.lids;
     blood += 0.13 * fbm(p * 1.6 + vec3<f32>(3.0), 2u, look.seed ^ 0x79u);
+    blood += 0.35 * look.flush;
     mel += 0.04 * r.lids;
     blood += 0.1 * smoothstep_r(0.1, 0.6, fbm(p * 0.45 + vec3<f32>(9.0), 3u, look.seed ^ 0x7au))
         * (r.cheeks + r.nose + 0.4) * r.face;
-    blood += look.flush * (0.2 * r.face + 0.9 * r.cheeks + 1.3 * r.nose + 1.0 * r.lids + 0.5 * r.ears)
-        * (0.75 + 0.5 * fbm(p * 1.1 + vec3<f32>(4.0), 2u, look.seed ^ 0xf1u));
     if (look.freckles > 0.0 && r.face > 0.0) {
         let sun = (1.2 * r.nose + r.cheeks + 0.25 * r.forehead) * r.face * (1.0 - r.lips) * (1.0 - r.lids);
         let cluster = smoothstep_r(-0.15, 0.45, fbm(p * 0.6 + vec3<f32>(5.0), 2u, look.seed ^ 0xf3edu));
@@ -384,12 +415,14 @@ fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
     {
         let w = worley(p / 1.7, look.seed ^ 0x301eu);
         if (w.y > 0.93 && r.lips < 0.1 && r.lids < 0.3) {
-            mel += smoothstep_r(0.07, 0.03, w.x) * 1.4;
+            mel += smoothstep_r(0.06, 0.025, w.x) * 0.9;
         }
     }
     var c = chromophore_albedo(mel, blood);
     c *= mix(vec3<f32>(1.0), vec3<f32>(0.9, 0.86, 0.92), r.lids * 0.5);
-    c *= mix(vec3<f32>(1.0), vec3<f32>(0.72, 0.6, 0.64), min(r.lids * look.flush, 1.0));
+    if (look.flush > 0.0 && r.face > 0.0) {
+        c *= mix(vec3<f32>(1.0), face_colour_map(p, look.seed, look.bare), look.flush * r.face);
+    }
     let stubble = r.beard * smoothstep_r(0.55, 1.0, look.sex_spectrum);
     if (stubble > 0.0) {
         let dots = smoothstep_r(0.35, 0.1, worley(p / 0.045, look.seed ^ 0xbea7u).x);
@@ -397,8 +430,8 @@ fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
     }
     if (r.lips > 0.0) {
         let lip = chromophore_albedo(mel * 0.85 + 0.15, 1.05) * vec3<f32>(0.78, 0.62, 0.68)
-            * mix(vec3<f32>(1.0), vec3<f32>(1.02, 0.42, 0.48), look.lip_colour);
-        c = mix(c, lip, r.lips);
+            * mix(vec3<f32>(1.0), vec3<f32>(1.35, 0.4, 0.5), look.lip_colour);
+        c = mix(c, lip, r.lips * (1.0 - 0.35 * look.bare));
     }
     c *= 1.0 - skin_cavity(p, r, look);
     return c * (1.0 + fbm(p * 6.0, 2u, look.seed ^ 0x78u) * 0.035);
@@ -449,7 +482,7 @@ struct SkinPoint {
 
 fn shade_skin(s: SkinPoint, v: vec3<f32>, lights: Lights) -> vec3<f32> {
     let mixw = vec3<f32>(0.35, 0.75, 0.9);
-    let wrap = vec3<f32>(0.42, 0.2, 0.14);
+    let wrap = vec3<f32>(0.34, 0.2, 0.15);
     var diffuse = vec3<f32>(0.0);
     var spec_col = vec3<f32>(0.0);
     for (var li = 0u; li < min(lights.count, MAX_LIGHTS); li++) {
@@ -465,8 +498,8 @@ fn shade_skin(s: SkinPoint, v: vec3<f32>, lights: Lights) -> vec3<f32> {
         diffuse += l.colour * e;
         let nl = dot(s.n, l.dir);
         let term = max(max((nl + 0.3) / 1.3, 0.0) - max(nl, 0.0), 0.0) * sw;
-        diffuse += l.colour * vec3<f32>(0.5, 0.12, 0.06) * term * select(0.5, 1.0, li == 0u);
-        diffuse += l.colour * vec3<f32>(0.7, 0.2, 0.1) * max(-nl, 0.0) * s.thin * sw;
+        diffuse += l.colour * vec3<f32>(0.24, 0.08, 0.045) * term * select(0.5, 1.0, li == 0u);
+        diffuse += l.colour * vec3<f32>(0.45, 0.15, 0.08) * max(-nl, 0.0) * s.thin * sw;
         let lobe = 0.85 * ggx(s.nd, v, l.dir, s.roughness, 0.028)
             + 0.15 * ggx(s.nd, v, l.dir, s.roughness * 0.55, 0.028);
         spec_col += l.colour * lobe * sn;
@@ -474,7 +507,8 @@ fn shade_skin(s: SkinPoint, v: vec3<f32>, lights: Lights) -> vec3<f32> {
     let a = s.ao;
     let ambient = studio_sky(s.n) * vec3<f32>(pow(a, 0.7), a, pow(a, 1.2));
     let dull = 1.0 - min(s.cavity * 4.0, 0.6);
-    return s.albedo * (diffuse + ambient) + spec_col * sqrt(a) * dull;
+    let fold = vec3<f32>(pow(a, 0.45), pow(a, 0.65), pow(a, 0.7));
+    return s.albedo * (diffuse * fold + ambient) + spec_col * sqrt(a) * dull;
 }
 
 // ---------------------------------------------------------------- eyes

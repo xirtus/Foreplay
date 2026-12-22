@@ -1,0 +1,6 @@
+anv-1m/receipt.json: Intel(R) UHD Graphics (TGL GT1): recorded=passed rejudged=passed colours=[[64, 128, 191, 255]]
+lvp-1m/receipt.json: llvmpipe (LLVM 20.1.2, 256 bits): recorded=passed rejudged=passed colours=[[64, 128, 191, 255]]
+nvk-1m-a/receipt.json: NVIDIA GeForce RTX 3070 Laptop GPU (NVK GA104): recorded=minimal_readback_failed rejudged=passed colours=[[64, 127, 191, 255]]
+nvk-1m-b/receipt.json: NVIDIA GeForce RTX 3070 Laptop GPU (NVK GA104): recorded=minimal_readback_failed rejudged=passed colours=[[64, 127, 191, 255]]
+nvk-1m-c/receipt.json: NVIDIA GeForce RTX 3070 Laptop GPU (NVK GA104): recorded=minimal_readback_failed rejudged=passed colours=[[64, 127, 191, 255]]
+nvk-min/receipt.json: NVIDIA GeForce RTX 3070 Laptop GPU (NVK GA104): recorded=minimal_only rejudged=minimal_only colours=[[64, 127, 191, 255]]

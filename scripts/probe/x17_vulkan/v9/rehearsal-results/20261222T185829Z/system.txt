@@ -1,0 +1,46 @@
++ uname -a
+Linux artixlinux 6.13.8-artix1-1-x17-r535-v5 #1 SMP PREEMPT_DYNAMIC Wed Dec  2 08:59:24 CET 2026 x86_64 x86_64 x86_64 GNU/Linux
++ cat /etc/os-release
+PRETTY_NAME="Ubuntu 24.04 LTS"
+NAME="Ubuntu"
+VERSION_ID="24.04"
+VERSION="24.04 LTS (Noble Numbat)"
+VERSION_CODENAME=noble
+ID=ubuntu
+ID_LIKE=debian
+HOME_URL="https://www.ubuntu.com/"
+SUPPORT_URL="https://help.ubuntu.com/"
+BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
+PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
+UBUNTU_CODENAME=noble
+LOGO=ubuntu-logo
++ lsmod
++ grep -E 'nouveau|i915|nvidia'
+nouveau              5238784  0
+mxm_wmi                12288  1 nouveau
+drm_gpuvm              45056  1 nouveau
+drm_exec               12288  2 drm_gpuvm,nouveau
+gpu_sched              65536  1 nouveau
+drm_ttm_helper         16384  1 nouveau
+i915                 4620288  0
+drm_buddy              24576  1 i915
+ttm                   106496  3 drm_ttm_helper,i915,nouveau
+i2c_algo_bit           20480  2 i915,nouveau
+drm_display_helper    266240  2 i915,nouveau
+cec                    94208  2 drm_display_helper,i915
+intel_gtt              28672  1 i915
+video                  81920  2 i915,nouveau
+wmi                    32768  3 video,mxm_wmi,nouveau
++ ls -l /dev/dri
+total 0
+drwxr-xr-x 2 root root      60 Dec 22 18:58 by-path
+crw-rw---- 1 root video 226, 0 Dec 22 18:58 card0
++ for n in /sys/class/drm/renderD*
+++ cat '/sys/class/drm/renderD*/device/vendor'
++++ readlink '/sys/class/drm/renderD*/device/driver'
+++ basename ''
++ echo '/sys/class/drm/renderD*  '
+/sys/class/drm/renderD*  
++ ls -l /lib/firmware/nvidia/ga104 /lib/firmware/nvidia/ga104/gsp
+ls: cannot access '/lib/firmware/nvidia/ga104': No such file or directory
+ls: cannot access '/lib/firmware/nvidia/ga104/gsp': No such file or directory

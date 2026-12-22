@@ -1,0 +1,25 @@
+[package]
+name = "foreplay-tessera-scatter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Tessera scatter: hundreds of thousands of instances of many small prototype meshes (moss tufts, leaves, twigs, stones, clods) culled and LOD-picked on the GPU, drawn two-sided where needed, with a caller-supplied WGSL material"
+
+[features]
+default = []
+demo = ["dep:image"]
+
+[[bin]]
+name = "scatter_demo"
+path = "src/bin/scatter_demo.rs"
+required-features = ["demo"]
+
+[dependencies]
+wgpu = { workspace = true }
+bytemuck = { workspace = true }
+pollster = { workspace = true }
+image = { workspace = true, optional = true }
+
+[lints]
+workspace = true

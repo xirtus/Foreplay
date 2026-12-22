@@ -471,11 +471,29 @@ fn full_run(args: &Args) -> Result<Value, Box<dyn Error>> {
     let mut wall = Vec::new();
     let mut span = Vec::new();
     let mut mode = "";
+    // On Apple Metal some frames read back stale or inverted pass timestamps (the profiler
+    // rejects them: "Invalid GPU timestamps" / "Non-monotonic"; Mozilla bug 2088073). Such a
+    // frame is counted and skipped instead of ending the record; any other error still fails.
+    let mut invalid_timestamp_frames = 0u32;
+    let mut first_invalid: Option<String> = None;
     for f in 0..args.warmup + args.frames {
         rt.step_frame(DT);
         let input = rt.unified_scene_input(args.width, args.height)?;
         let t0 = Instant::now();
-        let prof = rt.render_device.profile_scene_unified(&input)?;
+        let prof = match rt.render_device.profile_scene_unified(&input) {
+            Ok(p) => p,
+            Err(e) => {
+                let msg = e.to_string();
+                if msg.contains("Invalid GPU timestamps") || msg.contains("Non-monotonic GPU timestamp") {
+                    if f >= args.warmup {
+                        invalid_timestamp_frames += 1;
+                        first_invalid.get_or_insert(msg);
+                    }
+                    continue;
+                }
+                return Err(e.into());
+            }
+        };
         if f >= args.warmup {
             wall.push(t0.elapsed().as_secs_f64() * 1e3);
             span.push(prof.gpu_timeline_span_ms);
@@ -498,6 +516,9 @@ fn full_run(args: &Args) -> Result<Value, Box<dyn Error>> {
         "frame_wall_ms": stats(&wall),
         "gpu_timeline_span_ms": stats(&span),
         "per_pass_gpu_ms": per_pass,
+        "invalid_timestamp_frames": invalid_timestamp_frames,
+        "first_invalid_timestamp_error": first_invalid,
+        "valid_frames": wall.len(),
     }))
 }
 
