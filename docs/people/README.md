@@ -99,12 +99,19 @@ let rosa = cast_person(cast_member("Rosa").unwrap())?;   // a posable `Person`
 The "cavepeople" set: Rosa, Marina, Violet, Lime, Peony, Azure, Jade (women), Basil, Sol, Cobalt, Clover, Amber,
 Ember (men), are soft and cartoonish on purpose. The "first real" set (`FIRST_REAL`: Iris, Freya, Naomi,
 Mei, Alma, Wren, Marco, Theo, Kofi, Jun, Dorian, Ellis) is the first true-to-life generation, kept as it is.
-The "real" set (`REAL`: Nova, Sky, Amara, Yuki, Luca, Finn, Kwame, Ren) is the newest: wider eyes with a low
-inner corner, clustered lashes, and each person's own brows, features and make-up (their `Groom`).
+The "real" set (`REAL`: Nova, Sky, Amara, Yuki, Luca, Finn, Kwame, Ren) has wider eyes with a low inner corner,
+clustered lashes, and each person's own brows, features and make-up (their `Groom`). The "eighth wave" set
+(`EIGHTH_WAVE`: Carmen, Isolde, Priya, Lark, Saffron, Tamsin, Petra, Linnea, Odette, Agnes, Bruno, Milo, Rafael,
+Viktor, Edmund) sets our own controls finely over the learned head. The newest and most lifelike set is "lifelike"
+(`LIFELIKE`: Lucia, Elowen, Leila, Fern, Maeve, Astrid, Greta, Hazel, Celeste, Edith, Otto, Oscar, Diego, Stefan,
+Walter, Gordon): the same controls over scanned head shapes, from the twenties to the seventies, lean to heavy.
+Start there. Older sets stay as they are, so a game keeps its faces.
 
-`people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else: each person mixes the two
-`face_form::REAL_FORMS` of their sex and adds their own variation and brows. The forms are weights of our own
-learned head plus `FaceSculpt` slider values; no outside mesh, texture or morph data is in them.
+`people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else. A `FaceRange` places each person
+between women and men, young and old, lean and heavy, over scanned head shapes; the features lean toward groups that
+the skin tone is common in, and most people run fair to tan. All 115 `FaceSculpt` controls plus `ear_free` work on
+top of any face. `EyeShape` is `Almond` (women), `Level` (men) or `Round` (the older sets). No outside mesh, texture
+or morph data beyond the notices in `crates/foreplay-people` is in them.
 
 See a face in the portrait renderer (`--cast NAME`, `--person SEED [--expr smile]` or `--look NAME`):
 
