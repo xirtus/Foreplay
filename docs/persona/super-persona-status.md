@@ -1,10 +1,10 @@
 # Super Persona status
 
-**Snapshot:** 2026-12-22 **04:04 CST**, round-63 status refresh (after round62
-derived G5-2 cards persistence+physics defaults;card look fails quality;no new
-gate receipt;G7 candidate PASS4/4 unsigned;G4 3/4,G5 1/4,G6 2/4;no G8). [super-persona.md](super-persona.md) is the target specification;
+**Snapshot:** 2026-12-22 **05:47 CST**, round-76 status refresh (after round74
+G6 re-audit 2/4,round75 cloth combo,round73 XPBD state;no G8;G7 candidate
+PASS4/4 unsigned;G4 3/4,G5 1/4,G6 2/4). [super-persona.md](super-persona.md) is the target specification;
 [super-persona-gap-audit.md](super-persona-gap-audit.md) is the gap register.
-Counts are reported evidence; this docs-only refresh did not re-run suites.
+Counts are reported evidence; the round-76 verification run below re-ran `super-persona --all-targets` and `foreplay-persona --lib`.
 Gate receipts were not modified. “Verified” is component evidence, not a
 signed gate.
 
@@ -12,8 +12,8 @@ signed gate.
 
 **G0–G3 candidate PASS, unsigned. G4 round-55 re-audit remains FAIL — 3 PASS /
 1 FAIL: G4-1 PASS, G4-2 PASS, G4-3 PASS, G4-4 FAIL; no candidate. G5
-round-44 re-audit remains FAIL — 1 PASS / 3 FAIL: G5-1 PASS; G5-2 FAIL, G5-3
-FAIL, G5-4 FAIL; no candidate. G6 round-49 re-audit remains FAIL — 2 PASS / 2
+round-70 re-audit remains FAIL — 1 PASS / 3 FAIL: G5-1 PASS; G5-2 FAIL, G5-3
+FAIL, G5-4 FAIL; no candidate. G6 round-74 re-audit remains FAIL — 2 PASS / 2
 FAIL: G6-3 PASS, G6-4 PASS; G6-1 FAIL, G6-2 FAIL; no candidate. G7
 round-59 re-audit: candidate PASS — 4 PASS / 0 FAIL, unsigned; no G8.** No
 signed gate, parity or release-clearance claim. **G7 is candidate PASS unsigned;
@@ -175,6 +175,32 @@ ratio41.356 vs7.583,mean L12.79 vs23.42,chroma11.65 vs23.69,hairline97/97 vs
 quality,no source-card/no hole-free claim. Physics is persisted defaults only.
 **G5-2 still FAIL;G5 remains1/4.**
 
+**Round70 G5 re-audit — current G5 gate record, still FAIL1/3:** attempted
+10:59:17Z,recorded11:05:00Z;HEAD`eb9c1612…`/digest`ac738f4c…` at11:01:08Z
+(5,579 files/957,558,289 B);prior round44. G5-1 PASS;G5-2/G5-3/G5-4 FAIL;no
+candidate. G5-2 best derived card candidate:mask30,497/35,459(86%),hairline
+67/97,chroma22.78/23.69,spec6.74/7.58,L21.93/23.42,a*8.90/13.81;5mm
+non-cross;geometry f2f5b33f…,atlas8962f7d0…;no formal no-hole proof:front
+11 holes/689px vs strands3/75,profile36/6,145 vs22/2,272;physics no runtime
+consumer. **Round73 XPBD state:** full particle state13,824B(288×48B,16 guide
+strands) persisted sha b8f02459…,reopen verifies+reinjects288 particles+one
+GPU step→852cae03… changed;tests4 pass;still example-only(not Studio render).
+**Round75 cloth combo:** seam.36→.992mm PASS;frame0 ratio,.771–1.199/.772–1.199/
+.772–1.200/.771–1.199 fail .80 for seam-only/+area.25/+area.5/+strain.95/1.2;
+worst.781,flips0;no121/gravity run;area/strain act on unchanged sim rest→no-op.
+G5-3 FAIL. **G5 still1/4;no new G5 receipt after round70.**
+
+**Round74 G6 re-audit — current G6 gate record, still FAIL2/4:** [receipt](gates/G6-render-export-receipt.md)
+attempted11:35:10Z,recorded11:45:00Z;HEAD`da4469d0…`/digest`09a8eb88…` at
+11:39:27Z (5,602 files/960,122,065 B);prior round49. **G6-3/G6-4 PASS;
+G6-1/G6-2 FAIL;no candidate.** G6-1 has truthful declaration readout but
+round49 board is PARTIAL:1536×2048,12×512²,head-focused not full-body,
+teeth_lod0_mesh+cartilage_lod0_mesh unassigned,missing channels/lighting;
+not final. G6-2 unchanged:byte_level_zero_ue_eula_verified false,metadata
+flags only,exact-file ledger;DCC maps local-only,card atlas/XPBD not exported.
+G6-3 export_package rerun **3 passed**(110.30s;does not cover new cards);
+G6-4 retained15 rows. **No G6 candidate/no G8.**
+
 **Round-55 G4 re-audit:** FAIL — 3 PASS /1 FAIL;G4-1/G4-2/G4-3 PASS,G4-4 FAIL;
 attempted08:08:57Z,recorded08:15:00Z;HEAD`a869d58b…`/digest`562d1f74…` at
 08:10:01Z (5,391 files/941,152,291 B). Local DCC 2048² eye basecolour L/R
@@ -200,7 +226,23 @@ missing UE engine precompiled-rules assembly (`UE5Rules.dll`),EXIT6:no card
 data dumped,no `GroomCardsAsset` receipt. **G7 round-50 audit was FAIL0/4;round51 is FAIL2 PASS/2FAIL (above),
 no candidate;no G8.**
 
-## G6 round-49 re-audit receipt (current G6 gate record)
+## G6 round-74 re-audit receipt (current G6 gate record)
+
+[G6-render-export-receipt.md](gates/G6-render-export-receipt.md) / [JSON](gates/G6-render-export-receipt.json):
+**FAIL — 2 PASS / 2 FAIL. G6-3 PASS,G6-4 PASS;G6-1 FAIL,G6-2 FAIL. No
+candidate;no G8; G7 separate candidate PASS4/4.** Attempted11:35:10Z,
+recorded11:45:00Z;HEAD`da4469d0…`/digest`09a8eb88…` at11:39:27Z (5,602 files/
+960,122,065 B);prior round49. G6-1: truthful declaration-level readout but
+round49 1536×2048 board(sha28e54db3…) is12×512² head-focused,not full-body;
+8 materials/12 textures/12 images,7 head primitives;teeth_lod0_mesh and
+cartilage_lod0_mesh have no material assignment→fallback;missing channel
+readout/current lighting/closed G4-5;G6-1 FAIL. G6-2: byte_level_zero_ue_eula
+_verified still false(metadata flags only),exact-file ledger only;DCC eye maps
+local-only;round62–73 card atlas/XPBD fields not exported;G6-2 FAIL.
+G6-3 PASS: export_package **3 passed**(110.30s;not new card geometry).
+G6-4 PASS:15 rows(4 CLOSED/11 accepted limitation). **No G6 candidate.**
+
+## G6 round-49 re-audit receipt (prior G6 gate record)
 
 [G6-render-export-receipt.md](gates/G6-render-export-receipt.md) / [JSON](gates/G6-render-export-receipt.json):
 **FAIL — 2 PASS / 2 FAIL. G6-3 PASS, G6-4 PASS; G6-1 FAIL, G6-2 FAIL. No
@@ -516,7 +558,29 @@ unseen reference,GLB-chunk/external-URI/texture-pixel/brand-token/licence
 proof;ledger is mutable-tree snapshot. No legal/zero-UE-EULA opinion;G6-2
 still FAIL.
 
-## G5 round-44 receipt (current G5 gate record; unchanged)
+## G5 round-70 re-audit receipt (current G5 gate record; still FAIL1/3)
+
+[G5-groom-cloth-receipt.md](gates/G5-groom-cloth-receipt.md)/JSON:
+**FAIL — 1 PASS /3 FAIL: G5-1 PASS; G5-2/G5-3/G5-4 FAIL; no candidate;
+no G6.** Attempted10:59:17Z,recorded11:05:00Z;HEAD`eb9c1612…`/digest
+`ac738f4c…` at11:01:08Z (5,579 files/957,558,289 B);prior round44.
+G5-1 PASS retained. **G5-2 FAIL:** 8,564 quads,4×4 atlas,715 guide source
+ids,geometry f2f5b33f…,atlas8962f7d0…(dilation20),width5mm,melanin.55,
+redness1.0;mask30,497 vs35,459(86%),hairline67/97,chroma22.78/23.69,spec
+6.74/7.58,L21.93/23.42,a*8.90/13.81;best candidate but a* short;no formal
+hole proof:front11 holes/689px vs3/75,profile36/6,145 vs22/2,272. **Round73
+post-audit:** cross widths3.5/4.0/4.5mm all worsen front holes(13–14/2.36–3.53k
+vs689);reverted5mm non-cross. Full XPBD particle state13,824B(288×48B,16 guide
+strands) persisted sha b8f02459…,reopen verifies+reinjects288 particles,one
+more GPU step→852cae03… changed;tests4 pass;state_file/reopened_step_sha256
+persisted;example-only,not Studio render path. **Round75 post-audit:** seam
+.36→.992mm PASS;frame0 ratios .771–1.199/.772–1.199/.772–1.200/.771–1.199
+fail predeclared area.80 for seam-only/+area.25/+area.5/+strain.95/1.2;
+worst.781,flips0;no121/gravity continuation;area/strain no-op at unchanged
+sim rest. G5-3 FAIL;G5-4 unchanged FAIL. G5 remains1/4;no new G5 receipt
+after round70.
+
+## G5 round-44 receipt (prior G5 gate record;later post-audits appended)
 
 [G5-groom-cloth-receipt.md](gates/G5-groom-cloth-receipt.md)/JSON:
 **FAIL — 1 PASS /3 FAIL: G5-1 PASS; G5-2,G5-3,G5-4 FAIL; no candidate; no
@@ -737,7 +801,9 @@ round60 test1 passed;example HERO GATE FAIL);G4-4 remains FAIL. Detail:
 
 | Check | Result | Scope |
 | --- | ---: | --- |
-| G6 round49 re-audit | **FAIL 2 PASS /2 FAIL** | G6-3 PASS,G6-4 PASS;G6-1 FAIL,G6-2 FAIL;no candidate;no G7 |
+| G6 round74 re-audit | **FAIL 2 PASS /2 FAIL** | G6-3/G6-4 PASS;G6-1/G6-2 FAIL;round49 partial head-focused board disqualified;G6-2 byte proof still false;G6-3 export_package3 passed110.30s |
+| G6 round74 snapshot | HEAD`da4469d0…`;digest`09a8eb88…` at11:39:27Z | 5,602 files/960,122,065 B;no G6 candidate/no G8 |
+| G6 round49 prior re-audit | **FAIL 2 PASS /2 FAIL** | G6-3 PASS,G6-4 PASS;G6-1 FAIL,G6-2 FAIL;no candidate;no G7 |
 | G6 round49 snapshot | HEAD`363617bc…`;digest`9bb54660…` at05:52:59Z | 5,216 files/932,341,911 B;2 unrelated dirty excluded |
 | G6 round48 prior snapshot | HEAD`a1903e96…`+23 dirty;worktree digest`bdb2a155…` | 5,194 files/931,417,518 B at05:38:48Z |
 | G6 round48 tests after dependency fix | **6 passed;3 passed** | prior worktree run:reference_bytes6;export_package3(101.60s);EXIT_REF0/EXIT_PKG0;05:37:19Z |
@@ -745,7 +811,9 @@ round60 test1 passed;example HERO GATE FAIL);G4-4 remains FAIL. Detail:
 | G6-2 material digest + FPPERS01 | **implemented;G6-2 still FAIL** | schema /2;logical look digest;cooked face/body packs;byte flag false |
 | G6-3 | **PASS** | export→fresh-import evaluated summary parity;3 export tests pass |
 | G6-4 | **PASS** | 15 rows:4 CLOSED,11 ACCEPTED LIMITATION,0 unclassified |
-| G5 round44 audit | **FAIL 1/3** | G5-1 PASS;G5-2,G5-3,G5-4 FAIL;no candidate;no G6 |
+| G5 round70 re-audit | **FAIL 1/3** | G5-1 PASS;G5-2/G5-3/G5-4 FAIL;best derived cards mask86%,a*8.90/13.81,holes fail;physics example-only;no candidate |
+| G5 round70 snapshot | HEAD`eb9c1612…`;digest`ac738f4c…` at11:01:08Z | 5,579 files/957,558,289 B;prior round44 |
+| G5 round44 prior audit | **FAIL 1/3** | G5-1 PASS;G5-2,G5-3,G5-4 FAIL;no candidate;no G6 |
 | G5 round48 clip:wardrobe | front0.976214/profile0.998036/studio0.994362 | masks above;pose changes front8,990px;captures include static cloth;still no simulation/intersection/Player proof |
 | G5 round50 front blink/jaw | blink0.975581,jaw0.974465,turn0.980384 | blink masks35,446/35,345 diff875; jaw35,020/34,882 diff904;no threshold;no cloth sim/intersection;correction captures include static cloth |
 | G5 round46 persisted LOD | **VERIFIED** | subdiv1 3,047,186 vs default6,094,372 segments;halved;PNG matches LOD1/default |
@@ -812,7 +880,8 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
 
 ## Top remaining gates / latest priorities
 
-1. **G6 at FAIL 2 PASS /2 FAIL: G6-3/G6-4 PASS;G6-1/G6-2 FAIL.** Need fixed-rig
+1. **G6 round74 FAIL 2 PASS /2 FAIL: G6-3/G6-4 PASS;G6-1/G6-2 FAIL.** Round49
+   head-focused partial matrix disqualified final. Need fixed-rig
    3-view×4-state complete-character matrix/truthful readout (G6-1);byte-level
    proof covering reference-derived/partial bytes rather than exact whole-file
    SHA-256, resolve `byte_level_zero_ue_eula_verified=false`, owner/legal
@@ -821,14 +890,17 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
 2. **G7 candidate PASS 4/4 unsigned (round59 receipt); no G8.** L2
    68,005/67,005/66,005/65,005 passes all boundaries:IoU.999769/1.0/1.0,
    hole pass,pop1×2/1×1/0,outsideδ1/0/0;L1 failed only6m pop3×4. G7-1/G7-3/
-   G7-4 retained PASS. G4 3/4,G5 1/3,G6 round49 2/4 still block release/G8.
+   G7-4 retained PASS. G4 3/4,G5 1/3,G6 round74 2/4 still block release/G8.
 3. **G5-1 PASS;G5-2/G5-3/G5-4 remain FAIL.** Round46 persisted LOD verified,
    5 poses×2LOD×3views where available;round48 clip:wardrobe adds front/profile/
    studio,front hair unchanged;captures include static cloth geometry;still no
    cloth simulation/intersection/tolerance/Player LOD/temporal proof;G5-3
    seam.36 area fail;round61 shorts seam pass but static overlap0/121 both
    shapes,worst−1.485/−1.563mm;round62 derived cards persist/reopen but quality
-   FAIL(spec41.356 vs7.583,mask85,873 vs35,459,dark face strips);no G5 candidate.
+   FAIL(spec41.356 vs7.583,mask85,873 vs35,459,dark face strips);round70 best
+   candidate still short a* and hole-proof fail;round73 full XPBD state13,824B
+   persists/reinjects but example-only;round75 seam+area/strain combos still
+   fail frame0 area;G5-3 FAIL;no G5 candidate.
 4. **G4-4 only blocker:** round55 authored local DCC eye basecolour/normal
    wired;old sclera-like gate retired. Still missing eye SRMF/roughness/
    metallic/fuzz,teeth SRMF,per-texel face SRMF/Scatter/micro masks;146/158
@@ -846,6 +918,11 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
 
 ## Stale claims still in other docs (not rewritten here)
 
+- Pre-round76 G6 text says round49 last audit;round74 re-audit is current and
+  still FAIL2/4(same counts),G6-1 partial matrix disqualified,G6-2 byte proof
+  false,G6-3 export_package3 passed;HEADda4469d0…/digest09a8eb88….
+  Round73 XPBD full state persists/reinjects but example-only;round75 cloth
+  combos fail frame0 area;G5 round70 receipt is current1/3.
 - Pre-round63 G5-2 text says no actual cards;round62 bakes8,564 derived quads
   and persists/reopen verifies them(4 tests pass)but card look over-covers
   face(spec41.36 vs7.58,mask85,873 vs35,459),so G5-2 still FAIL;no new receipt.
@@ -924,3 +1001,21 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
   supersedes it;old G4 “in progress”/round36 FAIL0/4 historical.
 
 See [super-persona-gap-audit.md](super-persona-gap-audit.md) for the evidence register.
+
+## Round 76 full-suite verification (no gate change)
+
+- Snapshot at run start: HEAD `d17855c941a65f0679bcd94775d35dc5855243c2`
+  (tree `e3f9814b567e2851a3e21b3d461930e8b2dd0c6a`), worktree clean.
+  A concurrent commit (`19ed5a69`, docs/scripts only) landed during the run;
+  no Rust source under test changed (`git diff d17855c9..19ed5a69 -- crates/super-persona crates/foreplay-persona` empty).
+- `cargo test --locked -p super-persona --all-targets` (started 11:47:48Z,
+  ended 12:04:55Z): **EXIT 0 — 110 passed, 0 failed, 1 ignored**, 33 test-result
+  lines. The ignored test is
+  `local_humanoit_archive_round_trips_real_gaze_and_keeps_full_recipe`
+  (requires local paired .humanoit + rigged GLB). No compile errors/warnings.
+  Log: [verify-super-persona-all-targets-r76-20261222T1147Z.log](gates/logs/verify-super-persona-all-targets-r76-20261222T1147Z.log).
+- `cargo test --locked -p foreplay-persona --lib` (12:05:02Z–12:05:06Z):
+  **EXIT 0 — 269 passed, 0 failed, 8 ignored** in 2.32 s.
+  Log: [verify-foreplay-persona-lib-r76-20261222T1205Z.log](gates/logs/verify-foreplay-persona-lib-r76-20261222T1205Z.log).
+- Verification only: **no gate change** (G4 3/4, G5 1/3, G6 2/4, G7 candidate PASS 4/4 unsigned; no G8).
+

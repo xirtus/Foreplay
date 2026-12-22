@@ -383,3 +383,12 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 ---
 
 **Goal status after Wave N:** C-02 remains NOT CLOSED (60Hz host frame latency fails); T-01 remains NOT CLOSED (windowed/present + second backend NOT_MEASURED, new T-01 gap-fix table 11 PASS/0 PARTIAL/2 NOT_MEASURED); C02 release still 22/22 but gate fail. No fabrication.
+
+---
+
+## Wave O — close the 60Hz gate and second backend
+
+| Gap | Work package | Agent scope | Closure condition |
+|---|---|---|---|
+| G4s C-02 frame pacing | Current release frame wall p95 67ms is GPU completion-wait tail even though CPU encode p95 11.8 and GPU busy p95 8.35. Test asynchronous/pipelined submission (no per-frame wait) for true steady throughput; maybe fix runtime path to avoid wait. | runtime/unified new proof/docs; no semantic change | true frame throughput p95 <=16.67 (submission+GPU) or exact reason impossible |
+| G3aa second backend | Try wgpu GL/Vulkan-other backend availability on this host or explicit adapter fallback for the GPU-driven 1M view; document if impossible. | new test/docs only; no core changes unless safe | cross-backend frame receipt or explicit unsupported evidence |
