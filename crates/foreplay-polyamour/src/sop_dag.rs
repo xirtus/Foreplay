@@ -223,6 +223,11 @@ impl SopCache {
         self.entries.contains_key(hash)
     }
 
+    /// Content hash of `geo`, remembered while it lives.
+    pub(crate) fn geo_hash(&mut self, geo: &Arc<GeoDetail>) -> MerkleHash {
+        self.geo_hashes.hash(geo)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -514,6 +519,9 @@ pub enum SopOp {
     /// Size-aware scatter with relaxation and orientation; input 1 supplies obstacles
     /// (`scatter::scatter_align`).
     ScatterAlign(crate::scatter::ScatterAlignParams),
+    /// Runs a sub-graph per piece, per element or a number of times, with feedback, per-piece
+    /// caching and stable merge order (see [`crate::sop_foreach`]).
+    ForEach(Box<crate::sop_foreach::ForEachParams>),
 }
 
 /// Node record inside [`SopDag`].
@@ -550,6 +558,9 @@ pub struct CookReport {
     /// `emits_topo_delta` contribute; every other node implies the identity delta.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub topo_deltas: Vec<(SopNodeId, crate::topo_delta::TopoDelta)>,
+    /// What each `ForEach` node that cooked in this call did, per iteration.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loops: Vec<(SopNodeId, crate::sop_foreach::LoopReport)>,
 }
 
 /// Generation-indexed acyclic procedural geometry graph.
@@ -932,13 +943,16 @@ impl SopDag {
             hash = hash.combine(&geo_hashes.hash(locked));
         } else {
             if !node.flags.bypass {
-                match node.op {
+                match &node.op {
                     SopOp::InputPort { port_index } => {
-                        if let Some(source) = external_inputs.get(port_index) {
+                        if let Some(source) = external_inputs.get(*port_index) {
                             hash = hash.combine(&geo_hashes.hash(source));
                         }
                     }
                     SopOp::AttrWrangle { .. } => hash = hash.combine(&wrangle_context),
+                    SopOp::ForEach(p) if p.uses_wrangle() => {
+                        hash = hash.combine(&wrangle_context);
+                    }
                     _ => {}
                 }
             }
@@ -1112,14 +1126,22 @@ impl SopDag {
         }
 
         let mut topo_delta = None;
-        let mut result = eval_sop_op(
-            node_id,
-            &node.op,
-            &inputs,
-            external_inputs,
-            ctx,
-            &mut topo_delta,
-        )?;
+        let mut result = if let SopOp::ForEach(p) = &node.op {
+            // Loops keep their iterations in the same cache as the nodes.
+            let (geo, done) =
+                crate::sop_foreach::cook_foreach(node_id, p, &inputs.slots, ctx, cache)?;
+            report.loops.push((node_id, done));
+            geo
+        } else {
+            eval_sop_op(
+                node_id,
+                &node.op,
+                &inputs,
+                external_inputs,
+                ctx,
+                &mut topo_delta,
+            )?
+        };
         // Whole-geometry data follows input 0 through operators that rebuild the elements.
         if let Some(first) = inputs.first() {
             carry_detail(&mut result, first);
@@ -1813,6 +1835,11 @@ fn eval_sop_op(
             })?;
             *topo_delta = delta;
             Ok(geo)
+        }
+        SopOp::ForEach(p) => {
+            let mut cache = SopCache::new();
+            crate::sop_foreach::cook_foreach(node_id, p, &inputs.slots, ctx, &mut cache)
+                .map(|done| done.0)
         }
     }
 }

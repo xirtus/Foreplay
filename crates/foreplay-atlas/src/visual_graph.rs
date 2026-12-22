@@ -1840,6 +1840,7 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::ConvexDecompose(_) => "ConvexDecompose",
         SopOp::Bevel(_) => "Bevel",
         SopOp::Extrude(_) => "Extrude",
+        SopOp::ForEach(_) => "ForEach",
         SopOp::Connectivity { .. } => "Connectivity",
         SopOp::FindShortestPath { .. } => "FindShortestPath",
         SopOp::Remesh { .. } => "Remesh",

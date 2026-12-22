@@ -50,6 +50,9 @@ pub mod sop_blend;
 pub mod sop_cleanup;
 pub mod sop_cut;
 pub mod sop_dag;
+pub mod sop_foreach;
+#[cfg(test)]
+mod sop_foreach_tests;
 #[cfg(test)]
 mod sop_integrity_tests;
 pub mod sop_instance_copy;
@@ -78,7 +81,11 @@ pub mod uv_seams;
 pub mod vdb_mesh;
 pub mod vellum_authoring;
 pub mod winding;
+#[cfg(test)]
+mod wrangle_core_tests;
+pub mod wrangle_exec;
 pub mod wrangle_geo;
+pub mod wrangle_math;
 pub mod wrangle_vm;
 
 pub use arbor_geometry::*;
