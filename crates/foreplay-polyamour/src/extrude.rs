@@ -20,6 +20,7 @@ use crate::sop_modeling::{
 };
 use crate::topo_delta::TopoDelta;
 use bevy_math::{DMat3, DQuat, DVec2, DVec3, Vec3};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -251,11 +252,8 @@ impl Work<'_> {
 
     fn vtx(&self, pi: usize, c: usize, offset: DVec3) -> Blend {
         let p = &self.polys[pi];
-        let w: Vec<(u32, f32)> = corner_weights(&p.pts, &self.pos, self.normal[pi], c, offset)
-            .iter()
-            .map(|&(k, w)| (p.vtx(k), w as f32))
-            .collect();
-        Blend::weighted(p.vtx(c), &w)
+        let w = corner_weights(&p.pts, &self.pos, self.normal[pi], c, offset);
+        Blend::sum(p.vtx(c), w.iter().map(|&(k, w)| (p.vtx(k), w as f32)))
     }
 
     fn number(&self, name: &Option<String>) -> Result<Option<Vec<f64>>, ExtrudeError> {
@@ -457,58 +455,80 @@ pub fn extrude(
 fn cusp_normals(geo: &mut GeoDetail, class: &[Class], angle_deg: f32) {
     let polys = collect_polys(geo);
     let cos = (angle_deg.clamp(0.0, 180.0) as f64).to_radians().cos() - 1e-9;
-    let is_smooth = |prim: u32| match geo.prim_attrs.get("smooth") {
-        Some(AttrColumn::U32(c)) => c.get_or_default(prim as usize) != 0,
-        _ => false,
+    let smooth: Vec<bool> = match geo.prim_attrs.get("smooth") {
+        Some(AttrColumn::U32(c)) => (0..geo.prim_count)
+            .map(|i| c.get_or_default(i) != 0)
+            .collect(),
+        _ => vec![false; geo.prim_count],
     };
-    let mut at: BTreeMap<u32, Vec<(usize, DVec3)>> = BTreeMap::new();
-    let mut nrm = Vec::with_capacity(polys.len());
-    for (pi, p) in polys.iter().enumerate() {
-        if class[p.prim as usize] == Class::Other {
-            nrm.push(DVec3::ZERO);
-            continue;
-        }
-        let q: Vec<Vec3> = p
-            .pts
+    let pos: Vec<Vec3> = (0..geo.point_count)
+        .map(|i| geo.point_position(i))
+        .collect();
+    // (normal, unit normal) of every shaded face
+    let nrm: Vec<(DVec3, DVec3)> = polys
+        .par_iter()
+        .map(|p| {
+            if class[p.prim as usize] == Class::Other {
+                return (DVec3::ZERO, DVec3::ZERO);
+            }
+            let q: Vec<Vec3> = p.pts.iter().map(|&i| pos[i as usize]).collect();
+            let n = newell_pos(&q).as_dvec3();
+            (n, n.normalize_or_zero())
+        })
+        .collect();
+    // sides around each point, in face order; only sides and smooth faces look at neighbours
+    let mut start = vec![0u32; geo.point_count + 1];
+    let shaded = || {
+        polys
             .iter()
-            .map(|&i| geo.point_position(i as usize))
-            .collect();
-        let n = newell_pos(&q).as_dvec3();
-        nrm.push(n);
+            .enumerate()
+            .filter(|(_, p)| class[p.prim as usize] != Class::Other)
+    };
+    for &q in shaded().flat_map(|(_, p)| &p.pts) {
+        start[q as usize + 1] += 1;
+    }
+    for i in 0..geo.point_count {
+        start[i + 1] += start[i];
+    }
+    let mut fill = start.clone();
+    let mut at = vec![0u32; start[geo.point_count] as usize];
+    for (pi, p) in shaded() {
         for &q in &p.pts {
-            at.entry(q).or_default().push((pi, n));
+            at[fill[q as usize] as usize] = pi as u32;
+            fill[q as usize] += 1;
         }
     }
-    let mut writes = Vec::new();
-    for (pi, p) in polys.iter().enumerate() {
+    let face_of: Vec<(u32, u32)> = {
+        let mut v = vec![(u32::MAX, 0); geo.vertex_count];
+        for (pi, p) in shaded() {
+            for k in 0..p.pts.len() {
+                v[p.vtx(k) as usize] = (pi as u32, k as u32);
+            }
+        }
+        v
+    };
+    let Some(AttrColumn::Vec3(c)) = geo.vertex_attrs.get_mut("N") else {
+        return;
+    };
+    c.set_each(|v| {
+        let (pi, k) = face_of[v];
+        let p = polys.get(pi as usize)?;
         let cl = class[p.prim as usize];
-        if cl == Class::Other {
-            continue;
-        }
-        let own = nrm[pi].normalize_or(DVec3::Y);
-        let flat = cl != Class::Side && !is_smooth(p.prim);
-        for (k, q) in p.pts.iter().enumerate() {
-            let n = if flat {
-                own
-            } else {
-                at[q]
-                    .iter()
-                    .filter(|(o, n)| {
-                        class[polys[*o].prim as usize] == cl
-                            && n.normalize_or_zero().dot(own) >= cos
-                    })
-                    .map(|(_, n)| *n)
-                    .sum::<DVec3>()
-                    .normalize_or(own)
-            };
-            writes.push((p.vtx(k) as usize, n.as_vec3().to_array()));
-        }
-    }
-    if let Some(AttrColumn::Vec3(c)) = geo.vertex_attrs.get_mut("N") {
-        for (v, n) in writes {
-            c.set(v, n);
-        }
-    }
+        let own = nrm[pi as usize].0.normalize_or(DVec3::Y);
+        let n = if cl != Class::Side && !smooth[p.prim as usize] {
+            own
+        } else {
+            let q = p.pts[k as usize] as usize;
+            at[start[q] as usize..start[q + 1] as usize]
+                .iter()
+                .map(|&o| (o as usize, nrm[o as usize]))
+                .filter(|(o, n)| class[polys[*o].prim as usize] == cl && n.1.dot(own) >= cos)
+                .map(|(_, n)| n.0)
+                .sum::<DVec3>()
+                .normalize_or(own)
+        };
+        Some(n.as_vec3().to_array())
+    });
 }
 
 struct Job<'a> {
@@ -582,9 +602,8 @@ impl Job<'_> {
         } else {
             &self.params.back_rim_group
         };
-        self.build
-            .edge_tags
-            .push((name.clone(), a.min(b), a.max(b)));
+        let name = self.build.name(name);
+        self.build.edge_tags.push((name, a.min(b), a.max(b)));
     }
 
     fn faces(&mut self, area: &[DVec3], report: &mut ExtrudeReport) -> Result<(), ExtrudeError> {
@@ -1014,6 +1033,7 @@ impl Job<'_> {
                 self.push(pts, vtx, poly.prim, Class::Back);
             }
             let moves = inset != 0.0;
+            let front = self.build.name(&self.params.front_group);
             let slot = &mut self.build.polys[poly.prim as usize];
             slot.pts = Some((0..n).map(|c| r(is.sheet_of(s, c), rows)).collect());
             if moves {
@@ -1023,7 +1043,7 @@ impl Job<'_> {
                     .collect();
             }
             slot.touched = true;
-            slot.tags.push(self.params.front_group.clone());
+            slot.tags.push(front.clone());
             self.class[poly.prim as usize] = Class::Front;
         }
         for lp in &is.loops {
@@ -1234,11 +1254,12 @@ impl Job<'_> {
                 .collect();
             let prim = w.polys[is.faces[0]].prim;
             if k == 0 {
+                let front = self.build.name(&self.params.front_group);
                 let slot = &mut self.build.polys[prim as usize];
                 slot.pts = Some(pts);
                 slot.vtx = vtx;
                 slot.touched = true;
-                slot.tags.push(self.params.front_group.clone());
+                slot.tags.push(front.clone());
                 self.class[prim as usize] = Class::Front;
             } else {
                 self.push(pts, vtx, prim, Class::Front);
@@ -1261,7 +1282,7 @@ impl Job<'_> {
         let (w, params) = (self.w, self.params);
         let mult = w.number(&params.distance_attr)?;
         let mut open: Vec<(usize, usize)> = Vec::new();
-        for (&(a, b), users) in &w.he {
+        for ((a, b), users) in w.he.iter() {
             let key = (a.min(b), a.max(b));
             if set.as_ref().is_some_and(|s| !s.contains(&key)) {
                 continue;

@@ -3,6 +3,12 @@
 
 pub mod arbor_geometry;
 pub mod bevel;
+pub mod building_mesh;
+pub mod building_openings;
+pub mod building_roof;
+pub mod building_shell;
+#[cfg(test)]
+mod building_tests;
 pub mod cage_bake;
 pub mod constraint_graph;
 pub mod convex_decompose;
@@ -68,6 +74,8 @@ pub mod sparse_sdf;
 pub mod surface_walk;
 pub mod terrain_pick;
 pub mod topo_delta;
+#[cfg(test)]
+mod speed_tests;
 pub mod uv_atlas;
 pub mod uv_autoseam;
 pub mod uv_chain;

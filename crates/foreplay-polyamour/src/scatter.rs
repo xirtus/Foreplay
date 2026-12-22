@@ -233,6 +233,95 @@ impl Grid {
     }
 }
 
+/// Points sorted by cell, so that three neighbouring cells of a column are one run and whole
+/// neighbourhoods are found by moving along the array. For queries from the points themselves.
+struct CellRuns {
+    /// `x, y, z` of the cell and the point number, packed in this order.
+    items: Vec<u128>,
+    /// First item of every occupied cell, and the end.
+    cells: Vec<u32>,
+}
+
+impl CellRuns {
+    fn new(pos: &[Vec3], cell: f64) -> Self {
+        let mut items: Vec<u128> = pos
+            .par_iter()
+            .with_min_len(4096)
+            .enumerate()
+            .map(|(i, p)| Self::pack(cell_of(*p, cell).map(i64::from), i as u32))
+            .collect();
+        items.par_sort_unstable();
+        let mut cells = Vec::with_capacity(items.len() + 1);
+        for (k, i) in items.iter().enumerate() {
+            if k == 0 || items[k - 1] >> 32 != i >> 32 {
+                cells.push(k as u32);
+            }
+        }
+        cells.push(items.len() as u32);
+        Self { items, cells }
+    }
+
+    fn pack(c: [i64; 3], low: u32) -> u128 {
+        // Biased, and clamped: cells past the end of the number range hold no points.
+        let [x, y, z] = c.map(|v| (v + (1 << 31)).clamp(0, u32::MAX.into()) as u128);
+        x << 96 | y << 64 | z << 32 | u128::from(low)
+    }
+
+    fn unpack(item: u128) -> [i64; 3] {
+        [96, 64, 32].map(|s| i64::from((item >> s) as u32) - (1 << 31))
+    }
+
+    /// Calls `f(own, near)` for every occupied cell: `own` are its items and `near` nine runs
+    /// that hold the 27 cells round it, in the order of [`Grid::near`]. Returns the results in
+    /// item order.
+    fn map<T: Send>(
+        &self,
+        f: impl Fn(std::ops::Range<usize>, &[std::ops::Range<usize>; 9], &mut Vec<T>) + Sync,
+    ) -> Vec<T> {
+        let cells = self.cells.len() - 1;
+        let step = 1024;
+        let parts: Vec<Vec<T>> = (0..cells.div_ceil(step))
+            .into_par_iter()
+            .map(|part| {
+                let own = part * step..((part + 1) * step).min(cells);
+                let mut out =
+                    Vec::with_capacity((self.cells[own.end] - self.cells[own.start]) as usize);
+                // Both ends of the nine runs only move forward from cell to cell.
+                let mut ends = [None::<[usize; 2]>; 9];
+                for c in own {
+                    let items = self.cells[c] as usize..self.cells[c + 1] as usize;
+                    let [x, y, z] = Self::unpack(self.items[items.start]);
+                    let near = std::array::from_fn(|k| {
+                        let (dx, dy) = (k as i64 / 3 - 1, k as i64 % 3 - 1);
+                        let (x, y) = (x + dx, y + dy);
+                        let range = 0..=i64::from(u32::MAX);
+                        if !range.contains(&(x + (1 << 31))) || !range.contains(&(y + (1 << 31))) {
+                            return 0..0;
+                        }
+                        let (from, to) = (
+                            Self::pack([x, y, z - 1], 0),
+                            Self::pack([x, y, z + 1], u32::MAX),
+                        );
+                        let [a, b] = ends[k]
+                            .get_or_insert_with(|| [self.items.partition_point(|i| *i < from); 2]);
+                        while *a < self.items.len() && self.items[*a] < from {
+                            *a += 1;
+                        }
+                        *b = (*b).max(*a);
+                        while *b < self.items.len() && self.items[*b] <= to {
+                            *b += 1;
+                        }
+                        *a..*b
+                    });
+                    f(items, &near, &mut out);
+                }
+                out
+            })
+            .collect();
+        parts.into_iter().flatten().collect()
+    }
+}
+
 /// Grid that accepts points one at a time.
 struct LiveGrid {
     cell: f64,
@@ -269,6 +358,38 @@ impl LiveGrid {
                 k = next;
             }
             false
+        })
+    }
+}
+
+/// Points placed so far, asked for one closer than a fixed distance.
+pub(crate) struct ReachGrid {
+    grid: LiveGrid,
+    pos: Vec<Vec3>,
+    reach2: f32,
+}
+
+impl ReachGrid {
+    /// `count` points are expected on `area`; both only set the size of the tables.
+    pub(crate) fn new(reach2: f32, count: usize, area: f32) -> Self {
+        let mean = (f64::from(area) / count.max(1) as f64).sqrt();
+        // Never below the reach, so the 27 cells round a point hold all that can matter.
+        let cell = (f64::from(reach2).sqrt() * 1.0001).max(mean * 0.5);
+        Self {
+            grid: LiveGrid::new(cell, count.min(1 << 20)),
+            pos: Vec::new(),
+            reach2,
+        }
+    }
+
+    pub(crate) fn push(&mut self, p: Vec3) {
+        self.grid.insert(p, self.pos.len() as u32);
+        self.pos.push(p);
+    }
+
+    pub(crate) fn any_within(&self, p: Vec3) -> bool {
+        self.grid.any(p, |i| {
+            self.pos[i as usize].distance_squared(p) < self.reach2
         })
     }
 }
@@ -346,48 +467,180 @@ fn inside(c: &[Vec3; 3], p: Vec3) -> Option<[f32; 3]> {
 /// Up to this much stretch of the spacing where the density runs to zero.
 const LOWEST_DENSITY: f32 = 1.0 / 16.0;
 
+/// Grid of [`progressive`]: distances to the closest point placed so far.
+struct NearGrid {
+    cell: f64,
+    /// Queries without a point this close return it.
+    far: f32,
+    mask: u64,
+    head: Vec<u32>,
+    nodes: Vec<([i32; 3], u32, Vec3)>,
+}
+
+impl NearGrid {
+    fn new(cell: f64, capacity: usize) -> Self {
+        let n = (capacity.max(8) * 2).next_power_of_two();
+        Self {
+            cell,
+            far: (cell * cell) as f32,
+            mask: n as u64 - 1,
+            head: vec![u32::MAX; n],
+            nodes: Vec::with_capacity(capacity),
+        }
+    }
+
+    fn insert(&mut self, p: Vec3) {
+        let c = cell_of(p, self.cell);
+        let b = bucket(c, self.mask);
+        self.nodes.push((c, self.head[b], p));
+        self.head[b] = self.nodes.len() as u32 - 1;
+    }
+
+    /// Smallest squared distance from `p` to a point, at most `d2`.
+    fn closest(&self, p: Vec3, mut d2: f32) -> f32 {
+        let c = cell_of(p, self.cell);
+        // Squared distance to the slab before, of and after the own cell, per axis. The slack
+        // is far above the rounding of the distances it is compared with.
+        let gap: [[f64; 3]; 3] = std::array::from_fn(|k| {
+            let low = f64::from(c[k]) * self.cell;
+            let x = f64::from(p[k]);
+            let (a, b) = (x - low, low + self.cell - x);
+            [a * a * 0.9999, 0.0, b * b * 0.9999]
+        });
+        // The own cell first: it usually rules out most of the others.
+        const ORDER: [usize; 27] = [
+            13, 4, 10, 12, 14, 16, 22, 1, 3, 5, 7, 9, 11, 15, 17, 19, 21, 23, 25, 0, 2, 6, 8, 18,
+            20, 24, 26,
+        ];
+        for o in ORDER {
+            let (x, y, z) = (o / 9, o / 3 % 3, o % 3);
+            if gap[0][x] + gap[1][y] + gap[2][z] > f64::from(d2) {
+                continue;
+            }
+            let n = [
+                c[0].wrapping_add(x as i32 - 1),
+                c[1].wrapping_add(y as i32 - 1),
+                c[2].wrapping_add(z as i32 - 1),
+            ];
+            let mut k = self.head[bucket(n, self.mask)];
+            while k != u32::MAX {
+                let (cell, next, q) = self.nodes[k as usize];
+                if cell == n {
+                    d2 = d2.min(p.distance_squared(q));
+                }
+                k = next;
+            }
+        }
+        d2
+    }
+}
+
 /// Best-candidate placement: point `k` is the one of a few draws that lies furthest from all
 /// earlier points, so it depends on nothing that comes later.
+///
+/// Draws and their distances are worked out for a batch of points at once against the points
+/// before the batch; only draws next to a point placed within the batch are looked at again.
 fn progressive(
     s: &Sampler,
     count: usize,
     seed: u64,
     weight: impl Fn(&Spot) -> f32 + Sync,
 ) -> Vec<Spot> {
-    const TRIES: u64 = 8;
+    const TRIES: usize = 8;
+    /// Bits that mark the cells round the points of the batch.
+    const MARKS: u64 = 1 << 16;
     let mut out: Vec<Spot> = Vec::with_capacity(count);
     let spread = |k: usize| (s.total() / k.max(1) as f64).sqrt();
     let mut level = 1usize;
-    let mut grid = LiveGrid::new(spread(1), 8);
-    for k in 0..count {
+    let mut grid = NearGrid::new(spread(1), 8);
+    let mut marks = vec![0u64; (MARKS / 64) as usize];
+    let mut k = 0;
+    while k < count {
         if k >= level * 2 {
             // Finer cells at fixed counts, so the total never changes a choice.
             level = k;
-            grid = LiveGrid::new(spread(k), k * 2);
-            for (i, p) in out.iter().enumerate() {
-                grid.insert(p.pos, i as u32);
+            grid = NearGrid::new(spread(k), k * 2);
+            for p in &out {
+                grid.insert(p.pos);
             }
         }
-        let far = (grid.cell * grid.cell) as f32;
-        let mut best: Option<(f32, Spot)> = None;
-        for t in 0..TRIES {
-            let p = s.draw(hash2(seed, k as u64 * TRIES + t));
-            let mut d2 = far;
-            grid.any(p.pos, |i| {
-                d2 = d2.min(p.pos.distance_squared(out[i as usize].pos));
-                false
-            });
-            let score = d2 * weight(&p).max(LOWEST_DENSITY);
-            if best.is_none_or(|b| score > b.0) {
-                best = Some((score, p));
+        let batch = (k / 32).clamp(1, 1024).min(count - k).min(level * 2 - k);
+        let draw = |k: usize| -> [(Spot, f32, f32); TRIES] {
+            std::array::from_fn(|t| {
+                let p = s.draw(hash2(seed, (k * TRIES + t) as u64));
+                let w = weight(&p).max(LOWEST_DENSITY);
+                (p, w, grid.closest(p.pos, grid.far))
+            })
+        };
+        let draws: Vec<[(Spot, f32, f32); TRIES]> = if batch < 64 {
+            (k..k + batch).map(draw).collect()
+        } else {
+            (k..k + batch)
+                .into_par_iter()
+                .with_min_len(32)
+                .map(draw)
+                .collect()
+        };
+        marks.fill(0);
+        let mut placed = NearGrid::new(grid.cell, batch);
+        for tries in &draws {
+            let mut best: Option<(f32, Spot)> = None;
+            for &(p, w, mut d2) in tries {
+                let m = bucket(cell_of(p.pos, grid.cell), MARKS - 1);
+                if marks[m / 64] >> (m % 64) & 1 == 1 {
+                    d2 = placed.closest(p.pos, d2);
+                }
+                let score = d2 * w;
+                if best.is_none_or(|b| score > b.0) {
+                    best = Some((score, p));
+                }
+            }
+            if let Some((_, p)) = best {
+                if batch > 1 {
+                    for c in around(cell_of(p.pos, grid.cell)) {
+                        let m = bucket(c, MARKS - 1);
+                        marks[m / 64] |= 1 << (m % 64);
+                    }
+                    placed.insert(p.pos);
+                }
+                out.push(p);
             }
         }
-        if let Some((_, p)) = best {
-            grid.insert(p.pos, k as u32);
-            out.push(p);
+        for p in &out[k..] {
+            grid.insert(p.pos);
         }
+        k += batch;
     }
     out
+}
+
+/// Set of occupied cells, emptied in one step.
+struct CellSet {
+    slots: Vec<([i32; 3], u32)>,
+    turn: u32,
+}
+
+impl CellSet {
+    fn new(capacity: usize) -> Self {
+        Self {
+            slots: vec![([0; 3], 0); (capacity.max(8) * 2).next_power_of_two()],
+            turn: 0,
+        }
+    }
+
+    /// False when the cell was there already.
+    fn insert(&mut self, c: [i32; 3]) -> bool {
+        let mask = self.slots.len() - 1;
+        let mut k = bucket(c, mask as u64);
+        while self.slots[k].1 == self.turn {
+            if self.slots[k].0 == c {
+                return false;
+            }
+            k = (k + 1) & mask;
+        }
+        self.slots[k] = (c, self.turn);
+        true
+    }
 }
 
 /// Order in which any prefix covers the surface: per level, one point for every cell that has
@@ -397,35 +650,27 @@ fn spread_order(pos: &[Vec3], area: f64, seed: u64) -> Vec<u32> {
     left.sort_unstable_by_key(|i| (hash2(seed ^ 0x5bd1, u64::from(*i)), *i));
     let mut out: Vec<u32> = Vec::with_capacity(pos.len());
     let mut cell = area.sqrt();
+    let mut seen = CellSet::new(pos.len());
     let finest = (area / pos.len().max(1) as f64).sqrt() * 0.5;
     while !left.is_empty() && cell > finest && cell.is_finite() {
-        // Occupied cells, as an open table of cells seen on this level.
-        let mut seen = LiveGrid::new(cell, out.len() * 2 + 64);
-        let taken = |g: &LiveGrid, p: Vec3| {
-            let c = cell_of(p, cell);
-            let mut k = g.head[bucket(c, g.mask)];
-            while k != u32::MAX {
-                let (cc, _, next) = g.next[k as usize];
-                if cc == c {
-                    return true;
-                }
-                k = next;
-            }
-            false
+        // One point per cell: those that earlier levels took go first.
+        let cells = |ids: &[u32]| -> Vec<[i32; 3]> {
+            ids.par_iter()
+                .with_min_len(8192)
+                .map(|i| cell_of(pos[*i as usize], cell))
+                .collect()
         };
-        for i in &out {
-            if !taken(&seen, pos[*i as usize]) {
-                seen.insert(pos[*i as usize], *i);
-            }
+        seen.turn += 1;
+        for c in cells(&out) {
+            seen.insert(c);
         }
+        let mut c = cells(&left).into_iter();
         left.retain(|i| {
-            let p = pos[*i as usize];
-            if taken(&seen, p) {
-                return true;
+            let free = c.next().is_some_and(|c| seen.insert(c));
+            if free {
+                out.push(*i);
             }
-            seen.insert(p, *i);
-            out.push(*i);
-            false
+            !free
         });
         cell *= 0.5;
     }
@@ -483,70 +728,89 @@ fn relax(
             return;
         }
         let pos: Vec<Vec3> = spots.iter().map(|s| s.pos).collect();
-        let grid = Grid::new(&pos, f64::from(top) * 2.0);
-        spots
-            .par_iter_mut()
-            .with_min_len(256)
-            .enumerate()
-            .for_each(|(i, s)| {
-                let p = s.pos;
-                let corners = &surface.corners[s.tri as usize];
-                let n = (corners[1] - corners[0])
-                    .cross(corners[2] - corners[0])
-                    .normalize_or_zero();
-                let mut push = Vec3::ZERO;
-                grid.near(p, |j| {
-                    let j = j as usize;
-                    let reach = want[i] + want[j];
-                    let away = p - pos[j];
-                    let d2 = away.length_squared();
-                    if j != i && d2 < reach * reach {
-                        let d = d2.sqrt();
-                        let dir = if d > reach * 1e-6 {
-                            away / d
-                        } else {
-                            // Coincident points part in a direction both agree on.
-                            let (a, b) = (i.min(j) as u64, i.max(j) as u64);
-                            let h = hash2(seed ^ u64::from(it), a << 32 | b);
-                            let x = unit(h) * TAU;
-                            let t = n.any_orthonormal_vector();
-                            let v = t * x.cos() as f32 + n.cross(t) * x.sin() as f32;
-                            if i < j { v } else { -v }
-                        };
-                        push += dir * (reach - d);
+        let grid = CellRuns::new(&pos, f64::from(top) * 2.0);
+        // Position and half spacing in the order of the grid.
+        let sorted: Vec<(Vec3, f32)> = grid
+            .items
+            .par_iter()
+            .with_min_len(4096)
+            .map(|i| (pos[*i as u32 as usize], want[*i as u32 as usize]))
+            .collect();
+        let frame = |s: &Spot| {
+            let corners = &surface.corners[s.tri as usize];
+            (corners[1] - corners[0])
+                .cross(corners[2] - corners[0])
+                .normalize_or_zero()
+        };
+        let step = |k: usize, near: &[std::ops::Range<usize>; 9]| -> Option<Spot> {
+            let i = grid.items[k] as u32 as usize;
+            let s = &spots[i];
+            let p = s.pos;
+            let n = frame(s);
+            let mut push = Vec3::ZERO;
+            for other in near.iter().cloned().flatten() {
+                let (q, half) = sorted[other];
+                let reach = want[i] + half;
+                let away = p - q;
+                let d2 = away.length_squared();
+                if d2 < reach * reach && other != k {
+                    let d = d2.sqrt();
+                    let dir = if d > reach * 1e-6 {
+                        away / d
+                    } else {
+                        // Coincident points part in a direction both agree on.
+                        let j = grid.items[other] as u32 as usize;
+                        let (a, b) = (i.min(j) as u64, i.max(j) as u64);
+                        let h = hash2(seed ^ u64::from(it), a << 32 | b);
+                        let x = unit(h) * TAU;
+                        let t = n.any_orthonormal_vector();
+                        let v = t * x.cos() as f32 + n.cross(t) * x.sin() as f32;
+                        if i < j { v } else { -v }
+                    };
+                    push += dir * (reach - d);
+                }
+            }
+            push *= 0.45;
+            if let Some(o) = obstacles {
+                o.grid.near(p, |j| {
+                    let (q, r) = (o.pos[j as usize], o.radius[j as usize]);
+                    let away = p - q;
+                    let d = away.length();
+                    if r > 0.0 && d < r + radius[i] {
+                        push += away.normalize_or(n) * (r + radius[i] - d);
+                    } else if r < 0.0 && d < -r {
+                        push -= away.normalize_or_zero() * (want[i].min(d) * 0.5 * (1.0 + d / r));
                     }
                 });
-                push *= 0.45;
-                if let Some(o) = obstacles {
-                    o.grid.near(p, |j| {
-                        let (q, r) = (o.pos[j as usize], o.radius[j as usize]);
-                        let away = p - q;
-                        let d = away.length();
-                        if r > 0.0 && d < r + radius[i] {
-                            push += away.normalize_or(n) * (r + radius[i] - d);
-                        } else if r < 0.0 && d < -r {
-                            push -=
-                                away.normalize_or_zero() * (want[i].min(d) * 0.5 * (1.0 + d / r));
-                        }
-                    });
-                }
-                push -= n * n.dot(push);
-                let push = push.clamp_length_max(want[i].max(radius[i]));
-                if !push.is_finite() || push == Vec3::ZERO {
-                    return;
-                }
-                let q = p + push;
-                if let Some(bary) = inside(corners, q) {
-                    s.bary = bary;
-                    s.pos = q;
-                } else if let Some(h) = surface.closest(q, |_| true) {
-                    *s = Spot {
-                        tri: h.tri,
-                        bary: h.bary,
-                        pos: h.pos,
-                    };
-                }
-            });
+            }
+            push -= n * n.dot(push);
+            let push = push.clamp_length_max(want[i].max(radius[i]));
+            if !push.is_finite() || push == Vec3::ZERO {
+                return None;
+            }
+            let q = p + push;
+            if let Some(bary) = inside(&surface.corners[s.tri as usize], q) {
+                return Some(Spot {
+                    tri: s.tri,
+                    bary,
+                    pos: q,
+                });
+            }
+            // The triangle it leaves bounds the search.
+            surface.closest_from(q, s.tri).map(|h| Spot {
+                tri: h.tri,
+                bary: h.bary,
+                pos: h.pos,
+            })
+        };
+        let moved: Vec<Option<Spot>> = grid.map(|own, near, out| {
+            out.extend(own.map(|k| step(k, near)));
+        });
+        for (item, spot) in grid.items.iter().zip(moved) {
+            if let Some(spot) = spot {
+                spots[*item as u32 as usize] = spot;
+            }
+        }
     }
 }
 
@@ -914,11 +1178,32 @@ pub fn scatter_align(
             report.shrunk = small.iter().zip(&radius).filter(|(a, b)| a < b).count();
             radius = small;
         }
+        // Points that clash with nobody, whoever survives, are settled at once.
+        let grid = CellRuns::new(&pos, f64::from(top) * 2.0);
+        let sorted: Vec<(Vec3, f32)> = grid
+            .items
+            .par_iter()
+            .with_min_len(4096)
+            .map(|i| (pos[*i as u32 as usize], radius[*i as u32 as usize]))
+            .collect();
+        let crowded: Vec<bool> = grid.map(|own, near, out| {
+            for k in own {
+                let (p, r) = sorted[k];
+                out.push(near.iter().cloned().flatten().any(|other| {
+                    let (q, s) = sorted[other];
+                    clash(r, s, p.distance(q)) && other != k
+                }));
+            }
+        });
+        let mut check = vec![false; pos.len()];
+        for (item, c) in grid.items.iter().zip(crowded) {
+            check[*item as u32 as usize] = c;
+        }
         let mut grid = LiveGrid::new(f64::from(top) * 2.0, pos.len());
         // Large discs first, because small ones find a new place more easily.
-        let mut turn: Vec<usize> = (0..pos.len()).filter(|i| alive[*i]).collect();
+        let mut turn: Vec<usize> = (0..pos.len()).filter(|i| alive[*i] && check[*i]).collect();
         if !params.stable {
-            turn.sort_by(|a, b| radius[*b].total_cmp(&radius[*a]).then(a.cmp(b)));
+            turn.par_sort_unstable_by(|a, b| radius[*b].total_cmp(&radius[*a]).then(a.cmp(b)));
         }
         for i in turn {
             let hit = grid.any(pos[i], |j| {
@@ -937,7 +1222,7 @@ pub fn scatter_align(
 
     // Loose points get a few new places, so the asked coverage is met. The order of
     // `stable` must not depend on the count, so there the gaps stay.
-    if !cloud && !params.stable && params.overlap != OverlapRule::Keep && top > 0.0 {
+    if !cloud && !params.stable && !dropped.is_empty() {
         let mut grid = LiveGrid::new(f64::from(top) * 2.0, pos.len());
         for i in (0..pos.len()).filter(|i| alive[*i]) {
             grid.insert(pos[i], i as u32);
@@ -1139,24 +1424,15 @@ fn sample_surface(
                 continue;
             }
             let rule = src.get_attr_interp_rule(d, name);
-            let vals: Vec<Option<AttrValue>> = (0..n)
-                .into_par_iter()
-                .with_min_len(2048)
-                .map(|k| {
-                    let (i, w) = index(d, &at(k));
-                    if w[0] == 1.0 {
-                        col.get_value(i[0], &src.interner)
-                    } else {
-                        col.interpolate_barycentric(i, w, rule, &src.interner)
-                    }
-                })
-                .collect();
             let mut new = AttrColumn::new_default(col.kind(), n);
-            for (k, v) in vals.into_iter().enumerate() {
-                if let Some(v) = v {
-                    new.set_value(k, v);
+            new.fill_values(n, |k| {
+                let (i, w) = index(d, &at(k));
+                if w[0] == 1.0 {
+                    col.get_value(i[0], &src.interner)
+                } else {
+                    col.interpolate_barycentric(i, w, rule, &src.interner)
                 }
-            }
+            });
             out.point_attrs.insert(name.clone(), new);
             out.set_attr_interp_rule(Point, name, rule);
         }
@@ -1355,12 +1631,12 @@ mod tests {
 
     #[test]
     fn slope_blend_spin_and_tilt() {
-        // Plane turned 45 degrees about X; the grid's faces look along -Y.
+        // Plane turned 45 degrees about X; the grid's faces look along +Y.
         let mut m = primitive_grid(10.0, 10.0, 2, 2);
-        let turn = Quat::from_rotation_x(std::f32::consts::FRAC_PI_4 * 5.0);
+        let turn = Quat::from_rotation_x(std::f32::consts::FRAC_PI_4);
         m.positions.iter_mut().for_each(|p| *p = turn * *p);
         let src = GeoDetail::from_polymesh(&m);
-        let normal = turn * Vec3::NEG_Y;
+        let normal = turn * Vec3::Y;
         let make = |orient: ScatterOrient| {
             let p = ScatterAlignParams {
                 amount: ScatterAmount::Count(400),
