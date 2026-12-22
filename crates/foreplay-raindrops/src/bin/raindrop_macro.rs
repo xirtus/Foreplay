@@ -156,7 +156,7 @@ impl Show {
             frame_index,
             exposure: match self.set {
                 Set::Studio => 1.4,
-                Set::Garden => 1.0,
+                Set::Garden => 0.8,
             },
             slowmo: factor,
             grain: 0.012,

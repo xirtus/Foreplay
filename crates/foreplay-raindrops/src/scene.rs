@@ -78,9 +78,9 @@ impl Camera {
                 target: [0.0, 0.002, 0.0],
                 distance: 0.30,
                 yaw: 0.0,
-                pitch: 0.11,
+                pitch: 0.22,
                 focal: 0.1,
-                f_number: 8.0,
+                f_number: 16.0,
                 focus_offset: 0.0,
             },
         }

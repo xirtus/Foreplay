@@ -199,34 +199,62 @@ fn ev_count() -> u32 { return min(u32(frame.time.w), MAX_EV); }
 // ---------------------------------------------------------------- cs_height
 @group(1) @binding(0) var hf_out: texture_storage_2d<rgba16float, write>;
 
-fn surface_all(p: vec2<f32>, t: f32) -> f32 {
-    var h = 0.0;
-    let n = ev_count();
-    for (var i = 0u; i < n; i = i + 1u) {
-        let e = events[i];
-        let tau = t - e.a.z;
-        if (tau <= 0.0) { continue; }
-        if (tau > 0.9) { continue; }
-        let reach = 2.6 * e.d.x + 2.0 * e.a.w + 0.27 * tau + 0.006;
-        let dp = p - e.a.xy;
-        if (dot(dp, dp) > reach * reach) { continue; }
-        h = h + surface_one(e, p, t);
-    }
-    return h;
+// Events whose surface reach touches this 8x8 tile, built cooperatively
+// once per workgroup so each texel loops only over its neighbours.
+var<workgroup> tile_ev: array<u32, 160>;
+var<workgroup> tile_n: atomic<u32>;
+
+fn ev_reach(e: Event, tau: f32) -> f32 {
+    return 2.6 * e.d.x + 2.0 * e.a.w + 0.27 * tau + 0.006;
 }
 
 @compute @workgroup_size(8, 8, 1)
-fn cs_height(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn cs_height(@builtin(global_invocation_id) gid: vec3<u32>,
+             @builtin(local_invocation_index) li: u32,
+             @builtin(workgroup_id) wid: vec3<u32>) {
     let dims = textureDimensions(hf_out);
+    let t = frame.time.x;
+    let n = ev_count();
+    if (li == 0u) { atomicStore(&tile_n, 0u); }
+    workgroupBarrier();
+    // Tile bounds in plane coordinates.
+    let lo_uv = vec2<f32>(wid.xy * 8u) / vec2<f32>(dims);
+    let hi_uv = vec2<f32>(wid.xy * 8u + 8u) / vec2<f32>(dims);
+    let lo = frame.hf.xy + (lo_uv * 2.0 - 1.0) * frame.hf.z;
+    let hi = frame.hf.xy + (hi_uv * 2.0 - 1.0) * frame.hf.z;
+    let studio = set_id() == 0;
+    for (var i = li; i < n; i = i + 64u) {
+        let e = events[i];
+        let tau = t - e.a.z;
+        // Ripples are down to 1% by 0.6 s; the dye stays (studio).
+        if (tau <= 0.0 || (tau > 0.6 && !(studio && e.c.y > 0.0))) { continue; }
+        var reach = ev_reach(e, tau);
+        if (studio && e.c.y > 0.0) {
+            let cr = crater(e, tau);
+            reach = max(reach, 3.0 * (max(cr.x * 0.95, 0.6 * e.a.w) + 0.02 * tau));
+        }
+        let q = clamp(e.a.xy, lo, hi);
+        let dq = e.a.xy - q;
+        if (dot(dq, dq) > reach * reach) { continue; }
+        let k = atomicAdd(&tile_n, 1u);
+        if (k < 160u) { tile_ev[k] = i; }
+    }
+    workgroupBarrier();
+    let m = min(atomicLoad(&tile_n), 160u);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
     let uv = (vec2<f32>(gid.xy) + 0.5) / vec2<f32>(dims);
     let p = frame.hf.xy + (uv * 2.0 - 1.0) * frame.hf.z;
-    let t = frame.time.x;
-    let h = surface_all(p, t);
+    var h = 0.0;
     var dye = 0.0;
-    let n = ev_count();
-    for (var i = 0u; i < n; i = i + 1u) {
-        dye = dye + dye_one(events[i], p, t);
+    for (var k = 0u; k < m; k = k + 1u) {
+        let e = events[tile_ev[k]];
+        let tau = t - e.a.z;
+        if (tau <= 0.6) {
+            let r = ev_reach(e, tau);
+            let dp = p - e.a.xy;
+            if (dot(dp, dp) <= r * r) { h = h + surface_one(e, p, t); }
+        }
+        if (studio) { dye = dye + dye_one(e, p, t); }
     }
     // Stored in millimetres for f16 precision.
     textureStore(hf_out, vec2<i32>(gid.xy), vec4<f32>(h * 1000.0, 0.0, 0.0, min(dye, 1.0)));
@@ -690,7 +718,7 @@ fn make_drop(e: Event, idx: u32, nm: u32, t: f32) -> Drop {
         let up = normalize(vec2<f32>(0.55 + 0.6 * cwp.flare, 1.0));
         let fdir = normalize(vec3<f32>(dir_r.x * up.x, up.y, dir_r.y * up.x));
         let lr = hf1((seed ^ (k * 2654435761u)) ^ 7u);
-        let flen = d * (0.15 + 1.25 * lr * lr);
+        let flen = d * (0.25 + 1.6 * lr * lr);
         let p0 = hit + vec3<f32>(dir_r.x * rimx, cwp.h, dir_r.y * rimx) + fdir * flen;
         let sp = u * (0.10 + 0.14 * hf1(s ^ 21u)) + 0.15;
         let v0 = fdir * sp + vec3<f32>(dir_r.x, 0.0, dir_r.y) * 0.08;
@@ -764,7 +792,13 @@ fn drops_of_event(ro: vec3<f32>, rd: vec3<f32>, e: Event, t: f32, shutter: f32, 
         if (idx == 0u && (dbg & 32u) != 0u) { idx = 1u; continue; }
         let dr = make_drop(e, idx, nm, t);
         if (dr.r > 1.0e-6) { drop_test(ro, rd, dr, shutter, pix, best); }
-        idx = idx + 1u;
+        // Level of detail for finger droplets: out-of-focus impacts keep one
+        // droplet per finger, far ones every other finger.
+        var stride = 1u;
+        if (idx >= 1u + nm && idx < 1u + nm + 2u * nf) {
+            stride = select(select(4u, 2u, lod >= 0.5), 1u, lod >= 0.75);
+        }
+        idx = idx + stride;
     }
 }
 
@@ -779,9 +813,31 @@ fn drops_bound_hit(ro: vec3<f32>, rd: vec3<f32>, e: Event, t: f32, shutter: f32)
         c = c + e.b.xyz * tau;
         r = d + length(e.b.xyz) * shutter;
     } else {
-        let tc = min(tau, 0.35);
-        r = d * 2.0 + (1.4 * u + 0.5) * min(tc, 0.06) + 0.6 * tc + 0.02 * u * shutter + jet_h(e, t) + 0.3 * e.e.x;
-        r = min(r, 0.30);
+        // After impact: the union of the same group spheres drops_of_event
+        // uses (mist, finger cloud, jet head), so far-away rays skip it all.
+        let ush = length(e.b.xyz) * shutter;
+        let hit = c;
+        let mist_life = 0.04 / (0.73 * u + 0.1);
+        if (tau < mist_life + 0.0005) {
+            let mist_r = 0.6 * d + (0.73 * u + 0.2) * tau + ush;
+            if (ray_hits_sphere(ro, rd, hit, mist_r)) { return true; }
+        }
+        if (e.c.z > 0.5 && clamp(e.c.w, 0.05, 1.0) > 0.3 && tau > 0.7 * e.d.w) {
+            let fl_v = u * 0.24 + 0.25;
+            let fl_age = max(tau - 0.75 * e.d.w, 0.0);
+            let fl_c = hit + vec3<f32>(0.0, e.d.z - 0.5 * G * fl_age * fl_age, 0.0);
+            let fl_r = e.a.w * 3.0 + 1.5 * e.d.z + fl_v * fl_age + ush;
+            if (fl_c.y + fl_r > -0.002 && ray_hits_sphere(ro, rd, fl_c, fl_r)) { return true; }
+        }
+        if (e.e.x > 1.5 * d && tau > e.e.y * 0.8 && tau < e.e.y + 0.4) {
+            // The jet head flies at most 0.32 m/s up: it stays inside a column
+            // from the pool to jet top + 6 mm.
+            let top = e.e.x + 0.15 * d + 0.006;
+            c = hit + vec3<f32>(0.0, 0.5 * top, 0.0);
+            r = 0.5 * top + 0.5 * d + 0.02 * length(e.b.xz) + ush;
+        } else {
+            return false;
+        }
     }
     let oc = ro - c;
     let b = dot(oc, rd);
@@ -822,13 +878,13 @@ fn env_studio(d: vec3<f32>) -> vec3<f32> {
 fn env_garden(d: vec3<f32>) -> vec3<f32> {
     let az = atan2(d.x, -d.z);
     let el = asin(clamp(d.y, -1.0, 1.0));
-    let sky = vec3<f32>(0.86, 0.93, 0.90) * 1.35;
-    let leaf = vec3<f32>(0.06, 0.16, 0.05);
-    let leaf2 = vec3<f32>(0.28, 0.50, 0.14);
+    let sky = vec3<f32>(0.90, 0.93, 0.95) * 1.5;
+    let leaf = vec3<f32>(0.02, 0.05, 0.02);
+    let leaf2 = vec3<f32>(0.10, 0.20, 0.06);
     // Canopy density: dense near the horizon, gaps higher up.
     let uv = vec2<f32>(az * 3.0, el * 3.0);
     let n = fbm(uv * 1.3 + vec2<f32>(3.0, 1.0));
-    let canopy = smoothstep(0.75, 0.45, n + 0.6 * el - 0.25);
+    let canopy = smoothstep(0.80, 0.50, n + 1.4 * el - 0.35);
     var c = mix(sky, mix(leaf, leaf2, fbm(uv * 2.0)), canopy);
     // Tree trunks.
     let trunk = smoothstep(0.08, 0.0, abs(fract(az * 1.1 + 0.3) - 0.5) - 0.03) * smoothstep(0.5, 0.0, el);
@@ -840,13 +896,13 @@ fn env_garden(d: vec3<f32>) -> vec3<f32> {
         for (var i = -1; i <= 1; i = i + 1) {
             let cc = cell + vec2<f32>(f32(i), f32(j));
             let h = hash2(cc + 0.5);
-            if (h < 0.55) { continue; }
+            if (h < 0.72) { continue; }
             let ctr = cc + vec2<f32>(hash2(cc + 7.1), hash2(cc + 3.3));
-            let rr = 0.35 + 0.35 * hash2(cc + 1.7);
+            let rr = 0.22 + 0.25 * hash2(cc + 1.7);
             let dd = length(g - ctr) / rr;
             let disc = smoothstep(1.0, 0.93, dd) * (0.85 + 0.25 * smoothstep(0.6, 0.97, dd));
             let bright = (0.4 + 1.8 * hash2(cc + 9.9)) * (0.35 + 0.65 * canopy);
-            c = c + vec3<f32>(0.85, 1.0, 0.75) * disc * bright * 0.55 * smoothstep(-0.02, 0.06, el);
+            c = c + vec3<f32>(0.95, 1.0, 0.80) * disc * bright * 0.9 * smoothstep(-0.02, 0.06, el);
         }
     }
     // Below the horizon: wet ground and far bushes, dark.
