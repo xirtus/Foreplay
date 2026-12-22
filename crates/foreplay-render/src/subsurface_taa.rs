@@ -90,6 +90,31 @@ impl SssProfile {
     }
 
     /// Preset diffusion kernel (`Skin`, `Foliage`, or `Wax`).
+    /// As [`Self::from_variances`], but only `strength_rgb` of each channel
+    /// diffuses; the rest stays on the centre tap (Jimenez's separable SSS
+    /// strength). A full-strength kernel replaces every skin pixel with its
+    /// blurred neighbourhood, which at portrait range reads as an
+    /// out-of-focus face instead of soft skin.
+    #[must_use]
+    pub fn from_variances_with_strength(
+        sigma_rgb_mm: [f32; 3],
+        max_radius_mm: f32,
+        strength_rgb: [f32; 3],
+    ) -> Self {
+        let mut profile = Self::from_variances(sigma_rgb_mm, max_radius_mm);
+        let centre = SSS_KERNEL_TAPS / 2;
+        for ch in 0..3 {
+            let s = strength_rgb[ch].clamp(0.0, 1.0);
+            for (i, tap) in profile.kernel.iter_mut().enumerate() {
+                tap[ch] *= s;
+                if i == centre {
+                    tap[ch] += 1.0 - s;
+                }
+            }
+        }
+        profile
+    }
+
     #[must_use]
     pub fn from_preset(preset: SssProfilePreset) -> Self {
         match preset {
@@ -1426,6 +1451,20 @@ fn cs_taa_rcas(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn strength_keeps_energy_and_leaves_the_rest_sharp() {
+        let full = SssProfile::from_variances([2.4, 0.95, 0.42], 6.0);
+        let mixed = SssProfile::from_variances_with_strength([2.4, 0.95, 0.42], 6.0, [0.48, 0.41, 0.28]);
+        let centre = SSS_KERNEL_TAPS / 2;
+        for (ch, s) in [0.48_f32, 0.41, 0.28].into_iter().enumerate() {
+            let sum: f32 = mixed.kernel.iter().map(|t| t[ch]).sum();
+            assert!((sum - 1.0).abs() < 1e-5);
+            let expect = 1.0 - s + s * full.kernel[centre][ch];
+            assert!((mixed.kernel[centre][ch] - expect).abs() < 1e-6);
+        }
+        assert_eq!(mixed.kernel[0][3], full.kernel[0][3]);
+    }
+
     use super::*;
 
     #[test]
