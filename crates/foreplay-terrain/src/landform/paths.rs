@@ -763,13 +763,12 @@ fn tread(land: &mut CarveOutput, formed: &mut Formed, path: &mut LandPath, seed:
     });
 
     let mut near: BTreeMap<usize, (f32, usize, f32, f32)> = BTreeMap::new();
-    for k in 0..last {
+    for (k, steep) in across[..last].iter().map(|s| s.abs()).enumerate() {
         let (a, b) = (&path.stations[k], &path.stations[k + 1]);
         let (from, to) = (
             Vec2::new(a.center.x, a.center.z),
             Vec2::new(b.center.x, b.center.z),
         );
-        let steep = across[k].abs();
         let reach = half * 2.0 + 1.6 + half * steep.min(2.0) * 1.5;
         let low = land.height.world_to_grid(from.min(to) - reach);
         let high = land.height.world_to_grid(from.max(to) + reach);
