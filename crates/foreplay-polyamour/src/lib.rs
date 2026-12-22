@@ -44,6 +44,7 @@ pub mod sop_cut;
 pub mod sop_dag;
 #[cfg(test)]
 mod sop_integrity_tests;
+pub mod sop_instance_copy;
 pub mod sop_kit;
 pub mod sop_manifest;
 pub mod sop_match_size;
