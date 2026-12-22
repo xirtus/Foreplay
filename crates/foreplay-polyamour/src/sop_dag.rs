@@ -300,6 +300,15 @@ pub enum SopOp {
     PolyFill(crate::sop_modeling::PolyFillParams),
     /// T17. Catmull-Clark / bilinear subdivision with semi-sharp creases (`sop_modeling::subdivide`).
     Subdivide(crate::sop_modeling::SubdivideParams),
+    /// Isotropic / adaptive / quad-dominant remesh with feature preservation and
+    /// attribute + group transfer (see [`crate::remesh`]).
+    Remesh { spec: crate::remesh::RemeshSpec },
+    /// Sparse SDF morphology (offset / dilate / erode / open / close / smooth / resample) on
+    /// every VDB primitive of input 0 (see [`crate::sdf_morph`]).
+    SdfMorph { spec: crate::sdf_morph::SdfMorphSpec },
+    /// Error-bounded adaptive SDF → polygon conversion of the first VDB of input 0
+    /// (see [`crate::vdb_mesh`]).
+    ConvertVdbAdaptive { policy: crate::vdb_mesh::MeshingPolicy },
 }
 
 /// Node record inside [`SopDag`].
@@ -1177,6 +1186,7 @@ fn eval_sop_op(
             end_point,
             cost,
         } => {
+        SopOp::Remesh { spec } => {
             let src = inputs.first().ok_or(SopError::MissingInput {
                 node: node_id,
                 port: 0,
@@ -1189,6 +1199,9 @@ fn eval_sop_op(
         | SopOp::PolyFill(_)
         | SopOp::Subdivide(_) => {
             use crate::sop_modeling as m;
+            Ok(crate::remesh::remesh_geo(src, spec).0)
+        }
+        SopOp::SdfMorph { spec } => {
             let src = inputs.first().ok_or(SopError::MissingInput {
                 node: node_id,
                 port: 0,
@@ -1204,6 +1217,26 @@ fn eval_sop_op(
             result
                 .map(|(geo, _delta)| geo)
                 .map_err(|msg| SopError::Modeling { node: node_id, msg })
+            let mut out = (**src).clone();
+            for vol_arc in &mut out.vdb_volumes {
+                let vol = Arc::make_mut(vol_arc);
+                let (tree, _report) = crate::sdf_morph::apply_sdf_op(&vol.tree, spec);
+                vol.voxel_size = tree.voxel_size;
+                vol.narrow_band_half_width = tree.narrow_band_half_width;
+                vol.brick_count = tree.leaf_bricks.len();
+                vol.tree = tree;
+            }
+            Ok(out)
+        }
+        SopOp::ConvertVdbAdaptive { policy } => {
+            let a = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            match a.vdb_volumes.first() {
+                Some(vol) => Ok(crate::vdb_mesh::convert_vdb_adaptive(&vol.tree, policy).0),
+                None => Ok((**a).clone()),
+            }
         }
     }
 }
