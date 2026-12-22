@@ -25,6 +25,10 @@ foreplay-quarry = { path = "../foreplay-quarry", optional = true }
 
 [dev-dependencies]
 foreplay-quarry = { path = "../foreplay-quarry" }
+# The townhouse example: its walls and roofs come from the building tools.
+foreplay-polyamour = { path = "../foreplay-polyamour" }
+bevy_math = { workspace = true }
+image = { workspace = true }
 
 [lints]
 workspace = true

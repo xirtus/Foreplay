@@ -79,7 +79,7 @@ pub struct PieceInstance {
 pub struct PieceSet {
     pub shapes: Vec<PieceShape>,
     pub instances: Vec<PieceInstance>,
-    /// Mortar behind bricks or boarding behind siding, in building space.
+    /// Mortar behind bricks, boarding behind siding or slates, in building space.
     pub backing: PieceMesh,
     /// Roof faces too flat for pieces.
     pub bare_faces: Vec<usize>,
@@ -816,15 +816,44 @@ pub fn cover_roof(roof: &RoofSurface, spec: &RoofCoverSpec, seed: u64) -> Result
     let tilt = (lift / len).atan();
     for (f, face) in roof.faces.iter().enumerate() {
         let n = roof.normal(f);
-        if face.ring.len() < 3 || n.z > spec.min_slope_deg.to_radians().cos() {
-            l.set.bare_faces.push(f);
+        if face.ring.len() < 3 {
             continue;
         }
-        let up = (DVec3::Z - n * n.z).normalize_or_zero();
+        // boarding under everything, open at the holes
+        let up = (DVec3::Z - n * n.z).try_normalize().unwrap_or(DVec3::Y);
         let side = up.cross(n);
         let o = roof.points[face.ring[0] as usize];
         let flat = |p: DVec3| DVec2::new((p - o).dot(side), (p - o).dot(up));
+        let holes: Vec<Vec<DVec2>> = spec
+            .holes
+            .iter()
+            .filter(|h| h.0 == f && h.1.len() >= 3)
+            .map(|h| {
+                let mut p: Vec<DVec2> = h.1.iter().map(|q| flat(*q)).collect();
+                if area(&p) < 0.0 {
+                    p.reverse();
+                }
+                p
+            })
+            .collect();
         let ring: Vec<DVec2> = face.ring.iter().map(|&i| flat(roof.points[i as usize])).collect();
+        let mut parts = vec![ring.clone()];
+        for h in &holes {
+            parts = parts.iter().flat_map(|p| subtract_convex(p, h)).collect();
+        }
+        for p in parts.iter().filter(|p| p.len() >= 3) {
+            let base = l.set.backing.vertices.len() as u32;
+            for q in p {
+                l.set.backing.vert(o + side * q.x + up * q.y - n * 0.004, n, 0.0);
+            }
+            for t in triangulate_region(std::slice::from_ref(p)) {
+                l.set.backing.indices.extend(t.map(|i| base + i));
+            }
+        }
+        if n.z > spec.min_slope_deg.to_radians().cos() {
+            l.set.bare_faces.push(f);
+            continue;
+        }
         let k = ring.len();
         let low = ring.iter().fold(f64::MAX, |m, p| m.min(p.y));
         let d: Vec<f64> = (0..k)
@@ -842,18 +871,6 @@ pub fn cover_roof(roof: &RoofSurface, spec: &RoofCoverSpec, seed: u64) -> Result
         for p in &ring {
             (lo, hi) = (lo.min(*p), hi.max(*p));
         }
-        let holes: Vec<Vec<DVec2>> = spec
-            .holes
-            .iter()
-            .filter(|h| h.0 == f && h.1.len() >= 3)
-            .map(|h| {
-                let mut p: Vec<DVec2> = h.1.iter().map(|q| flat(*q)).collect();
-                if area(&p) < 0.0 {
-                    p.reverse();
-                }
-                p
-            })
-            .collect();
         let phase = l.rng.f() * w;
         let courses = ((hi.y - lo.y) / spec.gauge).ceil() as i64;
         // course -1 is the short one under the first
@@ -1117,7 +1134,7 @@ pub fn lay_wall(
     let wear;
     match spec.cover {
         WallCover::Brick { length, height, depth, joint, .. } => {
-            wear = Wear { bevel: (height * 0.05).min(0.006), segment: height * 0.36, rough: height * 0.035, chips: 2, chip_size: height * 0.2 };
+            wear = Wear { bevel: (height * 0.05).min(0.006), segment: height * 0.36, rough: height * 0.026, chips: 2, chip_size: height * 0.2 };
             let half = (length - joint) * 0.5;
             for (len, n) in [(length, 10u32), (half, 6), ((length - half - 2.0 * joint) * 0.5, 4)] {
                 let ids = (0..n)
@@ -1333,12 +1350,11 @@ pub fn lay_wall(
 /// Wall behind the pieces, cut for the openings, with a strip into each opening.
 fn backing(frame: &WallFrame, outline: &[DVec2], openings: &[Vec<DVec2>], back: f64, deep: f64, out: DVec3) -> PieceMesh {
     let mut m = PieceMesh::default();
-    let mut loops = vec![outline.to_vec()];
+    // doors reach the edge of the wall, so holes are cut out rather than triangulated round
+    let mut parts = vec![outline.to_vec()];
     for o in openings.iter().filter(|o| o.len() >= 3) {
         let grown = move_edges(o, &vec![back; o.len()]);
-        let mut q = grown.clone();
-        q.reverse();
-        loops.push(q);
+        parts = parts.iter().flat_map(|p| subtract_convex(p, &grown)).collect();
         for i in 0..grown.len() {
             let (a, b) = (grown[i], grown[(i + 1) % grown.len()]);
             let inn = (b - a).normalize_or_zero().perp();
@@ -1348,12 +1364,14 @@ fn backing(frame: &WallFrame, outline: &[DVec2], openings: &[Vec<DVec2>], back: 
             m.quad(q[0], q[1], q[2], q[3]);
         }
     }
-    let base = m.vertices.len() as u32;
-    for p in loops.iter().flatten() {
-        m.vert(frame.at(p.x, p.y, back), out, 0.0);
-    }
-    for t in triangulate_region(&loops) {
-        m.indices.extend(t.map(|i| base + i));
+    for p in parts.iter().filter(|p| p.len() >= 3) {
+        let base = m.vertices.len() as u32;
+        for q in p {
+            m.vert(frame.at(q.x, q.y, back), out, 0.0);
+        }
+        for t in triangulate_region(std::slice::from_ref(p)) {
+            m.indices.extend(t.map(|i| base + i));
+        }
     }
     m
 }
