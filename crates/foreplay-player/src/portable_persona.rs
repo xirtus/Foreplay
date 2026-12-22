@@ -1814,11 +1814,11 @@ mod tests {
         assert_eq!(staged.instances()[&id].authored_groom_rendered_curves(), Some(CURVES));
         assert_eq!(segment_count(&staged), CURVES);
 
-        // Near 6 m → 8 curves, Crowd 18 m → 4, Impostor 45 m → 0 strands sent.
+        // Near 6 m → 8 curves, Crowd 18 m → 4, Impostor 45 m → 1 (1/16, contract v2).
         for (distance, tier, budget, segments) in [
             (6.0_f32, PersonaLodTier::NearLod1, CURVES / 2, CURVES / 2),
             (18.0, PersonaLodTier::CrowdLod2, CURVES / 4, CURVES / 4),
-            (45.0, PersonaLodTier::ImpostorLod3, 0, 0),
+            (45.0, PersonaLodTier::ImpostorLod3, CURVES / 16, CURVES / 16),
         ] {
             staged.update_lod_tiers(&read, origin + Vec3::Z * distance);
             let instance = &staged.instances()[&id];
@@ -1914,13 +1914,13 @@ mod tests {
         assert!(log.contains("receipt sampled-1000 basis"), "{log}");
 
         // Verify the receipt still applies at the actual Player tier budgets
-        // through the real camera-distance update path (default 1/2, 1/4, 0
+        // through the real camera-distance update path (default 1/2, 1/4, 1/16
         // ladder for this 68,005-curve groom).
         let origin = loaded.instances()[&id].placement_origin(node);
         for (distance, expected_tier, expected_budget, expect_applied) in [
             (6.0_f32, PersonaLodTier::NearLod1, 34_002usize, true),
             (18.0, PersonaLodTier::CrowdLod2, 17_001, true),
-            (45.0, PersonaLodTier::ImpostorLod3, 0, false),
+            (45.0, PersonaLodTier::ImpostorLod3, 4_250, true),
         ] {
             loaded.update_lod_tiers(&scene, origin + Vec3::Z * distance);
             assert_eq!(loaded.instances()[&id].lod_tier, expected_tier);
