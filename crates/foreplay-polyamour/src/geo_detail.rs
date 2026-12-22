@@ -821,6 +821,11 @@ impl StringInterner {
         id
     }
 
+    /// Stored strings and the reverse index, for hashing.
+    pub(crate) fn parts(&self) -> (&[String], &BTreeMap<String, u32>) {
+        (&self.strings, &self.index)
+    }
+
     pub fn resolve(&self, id: u32) -> &str {
         self.strings
             .get(id as usize)
