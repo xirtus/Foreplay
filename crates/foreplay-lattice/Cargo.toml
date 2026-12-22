@@ -1,0 +1,19 @@
+[package]
+name = "foreplay-lattice"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "The core that snow and sand share: deterministic math and noise, MLS-MPM matrices, weights and contact; grows into the sparse Lattice grid"
+
+[features]
+default = []
+# Share the work over all cores. The result is the same with one core or many.
+parallel = ["dep:rayon"]
+
+[dependencies]
+libm = "0.2.16"
+rayon = { version = "1.12", optional = true }
+
+[lints]
+workspace = true
