@@ -20,6 +20,7 @@ members = [
     "crates/foreplay-terrain",
     "crates/foreplay-snow",
     "crates/foreplay-raindrops",
+    "crates/foreplay-wetness",
     "crates/foreplay-physics",
     "crates/foreplay-audio",
     "crates/foreplay-net",

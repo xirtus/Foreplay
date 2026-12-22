@@ -274,6 +274,7 @@ pub struct Graphics {
     rain_world_settings: foreplay_raindrops::world::RainWorldSettings,
     /// (slow-motion factor, shutter in level seconds) for the rain pass.
     rain_world_clock: (f32, f32),
+    rain_wet: super::rain_wet::LevelWetness,
     sky: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
     snow_shadow: wgpu::RenderPipeline,
@@ -1283,6 +1284,8 @@ impl Graphics {
                 rain_world.set_water_map(&device, &queue, &map);
             }
         }
+        let rain_wet = super::rain_wet::LevelWetness::build(world);
+        rain_world.set_wet_map(&device, &queue, &rain_wet.map);
         let mut falls = FluidWaterfallStreaksGpu::new(
             &device,
             FluidWaterfallStreaksConfig {
@@ -1403,6 +1406,7 @@ impl Graphics {
                 ..Default::default()
             },
             rain_world_clock: (1.0, 1.0 / 100.0),
+            rain_wet,
             sky,
             shadow,
             snow_shadow,
@@ -1546,7 +1550,17 @@ impl Graphics {
         shutter_s: f32,
     ) {
         self.rain_world_settings = settings;
+        self.rain_world_settings.leaf_film_m = self.rain_wet.leaf.film;
+        self.rain_world_settings.bark_sat = self.rain_wet.bark.sat;
         self.rain_world_clock = (slowmo.max(1.0), shutter_s.max(1e-6));
+    }
+
+    /// Run the level's wetness `dt` seconds forward under `rain_mm_h` of rain (0 = drying).
+    pub(super) fn advance_wetness(&mut self, dt: f32, rain_mm_h: f32) {
+        self.rain_wet.step(dt, rain_mm_h);
+        self.rain_world.set_wet_map(&self.device, &self.queue, &self.rain_wet.map);
+        self.rain_world_settings.leaf_film_m = self.rain_wet.leaf.film;
+        self.rain_world_settings.bark_sat = self.rain_wet.bark.sat;
     }
 
     pub(super) fn set_precipitation_lens(&mut self, lens: PrecipitationLensSettings) {
@@ -5197,6 +5211,8 @@ pub(super) fn capture_rain_cinema(mut world: World, out: &Path) -> Result<(), Bo
         let fov = a.fov * (b.fov / a.fov).powf(s);
         (View { eye: a.eye.lerp(b.eye, s), target: a.target.lerp(b.target, s), fov }, slow)
     };
+    // It has been raining for half an hour: soil soaked, puddles in the hollows.
+    graphics.advance_wetness(1800.0, 22.0);
     // Level time is the integral of 1/slowmo over wall time.
     let time0 = 5.0_f32;
     let mut level_time = time0;
@@ -5209,6 +5225,10 @@ pub(super) fn capture_rain_cinema(mut world: World, out: &Path) -> Result<(), Bo
         for k in 0..steps {
             let a = last_wall + (wall - last_wall) * (k as f32 + 0.5) / steps as f32;
             level_time += (wall - last_wall) / steps as f32 / sample(a).1;
+        }
+        let level_dt = level_time - graphics.rain_wet.clock_s.min(level_time) - 1800.0;
+        if level_dt > 0.0 {
+            graphics.advance_wetness(level_dt, 22.0);
         }
         last_wall = wall;
         if let Some(list) = &only
@@ -5245,6 +5265,94 @@ pub(super) fn capture_rain_cinema(mut world: World, out: &Path) -> Result<(), Bo
             "size": [w, h], "fps": fps, "frames": receipt,
             "rain_mm_h": 22.0, "seconds": started.elapsed().as_secs_f32(),
         }))?,
+    )?;
+    Ok(())
+}
+
+/// Wetting time-lapse: one hour of Rainline weather in a few seconds. Dry ground, then 35
+/// minutes of rain (soil darkens, rock and bark soak, leaves bead, puddles fill the
+/// hollows), then the rain stops and it all dries back. The camera drifts along the path
+/// below the hornbeam. `RAIN_WET_SIZE=WxH` (1280x720), `RAIN_WET_FRAMES=a,b` (look checks).
+pub(super) fn capture_rain_wetting(mut world: World, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    use foreplay_raindrops::world::RainWorldSettings;
+    std::fs::create_dir_all(out)?;
+    let journal = out.join("player-journal");
+    if journal.exists() {
+        return Err("--capture-rain-wetting needs a fresh output directory".into());
+    }
+    let frames_dir = out.join("frames");
+    std::fs::create_dir_all(&frames_dir)?;
+    let size = std::env::var("RAIN_WET_SIZE").unwrap_or_else(|_| "1280x720".into());
+    let (w, h) = size
+        .split_once('x')
+        .and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)))
+        .unwrap_or((1280, 720));
+    let only: Option<Vec<u32>> = std::env::var("RAIN_WET_FRAMES")
+        .ok()
+        .map(|s| s.split(',').filter_map(|v| v.trim().parse().ok()).collect());
+    let (mut play, _) = ContactPlay::prepare(&mut world, Some(&journal), None, false)?;
+    let mut graphics = Graphics::offscreen(&world, w, h)?;
+    play.session.select_season(Season::Summer);
+    play.project_season(&mut graphics, view(1).eye.xz(), 0.0);
+    play.project(&mut graphics, 0.0, true)?;
+
+    let fps = 24.0_f32;
+    let wall_len = 14.0_f32;
+    let sim_len = 3600.0_f32;
+    let rain_until = 35.0 * 60.0;
+    let frame_count = (wall_len * fps) as u32;
+    let a = view(1);
+    let b = View { eye: a.eye + Vec3::new(-1.6, -0.45, -2.2), target: a.target + Vec3::new(-1.0, -0.8, 0.0), fov: a.fov * 0.9 };
+    let mut receipt = Vec::new();
+    let started = Instant::now();
+    let mut sim = 0.0_f32;
+    for frame in 0..frame_count {
+        let u = frame as f32 / (frame_count - 1) as f32;
+        let target_sim = u * sim_len;
+        // Weather between frames: rain while sim < rain_until, then dry air.
+        while sim < target_sim - 1e-3 {
+            let edge = if sim < rain_until { rain_until.min(target_sim) } else { target_sim };
+            let rain = if sim < rain_until { 25.0 } else { 0.0 };
+            graphics.advance_wetness(edge - sim, rain);
+            sim = edge;
+        }
+        if let Some(list) = &only
+            && !list.contains(&frame)
+        {
+            continue;
+        }
+        let raining = sim < rain_until;
+        let s = u * u * (3.0 - 2.0 * u);
+        let camera = View { eye: a.eye.lerp(b.eye, s), target: a.target.lerp(b.target, s), fov: a.fov + (b.fov - a.fov) * s };
+        let shutter = 1.0 / 100.0;
+        graphics.set_precipitation_weather(PrecipitationWeather {
+            rain_intensity: if raining { 0.9 } else { 0.0 },
+            shutter_s: shutter,
+            ..Default::default()
+        });
+        graphics.set_rain_world(
+            RainWorldSettings { rain_mm_h: if raining { 25.0 } else { 0.0 }, ..Default::default() },
+            1.0,
+            shutter,
+        );
+        let image = graphics.capture(camera, 5.0 + frame as f32 / fps)?;
+        image.save(frames_dir.join(format!("frame-{frame:04}.png")))?;
+        let m = &graphics.rain_wet.map;
+        let wet_cells = m.wet.iter().filter(|c| c.sat > 0.3).count() as f32 / m.wet.len() as f32;
+        let puddle_cells = m.wet.iter().filter(|c| c.film > 0.001).count() as f32 / m.wet.len() as f32;
+        receipt.push(serde_json::json!({
+            "frame": frame, "sim_min": sim / 60.0, "raining": raining,
+            "damp_fraction": wet_cells, "puddle_fraction": puddle_cells,
+            "leaf_film_mm": graphics.rain_wet.leaf.film * 1000.0, "bark_sat": graphics.rain_wet.bark.sat,
+            "water_m3": m.water_m3(), "rain_in_m3": m.booked_in,
+        }));
+        if frame % 24 == 0 {
+            eprintln!("rain wetting {frame}/{frame_count} {:.0} min damp {:.2} puddles {:.3} {:.1}s", sim / 60.0, wet_cells, puddle_cells, started.elapsed().as_secs_f32());
+        }
+    }
+    std::fs::write(
+        out.join("receipt.json"),
+        serde_json::to_string_pretty(&serde_json::json!({ "size": [w, h], "fps": fps, "frames": receipt }))?,
     )?;
     Ok(())
 }
