@@ -82,6 +82,9 @@ pub struct BuildingRoof {
     pub thickness: f64,
     /// Ridge, hip and valley pieces, gutters and rake boards.
     pub trims: bool,
+    /// Gable walls (loop, edge) where the roof stops at the wall, as beside a higher building.
+    #[serde(default)]
+    pub flush: Vec<(u32, u32)>,
     /// Cuts the roof flat at this height above the walls. `None` cuts only runaway ridges.
     pub max_height: Option<f64>,
 }
@@ -95,6 +98,7 @@ impl Default for BuildingRoof {
             rake: 0.25,
             thickness: 0.16,
             trims: true,
+            flush: Vec::new(),
             max_height: None,
         }
     }
@@ -800,10 +804,14 @@ pub fn plan_roof(
     drop = drop.min(1.2);
     let reach = |drop: f64, rake: f64| -> Vec<Vec<f64>> {
         low.iter()
-            .map(|l| {
+            .enumerate()
+            .map(|(li, l)| {
                 l.iter()
-                    .map(|s| {
-                        if *s >= 90.0 - 1e-9 {
+                    .enumerate()
+                    .map(|(i, s)| {
+                        if *s >= 90.0 - 1e-9 && roof.flush.contains(&(li as u32, i as u32)) {
+                            0.0
+                        } else if *s >= 90.0 - 1e-9 {
                             rake
                         } else {
                             drop * cot(*s)
