@@ -3419,6 +3419,19 @@ impl UnifiedSceneRenderer {
     ) -> Option<Result<ParticleCompactionReadback, RenderHardwareError>> {
         let render_device = render_device?;
         let (device, queue) = (render_device.device()?, render_device.queue()?);
+        self.particle_compaction_readback_with_device(device, queue)
+    }
+
+    /// Additive companion to [`Self::particle_compaction_readback`] that takes explicit wgpu
+    /// handles. A caller whose cached renderer is a field of the same device wrapper (for
+    /// example `PlayerRuntime::render_device`) can clone the `wgpu::Device` / `wgpu::Queue`
+    /// handles first and then borrow the renderer mutably without a conflicting borrow.
+    /// Semantics are identical: verification-only staging readback, never called by a frame.
+    pub fn particle_compaction_readback_with_device(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<Result<ParticleCompactionReadback, RenderHardwareError>> {
         let runner = self.gpu.particles_runner.as_mut()?;
         Some(runner.read_compaction_state(device, queue))
     }

@@ -1,13 +1,15 @@
 # Harness / MCP Super Persona program surface
 
-Status: additive round-51 surface. `foreplay-harness` advertises **35
+Status: additive round-52 surface. `foreplay-harness` advertises **36
 `super_persona_*` tools**: the 30 command/show/save/undo tools cover all
-twenty-five current `SuperPersonaProgram` commands, and five additional
-read/session tools cover provider-job status, export-gate (publish-readiness)
-status, and selected-character/revision selection state. The `super-persona
-program-*` CLI remains 28 subcommands covering all twenty-five commands (plus
-show/undo and the single-body-control convenience). `foreplay-harness` now
-depends on
+twenty-five current `SuperPersonaProgram` commands, and six additional
+read/session/export tools cover provider-job status, export-gate
+(publish-readiness) status, a real staged `export_revision_package` publish
+flow, and selected-character/revision selection state. `path` is optional on
+every path-taking tool: omitting it uses the selected snapshot's project path.
+The `super-persona program-*` CLI remains 28 subcommands covering all
+twenty-five commands (plus show/undo and the single-body-control convenience).
+`foreplay-harness` now depends on
 `super-persona` (MPL-2.0) and exposes the revisioned
 `SuperPersonaProgram` through JSON-RPC and MCP tools. The legacy
 `persona_inspect` / `persona_command` surface
@@ -27,50 +29,52 @@ Every method below is available both as:
 - an MCP tool advertised by `tools/list` under the bare name and callable via
   `tools/call` (`{"name": "super_persona_show", "arguments": {...}}`).
 
-`tools/list` advertises these 35 tools:
+`tools/list` advertises these 36 tools:
 
 | Method | Required params | Optional params |
 | --- | --- | --- |
-| `super_persona_show` | `path` | — |
-| `super_persona_set_title` | `path`, `expected_revision`, `title` | `actor`, `request_id` |
-| `super_persona_replace_look` | `path`, `expected_revision`, `look` | `actor`, `request_id` |
-| `super_persona_set_body_control` | `path`, `expected_revision`, `control`, `value` | `actor`, `request_id` |
-| `super_persona_set_body_controls` | `path`, `expected_revision`, `controls` | `actor`, `request_id` |
-| `super_persona_reset_body_controls` | `path`, `expected_revision` | `actor`, `request_id` |
-| `super_persona_clear_body_controls` | `path`, `expected_revision` | `actor`, `request_id` |
-| `super_persona_attach_character_document` | `path`, `expected_revision`, `character_document_path` | `actor`, `request_id` |
-| `super_persona_set_character_control` | `path`, `expected_revision`, `control`, `value` | `actor`, `request_id` |
-| `super_persona_set_character_controls` | `path`, `expected_revision`, `controls` | `actor`, `request_id` |
-| `super_persona_clear_character_document` | `path`, `expected_revision` | `actor`, `request_id` |
-| `super_persona_publish_body_controls_to_character_document` | `path`, `expected_revision` | `actor`, `request_id` |
-| `super_persona_set_humanoit_macro` | `path`, `expected_revision`, `state` | `actor`, `request_id` |
-| `super_persona_reset_humanoit_macro` | `path`, `expected_revision` | `actor`, `request_id` |
-| `super_persona_clear_humanoit_macro` | `path`, `expected_revision` | `actor`, `request_id` |
-| `super_persona_publish_humanoit_macro_to_character_document` | `path`, `expected_revision` | `actor`, `request_id` |
-| `super_persona_set_character_face_pose` | `path`, `expected_revision`, `pose` | `actor`, `request_id` |
-| `super_persona_clear_character_face_pose` | `path`, `expected_revision` | `actor`, `request_id` |
-| `super_persona_set_character_rights_ledger` | `path`, `expected_revision`, `ledger` | `actor`, `request_id` |
-| `super_persona_clear_character_rights_ledger` | `path`, `expected_revision` | `actor`, `request_id` |
-| `super_persona_set_character_authored_groom` | `path`, `expected_revision`, `groom` | `actor`, `request_id` |
-| `super_persona_clear_character_authored_groom` | `path`, `expected_revision` | `actor`, `request_id` |
-| `super_persona_set_character_garment` | `path`, `expected_revision`, `garment` | `actor`, `request_id` |
-| `super_persona_clear_character_garment` | `path`, `expected_revision`, `garment_id` | `actor`, `request_id` |
-| `super_persona_set_character_animation_clip` | `path`, `expected_revision`, `clip` | `actor`, `request_id` |
-| `super_persona_clear_character_animation_clip` | `path`, `expected_revision`, `clip_name` | `actor`, `request_id` |
-| `super_persona_set_identity_sculpt` | `path`, `expected_revision`, `sculpt` | `actor`, `request_id` |
-| `super_persona_begin_provider_job_submission` | `path`, `expected_revision`, `ledger`, `job_id`, `exact_request` | `actor`, `request_id` |
-| `super_persona_provider_job_status` | `path`, `expected_revision` | `job_id` |
-| `super_persona_export_gate_status` | `path`, `expected_revision`, `known_license_ids` | — |
-| `super_persona_select_character` | `path`, `expected_revision` | — |
+| `super_persona_show` | — | — |
+| `super_persona_set_title` | `expected_revision`, `title` | `actor`, `request_id` |
+| `super_persona_replace_look` | `expected_revision`, `look` | `actor`, `request_id` |
+| `super_persona_set_body_control` | `expected_revision`, `control`, `value` | `actor`, `request_id` |
+| `super_persona_set_body_controls` | `expected_revision`, `controls` | `actor`, `request_id` |
+| `super_persona_reset_body_controls` | `expected_revision` | `actor`, `request_id` |
+| `super_persona_clear_body_controls` | `expected_revision` | `actor`, `request_id` |
+| `super_persona_attach_character_document` | `expected_revision`, `character_document_path` | `actor`, `request_id` |
+| `super_persona_set_character_control` | `expected_revision`, `control`, `value` | `actor`, `request_id` |
+| `super_persona_set_character_controls` | `expected_revision`, `controls` | `actor`, `request_id` |
+| `super_persona_clear_character_document` | `expected_revision` | `actor`, `request_id` |
+| `super_persona_publish_body_controls_to_character_document` | `expected_revision` | `actor`, `request_id` |
+| `super_persona_set_humanoit_macro` | `expected_revision`, `state` | `actor`, `request_id` |
+| `super_persona_reset_humanoit_macro` | `expected_revision` | `actor`, `request_id` |
+| `super_persona_clear_humanoit_macro` | `expected_revision` | `actor`, `request_id` |
+| `super_persona_publish_humanoit_macro_to_character_document` | `expected_revision` | `actor`, `request_id` |
+| `super_persona_set_character_face_pose` | `expected_revision`, `pose` | `actor`, `request_id` |
+| `super_persona_clear_character_face_pose` | `expected_revision` | `actor`, `request_id` |
+| `super_persona_set_character_rights_ledger` | `expected_revision`, `ledger` | `actor`, `request_id` |
+| `super_persona_clear_character_rights_ledger` | `expected_revision` | `actor`, `request_id` |
+| `super_persona_set_character_authored_groom` | `expected_revision`, `groom` | `actor`, `request_id` |
+| `super_persona_clear_character_authored_groom` | `expected_revision` | `actor`, `request_id` |
+| `super_persona_set_character_garment` | `expected_revision`, `garment` | `actor`, `request_id` |
+| `super_persona_clear_character_garment` | `expected_revision`, `garment_id` | `actor`, `request_id` |
+| `super_persona_set_character_animation_clip` | `expected_revision`, `clip` | `actor`, `request_id` |
+| `super_persona_clear_character_animation_clip` | `expected_revision`, `clip_name` | `actor`, `request_id` |
+| `super_persona_set_identity_sculpt` | `expected_revision`, `sculpt` | `actor`, `request_id` |
+| `super_persona_begin_provider_job_submission` | `expected_revision`, `ledger`, `job_id`, `exact_request` | `actor`, `request_id` |
+| `super_persona_provider_job_status` | `expected_revision` | `job_id` |
+| `super_persona_export_gate_status` | `expected_revision`, `known_license_ids` | — |
+| `super_persona_export_revision_package` | `expected_revision`, `known_license_ids`, `destination` | `character_document_path` |
+| `super_persona_select_character` | `expected_revision` | `character_document_path` |
 | `super_persona_get_selection` | — | — |
 | `super_persona_clear_selection` | — | — |
-| `super_persona_undo` | `path`, `expected_revision` | — |
-| `super_persona_save` | `path` | `expected_revision` |
+| `super_persona_undo` | `expected_revision` | — |
+| `super_persona_save` | — | `expected_revision` |
 
 The 30 command/show/save/undo tools cover all twenty-five current
-`SuperPersonaCommand` variants plus show/save. The other five are
-non-command read/session tools: provider-job status, export-gate status, and
-select/get/clear selection. `SetBodyControls` and `SetCharacterControls` each
+`SuperPersonaCommand` variants plus show/save. The other six are
+non-command read/session/export tools: provider-job status, export-gate
+status, `export_revision_package` package publish, and select/get/clear
+selection. `SetBodyControls` and `SetCharacterControls` each
 have a single-control convenience method and a complete-map method; `undo` is
 the program's linear undo. The Humanoit 29-control macro state is separate
 from the 128-control `body_controls` registry; neither overwrites the other.
@@ -98,9 +102,11 @@ methods return the program's original `CommitReceipt` plus a compact
 
 ### Common parameter rules
 
-- `path`: absolute path to a saved project directory (which must contain
-  `super-persona.project.json`) or a `.json` project file. See path limits
-  below.
+- `path`: optional absolute path to a saved project directory (which must
+  contain `super-persona.project.json`) or a `.json` project file. When
+  omitted, the persistent selection snapshot's canonical `project_path` is the
+  default target; missing both `path` and selection is an invalid-params
+  error. Explicit paths still override selection. See path limits below.
 - `expected_revision`: required non-negative integer for every mutation,
   undo, select and read-only project-status call. It must equal the project
   revision read from disk. A mismatch returns a JSON-RPC `-32602` error whose
@@ -109,7 +115,7 @@ methods return the program's original `CommitReceipt` plus a compact
 - `actor`: optional non-empty string recorded in the receipt/ledger. Defaults
   to `foreplay-harness.mcp`.
 - `request_id`: optional non-empty idempotency key for every command method
-  above (all except show, undo, save and the five status/selection/session
+  above (all except show, undo, save and the six status/selection/export
   tools). Replaying the same command with the same id returns the original
   receipt without creating another revision; reusing an id for a different
   command is rejected. undo, save and the status/selection tools do not accept
@@ -119,6 +125,13 @@ methods return the program's original `CommitReceipt` plus a compact
   `-32602 Invalid params` responses with a deterministic
   `"<method>: <message>"` string. MCP `tools/call` surfaces them as JSON-RPC
   errors in the same way as the existing persona tools.
+
+Every params snippet below shows `path` explicitly, but it is optional via the
+default-target rule above. `super_persona_attach_character_document` remembers
+the canonical `character_document_path` for its project; `select_character`
+stores it in the selection snapshot (and accepts an explicit
+`character_document_path`), so export can use it when omitted. Stale
+`expected_revision` checking is unchanged for default-target calls.
 
 ### `super_persona_show`
 
@@ -720,20 +733,67 @@ Response fields: `success`, `path`, `project_id`, `revision`,
 asset_ids}`), `gate_error`, and `blockers`. Blockers are structured:
 `no_character_document`, `no_rights_ledger`, `unknown_license`,
 `not_redistributable` (with `asset_id` and licence/redistribution detail), or
-a fallback `gate_refused`. This is readiness/publish-gate status only; there
-is no publish-release command or file export tool.
+a fallback `gate_refused`. This is readiness/publish-gate status only; it
+writes nothing. The actual package write is
+`super_persona_export_revision_package` below.
+
+### `super_persona_export_revision_package`
+
+Params:
+
+```json
+{
+  "expected_revision": 16,
+  "known_license_ids": ["LicenseRef-..."],
+  "destination": "/allowed-root/new-package-folder",
+  "character_document_path": "optional /allowed-root/Hero.persona.json"
+}
+```
+
+`path` is optional (selected default target). `destination` names a
+not-yet-existing package folder; its canonical parent must be an allowed root
+(a symlink/`..` escape is rejected before staging). `known_license_ids`
+follows the same strict non-empty string-array rule as
+`super_persona_export_gate_status`. `character_document_path` is optional: when
+omitted the selected snapshot's remembered document path is used (from
+attach/select, persisted in the selection state), otherwise the call errors
+explicitly.
+
+The tool checks `expected_revision` (stale conflict before staging) and then
+calls `SuperPersonaProgram::export_revision_package(&policy, &document_path,
+&destination)` — the real core staged exporter. It writes the self-contained
+package (saved project, embedded CharacterDocument, source GLB and verified
+groom/garment sidecars; the manifest is
+`super-persona.export.json`) and returns:
+
+- `success`
+- `path` / `package_path`: canonical package directory
+- `manifest_path`: `<package>/super-persona.export.json`
+- `project_path`, `character_document_path`, `revision`, `cleared_asset_ids`,
+  `file_count`
+- `manifest`: the full `SuperPersonaExportManifest`
+- `digests`: `canonical_digest`, `editable_digest`, `provenance_digest`,
+  `project_sha256`, `character_document_sha256`,
+  `reference_byte_ledger_sha256`
+
+Project bytes/revision are unchanged by export; a failed gate/stale request
+leaves the destination absent. Existing destination, rights-gate refusal,
+outside-root destination and missing document context are rejected. The core
+`load_revision_package` validation is used in tests to prove self-containment.
 
 ### `super_persona_select_character`
 
-Params: `{ "path": "<abs path>", "expected_revision": 15 }`. Opens the saved
-project, enforces the current revision, requires an attached CharacterDocument
-and snapshots the selected character/revision locator into session state. It
-does not change project bytes or program revision. The selected object records
-`project_path` (canonical project file), `project_id`, `project_revision`,
-`title`, `character_document_revision`,
-`character_source_relative_path`, `character_source_sha256` and
-`character_source_bytes`. A stale revision or missing document rejects before
-changing the prior selection.
+Params: `{ "path": "<abs path>", "expected_revision": 15 }` with optional
+`character_document_path`; `path` may be omitted after a prior selection.
+Opens the saved project, enforces the current revision, requires an attached
+CharacterDocument and snapshots the selected character/revision locator into
+session state. It does not change project bytes or program revision. The
+selected object records `project_path` (canonical project file), `project_id`,
+`project_revision`, `title`, `character_document_revision`,
+`character_source_relative_path`, `character_source_sha256`,
+`character_source_bytes` and optional `character_document_path` (remembered
+by attach or supplied/retained by select). A stale revision or missing
+document rejects before changing the prior selection.
 
 Selection is held in `SuperPersonaMcp` via interior mutability and survives
 subsequent tool calls in the same harness session. When a selection state file
@@ -743,7 +803,10 @@ a `with_allowed_roots` state starts memory-only unless
 `set_selection_state_file` is called), the strict `SuperPersonaSelection` JSON
 object/null is atomically replaced and lazily reloaded by a new state. The
 selection is a snapshot, not an open-program cache: later edits do not
-auto-update its recorded revision; reselect with the current revision.
+auto-update its recorded revision; reselect with the current revision (or
+omit `path` and supply the current `expected_revision`). Omitting `path` on any
+SuperPersona tool uses this snapshot's project target; stale revisions still
+fail before mutation/write.
 
 ### `super_persona_get_selection`
 
@@ -833,9 +896,8 @@ inside the allowed root). A source GLB hash mismatch is rejected before the
 program is applied; tampered documents never reach `apply`.
 
 Not provided by this surface: a generic `super_persona_command` escape hatch,
-an actual publish-release flow or file export (readiness is reported by the
-read-only `super_persona_export_gate_status`; the method-only
-`export_character_document` is not transported), provider transport,
+a higher-level release approval/notice-consent workflow beyond the real staged
+package export (`super_persona_export_revision_package`), provider transport,
 draft/approval transitions or workflow commands beyond the lone
 `BeginProviderJobSubmission` command (status is readable), or a persistent
 open-program session id. All twenty-five current program command variants are
@@ -856,9 +918,11 @@ or character_document is already embedded in the project.
   walking undo stack: a second undo restores the state before the first undo.
   Multi-step history (and any redo affordance) remains a session/Studio
   concern.
-- The export-gate status tool is read-only: no export bytes, publish-release
-  flow, rights notice/consent pack, or provider transport/draft/approval
-  transition beyond `BeginProviderJobSubmission` is provided. Provider job
+- `super_persona_export_gate_status` is read-only; the separate
+  `super_persona_export_revision_package` tool performs the actual staged
+  package write through the existing core exporter. There is still no
+  higher-level release approval/notice-consent pack, provider transport or
+  draft/approval transition beyond `BeginProviderJobSubmission`. Provider job
   status reads the persisted ledger but never calls a provider. All
   twenty-five current typed `SuperPersonaCommand` variants are exposed; the
   method-only `export_character_document` is not a command variant, and an
@@ -879,7 +943,7 @@ or character_document is already embedded in the project.
 
 - `crates/foreplay-harness/src/super_persona_mcp.rs` unit tests: outside-root
   and relative-path rejection, symlink escape rejection, unknown parameter /
-  missing revision rejection, schema coverage for all 35 methods, character
+  missing revision rejection, schema coverage for all 36 methods, character
   document attachment/control/publish/reset/clear lifecycle, character
   document path confinement and tampered-source rejection, typed
   `ReplaceLook` round-trip when the optional reference fixture is present,
@@ -903,7 +967,7 @@ or character_document is already embedded in the project.
   outside-root path.
 - `crates/foreplay-harness/src/rpc.rs`
   `rpc_super_persona_character_document_and_body_lifecycle_tools`: checks all
-  35 advertised tools, attaches a real `.persona.json` via
+  36 advertised tools, attaches a real `.persona.json` via
   `CharacterDocument::open`, edits single and complete character control maps,
   publishes body controls, resets and clears body controls, clears the
   character document, reloads the project, and verifies revision 8.
@@ -933,6 +997,13 @@ or character_document is already embedded in the project.
   command tools, sets/validates/clears an animation clip, rejects invalid
   topology, sets an identity sculpt, submits a provider job via MCP
   `tools/call`, and verifies saved/undo state at revisions 5 and 6.
+- `crates/foreplay-harness/src/super_persona_mcp.rs`
+  `selection_default_target_and_export_revision_package_roundtrip`: selects a
+  character, then exercises show/title/rights/status calls with omitted `path`;
+  proves stale `expected_revision` via selection; exports a self-contained
+  package via the persisted default target, checks path/manifest/digests and
+  `load_revision_package`, and rejects stale, duplicate-destination,
+  outside-root, wrong-licence and missing-document-context exports.
 - `crates/foreplay-harness/src/rpc.rs`
   `rpc_super_persona_status_and_selection_tools`: checks the five new tool
   schemas, reads job/export-gate status, selects a character at a revision,

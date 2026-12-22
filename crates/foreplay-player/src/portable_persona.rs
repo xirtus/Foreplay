@@ -240,6 +240,9 @@ impl PortablePersonaScene {
             let distance = camera_position.distance(placement(node, instance.height).origin);
             let tier = select_lod_tier(distance);
             instance.lod_tier = tier;
+            if let Some(groom) = &mut instance.groom {
+                groom.set_lod_tier(tier);
+            }
             selected.insert(id, tier);
         }
         selected
@@ -635,6 +638,7 @@ fn placement(node: &IrNode, height: f32) -> ActorPlacement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
     use std::{borrow::Cow, fs};
     use super_persona::{CharacterSourceOrigin, CharacterSourceProvenance};
 
@@ -721,6 +725,62 @@ mod tests {
         }
         .to_vec()
         .unwrap()
+    }
+
+    /// Triangle GLB whose only primitive is the authored `head_lod0_mesh`
+    /// scalp expected by the groom path.
+    fn groom_head_triangle() -> Vec<u8> {
+        let bytes = triangle_source();
+        let source = gltf::binary::Glb::from_slice(&bytes).unwrap();
+        let mut json: serde_json::Value = serde_json::from_slice(&source.json).unwrap();
+        json["meshes"][0]["primitives"][0]["extras"] =
+            serde_json::json!({"sourceMeshName": "head_lod0_mesh"});
+        gltf::binary::Glb {
+            header: source.header,
+            json: Cow::Owned(serde_json::to_vec(&json).unwrap()),
+            bin: source.bin,
+        }
+        .to_vec()
+        .unwrap()
+    }
+
+    /// Minimal valid PGBIND01/PGDRAW01 pair with `count` roots and curves over
+    /// the triangle (2-point curves, all sharing the same triangle corners).
+    fn groom_packets(glb: &[u8], count: usize) -> (Vec<u8>, Vec<u8>) {
+        let digest = Sha256::digest(glb);
+        let mut binding = b"PGBIND01".to_vec();
+        binding.extend_from_slice(&digest);
+        binding.extend_from_slice(&3_u32.to_le_bytes());
+        binding.extend_from_slice(&(count as u32).to_le_bytes());
+        for _ in 0..count {
+            for value in [0_u32, 1, 2] {
+                binding.extend_from_slice(&value.to_le_bytes());
+            }
+            for value in [0.5_f32, 0.25, 0.25, 0.0, 0.0, 0.0] {
+                binding.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        let mut curves = b"PGDRAW01".to_vec();
+        curves.extend_from_slice(&digest);
+        curves.extend_from_slice(&(count as u32).to_le_bytes());
+        curves.extend_from_slice(&3_u32.to_le_bytes());
+        for source in 0..count {
+            curves.extend_from_slice(&(source as u32).to_le_bytes());
+            curves.extend_from_slice(&2_u32.to_le_bytes());
+            for value in [0_u32, 1, 2] {
+                curves.extend_from_slice(&value.to_le_bytes());
+            }
+            for value in [0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+                curves.extend_from_slice(&value.to_le_bytes());
+            }
+            for value in [0.2_f32, 0.3, 0.4] {
+                curves.extend_from_slice(&value.to_le_bytes());
+            }
+            for value in [0.0_f32, 0.0, 0.0, 0.00003, 0.0, 0.0, 0.08, 0.00002] {
+                curves.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        (binding, curves)
     }
 
     #[test]
@@ -1492,6 +1552,111 @@ mod tests {
         // No alternate LOD draw set is authored: all tiers bind the same
         // geometry and cloth playback, so the transition introduces no pop.
         assert!(geometry.windows(2).all(|pair| pair[0] == pair[1]));
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn portable_persona_lod_tiers_reduce_authored_groom_cost_and_restore_on_hero() {
+        const CURVES: usize = 16;
+        let root = std::env::temp_dir().join(format!(
+            "player-persona-groom-lod-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let draft = root.join("draft");
+        fs::create_dir_all(draft.join("Characters")).unwrap();
+        let document_path = draft.join("Characters/Hero.persona.json");
+        let glb_path = draft.join("Characters/Hero.glb");
+        let glb = groom_head_triangle();
+        fs::write(&glb_path, &glb).unwrap();
+
+        let document = CharacterDocument::create(
+            &document_path,
+            &glb_path,
+            CharacterSourceProvenance {
+                origin: CharacterSourceOrigin::Local,
+                label: "groom lod fixture".into(),
+            },
+        )
+        .unwrap();
+        let (binding, curves) = groom_packets(&glb, CURVES);
+        let binding_path = draft.join("Characters/Hair.pgbind");
+        let curves_path = draft.join("Characters/Hair.pgdraw");
+        fs::write(&binding_path, &binding).unwrap();
+        fs::write(&curves_path, &curves).unwrap();
+        let receipt = document
+            .validated_authored_groom(&document_path, &binding_path, &curves_path)
+            .unwrap();
+        let revised = document
+            .with_revised_authored_groom(Some(receipt))
+            .unwrap();
+        assert_eq!(revised.revision(), 1);
+        fs::write(
+            &document_path,
+            serde_json::to_vec_pretty(&revised).unwrap(),
+        )
+        .unwrap();
+
+        let id = NodeId::new(1, 1).unwrap();
+        let mut actor = crate::runtime::create_ir_node(id, "Actor", "MeshInstance3D");
+        actor.properties.insert(
+            "persona_document".into(),
+            IrValue::String("Characters/Hero.persona.json".into()),
+        );
+        actor
+            .properties
+            .insert("persona_document_revision".into(), IrValue::I64(1));
+        let mut scene = IrScene::new("Portable groom LOD fixture");
+        scene.nodes.insert(id, actor);
+        fs::write(draft.join("Cast.fscn"), scene.to_fscn_string()).unwrap();
+        let path = draft.join("Cast.fscn");
+        let read = IrScene::from_fscn_str(&fs::read_to_string(&path).unwrap()).unwrap();
+
+        let mut staged = PortablePersonaScene::load(&path, &read).unwrap();
+        let instance = &staged.instances()[&id];
+        assert_eq!(instance.authored_groom_counts(), Some((CURVES, CURVES)));
+        assert_eq!(instance.authored_groom_rendered_curves(), Some(CURVES));
+
+        let node = &read.nodes[&id];
+        let origin = placement(node, instance.height).origin;
+        let segment_count = |scene: &PortablePersonaScene| {
+            let drawn: Vec<_> = scene.draws(node, 0.0).unwrap().map(|draw| draw.item).collect();
+            scene
+                .groom_draw(node, &drawn)
+                .unwrap()
+                .unwrap()
+                .segment_count()
+        };
+        // Hero at 0 m: full authored curve count.
+        staged.update_lod_tiers(&read, origin);
+        assert_eq!(staged.instances()[&id].lod_tier, PersonaLodTier::HeroLod0);
+        assert_eq!(staged.instances()[&id].authored_groom_rendered_curves(), Some(CURVES));
+        assert_eq!(segment_count(&staged), CURVES);
+
+        // Near 6 m → 8 curves, Crowd 18 m → 4, Impostor 45 m → 0 strands sent.
+        for (distance, tier, budget, segments) in [
+            (6.0_f32, PersonaLodTier::NearLod1, CURVES / 2, CURVES / 2),
+            (18.0, PersonaLodTier::CrowdLod2, CURVES / 4, CURVES / 4),
+            (45.0, PersonaLodTier::ImpostorLod3, 0, 0),
+        ] {
+            staged.update_lod_tiers(&read, origin + Vec3::Z * distance);
+            let instance = &staged.instances()[&id];
+            assert_eq!(instance.lod_tier, tier);
+            assert_eq!(instance.authored_groom_rendered_curves(), Some(budget));
+            assert_eq!(segment_count(&staged), segments, "tier {tier:?}");
+            // Loaded character state is unchanged apart from the intended
+            // groom budget; the groom source counts and draw sources survive.
+            assert_eq!(instance.authored_groom_counts(), Some((CURVES, CURVES)));
+            assert_eq!(instance.revision, 1);
+        }
+        // Returning to Hero restores the full budget (cache invalidated both ways).
+        staged.update_lod_tiers(&read, origin);
+        assert_eq!(staged.instances()[&id].authored_groom_rendered_curves(), Some(CURVES));
+        assert_eq!(segment_count(&staged), CURVES);
 
         fs::remove_dir_all(root).unwrap();
     }

@@ -35,8 +35,8 @@ use super_persona::program_cli::{
 };
 use super_persona::{
     CharacterDocument, CommitReceipt, RedistributionClass, RightsPolicy,
-    SUPER_PERSONA_PROJECT_FILE, SuperPersonaChange, SuperPersonaCommand, SuperPersonaError,
-    SuperPersonaProgram,
+    SUPER_PERSONA_EXPORT_MANIFEST_FILE, SUPER_PERSONA_PROJECT_FILE, SuperPersonaChange,
+    SuperPersonaCommand, SuperPersonaError, SuperPersonaProgram,
 };
 
 /// Default actor recorded in revision receipts when a request omits `actor`.
@@ -75,10 +75,19 @@ pub struct SuperPersonaSelection {
     pub character_source_relative_path: String,
     pub character_source_sha256: String,
     pub character_source_bytes: u64,
+    /// Absolute path to the source `.persona.json` file remembered from
+    /// attach/select; used as the default document-folder context for export
+    /// package verification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_document_path: Option<String>,
 }
 
 impl SuperPersonaSelection {
-    fn from_program(path: &Path, program: &SuperPersonaProgram) -> Result<Self, String> {
+    fn from_program(
+        path: &Path,
+        program: &SuperPersonaProgram,
+        character_document_path: Option<String>,
+    ) -> Result<Self, String> {
         let document = program.character_document().ok_or_else(|| {
             "cannot select a character: no character document is attached".to_string()
         })?;
@@ -95,11 +104,12 @@ impl SuperPersonaSelection {
             character_source_relative_path: source.relative_path.clone(),
             character_source_sha256: source.sha256.clone(),
             character_source_bytes: source.bytes,
+            character_document_path,
         })
     }
 }
 
-const METHODS: [&str; 35] = [
+const METHODS: [&str; 36] = [
     "super_persona_show",
     "super_persona_set_title",
     "super_persona_replace_look",
@@ -130,6 +140,7 @@ const METHODS: [&str; 35] = [
     "super_persona_begin_provider_job_submission",
     "super_persona_provider_job_status",
     "super_persona_export_gate_status",
+    "super_persona_export_revision_package",
     "super_persona_select_character",
     "super_persona_get_selection",
     "super_persona_clear_selection",
@@ -147,6 +158,10 @@ pub struct SuperPersonaMcp {
     allowed_roots: Vec<PathBuf>,
     selection: RefCell<Option<SuperPersonaSelection>>,
     selection_state_path: Option<PathBuf>,
+    /// Per-project document-folder context remembered from a successful
+    /// attach in this state. This is never a program cache; it only records
+    /// the file path for sidecar/export context.
+    character_document_paths: RefCell<BTreeMap<String, String>>,
 }
 
 impl SuperPersonaMcp {
@@ -166,7 +181,23 @@ impl SuperPersonaMcp {
             allowed_roots: roots,
             selection: RefCell::new(None),
             selection_state_path: None,
+            character_document_paths: RefCell::new(BTreeMap::new()),
         }
+    }
+
+    fn remember_character_document_path(&self, project_path: &Path, document_path: &Path) {
+        if let (Some(project), Some(document)) = (project_path.to_str(), document_path.to_str()) {
+            self.character_document_paths
+                .borrow_mut()
+                .insert(project.to_string(), document.to_string());
+        }
+    }
+
+    fn remembered_character_document_path(&self, project_path: &str) -> Option<String> {
+        self.character_document_paths
+            .borrow()
+            .get(project_path)
+            .cloned()
     }
 
     /// Configures the JSON file used to persist selection/revision state.
@@ -198,6 +229,56 @@ impl SuperPersonaMcp {
     #[must_use]
     pub fn selection_state_file(&self) -> Option<&Path> {
         self.selection_state_path.as_deref()
+    }
+
+    /// Resolves the destination of a not-yet-existing export package under an
+    /// allowed root. The existing parent is canonicalized so symlink/`..`
+    /// escapes are rejected before the core exporter stages any files.
+    fn resolve_export_destination(&self, method: &str, raw: &str) -> Result<PathBuf, String> {
+        if raw.trim().is_empty() {
+            return Err(format!("{method}: 'destination' must not be empty"));
+        }
+        let input = Path::new(raw);
+        if !input.is_absolute() {
+            return Err(format!(
+                "{method}: export destination '{raw}' must be an absolute path"
+            ));
+        }
+        let parent = input
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .ok_or_else(|| format!("{method}: export destination '{raw}' has no parent folder"))?;
+        let canonical_parent = fs::canonicalize(parent).map_err(|error| {
+            format!(
+                "{method}: cannot resolve export destination parent '{}': {error}",
+                parent.display()
+            )
+        })?;
+        if !self.is_within_allowed_roots(&canonical_parent) {
+            return Err(format!(
+                "{method}: export destination '{}' is outside the allowed Super Persona roots",
+                canonical_parent.display()
+            ));
+        }
+        let file_name = input
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| {
+                format!("{method}: export destination '{raw}' must have a UTF-8 folder name")
+            })?;
+        if file_name.is_empty() || file_name == "." || file_name == ".." {
+            return Err(format!(
+                "{method}: export destination '{raw}' has an invalid folder name"
+            ));
+        }
+        let destination = canonical_parent.join(file_name);
+        if destination.exists() {
+            return Err(format!(
+                "{method}: export destination already exists: {}",
+                destination.display()
+            ));
+        }
+        Ok(destination)
     }
 
     fn load_selection(&self, method: &str) -> Result<Option<SuperPersonaSelection>, String> {
@@ -419,6 +500,7 @@ impl Default for SuperPersonaMcp {
             allowed_roots: vec![default_allowed_root()],
             selection: RefCell::new(None),
             selection_state_path: Some(selection_state_path),
+            character_document_paths: RefCell::new(BTreeMap::new()),
         };
         if let Some(raw) = std::env::var_os(ALLOWED_ROOTS_ENV) {
             for root in std::env::split_paths(&raw) {
@@ -448,7 +530,7 @@ pub fn schemas() -> Vec<Value> {
     let path = json!({
         "type": "string",
         "minLength": 1,
-        "description": "Absolute path to a saved Super Persona project directory (containing super-persona.project.json) or .json project file inside an allowed root."
+        "description": "Optional absolute path to a saved Super Persona project directory (containing super-persona.project.json) or .json project file inside an allowed root. When omitted, the selected character/revision snapshot's project_path is the default target."
     });
     let expected_revision = json!({
         "type": "integer",
@@ -474,7 +556,7 @@ pub fn schemas() -> Vec<Value> {
         }
         properties.insert("actor".to_string(), actor.clone());
         properties.insert("request_id".to_string(), request_id.clone());
-        let mut required = vec!["path", "expected_revision"];
+        let mut required = vec!["expected_revision"];
         required.extend_from_slice(extra_required);
         json!({
             "type": "object",
@@ -490,7 +572,7 @@ pub fn schemas() -> Vec<Value> {
         if let Value::Object(extra_properties) = extra {
             properties.extend(extra_properties);
         }
-        let mut required = vec!["path", "expected_revision"];
+        let mut required = vec!["expected_revision"];
         required.extend_from_slice(extra_required);
         json!({
             "type": "object",
@@ -774,7 +856,36 @@ pub fn schemas() -> Vec<Value> {
         }),
         &["known_license_ids"],
     );
-    let select_character_schema = read_status(json!({}), &[]);
+    let select_character_schema = read_status(
+        json!({
+            "character_document_path": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Optional absolute .persona.json path supplying the document-folder context. When omitted, the path remembered by attach or the previous selection is reused and kept in the selection snapshot."
+            }
+        }),
+        &[],
+    );
+    let export_revision_package_schema = read_status(
+        json!({
+            "known_license_ids": {
+                "type": "array",
+                "items": {"type": "string", "minLength": 1},
+                "description": "The licence ids the caller recognises for redistributable export. The rights gate must accept every ledger record."
+            },
+            "destination": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Absolute path for the new self-contained export package folder, whose existing parent must be inside an allowed Super Persona root. The destination must not exist."
+            },
+            "character_document_path": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Optional absolute .persona.json path giving document-folder context for the source GLB, groom, garment and animation sidecars. When omitted, the selected snapshot's remembered character_document_path is used."
+            }
+        }),
+        &["known_license_ids", "destination"],
+    );
     let selection_schema = json!({
         "type": "object",
         "properties": {},
@@ -788,7 +899,6 @@ pub fn schemas() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {"path": path.clone()},
-                "required": ["path"],
                 "additionalProperties": false
             },
             "annotations": {"readOnlyHint": true}
@@ -941,6 +1051,11 @@ pub fn schemas() -> Vec<Value> {
             "annotations": {"readOnlyHint": true}
         }),
         json!({
+            "name": "super_persona_export_revision_package",
+            "description": "Real publish/export flow: after checking expected_revision and the rights gate, call SuperPersonaProgram::export_revision_package to write a new self-contained package folder via the core staged exporter. Returns the package path, manifest, manifest path and digests; project bytes are unchanged.",
+            "inputSchema": export_revision_package_schema
+        }),
+        json!({
             "name": "super_persona_select_character",
             "description": "Select and persist the project's attached character/revision snapshot in this harness session (optionally JSON-file-backed), after checking expected_revision. Does not mutate the SuperPersonaProgram or its project bytes.",
             "inputSchema": select_character_schema
@@ -965,7 +1080,7 @@ pub fn schemas() -> Vec<Value> {
                     "path": path.clone(),
                     "expected_revision": expected_revision.clone()
                 },
-                "required": ["path", "expected_revision"],
+                "required": ["expected_revision"],
                 "additionalProperties": false
             }
         }),
@@ -978,7 +1093,6 @@ pub fn schemas() -> Vec<Value> {
                     "path": path,
                     "expected_revision": expected_revision
                 },
-                "required": ["path"],
                 "additionalProperties": false
             }
         }),
@@ -990,6 +1104,71 @@ fn allow_keys(method: &str, object: &Map<String, Value>, allowed: &[&str]) -> Re
         return Err(format!("{method}: unknown parameter '{key}'"));
     }
     Ok(())
+}
+
+fn required_known_license_ids(
+    method: &str,
+    object: &Map<String, Value>,
+) -> Result<Vec<String>, String> {
+    match object.get("known_license_ids") {
+        None => Err(format!("{method}: missing 'known_license_ids'")),
+        Some(Value::Array(items)) => {
+            let mut ids = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(id) = item.as_str() else {
+                    return Err(format!(
+                        "{method}: 'known_license_ids' items must be strings"
+                    ));
+                };
+                if id.is_empty() {
+                    return Err(format!(
+                        "{method}: 'known_license_ids' items must not be empty"
+                    ));
+                }
+                ids.push(id.to_string());
+            }
+            Ok(ids)
+        }
+        Some(_) => Err(format!("{method}: 'known_license_ids' must be an array")),
+    }
+}
+
+/// Returns the explicit `path` when supplied, otherwise the persistent
+/// selected character/revision snapshot's project path. Missing path and
+/// missing selection are a deterministic invalid-params error.
+fn optional_target_path(
+    state: &SuperPersonaMcp,
+    method: &str,
+    object: &Map<String, Value>,
+) -> Result<String, String> {
+    match object.get("path") {
+        Some(Value::String(path)) if !path.is_empty() => Ok(path.clone()),
+        Some(Value::String(_)) => Err(format!("{method}: 'path' must not be empty")),
+        Some(_) => Err(format!("{method}: 'path' must be a string")),
+        None => state
+            .load_selection(method)?
+            .map(|selection| selection.project_path)
+            .ok_or_else(|| format!("{method}: missing 'path' and no character is selected")),
+    }
+}
+
+fn optional_character_document_path(
+    state: &SuperPersonaMcp,
+    method: &str,
+    object: &Map<String, Value>,
+) -> Result<Option<PathBuf>, String> {
+    match object.get("character_document_path") {
+        None => Ok(None),
+        Some(Value::String(value)) if !value.is_empty() => {
+            Ok(Some(state.resolve_character_document_path(method, value)?))
+        }
+        Some(Value::String(_)) => Err(format!(
+            "{method}: 'character_document_path' must not be empty"
+        )),
+        Some(_) => Err(format!(
+            "{method}: 'character_document_path' must be a string"
+        )),
+    }
 }
 
 fn required_string(
@@ -1202,7 +1381,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
     match method {
         "super_persona_show" => {
             allow_keys(method, object, &["path"])?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let path = state.resolve_project_file(method, &raw_path)?;
             let program =
                 SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
@@ -1214,7 +1393,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "title", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let title = required_string(method, object, "title")?;
             let actor = optional_actor(method, object)?;
@@ -1241,7 +1420,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "look", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let look_value = object
                 .get("look")
@@ -1276,7 +1455,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                     "request_id",
                 ],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let control = required_string(method, object, "control")?;
             let spec = BodyControlRegistry::lookup(&control).ok_or_else(|| {
@@ -1346,7 +1525,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                     "request_id",
                 ],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let controls_value = object
                 .get("controls")
@@ -1377,7 +1556,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let actor = optional_actor(method, object)?;
             let request_id = optional_request_id(method, object)?;
@@ -1400,7 +1579,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let actor = optional_actor(method, object)?;
             let request_id = optional_request_id(method, object)?;
@@ -1429,7 +1608,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                     "request_id",
                 ],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let raw_document_path = required_string(method, object, "character_document_path")?;
             let actor = optional_actor(method, object)?;
@@ -1441,7 +1620,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
             let path = state.resolve_project_file(method, &raw_path)?;
             let mut program =
                 SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
+            let outcome = apply_and_save(
                 method,
                 &path,
                 &mut program,
@@ -1449,7 +1628,9 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 SuperPersonaCommand::AttachCharacterDocument { document },
                 &actor,
                 request_id.as_deref(),
-            )
+            )?;
+            state.remember_character_document_path(&path, &document_path);
+            Ok(outcome)
         }
         "super_persona_set_character_control" => {
             allow_keys(
@@ -1464,7 +1645,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                     "request_id",
                 ],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let control = required_string(method, object, "control")?;
             let number = object
@@ -1529,7 +1710,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                     "request_id",
                 ],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let controls_value = object
                 .get("controls")
@@ -1562,7 +1743,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let actor = optional_actor(method, object)?;
             let request_id = optional_request_id(method, object)?;
@@ -1585,7 +1766,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let actor = optional_actor(method, object)?;
             let request_id = optional_request_id(method, object)?;
@@ -1610,7 +1791,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "state", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let state_value = object
                 .get("state")
@@ -1638,7 +1819,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let actor = optional_actor(method, object)?;
             let request_id = optional_request_id(method, object)?;
@@ -1661,7 +1842,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let actor = optional_actor(method, object)?;
             let request_id = optional_request_id(method, object)?;
@@ -1684,7 +1865,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let actor = optional_actor(method, object)?;
             let request_id = optional_request_id(method, object)?;
@@ -1709,7 +1890,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "pose", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let pose_value = object
                 .get("pose")
@@ -1740,7 +1921,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let actor = optional_actor(method, object)?;
             let request_id = optional_request_id(method, object)?;
@@ -1763,7 +1944,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "ledger", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let ledger_value = object
                 .get("ledger")
@@ -1791,7 +1972,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let actor = optional_actor(method, object)?;
             let request_id = optional_request_id(method, object)?;
@@ -1814,7 +1995,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "groom", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let groom_value = object
                 .get("groom")
@@ -1842,7 +2023,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let actor = optional_actor(method, object)?;
             let request_id = optional_request_id(method, object)?;
@@ -1871,7 +2052,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                     "request_id",
                 ],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let garment_value = object
                 .get("garment")
@@ -1905,7 +2086,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                     "request_id",
                 ],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let garment_id = required_string(method, object, "garment_id")?;
             let actor = optional_actor(method, object)?;
@@ -1929,7 +2110,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "clip", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let clip_value = object
                 .get("clip")
@@ -1963,7 +2144,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                     "request_id",
                 ],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let clip_name = required_string(method, object, "clip_name")?;
             let actor = optional_actor(method, object)?;
@@ -1987,7 +2168,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "sculpt", "actor", "request_id"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let sculpt_value = object
                 .get("sculpt")
@@ -2023,7 +2204,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                     "request_id",
                 ],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let ledger_value = object
                 .get("ledger")
@@ -2057,7 +2238,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
         }
         "super_persona_provider_job_status" => {
             allow_keys(method, object, &["path", "expected_revision", "job_id"])?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let job_id = match object.get("job_id") {
                 None | Some(Value::Null) => None,
@@ -2109,31 +2290,9 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 object,
                 &["path", "expected_revision", "known_license_ids"],
             )?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
-            let known_license_ids = match object.get("known_license_ids") {
-                None => return Err(format!("{method}: missing 'known_license_ids'")),
-                Some(Value::Array(items)) => {
-                    let mut ids = Vec::with_capacity(items.len());
-                    for item in items {
-                        let Some(id) = item.as_str() else {
-                            return Err(format!(
-                                "{method}: 'known_license_ids' items must be strings"
-                            ));
-                        };
-                        if id.is_empty() {
-                            return Err(format!(
-                                "{method}: 'known_license_ids' items must not be empty"
-                            ));
-                        }
-                        ids.push(id.to_string());
-                    }
-                    ids
-                }
-                Some(_) => {
-                    return Err(format!("{method}: 'known_license_ids' must be an array"));
-                }
-            };
+            let known_license_ids = required_known_license_ids(method, object)?;
             let path = state.resolve_project_file(method, &raw_path)?;
             let program =
                 SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
@@ -2144,16 +2303,132 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 &known_license_ids,
             ))
         }
-        "super_persona_select_character" => {
-            allow_keys(method, object, &["path", "expected_revision"])?;
-            let raw_path = required_string(method, object, "path")?;
+        "super_persona_export_revision_package" => {
+            allow_keys(
+                method,
+                object,
+                &[
+                    "path",
+                    "expected_revision",
+                    "known_license_ids",
+                    "destination",
+                    "character_document_path",
+                ],
+            )?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
+            let known_license_ids = required_known_license_ids(method, object)?;
+            let raw_destination = required_string(method, object, "destination")?;
+            let explicit_document_path = optional_character_document_path(state, method, object)?;
             let path = state.resolve_project_file(method, &raw_path)?;
+            let previous_selection = state.load_selection(method)?;
             let program =
                 SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
             check_expected_revision(method, &program, expected)?;
-            let selection = SuperPersonaSelection::from_program(&path, &program)
+            let path_text = path
+                .to_str()
+                .ok_or_else(|| format!("{method}: project path is not valid UTF-8"))?
+                .to_string();
+            let document_path = match explicit_document_path {
+                Some(document_path) => document_path,
+                None => {
+                    let remembered = state
+                        .remembered_character_document_path(&path_text)
+                        .or_else(|| {
+                            previous_selection
+                                .as_ref()
+                                .filter(|previous| previous.project_path == path_text)
+                                .and_then(|previous| previous.character_document_path.clone())
+                        })
+                        .ok_or_else(|| {
+                            format!(
+                                "{method}: no character_document_path was supplied and the selection has no remembered document path"
+                            )
+                        })?;
+                    state.resolve_character_document_path(method, &remembered)?
+                }
+            };
+            let destination = state.resolve_export_destination(method, &raw_destination)?;
+            let policy = RightsPolicy::new(known_license_ids.iter().cloned());
+            let manifest = program
+                .export_revision_package(&policy, &document_path, &destination)
                 .map_err(|error| format!("{method}: {error}"))?;
+            let manifest_path = destination.join(SUPER_PERSONA_EXPORT_MANIFEST_FILE);
+            let digests = json!({
+                "canonical_digest": &manifest.canonical_digest,
+                "editable_digest": &manifest.editable_digest,
+                "provenance_digest": &manifest.provenance_digest,
+                "project_sha256": &manifest.project_sha256,
+                "character_document_sha256": &manifest.character_document_sha256,
+                "reference_byte_ledger_sha256": &manifest.reference_byte_ledger_sha256,
+            });
+            let manifest_json = serde_json::to_value(&manifest)
+                .map_err(|error| format!("{method}: cannot encode export manifest: {error}"))?;
+            Ok(json!({
+                "success": true,
+                "path": destination.display().to_string(),
+                "package_path": destination.display().to_string(),
+                "manifest_path": manifest_path.display().to_string(),
+                "project_path": path.display().to_string(),
+                "character_document_path": document_path.display().to_string(),
+                "revision": manifest.revision,
+                "cleared_asset_ids": &manifest.cleared_asset_ids,
+                "file_count": manifest.files.len(),
+                "digests": digests,
+                "manifest": manifest_json,
+            }))
+        }
+        "super_persona_select_character" => {
+            allow_keys(
+                method,
+                object,
+                &["path", "expected_revision", "character_document_path"],
+            )?;
+            let raw_path = optional_target_path(state, method, object)?;
+            let expected = required_revision(method, object)?;
+            let path = state.resolve_project_file(method, &raw_path)?;
+            let previous_selection = state.load_selection(method)?;
+            let program =
+                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+            check_expected_revision(method, &program, expected)?;
+            let path_text = path
+                .to_str()
+                .ok_or_else(|| format!("{method}: project path is not valid UTF-8"))?
+                .to_string();
+            let explicit_document_path = optional_character_document_path(state, method, object)?;
+            if let Some(document_path) = &explicit_document_path {
+                let loaded = CharacterDocument::open(document_path)
+                    .map_err(|error| format!("{method}: {error}"))?;
+                let selected = program
+                    .character_document()
+                    .expect("character document presence checked above");
+                if loaded.source().sha256 != selected.source().sha256
+                    || loaded.source().relative_path != selected.source().relative_path
+                {
+                    return Err(format!(
+                        "{method}: character document source does not match the selected program document"
+                    ));
+                }
+            }
+            let character_document_path = match explicit_document_path {
+                Some(document_path) => Some(document_path),
+                None => state
+                    .remembered_character_document_path(&path_text)
+                    .or_else(|| {
+                        previous_selection
+                            .as_ref()
+                            .filter(|previous| previous.project_path == path_text)
+                            .and_then(|previous| previous.character_document_path.clone())
+                    })
+                    .map(PathBuf::from),
+            };
+            let selection = SuperPersonaSelection::from_program(
+                &path,
+                &program,
+                character_document_path
+                    .and_then(|document_path| document_path.to_str().map(str::to_string)),
+            )
+            .map_err(|error| format!("{method}: {error}"))?;
             state.persist_selection(method, Some(selection.clone()))?;
             Ok(json!({
                 "success": true,
@@ -2182,7 +2457,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
         }
         "super_persona_undo" => {
             allow_keys(method, object, &["path", "expected_revision"])?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let expected = required_revision(method, object)?;
             let path = state.resolve_project_file(method, &raw_path)?;
             let mut program =
@@ -2197,7 +2472,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
         }
         "super_persona_save" => {
             allow_keys(method, object, &["path", "expected_revision"])?;
-            let raw_path = required_string(method, object, "path")?;
+            let raw_path = optional_target_path(state, method, object)?;
             let path = state.resolve_project_file(method, &raw_path)?;
             let program =
                 SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
@@ -4608,7 +4883,307 @@ mod tests {
         }
         for schema in schemas() {
             assert_eq!(schema["inputSchema"]["type"], "object", "{schema}");
+            if schema["inputSchema"]["properties"].get("path").is_some() {
+                assert!(
+                    !schema["inputSchema"]["required"]
+                        .as_array()
+                        .is_some_and(|required| required.iter().any(|item| item == "path")),
+                    "path must be optional in {}",
+                    schema["name"]
+                );
+            }
         }
         assert!(!is_method("persona_command"));
+    }
+    #[test]
+    fn selection_default_target_and_export_revision_package_roundtrip() {
+        let allowed = temp_dir("default_target_export");
+        let project_dir = allowed.join("project");
+        fs::create_dir_all(&project_dir).expect("project dir");
+        SuperPersonaProgram::new_project("Default target export")
+            .expect("new project")
+            .save(&project_dir)
+            .expect("save project");
+        let project_file = project_dir.join(super_persona::SUPER_PERSONA_PROJECT_FILE);
+        let document_path = character_fixture(&allowed);
+        let selection_file = allowed.join("session/selection.json");
+        let mut state = SuperPersonaMcp::with_allowed_roots(vec![allowed.clone()]);
+        state
+            .set_selection_state_file(&selection_file)
+            .expect("selection state file");
+        let path = project_dir.display().to_string();
+        let document_text = document_path.display().to_string();
+
+        let attached = dispatch(
+            &state,
+            "super_persona_attach_character_document",
+            &json!({
+                "path": path,
+                "expected_revision": 0,
+                "character_document_path": document_text
+            }),
+        )
+        .expect("attach document");
+        assert_eq!(attached["receipt"]["new_revision"], 1);
+        let selected = dispatch(
+            &state,
+            "super_persona_select_character",
+            &json!({"path": path, "expected_revision": 1}),
+        )
+        .expect("select character");
+        assert_eq!(
+            selected["selection"]["character_document_path"],
+            fs::canonicalize(&document_path)
+                .unwrap()
+                .display()
+                .to_string()
+        );
+
+        let shown = dispatch(&state, "super_persona_show", &json!({}))
+            .expect("show selected default target");
+        assert_eq!(shown["program"]["revision"], 1);
+        assert_eq!(
+            shown["path"],
+            fs::canonicalize(&project_file)
+                .unwrap()
+                .display()
+                .to_string()
+        );
+        let no_path_selected = dispatch(&state, "super_persona_set_title", &json!({}))
+            .expect_err("expected_revision is still required");
+        assert!(
+            no_path_selected.contains("missing 'expected_revision'"),
+            "{no_path_selected}"
+        );
+        let retitled = dispatch(
+            &state,
+            "super_persona_set_title",
+            &json!({"expected_revision": 1, "title": "Selected default path title"}),
+        )
+        .expect("mutate through selected default target");
+        assert_eq!(retitled["receipt"]["new_revision"], 2);
+        assert_eq!(retitled["program"]["title"], "Selected default path title");
+
+        let stale_default = dispatch(
+            &state,
+            "super_persona_set_title",
+            &json!({"expected_revision": 1, "title": "Stale via selection"}),
+        )
+        .expect_err("stale revision via selection must fail");
+        assert!(
+            stale_default.contains("stale revision: expected 1, actual 2"),
+            "{stale_default}"
+        );
+        let current_show =
+            dispatch(&state, "super_persona_show", &json!({})).expect("show after stale failure");
+        assert_eq!(current_show["program"]["revision"], 2);
+        assert_eq!(
+            current_show["program"]["title"],
+            "Selected default path title"
+        );
+
+        let reselected = dispatch(
+            &state,
+            "super_persona_select_character",
+            &json!({"expected_revision": 2}),
+        )
+        .expect("reselect default target without path");
+        assert_eq!(reselected["selection"]["project_revision"], 2);
+        assert!(reselected["selection"]["character_document_path"].is_string());
+
+        let mut rights = RightsLedger::new();
+        rights.insert(RightsRecord::new(
+            "assets/hero.glb",
+            "MPL-2.0",
+            RedistributionClass::Redistributable,
+        ));
+        let rights_set = dispatch(
+            &state,
+            "super_persona_set_character_rights_ledger",
+            &json!({
+                "expected_revision": 2,
+                "ledger": serde_json::to_value(&rights).expect("serialize rights")
+            }),
+        )
+        .expect("set rights through selection");
+        assert_eq!(rights_set["receipt"]["new_revision"], 3);
+        let no_path_status = dispatch(
+            &state,
+            "super_persona_provider_job_status",
+            &json!({"expected_revision": 3}),
+        )
+        .expect("provider status through selection");
+        assert_eq!(no_path_status["revision"], 3);
+        let gate_status = dispatch(
+            &state,
+            "super_persona_export_gate_status",
+            &json!({"expected_revision": 3, "known_license_ids": ["MPL-2.0"]}),
+        )
+        .expect("gate status through selection");
+        assert_eq!(gate_status["allowed"], true);
+
+        let package_bytes_before = fs::read(&project_file).expect("project bytes before export");
+        let export_destination = fs::canonicalize(&allowed)
+            .expect("canonical allowed root")
+            .join("exported package");
+        let exported = dispatch(
+            &state,
+            "super_persona_export_revision_package",
+            &json!({
+                "expected_revision": 3,
+                "known_license_ids": ["MPL-2.0"],
+                "destination": export_destination.display().to_string()
+            }),
+        )
+        .expect("export package through selected default target");
+        assert_eq!(exported["success"], true);
+        assert_eq!(exported["path"], export_destination.display().to_string());
+        assert_eq!(
+            exported["manifest_path"],
+            export_destination
+                .join(super_persona::SUPER_PERSONA_EXPORT_MANIFEST_FILE)
+                .display()
+                .to_string()
+        );
+        assert_eq!(
+            exported["manifest"]["schema"],
+            super_persona::SUPER_PERSONA_EXPORT_PACKAGE_SCHEMA
+        );
+        assert_eq!(exported["manifest"]["revision"], 3);
+        assert_eq!(
+            exported["manifest"]["project_id"],
+            exported["manifest"]["project_id"]
+        );
+        assert_eq!(exported["revision"], 3);
+        assert_eq!(exported["cleared_asset_ids"], json!(["assets/hero.glb"]));
+        assert!(exported["file_count"].as_u64().unwrap() >= 3);
+        for digest in [
+            "canonical_digest",
+            "editable_digest",
+            "provenance_digest",
+            "project_sha256",
+            "character_document_sha256",
+            "reference_byte_ledger_sha256",
+        ] {
+            assert_eq!(
+                exported["digests"][digest].as_str().unwrap().len(),
+                64,
+                "digest {digest}"
+            );
+        }
+        assert!(
+            export_destination
+                .join("super-persona.export.json")
+                .is_file()
+        );
+        assert_eq!(
+            fs::read(&project_file).expect("project bytes after export"),
+            package_bytes_before
+        );
+        let loaded = super_persona::load_revision_package(&export_destination)
+            .expect("exported package loads self-contained");
+        assert_eq!(loaded.manifest.revision, 3);
+        assert_eq!(
+            loaded.manifest.project_id,
+            exported["manifest"]["project_id"].as_str().unwrap()
+        );
+
+        let before_stale_export =
+            fs::read(&project_file).expect("project bytes before stale export");
+        let stale_export = dispatch(
+            &state,
+            "super_persona_export_revision_package",
+            &json!({
+                "expected_revision": 2,
+                "known_license_ids": ["MPL-2.0"],
+                "destination": allowed.join("stale-export").display().to_string()
+            }),
+        )
+        .expect_err("stale export must fail before staging");
+        assert!(stale_export.contains("stale revision: expected 2, actual 3"));
+        assert!(!allowed.join("stale-export").exists());
+        let duplicate_export = dispatch(
+            &state,
+            "super_persona_export_revision_package",
+            &json!({
+                "expected_revision": 3,
+                "known_license_ids": ["MPL-2.0"],
+                "destination": export_destination.display().to_string()
+            }),
+        )
+        .expect_err("existing export destination must fail");
+        assert!(
+            duplicate_export.contains("already exists"),
+            "{duplicate_export}"
+        );
+        let outside_destination = allowed
+            .parent()
+            .expect("allowed root parent")
+            .join(format!("foreplay-outside-export-{}", std::process::id()));
+        let outside_export = dispatch(
+            &state,
+            "super_persona_export_revision_package",
+            &json!({
+                "expected_revision": 3,
+                "known_license_ids": ["MPL-2.0"],
+                "destination": outside_destination.display().to_string()
+            }),
+        )
+        .expect_err("outside-root export destination must fail");
+        assert!(
+            outside_export.contains("outside the allowed Super Persona roots"),
+            "{outside_export}"
+        );
+        assert_eq!(
+            fs::read(&project_file).expect("project bytes after refused exports"),
+            before_stale_export
+        );
+        let wrong_license = dispatch(
+            &state,
+            "super_persona_export_revision_package",
+            &json!({
+                "expected_revision": 3,
+                "known_license_ids": ["Other-License"],
+                "destination": allowed.join("wrong-license-export").display().to_string()
+            }),
+        )
+        .expect_err("rights gate must refuse unknown licence");
+        assert!(
+            wrong_license.to_lowercase().contains("rights"),
+            "{wrong_license}"
+        );
+        assert!(!allowed.join("wrong-license-export").exists());
+
+        let fresh = SuperPersonaMcp::with_allowed_roots(vec![allowed.clone()]);
+        let no_document_path = dispatch(
+            &fresh,
+            "super_persona_export_revision_package",
+            &json!({
+                "path": path,
+                "expected_revision": 3,
+                "known_license_ids": ["MPL-2.0"],
+                "destination": allowed.join("no-document-path-export").display().to_string()
+            }),
+        )
+        .expect_err("a fresh state without selection needs character_document_path");
+        assert!(
+            no_document_path.contains("no character_document_path was supplied"),
+            "{no_document_path}"
+        );
+        let explicit_export_destination = allowed.join("explicit-export");
+        let explicit = dispatch(
+            &fresh,
+            "super_persona_export_revision_package",
+            &json!({
+                "path": path,
+                "expected_revision": 3,
+                "known_license_ids": ["MPL-2.0"],
+                "destination": explicit_export_destination.display().to_string(),
+                "character_document_path": document_text
+            }),
+        )
+        .expect("explicit document-folder context enables export");
+        assert_eq!(explicit["manifest"]["revision"], 3);
+        let _ = std::fs::remove_file(&selection_file);
     }
 }

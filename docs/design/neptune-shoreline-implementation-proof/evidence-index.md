@@ -1,6 +1,6 @@
 # Neptune shoreline implementation proof — evidence index
 
-Prepared 2026-12-21 alongside `../neptune-shoreline-implementation-report.html`.
+Prepared 2026-12-21; updated 2026-12-22 with the visible residue mesh, alongside `../neptune-shoreline-implementation-report.html`.
 All files in this folder are local evidence for that report. The report is a
 status review, not a parity claim and not a fresh benchmark run.
 
@@ -26,18 +26,36 @@ status review, not a parity claim and not a fresh benchmark run.
   mean absolute image delta ~1.026 / 255 over 230,400 pixels.
 - `snow-tests.log` — Rainline snow suite: 30 passed, 0 failed, 1 ignored.
 
+- `residue-before-after-03.jpg` and `residue-diff-03-x8.png` — dedicated
+  stranded-foam residue proof at 03. The after frame adds thin, lacy patch
+  residue on wet sand above the waterline; the supplied comparison reports
+  3.27% changed pixels at 03 and 0.47% at 07, with no polygons or flood.
+  `after-03-wet-rock-after-backwash.png` is the refreshed full frame.
+- `verify.log` (current) — post-residue PASS: 379 patches, 3,411 vertices,
+  49.22 m² projected area, density-area 11.39, peak density 0.609. The
+  earlier `verify-post-lens.log` is retained for history but predates the
+  residue mesh.
+- `capture-receipt.json` — refreshed capture: tick 840 renders 381 patches,
+  3,429 vertices and 9,144 indices, area 49.55 m², density-area 11.46,
+  peak 0.567. `shore_residue.rs` emits no geometry when no residue exists.
+- The latest complete `shore` suite is 58 passed, 0 failed; its raw log is
+  saved as `shore-tests.log` in this folder.
+
 ## Images and provenance
 
 - `before-01-breaker.png`, `before-03-wet-rock-after-backwash.png`,
   `before-07-clear-shallows.png` — byte-identical copies of the 2026-12-20
   stable Surf Cove captures used in the original research review.
 - `after-01-breaker.png`, `after-03-wet-rock-after-backwash.png`,
-  `after-07-clear-shallows.png` — current post-integration captures,
+  `after-07-clear-shallows.png` — refreshed 2026-12-22 post-residue captures,
   1600 × 900. Scene and camera state include concurrent changes and must not
-  be treated as a controlled "same frame" parity test. `after-01` includes a
-  wet-lens trigger state and is not evidence of a breaker-model change.
+  be treated as a controlled "same frame" parity test. `after-01` is a normal
+  capture in this run, not evidence of a breaker-model change.
 - `before-after-01-breaker.jpg`, `before-after-03-wet-rock-after-backwash.jpg`,
-  `before-after-07-clear-shallows.jpg` — supplied side-by-side sheets.
+  `before-after-07-clear-shallows.jpg` — refreshed side-by-side sheets.
+- `after-02-rock-impact.png` and `after-02c-lens-wet.png` — refreshed
+  post-residue impact frame and staged wet-lens proof; `after-02-rock-impact-dry.png`
+  is the previous dry-lens reference.
 - `reference-check-07.jpg` — supplied three-way visual check: 2026-12-20
   Foreplay, current Foreplay, and the Zicore/swash README hero crop. It is a
   qualitative comparison only; different engine, camera, lighting and capture
@@ -54,8 +72,10 @@ status review, not a parity claim and not a fresh benchmark run.
 
 ## Known boundary of this evidence
 
-No new performance profile was collected. Nested 15 cm water band, visible
-foam-residue presentation, sediment optics, underwater bubbles, shoreline
-tools/rills, top-down rock wetness, moving-rock scour, a live waterfall-to-field
-consumer adapter and a live Study readback from the builder are **not**
-landed/wired. See the report's gap register for the exact scope.
+No new performance profile was collected. Nested 15 cm water band, sediment
+optics, underwater bubbles, shoreline tools/rills, top-down rock wetness,
+moving-rock scour, a live waterfall-to-field consumer adapter and a live Study
+readback from the builder are **not** landed/wired. Stranded foam residue has a
+dedicated visible patch mesh now (03 proof; 07 subtle), but the water-sheet foam
+is still procedural and full Swash lace parity is not claimed. See the report's
+gap register for the exact scope.

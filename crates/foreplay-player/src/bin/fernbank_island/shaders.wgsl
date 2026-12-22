@@ -1644,7 +1644,10 @@ fn shade_translucent(in: TransVertOut, front_facing: bool) -> vec4<f32> {
             * smoothstep(0.34, 0.80, density);
         let aged = mix(1.0, 0.70, age);
         let lace_alpha = lace * aged * mix(0.34, 0.78, smoothstep(0.06, 0.66, density));
-        let cover = clamp(lace_alpha + froth * 0.58 * aged, 0.0, 0.90) * border;
+        // A newly stranded cell fades in over ~0.3 s instead of popping as a
+        // hard patch; the residue age (seconds) drives the ramp.
+        let fresh = smoothstep(0.0, 0.30, in.uv.y);
+        let cover = clamp(lace_alpha + froth * 0.58 * aged, 0.0, 0.90) * border * fresh;
         let foam_lit = 0.56 + 0.52 * max(dot(base_n, l), 0.0);
         let tone = mix(vec3<f32>(0.94, 0.98, 1.0), vec3<f32>(0.72, 0.78, 0.84), storm * 0.45);
         hdr = tone * foam_lit * (0.86 + 0.20 * fibrils);

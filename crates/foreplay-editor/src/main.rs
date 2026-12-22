@@ -125,6 +125,764 @@ fn should_launch_desktop_gui(args: &[String], persona_entry: bool) -> bool {
     false
 }
 
+// ---------------------------------------------------------------------------------------------
+// Wave I G3o — real eframe window capture of the same-device Tessera VisBuf zero-copy present.
+//
+// `FOREPLAY_VIEW_MODE_3D` selects the 3D viewport mode the desktop editor opens in (for example
+// `tessera-visbuf`). `FOREPLAY_WINDOW_CAPTURE_DIR` turns on a one-shot window probe: once the
+// real eframe window has presented at least N TesseraVisBuf frames through the installed
+// same-device egui-wgpu host, the probe asks eframe for a screenshot of the window's presented
+// surface (`ViewportCommand::Screenshot` -> egui-wgpu surface readback -> `Event::Screenshot`),
+// writes the PNG + a JSON receipt and closes the window. No OS screen-recording permission and
+// no private API is used: this is the normal eframe/wgpu window render path.
+//
+// Only active when those environment variables are set; a normal `--gui` launch is unchanged.
+// ---------------------------------------------------------------------------------------------
+
+fn parse_view_mode_3d(value: &str) -> Result<ViewMode3D, String> {
+    let key: String = value
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    match key.as_str() {
+        "litnormal" => Ok(ViewMode3D::LitNormal),
+        "litpbragx" | "pbr" | "agx" => Ok(ViewMode3D::LitPbrAgx),
+        "tessera" | "tesseravisbuf" | "visbuf" => Ok(ViewMode3D::TesseraVisBuf),
+        "unshaded" => Ok(ViewMode3D::Unshaded),
+        "wireframe" => Ok(ViewMode3D::Wireframe),
+        "overdraw" => Ok(ViewMode3D::Overdraw),
+        "collision" => Ok(ViewMode3D::Collision),
+        "foliagelods" => Ok(ViewMode3D::FoliageLods),
+        "windvectors" => Ok(ViewMode3D::WindVectors),
+        _ => Err(format!(
+            "unknown 3D view mode {value:?}; expected one of lit-normal, lit-pbr-agx, \
+             tessera-visbuf, unshaded, wireframe, overdraw, collision, foliage-lods, wind-vectors"
+        )),
+    }
+}
+
+fn view_mode_3d_from_env() -> Result<Option<ViewMode3D>, String> {
+    match env::var("FOREPLAY_VIEW_MODE_3D") {
+        Ok(value) if !value.trim().is_empty() => Ok(Some(parse_view_mode_3d(&value)?)),
+        _ => Ok(None),
+    }
+}
+
+#[derive(Clone)]
+struct WindowCaptureConfig {
+    dir: std::path::PathBuf,
+    zero_copy_frames: u64,
+    timeout: std::time::Duration,
+    hold: std::time::Duration,
+}
+
+fn window_capture_config_from_env() -> Result<Option<WindowCaptureConfig>, String> {
+    let dir = match env::var_os("FOREPLAY_WINDOW_CAPTURE_DIR") {
+        Some(value) if !value.is_empty() => std::path::PathBuf::from(value),
+        _ => return Ok(None),
+    };
+    let number = |name: &str, default: u64| -> Result<u64, String> {
+        match env::var(name) {
+            Ok(value) if !value.trim().is_empty() => value
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| format!("{name} must be an unsigned integer, got {value:?}")),
+            _ => Ok(default),
+        }
+    };
+    Ok(Some(WindowCaptureConfig {
+        dir,
+        zero_copy_frames: number("FOREPLAY_WINDOW_CAPTURE_ZERO_COPY_FRAMES", 3)?.max(1),
+        timeout: std::time::Duration::from_millis(
+            number("FOREPLAY_WINDOW_CAPTURE_TIMEOUT_MS", 60_000)?.max(1_000),
+        ),
+        hold: std::time::Duration::from_millis(number("FOREPLAY_WINDOW_CAPTURE_HOLD_MS", 0)?),
+    }))
+}
+
+struct WindowCaptureOutcome {
+    ok: bool,
+    message: String,
+}
+
+/// Counters/facts read once per presented editor frame from the resident viewport state and the
+/// installed eframe host render state.
+#[derive(Clone)]
+struct WindowHostSnapshot {
+    adapter_name: String,
+    adapter_backend: String,
+    adapter_device_type: String,
+    target_format: String,
+    host_installed: bool,
+    instance_same: bool,
+    adapter_same: bool,
+    device_same: bool,
+    queue_same: bool,
+    tessera_view_builds: u32,
+    view_available: bool,
+    frames_rendered: u64,
+    presentation_readbacks: u64,
+    zero_copy_present_frames: u64,
+    view_width: u32,
+    view_height: u32,
+    scene_digest: u64,
+    native_present_tex_set: bool,
+    registrations: u32,
+    releases: u32,
+    native_present_error: Option<String>,
+    tessera_view_error: Option<String>,
+    scene_counts: Option<serde_json::Value>,
+    dispatch_counts: Option<serde_json::Value>,
+    last_submit_ms: f64,
+    view_adapter_name: String,
+    vram: Option<serde_json::Value>,
+    validation_render_scopes: u64,
+    validation_render_error: Option<String>,
+}
+
+fn snapshot_window_host_state(
+    ctx: &egui::Context,
+    app: &ForeplayEditorApp,
+) -> WindowHostSnapshot {
+    let adapter_info = app
+        .render_device
+        .as_ref()
+        .and_then(|device| device.adapter())
+        .map(|adapter| adapter.get_info());
+    let (host_installed, instance_same, adapter_same, device_same, queue_same) =
+        match (app.tessera_egui_wgpu_host.as_ref(), app.render_device.as_ref()) {
+            (Some(host), Some(editor)) => (
+                true,
+                host.instance == *editor.instance(),
+                editor.adapter().is_some_and(|a| host.adapter == *a),
+                editor.device().is_some_and(|d| host.device == *d),
+                editor.queue().is_some_and(|q| host.queue == *q),
+            ),
+            _ => (false, false, false, false, false),
+        };
+    foreplay_editor::tabs::viewport_3d::with_viewport_resident_state(
+        ctx,
+        app.render_device.as_ref(),
+        |state| {
+            let view = state.tessera_view.as_ref();
+            let dispatch = view.map(|v| v.dispatch_counts());
+            let vram = view.map(|v| v.vram_stats());
+            WindowHostSnapshot {
+                adapter_name: adapter_info
+                    .as_ref()
+                    .map(|info| info.name.clone())
+                    .unwrap_or_default(),
+                adapter_backend: adapter_info
+                    .as_ref()
+                    .map(|info| format!("{:?}", info.backend))
+                    .unwrap_or_default(),
+                adapter_device_type: adapter_info
+                    .as_ref()
+                    .map(|info| format!("{:?}", info.device_type))
+                    .unwrap_or_default(),
+                target_format: app
+                    .tessera_egui_wgpu_host
+                    .as_ref()
+                    .map(|host| format!("{:?}", host.target_format))
+                    .unwrap_or_default(),
+                host_installed,
+                instance_same,
+                adapter_same,
+                device_same,
+                queue_same,
+                tessera_view_builds: state.tessera_view_builds,
+                view_available: view.is_some(),
+                frames_rendered: view.map_or(0, |v| v.frames_rendered),
+                presentation_readbacks: view.map_or(0, |v| v.presentation_readbacks),
+                zero_copy_present_frames: view.map_or(0, |v| v.zero_copy_present_frames),
+                view_width: view.map_or(0, |v| v.width),
+                view_height: view.map_or(0, |v| v.height),
+                scene_digest: view.map_or(0, |v| v.scene_digest),
+                native_present_tex_set: state.tessera_native_present_tex.is_some(),
+                registrations: state.tessera_native_present_registrations,
+                releases: state.tessera_native_present_releases,
+                native_present_error: state.tessera_native_present_error.clone(),
+                tessera_view_error: state.tessera_view_error.clone(),
+                scene_counts: view.map(|v| {
+                    serde_json::json!({
+                        "draw_items": v.counts.draw_items,
+                        "instances": v.counts.instances,
+                        "clusters": v.counts.clusters,
+                        "triangles": v.counts.triangles,
+                        "cluster_vertices": v.counts.cluster_vertices,
+                        "source_vertices": v.counts.source_vertices,
+                    })
+                }),
+                dispatch_counts: dispatch.map(|d| {
+                    serde_json::json!({
+                        "clear_workgroups": d.clear_workgroups,
+                        "raster_workgroups": d.raster_workgroups,
+                        "finalize_workgroups": d.finalize_workgroups,
+                        "shade_workgroups": d.shade_workgroups,
+                        "composite_vertices": d.composite_vertices,
+                        "composite_instances": d.composite_instances,
+                        "hw_fallback_indirect": d.hw_fallback_indirect,
+                    })
+                }),
+                last_submit_ms: view.map_or(0.0, |v| v.last_submit_ms),
+                view_adapter_name: view.map_or_else(String::new, |v| v.adapter_name.clone()),
+                vram: vram.map(|s| {
+                    serde_json::json!({
+                        "uncompressed_vertex_buffer_bytes": s.uncompressed_vertex_buffer_bytes,
+                        "compressed_geometry_bytes": s.compressed_geometry_bytes,
+                        "equivalent_uncompressed_bytes": s.equivalent_uncompressed_bytes,
+                        "compression_ratio": s.compression_ratio,
+                    })
+                }),
+                validation_render_scopes: view.map_or(0, |v| v.validation_render_scopes),
+                validation_render_error: view.and_then(|v| v.validation_render_error.clone()),
+            }
+        },
+    )
+}
+
+/// Deterministic gate-style scene for the window probe: one real Polyamour sphere and the
+/// camera used by the Wave E/F captures, so the actual window's TesseraVisBuf view has geometry.
+fn add_tessera_window_capture_scene(app: &mut ForeplayEditorApp) {
+    use foreplay_ir::{EditorCommand, IrNode, NodeId};
+    let id = NodeId {
+        index: app
+            .session
+            .tree
+            .active_scene
+            .nodes
+            .keys()
+            .map(|id| id.index)
+            .max()
+            .unwrap_or(0)
+            + 1,
+        generation: std::num::NonZeroU32::MIN,
+    };
+    let mut node = IrNode {
+        id,
+        name: "TesseraWindowCaptureSphere".into(),
+        class_name: "MeshInstance3D".into(),
+        parent: None,
+        instance_scene: None,
+        properties: std::collections::BTreeMap::new(),
+        groups: Vec::new(),
+    };
+    node.properties.insert(
+        "polyamour_primitive".into(),
+        IrValue::String("Sphere".into()),
+    );
+    app.execute_command(EditorCommand::InsertNode { node });
+    app.selected_node = None;
+    app.set_workspace(EditorWorkspace::Workspace3D);
+    app.camera_3d = foreplay_editor::camera::Camera3D {
+        yaw: -0.62,
+        pitch: 0.30,
+        distance: 3.5,
+        target: Vec3::ZERO,
+        fov_y: 52.0_f32.to_radians(),
+    };
+}
+
+struct ScreenShotFacts {
+    file_name: String,
+    width: u32,
+    height: u32,
+    bytes: usize,
+    lit_pixels: usize,
+    non_black_pixels: usize,
+    distinct_colors: usize,
+    mean_rgb: [f64; 3],
+}
+
+/// Wraps `ForeplayEditorApp` inside the real `eframe::run_native` window. When the capture env
+/// is set it drives the one-shot window screenshot probe; otherwise it is a pass-through.
+struct WindowProbeApp {
+    inner: ForeplayEditorApp,
+    capture: Option<WindowCaptureConfig>,
+    outcome: Arc<std::sync::Mutex<Option<WindowCaptureOutcome>>>,
+    started: std::time::Instant,
+    ui_passes: u64,
+    logic_calls: u64,
+    verbose: bool,
+    window_info: Option<serde_json::Value>,
+    history: Vec<serde_json::Value>,
+    requested_snapshot: Option<WindowHostSnapshot>,
+    requested_at_pass: u64,
+    requested_at_ms: f64,
+    screenshot_received_ms: Option<f64>,
+    received_at_pass: u64,
+    close_at: Option<std::time::Instant>,
+    close_sent: bool,
+    finished: bool,
+    status: &'static str,
+    receipt_path: Option<std::path::PathBuf>,
+}
+
+impl WindowProbeApp {
+    fn new(
+        inner: ForeplayEditorApp,
+        capture: Option<WindowCaptureConfig>,
+        outcome: Arc<std::sync::Mutex<Option<WindowCaptureOutcome>>>,
+    ) -> Self {
+        Self {
+            inner,
+            capture,
+            outcome,
+            started: std::time::Instant::now(),
+            ui_passes: 0,
+            logic_calls: 0,
+            verbose: env::var_os("FOREPLAY_WINDOW_CAPTURE_VERBOSE").is_some(),
+            window_info: None,
+            history: Vec::new(),
+            requested_snapshot: None,
+            requested_at_pass: 0,
+            requested_at_ms: 0.0,
+            screenshot_received_ms: None,
+            received_at_pass: 0,
+            close_at: None,
+            close_sent: false,
+            finished: false,
+            status: "running",
+            receipt_path: None,
+        }
+    }
+
+    fn set_outcome(&self, ok: bool, message: String) {
+        let mut guard = self
+            .outcome
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = Some(WindowCaptureOutcome { ok, message });
+    }
+
+    fn record_window_info(&mut self, frame: &eframe::Frame) {
+        let Some(window) = frame.winit_window() else {
+            return;
+        };
+        let inner = window.inner_size();
+        let outer = window.outer_size();
+        let monitor = window.current_monitor();
+        self.window_info = Some(serde_json::json!({
+            "title": window.title(),
+            "inner_size_px": [inner.width, inner.height],
+            "outer_size_px": [outer.width, outer.height],
+            "scale_factor": window.scale_factor(),
+            "is_visible": window.is_visible(),
+            "monitor": monitor.as_ref().map(|m| serde_json::json!({
+                "name": m.name(),
+                "size_px": [m.size().width, m.size().height],
+                "scale_factor": m.scale_factor(),
+            })),
+        }));
+    }
+
+    fn base_receipt(
+        &self,
+        snapshot: &WindowHostSnapshot,
+        cfg: &WindowCaptureConfig,
+    ) -> serde_json::Value {
+        let host_same = snapshot.instance_same
+            && snapshot.adapter_same
+            && snapshot.device_same
+            && snapshot.queue_same;
+        let zero_copy_verified = self.status == "captured"
+            && snapshot.host_installed
+            && host_same
+            && snapshot.native_present_tex_set
+            && snapshot.zero_copy_present_frames > 0;
+        serde_json::json!({
+            "schema": "foreplay.tessera_eframe_window.v1",
+            "date": "2026-12-22",
+            "mode": "ENGINE R&D / Track X convergence / Wave I G3o (actual eframe window, same-device Tessera VisBuf zero-copy present)",
+            "status": self.status,
+            "elapsed_ms": self.started.elapsed().as_secs_f64() * 1000.0,
+            "adapter": {
+                "device_adapter_name": snapshot.adapter_name,
+                "backend": snapshot.adapter_backend,
+                "device_type": snapshot.adapter_device_type,
+                "tessera_view_adapter_name": snapshot.view_adapter_name,
+                "window_surface_target_format": snapshot.target_format,
+            },
+            "capture_host": {
+                "actual_eframe_window": self.ui_passes > 0 && self.window_info.is_some(),
+                "eframe_run_native": true,
+                "window": self.window_info,
+                "egui_ui_passes_in_window": self.ui_passes,
+                "capture_env": {
+                    "FOREPLAY_VIEW_MODE_3D": format!("{:?}", self.inner.view_mode_3d),
+                    "FOREPLAY_WINDOW_CAPTURE_DIR": cfg.dir.to_string_lossy(),
+                    "FOREPLAY_WINDOW_CAPTURE_ZERO_COPY_FRAMES": cfg.zero_copy_frames,
+                    "FOREPLAY_WINDOW_CAPTURE_TIMEOUT_MS": cfg.timeout.as_millis() as u64,
+                    "FOREPLAY_WINDOW_CAPTURE_HOLD_MS": cfg.hold.as_millis() as u64,
+                },
+                "screenshot_requested_at_ui_pass": if self.requested_snapshot.is_some() { Some(self.requested_at_pass) } else { None },
+                "screenshot_requested_at_ms": if self.requested_snapshot.is_some() { Some(self.requested_at_ms) } else { None },
+                "screenshot_received_at_ui_pass": if self.screenshot_received_ms.is_some() { Some(self.received_at_pass) } else { None },
+                "screenshot_received_at_ms": self.screenshot_received_ms,
+                "requested_snapshot_present": self.requested_snapshot.is_some(),
+                "screenshot_method": "egui::ViewportCommand::Screenshot -> eframe/egui-wgpu captures the window's rendered swapchain texture (output_frame.texture, after the egui render pass, before queue.present) and returns it as egui::Event::Screenshot { image: Arc<ColorImage> } on a later frame",
+                "os_screen_recording_used": false,
+            },
+            "handoff": {
+                "setup_kind": "Existing",
+                "instance_same": snapshot.instance_same,
+                "adapter_same": snapshot.adapter_same,
+                "device_same": snapshot.device_same,
+                "queue_same": snapshot.queue_same,
+                "host_install_ok": snapshot.host_installed,
+                "where": "crates/foreplay-editor/src/main.rs: native_options.wgpu_options = existing_device_wgpu_configuration(app.render_device); app.install_tessera_egui_wgpu_host(cc.wgpu_render_state)",
+            },
+            "zero_copy": {
+                "host_install_ok": snapshot.host_installed,
+                "same_device_host": host_same,
+                "registered_native_texture": snapshot.native_present_tex_set,
+                "registrations": snapshot.registrations,
+                "stale_registrations_released": snapshot.releases,
+                "native_present_error": snapshot.native_present_error,
+                "cpu_presentation_frames": snapshot.presentation_readbacks,
+                "zero_copy_present_frames": snapshot.zero_copy_present_frames,
+                "tessera_frames_rendered": snapshot.frames_rendered,
+                "tessera_renderer_builds": snapshot.tessera_view_builds,
+                "validation_render_scopes": snapshot.validation_render_scopes,
+                "validation_render_error": snapshot.validation_render_error,
+                "basis": "in the real eframe window: every editor UI pass reaching ViewMode3D::TesseraVisBuf after the first does render_and_composite only (render_tessera_visbuf_frame_gpu_only) and paints the egui-wgpu native TextureId registered for the same-device host; the first pass does the single labelled CPU presentation copy + register_native_texture",
+            },
+            "tessera_view": {
+                "available": snapshot.view_available,
+                "width": snapshot.view_width,
+                "height": snapshot.view_height,
+                "scene_digest": snapshot.scene_digest,
+                "scene_counts": snapshot.scene_counts,
+                "dispatch_counts": snapshot.dispatch_counts,
+                "last_submit_ms": snapshot.last_submit_ms,
+                "vram": snapshot.vram,
+                "error": snapshot.tessera_view_error,
+            },
+            "frame_history": self.history,
+            "gate_flags": {
+                "g3o_actual_eframe_window_opened": self.ui_passes > 0 && self.window_info.is_some(),
+                "g3o_same_device_host_installed_in_window": snapshot.host_installed && host_same,
+                "g3o_actual_eframe_window_zero_copy_verified": zero_copy_verified,
+                "g3o_window_screenshot_captured": screenshot_facts_present(&self.status),
+                "t01_closed": false,
+                "ta_closed_for_gate_capture_wave_e": true,
+            },
+            "limitations": [
+                "The screenshot is eframe's own in-window screenshot (egui-wgpu readback of the rendered window surface texture), not an OS-level desktop screenshot. macOS console screen was locked during the run, so `screencapture -x` returned an all-black frame.",
+                "Counters are per editor UI pass (egui may run more than one pass per presented window frame); they show the production draw path was reached and the zero-copy branch taken, not a timing measurement.",
+                "Only ViewMode3D::TesseraVisBuf is exercised; the fixed 168-triangle sphere scene is the gate-style scene, not a general scene or a 1M-triangle test. t01_closed remains false.",
+                "The window was launched from a non-interactive terminal session with a locked console display; no user input was given to the window (no menu/drag/focus interaction tested).",
+            ],
+        })
+    }
+
+    fn write_failure_receipt(&mut self, ctx: &egui::Context, cfg: &WindowCaptureConfig) {
+        let snapshot = snapshot_window_host_state(ctx, &self.inner);
+        if self.status == "running" {
+            self.status = "timeout";
+        }
+        let receipt = self.base_receipt(&snapshot, cfg);
+        if std::fs::create_dir_all(&cfg.dir).is_ok() {
+            let path = cfg.dir.join("receipt.json");
+            if let Ok(bytes) = serde_json::to_vec_pretty(&receipt) {
+                let _ = std::fs::write(&path, bytes);
+                self.receipt_path = Some(path);
+            }
+        }
+        eprintln!(
+            "Tessera eframe window capture: TIMEOUT after {:.1}s (ui_passes={}, zero_copy={}, view_available={})",
+            self.started.elapsed().as_secs_f64(),
+            self.ui_passes,
+            snapshot.zero_copy_present_frames,
+            snapshot.view_available
+        );
+    }
+
+    /// Consume a pending `Event::Screenshot` (delivered by eframe/egui-wgpu on a later frame),
+    /// save the PNG + receipt and schedule the window close (after the optional hold).
+    fn poll_capture_events(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let Some(cfg) = self.capture.clone() else {
+            return;
+        };
+        self.record_window_info(frame);
+        if self.finished {
+            return;
+        }
+        let screenshot = ctx.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Screenshot { image, .. } => Some(Arc::clone(image)),
+                _ => None,
+            })
+        });
+        if let Some(image) = screenshot {
+            self.received_at_pass = self.ui_passes;
+            self.screenshot_received_ms = Some(self.started.elapsed().as_secs_f64() * 1000.0);
+            let snapshot = self
+                .requested_snapshot
+                .clone()
+                .unwrap_or_else(|| snapshot_window_host_state(ctx, &self.inner));
+            match self.write_screenshot(&image, &cfg) {
+                Ok(facts) => {
+                    self.status = "captured";
+                    let message = format!(
+                        "Tessera eframe window capture: {}x{} PNG ({} bytes, {} lit pixels) at {}/{}, zero_copy_present_frames={}, presentation_readbacks={}, registrations={}",
+                        facts.width,
+                        facts.height,
+                        facts.bytes,
+                        facts.lit_pixels,
+                        cfg.dir.display(),
+                        facts.file_name,
+                        snapshot.zero_copy_present_frames,
+                        snapshot.presentation_readbacks,
+                        snapshot.registrations
+                    );
+                    eprintln!("{message}");
+                    self.set_outcome(true, message);
+                    self.finished = true;
+                    self.close_at = Some(std::time::Instant::now() + cfg.hold);
+                    self.write_receipt_with_screenshot(&snapshot, &cfg, &facts);
+                }
+                Err(error) => {
+                    self.status = "screenshot_write_failed";
+                    let message = format!("Tessera eframe window capture failed: {error}");
+                    eprintln!("{message}");
+                    self.set_outcome(false, message);
+                    self.finished = true;
+                    self.close_at = Some(std::time::Instant::now());
+                    self.write_failure_receipt(ctx, &cfg);
+                }
+            }
+        }
+    }
+
+    fn write_screenshot(
+        &self,
+        image: &egui::ColorImage,
+        cfg: &WindowCaptureConfig,
+    ) -> Result<ScreenShotFacts, String> {
+        std::fs::create_dir_all(&cfg.dir)
+            .map_err(|e| format!("create_dir_all({}): {e}", cfg.dir.display()))?;
+        let [w, h] = image.size;
+        let mut rgba = Vec::with_capacity(w.saturating_mul(h).saturating_mul(4));
+        for px in &image.pixels {
+            rgba.extend_from_slice(&px.to_array());
+        }
+        let mut distinct = std::collections::HashSet::with_capacity(1 << 16);
+        let mut lit = 0usize;
+        let mut non_black = 0usize;
+        let mut sum = [0u64; 3];
+        for px in rgba.chunks_exact(4) {
+            if px[0] > 24 || px[1] > 24 || px[2] > 24 {
+                lit += 1;
+            }
+            if px[0] != 0 || px[1] != 0 || px[2] != 0 {
+                non_black += 1;
+            }
+            sum[0] += u64::from(px[0]);
+            sum[1] += u64::from(px[1]);
+            sum[2] += u64::from(px[2]);
+            distinct.insert(u32::from_le_bytes([px[0], px[1], px[2], 0]));
+        }
+        let pixels = (w * h).max(1) as f64;
+        let file_name = "eframe_window_screenshot.png".to_string();
+        let png_path = cfg.dir.join(&file_name);
+        image::RgbaImage::from_raw(w as u32, h as u32, rgba)
+            .ok_or_else(|| "screenshot has inconsistent RGBA dimensions".to_string())?
+            .save(&png_path)
+            .map_err(|e| format!("save {}: {e}", png_path.display()))?;
+        let facts = ScreenShotFacts {
+            file_name,
+            width: w as u32,
+            height: h as u32,
+            bytes: std::fs::metadata(&png_path).map(|m| m.len()).unwrap_or(0) as usize,
+            lit_pixels: lit,
+            non_black_pixels: non_black,
+            distinct_colors: distinct.len(),
+            mean_rgb: [sum[0] as f64 / pixels, sum[1] as f64 / pixels, sum[2] as f64 / pixels],
+        };
+        Ok(facts)
+    }
+
+    fn write_receipt_with_screenshot(
+        &self,
+        snapshot: &WindowHostSnapshot,
+        cfg: &WindowCaptureConfig,
+        facts: &ScreenShotFacts,
+    ) {
+        let mut receipt = self.base_receipt(snapshot, cfg);
+        if let Some(host) = receipt.get_mut("capture_host") {
+            host["screenshot"] = serde_json::json!({
+                "file_name": facts.file_name,
+                "width": facts.width,
+                "height": facts.height,
+                "png_bytes": facts.bytes,
+                "lit_pixels_rgb_gt_24": facts.lit_pixels,
+                "non_black_pixels": facts.non_black_pixels,
+                "distinct_rgb_colors": facts.distinct_colors,
+                "mean_rgb": facts.mean_rgb,
+            });
+        }
+        if let Ok(bytes) = serde_json::to_vec_pretty(&receipt) {
+            let path = cfg.dir.join("receipt.json");
+            if std::fs::write(&path, bytes).is_ok() {
+                eprintln!("Tessera eframe window capture: receipt {}", path.display());
+            }
+        }
+    }
+
+    fn after_ui(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.record_window_info(frame);
+        let Some(cfg) = self.capture.clone() else {
+            return;
+        };
+        self.ui_passes += 1;
+        let snapshot = snapshot_window_host_state(ctx, &self.inner);
+        let elapsed_ms = self.started.elapsed().as_secs_f64() * 1000.0;
+        if self.verbose && (self.ui_passes <= 20 || self.ui_passes % 100 == 0) {
+            eprintln!(
+                "[tessera-window] after_ui pass={} elapsed_ms={:.0} zero_copy={} readbacks={} native={} finished={} close_sent={} requested={}",
+                self.ui_passes,
+                elapsed_ms,
+                snapshot.zero_copy_present_frames,
+                snapshot.presentation_readbacks,
+                snapshot.native_present_tex_set,
+                self.finished,
+                self.close_sent,
+                self.requested_snapshot.is_some()
+            );
+        }
+        if self.history.len() < 128 {
+            self.history.push(serde_json::json!({
+                "ui_pass": self.ui_passes,
+                "elapsed_ms": elapsed_ms,
+                "tessera_renderer_builds": snapshot.tessera_view_builds,
+                "tessera_frames_rendered": snapshot.frames_rendered,
+                "presentation_readbacks": snapshot.presentation_readbacks,
+                "zero_copy_present_frames": snapshot.zero_copy_present_frames,
+                "native_present_tex_set": snapshot.native_present_tex_set,
+                "view_size": [snapshot.view_width, snapshot.view_height],
+                "tessera_view_error": snapshot.tessera_view_error,
+                "native_present_error": snapshot.native_present_error,
+            }));
+        }
+        if !self.finished
+            && self.requested_snapshot.is_none()
+            && snapshot.host_installed
+            && snapshot.native_present_tex_set
+            && snapshot.zero_copy_present_frames >= cfg.zero_copy_frames
+        {
+            self.requested_snapshot = Some(snapshot.clone());
+            self.requested_at_pass = self.ui_passes;
+            self.requested_at_ms = elapsed_ms;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            eprintln!(
+                "Tessera eframe window capture: requested window screenshot at ui_pass={} zero_copy_present_frames={} presentation_readbacks={} view={}x{}",
+                self.ui_passes,
+                snapshot.zero_copy_present_frames,
+                snapshot.presentation_readbacks,
+                snapshot.view_width,
+                snapshot.view_height
+            );
+        }
+        if self.requested_snapshot.is_some()
+            && !self.finished
+            && let Some(device) = self.inner.render_device.as_ref().and_then(|d| d.device())
+        {
+            // egui-wgpu's window screenshot reads the rendered surface back through a
+            // `map_async` buffer mapping. Drive wgpu's poll here so the async mapping callback
+            // (which requests the repaint that delivers `Event::Screenshot`) can complete while
+            // the winit event loop is otherwise idle.
+            if let Err(error) = device.poll(eframe::wgpu::PollType::Poll)
+                && self.verbose
+            {
+                eprintln!("[tessera-window] wgpu poll error: {error:?}");
+            }
+        }
+        if !self.finished && self.started.elapsed() > cfg.timeout {
+            self.write_failure_receipt(ctx, &cfg);
+            self.finished = true;
+            self.close_sent = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.set_outcome(
+                false,
+                format!(
+                    "Tessera eframe window capture timed out after {:.1}s (ui_passes={}, zero_copy={})",
+                    self.started.elapsed().as_secs_f64(),
+                    self.ui_passes,
+                    snapshot.zero_copy_present_frames
+                ),
+            );
+            return;
+        }
+        if let Some(close_at) = self.close_at
+            && !self.close_sent
+            && std::time::Instant::now() >= close_at
+        {
+            self.close_sent = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if !self.close_sent {
+            ctx.request_repaint();
+        }
+    }
+}
+
+fn screenshot_facts_present(status: &str) -> bool {
+    status == "captured"
+}
+
+impl eframe::App for WindowProbeApp {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.inner.logic(ctx, frame);
+        if let Some(cfg) = self.capture.clone() {
+            self.logic_calls += 1;
+            if self.verbose && (self.logic_calls <= 20 || self.logic_calls % 100 == 0) {
+                eprintln!(
+                    "[tessera-window] logic #{} elapsed_ms={:.0} ui_passes={} finished={} close_sent={} requested={}",
+                    self.logic_calls,
+                    self.started.elapsed().as_secs_f64() * 1000.0,
+                    self.ui_passes,
+                    self.finished,
+                    self.close_sent,
+                    self.requested_snapshot.is_some()
+                );
+            }
+            self.poll_capture_events(ctx, frame);
+            if !self.finished && self.started.elapsed() > cfg.timeout {
+                let snapshot = snapshot_window_host_state(ctx, &self.inner);
+                self.write_failure_receipt(ctx, &cfg);
+                self.finished = true;
+                self.close_sent = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.set_outcome(
+                    false,
+                    format!(
+                        "Tessera eframe window capture timed out after {:.1}s (ui_passes={}, zero_copy={})",
+                        self.started.elapsed().as_secs_f64(),
+                        self.ui_passes,
+                        snapshot.zero_copy_present_frames
+                    ),
+                );
+            } else if let Some(close_at) = self.close_at
+                && !self.close_sent
+                && std::time::Instant::now() >= close_at
+            {
+                self.close_sent = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            if !self.close_sent {
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.inner.ui(ui, frame);
+        self.after_ui(ui.ctx(), frame);
+    }
+}
+
 fn open_flora_workspace(path: &Path) -> Result<ForeplayEditorApp, std::io::Error> {
     let scene = IrScene::from_fscn_str(&fs::read_to_string(path)?)
         .map_err(|error| std::io::Error::other(format!("Invalid Flora scene: {error:?}")))?;
@@ -550,6 +1308,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.worldcraft.lenses.nav_flow_lanes = false;
             app.selected_node = None;
         }
+        // Wave I G3o: optional env hooks for the real eframe window probe. A plain `--gui` launch
+        // is unaffected (both env vars unset -> the wrapper below is a pass-through).
+        let window_capture =
+            window_capture_config_from_env().map_err(std::io::Error::other)?;
+        if let Some(mode) = view_mode_3d_from_env().map_err(std::io::Error::other)? {
+            app.view_mode_3d = mode;
+        }
+        if window_capture.is_some() {
+            // Deterministic gate-style scene (one real Polyamour sphere + capture camera) so the
+            // real window presents an actual TesseraVisBuf view rather than the empty starter set.
+            add_tessera_window_capture_scene(&mut app);
+            app.view_mode_3d = ViewMode3D::TesseraVisBuf;
+        }
         let starter = env::var("FOREPLAY_PERSONA_CHARACTER")
             .ok()
             .filter(|path| !path.trim().is_empty())
@@ -628,6 +1399,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ) {
             native_options.wgpu_options = wgpu_config;
         }
+        let window_capture_outcome: Arc<std::sync::Mutex<Option<WindowCaptureOutcome>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let window_capture_for_closure = window_capture.clone();
+        let outcome_for_closure = Arc::clone(&window_capture_outcome);
 
         eframe::run_native(
             window_title,
@@ -654,9 +1429,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &app,
                     );
                 }
-                Ok(Box::new(app))
+                Ok(Box::new(WindowProbeApp::new(
+                    app,
+                    window_capture_for_closure,
+                    outcome_for_closure,
+                )))
             }),
         )?;
+        if let Some(outcome) = window_capture_outcome
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
+            if !outcome.ok {
+                return Err(std::io::Error::other(outcome.message).into());
+            }
+            println!("{}", outcome.message);
+        }
     } else {
         println!("Foreplay Game Engine Editor v1.1.0 (Headless Smoke Verification)");
         println!(
@@ -989,5 +1778,23 @@ mod hair_legacy_look_tests {
         assert_eq!(look.cuticle_tilt_rad, Some(0.058));
         assert_eq!(look.dual_lobe_gain, Some(1.15));
         assert_eq!(look.tint_rgb, Some([1.0, 1.0, 1.0]));
+    }
+}
+
+#[cfg(test)]
+mod tessera_window_view_mode_tests {
+    use super::parse_view_mode_3d;
+    use foreplay_editor::tabs::viewport_3d::ViewMode3D;
+
+    #[test]
+    fn tessera_window_view_mode_names_parse() {
+        for name in ["tessera-visbuf", "TesseraVisBuf", "tessera_visbuf", "visbuf"] {
+            assert_eq!(parse_view_mode_3d(name).unwrap(), ViewMode3D::TesseraVisBuf);
+        }
+        assert_eq!(
+            parse_view_mode_3d("lit-pbr-agx").unwrap(),
+            ViewMode3D::LitPbrAgx
+        );
+        assert!(parse_view_mode_3d("nope").is_err());
     }
 }

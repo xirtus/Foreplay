@@ -3582,6 +3582,7 @@ mod tests {
             "super_persona_begin_provider_job_submission",
             "super_persona_provider_job_status",
             "super_persona_export_gate_status",
+            "super_persona_export_revision_package",
             "super_persona_select_character",
             "super_persona_get_selection",
             "super_persona_clear_selection",
@@ -3595,7 +3596,7 @@ mod tests {
                 .iter()
                 .filter(|name| name.starts_with("super_persona_"))
                 .count(),
-            35
+            36
         );
 
         // Attach through MCP tools/call, then mutate via direct JSON-RPC.

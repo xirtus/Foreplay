@@ -15,6 +15,11 @@
 //! 5. **Localized Spatial-Bubble Rollback** (`SpatialBubbleRollbackManager`, 8-tick bit-exact
 //!    convergence, 64 untouched background bubbles).
 //!
+//! Separately from those five runtime benchmarks, [`ContinuumScorecard`] loads the persisted,
+//! SHA-256-pinned Tessera / Continuum / MatSynth trim evidence rows in
+//! `docs/design/continuum-scorecard-v1/scorecard.json` and fails closed when a receipt
+//! is missing, tampered with or malformed (closure board Wave I P-08).
+//!
 //! Zero `unsafe` code.
 
 use std::collections::BTreeMap;
@@ -46,6 +51,13 @@ mod tmem_visual;
 pub use tmem_visual::{
     TmemVisualComparison, TmemVisualError, TmemVisualFidelity, TmemVisualReport, TmemVisualSample,
     TmemVisualWork,
+};
+
+mod continuum_evidence;
+pub use continuum_evidence::{
+    CONTINUUM_SCORECARD_MANIFEST, CONTINUUM_SCORECARD_SCHEMA, ContinuumScorecard,
+    ContinuumScorecardCounts, ContinuumScorecardError, ContinuumScorecardMetric,
+    ContinuumScorecardRow, ContinuumScorecardVerdict,
 };
 
 /// Single benchmark row in a [`ForeplayScorecard`].

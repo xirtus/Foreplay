@@ -39,15 +39,27 @@ to switch to yet; tier selection is not geometry decimation.
   body-control state/summary/rest positions, source skin/clip counts,
   authored-groom fields, cloth playback and draw source mapping are untouched.
 
-### What the tier currently does to rendering
+### Round 52 — real authored-groom cost ladder
 
-Nothing yet beyond selection state: all four tiers are handed the same
-authored single-resolution draws with the same groom and cloth playback. This
-is by construction visually gap-free across a tier change (the geometry array
-is identical), but it is also **not a real LOD reduction** and ImpostorLod3 has
-no billboard/cull rule. A real G7-2 pass needs authored alternate LOD geometry,
-groom LOD and an impostor proxy. This slice is the selection/preservation
-foundation only.
+`update_lod_tiers` now also calls `PortableGroom::set_lod_tier(tier)` when an
+instance has authored groom. The HeroLod0 groom budget (default all authored
+curves; legacy env flag 8,000) is reduced to: **Hero full, Near 1/2,
+Crowd 1/4, Impostor 0 strands**. `strands_at_pose` already samples the stored
+curve order evenly across the packet, so density drops without leaving a bald
+strip. A budget change invalidates the cached posed groom so the next
+`groom_draw` uses the new budget; the groom source counts/root count and all
+non-groom state are untouched.
+
+Measured cost metric: `UnifiedAuthoredGroomDraw::segment_count()` (the
+hero-strand pass input). For a 16-curve authored-groom fixture loaded through
+the generic published-revision loader: **Hero 16 curves/16 segments → Near
+8/8 → Crowd 4/4 → Impostor 0/0 → Hero restores 16/16**. This is a real
+reduction of hero-strand geometry sent to the pass, proportional to the curve
+budget. It is the only measured LOD cost drop: the body/skin GLB draws, cloth
+playback and tissue draws are still shared across tiers (no alternate LOD
+mesh, no cloth sample reduction, no impostor billboard/cull). No screenshot
+parity was measured; no-visible-gap is only supported by the existing
+even-curve sampling plus unchanged non-groom geometry.
 
 ## Test
 
@@ -78,8 +90,16 @@ New test
   `None` throughout (the code does not read or mutate `groom` in the tier
   update). A groom-bearing real reference was not part of this bounded slice.
 
-The existing portable-persona tests all still pass (27 passed; the one ignored
-test is the pre-existing authored Tina/Halloween take fixture test).
+`portable_persona_lod_tiers_reduce_authored_groom_cost_and_restore_on_hero`
+(round 52) builds a 16-root/16-curve valid PGBIND01/PGDRAW01 groom attached to a
+temporary CharacterDocument (persisted at revision 1), loads it via
+`PortablePersonaScene::load`, and asserts the budget/segment ladder above plus
+Hero restoration. Test result: **28 passed, 0 failed, 1 ignored, 449 filtered**
+(`cargo test -p foreplay-player --lib portable_persona`, rerun). The first full
+run hit the pre-existing temp-dir collision in
+`take_tests::portable_take_layers_channels_over_pinned_controls_and_keeps_clip_playing`
+(`AlreadyExists`); that test passes isolated and the module rerun is green.
+The ignored test is the authored Tina/Halloween take fixture test.
 
 ## CPU / headless fallback (explicit report)
 

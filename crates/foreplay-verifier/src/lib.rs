@@ -75,7 +75,11 @@ pub use rays_house_gate::{
     verify_pre_tonemap_linear_hdr_parity_gate, verify_rays_house_proptest_invariants,
     verify_rays_house_supremacy_gate,
 };
-pub use scorecard::{ForeplayScorecard, ScorecardMetric};
+pub use scorecard::{
+    CONTINUUM_SCORECARD_MANIFEST, CONTINUUM_SCORECARD_SCHEMA, ContinuumScorecard,
+    ContinuumScorecardCounts, ContinuumScorecardError, ContinuumScorecardMetric,
+    ContinuumScorecardRow, ContinuumScorecardVerdict, ForeplayScorecard, ScorecardMetric,
+};
 pub use subsystem_fuzzers::{
     verify_animation_state_machine_fuzzer_suite, verify_navigation_and_autotile_fuzzer_suite,
     verify_physics_and_audio_dsp_fuzzer_suite, verify_ui_layout_container_solver_suite,

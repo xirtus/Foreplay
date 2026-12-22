@@ -5,6 +5,7 @@
 use std::sync::Mutex;
 
 use bevy_math::{Mat4, Vec3};
+use foreplay_persona::PersonaLodTier;
 use foreplay_persona::HairVolumeVoxelGrid;
 use foreplay_persona::authored_groom::{
     AUTHORED_GROOM_ALL_CURVES, AuthoredGroom, AuthoredGroomLook,
@@ -82,9 +83,13 @@ pub(super) struct PortableGroom {
     source: AuthoredGroom,
     pub(super) scalp: Scalp,
     cached: Mutex<Option<PreparedGroom>>,
-    /// Effective authored-groom curve budget for this groom (68,005 for Tina by
-    /// default; 8,000 under the legacy env flag).
+    /// Effective authored-groom curve budget for the current LOD tier
+    /// (68,005 for Tina at HeroLod0 by default; 8,000 under the legacy env
+    /// flag).
     strand_budget: usize,
+    /// HeroLod0 base budget selected by the existing Player defaults/env
+    /// flags. Lower LOD tiers reduce this, never raise it.
+    full_strand_budget: usize,
     /// Shared authored-groom look fed into the unified hero-strand pass.
     look: AuthoredGroomLook,
     /// Round-19 opt-in H06: build/upload the 32³ self-shadow voxel grid.
@@ -119,9 +124,28 @@ impl PortableGroom {
             scalp,
             cached: Mutex::new(None),
             strand_budget,
+            full_strand_budget: strand_budget,
             look,
             self_shadow: player_authored_groom_self_shadow(),
         })
+    }
+
+    /// Lower the authored-groom draw budget for a Persona LOD tier.
+    ///
+    /// HeroLod0 keeps the configured full budget; NearLod1 uses half,
+    /// CrowdLod2 a quarter, and ImpostorLod3 sends zero strands to the
+    /// hero-strand pass. `strands_at_pose` samples the stored curve order
+    /// evenly across the full packet, keeping scalp distribution. The cached
+    /// posed draw is invalidated so the next draw uses the new budget.
+    pub(super) fn set_lod_tier(&mut self, tier: PersonaLodTier) {
+        let budget = strand_budget_for_lod(self.full_strand_budget, tier);
+        if budget == self.strand_budget {
+            return;
+        }
+        self.strand_budget = budget;
+        if let Ok(mut cached) = self.cached.lock() {
+            *cached = None;
+        }
     }
 
     pub(super) fn counts(&self) -> (usize, usize) {
@@ -215,6 +239,15 @@ impl PortableGroom {
             draw: draw.clone(),
         });
         Ok(draw)
+    }
+}
+
+pub(super) fn strand_budget_for_lod(full_budget: usize, tier: PersonaLodTier) -> usize {
+    match tier {
+        PersonaLodTier::HeroLod0 => full_budget,
+        PersonaLodTier::NearLod1 => full_budget / 2,
+        PersonaLodTier::CrowdLod2 => full_budget / 4,
+        PersonaLodTier::ImpostorLod3 => 0,
     }
 }
 

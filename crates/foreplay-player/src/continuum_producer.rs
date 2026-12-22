@@ -378,6 +378,32 @@ impl ContinuumParticleProducer {
         self.stats
     }
 
+    /// Renderer-only billboard radius multiplier carried into every `frame_input`.
+    ///
+    /// This is the same visual knob as
+    /// [`AdvancedParticleSimInput::with_render_radius_scale`]: it scales the unified billboard
+    /// size only, is never uploaded into particle state and does not change
+    /// [`Self::seed_sha256`]. Default `1.0` (the authored ember size). The 100k runtime proof
+    /// opts into `0.16` for 100k billboards without forking the IR recipe schema.
+    #[must_use]
+    pub fn render_radius_scale(&self) -> f32 {
+        self.seed.render_radius_scale
+    }
+
+    /// Set the renderer-only billboard radius multiplier (must be finite and positive).
+    ///
+    /// Additive runtime knob for large-count proofs: the IR recipe stays the source of the
+    /// particle state, this only sizes the billboards the unified particle shader draws.
+    pub fn set_render_radius_scale(&mut self, scale: f32) -> Result<(), String> {
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(format!(
+                "render radius scale must be finite and positive, got {scale}"
+            ));
+        }
+        self.seed.render_radius_scale = scale;
+        Ok(())
+    }
+
     /// The immutable authored seed state (camera-agnostic; used by receipts).
     #[must_use]
     pub const fn seed_input(&self) -> &AdvancedParticleSimInput {
@@ -640,5 +666,53 @@ mod tests {
         assert_eq!(producer.seed_sha256(), EMBER_SEED_SHA256);
         assert_eq!(producer.particle_count(), 160);
         assert_eq!(producer.trail_capacity(), 8);
+    }
+
+    /// The Wave I G4i 100k runtime recipe: an ember-derived IR document (no schema fork).
+    const HUNDRED_K_IR_RECIPE_JSON: &str = include_str!(
+        "../../../docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json"
+    );
+
+    #[test]
+    fn hundred_k_ir_recipe_builds_a_100k_resident_seed_without_schema_fork() {
+        let recipe = ContinuumRecipe::from_json(HUNDRED_K_IR_RECIPE_JSON)
+            .expect("100k IR recipe parses and validates");
+        recipe.validate().unwrap();
+        assert_eq!(recipe.format_version, 1);
+        assert_eq!(recipe.asset_id, "continuum.ember_shell.runtime_100k.v1");
+        assert_eq!(recipe.particle_count, 100_000);
+        assert_eq!(recipe.budget.particle_cap, 100_000);
+        assert_eq!(
+            recipe.budget.tier,
+            foreplay_ir::ContinuumBudgetTier::Target100k60hz
+        );
+        assert_eq!(recipe.trail_capacity, 8);
+        assert_eq!(recipe.ribbon.sections, 6);
+
+        let producer = ContinuumParticleProducer::from_json_str(HUNDRED_K_IR_RECIPE_JSON)
+            .expect("100k recipe builds a production producer");
+        assert_eq!(producer.particle_count(), 100_000);
+        assert_eq!(producer.trail_capacity(), 8);
+        assert_eq!(producer.seed_input().particles.len(), 100_000);
+        assert_eq!(producer.seed_input().trail_ring.len(), 100_000 * 8);
+        assert!(producer.seed_input().resident_state);
+        assert_eq!(producer.recipe_sha256().len(), 64);
+        assert_eq!(producer.seed_sha256().len(), 64);
+        assert!(!producer.enabled());
+        assert_eq!(producer.render_radius_scale(), 1.0);
+
+        // The renderer radius knob scales only the billboard; the resident seed identity does
+        // not change and the per-frame input carries the scale.
+        let seed_before = producer.seed_sha256().to_string();
+        let mut producer = producer;
+        producer.set_render_radius_scale(0.16).unwrap();
+        assert_eq!(producer.render_radius_scale(), 0.16);
+        assert_eq!(producer.seed_sha256(), seed_before);
+        producer.set_enabled(true);
+        let frame = producer.frame_input(Vec3::ZERO, 7).unwrap();
+        assert_eq!(frame.render_radius_scale, 0.16);
+        assert_eq!(frame.particles.len(), 100_000);
+        assert!(producer.set_render_radius_scale(0.0).is_err());
+        assert!(producer.set_render_radius_scale(f32::NAN).is_err());
     }
 }

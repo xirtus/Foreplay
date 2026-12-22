@@ -279,24 +279,24 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
 <header class="hero" id="top">
   <div class="hero__copy">
     <p class="eyebrow">Foreplay · Engine R&amp;D · Neptune shoreline · Implementation evidence</p>
-    <p class="hero__meta"><span class="pill">Core landed — parity not achieved</span><span>2026-12-21</span></p>
+    <p class="hero__meta"><span class="pill">Core landed — parity not achieved</span><span>2026-12-21 · residue update 2026-12-22</span></p>
     <h1>What <span>landed</span><br>at the shoreline.</h1>
-    <p class="hero__dek">The two-layer wetness, 10 cm shore bed, eelgrass, wet-lens pass, snow material state and builder mapping are now real code with tests and receipts. The picture still carries the old foam look, and no small-wave or soak parity with Swash is claimed. This is the honest state after the build.</p>
+    <p class="hero__dek">The two-layer wetness, 10 cm shore bed, eelgrass, wet-lens pass, snow material state, builder mapping and a dedicated foam-residue mesh are now real code with tests and receipts. Water-sheet foam is still stylized and no small-wave or soak parity with Swash is claimed. This is the honest state after the build.</p>
     <div class="hero__links">
       <a class="jump jump--primary" href="#verdict">Read the verdict <span aria-hidden="true">↓</span></a>
       <a class="jump" href="#gaps">Honest gap register <span aria-hidden="true">↓</span></a>
       <a class="jump" href="neptune-swash-shoreline-review.html">Original research review <span aria-hidden="true">↗</span></a>
     </div>
-    <p class="hero__meta" style="margin-top:2.2rem"><span>Evidence snapshot <code>a1903e96</code></span><span>implementation proof set · 2026-12-21</span></p>
+    <p class="hero__meta" style="margin-top:2.2rem"><span>Evidence snapshot <code>e0e5558b</code></span><span>implementation proof set · updated 2026-12-22</span></p>
   </div>
   <figure class="hero__art">
     <img src="neptune-shoreline-implementation-proof/after-07-clear-shallows.png" width="1600" height="900" alt="Post-integration clear shallows at Surf Cove: turquoise water, pale procedural foam webbing, wet sand and new eelgrass among the boulders.">
-    <figcaption><span class="plate">Plate 00 · Current stable capture, 07</span>Post-integration Surf Cove clear shallows, 1600 × 900. Eelgrass and wet-film state are present; foam is still the old stylized shader and the soak/runoff look is not delivered. Not a Swash-parity image. <a href="#src-proof">provenance</a></figcaption>
+    <figcaption><span class="plate">Plate 00 · Current stable capture, 07</span>Post-integration Surf Cove clear shallows, 1600 × 900. Eelgrass and wet-film state are present; dedicated residue patches now show on wet sand in 03, but 07 changes only 0.47% and water-sheet foam remains stylized. Soak/runoff look is not delivered. Not a Swash-parity image. <a href="#src-proof">provenance</a></figcaption>
   </figure>
 </header>
 
 <div class="statline" aria-label="Key implementation evidence">
-  <div class="stat"><b>40 / 40</b><span><code>shore</code> suite passed; the integrated <code>--rocky-shore-verify</code> also passed after lens wiring (23:48).</span><small>logs copied in proof · post-lens PASS matches the core fixture numbers</small></div>
+  <div class="stat"><b>58 / 58</b><span>Latest <code>shore</code> suite, including the residue mesh; current integrated <code>--rocky-shore-verify</code> PASS includes residue.</span><small>shore-tests.log saved in the proof folder</small></div>
   <div class="stat"><b>79.0%</b><span>S0 footprint still above 0.15 pore at 30 s; 3.6% at 180 s; dry control exactly 0.</span><small>full fixture 24 × 80 cells · film at 8 s 0.0248</small></div>
   <div class="stat"><b>17.57 mm</b><span>Footprint cut, 5.14 mm rim, closure error 6.0 × 10⁻⁷ m³ in the core verify fixture.</span><small>0.10 m ShoreBed · 480 × 320 = 153,600 cells</small></div>
   <div class="stat"><b>1.47 m³</b><span>Gross flow erosion in the tick-1200 bed fixture; 6.0 × 10⁻⁷ m³ closure error.</span><small>0.05 background erosion scale · 115 rock-moat cells</small></div>
@@ -322,7 +322,7 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
     <hr>
     <p class="rail__label">One-sentence verdict</p>
     <p class="rail-note">The system now has the memory it lacked; the picture has not yet learned to show all of it.</p>
-    <p class="vpin">Foreplay <code>a1903e96</code><br>2026-12-21 implementation snapshot<br>No benchmark run for this report.</p>
+    <p class="vpin">Foreplay <code>e0e5558b</code><br>base snapshot <code>a1903e96</code> · residue update 2026-12-22<br>No benchmark run for this report.</p>
   </div>
 </aside>
 
@@ -331,33 +331,34 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
   <header class="section-head">
     <span class="kicker">01 / Verdict</span>
     <h2>The core is landed. The visual claim is not.</h2>
-    <p class="dek">This pass built the state, the tests and much of the wiring that the research review called for. It did not close the look gap to Swash, and the two hardest visual paths — fine shallow swash and visible foam residue — remain open.</p>
+    <p class="dek">This pass built the state, the tests and much of the wiring that the research review called for. It did not close the look gap to Swash: fine shallow swash, sediment optics and bubbles remain open, and the residue mesh is visible but not full Swash lace.</p>
   </header>
 
   <div class="verdictbox">
     <div class="verdict-line"><span class="verdict-pill vl--good">Core landed</span><span class="verdict-pill vl--bad">Parity not achieved</span><span class="verdict-pill vl--warn">Next: band-native front · visible foam · sediment calibration</span></div>
     <h2>More real than it looks. <span>Still not as good as it looks.</span></h2>
-    <p>The two-layer wetness field, bounded head, foam-residue state and checkpoint are landed and wired. The 10 cm <code>ShoreBed</code> measures footprints, erosion, avalanching, rock-moat cells and a closed ledger; eelgrass is in the live captures; the wet-lens post pass has a staged proof; snow has per-cell packing, bond, temperature and load; the builder recipe has a preview and runtime mapping; waterfalls have a typed <code>ShorePulse</code> API.</p>
-    <p>That is infrastructure progress, not a visual reset. The stable 07 clear-shallows frame still carries the old procedural foam weave and lacks the Swash-grade soak, runoff and transparent shallow break. The nested 15 cm band is tested but off after its switch-on produced white triangular spikes; foam residue exists in state but is not yet visibly rendered; sediment optics and bubbles are absent. The post-lens integrated verify also passed at 23:48 with the same core fixture numbers; that closes the integration check, not the visual parity gap.</p>
+    <p>The two-layer wetness field, bounded head, foam-residue state, checkpoint and dedicated residue patch mesh are landed and wired. The 10 cm <code>ShoreBed</code> measures footprints, erosion, avalanching, rock-moat cells and a closed ledger; eelgrass is in the live captures; the wet-lens post pass has a staged proof; snow has per-cell packing, bond, temperature and load; the builder recipe has a preview and runtime mapping; waterfalls have a typed <code>ShorePulse</code> API.</p>
+    <p>That is infrastructure progress, not a visual reset. The stable 07 clear-shallows frame still carries the old procedural water-sheet foam weave and lacks the Swash-grade soak, runoff and transparent shallow break. The nested 15 cm band is tested but off after its switch-on produced white triangular spikes; a dedicated residue mesh now shows stranded patches on wet sand (03 is the readable proof; 07 changes only 0.47%), but it is not full Swash lace; sediment optics and bubbles are absent. The post-residue integrated verify passes with the same core fixture numbers and the new residue counts; that closes the integration check, not the visual parity gap.</p>
   </div>
 
   <div class="grid-3">
     <div class="card card--good">
-      <h4>Landed</h4>
+      <h4>Landed / one partial</h4>
       <h3>Real state and measured contact.</h3>
       <ul class="tight">
         <li>Film / pore wetness, bounded head, patch + checkpoint.</li>
         <li>10 cm bed with stamps, flow erosion, avalanche, moat cells and ledger.</li>
         <li>Eelgrass, wet-film sand material, lens post pass.</li>
         <li>Snow material state, builder mapping, waterfall pulse API.</li>
+        <li>Residue mesh: visible now in 03, subtle in 07 — partial, not full Swash lace.</li>
       </ul>
     </div>
     <div class="card card--warn">
       <h4>Not delivered</h4>
-      <h3>Tiny-wave / soak parity, visible residue, sediment.</h3>
+      <h3>Tiny-wave / soak parity, sediment, bubbles.</h3>
       <ul class="tight">
         <li>15 cm band is default-off; live breaker/contact does not sample it.</li>
-        <li>Foam residue state is not visible in the render.</li>
+        <li>Residue mesh is visible now (03) but subtle in 07; not full Swash lace.</li>
         <li>Sediment optics regressed and were reverted; bubbles absent.</li>
         <li>Tools, rills, top-down rock wetting, moving rock and live waterfall are not wired.</li>
       </ul>
@@ -365,7 +366,7 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
     <div class="card">
       <h4>First next</h4>
       <h3>Make the memory show through.</h3>
-      <p>Fix the band-native breaker/front path first, then prove residue visibility with a custom patch mesh drawn from the actual foam field. Calibrate sediment on a fixed, single-coefficient capture. Keep the builder and lens detail as secondary rails until those three survive comparison.</p>
+      <p>Fix the band-native breaker/front path first, then develop the now-visible residue from proof to lived detail and calibrate sediment on a fixed, single-coefficient capture. Keep the builder and lens detail as secondary rails until those survive comparison.</p>
       <p class="small"><a href="#next">→ exact next actions</a></p>
     </div>
   </div>
@@ -382,7 +383,7 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
 
   <div class="table-wrap">
     <table class="landed">
-      <caption>Table 1 — implementation inventory at the 2026-12-21 evidence snapshot. The exact source links are repeated in <a href="#sources">Sources</a>.</caption>
+      <caption>Table 1 — implementation inventory at the 2026-12-22 residue update (base snapshot 2026-12-21). The exact source links are repeated in <a href="#sources">Sources</a>.</caption>
       <thead><tr><th scope="col">Area</th><th scope="col">What landed</th><th scope="col">How far it is connected</th><th scope="col">Status</th></tr></thead>
       <tbody>
         <tr>
@@ -393,8 +394,8 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
         </tr>
         <tr>
           <td><strong>Foam residue state</strong></td>
-          <td><code>ShoreFoamField</code> lifecycle in the same contact path: density, stranded flags, peak and revision; evidence records 379 stranded cells, total 226.21, peak 0.846 at tick 840.</td>
-          <td>State advances and is checkpointed, but the current Surf Cove shader still reads the old density procedural path. No visible residue proof exists.</td>
+          <td><code>ShoreFoamField</code> lifecycle + <code>shore_residue.rs</code> mesh: feathered 8-triangle patches for stranded cells above 0.05, ground +6–12 mm, kind 16. Capture tick 840 produces 381 patches / 3,429 vertices / 49.55 m², density-area 11.46, peak 0.567; zero residue emits no geometry.</td>
+          <td>State advances and is checkpointed. The mesh is wired and visibly readable on wet sand in 03 (3.27% of pixels changed); 07 changes 0.47% because most residue is behind that camera. Water-sheet foam remains procedural.</td>
           <td><span class="status" data-s="partial">partial</span></td>
         </tr>
         <tr>
@@ -424,7 +425,7 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
         <tr>
           <td><strong>Foam retune</strong></td>
           <td><code>shore_optics.wgsl</code>: two rotated lattice fields, broad and curl drift, density-gated lace/froth, revised coverage.</td>
-          <td>Visible and live, but still a procedural world-space motif. Residue state is not what draws it. Visual parity remains open.</td>
+          <td>Visible and live; still a procedural water-sheet motif. Stranded residue is now drawn by the separate patch mesh, not by this shader. Visual parity remains open.</td>
           <td><span class="status" data-s="partial">visual only</span></td>
         </tr>
         <tr>
@@ -470,49 +471,54 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
   <header class="section-head">
     <span class="kicker">03 / Before and after, without the sales edit</span>
     <h2>The new detail is real. The gap is still visible.</h2>
-    <p class="dek">The before frames are the 2026-12-20 stable evidence used in the research review. The after frames are the 2026-12-21 post-integration runs. Camera, vegetation and concurrent state changes mean these are <strong>shipped-baseline comparisons, not controlled frame-parity tests</strong>.</p>
+    <p class="dek">The before frames are the 2026-12-20 stable evidence used in the research review. The after frames are the refreshed 2026-12-22 residue proof run (base pass began 2026-12-21). Camera, vegetation and concurrent state changes mean these are <strong>shipped-baseline comparisons, not controlled frame-parity tests</strong>.</p>
   </header>
 
   <figure class="figwide">
     <img src="neptune-shoreline-implementation-proof/before-after-07-clear-shallows.jpg" width="2400" height="675" alt="Side-by-side before and after clear-shallows images at Surf Cove. The after view adds eelgrass; the same broad procedural white foam and turquoise water remain.">
-    <figcaption><strong>Plate 01 — 07 clear shallows, before → after.</strong> Left: 2026-12-20 baseline. Right: 2026-12-21, live stable path. Eelgrass is a clear addition; wet-film state is present; the foam weave and the overall soak/runoff read remain close to the old look. This is not a Swash-parity image, and it is not the band-enabled path. <a href="#src-proof">provenance</a></figcaption>
+    <figcaption><strong>Plate 01 — 07 clear shallows, before → after.</strong> Left: 2026-12-20 baseline. Right: refreshed 2026-12-22 proof, live stable path. Eelgrass is a clear addition; wet-film state is present. The residue mesh changes only 0.47% of this view because most stranded cells are behind the camera; the foam sheet and overall soak/runoff read remain close to the old look. Not a Swash-parity image and not the band-enabled path. <a href="#src-proof">provenance</a></figcaption>
+  </figure>
+
+  <figure class="figwide">
+    <img src="neptune-shoreline-implementation-proof/residue-before-after-03.jpg" width="2400" height="675" loading="lazy" alt="Residue proof at 03 wet rock after backwash: left before, right after. The right view adds thin white lace residue on the wet sand above the waterline.">
+    <figcaption><strong>Plate 02 — 03 residue proof, before → after.</strong> The updated after frame adds clear thin lacy foam residue on wet sand above the waterline. This is the dedicated patch-mesh result, not the earlier shader-only residual attempt. The change is readable: 3.27% of pixels differ from the pre-residue frame, with no polygons or flood. The 07 view changes only 0.47% because most stranded cells sit behind that camera. <a href="#src-residue">source</a></figcaption>
   </figure>
 
   <div class="figrow">
     <figure>
-      <img src="neptune-shoreline-implementation-proof/before-after-03-wet-rock-after-backwash.jpg" width="2400" height="675" loading="lazy" alt="Side-by-side before and after post-backwash views: the after frame adds eelgrass and subtle wet-film response, while the general shoreline composition changes.">
-      <figcaption><strong>Plate 02 — 03 post-backwash, before → after.</strong> Eelgrass and wetness material are visible; the layout is not a locked-camera match. Do not use the pair alone to claim improved shoreline shape.</figcaption>
+      <img src="neptune-shoreline-implementation-proof/before-after-01-breaker.jpg" width="2400" height="675" loading="lazy" alt="Side-by-side before and after breaker views; the refreshed after frame is a normal post-residue capture, not a breaker-model comparison.">
+      <figcaption><strong>Plate 03 — 01 breaker, before → after.</strong> Refreshed in the same post-residue run. Treat as shipped-baseline context only: the camera and concurrent scene state are not a controlled match, and it is <strong>not evidence of a breaker-model change</strong>. The core breaker remains coarse-grid/render-reconstructed.</figcaption>
     </figure>
     <figure>
-      <img src="neptune-shoreline-implementation-proof/before-after-01-breaker.jpg" width="2400" height="675" loading="lazy" alt="Side-by-side before and after breaker views. The after frame differs partly because a wet-lens pass was triggered and the camera state differs.">
-      <figcaption><strong>Plate 03 — 01 breaker, before → after.</strong> The after frame includes a wet-lens trigger and different scene state. Treat this as a shipped-baseline record, <strong>not evidence of a breaker-model change</strong>. The core breaker remains coarse-grid/render-reconstructed.</figcaption>
+      <img src="neptune-shoreline-implementation-proof/residue-diff-03-x8.png" width="1600" height="900" loading="lazy" alt="Amplified pixel difference image concentrated on the wet sand above the waterline, tracing the new stranded foam lace.">
+      <figcaption><strong>Plate 04 — residue difference, amplified ×8.</strong> Diagnostic only: the non-black lace on the wet sand localises the new residue. The measured proof is the patch count, vertex count, area and state field; the 3.27% changed-pixel figure is the supplied comparison, not a quality score.</figcaption>
     </figure>
   </div>
 
   <figure class="figwide">
     <img src="neptune-shoreline-implementation-proof/reference-check-07.jpg" width="2880" height="540" loading="lazy" alt="Three-way reference image: old Surf Cove clear shallows, current Surf Cove with eelgrass, and a Swash shoreline with clearer shallow water, wet band and natural foam patches.">
-    <figcaption><strong>Plate 04 — qualitative reference check: Foreplay before · Foreplay now · Swash.</strong> The third panel is a crop of the Zicore/swash README hero, not a matched camera or same engine. It makes the remaining difference legible: Swash's foam is more broken and history-like, and its wet sand band, sediment-coloured shallows and plant light are more coherent. The comparison is qualitative only. Swash attribution and commit are in <a href="#src-swash-ref">Sources</a>.</figcaption>
+    <figcaption><strong>Plate 05 — qualitative reference check: Foreplay before · Foreplay now · Swash.</strong> The third panel is a crop of the Zicore/swash README hero, not a matched camera or same engine. It makes the remaining difference legible: Swash still has more broken, layered foam and cleaner wet/sediment transitions. The new Foreplay residue is a real improvement in 03, but it is not full Swash lace. The comparison is qualitative only. Swash attribution and commit are in <a href="#src-swash-ref">Sources</a>.</figcaption>
   </figure>
 
   <div class="figrow">
     <figure>
       <img src="neptune-shoreline-implementation-proof/after-10a-shore-bed-before.png" width="1600" height="900" loading="lazy" alt="A low-angle dune and sand view before the footprint fixture: smooth sand pattern with dune grasses and young trees.">
-      <figcaption><strong>Plate 05a — ShoreBed fixture, before.</strong> The 10 cm sand grid is already live; no footprint stamp is present in this view.</figcaption>
+      <figcaption><strong>Plate 06a — ShoreBed fixture, before.</strong> The 10 cm sand grid is already live; no footprint stamp is present in this view.</figcaption>
     </figure>
     <figure>
       <img src="neptune-shoreline-implementation-proof/after-10-footprint-bed.png" width="1600" height="900" loading="lazy" alt="The same dune view after a footprint fixture; the sand change is subtle at normal viewing scale.">
-      <figcaption><strong>Plate 05b — ShoreBed fixture, after.</strong> Six footprints in the receipt fixture; the visual change is deliberately subtle at this scale. The 17.57 mm cut / 5.14 mm rim proof is in the metric fixture, not an eyeballed image result.</figcaption>
+      <figcaption><strong>Plate 06b — ShoreBed fixture, after.</strong> Six footprints in the receipt fixture; the visual change is deliberately subtle at this scale. The 17.57 mm cut / 5.14 mm rim proof is in the metric fixture, not an eyeballed image result.</figcaption>
     </figure>
   </div>
 
   <figure class="figwide">
     <img src="neptune-shoreline-implementation-proof/10-footprints-diff-x12.png" width="1600" height="900" loading="lazy" alt="A mostly black pixel-difference image with a thin field of white blue sand texture changes tracing a trail across the centre.">
-    <figcaption><strong>Plate 06 — diagnostic difference image, amplified ×12.</strong> This is a pixel-difference aid for locating where the sand changed, not an in-world effect. The measured proof is the bed ledger and the footprint fixture, not this amplification. <a href="#src-evidence">receipt values</a></figcaption>
+    <figcaption><strong>Plate 07 — footprint difference image, amplified ×12.</strong> This is a pixel-difference aid for locating where the sand changed, not an in-world effect. The measured proof is the bed ledger and the footprint fixture, not this amplification. <a href="#src-evidence">receipt values</a></figcaption>
   </figure>
 
   <figure class="figwide">
     <img src="neptune-shoreline-implementation-proof/lens-dry-vs-wet.jpg" width="2400" height="675" loading="lazy" alt="Side-by-side dry and wet lens views at the same rock-impact camera; the wet side has faint water film beads near the frame edges.">
-    <figcaption><strong>Plate 07 — lens dry → wet.</strong> Dry and staged close-splash wet-lens proofs at the rock-impact camera. The pass is wired and its test reports a mean absolute difference of about 1.0/255; the effect is subtle and does not include underwater bubbles or a reworked optical medium. The full wet frame is <a href="neptune-shoreline-implementation-proof/after-02c-lens-wet.png">after-02c-lens-wet.png</a>.</figcaption>
+    <figcaption><strong>Plate 08 — lens dry → wet.</strong> Dry and staged close-splash wet-lens proofs at the rock-impact camera. The pass is wired and its test reports a mean absolute difference of about 1.0/255; the effect is subtle and does not include underwater bubbles or a reworked optical medium. The full wet frame is <a href="neptune-shoreline-implementation-proof/after-02c-lens-wet.png">after-02c-lens-wet.png</a>.</figcaption>
   </figure>
 
   <ul class="filelinks">
@@ -524,8 +530,11 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
     <li><a href="neptune-shoreline-implementation-proof/after-01-breaker.png">After 01 full</a></li>
     <li><a href="neptune-shoreline-implementation-proof/after-02-rock-impact-dry.png">After 02 dry-lens</a></li>
     <li><a href="neptune-shoreline-implementation-proof/after-02c-lens-wet.png">After 02c wet-lens</a></li>
+    <li><a href="neptune-shoreline-implementation-proof/residue-before-after-03.jpg">Residue 03 sheet</a></li>
+    <li><a href="neptune-shoreline-implementation-proof/residue-diff-03-x8.png">Residue 03 diff ×8</a></li>
+    <li><a href="neptune-shoreline-implementation-proof/before-after-03-wet-rock-after-backwash.jpg">Refreshed 03 sheet</a></li>
   </ul>
-  <p class="provenance">Image provenance: before frames are the research review’s 2026-12-20 Surf Cove set; after frames are the 2026-12-21 implementation run, 1600 × 900, Apple M5 / Metal. The Swash reference image is Zicore/swash, commit <code>339d120f44c268ef43c3d9b30b94b7cc63fcadc8</code>. The exact capture ticks and the scene-state caveat are recorded in <a href="neptune-shoreline-implementation-proof/capture-receipt.json">capture-receipt.json</a> and <a href="neptune-shoreline-implementation-proof/evidence-index.md">evidence-index.md</a>.</p>
+  <p class="provenance">Image provenance: before frames are the research review’s 2026-12-20 Surf Cove set; after frames are the refreshed 2026-12-22 residue proof run (the base proof pass began 2026-12-21), 1600 × 900, Apple M5 / Metal. The Swash reference image is Zicore/swash, commit <code>339d120f44c268ef43c3d9b30b94b7cc63fcadc8</code>. The exact capture ticks and the scene-state caveat are recorded in <a href="neptune-shoreline-implementation-proof/capture-receipt.json">capture-receipt.json</a> and <a href="neptune-shoreline-implementation-proof/evidence-index.md">evidence-index.md</a>.</p>
 </section>
 <section id="evidence"><span id="src-evidence"></span>
   <header class="section-head">
@@ -539,13 +548,13 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
       <caption>Table 2 — latest relevant evidence captured in the proof folder. Different suites ran at different points in the day; they are not a single all-green build claim.</caption>
       <thead><tr><th scope="col">Suite / run</th><th scope="col">Evidence</th><th scope="col">Result</th><th scope="col">Scope and caveat</th></tr></thead>
       <tbody>
-        <tr><td><strong><code>shore</code> tests</strong></td><td><a href="neptune-shoreline-implementation-proof/shore-tests.log">shore-tests.log</a></td><td><strong>40 passed, 0 failed</strong>; 43 filtered; 205.49 s</td><td>Core Surf Cove suite before the lens wiring. Includes wetness, band, bed, contact and related paths.</td></tr>
+        <tr><td><strong><code>shore</code> tests</strong></td><td><a href="neptune-shoreline-implementation-proof/shore-tests.log">shore-tests.log</a></td><td><strong>58 passed, 0 failed</strong>; 45 filtered; 193.33 s</td><td>Residue-inclusive complete suite run. Covers wetness, band, residue mesh, bed, contact and related paths.</td></tr>
         <tr><td><strong>Terrain shore tests</strong></td><td><a href="neptune-shoreline-implementation-proof/terrain-shore-tests.log">terrain-shore-tests.log</a></td><td><strong>18 passed, 0 failed</strong>; 127 filtered; 15.13 s</td><td>Before the builder/runtime additions. Shows the field contract was passing before that increment.</td></tr>
         <tr><td><strong>Builder runtime tests</strong></td><td><a href="neptune-shoreline-implementation-proof/neptune-builder-terrain-tests.log">neptune-builder-terrain-tests.log</a></td><td><strong>24 passed, 0 failed</strong>; 127 filtered; 8.12 s</td><td>Later terrain run including <code>shore_recipe_runtime</code>. This is the later 24/24 figure referred to by the implementation note.</td></tr>
         <tr><td><strong>Editor builder tests</strong></td><td><a href="neptune-shoreline-implementation-proof/neptune-builder-editor-tests.log">neptune-builder-editor-tests.log</a></td><td><strong>9 passed</strong> in the relevant filter</td><td>Editor tab / preview / commit path; other editor suites were filtered to zero tests in this log.</td></tr>
         <tr><td><strong>Lens tests</strong></td><td><a href="neptune-shoreline-implementation-proof/lens-tests.log">lens-tests.log</a> · <a href="neptune-shoreline-implementation-proof/lens-gpu-smoke.log">lens-gpu-smoke.log</a></td><td><strong>13 passed, 1 ignored</strong>; ignored GPU smoke separately: <strong>1 passed</strong></td><td>GPU smoke mean |delta| = 1.026/255; 230,400 pixels; max delta 32. This is a synthetic capture check, not a visual parity judgement.</td></tr>
         <tr><td><strong>Snow tests</strong></td><td><a href="neptune-shoreline-implementation-proof/snow-tests.log">snow-tests.log</a></td><td><strong>30 passed, 0 failed, 1 ignored</strong>; 92.84 s</td><td>Existing Rainline suite after per-cell material state. One ignored test is present in the log.</td></tr>
-        <tr><td><strong>Integrated verify</strong></td><td><a href="neptune-shoreline-implementation-proof/verify.log">verify.log</a> · <a href="neptune-shoreline-implementation-proof/verify-post-lens.log">verify-post-lens.log</a></td><td><strong>ROCKY SHORE PASS</strong> · verify exit 0</td><td>Current post-lens integrated PASS (2026-12-21 23:48); the two files carry the same result. It includes exact checkpoint replay, 226 visible 30 Hz crest frames, crest travel 0.215 m, squall gate, S0 and bed fixtures. It validates integration, not visual parity or the band-on path.</td></tr>
+        <tr><td><strong>Integrated verify</strong></td><td><a href="neptune-shoreline-implementation-proof/verify.log">verify.log</a> (prev. <a href="neptune-shoreline-implementation-proof/verify-post-lens.log">post-lens</a>)</td><td><strong>ROCKY SHORE PASS</strong> · verify exit 0</td><td>Current post-residue integrated PASS: exact checkpoint replay, 226 visible 30 Hz crest frames, crest travel 0.215 m, squall gate, S0 and bed fixtures, plus <strong>379 residue patches / 3,411 vertices / 49.22 m² / density-area 11.39 / peak 0.609</strong>. The prior post-lens log predates residue, so it is not a substitute for this result. Integration still does not prove visual parity or the band-on path.</td></tr>
               </tbody>
     </table>
   </div>
@@ -555,12 +564,14 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
     <div><b>17.57 mm / 5.14 mm</b><span>Core footprint fixture cut / rim at tick 1200; closed ledger error 6.03 × 10⁻⁷ m³. Cut and rim volumes each about 4.696 × 10⁻⁴ m³.</span></div>
     <div><b>1.4707 m³</b><span>Gross flow erosion (and deposition) at tick 1200 on the 0.10 m, 153,600-cell bed; closure 6.03 × 10⁻⁷ m³; 115 rock-moat cells; background erosion scale 0.05.</span></div>
     <div><b>≈ 1.0 / 255</b><span>Mean absolute lens image change in the GPU smoke; full 02c wet-lens capture is subtle. Lens state drains in about 2 s and is dry/inactive by default.</span></div>
+    <div><b>381 / 3,429</b><span>Residue patches / vertices at capture tick 840: 49.55 m², density-area 11.46, peak 0.567. Verify tick 840: 379 patches / 3,411 vertices / 49.22 m² / density-area 11.39 / peak 0.609.</span></div>
+    <div><b>3.27% / 0.47%</b><span>Supplied changed-pixel share after the residue mesh at 03 / 07. 03 is the readable proof; 07 is subtle because most stranded cells are behind that camera. No polygons or flood reported.</span></div>
   </div>
 
   <div class="kv">
     <div class="kvbox">
       <h4>State and memory in the PASS</h4>
-      <p><code>verify.log</code> reports 445,744 bytes for the shore-memory snapshot at tick 840, a bounded derived head (max 0.114 m there), 8,307 film cells above 0.10 and 8,370 pore cells above 0.15. The foam residue field exists: 379 stranded cells and peak 0.846, but it is not visibly rendered. The previous 07 stable frame still uses the old shader look; that is consistent with a state test passing and a visual gap remaining.</p>
+      <p><code>verify.log</code> reports 445,744 bytes for the shore-memory snapshot at tick 840, a bounded derived head (max 0.114 m there), 8,307 film cells above 0.10 and 8,370 pore cells above 0.15. Residue now has a dedicated visible mesh: 379 patches / 3,411 vertices in verify, and the final capture has 381 patches / 3,429 vertices / 9,144 indices. Zero residue emits no geometry. The water-sheet foam remains procedural; 03 is the visible proof, 07 is subtle.</p>
     </div>
     <div class="kvbox">
       <h4>Capture receipt versus metric fixture</h4>
@@ -570,7 +581,7 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
 
   <div class="callout callout--cool">
     <span class="label">Test interpretation</span>
-    <p><strong>Useful:</strong> the field is measurable, checkpointed and closed; the bed is a real 10 cm heightfield with mass movements; lens state and the builder mapping have tests. <strong>Not implied:</strong> Swash-level visual quality, live band integration, visible foam residue, live builder readback, sediment optics, bubbles, or a new performance profile. The logs support exactly what they name.</p>
+    <p><strong>Useful:</strong> the field is measurable, checkpointed and closed; the bed is a real 10 cm heightfield with mass movements; the residue mesh is a real visible projection of stranded cells; lens state and the builder mapping have tests. <strong>Not implied:</strong> Swash-level visual quality, full Swash lace/atlas, live band integration, live builder readback, sediment optics, bubbles, or a new performance profile. The logs support exactly what they name.</p>
   </div>
 </section>
 <section id="gaps">
@@ -582,7 +593,7 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
 
   <div class="table-wrap">
     <table class="gap-table">
-      <caption>Table 3 — open gaps at the 2026-12-21 snapshot. “Missing” means not present; “not shown” means state exists but the renderer does not use it.</caption>
+      <caption>Table 3 — open gaps at the 2026-12-22 residue update. “Missing” means not present; “partial” means present but not at the claimed quality.</caption>
       <thead><tr><th scope="col">Gap</th><th scope="col">What exists now</th><th scope="col">Why it is not closed</th><th scope="col">Smallest next move</th></tr></thead>
       <tbody>
         <tr>
@@ -592,10 +603,10 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
           <td>Band-native breaker/front sampling and fixed 07 A/B before any re-enable. Do not raise the full grid.</td>
         </tr>
         <tr>
-          <td><strong>Visible foam residue</strong></td>
-          <td>Persistent residue density/stranded flags, 379 stranded cells, peak 0.846, state hash, checkpoint.</td>
-          <td>The current foam shader still uses the old <code>in.foam</code> path and a procedural world-space lattice. The residue field is not consumed for visibility.</td>
-          <td>A custom patch mesh sourced from <code>stranded_foam</code>; prove it in one fixed view before changing the atlas.</td>
+          <td><strong>Foam detail beyond the residue mesh</strong></td>
+          <td><code>shore_residue.rs</code> projects stranded cells above 0.05 into feathered patches; visible on wet sand in 03 (3.27% changed), subtle in 07 (0.47%). The water-sheet foam is retuned but still procedural.</td>
+          <td><span class="status" data-s="partial">partial</span> Visible now, but not full Swash lace: no Swash-style atlas/dome treatment, and 07 hides most stranded cells. Exact age/density look remains a detail gap.</td>
+          <td>Deepen only if an A/B needs it; keep the zero-residue no-geometry gate and do not return to a shader-only lattice.</td>
         </tr>
         <tr>
           <td><strong>Sediment optics</strong></td>
@@ -670,13 +681,13 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
     <div class="card card--warn">
       <h4>Sediment / residual</h4>
       <h3>Brown band and cell outlines.</h3>
-      <p>Early sediment scattering and foam-residue visual paths regressed into a brown band and grid/cell outlines. Both were reverted. Foam residue remains sim state with no visible consumption; sediment is absent. This is the clearest example of why a state test is not a look result.</p>
+      <p>Early sediment scattering and an earlier foam-residue visual path regressed into a brown band and grid/cell outlines. Both were reverted. A dedicated patch mesh later solved the residue visibility path; sediment remains absent. The 03 proof shows what changed: separate ground-hugging geometry, not a re-shade of the coarse water sheet.</p>
     </div>
   </div>
 
   <div class="callout">
     <span class="label">Interpretation guard</span>
-    <p>The after-01 difference is a lens trigger / concurrent scene state, not evidence the breaker model changed. The after-07 frame is the live stable baseline. The 03 and 07 before/after sheets show increased detail (especially eelgrass) and material/memory work; they do not show Swash-grade foam, shallow transparency, soak or run-off.</p>
+    <p>The refreshed after-01 is a normal capture state in the residue run; do not read its baseline pairing as evidence the breaker model changed. The 03 residue proof now shows thin lacy foam above the waterline; 07 is deliberately subtle. Neither view shows Swash-grade shallow clarity, soak or run-off; the water-sheet foam remains stylized.</p>
   </div>
 </section>
 
@@ -689,11 +700,11 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
 
   <ol class="checklist">
     <li><span class="n">01</span><div><strong>Band-native breaker, wetness and foam consumers.</strong> Before re-enabling the 15 cm band, make the surface, <code>ShoreBreakers</code>, contact forcing and foam sample <code>ShoreSim::band_*</code> / one band sample. Reproduce the spike frame, fix the read path, then rerun the fixed 07 A/B, crest continuity, band+parent ledger and the integrated verify. <em>Gate:</em> no triangular spikes, no coast-only sample, volume error within the existing band gate, and Study uses the band by default only after that proof.</div></li>
-    <li><span class="n">02</span><div><strong>Show foam residue with a custom patch mesh.</strong> Build a first, narrow visibility proof from <code>stranded_foam</code> (stranded cells/density) in one fixed clear-shallows view. Keep the old shader for other foam meanwhile. <em>Gate:</em> visible residue exists only where the field says so, survives two cycles, and disappears on a no-breaking control; it must not be just another procedural lattice. Only after that add atlas/lifecycle detail.</div></li>
-    <li><span class="n">03</span><div><strong>Sediment through calibration, not a shader guess.</strong> Introduce one controlled scattering coefficient on a fixed shallow depth profile and compare calm vs stirred captures. Reject immediately if the brown band or cell outlines return. <em>Gate:</em> clarity falls monotonically with source sediment, deep profile still clears, and the calm control stays within the agreed colour tolerance.</div></li>
-    <li><span class="n">04</span><div><strong>One live builder readback.</strong> Populate the existing <code>NeptuneBuilder</code> inspection preview from the Study snapshot: tick, field revision, film/pore/foam density, bed delta, last tool event. No editing yet. <em>Gate:</em> values equal the values the shader/sim read at the same tick; hover does not mutate; fixed tick pause is explicit.</div></li>
-    <li><span class="n">05</span><div><strong>T9 measurement before band default.</strong> Add per-stage timings and dirty-tile/active-cell counters, then record a warm baseline on the target fixture. <em>Gate:</em> a budget set from the measured core before the band is on; capture/render toggles do not alter physics.</div></li>
-    <li><span class="n">06</span><div><strong>Keep the detail rails bounded.</strong> The lens pass is wired but subtle; bubbles, live waterfall consumer, sand tools/rills, top-down rock wetting and moving-rock scour are not in this pass. Do not call them landed because the APIs or source modules exist.</div></li>
+    <li><span class="n">02</span><div><strong>Sediment through calibration, not a shader guess.</strong> Introduce one controlled scattering coefficient on a fixed shallow depth profile and compare calm vs stirred captures. Reject immediately if the brown band or cell outlines return. <em>Gate:</em> clarity falls monotonically with source sediment, deep profile still clears, and the calm control stays within the agreed colour tolerance.</div></li>
+    <li><span class="n">03</span><div><strong>One live builder readback.</strong> Populate the existing <code>NeptuneBuilder</code> inspection preview from the Study snapshot: tick, field revision, film/pore/foam density, residue patches, bed delta, last tool event. No editing yet. <em>Gate:</em> values equal the values the shader/sim read at the same tick; hover does not mutate; fixed tick pause is explicit.</div></li>
+    <li><span class="n">04</span><div><strong>T9 measurement before band default.</strong> Add per-stage timings and dirty-tile/active-cell counters, then record a warm baseline on the target fixture. <em>Gate:</em> a budget set from the measured core before the band is on; capture/render toggles do not alter physics.</div></li>
+    <li><span class="n">05</span><div><strong>Bubbles &amp; underwater medium.</strong> Only after the surface paths are honest: use existing FLIP air classes and meniscus/caustic code as inputs, not a second fluid simulator. <em>Gate:</em> zero breaking/splash means zero new bubbles; camera/underwater detail never changes the physics digest.</div></li>
+    <li><span class="n">06</span><div><strong>Remaining tool/contact rails.</strong> Live sand tools and rills, top-down rock wetting, moving-rock scour and a live waterfall → contact consumer are not in this pass. Waterfall has a pulse API only; builder has no live Study readback. Do not call them landed because modules or tests exist.</div></li>
   </ol>
 
   <div class="callout callout--cool">
@@ -727,7 +738,8 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
       <li><span class="fn">Eelgrass</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_eelgrass.rs">fernbank_island/shore_eelgrass.rs</a><span class="desc"> live eelgrass placement/integration.</span></li>
       <li><span class="fn">Lens</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_lens.rs">shore_lens.rs</a> · <a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_lens.wgsl">shore_lens.wgsl</a> · <a href="../../crates/foreplay-player/src/bin/fernbank_island/renderer.rs">renderer.rs</a><span class="desc"> wet-lens state, pass, Study hook and deterministic drain.</span></li>
       <li id="src-sand-material"><span class="fn">Sand</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shaders.wgsl">fernbank_island/shaders.wgsl</a><span class="desc"> film and pore material response; legacy static height band gated out.</span></li>
-      <li><span class="fn">Foam</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_optics.wgsl">fernbank_island/shore_optics.wgsl</a><span class="desc"> initial procedural retune; residue is not yet drawn here.</span></li>
+      <li><span class="fn">Foam</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_optics.wgsl">fernbank_island/shore_optics.wgsl</a><span class="desc"> initial procedural water-sheet retune; stranded residue is separate now.</span></li>
+      <li id="src-residue"><span class="fn">Residue</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_residue.rs">fernbank_island/shore_residue.rs</a> · <a href="../../crates/foreplay-player/src/bin/fernbank_island/shaders.wgsl">shaders.wgsl</a><span class="desc"> one feathered 8-triangle patch per stranded cell &gt;0.05; ground +6–12 mm; kind 16 with world-space lace; density/age/feather; zero residue emits no geometry.</span></li>
       <li><span class="fn">Snow</span><a href="../../crates/foreplay-player/src/bin/rainline/deep_snow/shared_field.rs">rainline/deep_snow/shared_field.rs</a><span class="desc"> per-cell packing, bond, temperature, load, settling.</span></li>
       <li><span class="fn">Builder</span><a href="../../crates/foreplay-ir/src/shore_recipe.rs">foreplay-ir/src/shore_recipe.rs</a> · <a href="../../crates/foreplay-editor/src/tabs/neptune_builder.rs">foreplay-editor/.../neptune_builder.rs</a> · <a href="../../crates/foreplay-terrain/src/shore_recipe_runtime.rs">foreplay-terrain/src/shore_recipe_runtime.rs</a><span class="desc"> typed recipe, egui preview/commit, zero-bed runtime mapping.</span></li>
       <li><span class="fn">Waterfall</span><a href="../../crates/foreplay-terrain/src/shore_pulse.rs">foreplay-terrain/src/shore_pulse.rs</a> · <a href="../../crates/foreplay-player/src/bin/fernbank_island/waterfall.rs">fernbank_island/waterfall.rs</a><span class="desc"> typed wetting/foam pulse journal; helper-side generation; no live consumer.</span></li>
@@ -738,7 +750,7 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
     <h3>Receipts, logs and images</h3>
     <ul>
       <li><span class="fn">Receipt</span><a href="neptune-shoreline-implementation-proof/capture-receipt.json">capture-receipt.json</a><span class="desc"> post-integration capture; Apple M5/Metal; 1600 × 900; tick 840 / 1220 bed and contact states.</span></li>
-      <li><span class="fn">Verify</span><a href="neptune-shoreline-implementation-proof/verify.log">verify.log</a> · <a href="neptune-shoreline-implementation-proof/verify-post-lens.log">verify-post-lens.log</a><span class="desc"> current post-lens integrated PASS at 23:48; both copies show the same fixture values.</span></li>
+      <li><span class="fn">Verify</span><a href="neptune-shoreline-implementation-proof/verify.log">verify.log</a> · <a href="neptune-shoreline-implementation-proof/verify-post-lens.log">verify-post-lens.log</a><span class="desc"> current post-residue integrated PASS, with the earlier post-lens PASS kept for history.</span></li>
       <li><span class="fn">Logs</span><a href="neptune-shoreline-implementation-proof/shore-tests.log">shore</a> · <a href="neptune-shoreline-implementation-proof/terrain-shore-tests.log">terrain shore</a> · <a href="neptune-shoreline-implementation-proof/neptune-builder-terrain-tests.log">builder terrain</a> · <a href="neptune-shoreline-implementation-proof/neptune-builder-editor-tests.log">builder editor</a> · <a href="neptune-shoreline-implementation-proof/lens-tests.log">lens</a> · <a href="neptune-shoreline-implementation-proof/lens-gpu-smoke.log">lens GPU smoke</a> · <a href="neptune-shoreline-implementation-proof/snow-tests.log">snow</a></li>
       <li><span class="fn">Index</span><a href="neptune-shoreline-implementation-proof/evidence-index.md">evidence-index.md</a><span class="desc"> file roles, provenance and the explicit non-claims.</span></li>
       <li><span class="fn">Images</span><a href="neptune-shoreline-implementation-proof/">implementation-proof folder</a><span class="desc"> nine current images, the before/after sheets, reference check and footprint diff.</span></li>
@@ -752,14 +764,14 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
 
   <div class="callout callout--warn">
     <span class="label">Evidence boundary</span>
-    <p>This is a report-only deliverable. It does not modify the original research review, runtime code, or tests. It does not claim a new benchmark; it reads the supplied logs, receipt and captures. The biggest unresolved visible issues are fine shallow swash, foam-residue visibility and sediment optics, in that order.</p>
+    <p>This is a report-only deliverable. It does not modify the original research review, runtime code, or tests. It does not claim a new benchmark; it reads the supplied logs, receipt and captures. The biggest unresolved visible issues are fine shallow swash, sediment optics and bubbles; residue visibility is now landed, with the remaining gap being full Swash-grade foam detail and 07 subtlety.</p>
   </div>
 </section>
 </main>
 </div>
 
 <footer class="foot">
-  <p>Foreplay engine R&amp;D · Neptune shoreline implementation evidence · 2026-12-21 · report only; no runtime change. <a class="backtop" href="#top">↑ Top</a></p>
+  <p>Foreplay engine R&amp;D · Neptune shoreline implementation evidence · updated 2026-12-22 · report only; no runtime change. <a class="backtop" href="#top">↑ Top</a></p>
 </footer>
 </body>
 </html>

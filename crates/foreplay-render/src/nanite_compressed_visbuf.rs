@@ -132,6 +132,10 @@ const MAX_DISPATCH_DIM_X: u32 = 65_535;
 /// Shade pass 2D compute workgroup dimension (`8 × 8 = 64` threads).
 const SHADE_WORKGROUP_DIM: u32 = 8;
 
+/// Workgroup size of `cs_hierarchy_selection_to_visbuf_work_items` (one workgroup per 64
+/// capacity work-item slots).
+pub const VISBUF_WORK_ITEM_PRODUCE_WORKGROUP_SIZE: u32 = 64;
+
 // ============================================================================
 // GPU-Shared ABI Structs (Strictly Aligned & Verified)
 // ============================================================================
@@ -205,6 +209,65 @@ impl GpuCompressedClusterWorkItem {
         self
     }
 }
+
+/// Read-only GPU selection buffers owned by
+/// [`crate::nanite_cluster_gpu::NaniteClusterHierarchyCullerGpu`] that a GPU-driven compressed
+/// VisBuf renderer consumes directly.
+///
+/// No CPU selection is uploaded for this source: the renderer allocates its work-item buffer
+/// zeroed at capacity, and every frame `cs_hierarchy_selection_to_visbuf_work_items` reads the
+/// GPU-selected count from `cull_state` and the `GpuVisibleClusterDraw` records from
+/// `visible_draws`, writes the visbuf work items, and writes the indirect raster dispatch args.
+///
+/// Requirements on the bound geometry:
+/// * `PackedClusterPool::headers[cluster_index]` must be the encoded form of the culler's DAG
+///   cluster `cluster_index` (the caller builds one identity-indexed pool for the whole mesh;
+///   that is a static geometry asset, not a selection).
+/// * the visbuf `instances` array must be ordered by the culler's `GpuClusterInstance` index.
+#[derive(Clone, Copy, Debug)]
+pub struct GpuHierarchyVisBufSource<'a> {
+    /// `NaniteClusterHierarchyCullerGpu::visible_draws_buffer()`: `GpuVisibleClusterDraw` array.
+    pub visible_draws: &'a wgpu::Buffer,
+    /// `NaniteClusterHierarchyCullerGpu::state_buffer()`: atomic state, word 0 = selected count,
+    /// word 1 = overflow count.
+    pub cull_state: &'a wgpu::Buffer,
+    /// `NaniteClusterHierarchyCullerGpu::max_selected_draws()`: both the draw capacity and the
+    /// visbuf work-item capacity.
+    pub max_selected_draws: u32,
+}
+
+/// 16-byte uniform block for `cs_hierarchy_selection_to_visbuf_work_items`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+struct GpuVisBufWorkItemProduceUniforms {
+    /// `max_selected_draws`: work-item output capacity (also the produce grid bound).
+    capacity: u32,
+    /// X dimension limit of one raster dispatch (`65535`). GPU-driven raster is 1-D.
+    max_dispatch_x: u32,
+    /// Reserved.
+    reserved0: u32,
+    /// Reserved.
+    reserved1: u32,
+}
+
+/// Verification-only readback of one GPU-driven work-item production pass.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GpuDrivenWorkItemReadback {
+    /// Indirect raster dispatch args consumed by `dispatch_workgroups_indirect`
+    /// (`[selected_count, 1, 1]`).
+    pub raster_dispatch: [u32; 3],
+    /// Work items written this frame by the produce pass.
+    pub produced_count: u32,
+    /// GPU culler selected count (`cull_state[0]`).
+    pub selected_count: u32,
+    /// GPU culler overflow count (`cull_state[1]`).
+    pub overflow: u32,
+    /// Full-capacity work-item array (`capacity = renderer.work_item_count()`). Only the first
+    /// `produced_count` entries are live.
+    pub work_items: Vec<GpuCompressedClusterWorkItem>,
+}
+
+const _: () = assert!(size_of::<GpuVisBufWorkItemProduceUniforms>() == 16);
 
 /// 32-byte dynamic point / streetlight entry for the MegaLights resolve loop (`align(16)`).
 #[repr(C, align(16))]
@@ -1330,6 +1393,80 @@ fn cs_compressed_hw_queue_fallback(
             }
         }
     }
+}
+"#;
+
+/// Portable WGSL compute module for `cs_hierarchy_selection_to_visbuf_work_items`: the GPU
+/// hierarchy culler's selected cut → compressed VisBuf work items + indirect raster dispatch
+/// args, with no CPU readback in the path.
+///
+/// One workgroup (64 threads) handles 64 selected `(instance, cluster)` records. Thread 0 writes
+/// the six-word produce/dispatch block: `[dispatch_x, dispatch_y, dispatch_z, produced_count,
+/// selected_count, overflow]`. Only the first `min(selected, capacity)` work items are written;
+/// the raster pass is then dispatched with `dispatch_workgroups_indirect` from the same block.
+pub const NANITE_VISBUF_WORK_ITEM_PRODUCE_WGSL: &str = r#"
+struct GpuVisibleClusterDraw {
+    instance_index: u32,
+    cluster_index: u32,
+    lod_level: u32,
+    first_index: u32,
+    index_count: u32,
+    base_vertex: i32,
+    draw_flags: u32,
+    reserved: u32,
+};
+
+struct GpuCompressedClusterWorkItem {
+    instance_id: u32,
+    cluster_id: u32,
+    const_attr_mask: u32,
+    const_normal_oct: u32,
+    const_material_id: u32,
+    cluster_flags: u32,
+    pad0: u32,
+    pad1: u32,
+};
+
+struct GpuVisBufWorkItemProduceUniforms {
+    capacity: u32,
+    max_dispatch_x: u32,
+    reserved0: u32,
+    reserved1: u32,
+};
+
+@group(0) @binding(0) var<storage, read> visible_draws: array<GpuVisibleClusterDraw>;
+@group(0) @binding(1) var<storage, read> cull_state: array<atomic<u32>>;
+@group(0) @binding(2) var<storage, read_write> work_items_out: array<GpuCompressedClusterWorkItem>;
+@group(0) @binding(3) var<storage, read_write> raster_dispatch_args: array<u32>;
+@group(0) @binding(4) var<uniform> produce_params: GpuVisBufWorkItemProduceUniforms;
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_hierarchy_selection_to_visbuf_work_items(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let selected_count = atomicLoad(&cull_state[0]);
+    let overflow = atomicLoad(&cull_state[1]);
+    let capacity = produce_params.capacity;
+    let count = min(selected_count, capacity);
+    if (gid.x == 0u) {
+        // [dispatch_x, dispatch_y, dispatch_z, produced_count, selected_count, overflow]
+        raster_dispatch_args[0] = min(count, produce_params.max_dispatch_x);
+        raster_dispatch_args[1] = 1u;
+        raster_dispatch_args[2] = 1u;
+        raster_dispatch_args[3] = count;
+        raster_dispatch_args[4] = selected_count;
+        raster_dispatch_args[5] = overflow;
+    }
+    let idx = gid.x;
+    if (idx >= count) {
+        return;
+    }
+    let draw = visible_draws[idx];
+    // Identity pool: pool header `cluster_index` is the DAG cluster index. The visbuf instance
+    // array is ordered by culler instance index.
+    work_items_out[idx] = GpuCompressedClusterWorkItem(
+        draw.instance_index,
+        draw.cluster_index,
+        0u, 0u, 0u, 0u, 0u, 0u,
+    );
 }
 "#;
 
@@ -2759,12 +2896,40 @@ pub struct HardwareCompressedVisBufDispatchCounts {
     /// with `dispatch_workgroups_indirect`; its actual grid comes from the GPU queue count and is
     /// reported in `CompressedVisBufFrameOutput::hw_fallback_dispatch` after a readback.
     pub hw_fallback_indirect: bool,
+    /// `true`: the `cs_compressed_sw_raster` pass is issued with `dispatch_workgroups_indirect`
+    /// from GPU-produced selection args ([`HardwareCompressedVisBufRenderer::new_gpu_driven`]).
+    /// The actual grid comes from the GPU selected count and is read back separately through
+    /// [`HardwareCompressedVisBufRenderer::read_back_gpu_driven_work_items`].
+    pub raster_indirect: bool,
     /// `cs_compressed_visbuf_shade` workgroup grid.
     pub shade_workgroups: [u32; 3],
     /// Vertices drawn by the fullscreen composite triangle (`3`), zero when not compositing.
     pub composite_vertices: u32,
     /// Instances drawn by the composite (`1`), zero when not compositing.
     pub composite_instances: u32,
+}
+
+/// GPU work-item production state for renderers built with
+/// [`HardwareCompressedVisBufRenderer::new_gpu_driven`].
+#[derive(Debug)]
+struct GpuDrivenVisBufState {
+    produce_pipeline: wgpu::ComputePipeline,
+    produce_bind_group: wgpu::BindGroup,
+    #[allow(dead_code)] // kept alive for the bind group's uniform binding
+    produce_uniform_buffer: wgpu::Buffer,
+    /// Six `u32` words: `[dispatch_x, dispatch_y, dispatch_z, produced_count, selected_count,
+    /// overflow]`. Written by the produce pass; the first three words are the raster indirect
+    /// dispatch args.
+    produce_dispatch_buffer: wgpu::Buffer,
+}
+
+/// Work-item source for [`HardwareCompressedVisBufRenderer`] construction.
+enum VisBufWorkItemInput<'a> {
+    /// Legacy path: explicit per-view work items uploaded by the CPU.
+    Uploaded(&'a [GpuCompressedClusterWorkItem]),
+    /// GPU-driven path: the culler's visible-record/state buffers only; the work list is produced
+    /// on the GPU after every hierarchical cull.
+    GpuHierarchy(GpuHierarchyVisBufSource<'a>),
 }
 
 /// Steady-state, GPU-resident owner of one compressed-visibility scene.
@@ -2828,6 +2993,8 @@ pub struct HardwareCompressedVisBufRenderer {
     composite_pipeline: wgpu::RenderPipeline,
     composite_bind_group: wgpu::BindGroup,
     composite_format: wgpu::TextureFormat,
+    /// `Some` for [`Self::new_gpu_driven`]: per-frame produce pass + indirect raster dispatch.
+    gpu_driven: Option<GpuDrivenVisBufState>,
 }
 
 impl HardwareCompressedVisBufRenderer {
@@ -2868,16 +3035,116 @@ impl HardwareCompressedVisBufRenderer {
         instances: &[GpuVisBufInstance],
         composite_format: wgpu::TextureFormat,
     ) -> Result<Self, RenderHardwareError> {
+        Self::new_inner(
+            device,
+            width,
+            height,
+            pool,
+            VisBufWorkItemInput::Uploaded(work_items),
+            instances,
+            composite_format,
+        )
+    }
+
+    /// Create the persistent GPU-resident scene driven by a GPU hierarchy selection **without a
+    /// CPU-selected work-item upload**.
+    ///
+    /// `pool` must be the identity-indexed encoded pool for the culler's mesh (header `i` is the
+    /// encoded DAG cluster `i`; build it once with
+    /// `TesseraDagVisBufSelection::from_dag_selection_with_options(&mesh, &[(0, 0), (1, 0), ..], ..)`
+    /// rather than from a view selection), and `instances` must be ordered by the culler's
+    /// `GpuClusterInstance` index. The work-item buffer is allocated zeroed at
+    /// `source.max_selected_draws` capacity. Each frame the renderer records
+    /// `cs_hierarchy_selection_to_visbuf_work_items` (reads the GPU culler's visible records and
+    /// state, writes work items and the indirect raster dispatch args) followed by the regular
+    /// clear/raster/finalize/HW-fallback/shade passes. `cs_compressed_sw_raster` is dispatched
+    /// with `dispatch_workgroups_indirect`, so the actual grid is the GPU-selected count.
+    ///
+    /// The hierarchy cull must be encoded earlier in the same `CommandEncoder` (or submitted
+    /// before [`Self::render_gpu_driven`]).
+    pub fn new_gpu_driven(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        pool: &PackedClusterPool,
+        instances: &[GpuVisBufInstance],
+        source: GpuHierarchyVisBufSource<'_>,
+    ) -> Result<Self, RenderHardwareError> {
+        Self::new_gpu_driven_with_composite_format(
+            device,
+            width,
+            height,
+            pool,
+            instances,
+            source,
+            wgpu::TextureFormat::Rgba8Unorm,
+        )
+    }
+
+    /// [`Self::new_gpu_driven`] with an explicit non-sRGB composite target format.
+    pub fn new_gpu_driven_with_composite_format(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        pool: &PackedClusterPool,
+        instances: &[GpuVisBufInstance],
+        source: GpuHierarchyVisBufSource<'_>,
+        composite_format: wgpu::TextureFormat,
+    ) -> Result<Self, RenderHardwareError> {
+        Self::new_inner(
+            device,
+            width,
+            height,
+            pool,
+            VisBufWorkItemInput::GpuHierarchy(source),
+            instances,
+            composite_format,
+        )
+    }
+
+    fn new_inner(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        pool: &PackedClusterPool,
+        work_item_input: VisBufWorkItemInput<'_>,
+        instances: &[GpuVisBufInstance],
+        composite_format: wgpu::TextureFormat,
+    ) -> Result<Self, RenderHardwareError> {
         if width == 0 || height == 0 {
             return Err(RenderHardwareError::InvalidDimensions(width, height));
         }
         let max_work_items = max_work_items_for_device(device);
-        if work_items.len() > max_work_items {
-            return Err(RenderHardwareError::Execution(format!(
-                "work_items len {} exceeds this adapter's compressed VisBuf capacity ({max_work_items}: 65535x65535 dispatch grid / 32 B work-item binding / routing binding / buffer size)",
-                work_items.len(),
-            )));
-        }
+        let (work_item_capacity, uploaded_items, selection_source) = match work_item_input {
+            VisBufWorkItemInput::Uploaded(items) => {
+                if items.len() > max_work_items {
+                    return Err(RenderHardwareError::Execution(format!(
+                        "work_items len {} exceeds this adapter's compressed VisBuf capacity ({max_work_items}: 65535x65535 dispatch grid / 32 B work-item binding / routing binding / buffer size)",
+                        items.len(),
+                    )));
+                }
+                (items.len() as u32, Some(items), None)
+            }
+            VisBufWorkItemInput::GpuHierarchy(source) => {
+                let capacity = source.max_selected_draws;
+                if capacity == 0 {
+                    return Err(RenderHardwareError::Execution(
+                        "GPU-driven VisBuf renderer needs a positive max_selected_draws".into(),
+                    ));
+                }
+                if capacity as usize > max_work_items {
+                    return Err(RenderHardwareError::Execution(format!(
+                        "GPU-selection capacity {capacity} exceeds this adapter's compressed VisBuf capacity ({max_work_items})"
+                    )));
+                }
+                if capacity > MAX_DISPATCH_DIM_X {
+                    return Err(RenderHardwareError::Execution(format!(
+                        "GPU-driven VisBuf raster dispatch is one-dimensional: max_selected_draws {capacity} exceeds {MAX_DISPATCH_DIM_X}"
+                    )));
+                }
+                (capacity, None, Some(source))
+            }
+        };
         if (width as u64 * 4) % u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) != 0 {
             return Err(RenderHardwareError::Execution(format!(
                 "GPU texture output requires width * 4 to be {}-byte row aligned; width {width} is not a multiple of 64",
@@ -2892,7 +3159,7 @@ impl HardwareCompressedVisBufRenderer {
 
         let total_pixels = (width as usize) * (height as usize);
         let pixel_bytes = (total_pixels * size_of::<u32>()) as u64;
-        let work_item_count = work_items.len() as u32;
+        let work_item_count = work_item_capacity;
         let hw_capacity = work_item_count.max(1);
         let dispatch_x = work_item_count.clamp(1, MAX_DISPATCH_DIM_X);
         let dispatch_y = if work_item_count == 0 {
@@ -2904,15 +3171,9 @@ impl HardwareCompressedVisBufRenderer {
         let pipeline = HardwareCompressedVisBufPipeline::new(device);
 
         // Non-empty dummy slices for WebGPU binding validation when inputs are empty.
-        let dummy_item = [GpuCompressedClusterWorkItem::default()];
         let dummy_hdr = [QuantizedClusterHeader::default()];
         let dummy_words = [0u32; 4];
         let dummy_inst = [GpuVisBufInstance::default()];
-        let items_slice = if work_items.is_empty() {
-            &dummy_item[..]
-        } else {
-            work_items
-        };
         let hdrs_slice = if pool.headers.is_empty() {
             &dummy_hdr[..]
         } else {
@@ -2949,11 +3210,29 @@ impl HardwareCompressedVisBufRenderer {
             contents: bytemuck::bytes_of(&GpuCityLightUniformBlock::default()),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        let items_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("nanite_compressed_gpu_work_items"),
-            contents: bytemuck::cast_slice(items_slice),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
+        let items_buf = if let Some(items) = uploaded_items {
+            let dummy_item = [GpuCompressedClusterWorkItem::default()];
+            let items_slice = if items.is_empty() {
+                &dummy_item[..]
+            } else {
+                items
+            };
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("nanite_compressed_gpu_work_items"),
+                contents: bytemuck::cast_slice(items_slice),
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        } else {
+            // GPU-driven: a zeroed capacity buffer carries no CPU selection. The produce pass
+            // overwrites the live prefix after each hierarchical cull.
+            let zero_items =
+                vec![GpuCompressedClusterWorkItem::default(); work_item_count as usize];
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("nanite_compressed_gpu_work_items_gpu_driven"),
+                contents: bytemuck::cast_slice(&zero_items),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            })
+        };
         let headers_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("nanite_compressed_gpu_cluster_headers"),
             contents: bytemuck::cast_slice(hdrs_slice),
@@ -3228,6 +3507,111 @@ impl HardwareCompressedVisBufRenderer {
             ],
         });
 
+        let gpu_driven = if let Some(source) = selection_source {
+            let produce_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("nanite_visbuf_work_item_produce_wgsl"),
+                source: wgpu::ShaderSource::Wgsl(NANITE_VISBUF_WORK_ITEM_PRODUCE_WGSL.into()),
+            });
+            let uniform_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            };
+            let storage_entry = |binding: u32, read_only: bool| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            };
+            let produce_bgl =
+                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("nanite_visbuf_work_item_produce_bgl"),
+                    entries: &[
+                        storage_entry(0, true),
+                        storage_entry(1, true),
+                        storage_entry(2, false),
+                        storage_entry(3, false),
+                        uniform_entry(4),
+                    ],
+                });
+            let produce_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("nanite_visbuf_work_item_produce_pl"),
+                bind_group_layouts: &[Some(&produce_bgl)],
+                immediate_size: 0,
+            });
+            let produce_pipeline =
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("cs_hierarchy_selection_to_visbuf_work_items"),
+                    layout: Some(&produce_pl),
+                    module: &produce_shader,
+                    entry_point: Some("cs_hierarchy_selection_to_visbuf_work_items"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    cache: None,
+                });
+            let produce_uniform_buffer =
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("nanite_visbuf_work_item_produce_uniforms"),
+                    contents: bytemuck::bytes_of(&GpuVisBufWorkItemProduceUniforms {
+                        capacity: work_item_count,
+                        max_dispatch_x: MAX_DISPATCH_DIM_X,
+                        ..Default::default()
+                    }),
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                });
+            let produce_dispatch_buffer =
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("nanite_visbuf_work_item_produce_dispatch"),
+                    contents: bytemuck::cast_slice(&[0u32; 6]),
+                    usage: wgpu::BufferUsages::STORAGE
+                        | wgpu::BufferUsages::INDIRECT
+                        | wgpu::BufferUsages::COPY_DST
+                        | wgpu::BufferUsages::COPY_SRC,
+                });
+            let produce_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("nanite_visbuf_work_item_produce_bg"),
+                layout: &produce_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: source.visible_draws.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: source.cull_state.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: items_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: produce_dispatch_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: produce_uniform_buffer.as_entire_binding(),
+                    },
+                ],
+            });
+            Some(GpuDrivenVisBufState {
+                produce_pipeline,
+                produce_bind_group,
+                produce_uniform_buffer,
+                produce_dispatch_buffer,
+            })
+        } else {
+            None
+        };
+
         let codec_stats = pool.compression_stats();
         let vram_stats = CompressedVisBufVramStats {
             uncompressed_vertex_buffer_bytes: 0,
@@ -3268,6 +3652,7 @@ impl HardwareCompressedVisBufRenderer {
             composite_pipeline,
             composite_bind_group,
             composite_format,
+            gpu_driven,
         })
     }
 
@@ -3283,10 +3668,20 @@ impl HardwareCompressedVisBufRenderer {
         self.height
     }
 
-    /// Number of compressed cluster work items uploaded at construction.
+    /// Number of work-item slots: uploaded work items for [`Self::new`], or the GPU-selection
+    /// capacity (`max_selected_draws`) for [`Self::new_gpu_driven`] (the live prefix is written on
+    /// the GPU every frame; it is not a CPU selection).
     #[must_use]
     pub fn work_item_count(&self) -> u32 {
         self.work_item_count
+    }
+
+    /// `true` when built with [`Self::new_gpu_driven`]: the work list is produced on the GPU from
+    /// the hierarchy culler's visible records and `cs_compressed_sw_raster` is dispatched
+    /// indirectly with the GPU-selected count.
+    #[must_use]
+    pub fn is_gpu_driven(&self) -> bool {
+        self.gpu_driven.is_some()
     }
 
     /// Exact compressed vs uncompressed VRAM accounting for the uploaded geometry.
@@ -3331,6 +3726,7 @@ impl HardwareCompressedVisBufRenderer {
             },
             finalize_workgroups: [1, 1, 1],
             hw_fallback_indirect: true,
+            raster_indirect: self.gpu_driven.is_some(),
             shade_workgroups: [
                 self.width.div_ceil(SHADE_WORKGROUP_DIM),
                 self.height.div_ceil(SHADE_WORKGROUP_DIM),
@@ -3399,9 +3795,28 @@ impl HardwareCompressedVisBufRenderer {
         );
     }
 
-    /// Record the four compute passes and the GPU-side copy into the output texture.
+    /// Record the compute passes and the GPU-side copy into the output texture.
+    ///
+    /// For GPU-driven renderers this begins with the work-item produce pass (reads the culler's
+    /// visible records + state, writes the work items and the indirect raster dispatch args) and
+    /// then issues `cs_compressed_sw_raster` with `dispatch_workgroups_indirect`.
     fn encode_frame(&self, encoder: &mut wgpu::CommandEncoder) {
         let total_pixels = (self.width as usize) * (self.height as usize);
+        if let Some(gpu_driven) = &self.gpu_driven {
+            // Static produce grid over the selection capacity; each thread early-outs beyond the
+            // GPU selected count. Thread 0 always writes the dispatch block (including zero).
+            let produce_groups =
+                self.work_item_count.div_ceil(VISBUF_WORK_ITEM_PRODUCE_WORKGROUP_SIZE);
+            if produce_groups > 0 {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("nanite_visbuf_work_item_produce_pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&gpu_driven.produce_pipeline);
+                pass.set_bind_group(0, &gpu_driven.produce_bind_group, &[]);
+                pass.dispatch_workgroups(produce_groups, 1, 1);
+            }
+        }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("nanite_compressed_gpu_clear_pass"),
@@ -3419,7 +3834,11 @@ impl HardwareCompressedVisBufRenderer {
             });
             pass.set_pipeline(&self.pipeline.raster_pipeline);
             pass.set_bind_group(0, &self.raster_bg, &[]);
-            pass.dispatch_workgroups(self.dispatch_x, self.dispatch_y, 1);
+            if let Some(gpu_driven) = &self.gpu_driven {
+                pass.dispatch_workgroups_indirect(&gpu_driven.produce_dispatch_buffer, 0);
+            } else {
+                pass.dispatch_workgroups(self.dispatch_x, self.dispatch_y, 1);
+            }
         }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -3532,6 +3951,67 @@ impl HardwareCompressedVisBufRenderer {
         });
         self.encode_frame(&mut encoder);
         queue.submit(Some(encoder.finish()));
+    }
+
+    /// Write this frame's uniforms and record the GPU-driven frame — work-item produce pass →
+    /// clear → indirect raster → finalize → HW fallback → shade — into `encoder`.
+    ///
+    /// The hierarchy cull must already be recorded earlier in the same encoder (for example with
+    /// `NaniteClusterHierarchyCullerGpu::encode_cull`) so the produce pass sees this frame's
+    /// visible records and state. Returns an error when this renderer was not built with
+    /// [`Self::new_gpu_driven`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_gpu_driven_frame(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        view_proj: Mat4,
+        raster_config: &SwRasterConfig,
+        shade_config: &CompressedVisBufShadeConfig,
+        city_lights: &[GpuCityLight],
+    ) -> Result<(), RenderHardwareError> {
+        if self.gpu_driven.is_none() {
+            return Err(RenderHardwareError::Execution(
+                "encode_gpu_driven_frame requires a renderer built with new_gpu_driven".into(),
+            ));
+        }
+        self.write_frame_uniforms(queue, view_proj, raster_config, shade_config, city_lights);
+        self.encode_frame(encoder);
+        Ok(())
+    }
+
+    /// Submit one GPU-driven frame in a fresh command encoder.
+    ///
+    /// The hierarchy cull for this view must already have been submitted through the same queue
+    /// (or use [`Self::encode_gpu_driven_frame`] to record cull + render into one encoder).
+    /// GPU-only draw path: no CPU selection upload, no readback, no per-frame allocation.
+    pub fn render_gpu_driven(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view_proj: Mat4,
+        raster_config: &SwRasterConfig,
+        shade_config: &CompressedVisBufShadeConfig,
+        city_lights: &[GpuCityLight],
+    ) -> Result<(), RenderHardwareError> {
+        if self.gpu_driven.is_none() {
+            return Err(RenderHardwareError::Execution(
+                "render_gpu_driven requires a renderer built with new_gpu_driven".into(),
+            ));
+        }
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("nanite_compressed_gpu_driven_render_encoder"),
+        });
+        self.encode_gpu_driven_frame(
+            queue,
+            &mut encoder,
+            view_proj,
+            raster_config,
+            shade_config,
+            city_lights,
+        )?;
+        queue.submit(Some(encoder.finish()));
+        Ok(())
     }
 
     /// One submission that renders the compressed visibility frame and composites the resolved
@@ -3696,6 +4176,63 @@ impl HardwareCompressedVisBufRenderer {
             hw_fallback_dispatch,
             vram_stats: self.vram_stats,
             used_hardware_gpu: true,
+        })
+    }
+
+    /// **Verification-only** readback of the GPU-produced work list and its indirect raster
+    /// dispatch args after the last GPU-driven frame.
+    ///
+    /// Allocates a staging buffer for the full work-item capacity plus the six-word produce
+    /// dispatch block. Never use this on the draw path: it is what proves, after the fact, that
+    /// the GPU-produced work list equals the culler's visible selection.
+    pub fn read_back_gpu_driven_work_items(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<GpuDrivenWorkItemReadback, RenderHardwareError> {
+        let gpu_driven = self.gpu_driven.as_ref().ok_or_else(|| {
+            RenderHardwareError::Execution(
+                "read_back_gpu_driven_work_items requires a renderer built with new_gpu_driven"
+                    .into(),
+            )
+        })?;
+        let items_bytes =
+            (self.work_item_count as usize) * size_of::<GpuCompressedClusterWorkItem>();
+        let staging_items = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_visbuf_gpu_driven_work_items_readback"),
+            size: items_bytes as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let staging_dispatch = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_visbuf_gpu_driven_dispatch_readback"),
+            size: 24,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("nanite_visbuf_gpu_driven_readback_encoder"),
+        });
+        encoder.copy_buffer_to_buffer(&self.items_buf, 0, &staging_items, 0, items_bytes as u64);
+        encoder.copy_buffer_to_buffer(
+            &gpu_driven.produce_dispatch_buffer,
+            0,
+            &staging_dispatch,
+            0,
+            24,
+        );
+        queue.submit(Some(encoder.finish()));
+        let items_raw = read_staging_bytes(device, &staging_items)?;
+        let dispatch_raw = read_staging_bytes(device, &staging_dispatch)?;
+        let dispatch_words: &[u32] = bytemuck::cast_slice(&dispatch_raw);
+        let work_items: Vec<GpuCompressedClusterWorkItem> =
+            bytemuck::cast_slice(&items_raw).to_vec();
+        Ok(GpuDrivenWorkItemReadback {
+            raster_dispatch: [dispatch_words[0], dispatch_words[1], dispatch_words[2]],
+            produced_count: dispatch_words[3],
+            selected_count: dispatch_words[4],
+            overflow: dispatch_words[5],
+            work_items,
         })
     }
 }
@@ -4411,6 +4948,241 @@ mod tests {
             "[GPU-resident visbuf texture] {width}x{height} covered={} px dispatch={:?}",
             first.covered_pixel_count(),
             counts
+        );
+    }
+
+    /// G3n: a renderer built with `new_gpu_driven` owns only a zeroed capacity work-item buffer
+    /// and reads the hierarchy culler's visible records/state on the GPU. The produce pass writes
+    /// the work items + the indirect raster dispatch args; the frame must equal the CPU-uploaded
+    /// oracle built from the same selection.
+    #[test]
+    fn compressed_visbuf_gpu_driven_selection_produces_work_items_and_matches_oracle() {
+        use crate::nanite_cluster_gpu::GpuVisibleClusterDraw;
+
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            eprintln!("skipping GPU-driven visbuf test: no hardware wgpu adapter available");
+            return;
+        };
+
+        let mut pool = PackedClusterPool::new();
+        let c_patch = build_patch_cluster(
+            &mut pool,
+            8,
+            8,
+            3.4,
+            3.4,
+            false,
+            ClusterVertexProfile::Full12B,
+        );
+        let c_floor = build_patch_cluster(
+            &mut pool,
+            8,
+            8,
+            8.0,
+            8.0,
+            true,
+            ClusterVertexProfile::Full12B,
+        );
+        let instances = vec![
+            GpuVisBufInstance {
+                model: Mat4::from_translation(Vec3::new(0.0, 1.8, 0.0)).to_cols_array_2d(),
+                albedo_roughness: [0.30, 0.42, 0.20, 0.70],
+                emissive_metallic: [0.0; 4],
+                material_params: [0, MAT_DEFAULT, 0, 0],
+            },
+            GpuVisBufInstance {
+                model: Mat4::from_translation(Vec3::new(0.0, 0.0, 0.0)).to_cols_array_2d(),
+                albedo_roughness: [0.25, 0.25, 0.28, 0.80],
+                emissive_metallic: [0.0; 4],
+                material_params: [0, MAT_CONCRETE_SIDEWALK, 0, 0],
+            },
+        ];
+        let width = 192u32;
+        let height = 128u32;
+        let eye = Vec3::new(0.0, 2.4, 7.0);
+        let mut cam = crate::PerspectiveCamera3D::new(eye, 50.0, width as f32 / height as f32);
+        cam.near = 0.2;
+        cam.far = 100.0;
+        cam.look_at(Vec3::new(0.0, 1.2, 0.0), Vec3::Y);
+        let view_proj = cam.view_projection_matrix();
+        let raster_cfg = SwRasterConfig {
+            max_sw_raster_extent_px: 120.0,
+            ..SwRasterConfig::default()
+        };
+        let shade_cfg = CompressedVisBufShadeConfig {
+            camera_pos: eye,
+            ..CompressedVisBufShadeConfig::default()
+        };
+        let lights = vec![GpuCityLight::new(
+            [-1.5, 2.8, 1.5],
+            7.0,
+            [1.0, 0.8, 0.5],
+            14.0,
+        )];
+
+        // Stand-in for the hierarchy culler's GPU output buffers: the same
+        // `GpuVisibleClusterDraw` record array and atomic state (`word 0 = selected count`).
+        let draws = vec![
+            GpuVisibleClusterDraw {
+                instance_index: 0,
+                cluster_index: c_patch as u32,
+                lod_level: 0,
+                first_index: 0,
+                index_count: pool.headers[c_patch].triangle_count() as u32 * 3,
+                base_vertex: 0,
+                draw_flags: 0,
+                reserved: 0,
+            },
+            GpuVisibleClusterDraw {
+                instance_index: 1,
+                cluster_index: c_floor as u32,
+                lod_level: 0,
+                first_index: 0,
+                index_count: pool.headers[c_floor].triangle_count() as u32 * 3,
+                base_vertex: 0,
+                draw_flags: 0,
+                reserved: 0,
+            },
+        ];
+        let capacity = 4u32;
+        let visible_draws_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("test_visible_draws"),
+            contents: bytemuck::cast_slice(&draws),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let cull_state_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("test_cull_state"),
+            contents: bytemuck::cast_slice(&[2u32, 0u32]),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let gpu_renderer = HardwareCompressedVisBufRenderer::new_gpu_driven(
+            device,
+            width,
+            height,
+            &pool,
+            &instances,
+            GpuHierarchyVisBufSource {
+                visible_draws: &visible_draws_buf,
+                cull_state: &cull_state_buf,
+                max_selected_draws: capacity,
+            },
+        )
+        .expect("GPU-driven compressed visbuf renderer");
+        assert!(gpu_renderer.is_gpu_driven());
+        assert_eq!(gpu_renderer.work_item_count(), capacity);
+        assert!(gpu_renderer.dispatch_counts().raster_indirect);
+
+        let expected_items = vec![
+            GpuCompressedClusterWorkItem::new(0, c_patch as u32),
+            GpuCompressedClusterWorkItem::new(1, c_floor as u32),
+        ];
+        let oracle = HardwareCompressedVisBufRenderer::new(
+            device,
+            width,
+            height,
+            &pool,
+            &expected_items,
+            &instances,
+        )
+        .expect("CPU-uploaded oracle renderer");
+        oracle.render(device, queue, view_proj, &raster_cfg, &shade_cfg, &lights);
+        let oracle_frame = oracle
+            .read_back_frame(device, queue)
+            .expect("oracle frame readback");
+        assert!(oracle_frame.covered_pixel_count() > 200);
+
+        // No CPU selection was uploaded: before the first GPU frame the capacity buffer is zero.
+        let before = gpu_renderer
+            .read_back_gpu_driven_work_items(device, queue)
+            .expect("initial GPU-driven work-item readback");
+        assert_eq!(before.produced_count, 0);
+        assert!(
+            before
+                .work_items
+                .iter()
+                .all(|w| *w == GpuCompressedClusterWorkItem::default()),
+            "the GPU-driven work-item buffer must start zeroed (no CPU selection upload)"
+        );
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("test_gpu_driven_frame_encoder"),
+        });
+        gpu_renderer
+            .encode_gpu_driven_frame(
+                queue,
+                &mut encoder,
+                view_proj,
+                &raster_cfg,
+                &shade_cfg,
+                &lights,
+            )
+            .expect("encode GPU-driven frame");
+        queue.submit(Some(encoder.finish()));
+
+        let produced = gpu_renderer
+            .read_back_gpu_driven_work_items(device, queue)
+            .expect("GPU-driven work-item readback");
+        assert_eq!(produced.produced_count, 2);
+        assert_eq!(produced.selected_count, 2);
+        assert_eq!(produced.overflow, 0);
+        assert_eq!(produced.raster_dispatch, [2, 1, 1]);
+        assert_eq!(&produced.work_items[..2], &expected_items[..]);
+        assert!(
+            produced.work_items[2..]
+                .iter()
+                .all(|w| *w == GpuCompressedClusterWorkItem::default()),
+            "work items beyond the GPU-selected count must stay zero"
+        );
+
+        let gpu_frame = gpu_renderer
+            .read_back_frame(device, queue)
+            .expect("GPU-driven frame readback");
+        assert_eq!(gpu_frame.depth_bits, oracle_frame.depth_bits);
+        assert_eq!(gpu_frame.payloads, oracle_frame.payloads);
+        assert_eq!(gpu_frame.work_item_indices, oracle_frame.work_item_indices);
+        assert_eq!(gpu_frame.rgba8, oracle_frame.rgba8);
+        assert_eq!(gpu_frame.routing_counters, oracle_frame.routing_counters);
+        println!(
+            "[GPU-driven visbuf] covered={} px produced={} dispatch={:?}",
+            gpu_frame.covered_pixel_count(),
+            produced.produced_count,
+            produced.raster_dispatch
+        );
+
+        // Empty GPU selection: the produce pass must still write `[0, 1, 1]` indirect args and the
+        // indirect raster dispatch must leave the frame entirely background.
+        queue.write_buffer(&cull_state_buf, 0, bytemuck::cast_slice(&[0u32, 0u32]));
+        let mut empty_encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("test_gpu_driven_empty_selection_encoder"),
+        });
+        gpu_renderer
+            .encode_gpu_driven_frame(
+                queue,
+                &mut empty_encoder,
+                view_proj,
+                &raster_cfg,
+                &shade_cfg,
+                &lights,
+            )
+            .expect("encode GPU-driven empty-selection frame");
+        queue.submit(Some(empty_encoder.finish()));
+        let empty_produced = gpu_renderer
+            .read_back_gpu_driven_work_items(device, queue)
+            .expect("empty-selection work-item readback");
+        assert_eq!(empty_produced.selected_count, 0);
+        assert_eq!(empty_produced.produced_count, 0);
+        assert_eq!(empty_produced.raster_dispatch, [0, 1, 1]);
+        let empty_frame = gpu_renderer
+            .read_back_frame(device, queue)
+            .expect("empty-selection frame readback");
+        assert_eq!(empty_frame.covered_pixel_count(), 0);
+        assert!(
+            empty_frame
+                .work_item_indices
+                .iter()
+                .all(|&index| index == u32::MAX),
+            "zero GPU selection must dispatch zero raster workgroups and leave the frame background"
         );
     }
 

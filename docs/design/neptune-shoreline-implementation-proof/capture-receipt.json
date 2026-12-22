@@ -20,6 +20,7 @@
     "wet_dry_comparison_tick": 634
   },
   "centerline_peak_foam": 1.0,
+  "coarse_volume_residual_m3": 0.000018426435726581758,
   "dragon_state": "Taking off",
   "footprint_staging": {
     "cut_volume_m3": 0.0018528169829306587,
@@ -69,6 +70,7 @@
     763,
     836
   ],
+  "micro_swash_enabled": false,
   "rendered_crest_z_m": -8.57788,
   "rock_impacts": 21,
   "rock_overtoppable_cells": 111,
@@ -78,6 +80,7 @@
     "background_erosion_scale": 0.05,
     "cells": 153600,
     "closure_error_m3": -6.233250277013626e-7,
+    "coarse_volume_residual_m3": 0.000024341640529002007,
     "delta_max_m": 0.039750393,
     "delta_min_m": -0.036879692,
     "flow_deposited_m3": 1.5044614005003045,
@@ -119,6 +122,7 @@
     "background_erosion_scale": 0.05,
     "cells": 153600,
     "closure_error_m3": -1.760090067006027e-7,
+    "coarse_volume_residual_m3": 0.000018426435726581758,
     "delta_max_m": 0.025428172,
     "delta_min_m": -0.023832655,
     "flow_deposited_m3": 0.9168333574461739,
@@ -177,6 +181,16 @@
     -0.4475514,
     2.800461
   ],
+  "shore_residue_rendered": {
+    "area_m2": 49.55040555456797,
+    "density_area_m2": 11.458891267090635,
+    "indices": 9144,
+    "patches": 381,
+    "peak_density": 0.5671679,
+    "vertices": 3429
+  },
+  "shore_residue_rendered_patches": 381,
+  "shore_residue_rendered_peak_density": 0.5671679,
   "ticks": 840,
   "volume_residual_m3": 0.000018426435726581758,
   "wash_range_m": [

@@ -5486,6 +5486,22 @@ impl NaniteClusterHierarchyCullerGpu {
         &self.visible_draws_buffer
     }
 
+    /// Read-only GPU selection view for a GPU-driven compressed VisBuf renderer
+    /// ([`crate::nanite_compressed_visbuf::HardwareCompressedVisBufRenderer::new_gpu_driven`]).
+    ///
+    /// The visbuf produce pass reads these buffers directly (`visible_draws` + atomic
+    /// `state[0]` selected count); no CPU selection readback is part of the render path.
+    #[must_use]
+    pub fn visbuf_selection_source(
+        &self,
+    ) -> crate::nanite_compressed_visbuf::GpuHierarchyVisBufSource<'_> {
+        crate::nanite_compressed_visbuf::GpuHierarchyVisBufSource {
+            visible_draws: &self.visible_draws_buffer,
+            cull_state: &self.state_buffer,
+            max_selected_draws: self.max_selected_draws,
+        }
+    }
+
     /// Output buffer of [`GpuDrawIndexedIndirectArgs`] records (20 B each, parallel to visible).
     #[inline]
     #[must_use]

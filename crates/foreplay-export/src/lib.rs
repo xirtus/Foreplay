@@ -7,6 +7,7 @@ pub mod aot_gdscript;
 pub mod archive;
 pub mod bundle;
 pub mod causal_compiler;
+pub mod cook_artifact;
 pub mod impossible_port_transcoder;
 pub mod khr_gaussian_spz;
 pub mod pck_archive;
