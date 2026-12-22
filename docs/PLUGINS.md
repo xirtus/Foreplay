@@ -22,11 +22,11 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Genny anatomy and tissue** `genny` | experimental (14407 lines) | Procedural human anatomy: skeleton, muscles, tendons, fat and skin grown from a compact AnatomyDna, plus a GPU tissue solver so bodies bulge, jiggle and slide under the skin when posed. Works on Persona bodies. | `crates/foreplay-anatomy`<br>`crates/foreplay-render/src/anatomy` | `generate_anatomy`, `AnatomyDna`, `AnatomySolver` |
+| **Genny anatomy and tissue** `genny` | experimental (16060 lines) | Procedural human anatomy: skeleton, muscles, tendons, fat and skin grown from a compact AnatomyDna, plus a GPU tissue solver so bodies bulge, jiggle and slide under the skin when posed. Works on Persona bodies. | `crates/foreplay-anatomy`<br>`crates/foreplay-render/src/anatomy` | `generate_anatomy`, `AnatomyDna`, `AnatomySolver` |
 | **Hero character and animation** `hero-character` | shipping (8376 lines) | The playable hero: our own models (Andreas Xirtus) with CPU skinning, procedural gait and mode poses for every activity, props (board, wingsuit membranes, weapons), plus NPC model loading. | `crates/foreplay-showcase/src/play/hero.rs`<br>`crates/foreplay-showcase/src/play/hero`<br>`crates/foreplay-showcase/src/play/models` | `Hero`, `CharacterAsset`, `AnimLib` |
 | **Motion library (locomotion blending, IK, facial)** `motion-library` | experimental (11257 lines) | Quaternion TRS locomotion blending with inertialization, phase sync, warping, look-at and foot-plant IK, procedural clip crafting; PBIK, spline IK and spring dynamics; FACS facial solver, contextual multi-actor animation, N-legged locomotor. | `crates/foreplay-core/src/locomotion_crafter.rs`<br>`crates/foreplay-core/src/controlrig_deformer.rs`<br>`crates/foreplay-core/src/metahuman_contextual.rs` | `HumanoidRigMap`, `PbikEffector`, `FacsControl` |
 | **Neural deformation** `neural-deform` | experimental (4562 lines) | Learned corrective deformation (tiny network weights, cluster hierarchy, fixed-point gradients) for muscles and cloth. | `crates/foreplay-physics/src/neural_deform.rs` | `TinyNedoV3Weights` |
-| **Persona digital humans** `persona` | experimental (79407 lines) | Our MetaHuman alternative: parametric body (MHR), DNA rig codec, rig evaluation, strand hair with card baking, separable SSS skin and eye optics, 2D-pattern garments draped on the body, GPU skinning and crowd animation, Persona Studio in the editor. | `crates/foreplay-persona`<br>`crates/foreplay-render/src/persona_gpu.rs`<br>`crates/foreplay-editor/src/persona_studio.rs` | `PersonaBodySolver`, `PersonaBodyParams`, `DnaReader`, `GarmentDrapeSolver` |
+| **Persona digital humans** `persona` | experimental (101586 lines) | Our MetaHuman alternative. Two lines in one crate: Super Persona (authored Tina groom with LOD and scalp underlay, DNA v2.8 rig, Player portable_persona, Persona Studio) and procedural Persona (MHR learned body shape space, faces with sculpt sliders, eyes, teeth and mouth, scalp hair, 4K skin bakes, foot and hand anatomy under the skin). | `crates/foreplay-persona`<br>`crates/foreplay-render/src/persona_gpu.rs`<br>`crates/foreplay-render/src/persona_hair_gpu.rs`<br>`crates/foreplay-player/src/portable_persona.rs`<br>`crates/foreplay-editor/src/persona_studio.rs` | `PersonaBodySolver`, `PersonaShapeSpace`, `FaceRig`, `ScalpHair`, `DnaReader`, `GarmentDrapeSolver` |
 
 ## core
 
@@ -112,9 +112,9 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
 | **Atlas (semantic task graph)** `atlas` | shipping (15534 lines) | Semantic graph of the project for agents, feel-spec validation, diegetic MCP director. | `crates/foreplay-atlas` | `AtlasGraph`, `FeelSpecValidator` |
-| **Foreplay editor** `editor` | shipping (113237 lines) | egui_dock editor: 2D, 3D, Model, Script, Three.js, Atlas, Port Diff and AssetLib workspaces over EditorCommand. | `crates/foreplay-editor` | `ForeplayEditorApp` |
+| **Foreplay editor** `editor` | shipping (113270 lines) | egui_dock editor: 2D, 3D, Model, Script, Three.js, Atlas, Port Diff and AssetLib workspaces over EditorCommand. | `crates/foreplay-editor` | `ForeplayEditorApp` |
 | **Export and packaging** `export` | shipping (21416 lines) | Game packaging and export targets. | `crates/foreplay-export` |  |
-| **fpkit (plugins and templates)** `fpkit` | shipping (996 lines) | This catalog: plugin manifests, scan for new or stale systems, project templates and `fpkit new`. | `crates/foreplay-kit`<br>`plugins` | `Catalog`, `scan`, `new_game` |
+| **fpkit (plugins and templates)** `fpkit` | shipping (1008 lines) | This catalog: plugin manifests, scan for new or stale systems, project templates and `fpkit new`. | `crates/foreplay-kit`<br>`plugins` | `Catalog`, `scan`, `new_game` |
 | **Godot bridge** `godot-bridge` | shipping (41852 lines) | GDScript parser, GDExtension, .tscn/.tres codecs and port host for Godot projects. | `crates/foreplay-gdscript`<br>`crates/foreplay-gdext`<br>`crates/foreplay-porthost`<br>`crates/foreplay-script` | `GdExportVar` |
 | **Harness (MCP / JSON-RPC)** `harness-mcp` | shipping (28664 lines) | Agent API: drive the engine over JSON-RPC / MCP (scenes, captures, Hyper tools). | `crates/foreplay-harness` | `HarnessSession` |
 | **Polyamour modelling** `polyamour` | shipping (35572 lines) | Half-edge mesh modelling core shared with the Polyamour 3D suite. | `crates/foreplay-polyamour` |  |
@@ -208,10 +208,10 @@ Data-only presets (no `template.fptemplate` yet, cannot be used with `fpkit new`
 Modules of 400+ lines and crates that no plugin covers. Each is either a system to catalogue (add a `.fplugin`) or plumbing that belongs inside an existing plugin's paths.
 
 - `crates/foreplay-player/src/bin/rainline` (56138 lines)
-- `crates/foreplay-player/src/bin/fernbank_island` (41452 lines)
+- `crates/foreplay-player/src/bin/fernbank_island` (41601 lines)
 - `crates/foreplay-player/src/oxide_mst_view.rs` (36775 lines)
 - `crates/foreplay-render/src/rays_house` (25394 lines)
-- `crates/foreplay-render/src/unified_pipeline.rs` (11241 lines)
+- `crates/foreplay-render/src/unified_pipeline.rs` (11244 lines)
 - `crates/foreplay-player/src/oxide_mst` (10776 lines)
 - `crates/foreplay-render/src/gdshader` (10661 lines)
 - `crates/foreplay-player/src/bin/fluid_flux.rs` (10417 lines)
@@ -219,7 +219,6 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-player/src/hyper_view.rs` (8233 lines)
 - `crates/foreplay-player/src/bin/fantasia` (7663 lines)
 - `crates/foreplay-render/src/fluid_particles_gpu.rs` (7249 lines)
-- `crates/foreplay-player/src/portable_persona.rs` (7242 lines)
 - `crates/foreplay-render/src/fluid_flux_exact_gpu.rs` (6669 lines)
 - `crates/foreplay-player/src/fernbank_world_props.rs` (6415 lines)
 - `crates/foreplay-player/src/showcase.rs` (6337 lines)
@@ -229,7 +228,7 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-physics/src/godot_bridge.rs` (5668 lines)
 - `crates/foreplay-render/src/mst_ground_system.rs` (5461 lines)
 - `crates/foreplay-render/src/wgpu_backend.rs` (5420 lines)
-- `crates/foreplay-player/src/runtime.rs` (5070 lines)
+- `crates/foreplay-player/src/runtime.rs` (5073 lines)
 - `crates/foreplay-showcase/src/play` (4974 lines)
 - `crates/foreplay-render/src/fluid_flux_gpu.rs` (4965 lines)
 - `crates/foreplay-player/src/hydration.rs` (4804 lines)
@@ -239,7 +238,6 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-render/src/ifft_ocean.rs` (4017 lines)
 - `crates/foreplay-render/src/gen2_moonshots.rs` (3988 lines)
 - `crates/foreplay-render/src/nanite_dag_heuristics.rs` (3910 lines)
-- `crates/foreplay-render/src/persona_hair_gpu.rs` (3910 lines)
 - `crates/foreplay-player/src/hyper_survival_world.rs` (3871 lines)
 - `crates/foreplay-render/src/fluid_flip_gpu.rs` (3847 lines)
 - `crates/foreplay-physics/src/vehicle.rs` (3805 lines)
@@ -250,7 +248,7 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-player/src/hyper_geometry.rs` (3509 lines)
 - `crates/foreplay-core/src/ragdoll_reflex_motion.rs` (3318 lines)
 - `crates/foreplay-physics/src/avbd.rs` (3300 lines)
-- `crates/foreplay-render/src/persona_skin_eye_gpu.rs` (3291 lines)
+- `crates/foreplay-render/src/persona_skin_eye_gpu.rs` (3294 lines)
 - `crates/foreplay-physics/src/fluid_buoyancy.rs` (3242 lines)
 - `crates/foreplay-player/src/fernbank_sports.rs` (3228 lines)
 - `crates/foreplay-render/src/sexos_gpu.rs` (3221 lines)
@@ -386,8 +384,8 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-player/src/megawave_runtime.rs` (1201 lines)
 - `crates/foreplay-render/src/console_magic.rs` (1198 lines)
 - `crates/foreplay-core/src/motion_library.rs` (1194 lines)
+- `crates/foreplay-player/src/bin/fernbank_island.rs` (1186 lines)
 - `crates/foreplay-player/src/voyager_env.rs` (1186 lines)
-- `crates/foreplay-player/src/bin/fernbank_island.rs` (1179 lines)
 - `crates/foreplay-render/src/neural_microframe.rs` (1138 lines)
 - `crates/foreplay-snow/src/volume.rs` (1131 lines)
 - `crates/foreplay-player/src/hyper_audio.rs` (1129 lines)
