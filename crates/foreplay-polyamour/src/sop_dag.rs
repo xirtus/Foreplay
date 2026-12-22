@@ -468,6 +468,9 @@ pub enum SopOp {
     /// T23. Blend along the sequence of inputs 0..N at a fractional position; integer
     /// positions reproduce an input exactly (see [`crate::sop_blend`]).
     SequenceBlend(crate::sop_blend::SequenceBlendParams),
+    /// Closed mesh to convex hull parts within a concavity limit
+    /// ([`crate::convex_decompose::convex_decompose_geo`]); `hull_id` per primitive.
+    ConvexDecompose(crate::convex_decompose::DecomposeParams),
 }
 
 /// Node record inside [`SopDag`].
@@ -1657,6 +1660,18 @@ fn eval_sop_op(
                 node: node_id,
                 msg: format!("SequenceBlend: {msg}"),
             })
+        }
+        SopOp::ConvexDecompose(params) => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            crate::convex_decompose::convex_decompose_geo(src, params)
+                .map(|(geo, _)| geo)
+                .map_err(|e| SopError::Modeling {
+                    node: node_id,
+                    msg: format!("ConvexDecompose: {e}"),
+                })
         }
     }
 }
