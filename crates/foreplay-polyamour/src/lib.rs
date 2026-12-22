@@ -5,6 +5,7 @@ pub mod arbor_geometry;
 pub mod constraint_graph;
 pub mod fracture_asset;
 pub mod vellum_authoring;
+pub mod fhda_interface;
 pub mod geo_detail;
 pub mod io;
 pub mod kinefx;
@@ -38,6 +39,8 @@ pub mod terrain_pick;
 pub mod topo_delta;
 pub mod uv_atlas;
 pub mod vdb_mesh;
+pub mod uv_layout;
+pub mod uv_seams;
 pub mod wrangle_vm;
 
 pub use arbor_geometry::*;
