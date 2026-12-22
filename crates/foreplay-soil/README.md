@@ -105,10 +105,11 @@ throw.particles.set_height_field(&dev, &queue, &ground(&soil))?;
 throw.fling(&queue, &mut soil, &spoil, Toss { from, velocity, spread: 0.08, crumbs: 5000 });
 // every frame
 throw.step(&queue, &mut encoder, dt);
-// after submitting; every few frames is enough
+throw.collect(&dev, &mut encoder);
+// after submitting
 throw.settle(&dev, &queue, &mut soil)?;
 ```
 
-`soil.mass()` + `throw.in_flight()` + `throw.outside()` always adds up. `settle` waits for the
-graphics card, so for now it costs a stall each time it is called.
+`soil.mass()` + `throw.in_flight()` + `throw.outside()` always adds up. Nothing waits
+for the graphics card: what lands in one frame is ground a frame or two later.
 `soilthrow` draws it: `cargo run --release -p foreplay-soil --features render,iguazu --bin soilthrow -- --shots DIR`.

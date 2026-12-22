@@ -11,7 +11,10 @@
 use crate::{ALL, BULK, Horizon, Soil, Spoil};
 use foreplay_lattice::util::Rng;
 use iguazu::{Cargo, HeightField, IguazuConfig, IguazuError, IguazuSystem, Particle};
-use std::collections::BTreeMap;
+use std::collections::VecDeque;
+
+/// Columns looked at in one [`Throw::settle`], which bounds what it costs.
+const SLIDES: usize = 6000;
 
 /// One flying crumb.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,6 +48,9 @@ pub struct Throw {
     pub config: IguazuConfig,
     cargo: Cargo<Spoil>,
     outside: Spoil,
+    /// Columns that may stand too steep, and whether each column is among them.
+    restless: VecDeque<usize>,
+    awake: Vec<bool>,
     rng: Rng,
     time: f32,
 }
@@ -65,7 +71,8 @@ pub fn ground(soil: &Soil) -> HeightField {
 impl Throw {
     /// Room for `crumbs` flying at once over `soil`.
     pub fn new(dev: &wgpu::Device, queue: &wgpu::Queue, soil: &Soil, crumbs: u32) -> Result<Throw, IguazuError> {
-        let mut particles = IguazuSystem::new(dev, crumbs, crumbs)?;
+        // the landed list is copied once a frame, so it is kept short; crumbs wait when it is full
+        let mut particles = IguazuSystem::new(dev, crumbs, crumbs.min(8192))?;
         particles.set_height_field(dev, queue, &ground(soil))?;
         let config = IguazuConfig {
             drag: 0.25,
@@ -80,12 +87,15 @@ impl Throw {
             config,
             cargo: Cargo::new(crumbs),
             outside: Spoil::default(),
+            restless: VecDeque::new(),
+            awake: vec![false; soil.n * soil.n],
             rng: Rng(7),
             time: 0.0,
         })
     }
 
-    /// Throws `spoil`. Crumbs that had to make room for these land at once where they started.
+    /// Throws `spoil`. With few free particles it breaks into fewer, heavier crumbs; with none
+    /// left it is laid down where it is.
     pub fn fling(&mut self, queue: &wgpu::Queue, soil: &mut Soil, spoil: &Spoil, toss: Toss) {
         let Toss { from, velocity, spread, crumbs } = toss;
         let total = spoil.total();
@@ -123,8 +133,12 @@ impl Throw {
                 loads.push(load);
             }
         }
-        // More crumbs than slots would overwrite each other within this one throw.
-        let room = self.particles.capacity() as usize;
+        // A crumb still flying, or landed and not yet fetched, keeps its slot: the rest share.
+        let room = self.cargo.room(self.particles.next_slot());
+        if room == 0 {
+            Self::lay(soil, &mut self.outside, from[0], from[2], spoil);
+            return;
+        }
         while loads.len() > room {
             let (Some(extra), Some(_)) = (loads.pop(), flying.pop()) else { break };
             let k = loads.len() % room;
@@ -142,33 +156,63 @@ impl Throw {
         self.particles.step(queue, encoder, &self.config, dt, self.time);
     }
 
-    /// Turns every crumb that has come to rest since the last call into ground, and shows the
-    /// new surface to those still flying. Returns how many landed. Blocks until the GPU is done.
+    /// Sends the crumbs that have landed on their way back. Record it once a frame, after the
+    /// steps, in an encoder you submit.
+    pub fn collect(&mut self, dev: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
+        self.particles.collect_rested(dev, encoder);
+    }
+
+    /// Turns every landed crumb that has reached the CPU into ground, and shows the new surface
+    /// to those still flying. Returns how many. Never waits for the graphics card: what lands
+    /// in one frame is ground a frame or two later.
     pub fn settle(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, soil: &mut Soil) -> Result<usize, IguazuError> {
-        let landed = self.cargo.unload(&self.particles.read_rested(dev, queue));
-        if landed.is_empty() {
-            return Ok(0);
-        }
-        let mut enc = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        self.particles.clear_rested(&mut enc);
-        queue.submit([enc.finish()]);
-        // one small heap per column, in a fixed order whatever order the crumbs landed in
-        let mut heaps: BTreeMap<(usize, usize), Vec<(u32, Spoil)>> = BTreeMap::new();
+        let mut landed = self.cargo.unload(&self.particles.arrived(dev));
+        landed.sort_unstable_by_key(|(r, _)| r.slot());
         for (r, load) in &landed {
             match soil.at(r.pos_radius[0], r.pos_radius[2]) {
-                Some(column) => heaps.entry(column).or_default().push((r.slot(), *load)),
+                Some((i, j)) => {
+                    let k = soil.idx(i, j);
+                    soil.drop_on(k, load);
+                    self.wake(soil, k);
+                }
                 None => self.outside.add(load),
             }
         }
-        for ((i, j), mut loads) in heaps {
-            loads.sort_by_key(|(slot, _)| *slot);
-            let mut heap = Spoil::default();
-            loads.iter().for_each(|(_, l)| heap.add(l));
-            let (x, z) = soil.centre(i, j);
-            Self::lay(soil, &mut self.outside, x, z, &heap);
+        // what stands too steep slides, a share of it each frame
+        let mut moved = !landed.is_empty();
+        for _ in 0..SLIDES {
+            let Some(k) = self.restless.pop_front() else { break };
+            self.awake[k] = false;
+            if soil.ease(k) {
+                moved = true;
+                self.wake(soil, k);
+            }
         }
-        self.particles.set_height_field(dev, queue, &ground(soil))?;
+        if moved {
+            self.particles.set_height_field(dev, queue, &ground(soil))?;
+        }
         Ok(landed.len())
+    }
+
+    /// Whether everything has landed and the heaps have stopped sliding.
+    #[must_use]
+    pub fn is_still(&self) -> bool {
+        self.restless.is_empty() && self.cargo.in_flight().next().is_none()
+    }
+
+    /// Column `k` changed, so it and its neighbours may stand too steep now.
+    fn wake(&mut self, soil: &Soil, k: usize) {
+        let n = soil.n;
+        self.awake.resize(n * n, false);
+        let (i, j) = (k % n, k / n);
+        for b in j.saturating_sub(1)..=(j + 1).min(n - 1) {
+            for a in i.saturating_sub(1)..=(i + 1).min(n - 1) {
+                let m = b * n + a;
+                if !std::mem::replace(&mut self.awake[m], true) {
+                    self.restless.push_back(m);
+                }
+            }
+        }
     }
 
     /// A random offset, dense in the middle and at most `r` long.
@@ -255,18 +299,20 @@ mod tests {
         let crumbs = throw.crumbs(&dev, &queue);
         assert!((2990..=3010).contains(&crumbs.len()), "{} crumbs fly", crumbs.len());
         let mut landed = 0;
-        for _ in 0..40 {
+        for _ in 0..200 {
             let mut enc = dev.create_command_encoder(&Default::default());
             for _ in 0..12 {
                 throw.step(&queue, &mut enc, 1.0 / 120.0);
             }
+            throw.collect(&dev, &mut enc);
             queue.submit([enc.finish()]);
             landed += throw.settle(&dev, &queue, &mut soil).expect("settle");
             books(&soil, &throw);
-            if throw.in_flight().total() == 0.0 {
+            if throw.is_still() {
                 break;
             }
         }
+        assert!(throw.is_still(), "the heap stops sliding");
         assert_eq!(throw.in_flight().total(), 0.0, "every crumb has landed ({landed} so far)");
         assert!((2990..=3010).contains(&landed), "{landed} crumbs landed");
         assert!(throw.outside().total() < 0.1 * spoil.total(), "most of it stays on the patch");
