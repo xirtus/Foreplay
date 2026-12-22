@@ -24,9 +24,11 @@
 //!
 //! Units: metres, seconds, Y up, characters face +Z in their own frame.
 
+pub mod body;
 pub mod bvh;
 pub mod control;
 pub mod database;
+pub mod grow;
 pub mod ik;
 pub mod inertia;
 pub mod metrics;

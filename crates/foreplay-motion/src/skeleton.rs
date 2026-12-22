@@ -31,6 +31,11 @@ impl Clip {
     pub fn is_empty(&self) -> bool {
         self.rot.is_empty()
     }
+
+    /// The same motion for a body `k` times the size.
+    pub fn scaled(&self, k: f32) -> Clip {
+        Clip { root: self.root.iter().map(|p| *p * k).collect(), ..self.clone() }
+    }
 }
 
 /// Global joint positions and rotations.
@@ -47,6 +52,11 @@ impl Skeleton {
 
     pub fn is_empty(&self) -> bool {
         self.names.is_empty()
+    }
+
+    /// The same skeleton `k` times the size.
+    pub fn scaled(&self, k: f32) -> Skeleton {
+        Skeleton { offsets: self.offsets.iter().map(|o| *o * k).collect(), ..self.clone() }
     }
 
     pub fn find(&self, candidates: &[&str]) -> Option<usize> {

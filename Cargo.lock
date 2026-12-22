@@ -2048,6 +2048,8 @@ name = "foreplay-motion"
 version = "0.1.0"
 dependencies = [
  "bevy_math",
+ "foreplay-anatomy",
+ "foreplay-people",
 ]
 
 [[package]]
