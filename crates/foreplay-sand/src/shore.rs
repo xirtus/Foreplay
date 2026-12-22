@@ -58,6 +58,8 @@ pub struct Shore {
     pub mp: Vec<f32>,
     pub skin: [Skin; NB],
     pub lump: Blob,
+    /// how wet the sand on a shared tool is; without it, sand let go of is as wet as the ground there
+    pub load_wet: Option<f32>,
     pub solid: Solid,
     pub start_mass: f64,
     pub sea_dt: f32,
@@ -115,6 +117,7 @@ impl Shore {
             mp: vec![],
             skin: Default::default(),
             lump: NOBLOB,
+            load_wet: None,
             solid: NOSOLID,
             start_mass: 0.0,
             sea_dt: 0.0095,
@@ -1312,13 +1315,7 @@ impl Shore {
     /// Metres to the nearest built sand, below 0 inside it, 1 where there is none close by.
     pub fn world_sd(&self, x: f32, y: f32, z: f32) -> f32 {
         let p = v3(x, y, z);
-        Self::reach(&self.w, p).min(Self::reach(&self.dw, p))
-    }
-    /// Each volume only knows distances in a thin band, and the band round drips is far thinner than the
-    /// one round walls: a volume with nothing near must not answer for the other.
-    fn reach(w: &World, p: V3) -> f32 {
-        let d = w.sample(p);
-        if d >= w.far { 1.0 } else { d }
+        Walls(&self.w, &self.dw).near(p)
     }
     /// Take one changed brick of the coarse (0) or fine (1) volume and mesh it. Returns its id or -1.
     /// Castles and walls (0) or drips (1).
@@ -1404,7 +1401,7 @@ impl Shore {
         self.balls[i].recenter()
     }
     pub fn world_grad(&self, p: V3) -> V3 {
-        let drips = Self::reach(&self.dw, p) < Self::reach(&self.w, p);
+        let drips = self.dw.reach(p) < self.w.reach(p);
         if drips {
             self.dw.grad(p)
         } else {
@@ -1514,6 +1511,14 @@ impl foreplay_lattice::ground::Ground for Shore {
     fn depth(&self, x: f32, z: f32) -> f32 {
         self.f.depth(x, z)
     }
+    /// Sand carries what is built on it: the lowest of the beach round the edge.
+    fn footing(&self, x: f32, z: f32, r: f32) -> f32 {
+        let low = (0..12)
+            .map(|i| (i as f32 * std::f32::consts::TAU / 12.0).sin_cos())
+            .map(|(s, c)| self.f.surf(x + s * r, z + c * r))
+            .fold(self.f.surf(x, z), f32::min);
+        (low - 0.03).max(self.base(x, z))
+    }
     /// Damp sand packs, dry and drowned sand do not: the capillary cohesion over its plateau.
     fn packs(&self, x: f32, z: f32) -> f32 {
         clamp(cohesion(self.f.wetness(x, z)) / 1.2, 0.0, 1.0)
@@ -1586,21 +1591,32 @@ impl foreplay_lattice::ground::Ground for Shore {
     fn rng(&mut self) -> &mut Rng {
         &mut self.d.rng
     }
-    /// Sand goes by its own wetness where it lands; `rho` is the snow's and is not needed.
+    /// Sand goes by its own wetness; `rho` is the snow's and is not needed.
     fn burst(&mut self, p: V3, v: V3, kg: f32, r: f32, spread: f32, _rho: f32, n: V3) {
-        let wet = self.wetness(p.x, p.z);
+        let wet = self.load_wet.unwrap_or_else(|| self.wetness(p.x, p.z));
         Shore::burst(
             self, p.x, p.y, p.z, v.x, v.y, v.z, kg, r, spread, wet, n.x, n.y, n.z,
         );
     }
+    /// Too dry or too wet, it does not stand and falls apart.
     fn build_blob(&mut self, b: &Blob, k: f32, kg: f32) -> f32 {
-        let wet = self.wetness(b.c.x, b.c.z);
+        let wet = self.load_wet.unwrap_or_else(|| self.wetness(b.c.x, b.c.z));
+        if cohesion(wet) < 0.4 {
+            Shore::burst(
+                self, b.c.x, b.c.y, b.c.z, 0.0, 0.0, 0.0, kg, b.r.y, 0.3, wet, 0.0, 1.0, 0.0,
+            );
+            return 0.0;
+        }
         self.lump = *b;
         self.world_add(k, kg, wet)
     }
     fn dig_built(&mut self, b: &Blob, k: f32) -> f32 {
         self.lump = *b;
-        self.world_sub(k)
+        let kg = self.world_sub(k);
+        if kg > 0.2 {
+            self.world_fall(b.c.x, b.c.y, b.c.z, 0.5);
+        }
+        kg
     }
     fn built_rho(&self) -> f32 {
         self.w.rho
@@ -1610,7 +1626,7 @@ impl foreplay_lattice::ground::Ground for Shore {
     }
     /// Sand packs by its wetness, not by how hard it was thrown together.
     fn mpm_ball(&mut self, b: usize, c: V3, r: f32, kg: f32, v: V3, _pack: f32) {
-        let wet = self.wetness(c.x, c.z);
+        let wet = self.load_wet.unwrap_or_else(|| self.wetness(c.x, c.z));
         Shore::mpm_ball(self, b, c.x, c.y, c.z, r, kg, v.x, v.y, v.z, wet);
     }
 }

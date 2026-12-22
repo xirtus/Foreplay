@@ -83,7 +83,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
 | **Destruction and crush** `destruction` | shipping (7073 lines) | Fracture with structural stress, collapse, strain-based destruction with cloth tearing, vehicle demolition. | `crates/foreplay-physics/src/chaos_fracture.rs`<br>`crates/foreplay-physics/src/crush_collapse.rs`<br>`crates/foreplay-physics/src/vehicle_demolition.rs` | `StructuralStressGraph`, `StrainDestructionGraph` |
-| **Wet sand you can walk on, dig, drip and build with** `foreplay-sand` | experimental (19387 lines) | A wet sand shoreline with one mass ledger: live shallow-water waves over a water table, sand that soaks, drains and takes footprints, MLS-MPM flowing sand, drips, spade and bucket, castles the tide takes, a big rolled ball for a sand man (the shared lattice Roller). Wetting and drying use the shared foreplay-wetness numbers. The surfer is a Genny person (foreplay-people scan body) on the walker's bones. | `crates/foreplay-sand` | `Shore`, `Field`, `Water`, `Play` |
+| **Wet sand you can walk on, dig, drip and build with** `foreplay-sand` | experimental (19846 lines) | A wet sand shoreline with one mass ledger: live shallow-water waves over a water table, sand that soaks, drains and takes footprints, MLS-MPM flowing sand, drips, spade and bucket, castles the tide takes, a big rolled ball for a sand man (the shared lattice Roller). Wetting and drying use the shared foreplay-wetness numbers. The surfer is a Genny person (foreplay-people scan body) on the walker's bones. | `crates/foreplay-sand` | `Shore`, `Field`, `Water`, `Play` |
 | **Snow you can dig, pack, throw and build with** `foreplay-snow` | experimental (15008 lines) | Houdini-look snow with one mass ledger: a heightfield ground, MLS-MPM flowing snow, broken lumps and grains, snowballs, rolled balls stacked into snowmen, and built walls in 3 cm voxels. First-person hands dig and pack; the walker wears a parka over a real human body. | `crates/foreplay-snow`<br>`scripts/snow` | `Snow`, `Detail`, `Play` |
 | **Cloth (Persona garments, B-spline cloth)** `persona-cloth` | experimental (1903 lines) | Garment cloth on Persona bodies (body capsules), smooth B-spline cloth patches with micro-wrinkles, Neptune cloth bridge for wet cloth. | `crates/foreplay-physics/src/persona_cloth.rs`<br>`crates/foreplay-physics/src/bspline_cloth.rs` | `PersonaClothRig`, `BSplineClothPatch` |
 | **Active ragdoll** `ragdoll` | shipping (4218 lines) | Euphoria-style active ragdoll with PD muscles and balance, ragdoll locomotion for hits, falls and bails. | `crates/foreplay-physics/src/euphoria_ragdoll.rs`<br>`crates/foreplay-physics/src/active_ragdoll_locomotion.rs` | `PdMuscleConfig`, `BalanceState` |
@@ -177,11 +177,11 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 | R | reload | `combat` |
 | Right mouse | aim | `combat` |
 | V | first / third person | `first-person` |
-| 1 to 5 | hands, spade, bucket, drip, big ball | `foreplay-sand` |
+| 1 to 7 | hands, spade, bucket, drip, big ball, shovel, fort | `foreplay-sand` |
 | Enter | let the tide in | `foreplay-sand` |
 | F / N / G / B | pack, set down, smooth, cut an arch | `foreplay-sand` |
-| Left mouse / E | throw, cut, turn the bucket out, drip, set the ball down or stack it | `foreplay-sand` |
-| Right mouse / R | scoop, fill the bucket, start a big ball | `foreplay-sand` |
+| Left mouse / E | throw, cut, turn the bucket out, drip, set the ball down or stack it, lay the fort's blocks | `foreplay-sand` |
+| Right mouse / R | scoop, fill the bucket, start a big ball, lay a load down | `foreplay-sand` |
 | B | roll a big ball, set it, stack a snowman | `foreplay-snow` |
 | F | pack the ball | `foreplay-snow` |
 | Left mouse / E | throw | `foreplay-snow` |
@@ -426,8 +426,8 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/super-persona/src/landmark_fit.rs` (1118 lines)
 - `crates/foreplay-player/src/bin/continuum_persistent_runtime_proof.rs` (1112 lines)
 - `crates/foreplay-player/src/bin/matsynth_trim_engine_mesh_proof.rs` (1092 lines)
+- `crates/foreplay-lattice/src/kit` (1088 lines)
 - `crates/foreplay-core/src/navigation.rs` (1081 lines)
-- `crates/foreplay-lattice/src/kit` (1080 lines)
 - `crates/foreplay-player/src/bin/continuum_subemitter_cascade_proof.rs` (1078 lines)
 - `crates/foreplay-player/src/hyper_walk_menu.rs` (1057 lines)
 - `crates/foreplay-gameplay/src/avatar` (1049 lines)

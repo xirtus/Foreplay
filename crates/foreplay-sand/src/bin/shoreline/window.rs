@@ -571,6 +571,8 @@ impl Shoreline {
             K::Digit3 => self.carry_out(g, Ask::Hold(Tool::Bucket)),
             K::Digit4 => self.carry_out(g, Ask::Hold(Tool::Drip)),
             K::Digit5 => self.carry_out(g, Ask::Hold(Tool::Roller)),
+            K::Digit6 => self.carry_out(g, Ask::Hold(Tool::Shovel)),
+            K::Digit7 => self.carry_out(g, Ask::Hold(Tool::Fort)),
             _ => {}
         }
     }

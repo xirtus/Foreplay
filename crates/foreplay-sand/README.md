@@ -10,16 +10,16 @@ cargo run --release -p foreplay-sand --features app --bin shoreline
 ```
 
 It opens on eight filmed scenes, each a script that works the live beach, so no two
-runs are alike. "Play on the beach" (or `--play`) puts you on it with four tools, and
+runs are alike. "Play on the beach" (or `--play`) puts you on it with seven tools, and
 "Hold the tide" (`--game`) gives you two and a half minutes to build before the sea
 comes for your flag.
 
 | Key | Does |
 | --- | --- |
 | WASD, Shift, Space, Q | walk, run, jump, crouch |
-| 1 to 5 | hands, spade, bucket, drip, big ball |
-| Right mouse or R | scoop, fill the bucket, lay the spade's load down |
-| Left mouse or E | throw, cut and toss, turn the bucket out, drip |
+| 1 to 7 | hands, spade, bucket, drip, big ball, shovel, fort |
+| Right mouse or R | scoop, fill the bucket, start a big ball, lay a spade's or shovel's load down |
+| Left mouse or E | throw, cut and toss, turn the bucket out, drip, set the ball down, mark out and lay the fort |
 | F, N, G, B | pack the handful, set it down, smooth, cut an arch |
 | Enter | let the tide in |
 | V, C, I | camera, moisture and flow views, frame times |

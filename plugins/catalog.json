@@ -613,11 +613,11 @@
     ],
     "used_by": [],
     "controls": {
-      "1 to 5": "hands, spade, bucket, drip, big ball",
+      "1 to 7": "hands, spade, bucket, drip, big ball, shovel, fort",
       "Enter": "let the tide in",
       "F / N / G / B": "pack, set down, smooth, cut an arch",
-      "Left mouse / E": "throw, cut, turn the bucket out, drip, set the ball down or stack it",
-      "Right mouse / R": "scoop, fill the bucket, start a big ball"
+      "Left mouse / E": "throw, cut, turn the bucket out, drip, set the ball down or stack it, lay the fort's blocks",
+      "Right mouse / R": "scoop, fill the bucket, start a big ball, lay a load down"
     },
     "depends": [
       "persona-people",

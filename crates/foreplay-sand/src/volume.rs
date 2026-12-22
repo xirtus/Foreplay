@@ -160,6 +160,11 @@ impl World {
             None => far,
         }
     }
+    /// As [`sample`](Self::sample), but 1 where the band ends: nothing is near.
+    pub fn reach(&self, p: V3) -> f32 {
+        let d = self.sample(p);
+        if d >= self.far { 1.0 } else { d }
+    }
     pub fn sample(&self, p: V3) -> f32 {
         let vox = self.vox;
         let far = self.far;
@@ -995,6 +1000,20 @@ impl Walls<'_> {
     }
     pub fn grad(&self, p: V3) -> V3 {
         if self.0.sample(p) <= self.1.sample(p) {
+            self.0.grad(p)
+        } else {
+            self.1.grad(p)
+        }
+    }
+    /// Metres to the nearest built sand, 1 where there is none close by. Each volume only knows distances
+    /// in a thin band, thinnest round drips: one with nothing near must not answer for the other.
+    /// Not for marching along a ray, which needs the band's own short steps.
+    pub fn near(&self, p: V3) -> f32 {
+        self.0.reach(p).min(self.1.reach(p))
+    }
+    /// The way out of whichever volume [`near`](Self::near) found.
+    pub fn near_grad(&self, p: V3) -> V3 {
+        if self.0.reach(p) <= self.1.reach(p) {
             self.0.grad(p)
         } else {
             self.1.grad(p)
