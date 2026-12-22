@@ -480,6 +480,7 @@ fn bodies_may_delete_disagree_and_nest() {
         SopOp::AutoUv {
             scale: 1.0,
             padding: 0.0,
+            mode: Default::default(),
         },
     );
     let sum = body.add_node("sum", SopOp::Merge);

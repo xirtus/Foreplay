@@ -593,9 +593,9 @@ fn count_ast_ops(stmts: &[Stmt]) -> usize {
                 body,
             } => {
                 total += 1
-                    + count_ast_ops(&[*init.clone()])
+                    + count_ast_ops(init)
                     + count_expr(cond)
-                    + count_ast_ops(&[*step.clone()])
+                    + count_ast_ops(step)
                     + count_ast_ops(body);
             }
             Stmt::ExprStmt(e) => total += count_expr(e),
