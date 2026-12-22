@@ -155,6 +155,7 @@ selected_count == 2,282`.
 | independent scan bits: kept clusters checked / all vertices behind depth (conservative slack) | 2,282 / 58 |
 | composite texture == output frame (Hi-Z and baseline) | **true** |
 | wgpu Validation scopes / errors | 44 / none (creation + whole UI loop clean; 4 UI + A/B + steady frames) |
+| no-occluder control (single sphere, unit test) | **0 culls**, selection keys identical (`hiz_tested > 0`) |
 
 The identity check resolves per-pixel identity through the depth-resolved
 `work_item_indices` → produced work item → `(instance, cluster)` plus the payload's `prim` — the
@@ -195,15 +196,17 @@ cargo test -p foreplay-editor --lib tessera_gpu_driven_view::tests::gpu_driven_v
 #   (small 64x72 x2 sphere scene: baseline 116 clusters / 14,816 tris -> 112 / 14,304;
 #    hiz tested 294, culled 7, skipped 0; pixels/depth/identity equal; CPU Hi-Z oracle equal;
 #    camera change -> 1 plain frame, recapture, then Hi-Z resumes)
-cargo test -p foreplay-editor --lib tessera_gpu_driven_view::tests::gpu_driven_hiz_view_proj_guard -- --test-threads=1
-#   gpu_driven_hiz_view_proj_guard_is_bitwise ... ok
+cargo test -p foreplay-editor --lib tessera_gpu_driven_view::tests -- --test-threads=1
+#   8 passed, 0 failed, 1 ignored (the ignored one is the existing release-only 1M G3u test):
+#   includes gpu_driven_hiz_view_proj_guard_is_bitwise and the new
+#   gpu_driven_view_hiz_no_occluder_control_keeps_identical_selection (single sphere:
+#   hiz_tested > 0, hiz_culled 0, selection keys == plain baseline).
+cargo test -p foreplay-editor --lib tessera_gpu_driven_view_mode -- --test-threads=1   # 1 passed
+cargo test -p foreplay-editor --lib tessera_view::tests -- --test-threads=1            # 7 passed (flat view)
 ```
 
-Plus the existing editor view tests (see the command/output block in the final wave report):
-`tessera_gpu_driven_view::tests`, `tessera_view::tests`, and
-`tabs::viewport_3d::tests::tessera_gpu_driven_view_mode_renders_dag_cull_from_editor_mesh`
-still pass — the plain path is unchanged (Hi-Z defaults off) and the existing flat view is
-untouched.
+All existing editor view tests still pass — the plain path is unchanged (Hi-Z defaults off)
+and the existing flat view is untouched.
 
 Capture (writes this directory's receipt + PNGs):
 

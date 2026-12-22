@@ -593,7 +593,10 @@ pub fn tessera_gpu_driven_sphere_params_from_node(
             _ => None,
         };
         let value = raw.unwrap_or(default as i64);
-        value.clamp(minimum as i64, TESSERA_GPU_DRIVEN_SPHERE_MAX_SEGMENTS as i64) as usize
+        value.clamp(
+            minimum as i64,
+            TESSERA_GPU_DRIVEN_SPHERE_MAX_SEGMENTS as i64,
+        ) as usize
     };
     let stacks = read_segments(
         TESSERA_GPU_DRIVEN_SPHERE_STACKS_PROPERTY,
@@ -605,7 +608,10 @@ pub fn tessera_gpu_driven_sphere_params_from_node(
         TESSERA_GPU_DRIVEN_1M_SLICES,
         3,
     );
-    let radius = match node.properties.get(TESSERA_GPU_DRIVEN_SPHERE_RADIUS_PROPERTY) {
+    let radius = match node
+        .properties
+        .get(TESSERA_GPU_DRIVEN_SPHERE_RADIUS_PROPERTY)
+    {
         Some(foreplay_ir::IrValue::F64(value)) if value.is_finite() => *value as f32,
         Some(foreplay_ir::IrValue::I64(value)) => *value as f32,
         _ => TESSERA_GPU_DRIVEN_1M_RADIUS,
@@ -2105,6 +2111,35 @@ mod tests {
 
     fn baseline_params_flags() -> u32 {
         foreplay_render::nanite_cluster_gpu::DEFAULT_CULL_FLAGS
+    }
+
+    /// Wave L G3x control: with no occluder (one sphere instance), enabling Hi-Z and rendering
+    /// against its own previous-frame depth must keep the identical selection and cull nothing.
+    #[test]
+    fn gpu_driven_view_hiz_no_occluder_control_keeps_identical_selection() {
+        let Some(device) = hardware_device_or_skip() else {
+            return;
+        };
+        let width = 256u32;
+        let height = 192u32;
+        let items = vec![tessera_gpu_driven_displaced_sphere_draw_item(64, 72, 5.0)];
+        let scene = TesseraGpuDrivenScene::from_draw_items(&items).expect("control scene builds");
+        let digest = gpu_driven_scene_digest(&items, width, height);
+        let mut state =
+            TesseraGpuDrivenViewState::new(&device, scene, width, height, digest).unwrap();
+        let cam = hiz_test_camera(width, height);
+
+        state.render_frame(&device, &cam, 0.0, &[]).unwrap();
+        let baseline = state.verification_cull_readback(&device).unwrap();
+        state.enable_hiz_occlusion(&device).unwrap();
+        state.render_frame(&device, &cam, 0.0, &[]).unwrap();
+        let hiz = state.verification_cull_readback(&device).unwrap();
+        assert_eq!(state.hiz_stats().hiz_cull_frames, 1);
+        assert!(hiz.hiz_tested > 0, "Hi-Z must have tested nodes");
+        assert_eq!(hiz.hiz_culled, 0, "a lone sphere must not self-occlude via Hi-Z");
+        assert_eq!(hiz.sorted_selection_keys(), baseline.sorted_selection_keys());
+        assert_eq!(hiz.selected_triangles(), baseline.selected_triangles());
+        assert_eq!(hiz.nodes_visited(), baseline.nodes_visited());
     }
 
     fn resolved_pixel_identities(

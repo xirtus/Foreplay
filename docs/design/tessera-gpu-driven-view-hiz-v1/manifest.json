@@ -1,0 +1,151 @@
+{
+ "schema": "foreplay.tessera_gpu_driven_view_hiz.manifest.v1",
+ "date": "2026-12-22",
+ "board_item": "Wave L G3x",
+ "mode": "ENGINE R&D / Track X / Wave L G3x (conservative Hi-Z bound into the GPU-driven editor view)",
+ "state": "conservative_hiz_in_editor_gpu_driven_view__previous_frame_depth_readback__static_view_guard__t01_open",
+ "authority": [
+  "../tessera-gpu-driven-mainview-v1/README.md",
+  "../tessera-gpu-driven-mainview-1m-v1/README.md",
+  "../tessera-gpu-hierarchy-hiz-v1/README.md",
+  "../continuum-tessera-closure-board.md"
+ ],
+ "gate": {
+  "all_checks_pass": true,
+  "app_view_receipt": true,
+  "desktop_window_screenshot": false,
+  "t01_closed": false,
+  "build_profile": "release"
+ },
+ "measured": {
+  "adapter": "Apple M5",
+  "backend": "Metal",
+  "device_type": "IntegratedGpu",
+  "ui_size": [
+   1440,
+   900
+  ],
+  "viewport": [
+   512,
+   300
+  ],
+  "source_triangles": 1006560,
+  "source_vertices": 505421,
+  "instances": 2,
+  "dag_clusters": 20971,
+  "dag_lod_count": 4,
+  "dag_clusters_per_lod": [
+   7923,
+   4647,
+   4276,
+   4125
+  ],
+  "ui_frames": 6,
+  "ui_frames_with_hiz": 3,
+  "baseline_selected_clusters": 5012,
+  "hiz_selected_clusters": 2282,
+  "selected_reduction_fraction": 0.5446927374301676,
+  "triangle_reduction_fraction": 0.5444399873258277,
+  "visited_reduction_fraction": 0.3238702451212683,
+  "baseline_visited": 23213,
+  "hiz_visited": 15695,
+  "baseline_workgroups": 364,
+  "hiz_workgroups": 246,
+  "hiz_tested": 15173,
+  "hiz_culled": 5998,
+  "hiz_skipped": 0,
+  "depth_mismatch_pixels": 0,
+  "rgba8_mismatch_pixels": 0,
+  "resolved_identity_mismatch_pixels": 0,
+  "covered_pixels": 77263,
+  "cpu_hiz_oracle_match": true,
+  "cpu_plain_oracle_match": true,
+  "independent_omitted_vertices": 1046424,
+  "independent_false_culls": 0,
+  "conservative_slack_clusters": 58,
+  "steady_hiz_hal_delta_sum": 0,
+  "steady_hiz_depth_captures": 0,
+  "steady_hiz_median_ms": 0.794458,
+  "steady_plain_median_ms": 0.49137499999999995,
+  "depth_capture_ms": 2.083042
+ },
+ "source_files": [
+  {
+   "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+   "sha256": "cf81d5cb76e35100df4825e7fb4314e29e090ef673c7d2e27671b7605017c713",
+   "bytes": 94952
+  },
+  {
+   "path": "crates/foreplay-editor/src/tabs/viewport_3d.rs",
+   "sha256": "1b5c3fc1b6cb82fc17cede5225b69a4bed289ed67f45d22adc08dc1bc8640f27",
+   "bytes": 165136
+  },
+  {
+   "path": "crates/foreplay-editor/examples/tessera_gpu_driven_view_hiz_capture.rs",
+   "sha256": "866fc6be57afa21c33c2def759e884c5d4d4439ddc5cb5cecdb0f076795c0108",
+   "bytes": 62939
+  }
+ ],
+ "artifacts": [
+  {
+   "file": "README.md",
+   "sha256": "490682558a7608871bd18e4f2e6a1660ca52ca92bdd56c4d1d33a923ee4c1767",
+   "bytes": 18943
+  },
+  {
+   "file": "baseline_no_hiz.png",
+   "sha256": "ca7221c686d09e0248772ad626877371df0d946d748b8f0b436e1f4d3cd2b1f0",
+   "bytes": 86378
+  },
+  {
+   "file": "editor_ui_hiz.png",
+   "sha256": "bc032a2c0dd740a55456f37a471d93f865f1006f72cb43ab42a83d8a6383517c",
+   "bytes": 868091
+  },
+  {
+   "file": "hiz_depth.png",
+   "sha256": "f7024faae1be44b74cbe01e4b0b1c9de1da91ceb0cfc4ef133a5f6cc34d0f5d5",
+   "bytes": 5718
+  },
+  {
+   "file": "hiz_view.png",
+   "sha256": "ca7221c686d09e0248772ad626877371df0d946d748b8f0b436e1f4d3cd2b1f0",
+   "bytes": 86378
+  },
+  {
+   "file": "pixel_diff.png",
+   "sha256": "8799aef6aa90619753e47328cf31be15fd3720e36f3428797c0e69c9c8d468c2",
+   "bytes": 3720
+  },
+  {
+   "file": "receipt.json",
+   "sha256": "739f2e29c93b61c31eda7e69ec0c4b3644ffc9a4dfd873deff7aa07862f0a81b",
+   "bytes": 14469
+  },
+  {
+   "file": "receipt.sha256",
+   "sha256": "fe75da42689d51b08156ccffb610539991ed34bb06252b5406f65ab29c04cbc5",
+   "bytes": 79
+  }
+ ],
+ "tests": {
+  "tessera_gpu_driven_view_tests": "8 passed, 0 failed, 1 ignored (existing release-only 1M G3u test) -- includes gpu_driven_view_hiz_previous_depth_reduces_selection_and_never_false_culls, gpu_driven_hiz_view_proj_guard_is_bitwise, gpu_driven_view_hiz_no_occluder_control_keeps_identical_selection",
+  "tessera_gpu_driven_view_mode": "1 passed (viewport integration)",
+  "tessera_view_tests": "7 passed (existing flat view)",
+  "compile_check": "cargo check -p foreplay-editor --example tessera_gpu_driven_view_hiz_capture - green"
+ },
+ "commands": {
+  "tests": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-hiz-view-target cargo test -p foreplay-editor --lib tessera_gpu_driven_view::tests -- --test-threads=1",
+  "capture": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-hiz-view-target cargo run --release -p foreplay-editor --example tessera_gpu_driven_view_hiz_capture -- --out docs/design/tessera-gpu-driven-view-hiz-v1"
+ },
+ "known_limits": [
+  "First integration: depth source is the previous frame's VisBuf depth output, captured by a CPU readback (HardwareCompressedVisBufRenderer::read_back_frame, 6 staging buffers) and re-uploaded; it runs only when no valid depth exists for the current view_proj (enable + after a camera change), not every frame.",
+  "Depth reuse requires bitwise-equal view_proj: a camera change runs one plain frame and recaptures; temporal reprojection / disocclusion handling under a moving camera is NOT claimed or implemented.",
+  "Scene changes that rebuild TesseraGpuDrivenViewState reset Hi-Z (first frame plain, then capture); a caller changing instances without a rebuild must call invalidate_hiz_depth().",
+  "Hi-Z uses the existing G3t NaniteClusterHierarchyCullerGpu::encode_cull_with_hiz API unchanged: it creates one temporary bind group per Hi-Z cull call (no bound-HiZ hierarchy API yet) and builds the pyramid bind group when the depth capture is rebuilt. Steady-state HAL delta reflects this.",
+  "Reversed-Z -> standard depth is 1 - z with clamping; NaN becomes 1.0 (far, never occludes). Default G3t depth bias 5e-4 in standard near-to-far NDC; the editor viewport camera near 0.1 / far 1000 makes the bias relatively large, so this capture keeps the occluder 20 m in front of the back sphere (measured reduction reported below).",
+  "Headless egui_wgpu UI capture (no on-screen desktop window); presentation still uses the editor CPU presentation copy (bridge texture -> ColorImage -> egui TextureHandle), not zero-copy present.",
+  "One shared DAG geometry per view (two instances of the same 1M mesh); 1M draw items are injected after the prime UI frame (no persistent scene-node source); release host wall only, not GPU frame time; one hardware adapter (Apple M5 / Metal).",
+  "The 'kept but all vertices behind previous depth' count is a conservative-slack observation from the independent vertex scan, not a claim that the Hi-Z predicate is tight."
+ ]
+}

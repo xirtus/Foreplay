@@ -22,7 +22,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &fs::read(pm.join("persona-tina-g5-2-cards/studio-authored-strands.json"))?,
     )?;
     let guide_step: usize = std::env::var("G5_STUDIO_GUIDE_STEP").ok().and_then(|v| v.parse().ok()).unwrap_or(32);
-    let guide_indices: Vec<usize> = if std::env::var("G5_STUDIO_GUIDE_MODE").ok().as_deref() == Some("long") {
+    let guide_indices: Vec<usize> = if std::env::var("G5_STUDIO_GUIDE_MODE").ok().as_deref() == Some("real") {
+        // Round 65: pgdraw source_id is 0..68004 identity (parsed from Curves.pgdraw), so
+        // the C++ strand-meta guide flags map directly to the Studio strand order.
+        let meta = fs::read(pm.join("persona-mc-tina-groom-cpp-strand-meta.bin"))?;
+        let start = 213862usize;
+        (0..68005usize).filter(|i| {
+            let off = (start + i) * 12 + 4;
+            i32::from_le_bytes(meta[off..off+4].try_into().unwrap()) == 1
+        }).collect()
+    } else if std::env::var("G5_STUDIO_GUIDE_MODE").ok().as_deref() == Some("long") {
         let want: usize = std::env::var("G5_STUDIO_GUIDE_COUNT").ok().and_then(|v| v.parse().ok()).unwrap_or(715);
         let mut lens: Vec<(f32, usize)> = strands.iter().enumerate().map(|(i, s)| {
             let mut prev = s.root_pos; let mut length = 0.0f32;
@@ -82,6 +91,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let target_w = (spreads[gi] * 0.25).clamp(0.0002, 0.002);
         factors[gi] = (target_w / 0.002).clamp(0.05, 1.0);
     }
+    if std::env::var("G5_STUDIO_NO_NARROW").is_ok() { for f in &mut factors { *f = 1.0; } }
     for q in &mut atlas.quads {
         let f = factors[q.lock_id as usize];
         let c0 = (q.positions[0] + q.positions[1]) * 0.5;

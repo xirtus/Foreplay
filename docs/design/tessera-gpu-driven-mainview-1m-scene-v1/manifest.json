@@ -149,8 +149,8 @@
  "source_files": [
   {
    "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
-   "sha256": "3d0c99aa9f2218198c831473765ff9564840f41c844aa078d533efe7a186537f",
-   "bytes": 93274
+   "sha256": "cf81d5cb76e35100df4825e7fb4314e29e090ef673c7d2e27671b7605017c713",
+   "bytes": 94952
   },
   {
    "path": "crates/foreplay-editor/src/tabs/viewport_3d.rs",
@@ -159,8 +159,8 @@
   },
   {
    "path": "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_scene_capture.rs",
-   "sha256": "0f9ec3f24b9f589ea71278de81cfa5ba5d4fe28741bba4facb9673147a06fcb1",
-   "bytes": 71448
+   "sha256": "b6bb5d7e6b26334ab1b55291d69237c796bcfe757b127c82d9964aab2f7d2e63",
+   "bytes": 71479
   }
  ],
  "artifacts": [
@@ -213,8 +213,8 @@
  "tests": {
   "compile_check": "cargo check -p foreplay-editor --lib --example tessera_gpu_driven_view_1m_scene_capture - green",
   "new_cheap": "tessera_gpu_driven_view::tests::gpu_driven_1m_scene_node_round_trips_parameters_and_resolves_to_mesh - passed; tabs::viewport_3d::tests::tessera_gpu_driven_scene_node_survives_scene_sync_and_ticks - passed",
-  "scene_node_filter": "cargo test --release -p foreplay-editor --lib scene_node -- --test-threads=1 -> 2 passed; 1 ignored (2.21 s)",
-  "new_ignored_release_1m": "tabs::viewport_3d::tests::tessera_gpu_driven_1m_scene_node_survives_tick_and_resync - passed (--ignored, release, 6.22 s)",
+  "scene_node_filter": "cargo test --release -p foreplay-editor --lib scene_node -- --test-threads=1 -> 2 passed; 1 ignored (2.41 s final run; 2.21 s first run)",
+  "new_ignored_release_1m": "tabs::viewport_3d::tests::tessera_gpu_driven_1m_scene_node_survives_tick_and_resync - passed (--ignored, release, 7.29 s final run; 6.22 s first run)",
   "tessera_gpu_driven_filter": "9 passed; 2 ignored (9.13 s; includes existing G3s/G3u tests + concurrent G3x Hi-Z tests)",
   "g3u_1m_regression": "tessera_gpu_driven_view::tests::gpu_driven_1m_editor_view_culls_and_produces_on_gpu - passed (--ignored, release, 6.19 s)",
   "tessera_view_tests": "7 passed (6.01 s)"

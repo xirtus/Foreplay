@@ -846,7 +846,9 @@ fn run() -> Result<(), Box<dyn Error>> {
                 )
             });
         if let Some(error) = error {
-            return Err(format!("Tessera GPU-driven view error on UI frame {step}: {error}").into());
+            return Err(
+                format!("Tessera GPU-driven view error on UI frame {step}: {error}").into(),
+            );
         }
         if items != 1 {
             all_draw_items_from_scene = false;

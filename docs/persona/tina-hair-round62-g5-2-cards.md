@@ -150,3 +150,34 @@ not reach a usable representation: need real guide-lock metadata for the
 authored-groom curve order (e.g. persist guide flags/source ids from the
 pgdraw source_id binding) or a proper card lock/width/alpha pipeline. The doc
 receipt currently points at the latest (longest-715) geometry sha `fb7bc45c…`.
+
+---
+
+## Round 65 — guide-lock metadata recovered from pgdraw source_id
+
+Parsed `Wardrobe Fit Study/groom/Curves.pgdraw` (54,467,444 B, 68,005 curves):
+per-curve `source_id` is exactly the identity permutation 0..68004 (unique,
+strictly ascending). Cross-check against the C++ dump strand-meta at
+213862+i: the guide-flag-1 set at those indices is **the same 715 indices**
+(overlap 715, total 715). So guide-to-strand mapping IS recoverable: pgdraw
+source_id == source dump strand index → source `guide_flag` gives the real
+guide indices for the Studio authored-groom strands. (Earlier mismatch was
+because we compared root positions across two different seats, not because the
+index order differed.)
+
+Used `G5_STUDIO_GUIDE_MODE=real persona_g5_card_bake_studio.rs` → 715 real
+guides (not stride), Studio authored-groom seat strands, 8,564 quads (same
+quad count as the clay guide bake).
+
+| variant | mask px | hairline | spec | L* | a* | chroma | face-box |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| studio seat, real guides, 0.25×spread width | 16,531 | 4/97 | 50.48 | 23.61 | 8.70 | 17.90 | 419 |
+| studio seat, real guides, un-narrowed 2 mm | 25,607 | 40/97 | 48.16 | 12.10 | 6.45 | 11.26 | 1,203 |
+| strand target (Round 17 H06) | 35,459 | 63/97 | 7.58 | 23.42 | 13.81 | 23.69 | 1,242 |
+
+Visual: real guides + Studio seat at 2 mm gives a natural-looking hairline
+with thin face wisps but **no broad black strips** (the Round-63 failure is
+fixed). Coverage is 72 % of strand mask and hairline 40/97 (still short).
+Spec ratio 48 and dark L* 12.1 remain far from the strand target →
+**card quality still NO-GO**; guide mapping itself is solved. (doc receipt
+points at the last geometry sha e11a5c37… = studio-seat real guides 2 mm.)
