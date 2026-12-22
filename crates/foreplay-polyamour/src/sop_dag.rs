@@ -21,6 +21,9 @@ use crate::primitives::{
 use crate::qem_impostor_baker::QemQuadric;
 use crate::rock_authoring::{assemble_rock_geometry, cook_rock_geometry};
 use crate::semantic_tags::{TAG_FRACTURE_SEAM, TAG_SHARP_CREASE, TAG_UV_SEAM};
+pub use crate::sop_topology_ops::{ConnectivityBy, PathCost};
+use crate::sop_topology_ops::{apply_connectivity, shortest_path_geometry};
+use crate::sop_trace::{CookOutcome, CookTrace, TraceClock};
 use crate::sparse_sdf::{VdbCombineOp, convert_vdb, vdb_advect, vdb_combine, vdb_from_polygons};
 use crate::wrangle_vm::{CompiledWrangle, WrangleEvalContext};
 use bevy_math::{EulerRot, Mat4, Quat, Vec2, Vec3};
@@ -56,6 +59,8 @@ pub enum SopError {
     InvalidFhdaAsset(String),
     #[error("no display node configured in SOP DAG")]
     NoDisplayNode,
+    #[error("modelling error on node {node:?}: {msg}")]
+    Modeling { node: SopNodeId, msg: String },
 }
 
 /// Generational node handle preventing dangling references and stale edits.
@@ -271,6 +276,49 @@ pub enum SopOp {
     },
     /// 16. Box-projected UV island segmentation & non-overlapping `[0, 1]^2` atlas packing.
     AutoUv { scale: f32, padding: f32 },
+    /// Connected-piece classes (`I32` on points or prims, numbered by lowest element index)
+    /// plus a `<class_attr>_count` detail; `use_uv_islands` splits prims along UV seams.
+    Connectivity {
+        class_attr: String,
+        by: ConnectivityBy,
+        use_uv_islands: bool,
+    },
+    /// Lowest-cost edge path between two input points, output as a polyline whose points carry
+    /// `source_point` and `path_cost`; `path_status` detail is non-zero when no path exists.
+    FindShortestPath {
+        start_point: u32,
+        end_point: u32,
+        cost: PathCost,
+    },
+    /// T01. Edge / corner bevel with chamfer or round profiles (`sop_modeling::poly_bevel`).
+    PolyBevel(crate::sop_modeling::PolyBevelParams),
+    /// T02. Face extrusion with inset, twist, taper and divisions (`sop_modeling::poly_extrude`).
+    PolyExtrude(crate::sop_modeling::PolyExtrudeParams),
+    /// T11. Bridges two open boundary loops (`sop_modeling::poly_bridge`).
+    PolyBridge(crate::sop_modeling::PolyBridgeParams),
+    /// T11. Caps open boundary loops (`sop_modeling::poly_fill`).
+    PolyFill(crate::sop_modeling::PolyFillParams),
+    /// T17. Catmull-Clark / bilinear subdivision with semi-sharp creases (`sop_modeling::subdivide`).
+    Subdivide(crate::sop_modeling::SubdivideParams),
+    /// Isotropic / adaptive / quad-dominant remesh with feature preservation and
+    /// attribute + group transfer (see [`crate::remesh`]).
+    Remesh { spec: crate::remesh::RemeshSpec },
+    /// Sparse SDF morphology (offset / dilate / erode / open / close / smooth / resample) on
+    /// every VDB primitive of input 0 (see [`crate::sdf_morph`]).
+    SdfMorph {
+        spec: crate::sdf_morph::SdfMorphSpec,
+    },
+    /// Error-bounded adaptive SDF → polygon conversion of the first VDB of input 0
+    /// (see [`crate::vdb_mesh`]).
+    ConvertVdbAdaptive {
+        policy: crate::vdb_mesh::MeshingPolicy,
+    },
+    /// RBD material fracture asset ([`crate::fracture_asset::FractureSet`]): material-shaped
+    /// Voronoi shatter with stable piece ids, interior material/UVs and mass ledger.
+    /// Outputs the far (baked) level; `fracture_piece_id` indexes the sorted piece list.
+    RbdMaterialFracture {
+        recipe: Box<crate::fracture_asset::FractureRecipe>,
+    },
 }
 
 /// Node record inside [`SopDag`].
@@ -298,6 +346,15 @@ pub struct CookReport {
     pub fused_chains: usize,
     pub fused_nodes: usize,
     pub output_hash: Option<MerkleHash>,
+    /// Per-node events, present only when the cook was started with tracing
+    /// ([`SopDag::cook_node_with_trace`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace: Option<CookTrace>,
+    /// Topology deltas of the nodes that actually cooked in this call (cache hits and locked
+    /// nodes report nothing), in cook order. Only operators whose manifest sets
+    /// `emits_topo_delta` contribute; every other node implies the identity delta.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topo_deltas: Vec<(SopNodeId, crate::topo_delta::TopoDelta)>,
 }
 
 /// Generation-indexed acyclic procedural geometry graph.
@@ -522,7 +579,7 @@ impl SopDag {
         false
     }
 
-    fn upstream_inputs(&self, node: SopNodeId) -> Vec<SopNodeId> {
+    pub(crate) fn upstream_inputs(&self, node: SopNodeId) -> Vec<SopNodeId> {
         let mut pairs: Vec<(usize, SopNodeId)> = self
             .edges
             .iter()
@@ -543,10 +600,20 @@ impl SopDag {
         node: SopNodeId,
         external_inputs: &[Arc<GeoDetail>],
     ) -> Result<MerkleHash, SopError> {
+        self.node_merkle_hash_with_ctx(node, external_inputs, &WrangleEvalContext::default())
+    }
+
+    /// Computes the node hash (its cache key) for the given inputs and wrangle context.
+    pub fn node_merkle_hash_with_ctx(
+        &self,
+        node: SopNodeId,
+        external_inputs: &[Arc<GeoDetail>],
+        ctx: &WrangleEvalContext,
+    ) -> Result<MerkleHash, SopError> {
         self.collect_cook_hashes(
             node,
             external_inputs,
-            hash_wrangle_context(&WrangleEvalContext::default())?,
+            hash_wrangle_context(ctx)?,
             &mut BTreeMap::new(),
         )
     }
@@ -609,6 +676,20 @@ impl SopDag {
         external_inputs: &[Arc<GeoDetail>],
         ctx: &WrangleEvalContext,
     ) -> Result<(Arc<GeoDetail>, CookReport), SopError> {
+        let mut report = CookReport::default();
+        let geo = self.cook_node_into_report(target, cache, external_inputs, ctx, &mut report)?;
+        Ok((geo, report))
+    }
+
+    /// Cooks `target` accumulating into `report` (tracing is on when `report.trace` is `Some`).
+    pub(crate) fn cook_node_into_report(
+        &self,
+        target: SopNodeId,
+        cache: &mut SopCache,
+        external_inputs: &[Arc<GeoDetail>],
+        ctx: &WrangleEvalContext,
+        report: &mut CookReport,
+    ) -> Result<Arc<GeoDetail>, SopError> {
         let mut hashes = BTreeMap::new();
         let output_hash = self.collect_cook_hashes(
             target,
@@ -616,13 +697,45 @@ impl SopDag {
             hash_wrangle_context(ctx)?,
             &mut hashes,
         )?;
-        let mut report = CookReport::default();
-        let geo = self.eval_node(target, cache, external_inputs, ctx, &hashes, &mut report)?;
+        let geo = self.eval_node(target, cache, external_inputs, ctx, &hashes, report)?;
         report.output_hash = Some(output_hash);
-        Ok((geo, report))
+        Ok(geo)
     }
 
+    /// Evaluates one node; when tracing, wraps [`Self::eval_node_inner`] in a trace frame.
     fn eval_node(
+        &self,
+        node_id: SopNodeId,
+        cache: &mut SopCache,
+        external_inputs: &[Arc<GeoDetail>],
+        ctx: &WrangleEvalContext,
+        hashes: &BTreeMap<SopNodeId, MerkleHash>,
+        report: &mut CookReport,
+    ) -> Result<Arc<GeoDetail>, SopError> {
+        let Some(trace) = report.trace.as_mut() else {
+            return self.eval_node_inner(node_id, cache, external_inputs, ctx, hashes, report);
+        };
+        trace.begin();
+        let clock = TraceClock::now();
+        let result = self.eval_node_inner(node_id, cache, external_inputs, ctx, hashes, report);
+        let elapsed = clock.elapsed_ns();
+        if let Some(trace) = report.trace.as_mut() {
+            match (&result, self.get_node(node_id)) {
+                (Ok(geo), Some(node)) => trace.end(
+                    node_id,
+                    &node.name,
+                    node.op.kind_name(),
+                    hashes.get(&node_id).copied().unwrap_or(MerkleHash([0; 4])),
+                    elapsed,
+                    geo,
+                ),
+                _ => trace.abort(),
+            }
+        }
+        result
+    }
+
+    fn eval_node_inner(
         &self,
         node_id: SopNodeId,
         cache: &mut SopCache,
@@ -639,12 +752,14 @@ impl SopDag {
             && let Some(ref locked) = node.locked_geo
         {
             report.cache_hits += 1;
+            trace_mark(report, CookOutcome::Locked);
             return Ok(Arc::clone(locked));
         }
 
         let hash = hashes[&node_id];
         if let Some(cached) = cache.get(&hash) {
             report.cache_hits += 1;
+            trace_mark(report, CookOutcome::CacheHit);
             return Ok(cached);
         }
 
@@ -674,6 +789,7 @@ impl SopDag {
             report.fused_chains += 1;
             report.fused_nodes += chain_len;
             report.cooked_nodes += 1;
+            trace_mark(report, CookOutcome::Fused { chain_len });
             let arc = Arc::new(geo);
             cache.insert(hash, Arc::clone(&arc));
             return Ok(arc);
@@ -690,18 +806,25 @@ impl SopDag {
                 .into_iter()
                 .next()
                 .unwrap_or_else(|| Arc::new(GeoDetail::new()));
+            trace_mark(report, CookOutcome::Bypassed);
             cache.insert(hash, Arc::clone(&out));
             return Ok(out);
         }
 
+        let mut topo_delta = None;
         let result = Arc::new(eval_sop_op(
             node_id,
             &node.op,
             &inputs,
             external_inputs,
             ctx,
+            &mut topo_delta,
         )?);
+        if let Some(delta) = topo_delta {
+            report.topo_deltas.push((node_id, delta));
+        }
         report.cooked_nodes += 1;
+        trace_mark(report, CookOutcome::Cooked);
         cache.insert(hash, Arc::clone(&result));
         Ok(result)
     }
@@ -777,6 +900,12 @@ impl SopDag {
     }
 }
 
+fn trace_mark(report: &mut CookReport, outcome: CookOutcome) {
+    if let Some(trace) = report.trace.as_mut() {
+        trace.mark(outcome);
+    }
+}
+
 // ============================================================================
 // SOP Operator Execution (16 Full Operators)
 // ============================================================================
@@ -787,6 +916,7 @@ fn eval_sop_op(
     inputs: &[Arc<GeoDetail>],
     external_inputs: &[Arc<GeoDetail>],
     ctx: &WrangleEvalContext,
+    topo_delta: &mut Option<crate::topo_delta::TopoDelta>,
 ) -> Result<GeoDetail, SopError> {
     match op {
         SopOp::InputPort { port_index } => Ok(external_inputs
@@ -1055,6 +1185,95 @@ fn eval_sop_op(
                 .clone();
             eval_auto_uv(&mut geo, *scale, *padding);
             Ok(geo)
+        }
+        SopOp::Connectivity {
+            class_attr,
+            by,
+            use_uv_islands,
+        } => {
+            let mut geo = inputs
+                .first()
+                .ok_or(SopError::MissingInput {
+                    node: node_id,
+                    port: 0,
+                })?
+                .as_ref()
+                .clone();
+            apply_connectivity(&mut geo, class_attr, *by, *use_uv_islands);
+            Ok(geo)
+        }
+        SopOp::FindShortestPath {
+            start_point,
+            end_point,
+            cost,
+        } => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            Ok(shortest_path_geometry(src, *start_point, *end_point, cost))
+        }
+        SopOp::PolyBevel(_)
+        | SopOp::PolyExtrude(_)
+        | SopOp::PolyBridge(_)
+        | SopOp::PolyFill(_)
+        | SopOp::Subdivide(_) => {
+            use crate::sop_modeling as m;
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            let result = match op {
+                SopOp::PolyBevel(p) => m::poly_bevel(src, p),
+                SopOp::PolyExtrude(p) => m::poly_extrude(src, p),
+                SopOp::PolyBridge(p) => m::poly_bridge(src, p),
+                SopOp::PolyFill(p) => m::poly_fill(src, p),
+                SopOp::Subdivide(p) => m::subdivide(src, p),
+                _ => unreachable!(),
+            };
+            let (geo, delta) = result.map_err(|msg| SopError::Modeling { node: node_id, msg })?;
+            *topo_delta = Some(delta);
+            Ok(geo)
+        }
+        SopOp::Remesh { spec } => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            Ok(crate::remesh::remesh_geo(src, spec).0)
+        }
+        SopOp::SdfMorph { spec } => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            let mut out = (**src).clone();
+            for vol_arc in &mut out.vdb_volumes {
+                let vol = Arc::make_mut(vol_arc);
+                let (tree, _report) = crate::sdf_morph::apply_sdf_op(&vol.tree, spec);
+                vol.voxel_size = tree.voxel_size;
+                vol.narrow_band_half_width = tree.narrow_band_half_width;
+                vol.brick_count = tree.leaf_bricks.len();
+                vol.tree = tree;
+            }
+            Ok(out)
+        }
+        SopOp::ConvertVdbAdaptive { policy } => {
+            let a = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            match a.vdb_volumes.first() {
+                Some(vol) => Ok(crate::vdb_mesh::convert_vdb_adaptive(&vol.tree, policy).0),
+                None => Ok((**a).clone()),
+            }
+        }
+        SopOp::RbdMaterialFracture { recipe } => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            Ok(crate::fracture_asset::FractureSet::build(src, recipe).far_baked())
         }
     }
 }
@@ -1440,7 +1659,7 @@ struct ClipPoly {
     material_id: u32,
 }
 
-fn eval_voronoi_fracture(
+pub(crate) fn eval_voronoi_fracture(
     src: &GeoDetail,
     custom_sites: Option<&GeoDetail>,
     cell_count: usize,

@@ -81,7 +81,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
 | **Destruction and crush** `destruction` | shipping (7073 lines) | Fracture with structural stress, collapse, strain-based destruction with cloth tearing, vehicle demolition. | `crates/foreplay-physics/src/chaos_fracture.rs`<br>`crates/foreplay-physics/src/crush_collapse.rs`<br>`crates/foreplay-physics/src/vehicle_demolition.rs` | `StructuralStressGraph`, `StrainDestructionGraph` |
-| **Snow you can dig, pack, throw and build with** `foreplay-snow` | experimental (12985 lines) | Houdini-look snow with one mass ledger: a heightfield ground, MLS-MPM flowing snow, broken lumps and grains, snowballs, rolled balls stacked into snowmen, and built walls in 3 cm voxels. First-person hands dig and pack; the walker wears a parka over a real human body. | `crates/foreplay-snow`<br>`scripts/snow` | `Snow`, `Detail`, `Play` |
+| **Snow you can dig, pack, throw and build with** `foreplay-snow` | experimental (15405 lines) | Houdini-look snow with one mass ledger: a heightfield ground, MLS-MPM flowing snow, broken lumps and grains, snowballs, rolled balls stacked into snowmen, and built walls in 3 cm voxels. First-person hands dig and pack; the walker wears a parka over a real human body. | `crates/foreplay-snow`<br>`scripts/snow` | `Snow`, `Detail`, `Play` |
 | **Cloth (Persona garments, B-spline cloth)** `persona-cloth` | experimental (1903 lines) | Garment cloth on Persona bodies (body capsules), smooth B-spline cloth patches with micro-wrinkles, Neptune cloth bridge for wet cloth. | `crates/foreplay-physics/src/persona_cloth.rs`<br>`crates/foreplay-physics/src/bspline_cloth.rs` | `PersonaClothRig`, `BSplineClothPatch` |
 | **Active ragdoll** `ragdoll` | shipping (4218 lines) | Euphoria-style active ragdoll with PD muscles and balance, ragdoll locomotion for hits, falls and bails. | `crates/foreplay-physics/src/euphoria_ragdoll.rs`<br>`crates/foreplay-physics/src/active_ragdoll_locomotion.rs` | `PdMuscleConfig`, `BalanceState` |
 | **Rigid bodies (Rapier)** `rapier-physics` | shipping (7971 lines) | Rapier 2D/3D rigid bodies, joints and motors, character controller, trimesh/convex colliders. | `crates/foreplay-physics/src/rapier_backend.rs`<br>`crates/foreplay-physics/src/character_controller.rs`<br>`crates/foreplay-physics/src/trimesh_convex.rs` | `JointConfig3D`, `ShapeConfig3D` |
@@ -112,13 +112,13 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Atlas (semantic task graph)** `atlas` | shipping (15534 lines) | Semantic graph of the project for agents, feel-spec validation, diegetic MCP director. | `crates/foreplay-atlas` | `AtlasGraph`, `FeelSpecValidator` |
+| **Atlas (semantic task graph)** `atlas` | shipping (15545 lines) | Semantic graph of the project for agents, feel-spec validation, diegetic MCP director. | `crates/foreplay-atlas` | `AtlasGraph`, `FeelSpecValidator` |
 | **Foreplay editor** `editor` | shipping (113270 lines) | egui_dock editor: 2D, 3D, Model, Script, Three.js, Atlas, Port Diff and AssetLib workspaces over EditorCommand. | `crates/foreplay-editor` | `ForeplayEditorApp` |
 | **Export and packaging** `export` | shipping (21416 lines) | Game packaging and export targets. | `crates/foreplay-export` |  |
 | **fpkit (plugins and templates)** `fpkit` | shipping (1008 lines) | This catalog: plugin manifests, scan for new or stale systems, project templates and `fpkit new`. | `crates/foreplay-kit`<br>`plugins` | `Catalog`, `scan`, `new_game` |
 | **Godot bridge** `godot-bridge` | shipping (41852 lines) | GDScript parser, GDExtension, .tscn/.tres codecs and port host for Godot projects. | `crates/foreplay-gdscript`<br>`crates/foreplay-gdext`<br>`crates/foreplay-porthost`<br>`crates/foreplay-script` | `GdExportVar` |
 | **Harness (MCP / JSON-RPC)** `harness-mcp` | shipping (28664 lines) | Agent API: drive the engine over JSON-RPC / MCP (scenes, captures, Hyper tools). | `crates/foreplay-harness` | `HarnessSession` |
-| **Polyamour modelling** `polyamour` | shipping (35572 lines) | Half-edge mesh modelling core shared with the Polyamour 3D suite. | `crates/foreplay-polyamour` |  |
+| **Polymour procedural modelling** `polyamour` | shipping (52844 lines) | Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout. Half-edge mesh core shared with the Polymour 3D suite. | `crates/foreplay-polyamour` | `SopDag`, `SopOp`, `GeoDetail`, `SopOpManifest`, `FractureSet`, `ConstraintGraph`, `FhdaInterface`, `RemeshSpec` |
 | **Three.js import (3JSE)** `threejs` | shipping (10155 lines) | Three.js scene compiler and importer. | `crates/foreplay-threejs` |  |
 | **Verifier** `verifier` | shipping (55138 lines) | Adversarial proptest state machines and fuzz suites over the engine. | `crates/foreplay-verifier` |  |
 
@@ -195,7 +195,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 ## Templates
 
-- **Foreplay Sandbox (everything on)** `sandbox`: A playable open-world sandbox with every Foreplay gameplay, character, water and render plugin tagged `sandbox` switched on: parkour, swimming, surfing, wingsuit, jetpack, Skate v2, cars, guns and blade, first person, town life, Neptune water, on Fernbank Island. Delete what your game does not need. (40 plugins on)
+- **Foreplay Sandbox (everything on)** `sandbox`: A playable open-world sandbox with every Foreplay gameplay, character, water and render plugin tagged `sandbox` switched on: parkour, swimming, surfing, wingsuit, jetpack, Skate v2, cars, guns and blade, first person, town life, Neptune water, on Fernbank Island. Delete what your game does not need. (41 plugins on)
 
 Data-only presets (no `template.fptemplate` yet, cannot be used with `fpkit new`): 2d-platformer, 3d-fighter, action-rpg, city-sample-vehicles, cleanroom-port, cliff-courier, coastal-materials, coastal-temple-island, dystopia-noir, electric-dreams-pcg, ember-garden, ezriver-and-city-crowds, fantasia-boughward, fernbank-island, fluid-flux-water, godot-migration, harbor-relay, hyper-rpg, hyper-wayfarer, jrpg-party, kotor-crpg, lantern-crossing, lyra-modular-shooter, moores-rpg, mst-multiplayer-survival, neptune-aaa-starter, ocean-marine-ecosystem, saltworks-crossing, skate-sandbox, standard-heroes, suprasurfer-3jsurf, tartarus-and-xtricky, tekkajem-orbital-mecha, threejs-3jse, tide-mill, tidepark, ultimate-character, voyager-fps, windward-circuit.
 
@@ -214,7 +214,7 @@ Data-only presets (no `template.fptemplate` yet, cannot be used with `fpkit new`
 Modules of 400+ lines and crates that no plugin covers. Each is either a system to catalogue (add a `.fplugin`) or plumbing that belongs inside an existing plugin's paths.
 
 - `crates/foreplay-player/src/bin/rainline` (56138 lines)
-- `crates/foreplay-player/src/bin/fernbank_island` (41601 lines)
+- `crates/foreplay-player/src/bin/fernbank_island` (41907 lines)
 - `crates/foreplay-player/src/oxide_mst_view.rs` (36775 lines)
 - `crates/foreplay-render/src/rays_house` (25394 lines)
 - `crates/foreplay-render/src/unified_pipeline.rs` (11244 lines)
@@ -388,7 +388,7 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-player/src/megawave_runtime.rs` (1201 lines)
 - `crates/foreplay-render/src/console_magic.rs` (1198 lines)
 - `crates/foreplay-core/src/motion_library.rs` (1194 lines)
-- `crates/foreplay-player/src/bin/fernbank_island.rs` (1186 lines)
+- `crates/foreplay-player/src/bin/fernbank_island.rs` (1188 lines)
 - `crates/foreplay-player/src/voyager_env.rs` (1186 lines)
 - `crates/foreplay-render/src/neural_microframe.rs` (1138 lines)
 - `crates/foreplay-player/src/hyper_audio.rs` (1129 lines)

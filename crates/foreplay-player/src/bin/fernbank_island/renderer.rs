@@ -211,6 +211,42 @@ pub struct IslandRenderer {
 
     // Windowed-only Fernbank HUD
     hud: Option<HudOverlay>,
+
+    // Headless benchmark only: GPU timestamps around each pass
+    pass_timer: Option<PassTimer>,
+}
+
+/// The passes the benchmark times, in encoding order. The lens is last because
+/// it only runs while the camera is wet.
+pub(super) const TIMED_PASSES: [&str; 4] = ["shadow", "opaque", "water", "lens"];
+
+struct PassTimer {
+    queries: wgpu::QuerySet,
+    resolve: wgpu::Buffer,
+    readback: wgpu::Buffer,
+    period_ns: f32,
+}
+
+impl PassTimer {
+    fn writes(&self, pass: u32) -> wgpu::RenderPassTimestampWrites<'_> {
+        wgpu::RenderPassTimestampWrites {
+            query_set: &self.queries,
+            beginning_of_pass_write_index: Some(pass * 2),
+            end_of_pass_write_index: Some(pass * 2 + 1),
+        }
+    }
+}
+
+/// GPU cost of one benchmark frame in milliseconds.
+pub(super) struct FrameCost {
+    /// CPU time to fill the uniforms, encode and submit.
+    pub encode: f64,
+    /// Submit to GPU idle, measured on the CPU clock.
+    pub wait: f64,
+    /// First pass start to last pass end; `None` without timestamp support.
+    pub gpu: Option<f64>,
+    /// Per [`TIMED_PASSES`]; `None` for a pass that did not run.
+    pub passes: [Option<f64>; 4],
 }
 
 impl fmt::Debug for IslandRenderer {
@@ -268,6 +304,7 @@ impl IslandRenderer {
 
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Fernbank Island Headless Device"),
+            required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
             ..Default::default()
         }))
         .map_err(|e| format!("Failed to create headless GPU device: {e}"))?;
@@ -1055,6 +1092,7 @@ impl IslandRenderer {
             instance_staging: Vec::with_capacity(INITIAL_INSTANCE_CAPACITY),
             instance_batches: Vec::with_capacity(32),
             hud,
+            pass_timer: None,
             shore_light: false,
             shore_hearth: [0.0; 4],
             shore_weather: [0.0; 2],
@@ -1715,6 +1753,161 @@ impl IslandRenderer {
         Ok(())
     }
 
+    /// Starts GPU pass timing. Returns `false` when the adapter has no
+    /// timestamp queries; frames are then timed on the CPU clock alone.
+    pub(super) fn enable_pass_timing(&mut self) -> bool {
+        if !self
+            .device
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY)
+        {
+            return false;
+        }
+        let count = TIMED_PASSES.len() as u32 * 2;
+        let buffer = |label, usage| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: u64::from(count) * 8,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        self.pass_timer = Some(PassTimer {
+            queries: self.device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("fernbank_pass_timer"),
+                ty: wgpu::QueryType::Timestamp,
+                count,
+            }),
+            resolve: buffer(
+                "fernbank_pass_timer_resolve",
+                wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+            ),
+            readback: buffer(
+                "fernbank_pass_timer_readback",
+                wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            ),
+            period_ns: self.queue.get_timestamp_period(),
+        });
+        true
+    }
+
+    /// Color target for [`Self::render_timed`], made once per benchmark.
+    pub(super) fn benchmark_target(&self) -> wgpu::TextureView {
+        self.device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("fernbank_benchmark_target"),
+                size: wgpu::Extent3d {
+                    width: self.width,
+                    height: self.height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.color_format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default())
+    }
+
+    /// Draws one frame into `target`, waits for the GPU and returns its cost.
+    pub(super) fn render_timed(
+        &mut self,
+        target: &wgpu::TextureView,
+        camera: &CameraFrame,
+        weather: WeatherPreset,
+        time_s: f32,
+        instances: &[(usize, DynamicInstance)],
+    ) -> Result<FrameCost, String> {
+        let start = std::time::Instant::now();
+        self.prepare_frame_buffers(camera, weather, time_s, instances);
+        let lens_active = self.lens_state.is_active();
+        if lens_active {
+            self.ensure_lens_source();
+        }
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("fernbank_benchmark_encoder"),
+            });
+        if lens_active {
+            let source = self
+                .lens_source
+                .as_ref()
+                .expect("lens source is created before use");
+            self.encode_world_pass(&mut encoder, &source.view);
+            self.encode_lens_pass(&mut encoder, &source.bind_group, target);
+        } else {
+            self.encode_world_pass(&mut encoder, target);
+        }
+        // Resolve only the passes this frame encoded.
+        let ran = [true, true, self.shore_optics.is_some(), lens_active];
+        if let Some(timer) = &self.pass_timer {
+            for (pass, _) in ran.iter().enumerate().filter(|(_, ran)| **ran) {
+                let first = pass as u32 * 2;
+                // Resolve offsets need 256-byte alignment, so go through the
+                // start of the buffer one pass at a time.
+                encoder.resolve_query_set(&timer.queries, first..first + 2, &timer.resolve, 0);
+                encoder.copy_buffer_to_buffer(
+                    &timer.resolve,
+                    0,
+                    &timer.readback,
+                    u64::from(first) * 8,
+                    16,
+                );
+            }
+        }
+        self.queue.submit([encoder.finish()]);
+        let submitted = std::time::Instant::now();
+        let wait_idle = |device: &wgpu::Device| {
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(|e| format!("GPU poll failed during benchmark: {e}"))
+        };
+        wait_idle(&self.device)?;
+        let wait = submitted.elapsed().as_secs_f64() * 1000.0;
+
+        let mut cost = FrameCost {
+            encode: (submitted - start).as_secs_f64() * 1000.0,
+            wait,
+            gpu: None,
+            passes: [None; 4],
+        };
+        if let Some(timer) = &self.pass_timer {
+            let slice = timer.readback.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |res| {
+                let _ = tx.send(res);
+            });
+            wait_idle(&self.device)?;
+            rx.recv()
+                .map_err(|e| format!("GPU timestamp channel error: {e}"))?
+                .map_err(|e| format!("GPU timestamp map failed: {e:?}"))?;
+            let ticks: Vec<u64> = {
+                let mapped = slice
+                    .get_mapped_range()
+                    .map_err(|e| format!("Failed to read GPU timestamps: {e:?}"))?;
+                mapped
+                    .chunks_exact(8)
+                    .map(|b| u64::from_le_bytes(b.try_into().expect("eight bytes")))
+                    .collect()
+            };
+            timer.readback.unmap();
+            let ms = |from: u64, to: u64| {
+                to.saturating_sub(from) as f64 * f64::from(timer.period_ns) / 1.0e6
+            };
+            let mut span: Option<(u64, u64)> = None;
+            for (pass, _) in ran.iter().enumerate().filter(|(_, ran)| **ran) {
+                let (from, to) = (ticks[pass * 2], ticks[pass * 2 + 1]);
+                cost.passes[pass] = Some(ms(from, to));
+                span = Some(span.map_or((from, to), |(a, b)| (a.min(from), b.max(to))));
+            }
+            cost.gpu = span.map(|(from, to)| ms(from, to));
+        }
+        Ok(cost)
+    }
+
     fn prepare_frame_buffers(
         &mut self,
         camera: &CameraFrame,
@@ -1929,6 +2122,7 @@ impl IslandRenderer {
                     store: wgpu::StoreOp::Store,
                 },
             })],
+            timestamp_writes: self.pass_timer.as_ref().map(|timer| timer.writes(3)),
             ..Default::default()
         });
         pass.set_pipeline(&self.lens_pipeline);
@@ -1948,6 +2142,7 @@ impl IslandRenderer {
                 }),
                 stencil_ops: None,
             }),
+            timestamp_writes: self.pass_timer.as_ref().map(|timer| timer.writes(0)),
             ..Default::default()
         });
 
@@ -2010,6 +2205,7 @@ impl IslandRenderer {
                 }),
                 stencil_ops: None,
             }),
+            timestamp_writes: self.pass_timer.as_ref().map(|timer| timer.writes(1)),
             ..Default::default()
         });
 
@@ -2080,7 +2276,8 @@ impl IslandRenderer {
                     depth_ops: None,
                     stencil_ops: None,
                 }),
-                ..Default::default()
+                timestamp_writes: self.pass_timer.as_ref().map(|timer| timer.writes(2)),
+            ..Default::default()
             });
             composite.set_bind_group(0, &self.frame_bind_group, &[]);
             composite.set_bind_group(1, &self.shadow_bind_group, &[]);

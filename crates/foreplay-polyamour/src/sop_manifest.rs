@@ -1,0 +1,1131 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Operator contract / manifest (`foreplay-polyamour::sop_manifest`).
+//!
+//! Every [`SopOp`] describes itself with a [`SopOpManifest`]: its ports, which element domains
+//! and attributes it reads and writes, what it does to topology, how far it looks around each
+//! element (halo), which inputs feed its cache key, how attributes are carried when elements are
+//! created, whether a GPU path matches the CPU result, and a rough cost class.
+//!
+//! The manifest is the single place the rest of the system asks "what does this node do?":
+//!
+//! * the cook trace and node-info report use it to say which node last wrote an attribute,
+//! * piece-local recook and compiled cook regions use `halo` + `topology` to decide what may be
+//!   recooked independently,
+//! * editor UIs use the port list to validate wiring,
+//! * new topology operators declare `emits_topo_delta` and return a
+//!   [`crate::topo_delta::TopoDelta`].
+//!
+//! `writes` lists values the operator *authors*. Pure copies (merge, copy-to-points prototype
+//! attributes) are not writes, so provenance points at the node that produced the value.
+//!
+//! `cache_key_params` is not hand-written: the DAG hashes the full serialised operator, so the
+//! list is derived from the serialised field names and cannot drift from the real cache key.
+//!
+//! Adding a `SopOp` variant fails to compile until it has a manifest arm here; add its kind
+//! name to [`SOP_OP_KINDS`] as well (the coverage test checks both directions).
+//!
+//! Licensed under `MPL-2.0`.
+
+use crate::geo_detail::AttrDomain;
+use crate::sop_dag::SopOp;
+use crate::sop_topology_ops::{ConnectivityBy, PathCost};
+use crate::wrangle_vm::{CompiledWrangle, IrInstr};
+use serde::{Deserialize, Serialize};
+
+/// Kind names of every [`SopOp`] variant, in declaration order.
+pub const SOP_OP_KINDS: &[&str] = &[
+    "InputPort",
+    "PrimitiveGen",
+    "Merge",
+    "Transform",
+    "BooleanCsg",
+    "Scatter",
+    "CopyToPoints",
+    "VdbFromPolygons",
+    "VdbCombine",
+    "VdbAdvect",
+    "ConvertVdb",
+    "VoronoiFracture",
+    "RockForgeSop",
+    "RockRecipeSop",
+    "AttrWrangle",
+    "AttrTransfer",
+    "PolyReduceAttr",
+    "AutoUv",
+    "Connectivity",
+    "FindShortestPath",
+    "PolyBevel",
+    "PolyExtrude",
+    "PolyBridge",
+    "PolyFill",
+    "Subdivide",
+    "Remesh",
+    "SdfMorph",
+    "ConvertVdbAdaptive",
+    "RbdMaterialFracture",
+];
+
+/// One input or output port.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortSpec {
+    pub name: String,
+    /// The cook fails with `MissingInput` if a required input is not wired.
+    pub required: bool,
+    /// The port accepts any number of wires (only `Merge` today).
+    pub multi: bool,
+}
+
+impl PortSpec {
+    fn req(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            required: true,
+            multi: false,
+        }
+    }
+    fn opt(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            required: false,
+            multi: false,
+        }
+    }
+}
+
+/// Which attribute(s) of a domain an operator touches.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum AttrName {
+    /// A fixed attribute name.
+    Named(String),
+    /// Any/all attributes of the domain (e.g. merge, copy, wrangle code not analysed).
+    Any,
+}
+
+/// A read or write of an attribute on one domain.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct AttrAccess {
+    pub domain: AttrDomain,
+    pub name: AttrName,
+}
+
+impl AttrAccess {
+    fn named(domain: AttrDomain, name: &str) -> Self {
+        Self {
+            domain,
+            name: AttrName::Named(name.into()),
+        }
+    }
+    fn any(domain: AttrDomain) -> Self {
+        Self {
+            domain,
+            name: AttrName::Any,
+        }
+    }
+}
+
+/// What the operator does to element topology.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TopologyEffect {
+    /// Element counts and connectivity pass through unchanged (attributes may change).
+    None,
+    /// Appends elements; existing elements keep their indices.
+    Adds,
+    /// Deletes elements; survivors may be renumbered.
+    Removes,
+    /// Rebuilds connectivity from the input (simplify, boolean, fracture, VDB round-trip).
+    Rewires,
+    /// Ignores input topology and produces fresh geometry (generators, external inputs).
+    Generates,
+}
+
+/// How far from an element the operator reads to compute that element.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Halo {
+    /// Each element depends only on itself (element-wise; trivially piece-local).
+    None,
+    /// Element plus its immediate topological neighbours.
+    OneRing,
+    /// Everything within a world-space radius (metres).
+    Radius(f32),
+    /// The whole connected piece the element belongs to.
+    Component,
+    /// The whole input (global solve, ordering, packing).
+    Global,
+}
+
+/// What the cache key depends on besides the operator's own parameters and upstream hashes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CacheKeyInput {
+    /// The wrangle evaluation context (time, seed, `$params`).
+    WrangleContext,
+    /// Geometry supplied by the host at cook time on this external port.
+    ExternalInput(usize),
+}
+
+/// How attributes are carried when elements are created, merged or rebuilt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InterpPolicy {
+    /// Attributes pass through untouched (topology unchanged).
+    PassThrough,
+    /// Each attribute follows its `AttrInterpRule` from `GeoDetail::attr_interp_rules`.
+    PerAttrRule,
+    /// Created elements copy attributes from a single source element.
+    CopySource,
+    /// Only the canonical schema survives; other attributes are dropped.
+    CanonicalOnly,
+    /// Generator: attributes are written fresh; nothing is inherited.
+    Fresh,
+}
+
+/// Whether a GPU implementation exists and matches the CPU result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GpuParity {
+    /// CPU only.
+    CpuOnly,
+    /// A GPU path exists and is bit-compatible within the documented tolerance.
+    Matched,
+    /// The operator lowers into a fused element-wise kernel that can run on either side.
+    Fusible,
+}
+
+/// Rough asymptotic cost in the number of input elements `n` (or voxels for volumes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum CostClass {
+    Constant,
+    Linear,
+    NLogN,
+    Superlinear,
+    /// Proportional to active voxels / bricks.
+    Volumetric,
+}
+
+/// The operator contract every [`SopOp`] returns from [`SopOp::manifest`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SopOpManifest {
+    pub kind: String,
+    pub inputs: Vec<PortSpec>,
+    pub outputs: Vec<PortSpec>,
+    pub reads: Vec<AttrAccess>,
+    pub writes: Vec<AttrAccess>,
+    pub topology: TopologyEffect,
+    /// True when the operator reports a non-identity [`crate::topo_delta::TopoDelta`] for its
+    /// cook. Operators with `topology == None` imply the identity delta.
+    pub emits_topo_delta: bool,
+    pub halo: Halo,
+    /// Serialised parameter names hashed into the cache key (derived, never hand-written).
+    pub cache_key_params: Vec<String>,
+    pub cache_key_extra: Vec<CacheKeyInput>,
+    pub interp: InterpPolicy,
+    pub gpu: GpuParity,
+    pub cost: CostClass,
+}
+
+impl SopOpManifest {
+    /// Domains the operator reads from (deduplicated, sorted).
+    pub fn domains_read(&self) -> Vec<AttrDomain> {
+        let mut d: Vec<_> = self.reads.iter().map(|a| a.domain).collect();
+        d.sort();
+        d.dedup();
+        d
+    }
+
+    /// Domains the operator writes to (deduplicated, sorted).
+    pub fn domains_written(&self) -> Vec<AttrDomain> {
+        let mut d: Vec<_> = self.writes.iter().map(|a| a.domain).collect();
+        d.sort();
+        d.dedup();
+        d
+    }
+
+    /// True if the operator writes `name` on `domain` (explicitly or via a wildcard).
+    pub fn writes_attr(&self, domain: AttrDomain, name: &str) -> bool {
+        self.writes.iter().any(|w| {
+            w.domain == domain
+                && match &w.name {
+                    AttrName::Any => true,
+                    AttrName::Named(n) => n == name,
+                }
+        })
+    }
+
+    /// True if the result for an element can be computed from that element's piece alone.
+    pub fn is_piece_local(&self) -> bool {
+        matches!(
+            self.halo,
+            Halo::None | Halo::OneRing | Halo::Component | Halo::Radius(_)
+        ) && !matches!(self.topology, TopologyEffect::Generates)
+    }
+}
+
+use AttrDomain::{Detail, Point, Primitive as Prim, Vertex};
+
+fn n(domain: AttrDomain, name: &str) -> AttrAccess {
+    AttrAccess::named(domain, name)
+}
+
+/// Canonical schema written by operators that build a fresh `GeoDetail` (every column
+/// `GeoDetail::new` creates, even those left at their defaults).
+fn canonical_mesh_writes() -> Vec<AttrAccess> {
+    vec![
+        n(Point, "P"),
+        n(Vertex, "point_ref"),
+        n(Vertex, "uv0"),
+        n(Vertex, "uv1"),
+        n(Vertex, "N"),
+        n(Vertex, "tangent"),
+        n(Prim, "material_id"),
+        n(Prim, "hole_flag"),
+        n(Prim, "smooth"),
+        n(Prim, "fracture_piece_id"),
+        n(Detail, "seed"),
+    ]
+}
+
+fn with_canonical(extra: &[AttrAccess]) -> Vec<AttrAccess> {
+    let mut v = canonical_mesh_writes();
+    v.extend_from_slice(extra);
+    v
+}
+
+/// Reads shared by the `sop_modeling` kernels: positions, connectivity, the `smooth` flag for
+/// normal recompute, and every point / vertex / primitive attribute as an interpolation source
+/// for created elements.
+fn modeling_reads(extra: &[AttrAccess]) -> Vec<AttrAccess> {
+    let mut v = vec![
+        n(Point, "P"),
+        n(Vertex, "point_ref"),
+        n(Prim, "smooth"),
+        AttrAccess::any(Point),
+        AttrAccess::any(Vertex),
+        AttrAccess::any(Prim),
+    ];
+    v.extend_from_slice(extra);
+    v
+}
+
+fn all_domains() -> Vec<AttrAccess> {
+    vec![
+        AttrAccess::any(Point),
+        AttrAccess::any(Vertex),
+        AttrAccess::any(Prim),
+        AttrAccess::any(Detail),
+    ]
+}
+
+/// Field names of the serialised operator payload (these are exactly what the cache hashes).
+fn serialized_param_names(op: &SopOp) -> Vec<String> {
+    let Ok(value) = serde_json::to_value(op) else {
+        return Vec::new();
+    };
+    // Externally tagged: `"Merge"` (unit) or `{ "Kind": { field: .. } }`.
+    let mut names = match value {
+        serde_json::Value::Object(map) => map
+            .into_iter()
+            .next()
+            .map(|(_, inner)| match inner {
+                serde_json::Value::Object(fields) => fields.keys().cloned().collect(),
+                serde_json::Value::Null => Vec::new(),
+                _ => vec!["value".to_string()],
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    names.sort();
+    names
+}
+
+impl SopOp {
+    /// Stable kind name of this operator (one of [`SOP_OP_KINDS`]).
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            SopOp::InputPort { .. } => "InputPort",
+            SopOp::PrimitiveGen { .. } => "PrimitiveGen",
+            SopOp::Merge => "Merge",
+            SopOp::Transform { .. } => "Transform",
+            SopOp::BooleanCsg { .. } => "BooleanCsg",
+            SopOp::Scatter { .. } => "Scatter",
+            SopOp::CopyToPoints { .. } => "CopyToPoints",
+            SopOp::VdbFromPolygons { .. } => "VdbFromPolygons",
+            SopOp::VdbCombine { .. } => "VdbCombine",
+            SopOp::VdbAdvect { .. } => "VdbAdvect",
+            SopOp::ConvertVdb { .. } => "ConvertVdb",
+            SopOp::VoronoiFracture { .. } => "VoronoiFracture",
+            SopOp::RockForgeSop { .. } => "RockForgeSop",
+            SopOp::RockRecipeSop { .. } => "RockRecipeSop",
+            SopOp::AttrWrangle { .. } => "AttrWrangle",
+            SopOp::AttrTransfer { .. } => "AttrTransfer",
+            SopOp::PolyReduceAttr { .. } => "PolyReduceAttr",
+            SopOp::AutoUv { .. } => "AutoUv",
+            SopOp::Connectivity { .. } => "Connectivity",
+            SopOp::FindShortestPath { .. } => "FindShortestPath",
+            SopOp::PolyBevel(_) => "PolyBevel",
+            SopOp::PolyExtrude(_) => "PolyExtrude",
+            SopOp::PolyBridge(_) => "PolyBridge",
+            SopOp::PolyFill(_) => "PolyFill",
+            SopOp::Subdivide(_) => "Subdivide",
+            SopOp::Remesh { .. } => "Remesh",
+            SopOp::SdfMorph { .. } => "SdfMorph",
+            SopOp::ConvertVdbAdaptive { .. } => "ConvertVdbAdaptive",
+            SopOp::RbdMaterialFracture { .. } => "RbdMaterialFracture",
+        }
+    }
+
+    /// The operator contract for this node (see the module docs).
+    pub fn manifest(&self) -> SopOpManifest {
+        use CostClass as C;
+        use GpuParity as G;
+        use InterpPolicy as I;
+        use TopologyEffect as T;
+
+        let geo_in = || vec![PortSpec::req("geometry")];
+        let mut extra = Vec::new();
+        // (inputs, reads, writes, topology, delta, halo, interp, gpu, cost)
+        let (inputs, reads, writes, topology, emits_topo_delta, halo, interp, gpu, cost) =
+            match self {
+                SopOp::InputPort { port_index } => {
+                    extra.push(CacheKeyInput::ExternalInput(*port_index));
+                    (
+                        vec![],
+                        vec![],
+                        all_domains(),
+                        T::Generates,
+                        false,
+                        Halo::None,
+                        I::PassThrough,
+                        G::Matched,
+                        C::Linear,
+                    )
+                }
+                SopOp::PrimitiveGen { .. } => (
+                    vec![],
+                    vec![],
+                    canonical_mesh_writes(),
+                    T::Generates,
+                    false,
+                    Halo::None,
+                    I::Fresh,
+                    G::CpuOnly,
+                    C::Linear,
+                ),
+                SopOp::Merge => (
+                    vec![PortSpec {
+                        name: "geometry".into(),
+                        required: false,
+                        multi: true,
+                    }],
+                    all_domains(),
+                    // Merge only copies values; it authors none, so writers stay upstream.
+                    vec![],
+                    T::Adds,
+                    false,
+                    Halo::None,
+                    I::CanonicalOnly,
+                    G::CpuOnly,
+                    C::Linear,
+                ),
+                SopOp::Transform { .. } => (
+                    geo_in(),
+                    vec![n(Point, "P"), n(Vertex, "N")],
+                    vec![n(Point, "P"), n(Vertex, "N")],
+                    T::None,
+                    false,
+                    Halo::None,
+                    I::PassThrough,
+                    G::Fusible,
+                    C::Linear,
+                ),
+                SopOp::BooleanCsg { .. } => (
+                    vec![PortSpec::req("a"), PortSpec::req("b")],
+                    vec![n(Point, "P"), n(Vertex, "uv0"), n(Prim, "material_id")],
+                    canonical_mesh_writes(),
+                    T::Rewires,
+                    false,
+                    Halo::Global,
+                    I::CanonicalOnly,
+                    G::CpuOnly,
+                    C::Superlinear,
+                ),
+                SopOp::Scatter { viability_attr, .. } => {
+                    let mut reads = vec![n(Point, "P"), n(Vertex, "point_ref")];
+                    if let Some(v) = viability_attr {
+                        reads.push(n(Point, v));
+                    }
+                    (
+                        geo_in(),
+                        reads,
+                        with_canonical(&[n(Point, "N"), n(Point, "pscale"), n(Point, "orient")]),
+                        T::Generates,
+                        false,
+                        Halo::Global,
+                        I::Fresh,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
+                SopOp::CopyToPoints { .. } => (
+                    vec![PortSpec::req("prototype"), PortSpec::req("points")],
+                    vec![
+                        AttrAccess::any(Point),
+                        AttrAccess::any(Vertex),
+                        AttrAccess::any(Prim),
+                        n(Point, "N"),
+                        n(Point, "orient"),
+                        n(Point, "pscale"),
+                    ],
+                    // Copies carry prototype values; only placement is authored here.
+                    vec![n(Point, "P"), n(Vertex, "N"), n(Prim, "fracture_piece_id")],
+                    T::Generates,
+                    false,
+                    Halo::None,
+                    I::CopySource,
+                    G::CpuOnly,
+                    C::Linear,
+                ),
+                SopOp::VdbFromPolygons { .. } => (
+                    geo_in(),
+                    vec![n(Point, "P"), n(Vertex, "point_ref")],
+                    with_canonical(&[AttrAccess::any(Prim)]),
+                    T::Rewires,
+                    false,
+                    Halo::Radius(0.0),
+                    I::CanonicalOnly,
+                    G::CpuOnly,
+                    C::Volumetric,
+                ),
+                SopOp::VdbCombine { .. } => (
+                    vec![PortSpec::req("a"), PortSpec::req("b")],
+                    vec![AttrAccess::any(Prim)],
+                    with_canonical(&[AttrAccess::any(Prim)]),
+                    T::Rewires,
+                    false,
+                    Halo::None,
+                    I::CanonicalOnly,
+                    G::CpuOnly,
+                    C::Volumetric,
+                ),
+                SopOp::VdbAdvect { .. } => (
+                    geo_in(),
+                    vec![AttrAccess::any(Prim)],
+                    vec![AttrAccess::any(Prim)],
+                    T::None,
+                    false,
+                    Halo::OneRing,
+                    I::PassThrough,
+                    G::CpuOnly,
+                    C::Volumetric,
+                ),
+                SopOp::ConvertVdb { transfer_attrs } => {
+                    let mut inputs = geo_in();
+                    let mut reads = vec![AttrAccess::any(Prim)];
+                    if *transfer_attrs {
+                        inputs.push(PortSpec::opt("attribute_reference"));
+                        reads.push(AttrAccess::any(Point));
+                    }
+                    (
+                        inputs,
+                        reads,
+                        with_canonical(&[AttrAccess::any(Point)]),
+                        T::Rewires,
+                        false,
+                        Halo::OneRing,
+                        I::PerAttrRule,
+                        G::CpuOnly,
+                        C::Volumetric,
+                    )
+                }
+                SopOp::VoronoiFracture { .. } => (
+                    vec![PortSpec::req("geometry"), PortSpec::opt("sites")],
+                    vec![n(Point, "P"), n(Prim, "material_id")],
+                    canonical_mesh_writes(),
+                    T::Rewires,
+                    false,
+                    Halo::Global,
+                    I::CopySource,
+                    G::CpuOnly,
+                    C::Superlinear,
+                ),
+                SopOp::RockForgeSop { .. } | SopOp::RockRecipeSop { .. } => {
+                    let mut writes = canonical_mesh_writes();
+                    for a in ["mineral", "moisture", "strata", "erosion", "deposition"] {
+                        writes.push(n(Point, a));
+                    }
+                    writes.push(n(Point, "crevice_ao"));
+                    writes.push(n(Prim, "fracture_age"));
+                    (
+                        vec![],
+                        vec![],
+                        writes,
+                        T::Generates,
+                        false,
+                        Halo::None,
+                        I::Fresh,
+                        G::CpuOnly,
+                        C::Superlinear,
+                    )
+                }
+                SopOp::AttrWrangle { domain, code } => {
+                    extra.push(CacheKeyInput::WrangleContext);
+                    // Read/write sets come from the compiled IR; fall back to wildcards when the
+                    // code does not compile (the cook will report the error).
+                    let (reads, writes, halo, gpu) = match CompiledWrangle::compile(code, *domain) {
+                        Ok(c) => {
+                            let mut r: Vec<String> =
+                                c.ir.instrs
+                                    .iter()
+                                    .filter_map(|i| match i {
+                                        IrInstr::LoadAttr { name, .. } => Some(name.clone()),
+                                        _ => None,
+                                    })
+                                    .collect();
+                            let mut w: Vec<String> =
+                                c.ir.stores.iter().map(|s| s.attr_name.clone()).collect();
+                            r.sort();
+                            r.dedup();
+                            w.sort();
+                            w.dedup();
+                            let halo = if c.ir.uses_spatial_query {
+                                Halo::Global
+                            } else {
+                                Halo::None
+                            };
+                            let gpu = if c.ir.is_pure_elementwise {
+                                G::Fusible
+                            } else {
+                                G::CpuOnly
+                            };
+                            (
+                                r.iter().map(|x| n(*domain, x)).collect(),
+                                w.iter().map(|x| n(*domain, x)).collect(),
+                                halo,
+                                gpu,
+                            )
+                        }
+                        Err(_) => (
+                            vec![AttrAccess::any(*domain)],
+                            vec![AttrAccess::any(*domain)],
+                            Halo::Global,
+                            G::CpuOnly,
+                        ),
+                    };
+                    (
+                        geo_in(),
+                        reads,
+                        writes,
+                        T::None,
+                        false,
+                        halo,
+                        I::PassThrough,
+                        gpu,
+                        C::Linear,
+                    )
+                }
+                SopOp::AttrTransfer {
+                    domain,
+                    attrs,
+                    radius,
+                    ..
+                } => {
+                    let names: Vec<AttrAccess> = if attrs.is_empty() {
+                        vec![AttrAccess::any(*domain)]
+                    } else {
+                        attrs.iter().map(|a| n(*domain, a)).collect()
+                    };
+                    let mut reads = names.clone();
+                    reads.push(n(Point, "P"));
+                    (
+                        vec![PortSpec::req("destination"), PortSpec::req("source")],
+                        reads,
+                        names,
+                        T::None,
+                        false,
+                        Halo::Radius(*radius),
+                        I::PassThrough,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
+                SopOp::PolyReduceAttr { .. } => (
+                    geo_in(),
+                    vec![
+                        n(Point, "P"),
+                        n(Point, "mineral"),
+                        n(Point, "moisture"),
+                        n(Vertex, "uv0"),
+                        n(Prim, "material_id"),
+                    ],
+                    canonical_mesh_writes(),
+                    T::Removes,
+                    false,
+                    Halo::OneRing,
+                    I::PerAttrRule,
+                    G::CpuOnly,
+                    C::NLogN,
+                ),
+                SopOp::AutoUv { .. } => (
+                    geo_in(),
+                    vec![n(Point, "P"), n(Vertex, "point_ref")],
+                    vec![n(Vertex, "uv0"), n(Vertex, "uv1")],
+                    T::None,
+                    false,
+                    Halo::Global,
+                    I::PassThrough,
+                    G::CpuOnly,
+                    C::NLogN,
+                ),
+                SopOp::Connectivity {
+                    class_attr,
+                    by,
+                    use_uv_islands,
+                } => {
+                    let mut reads = vec![n(Vertex, "point_ref")];
+                    if *use_uv_islands && *by == ConnectivityBy::Prims {
+                        reads.push(n(Vertex, "uv0"));
+                    }
+                    let domain = match by {
+                        ConnectivityBy::Points => Point,
+                        ConnectivityBy::Prims => Prim,
+                    };
+                    (
+                        geo_in(),
+                        reads,
+                        vec![
+                            n(domain, class_attr),
+                            n(Detail, &format!("{class_attr}_count")),
+                        ],
+                        T::None,
+                        false,
+                        Halo::Component,
+                        I::PassThrough,
+                        G::CpuOnly,
+                        C::Linear,
+                    )
+                }
+                SopOp::FindShortestPath { cost, .. } => {
+                    let mut reads = vec![n(Point, "P"), n(Vertex, "point_ref")];
+                    if let PathCost::PointAttr { name, .. } = cost {
+                        reads.push(n(Point, name));
+                    }
+                    (
+                        geo_in(),
+                        reads,
+                        with_canonical(&[
+                            n(Point, "source_point"),
+                            n(Point, "path_cost"),
+                            n(Detail, "path_cost"),
+                            n(Detail, "path_status"),
+                        ]),
+                        T::Generates,
+                        false,
+                        Halo::Global,
+                        I::CopySource,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
+                // Modelling kernels (`sop_modeling`): stable ids for surviving elements, created
+                // elements blend their parents per `AttrInterpRule` (blended values are not
+                // declared writes, so provenance stays with the authoring node), vertex `N` is
+                // recomputed on touched primitives, and each cook reports a `TopoDelta`.
+                // Group outputs (`bevel_edge`, `extrude_side`, `fill_cap`, ...) are groups, not
+                // attributes, and are not listed.
+                SopOp::PolyBevel(p) => {
+                    let extra: Vec<AttrAccess> =
+                        p.distance_scale_attr.iter().map(|a| n(Point, a)).collect();
+                    (
+                        geo_in(),
+                        modeling_reads(&extra),
+                        vec![n(Point, "P"), n(Vertex, "N")],
+                        T::Rewires,
+                        true,
+                        Halo::OneRing,
+                        I::PerAttrRule,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
+                SopOp::PolyExtrude(p) => (
+                    geo_in(),
+                    modeling_reads(&[]),
+                    // Side walls get authored `[0, 1]` strip UVs.
+                    vec![n(Point, "P"), n(Vertex, "N"), n(Vertex, "uv0")],
+                    // Fronts move onto new rings; interior region points are dropped.
+                    T::Rewires,
+                    true,
+                    match p.mode {
+                        crate::sop_modeling::ExtrudeMode::Individual => Halo::OneRing,
+                        crate::sop_modeling::ExtrudeMode::Connected => Halo::Component,
+                    },
+                    I::PerAttrRule,
+                    G::CpuOnly,
+                    C::NLogN,
+                ),
+                SopOp::PolyBridge(_) => (
+                    geo_in(),
+                    modeling_reads(&[]),
+                    vec![n(Point, "P"), n(Vertex, "N")],
+                    T::Adds,
+                    true,
+                    // The two loops may lie on different pieces.
+                    Halo::Global,
+                    I::PerAttrRule,
+                    G::CpuOnly,
+                    C::NLogN,
+                ),
+                SopOp::PolyFill(_) => (
+                    geo_in(),
+                    modeling_reads(&[]),
+                    vec![n(Point, "P"), n(Vertex, "N")],
+                    T::Adds,
+                    true,
+                    Halo::Component,
+                    I::PerAttrRule,
+                    G::CpuOnly,
+                    C::NLogN,
+                ),
+                SopOp::Subdivide(p) => (
+                    geo_in(),
+                    modeling_reads(&[n(Vertex, &p.crease_attr)]),
+                    vec![n(Point, "P"), n(Vertex, "N"), n(Vertex, &p.crease_attr)],
+                    T::Rewires,
+                    true,
+                    // One ring per level; deeper stacks are bounded by the piece.
+                    if p.levels <= 1 {
+                        Halo::OneRing
+                    } else {
+                        Halo::Component
+                    },
+                    I::PerAttrRule,
+                    G::CpuOnly,
+                    C::NLogN,
+                ),
+                // Fresh surface; every point / vertex / primitive attribute is resampled from
+                // the closest input point (barycentric, per `AttrInterpRule`). Polylines,
+                // packed and VDB primitives are dropped (listed in `RemeshReport::unclaimed`).
+                SopOp::Remesh { .. } => (
+                    geo_in(),
+                    vec![
+                        n(Point, "P"),
+                        n(Vertex, "point_ref"),
+                        AttrAccess::any(Point),
+                        AttrAccess::any(Vertex),
+                        AttrAccess::any(Prim),
+                    ],
+                    with_canonical(&[
+                        AttrAccess::any(Point),
+                        AttrAccess::any(Vertex),
+                        AttrAccess::any(Prim),
+                    ]),
+                    T::Rewires,
+                    false,
+                    // BVH projection onto the whole input (and an optional mirror plane).
+                    Halo::Global,
+                    I::PerAttrRule,
+                    G::CpuOnly,
+                    C::NLogN,
+                ),
+                // Rewrites the SDF of every VDB primitive in place; element counts unchanged.
+                SopOp::SdfMorph { .. } => (
+                    geo_in(),
+                    vec![AttrAccess::any(Prim)],
+                    vec![AttrAccess::any(Prim)],
+                    T::None,
+                    false,
+                    // Distances are re-derived from the zero set of the whole tree.
+                    Halo::Global,
+                    I::PassThrough,
+                    G::CpuOnly,
+                    C::Volumetric,
+                ),
+                SopOp::ConvertVdbAdaptive { policy } => (
+                    geo_in(),
+                    vec![AttrAccess::any(Prim)],
+                    canonical_mesh_writes(),
+                    T::Rewires,
+                    false,
+                    // Dual cells only, unless the adaptive pass remeshes the whole surface.
+                    if policy.adaptivity > 0.0 {
+                        Halo::Global
+                    } else {
+                        Halo::OneRing
+                    },
+                    I::CanonicalOnly,
+                    G::CpuOnly,
+                    C::Volumetric,
+                ),
+                // Fresh baked far level: positions, planar interior `uv0`, source or interior
+                // `material_id` and the sorted piece index in `fracture_piece_id`.
+                SopOp::RbdMaterialFracture { .. } => (
+                    geo_in(),
+                    vec![
+                        n(Point, "P"),
+                        n(Vertex, "point_ref"),
+                        n(Prim, "material_id"),
+                    ],
+                    canonical_mesh_writes(),
+                    T::Rewires,
+                    false,
+                    Halo::Global,
+                    I::CanonicalOnly,
+                    G::CpuOnly,
+                    C::Superlinear,
+                ),
+            };
+
+        SopOpManifest {
+            kind: self.kind_name().to_string(),
+            inputs,
+            outputs: vec![PortSpec::req("geometry")],
+            reads,
+            writes,
+            topology,
+            emits_topo_delta,
+            halo,
+            cache_key_params: serialized_param_names(self),
+            cache_key_extra: extra,
+            interp,
+            gpu,
+            cost,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fracture_asset::{FractureMaterial, FractureRecipe};
+    use crate::geo_detail::PackedGeoKind;
+    use crate::ops::BooleanOp;
+    use crate::remesh::RemeshSpec;
+    use crate::sdf_morph::{SdfMorphSpec, SdfOp};
+    use crate::sop_dag::{CopyToPointsMode, SopDag, SopError, SopPrimitiveKind};
+    use crate::sop_modeling::{
+        PolyBevelParams, PolyBridgeParams, PolyExtrudeParams, PolyFillParams, SubdivideParams,
+    };
+    use crate::sparse_sdf::VdbCombineOp;
+    use crate::vdb_mesh::MeshingPolicy;
+    use crate::wrangle_vm::WrangleEvalContext;
+    use foreplay_core::rock_forge::RockArchetype;
+    use foreplay_ir::rock_recipe::RockRecipe;
+
+    /// One sample per variant, in declaration order.
+    pub(crate) fn sample_ops() -> Vec<SopOp> {
+        vec![
+            SopOp::InputPort { port_index: 0 },
+            SopOp::PrimitiveGen {
+                kind: SopPrimitiveKind::Grid,
+                size: [1.0; 3],
+                segments: 3,
+                rings: 3,
+            },
+            SopOp::Merge,
+            SopOp::Transform {
+                translate: [1.0, 0.0, 0.0],
+                rotate_deg: [0.0; 3],
+                scale: [1.0; 3],
+            },
+            SopOp::BooleanCsg {
+                op: BooleanOp::Union,
+            },
+            SopOp::Scatter {
+                count: 4,
+                min_radius: 0.1,
+                seed: 1,
+                viability_attr: Some("moisture".into()),
+                min_viability: 0.2,
+            },
+            SopOp::CopyToPoints {
+                mode: CopyToPointsMode::Packed(PackedGeoKind::Geometry),
+                align_to_normal: true,
+            },
+            SopOp::VdbFromPolygons {
+                voxel_size: 0.1,
+                half_band_voxels: 3.0,
+                name: "sdf".into(),
+            },
+            SopOp::VdbCombine {
+                op: VdbCombineOp::Union,
+            },
+            SopOp::VdbAdvect {
+                curl_scale: 1.0,
+                freq: 1.0,
+                dt: 0.1,
+                sharp_preserve: 0.5,
+            },
+            SopOp::ConvertVdb {
+                transfer_attrs: true,
+            },
+            SopOp::VoronoiFracture {
+                cell_count: 4,
+                seed: 2,
+                interior_material_id: 9,
+                explode_offset: 0.0,
+            },
+            SopOp::RockForgeSop {
+                archetype: RockArchetype::BlockyGranite,
+                radius_m: 1.0,
+                height_m: 1.0,
+                subdivisions: 1,
+                seed: 3,
+                fractured: false,
+            },
+            SopOp::RockRecipeSop {
+                recipe: RockRecipe::default(),
+            },
+            SopOp::AttrWrangle {
+                domain: AttrDomain::Point,
+                code: "@P.y = @P.y + @lift;".into(),
+            },
+            SopOp::AttrTransfer {
+                domain: AttrDomain::Point,
+                attrs: vec!["moisture".into()],
+                radius: 0.5,
+                max_samples: 4,
+            },
+            SopOp::PolyReduceAttr {
+                target_ratio: 0.5,
+                attr_weight: 1.0,
+                crease_lock_weight: 1.0,
+            },
+            SopOp::AutoUv {
+                scale: 1.0,
+                padding: 0.01,
+            },
+            SopOp::Connectivity {
+                class_attr: "class".into(),
+                by: ConnectivityBy::Prims,
+                use_uv_islands: true,
+            },
+            SopOp::FindShortestPath {
+                start_point: 0,
+                end_point: 1,
+                cost: PathCost::PointAttr {
+                    name: "cost".into(),
+                    length_weight: 1.0,
+                },
+            },
+            SopOp::PolyBevel(PolyBevelParams {
+                distance_scale_attr: Some("pscale".into()),
+                ..Default::default()
+            }),
+            SopOp::PolyExtrude(PolyExtrudeParams::default()),
+            SopOp::PolyBridge(PolyBridgeParams::default()),
+            SopOp::PolyFill(PolyFillParams::default()),
+            SopOp::Subdivide(SubdivideParams {
+                levels: 2,
+                ..Default::default()
+            }),
+            SopOp::Remesh {
+                spec: RemeshSpec::default(),
+            },
+            SopOp::SdfMorph {
+                spec: SdfMorphSpec::new(SdfOp::Offset { distance_m: 0.05 }),
+            },
+            SopOp::ConvertVdbAdaptive {
+                policy: MeshingPolicy::default(),
+            },
+            SopOp::RbdMaterialFracture {
+                recipe: Box::new(FractureRecipe::new(1, FractureMaterial::concrete(), 7)),
+            },
+        ]
+    }
+
+    #[test]
+    fn manifest_covers_every_sop_op_and_matches_cook_contract() {
+        let samples = sample_ops();
+        let kinds: Vec<&str> = samples.iter().map(SopOp::kind_name).collect();
+        assert_eq!(
+            kinds, SOP_OP_KINDS,
+            "sample list must cover every variant in order"
+        );
+
+        for op in &samples {
+            let m = op.manifest();
+            assert_eq!(m.kind, op.kind_name());
+            assert_eq!(m.outputs.len(), 1, "{}", m.kind);
+            assert!(
+                !m.writes.is_empty() || m.kind == "Merge",
+                "{} declares no writes",
+                m.kind
+            );
+            // The cache-key parameter list is exactly the serialised field set.
+            let json = serde_json::to_value(op).unwrap();
+            let expected = match json {
+                serde_json::Value::Object(map) => match map.into_iter().next().unwrap().1 {
+                    serde_json::Value::Object(f) => f.len(),
+                    _ => 0,
+                },
+                _ => 0,
+            };
+            assert_eq!(m.cache_key_params.len(), expected, "{}", m.kind);
+            // Manifests are serialisable for MCP / editor consumers.
+            let back: SopOpManifest =
+                serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+            assert_eq!(back, m);
+
+            // Required ports are real: cooking the node unwired fails with MissingInput.
+            if m.inputs.iter().any(|p| p.required) {
+                let mut dag = SopDag::new();
+                let id = dag.add_node("probe", op.clone());
+                let err = dag
+                    .cook(
+                        &mut crate::sop_dag::SopCache::new(),
+                        &[],
+                        &WrangleEvalContext::default(),
+                    )
+                    .unwrap_err();
+                assert!(
+                    matches!(err, SopError::MissingInput { node, port: 0 } if node == id),
+                    "{}: {err:?}",
+                    m.kind
+                );
+            }
+        }
+
+        // Wrangle read/write sets come from the compiled program, not a wildcard.
+        let w = samples[14].manifest();
+        assert!(w.writes_attr(AttrDomain::Point, "P"));
+        assert!(!w.writes_attr(AttrDomain::Point, "lift"));
+        assert!(
+            w.reads
+                .contains(&AttrAccess::named(AttrDomain::Point, "lift"))
+        );
+        assert_eq!(w.cache_key_extra, vec![CacheKeyInput::WrangleContext]);
+        assert_eq!(w.gpu, GpuParity::Fusible);
+        // Path cost attribute and connectivity class are declared.
+        assert!(
+            samples[19]
+                .manifest()
+                .reads
+                .contains(&AttrAccess::named(AttrDomain::Point, "cost"))
+        );
+        let c = samples[18].manifest();
+        assert!(c.writes_attr(AttrDomain::Primitive, "class"));
+        assert!(c.writes_attr(AttrDomain::Detail, "class_count"));
+        assert!(
+            c.reads
+                .contains(&AttrAccess::named(AttrDomain::Vertex, "uv0"))
+        );
+        assert!(c.is_piece_local());
+        // Modelling kernels declare their topology delta and the optional scale attribute.
+        for (i, kind) in SOP_OP_KINDS.iter().enumerate() {
+            let m = samples[i].manifest();
+            let modelling = matches!(
+                *kind,
+                "PolyBevel" | "PolyExtrude" | "PolyBridge" | "PolyFill" | "Subdivide"
+            );
+            assert_eq!(m.emits_topo_delta, modelling, "{kind}");
+        }
+        let bevel = samples[20].manifest();
+        assert!(
+            bevel
+                .reads
+                .contains(&AttrAccess::named(AttrDomain::Point, "pscale"))
+        );
+        assert!(
+            samples[24]
+                .manifest()
+                .writes_attr(AttrDomain::Vertex, "creaseweight")
+        );
+        assert_eq!(samples[26].manifest().topology, TopologyEffect::None);
+    }
+}
