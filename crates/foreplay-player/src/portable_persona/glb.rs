@@ -767,6 +767,12 @@ pub(super) fn stage_with_quality(
                 groom_attached && source_mesh_name.as_deref() == Some("head_lod0_mesh");
             // The eye edge (tear line) is exported metallic 1.0; it is wet
             // skin, not metal.
+            // Head and body skin scatter light under the surface; without it
+            // Tina's skin rendered like opaque plastic, with hard blue shadow
+            // edges under the nose and lumpy-looking mouth corners.
+            let skin = source_mesh_name
+                .as_deref()
+                .is_some_and(|name| name == "head_lod0_mesh" || name == "body_lod0_mesh");
             let eye_edge = source_mesh_name
                 .as_deref()
                 .is_some_and(|name| name.starts_with("eyeEdge"));
@@ -797,6 +803,7 @@ pub(super) fn stage_with_quality(
                 source: (node.index, source_primitive.index()),
                 draw: PersonaDraw {
                     maps,
+                    sss_strength: if skin { skin_sss_strength() } else { 0.0 },
                     item: HardwareDrawItem3D {
                         vertices,
                         indices,
@@ -1108,6 +1115,15 @@ fn skin_weights(
         }
     }
     Ok(SkinWeights(influences))
+}
+
+/// `FOREPLAY_PERSONA_SKIN_SSS` (0..1, default 1) scales skin scattering.
+fn skin_sss_strength() -> f32 {
+    std::env::var("FOREPLAY_PERSONA_SKIN_SSS")
+        .ok()
+        .and_then(|value| value.parse::<f32>().ok())
+        .unwrap_or(1.0)
+        .clamp(0.0, 1.0)
 }
 
 fn material_maps(
