@@ -258,6 +258,14 @@ fn ring(v: usize, near: &[Vec<u32>], tri: &[[u32; 3]], out: &mut Vec<u32>) {
 /// Closed in, closed out. Stops early rather than move the skin by more than `far` metres.
 #[must_use]
 pub fn coarser(m: &Soup, targets: &[usize], far: f32) -> Vec<Soup> {
+    coarser_held(m, targets, far, &[])
+}
+
+/// [`coarser`] for one piece of a larger skin: vertices marked in `held` stay where they are at
+/// every level, so pieces at different levels still meet without a crack. Empty holds none.
+#[must_use]
+pub fn coarser_held(m: &Soup, targets: &[usize], far: f32, held: &[bool]) -> Vec<Soup> {
+    let fixed = |v: u32| held.get(v as usize).copied().unwrap_or(false);
     let mut p: Vec<DVec3> = m.p.iter().map(|v| v.as_dvec3()).collect();
     let mut tri: Vec<[u32; 3]> = m.i.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
     let mut live = vec![true; tri.len()];
@@ -321,6 +329,9 @@ pub fn coarser(m: &Soup, targets: &[usize], far: f32) -> Vec<Soup> {
                 continue;
             };
             let (a, b) = (e.a as usize, e.b as usize);
+            if fixed(e.a) || fixed(e.b) {
+                continue;
+            }
             if near[a].is_empty() || near[b].is_empty() || e.age != age[a].wrapping_add(age[b]) {
                 continue;
             }
