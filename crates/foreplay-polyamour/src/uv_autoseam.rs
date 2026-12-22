@@ -41,6 +41,10 @@ pub struct AutoSeamParams {
     /// Curvature one chart may hold, in steradians. A closed ball has 12.57.
     /// Smaller values give more charts with less stretch.
     pub curvature_budget: f32,
+    /// Longest chart, in units of the side of a square with the area of the
+    /// whole surface. A longer chart would force a low density on the map.
+    /// 0 turns the rule off.
+    pub max_chart_length: f32,
     /// A chart is cut again unless this part of its area has a stretch in
     /// 0.8..1.25.
     pub min_good_area: f32,
@@ -51,6 +55,7 @@ impl Default for AutoSeamParams {
         Self {
             hard_angle_deg: 66.0,
             curvature_budget: 3.0,
+            max_chart_length: 2.0,
             min_good_area: 0.97,
         }
     }
@@ -84,6 +89,9 @@ const POINT_LIMIT: f64 = 0.9;
 /// not join two charts. The width of a strip is twice its area over its
 /// outline.
 const NECK: f64 = 0.4;
+/// Bent charts must also share this part of the shorter outline. It makes
+/// them wrap around a tube before they grow along it.
+const BENT_NECK: f64 = 0.12;
 const ROUNDS: i32 = 7;
 
 struct Edge {
@@ -109,6 +117,8 @@ struct Topology {
     corner_point: Vec<u32>,
     corner_angle: Vec<f64>,
     tri_area: Vec<f64>,
+    tri_normal: Vec<[f64; 3]>,
+    tri_box: Vec<[[f64; 3]; 2]>,
     tri_edges: Vec<Vec<u32>>,
     border_len: Vec<f64>,
 }
@@ -133,6 +143,7 @@ impl Topology {
         let n = mesh.triangles.len();
         let mut corner_angle = Vec::with_capacity(3 * n);
         let mut normal = Vec::with_capacity(n);
+        let mut tri_box = Vec::with_capacity(n);
         let mut tri_area = Vec::with_capacity(n);
         let mut half: Vec<([u32; 2], usize)> = Vec::with_capacity(3 * n);
         // Polygon normals: a bent quad should not look sharp at its rim.
@@ -140,6 +151,9 @@ impl Topology {
         let mut poly_normal = vec![[0.0f64; 3]; polys];
         for (t, tri) in mesh.triangles.iter().enumerate() {
             let q = tri.map(p);
+            tri_box.push(
+                [f64::min, f64::max].map(|f| [0, 1, 2].map(|k| f(f(q[0][k], q[1][k]), q[2][k]))),
+            );
             let m = cross(sub(q[1], q[0]), sub(q[2], q[0]));
             tri_area.push(0.5 * dot(m, m).sqrt());
             for k in 0..3 {
@@ -219,20 +233,41 @@ impl Topology {
             corner_point: mesh.triangles.iter().flatten().copied().collect(),
             corner_angle,
             tri_area,
+            tri_normal: normal,
+            tri_box,
             tri_edges,
             border_len,
         }
     }
 }
 
-#[derive(Clone, Default)]
 struct Patch {
     area: f64,
     outline: f64,
+    lo: [f64; 3],
+    hi: [f64; 3],
+    /// Sum of area times normal.
+    normal: [f64; 3],
     curvature: f64,
     curvature_abs: f64,
     version: u32,
     near: BTreeSet<u32>,
+}
+
+impl Patch {
+    fn new() -> Self {
+        Self {
+            area: 0.0,
+            outline: 0.0,
+            lo: [f64::INFINITY; 3],
+            hi: [f64::NEG_INFINITY; 3],
+            normal: [0.0; 3],
+            curvature: 0.0,
+            curvature_abs: 0.0,
+            version: 0,
+            near: BTreeSet::new(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -256,12 +291,32 @@ struct Gluer<'a> {
 struct Limits {
     budget: f64,
     max_area: f64,
+    max_length: f64,
 }
 
 impl Limits {
     fn holds(&self, signed: f64, abs: f64) -> bool {
         signed.abs() + 0.25 * abs <= self.budget
     }
+}
+
+/// Whether both patches together lie close to one plane.
+fn flat_joint(a: &Patch, b: &Patch) -> bool {
+    let n = [0, 1, 2].map(|k| a.normal[k] + b.normal[k]);
+    n.iter().map(|x| x * x).sum::<f64>().sqrt() > 0.98 * (a.area + b.area)
+}
+
+/// Length of the joint chart: the true extent if it is flat, else the long
+/// side of the rectangle with its area and outline.
+fn joint_length(a: &Patch, b: &Patch, shared: f64, flat: bool) -> f64 {
+    if flat {
+        return (0..3)
+            .map(|k| (a.hi[k].max(b.hi[k]) - a.lo[k].min(b.lo[k])).powi(2))
+            .sum::<f64>()
+            .sqrt();
+    }
+    let half = 0.5 * (a.outline + b.outline) - shared;
+    0.5 * (half + (half * half - 4.0 * (a.area + b.area)).max(0.0).sqrt())
 }
 
 fn root(parent: &mut [u32], mut x: usize) -> usize {
@@ -315,9 +370,14 @@ impl Gluer<'_> {
         let mut total = 0.0;
         for &t in tris {
             total += topo.tri_area[t];
-            let p = patches.entry(poly[t]).or_default();
+            let p = patches.entry(poly[t]).or_insert_with(Patch::new);
             p.area += topo.tri_area[t];
             p.outline += topo.border_len[t];
+            for k in 0..3 {
+                p.normal[k] += topo.tri_area[t] * topo.tri_normal[t][k];
+                p.lo[k] = p.lo[k].min(topo.tri_box[t][0][k]);
+                p.hi[k] = p.hi[k].max(topo.tri_box[t][1][k]);
+            }
             for &e in &topo.tri_edges[t] {
                 let edge = &topo.edges[e as usize];
                 if edge.diagonal {
@@ -374,7 +434,11 @@ impl Gluer<'_> {
                 continue;
             }
             let s = &shared[&(a, b)];
-            if pa.area + pb.area > limits.max_area && !s.never_cut {
+            let flat = flat_joint(pa, pb);
+            if !s.never_cut
+                && (pa.area + pb.area > limits.max_area
+                    || joint_length(pa, pb, s.len, flat) > limits.max_length)
+            {
                 continue;
             }
             let Some((run, k, kabs, len)) = self.best_run(s, a, poly) else {
@@ -384,7 +448,11 @@ impl Gluer<'_> {
                 pa.curvature + pb.curvature + k,
                 pa.curvature_abs + pb.curvature_abs + kabs,
             );
-            if !s.never_cut && (!limits.holds(k, kabs) || len < NECK * width(pa).min(width(pb))) {
+            let mut neck = NECK * width(pa).min(width(pb));
+            if !flat {
+                neck = neck.max(BENT_NECK * pa.outline.min(pb.outline));
+            }
+            if !s.never_cut && (!limits.holds(k, kabs) || len < neck) {
                 continue;
             }
             // Keep the patch with more neighbours, move the other into it.
@@ -401,6 +469,11 @@ impl Gluer<'_> {
             };
             keep.area += gone.area;
             keep.outline += gone.outline - 2.0 * len;
+            for k in 0..3 {
+                keep.lo[k] = keep.lo[k].min(gone.lo[k]);
+                keep.hi[k] = keep.hi[k].max(gone.hi[k]);
+                keep.normal[k] += gone.normal[k];
+            }
             keep.curvature = k;
             keep.curvature_abs = kabs;
             keep.version += 1;
@@ -632,12 +705,18 @@ pub fn propose_seams(
     };
     let all: Vec<usize> = (0..mesh.triangles.len()).collect();
     let budget = f64::from(params.curvature_budget).max(0.0);
+    let max_length = if params.max_chart_length > 0.0 {
+        f64::from(params.max_chart_length) * topo.tri_area.iter().sum::<f64>().sqrt()
+    } else {
+        f64::INFINITY
+    };
     gluer.run(
         &all,
         poly,
         &Limits {
             budget,
             max_area: f64::INFINITY,
+            max_length,
         },
     );
     let graph_of = |glued: &[bool]| UvSeamGraph {
@@ -669,6 +748,7 @@ pub fn propose_seams(
                     _ if round == ROUNDS - 1 => 0.0,
                     _ => budget * 0.5f64.powi(round),
                 },
+                max_length,
                 max_area: if round == ROUNDS - 1 { 0.0 } else { 0.7 * area },
             };
             gluer.run(&tris, poly, &limits);
