@@ -9,6 +9,7 @@
 use bevy_math::Vec3;
 use foreplay_hometown::creature::{Grip, visit};
 use foreplay_hometown::fire::Fire;
+use foreplay_hometown::render::gas::Gas;
 use foreplay_hometown::frame::{self, Detail};
 use foreplay_hometown::ground::Ground;
 use foreplay_hometown::layout::{Brief, plan};
@@ -160,6 +161,10 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
         let mid = Vec3::new(lo[0] as f32 + 1.5, (lo[1] + hi[1]) as f32 * 0.5, top as f32 * 0.62);
         eye = Eye { at: Vec3::new(mid.x + 6.0, mid.y - 24.0, 2.0), target: mid, fov: 46.0 };
     }
+    if scene == "fire" {
+        let mid = Vec3::new((lo[0] + hi[0]) as f32 * 0.5, lo[1] as f32, top as f32 * 0.98);
+        eye = Eye { at: mid + Vec3::new(-9.0, -15.5, -6.2), target: mid, fov: 46.0 };
+    }
     let ground = Ground::around(b);
     let mut w = Wreck::new(f, ground, 1.0 / 60.0);
     painter.set(dev, queue, b, &w.parts, |_| State::default()).expect("parts");
@@ -187,6 +192,11 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
         f.light(&w, at, 0.35);
         f
     });
+    let mut gas = fire.is_some().then(|| Gas::new(dev, &w, 0.22));
+    if let Some(g) = &mut gas {
+        g.sun = day.sun;
+    }
+    let mut moved = Vec::new();
     if scene == "arm" {
         let (a, b) = at(0.0);
         w.add_limb(Limb { a, b, radius: r });
@@ -208,7 +218,15 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
         w.step(if scene == "quake" { quake(t) } else { Vec3::ZERO });
         if let Some(f) = &mut fire {
             f.step(&mut w, 1.0 / 60.0);
+            debris.soot = (f.flames.len() as f32 / 150.0).min(1.0);
             debris.burn(f, 1.0 / 60.0);
+            if let Some(g) = &mut gas {
+                let now = w.take_changed();
+                f.moved(&w, &now);
+                g.feed(f, &w, &now);
+                g.step(dev, queue, 1.0 / 60.0);
+                moved.extend(now);
+            }
         }
         debris.hear(&w.events, &w.parts);
         debris.step(dev, queue, 1.0 / 60.0);
@@ -223,13 +241,13 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
             painter.set_creature(dev, queue, &bones);
         }
         let mut changed = w.take_changed();
-        if let Some(f) = &mut fire {
-            f.moved(&w, &changed);
+        changed.append(&mut moved);
+        if let Some(f) = &fire {
             changed.extend(f.touched());
             changed.sort_unstable();
             changed.dedup();
             painter.set_fire_light(queue, b, f, t);
-            println!("   fire {:.1} ms, {} flames", f.ms, f.flames.len());
+            println!("   fire {:.1} ms, {} flames, {:.1} MW", f.ms, f.flames.len(), f.flames.iter().map(|x| x.power).sum::<f32>() / 1000.0);
         }
         let state = |i: usize| State {
             hidden: w.gone[i],
@@ -240,7 +258,12 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
             ..Default::default()
         };
         painter.update(queue, &w.parts, changed, state).expect("parts");
-        let t = painter.draw(dev, queue, o.size, o.samples, &eye, &day, &mut |enc, lit| debris.draw(dev, queue, enc, lit)).clone();
+        let t = painter.draw(dev, queue, o.size, o.samples, &eye, &day, &mut |enc, lit| {
+            if let Some(g) = &mut gas {
+                g.draw(dev, queue, enc, lit);
+            }
+            debris.draw(dev, queue, enc, lit);
+        }).clone();
         let px = read_back(dev, queue, &t);
         let img = image::RgbaImage::from_raw(o.size.0, o.size.1, px).expect("size");
         image::DynamicImage::ImageRgba8(img).to_rgb8().save(o.dir.join(format!("{scene}-{:04}.png", i / every))).expect("write picture");

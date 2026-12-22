@@ -313,3 +313,47 @@ mod falls {
         assert!(w.tally.standing_parts < w.parts.len() * 8 / 10, "nothing burnt down");
     }
 }
+
+#[cfg(all(feature = "collapse", feature = "render"))]
+mod gas {
+    use super::*;
+    use crate::frame::{self, Detail};
+    use crate::fire::Fire;
+    use crate::ground::Ground;
+    use crate::render::{Painter, gas::Gas};
+    use crate::wreck::Wreck;
+    use bevy_math::Vec3;
+
+    /// A fire in one room fills it with smoke; the rooms behind closed walls stay clear.
+    #[test]
+    fn walls_hold_smoke_back() {
+        let b = plan(&Brief::new(Usage::House));
+        let f = frame::build(&b, Detail::for_building(&b));
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            println!("no graphics adapter, nothing tested");
+            return;
+        };
+        let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: Painter::limits(f.parts.len()).using_resolution(adapter.limits()), ..Default::default() })).expect("device");
+        let mut w = Wreck::new(f, Ground::around(&b), 1.0 / 60.0);
+        let mut fire = Fire::new(&w);
+        let seat = b.storeys[0].rooms.iter().flat_map(|r| &r.items).find(|i| i.kind == ItemKind::Sofa).expect("a sofa").id;
+        let at = w.parts.iter().find(|p| p.owner.item == seat).expect("its parts").center;
+        fire.light(&w, at, 0.35);
+        let mut gas = Gas::new(&dev, &w, 0.3);
+        for _ in 0..90 {
+            fire.step(&mut w, 1.0 / 60.0);
+            gas.feed(&fire, &w, &[]);
+            gas.step(&dev, &queue, 1.0 / 60.0);
+        }
+        let q = gas.read(&dev, &queue);
+        assert!(q.iter().flatten().all(|v| v.is_finite()));
+        let soot = |lo: Vec3, hi: Vec3| -> f32 { q.iter().enumerate().filter(|(k, _)| { let p = gas.place(*k); p.cmpgt(lo).all() && p.cmplt(hi).all() }).map(|(_, v)| v[1]).sum() };
+        let (lo, hi, top) = b.extent();
+        let (lo, hi) = (Vec3::new(lo[0] as f32, lo[1] as f32, 0.0), Vec3::new(hi[0] as f32, hi[1] as f32, top as f32));
+        let half = b.storeys[1].elevation as f32;
+        let (below, above) = (soot(lo, Vec3::new(hi.x, hi.y, half - 0.35)), soot(Vec3::new(lo.x, lo.y, half + 0.3), hi));
+        assert!(below > 1.0, "smoke downstairs {below}");
+        assert!(above < below * 0.25, "smoke upstairs {above} of {below}");
+    }
+}

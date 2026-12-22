@@ -6,6 +6,8 @@
 
 pub mod debris;
 #[cfg(feature = "collapse")]
+pub mod gas;
+#[cfg(feature = "collapse")]
 mod giant;
 mod land;
 mod shapes;
@@ -164,6 +166,9 @@ impl Default for Daylight {
 pub struct Lit<'a> {
     pub colour: &'a wgpu::TextureView,
     pub depth: &'a wgpu::TextureView,
+    /// What every pixel's surface reflects, and which way it faces (Y up).
+    pub albedo: &'a wgpu::TextureView,
+    pub normal: &'a wgpu::TextureView,
     pub camera: &'a ScatterCamera,
     pub sun_vp: [[f32; 4]; 4],
     pub sun_map: &'a wgpu::TextureView,
@@ -722,7 +727,7 @@ impl Painter {
         }
         screen_pass(&mut enc, &[&t.albedo, &t.normal], &self.skin, &t.skin_bind);
         screen_pass(&mut enc, &[&t.hdr], &self.light, &t.light_bind);
-        extra(&mut enc, &Lit { colour: &t.hdr, depth: &t.depth, camera: &cam, sun_vp, sun_map: &self.sun_map, day });
+        extra(&mut enc, &Lit { colour: &t.hdr, depth: &t.depth, albedo: &t.albedo, normal: &t.normal, camera: &cam, sun_vp, sun_map: &self.sun_map, day });
         let out = t.picture.create_view(&Default::default());
         screen_pass(&mut enc, &[&out], &self.tone, &t.tone_bind);
         queue.submit([enc.finish()]);

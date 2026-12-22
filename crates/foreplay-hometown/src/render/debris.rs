@@ -11,7 +11,7 @@ use bevy_math::Vec3;
 use iguazu::{Camera, DrawSettings, HeightField, IguazuConfig, IguazuError, IguazuRenderer, IguazuSystem, Look, Particle, SunMap};
 
 /// Most new particles of each sort in one step, so that a great blow stays affordable.
-const MOST: [usize; 5] = [260, 2400, 700, 200, 60];
+const MOST: [usize; 3] = [260, 2400, 700];
 
 /// One sort of particle.
 #[derive(Debug)]
@@ -26,8 +26,10 @@ struct Sort {
 /// Everything in the air.
 #[derive(Debug)]
 pub struct Debris {
-    /// Dust, crumbs, sparks, flames, smoke.
-    sorts: [Sort; 5],
+    /// Dust, crumbs, sparks.
+    sorts: [Sort; 3],
+    /// How sooty the dust is, 0 to 1: in a fire nothing stays white.
+    pub soot: f32,
     seed: u32,
     time: f32,
 }
@@ -92,21 +94,8 @@ impl Debris {
                     DrawSettings { lumpiness: 1.0, stretch: 0.006, ..Default::default() },
                 )?,
                 sort(8_000, 1, Look::Glow, IguazuConfig { drag: 0.5, restitution: 0.45, ..floor }, DrawSettings { stretch: 0.03, ..Default::default() })?,
-                sort(
-                    30_000,
-                    1,
-                    Look::Flame,
-                    IguazuConfig { gravity: [0.0, 5.0, 0.0], drag: 2.4, curl_amplitude: 3.0, curl_frequency: 1.4, ..floor },
-                    DrawSettings { opacity: 0.75, ..Default::default() },
-                )?,
-                sort(
-                    9_000,
-                    1,
-                    Look::Dust,
-                    IguazuConfig { gravity: [0.0, 2.6, 0.0], drag: 0.9, curl_amplitude: 1.5, curl_frequency: 0.35, ..floor },
-                    DrawSettings { opacity: 0.5, ..Default::default() },
-                )?,
             ],
+            soot: 0.0,
             seed: 1,
             time: 0.0,
         })
@@ -134,7 +123,8 @@ impl Debris {
         let life = 2.5 + 3.5 * self.rnd();
         let drift = self.ball() * 0.5;
         let size = size * (0.7 + 0.6 * self.rnd());
-        self.throw(0, at, v + drift, life, colour, size);
+        let dark = 1.0 - 0.88 * self.soot;
+        self.throw(0, at, v + drift, life, colour.map(|c| c * dark), size);
     }
 
     fn crumbs(&mut self, at: Vec3, spread: Vec3, v: Vec3, n: f32, colour: [f32; 3], radius: f32) {
@@ -215,42 +205,21 @@ impl Debris {
         }
     }
 
-    /// Flames, embers and smoke of one step of a fire.
+    /// Embers of one step of a fire; its flames and smoke are [`Gas`](super::gas::Gas).
     #[cfg(feature = "collapse")]
     pub fn burn(&mut self, fire: &crate::fire::Fire, dt: f32) {
         let n = fire.flames.len();
         if n == 0 {
             return;
         }
-        // the brighter the flame the more often it is picked
-        let licks = ((n as f32 * 9.0 + 90.0) * dt).min(MOST[3] as f32);
-        let licks = (licks + self.rnd()) as usize;
-        for _ in 0..licks {
+        let some = (n as f32 * 0.12 + 1.0) * dt;
+        for _ in 0..(some + self.rnd()) as usize {
             let f = fire.flames[((self.rnd() * n as f32) as usize).min(n - 1)];
-            let k = (f.power / 60.0).clamp(0.15, 1.6);
-            if self.rnd() > k {
-                continue;
-            }
-            let hot = self.rnd();
-            let colour = [1.2 + 1.5 * hot; 3];
-            let at = f.at + self.ball() * 0.12;
-            let life = (0.35 + 0.5 * self.rnd()) * (0.8 + 0.3 * k);
-            let v = Vec3::Z * (0.7 + 0.8 * self.rnd());
-            let size = (0.20 + 0.34 * self.rnd() * self.rnd()) * (0.6 + 0.6 * k);
-            self.throw(3, at, v, life, colour, size);
-            if self.rnd() < 0.012 {
-                let v = self.ball() * 0.8 + Vec3::Z * 2.4;
-                let life = 1.2 + 1.5 * self.rnd();
-                self.throw(2, at, v, life, [16.0, 5.0, 0.8], 0.010);
-            }
-            // smoke leaves where nothing holds it down
-            if self.rnd() < 0.42 && fire.open_above(at + Vec3::Z * 0.3) {
-                let grey = 0.035 + 0.06 * self.rnd();
-                let life = 5.0 + 5.0 * self.rnd();
-                let size = 0.6 + 0.9 * self.rnd();
-                let v = self.ball() * 0.4 + Vec3::Z * 1.6;
-                self.throw(4, at + Vec3::Z * 0.8, v, life, [grey * 1.1, grey, grey * 0.95], size);
-            }
+            let v = self.ball() * 1.2 + Vec3::Z * (2.0 + 3.0 * self.rnd());
+            let life = 0.8 + 2.2 * self.rnd() * self.rnd();
+            let radius = 0.004 + 0.005 * self.rnd();
+            let at = f.at + self.ball() * 0.2;
+            self.throw(2, at, v, life, [18.0, 6.0, 0.9], radius);
         }
     }
 
@@ -299,7 +268,7 @@ impl Debris {
             }),
             ..Default::default()
         });
-        for k in [1, 4, 0, 3, 2] {
+        for k in [1, 0, 2] {
             self.sorts[k].painter.draw_live(&self.sorts[k].system, &mut pass);
         }
     }
