@@ -106,6 +106,11 @@ pub struct PersonaInstance {
 }
 
 impl PersonaInstance {
+    /// World-space placement origin used by the LOD camera-distance check.
+    pub fn placement_origin(&self, node: &IrNode) -> Vec3 {
+        placement(node, self.height).origin
+    }
+
     /// Current simulated tier and render blend for this character's authored tissue.
     pub fn tissue_quality(&self) -> Option<PersonaTissueQuality> {
         self.playback
@@ -255,6 +260,22 @@ impl PortablePersonaScene {
             .iter()
             .map(|(&id, instance)| (id, instance.lod_tier))
             .collect()
+    }
+
+    /// Replace the authored-groom per-tier curve budget ladder
+    /// `[HeroLod0, NearLod1, CrowdLod2, ImpostorLod3]` for every loaded
+    /// instance that has authored groom. The ladder must be non-increasing.
+    /// Used by the G7-2 predeclared-ladder capture harness.
+    pub fn set_authored_groom_lod_budget_ladder(
+        &mut self,
+        ladder: [usize; 4],
+    ) -> Result<(), String> {
+        for instance in self.instances.values_mut() {
+            if let Some(groom) = &mut instance.groom {
+                groom.set_lod_budget_ladder(ladder)?;
+            }
+        }
+        Ok(())
     }
 
     /// Supply the current view for portable tissue selection on subsequent simulation ticks.

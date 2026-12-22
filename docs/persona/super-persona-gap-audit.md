@@ -1,8 +1,8 @@
 # Super Persona gap audit
 
-**Snapshot:** 2026-12-22 **02:20 CST**, round-57 status refresh (no new gate
-receipt;round56 G7-2 distance criteria remain current;G7 gate unchanged3/4;
-G4 round55 eye maps still3/4;no candidate;G6 2/4;G5 1/4). This
+**Snapshot:** 2026-12-22 **02:35 CST**, round-58 status refresh (round57 G7
+criterion/source clarification+failed contract/ladder attempt;gate unchanged
+3/4;G4 round55 eye maps still3/4;no candidate;G6 2/4;G5 1/4). This
 is the gap register for [super-persona.md](super-persona.md);
 [super-persona-status.md](super-persona-status.md) is the one-page state.
 Counts are reported evidence; this docs-only refresh did not re-run suites.
@@ -13,7 +13,27 @@ measurement; **Partial** = runnable but incomplete/standalone/source-specific;
 **Missing** = no implementation or gate evidence. “Verified” is component
 evidence, not a signed G0–G8 gate receipt.
 
-**Round-56 G7 criterion clarification (current):** attempted08:12:21Z,recorded
+**Round-57 G7 criterion/source clarification (current):** attempted08:20:13Z,
+recorded08:27:00Z;HEAD`e0fb57b2…`/digest`2f0008ce…` at08:22:57Z (5,395 files/
+941,463,964 B);3 dirty excluded;prior round56. **Gate unchanged FAIL3 PASS/
+1FAIL;G7-1/G7-3/G7-4 PASS;G7-2 FAIL;no candidate/no G8.** Authoritative
+shipping resolution/FOV/camera:Player default1280×720 (Oxide/trial1280×720,
+temple1152×648,generic800×600;Resized actual);active scene first Camera3D
+position/target/fov(default60°,clamp15–120),else default position(0,5,10),
+fov_y60°;tier distance after look_at to instance origin. Studio preview512²/
+FOV35 own camera is not authoritative;round56 512×6/d has no projection
+metadata(sanity only). Round56 hair IoU≥.98+symdiff≤1% not qualifying
+(post-measurement,no FOV info,forbids groom reduction).
+**Round57 predeclared contract first:** IoU≥.99,gap≤2×2,hole≤.05%,outside-hair
+δ≤8,boundary pop≤2×2. Conservative Studio512²/FOV35 full-body ladder (not
+Player):budgets68,005/60,000/50,000/40,000;segments6,094,372/5,377,016/
+4,480,838/3,584,718;bytes585,059,712/516,193,536/430,160,448/344,132,928.
+Scaled boundaries:IoU1.0 all,gaps0;hole passes6m(1px.0238%) but FAIL18m
+(6px1.1719%);boundary pop FAIL6m(8×6),18m(3×3),pass45m(2×1);outside-hair
+FAIL all3(maxδ12/14/15,counts1/3/5). Still not actual Player1280×720/FOV60;
+even approximation fails contract. **G7-2 FAIL,no candidate.**
+
+**Round-56 G7 criterion clarification (prior):** attempted08:12:21Z,recorded
 08:18:00Z;HEAD`1aedb582…`/digest`ca13976c…` at08:12:52Z (5,392 files/
 941,235,697 B);six dirty excluded;prior round54. **Gate unchanged:FAIL3 PASS/
 1FAIL;G7-1/G7-3/G7-4 PASS;G7-2 FAIL;no candidate/no G8.** G7-2 ruling:
@@ -155,9 +175,9 @@ G4 round-55 re-audit remains FAIL — 3 PASS / 1 FAIL: G4-1 PASS,G4-2 PASS,
 G4-3 PASS,G4-4 FAIL; no candidate. G5 round-44 re-audit remains FAIL — 1 PASS
 / 3 FAIL: G5-1 PASS; G5-2 FAIL,G5-3 FAIL,G5-4 FAIL; no candidate. G6
 round-49 re-audit: FAIL — 2 PASS / 2 FAIL: G6-3 PASS,G6-4 PASS; G6-1 FAIL,
-G6-2 FAIL; no candidate. G7 round-56 criterion-clarification receipt (gate
-unchanged from round54): FAIL — 3 PASS / 1 FAIL: G7-1 PASS,G7-3 PASS,G7-4
-PASS; G7-2 FAIL;no candidate;no G8.** Round55 authored
+G6-2 FAIL; no candidate. G7 round-57 criterion/source clarification receipt (gate
+unchanged): FAIL — 3 PASS / 1 FAIL: G7-1 PASS,G7-3 PASS,G7-4 PASS; G7-2 FAIL;
+no candidate;no G8.** Round55 authored
 eye maps did not promote G4-4;round54 OSC promoted G7-3 but G7-2 remains.
 No G8 receipt;no signed gate,parity or release-clearance claim. **Keep
 current gate states; no G4/G5/G6/G7 pass.**
@@ -349,7 +369,8 @@ licence-boundary1,Python rights18. No full all-targets run.
 | **G6-4 — PASS (round46 retained)** | [G6-not-matched-reaudit.md](gates/G6-not-matched-reaudit.md) covers all15 mhpkg-visual-board rows:4 CLOSED,11 ACCEPTED LIMITATION,0 unclassified. CLOSED raw bind-pose geometry(G3),no body(full-body boards),guide-only groom(G5-1),no authored colour(round8 tint). | Bookkeeping-only pass;G4-4/G5-2/3/4 remain FAIL,G6-1/G6-2 remain FAIL. No final G6 claim. Receipt G6-4 paragraph stale says G6-3 FAIL;Result/G6-3 section say G6-3 PASS. |
 | **G6-1 round49 partial matrix** | [g6-1-partial-matrix.md](research/g6-1-partial-matrix.md)/probe JSON:board1536×2048 sha28e54db3…;rows neutral/blink/jaw/turn×front/studio18°yaw4°pitch/profile;12cells512²;68,005 curves,subdiv2;4 meshes/1,190nodes/8materials/12textures/12images/3clips;G4-4 FAIL,teeth/cartilage no material assignment,no cloth/channel/light audit. | **PARTIAL only;not final;G6-1 FAIL**;doc stale cites G6-3 open but current receipt G6-3 PASS;no G6 candidate. |
 | **G5-2 round49 cards attempt** | [tina-hair-round49-g5-2-cards-attempt.md](tina-hair-round49-g5-2-cards-attempt.md):UE5.9 restage+C++ probe extended;UBT failed missing engine UE5Rules.dll,EXIT6;probe not compiled;no card data/no GroomCardsAsset. | Blocked environment;cards_enabled=false placeholder;G5-2 FAIL. |
-| **G7 — FAIL3 PASS /1 FAIL (round56 receipt), no candidate** | [G7 round56 receipt](gates/G7-scene-player-agent-receipt.md)/JSON·[criteria](gates/G7-2-acceptance-criteria.md):HEAD`1aedb582…`/digest`ca13976c…` at08:12:52Z (5,392 files/941,235,697 B);G7-1 PASS,G7-3 PASS,G7-4 PASS;G7-2 FAIL. Clarified:shared non-groom draws allowed/alt mesh not required;need predeclared actual-distance GPU tolerance receipts;fixed512 close view insufficient. | Gate unchanged 3/4;no candidate/no G8;no new captures/suites rerun. |
+| **G7 — FAIL3 PASS /1 FAIL (round57 receipt), no candidate** | [G7 round57 receipt](gates/G7-scene-player-agent-receipt.md)/JSON·[criteria](gates/G7-2-acceptance-criteria.md)·[contract](gates/G7-2-tolerance-contract-round57.json)·[attempt](research/g7-2-acceptance-round57.md):HEAD`e0fb57b2…`/digest`2f0008ce…` at08:22:57Z (5,395 files/941,463,964 B);G7-1/G7-3/G7-4 PASS;G7-2 FAIL. Predeclared contract+Studio512²/FOV35 ladder attempt (not Player):hole fail18m1.1719%,pop fail6m8×6/18m3×3,outside-hair δ12/14/15;IoU1.0,passes silhouette/gap. | Gate unchanged3/4;no candidate/no G8;no G7-2 pass. |
+| **G7 — FAIL3 PASS /1 FAIL (round56 prior receipt), no candidate** | [G7 round56 prior receipt](gates/G7-scene-player-agent-receipt.md)/JSON·[criteria](gates/G7-2-acceptance-criteria.md):HEAD`1aedb582…`/digest`ca13976c…` at08:12:52Z (5,392 files/941,235,697 B);G7-1 PASS,G7-3 PASS,G7-4 PASS;G7-2 FAIL. Clarified:shared non-groom draws allowed/alt mesh not required;need predeclared actual-distance GPU tolerance receipts;fixed512 close view insufficient. | Gate unchanged 3/4;no candidate/no G8;no new captures/suites rerun. |
 | **Deeper scope beyond G2 minimal standard** | G2 candidate PASS4/4;25 exposed. | Partial:source/import plans;anatomy measurements/locks/regional sculpt/asymmetry/blend;look layers;groom editing;garment layer/seams/grading/fit/cloth params/simulation/render binding;animation retarget/face curves/keyframe playback;notice/export policy/generic publish. |
 | **Cloth / ANSUR / hair / face / release** | Cloth round22 best35/121 fail/35flips;strain-only33;area-only none;ANSUR refit median2.482,P904.270,statureP90.001 but A3 fails;v16 gates188/36/18.6;v18 iris opt-in;mhr_static69/69 rest parity9.537e-7m,.732ms,unwired;HairLOD1Studio-only;H06 opt-in. | No true gait clip/self-collision/layers/CCD/runtime sim;A3 8-name unmeasurable;no pose correctives/main runtime;no authored maps/parity;G7–G8 no receipt;no legal clearance. |
 
@@ -360,12 +381,13 @@ licence-boundary1,Python rights18. No full all-targets run.
    readout (G6-1). G6-2 has material digest+cooked FPPERS01 now but still
    byte_level_zero_ue_eula_verified=false;need derived/partial-byte provenance,
    resolve flag,owner/legal acceptance. No G6 candidate;no G7.
-2. **G7 at FAIL3 PASS/1FAIL (round56 criterion-clarification receipt;gate
-   unchanged from round54):G7-1/G7-3/G7-4 PASS;G7-2 FAIL;no candidate;no G8.**
-   Round54 OSC makes G7-3 PASS. G7-2 four-tier captures IoU.904019/.817876/0.
-   Round56:shared non-groom draws allowed;alternate mesh/cloth not required;
-   required is predeclared machine-readable actual-distance GPU tolerance
-   receipt (silhouette/gap/non-LOD delta/boundary pop). G6 round49 2/4.
+2. **G7 at FAIL3 PASS/1FAIL (round57 criterion/source receipt;gate unchanged):
+   G7-1/G7-3/G7-4 PASS;G7-2 FAIL;no candidate;no G8.** Round54 OSC makes
+   G7-3 PASS. Round57 predeclared contract+Studio512²/FOV35 ladder attempt:
+   budgets68005/60000/50000/40000;IoU1.0 all;hole FAIL18m1.1719%;pop FAIL6m
+   8×6/18m3×3;outside-hair δ12/14/15;not actual Player1280×720/FOV60.
+   Round56 clarifies shared non-groom draws allowed/alt mesh not required.
+   G6 round49 2/4.
 3. **G5-1 PASS; G5-2/G5-3/G5-4 remain FAIL.** Round46 verified persisted LOD
    and clip:neck/forearm sweeps;round47 adds profile+studio clip:neck;
    round48 clip:wardrobe front/profile/studio but front hair silhouette
@@ -389,6 +411,11 @@ licence-boundary1,Python rights18. No full all-targets run.
 
 - g7-3-studio-undo-round53.md header still cites round51 as current/no re-audit;
   round53 G7 receipt now exists:FAIL2/4,G7-3 FAIL for missing SuperPersona OSC.
+- Pre-round58 G7 text says round56 criteria pending;round57 predeclared contract+
+  Studio512²/FOV35 ladder attempt still not actual Player,gate unchanged3/4:
+  HEADe0fb57b2…/digest2f0008ce… at08:22:57Z (5,395 files/941,463,964 B).
+  round57 receipt footer still says Round56/digest r56—header and r57 digest
+  are authority.
 - Pre-round56 round56 G7 text says alternate body/cloth mesh/impostor required;
   round56 criterion clarifies they are not required;G7-2 still FAIL for no
   predeclared actual-distance GPU tolerance receipt. Gate unchanged3/4.
@@ -454,7 +481,7 @@ licence-boundary1,Python rights18. No full all-targets run.
 - [G0](gates/G0-baseline-receipt.md) · [G1](gates/G1-import-receipt.md) · [G2 round32](gates/G2-edit-receipt.md) · [G3 round35](gates/G3-rig-receipt.md) · [G4 round55](gates/G4-look-receipt.md) · [G5 round44](gates/G5-groom-cloth-receipt.md) · [G6 round47](gates/G6-render-export-receipt.md) · [G6 round46 prior](gates/G6-render-export-receipt-round46.md) · [G6-4 reaudit](gates/G6-not-matched-reaudit.md) · [G6-2 byte gate](super-persona-g6-2-byte-provenance-round47.md) · [G6-2 round48 material/FPPERS](super-persona-g6-2-round48.md)
 - [G6-2/G6-3 round46 export package](super-persona-g6-2-3-round46.md) · [G5 round45 coverage and round46 persisted LOD](tina-hair-round45-g5-2-coverage.md) · [G5-4 clips](research/g5-4-hair-lod-continuity.md) · [G6-1 partial matrix](research/g6-1-partial-matrix.md) · [G5-2 cards attempt](tina-hair-round49-g5-2-cards-attempt.md) · [G5-2 hole metric](tina-hair-round44-g5-2-hole-metric.md)
 - [G5-2 round43 config](tina-hair-round43-g5-2-config.md) · [G5-3 shape2 RESULTS](../../port_mounts/persona-tina-g5-3-second-shape/RESULTS.md) · [G5-3 seam36 boundary](../../port_mounts/persona-tina-g5-3-second-shape/g5_3_round44_seam_boundary.json)
-- [G6 round49 digest](gates/logs/G6-render-export-r49-tree-digest.txt) · [G7 round56 receipt](gates/G7-scene-player-agent-receipt.md) · [G7 digest](gates/logs/G7-scene-player-agent-r56-tree-digest.txt) · [G7-2 criteria](gates/G7-2-acceptance-criteria.md) · [G7-1 report](g7-1-scene-reload-round51.md) · [LOD tiers](player-lod-tier-selection.md) · [G7-4 report](super-persona-g7-4-round51.md) · [G7-3 undo report](g7-3-studio-undo-round53.md) · [G4 round55 report](research/face-skin-round55-authored-eye-maps.md) · [G4 round55 digest](gates/logs/G4-look-r55-tree-digest.txt) · [G6 round48 tests](gates/logs/G6-render-export-r48-tests-20261222T0534Z.log) · [G6 round47 export-package test](gates/logs/G6-render-export-r47-export-package-test-20261222T0512Z.log) · [G5 round44 digest](gates/logs/G5-groom-cloth-r44-tree-digest.txt)
+- [G6 round49 digest](gates/logs/G6-render-export-r49-tree-digest.txt) · [G7 round57 receipt](gates/G7-scene-player-agent-receipt.md) · [G7 digest](gates/logs/G7-scene-player-agent-r57-tree-digest.txt) · [G7-2 contract](gates/G7-2-tolerance-contract-round57.json) · [round57 attempt](research/g7-2-acceptance-round57.md) · [G7-2 criteria](gates/G7-2-acceptance-criteria.md) · [G7-1 report](g7-1-scene-reload-round51.md) · [LOD tiers](player-lod-tier-selection.md) · [G7-4 report](super-persona-g7-4-round51.md) · [G7-3 undo report](g7-3-studio-undo-round53.md) · [G4 round55 report](research/face-skin-round55-authored-eye-maps.md) · [G4 round55 digest](gates/logs/G4-look-r55-tree-digest.txt) · [G6 round48 tests](gates/logs/G6-render-export-r48-tests-20261222T0534Z.log) · [G6 round47 export-package test](gates/logs/G6-render-export-r47-export-package-test-20261222T0512Z.log) · [G5 round44 digest](gates/logs/G5-groom-cloth-r44-tree-digest.txt)
 - [G4 round40 channel coverage](gates/G4-look-r40-channel-coverage.md) · [G4-4 authored iris](research/face-skin-round40-authored-iris.md) · [G4-1 runtime look](research/g4-1-runtime-look.md) · [G4-2 material §11](mhpkg-material-contract.md#11-authored-channels-in-the-persona-preview-shader-round-38) · [G4-3 resolver](super-persona-g4-3-round37.md)
 - [G3 owner runtime](player-dna-v28-runtime.md) · [MHR native starter](mhr-native-starter.md) · [Harness](harness-super-persona.md) · [Studio](studio-super-persona-adoption.md)
 - [Cloth §22](research/cloth-research.md#22-round-22-strain-limiter-orderingiterations--light-area-cap--still-no-pass) · [Hair round24](tina-hair-round24.md) · [ANSUR refit](research/ansur-ii-learned-prior-refit.md) · [Face](face-refinement.md)

@@ -683,6 +683,14 @@ impl PlayerRuntime {
         &self.portable_personas
     }
 
+    /// Mutable access to the attached published Persona scene (tier/budget
+    /// harnesses and diagnostic probes only).
+    pub fn portable_personas_mut(
+        &mut self,
+    ) -> &mut crate::portable_persona::PortablePersonaScene {
+        &mut self.portable_personas
+    }
+
     pub fn set_persona_tissue_budget(
         &mut self,
         budget: crate::portable_persona::PersonaTissueBudget,

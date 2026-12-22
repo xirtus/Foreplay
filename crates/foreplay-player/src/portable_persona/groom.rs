@@ -90,6 +90,12 @@ pub(super) struct PortableGroom {
     /// HeroLod0 base budget selected by the existing Player defaults/env
     /// flags. Lower LOD tiers reduce this, never raise it.
     full_strand_budget: usize,
+    /// Current LOD tier (drives the budget below).
+    lod_tier: PersonaLodTier,
+    /// Per-tier curve budgets `[Hero, Near, Crowd, Impostor]`. Defaults to
+    /// `[full, full/2, full/4, 0]`; the G7-2 capture harness can set the
+    /// predeclared conservative ladder through `set_lod_budget_ladder`.
+    lod_budgets: [usize; 4],
     /// Shared authored-groom look fed into the unified hero-strand pass.
     look: AuthoredGroomLook,
     /// Round-19 opt-in H06: build/upload the 32³ self-shadow voxel grid.
@@ -119,15 +125,54 @@ impl PortableGroom {
             player_authored_groom_round14(),
             source.curve_count(),
         );
+        let lod_budgets = [
+            strand_budget,
+            strand_budget / 2,
+            strand_budget / 4,
+            0,
+        ];
         Ok(Self {
             source,
             scalp,
             cached: Mutex::new(None),
             strand_budget,
             full_strand_budget: strand_budget,
+            lod_tier: PersonaLodTier::HeroLod0,
+            lod_budgets,
             look,
             self_shadow: player_authored_groom_self_shadow(),
         })
+    }
+
+    /// Replace the per-tier groom curve ladder `[Hero, Near, Crowd, Impostor]`.
+    /// Must be monotonic non-increasing and cannot exceed the HeroLod0 budget
+    /// selected at construction. Applies the current tier immediately.
+    pub(super) fn set_lod_budget_ladder(&mut self, ladder: [usize; 4]) -> Result<(), String> {
+        if ladder.iter().any(|&budget| budget > self.full_strand_budget) {
+            return Err(format!(
+                "groom LOD budget ladder {ladder:?} exceeds the full budget {}",
+                self.full_strand_budget
+            ));
+        }
+        if ladder.windows(2).any(|pair| pair[0] < pair[1]) {
+            return Err(format!(
+                "groom LOD budget ladder {ladder:?} must be non-increasing Hero..Impostor"
+            ));
+        }
+        self.lod_budgets = ladder;
+        self.apply_current_lod_budget();
+        Ok(())
+    }
+
+    fn apply_current_lod_budget(&mut self) {
+        let budget = self.lod_budgets[lod_tier_index(self.lod_tier)];
+        if budget == self.strand_budget {
+            return;
+        }
+        self.strand_budget = budget;
+        if let Ok(mut cached) = self.cached.lock() {
+            *cached = None;
+        }
     }
 
     /// Lower the authored-groom draw budget for a Persona LOD tier.
@@ -138,14 +183,8 @@ impl PortableGroom {
     /// evenly across the full packet, keeping scalp distribution. The cached
     /// posed draw is invalidated so the next draw uses the new budget.
     pub(super) fn set_lod_tier(&mut self, tier: PersonaLodTier) {
-        let budget = strand_budget_for_lod(self.full_strand_budget, tier);
-        if budget == self.strand_budget {
-            return;
-        }
-        self.strand_budget = budget;
-        if let Ok(mut cached) = self.cached.lock() {
-            *cached = None;
-        }
+        self.lod_tier = tier;
+        self.apply_current_lod_budget();
     }
 
     pub(super) fn counts(&self) -> (usize, usize) {
@@ -248,6 +287,15 @@ pub(super) fn strand_budget_for_lod(full_budget: usize, tier: PersonaLodTier) ->
         PersonaLodTier::NearLod1 => full_budget / 2,
         PersonaLodTier::CrowdLod2 => full_budget / 4,
         PersonaLodTier::ImpostorLod3 => 0,
+    }
+}
+
+fn lod_tier_index(tier: PersonaLodTier) -> usize {
+    match tier {
+        PersonaLodTier::HeroLod0 => 0,
+        PersonaLodTier::NearLod1 => 1,
+        PersonaLodTier::CrowdLod2 => 2,
+        PersonaLodTier::ImpostorLod3 => 3,
     }
 }
 
