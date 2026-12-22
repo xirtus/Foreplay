@@ -22,6 +22,7 @@ required-features = ["app"]
 
 [dependencies]
 libm = "0.2.16"
+foreplay-lattice = { path = "../foreplay-lattice" }
 bevy_math = { workspace = true, optional = true }
 # bevy_math re-exports these types but not the switch that lets them go to the graphics card as bytes
 glam = { version = "0.33", default-features = false, features = ["bytemuck"], optional = true }

@@ -2233,6 +2233,7 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "foreplay-anatomy",
+ "foreplay-lattice",
  "foreplay-people",
  "glam 0.33.12",
  "image",
