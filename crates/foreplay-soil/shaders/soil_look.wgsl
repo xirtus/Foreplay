@@ -129,8 +129,9 @@ const SOIL_SUBSOIL = vec3<f32>(0.342, 0.175, 0.065);
 // tips make a fine fuzz. x = height (m), y = how near the tip (0 base .. 1 tip), z = cushion id
 fn soil_moss_field(xz: vec2<f32>, depth: f32, loft: f32, pixel_m: f32) -> vec3<f32> {
     let warp = vec2<f32>(soil_vn(xz * 31.0), soil_vn(xz * 29.0 + 7.0)) * 0.35;
-    let c = soil_cells(xz * 22.0 + warp, 0.9);
-    let dome = pow(max(0.0, 1.0 - c.x * c.x * 0.75), 0.35);
+    let kinds = soil_moss_kinds(xz);
+    let c = soil_cells(xz * mix(22.0, 11.0, kinds.y) + warp, 0.9);
+    let dome = pow(max(0.0, 1.0 - c.x * c.x * 0.75), mix(0.35, 0.6, kinds.y));
     // hummocks a hand across, cushions a thumb across, shoot tips a few millimetres
     let hummock = 0.5 + 0.5 * soil_vn(xz * 7.0 + 3.0) * 0.7 + 0.15 * soil_vn(xz * 15.0);
     // feather-moss shoots lie combed one way in each cushion: stretch the fine noise along it
@@ -144,19 +145,27 @@ fn soil_moss_field(xz: vec2<f32>, depth: f32, loft: f32, pixel_m: f32) -> vec3<f
     let tip = clamp(0.30 + 0.35 * dome + 0.25 * hummock + 0.9 * fuzz + 0.35 * tufts, 0.0, 1.0);
     return vec3<f32>(h, tip, c.y);
 }
+// Which moss grows here (weights): feather moss, pale cushion moss, dark haircap moss, old brown
+fn soil_moss_kinds(xz: vec2<f32>) -> vec4<f32> {
+    let a = smoothstep(0.15, 0.45, soil_vn(xz * 1.4 + 21.0));
+    let b = smoothstep(0.20, 0.50, soil_vn(xz * 1.7 + 37.0)) * (1.0 - a);
+    let c = smoothstep(0.30, 0.60, soil_vn(xz * 2.2 + 53.0)) * (1.0 - a) * (1.0 - b);
+    return vec4<f32>(max(0.0, 1.0 - a - b - c), a, b, c);
+}
 fn soil_moss_colour(xz: vec2<f32>, m: vec3<f32>, loft: f32) -> vec3<f32> {
-    // feather moss under a canopy: deep green to olive, drifting over tens of centimetres,
-    // each cushion only a shade apart; old patches brown at the base
-    let fresh = vec3<f32>(0.040, 0.085, 0.016);
-    let olive = vec3<f32>(0.072, 0.085, 0.022);
-    let golden = vec3<f32>(0.110, 0.105, 0.028);
-    let brown = vec3<f32>(0.075, 0.050, 0.022);
+    let k = soil_moss_kinds(xz);
+    // feather moss: deep green to olive and golden, drifting over tens of centimetres
     let drift = 0.5 + 0.5 * (0.7 * soil_vn(xz * 2.2 + 5.0) + 0.3 * soil_vn(xz * 6.0));
-    var c = mix(fresh, olive, smoothstep(0.25, 0.85, drift));
-    c = mix(c, golden, smoothstep(0.80, 1.0, drift) * 0.6);
-    c = c * (0.88 + 0.24 * m.z);
-    let old = 0.5 + 0.5 * soil_vn(xz * 4.0 + 9.0);
-    c = mix(c, brown, smoothstep(0.70, 0.95, old) * 0.35);
+    var feather = mix(vec3<f32>(0.040, 0.080, 0.016), vec3<f32>(0.075, 0.082, 0.022), smoothstep(0.2, 0.8, drift));
+    feather = mix(feather, vec3<f32>(0.115, 0.100, 0.026), smoothstep(0.78, 1.0, drift) * 0.8);
+    // cushion moss: pale, grey-blue green
+    let cushion = vec3<f32>(0.085, 0.115, 0.060);
+    // haircap moss: dark, nearly black-green with star tips
+    let haircap = vec3<f32>(0.020, 0.042, 0.012);
+    // old and dying: rusty brown
+    let old = vec3<f32>(0.080, 0.050, 0.020);
+    var c = feather * k.x + cushion * k.y + haircap * k.z + old * k.w;
+    c = c * (0.85 + 0.30 * m.z);
     // tips are lighter and yellower, the base is dark and brown
     c = mix(c * vec3<f32>(0.40, 0.33, 0.30), c * vec3<f32>(1.25, 1.22, 1.05), m.y);
     // a crushed mat shows its darker stems
@@ -180,19 +189,24 @@ fn soil_leaf(xz: vec2<f32>, layer: f32, scale: f32) -> vec4<f32> {
             let d = p - centre;
             let u = d.x * cos(a) + d.y * sin(a);
             let v = -d.x * sin(a) + d.y * cos(a);
-            let size = 0.55 + 0.45 * soil_h12(g + 3.1 + layer);
+            let kind = soil_h12(g + 9.7 + layer);
+            let size = 0.55 + 0.5 * soil_h12(g + 3.1 + layer);
+            // beech/oak ovate, narrow willow-like, round birch-like
+            var aspect = 0.40 + 0.12 * r.x;
+            if (kind < 0.18) { aspect = 0.20; } else if (kind > 0.82) { aspect = 0.62; }
             let uu = u / size;
-            let vv = v / (size * (0.38 + 0.18 * r.x));
-            // an ovate leaf with a pointed tip and a short stalk
+            let vv = v / (size * aspect);
             let along = clamp(uu, -1.0, 1.0);
             let width = sqrt(max(0.0, 1.0 - along * along)) * (1.0 - 0.35 * smoothstep(0.0, 1.0, along));
             let edge = width - abs(vv);
-            let lobes = 0.08 * sin(uu * 18.0 + r.y * 6.0) * width;
-            let stalk = select(0.0, 1.0, uu < -1.0 && uu > -1.25 && abs(vv) < 0.04);
+            let lobes = select(0.06 * sin(uu * 14.0 + r.y * 6.0), 0.11 * abs(sin(uu * 9.0 + r.y * 6.0)) - 0.05, kind > 0.45 && kind < 0.62) * width;
+            let stalk = select(0.0, 1.0, uu < -1.0 && uu > -1.25 && abs(vv) < 0.05);
             if (edge + lobes > 0.0 || stalk > 0.0) {
-                // leaves curl up at the edges and droop at the tip
-                let curl = 0.0018 * (1.0 - clamp((edge + lobes) * 3.0, 0.0, 1.0)) + 0.0012 * along * along;
-                let h = layer * 0.0016 + curl + 0.0006;
+                // dry leaves cup along the midrib, curl up at the rim and lift at the tip
+                let across = abs(vv) / max(width, 0.05);
+                let rim = 1.0 - clamp((edge + lobes) * 4.0, 0.0, 1.0);
+                let curl = (0.0025 * across * across + 0.0022 * rim + 0.0016 * along * along) * (0.6 + 0.8 * r.y);
+                let h = layer * 0.0026 + curl + 0.0007;
                 if (h > best.x) {
                     best = vec4<f32>(h, soil_h12(g + layer * 5.0), uu, vv / max(width, 0.05));
                 }
@@ -210,7 +224,7 @@ fn soil_litter_field(xz: vec2<f32>, depth: f32) -> vec4<f32> {
     for (var l = 0; l < 4; l = l + 1) {
         let fl = f32(l);
         if (fl >= layers) { break; }
-        let leaf = soil_leaf(xz, fl, 15.0 + 3.0 * fl);
+        let leaf = soil_leaf(xz, fl, 19.0 + 4.0 * fl);
         let keep = soil_h12(vec2<f32>(leaf.y * 917.0, fl)) < cover;
         if (leaf.y >= 0.0 && keep && leaf.x > top.x) { top = leaf; }
     }
@@ -251,6 +265,38 @@ fn soil_clods(xz: vec2<f32>, size_m: f32, relief: f32, pixel_m: f32) -> vec3<f32
     return vec3<f32>(h, c.y, 1.0 - dome);
 }
 
+// ---------------------------------------------------------------- what lies on bare soil
+// Pebbles and grit, and roots running across: x = height (m), y = 0 soil / 1 pebble / 2 root,
+// z = id
+fn soil_bits(xz: vec2<f32>) -> vec3<f32> {
+    var out = vec3<f32>(0.0, 0.0, 0.0);
+    // roots: long, gently wandering ridges a finger thick
+    let w = vec2<f32>(soil_vn(xz * 2.1), soil_vn(xz * 2.3 + 4.0)) * 0.35;
+    let line = abs(soil_vn((xz + w) * vec2<f32>(0.9, 3.6) + 17.0));
+    let present = smoothstep(0.15, 0.45, soil_vn(xz * 0.8 + 3.0));
+    let root = smoothstep(0.035, 0.0, line) * present;
+    if (root > 0.0) {
+        out = vec3<f32>(0.009 * sqrt(root), 2.0, 0.5);
+    }
+    // pebbles: a few per hand's breadth, half sunk
+    let c = soil_cells(xz * 34.0 + 2.0, 1.0);
+    let has = soil_h12(vec2<f32>(c.y * 311.0, 2.0));
+    if (has < 0.12) {
+        let r = 0.22 + 0.2 * has / 0.12;
+        let dome = sqrt(max(0.0, 1.0 - (c.x / r) * (c.x / r)));
+        let h = dome * (0.003 + 0.005 * has / 0.12);
+        if (dome > 0.0 && h > out.x) { out = vec3<f32>(h, 1.0, c.y); }
+    }
+    // grit: tiny stones a millimetre or two
+    let g = soil_cells(xz * 260.0, 1.0);
+    if (soil_h12(vec2<f32>(g.y * 97.0, 5.0)) < 0.18) {
+        let dome = sqrt(max(0.0, 1.0 - (g.x / 0.35) * (g.x / 0.35)));
+        let h = dome * 0.0012;
+        if (dome > 0.0 && h > out.x) { out = vec3<f32>(h, 1.0, g.y); }
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------- stone
 fn soil_stone_colour(xz: vec2<f32>, pixel_m: f32) -> vec3<f32> {
     let n = soil_fbm(xz * 30.0, 5, 0.03, pixel_m);
@@ -284,11 +330,15 @@ fn soil_relief(xz: vec2<f32>, mix_: SoilMix, pixel_m: f32) -> f32 {
         let leaf = soil_litter_field(xz, mix_.litter_depth);
         h = h + mix_.litter * max(leaf.x, 0.0);
     }
-    let crumb = mix_.humus * 0.0025 + mix_.topsoil * 0.004 + mix_.subsoil * 0.003 + mix_.turned * 0.022;
+    let crumb = mix_.humus * 0.0025 + mix_.topsoil * 0.004 + mix_.subsoil * 0.003 + mix_.turned * 0.030;
     if (crumb > 0.0) {
-        let size = mix(0.012, 0.035, mix_.turned);
+        let size = mix(0.012, 0.020, mix_.turned);
         h = h + soil_clods(xz, size, crumb / max(mix_.humus + mix_.topsoil + mix_.subsoil + mix_.turned, 0.001), pixel_m).x
             * (mix_.humus + mix_.topsoil + mix_.subsoil + mix_.turned);
+    }
+    let bare = mix_.humus + mix_.topsoil;
+    if (bare > 0.0) {
+        h = h + bare * soil_bits(xz).x;
     }
     if (mix_.stone > 0.0) {
         h = h + mix_.stone * 0.0012 * soil_fbm(xz * 60.0, 4, 0.016, pixel_m);
@@ -329,7 +379,7 @@ fn soil_look(p: vec3<f32>, n: vec3<f32>, mix_: SoilMix, pixel_m: f32) -> SoilSur
         } else {
             c = soil_leaf_colour(leaf, xz, pixel_m);
             // leaves under others sit in their shadow
-            cavity = cavity - mix_.litter * clamp(0.18 - leaf.x * 45.0, 0.0, 0.18);
+            cavity = cavity - mix_.litter * clamp(0.30 - leaf.x * 40.0, 0.0, 0.30);
             transmit = transmit + mix_.litter * 0.12;
         }
         albedo = albedo + mix_.litter * c;
@@ -338,11 +388,39 @@ fn soil_look(p: vec3<f32>, n: vec3<f32>, mix_: SoilMix, pixel_m: f32) -> SoilSur
     }
     let mineral = mix_.humus + mix_.topsoil + mix_.subsoil + mix_.turned;
     if (mineral > 0.0) {
-        let clod = soil_clods(xz, mix(0.012, 0.035, mix_.turned), 1.0, pixel_m);
+        let clod = soil_clods(xz, mix(0.012, 0.020, mix_.turned), 1.0, pixel_m);
         var c = (mix_.humus * SOIL_HUMUS + mix_.topsoil * SOIL_TOPSOIL + mix_.subsoil * SOIL_SUBSOIL) / max(mineral, 0.0001);
         if (mix_.turned > 0.0) {
-            let dug = mix(SOIL_TOPSOIL, SOIL_HUMUS * 1.3, mix_.organic);
+            // every clod came from one layer: dark humus, brown topsoil, yellowish subsoil, a
+            // torn bit of moss
+            let pick = fract(clod.y * 7.31);
+            var dug = SOIL_TOPSOIL;
+            if (pick < 0.02 + 0.05 * mix_.organic) { dug = vec3<f32>(0.05, 0.075, 0.02); }
+            else if (pick < 0.15 + 0.45 * mix_.organic) { dug = SOIL_HUMUS * 1.2; }
+            else if (pick > 0.70) { dug = SOIL_SUBSOIL * 0.85; }
+            // crumbs between the clods are a mix of everything
+            let crumbs = mix(SOIL_TOPSOIL, SOIL_HUMUS, 0.5 * mix_.organic + 0.25);
+            // mixed by the spade: clods keep only a hint of their layer, crumbs fill between
+            dug = mix(crumbs, dug, 0.45);
+            dug = mix(dug, crumbs * (0.8 + 0.4 * soil_vn(xz * 400.0)), smoothstep(0.30, 0.70, clod.z));
+            // pale roots torn out with it
+            let wr = abs(soil_vn(xz * vec2<f32>(9.0, 55.0) + clod.y * 9.0));
+            dug = mix(dug, vec3<f32>(0.30, 0.22, 0.15), smoothstep(0.04, 0.0, wr) * step(0.6, fract(clod.y * 3.7)) * 0.8);
             c = mix(c, dug, mix_.turned / mineral);
+        }
+        let bare = (mix_.humus + mix_.topsoil) / mineral * smoothstep(0.6, 0.85, n.y);
+        if (bare > 0.0) {
+            let bit = soil_bits(xz);
+            // damp patches: darker blotches where water lies longer
+            let damp = smoothstep(0.1, 0.5, soil_vn(xz * 3.0 + 8.0));
+            c = c * mix(1.0, 0.72, damp * bare);
+            if (bit.y > 1.5) {
+                c = mix(c, vec3<f32>(0.11, 0.075, 0.05) * (0.8 + 0.4 * soil_vn(xz * vec2<f32>(40.0, 300.0))), bare);
+            } else if (bit.y > 0.5) {
+                let tint = soil_h32(vec2<f32>(bit.z * 91.0, 1.0));
+                let stone = mix(vec3<f32>(0.07, 0.065, 0.058), vec3<f32>(0.19, 0.17, 0.14), tint.x) * vec3<f32>(1.0, 0.95 + 0.1 * tint.y, 0.9 + 0.1 * tint.z);
+                c = mix(c, stone, bare);
+            }
         }
         // each clod a little different; crumbs lighter where they dried on top
         let jit = 0.82 + 0.36 * clod.y;

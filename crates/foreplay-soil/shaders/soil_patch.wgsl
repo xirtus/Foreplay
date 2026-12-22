@@ -105,12 +105,36 @@ fn field_mix(xz: vec2<f32>, y: f32) -> SoilMix {
     return m;
 }
 
+fn bspline_w(t: f32) -> vec4<f32> {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    return vec4<f32>((1.0 - t) * (1.0 - t) * (1.0 - t), 3.0 * t3 - 6.0 * t2 + 4.0, -3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0, t3) / 6.0;
+}
+fn top_smooth(xz: vec2<f32>) -> f32 {
+    let n = i32(F.field.w);
+    let f = (xz - F.field.xy) / F.field.z - 0.5;
+    let i = vec2<i32>(floor(f));
+    let t = f - floor(f);
+    let wx = bspline_w(t.x);
+    let wy = bspline_w(t.y);
+    var h = 0.0;
+    for (var y = 0; y < 4; y = y + 1) {
+        var row = 0.0;
+        for (var x = 0; x < 4; x = x + 1) {
+            let c = clamp(i + vec2<i32>(x - 1, y - 1), vec2<i32>(0), vec2<i32>(n - 1));
+            row = row + wx[x] * textureLoad(field_t, c, 0, 0).x;
+        }
+        h = h + wy[y] * row;
+    }
+    return h;
+}
+
 @compute @workgroup_size(8, 8)
 fn bake(@builtin(global_invocation_id) id: vec3<u32>) {
     let n = u32(F.bake.x);
     if (id.x >= n || id.y >= n) { return; }
     let xz = F.field.xy + (vec2<f32>(id.xy) + 0.5) * F.bake.y;
-    let top = field_at(xz, 0).x;
+    let top = top_smooth(xz);
     let m = field_mix(xz, top);
     // no relief hanging over the lip of a cut: fade it where the field drops steeply
     let e = F.field.z;
@@ -250,17 +274,23 @@ fn shade_ray(o: vec3<f32>, d: vec3<f32>, pixel_angle: f32) -> vec3<f32> {
     let bz = H(p.xz + vec2<f32>(0.0, eb)) - H(p.xz - vec2<f32>(0.0, eb));
     let nb = normalize(vec3<f32>(-bx, 2.0 * eb, -bz));
     let m = field_mix(p.xz, p.y);
-    // on walls the patterns run across the face, not down it
+    // on walls the patterns run across the face, not down it: two side projections blended
     let wall = smoothstep(0.75, 0.45, nb.y);
-    let across = normalize(vec2<f32>(-nb.z, nb.x) + vec2<f32>(1e-4, 0.0));
-    let face_xz = vec2<f32>(dot(p.xz, across), p.y * 1.0 + 0.37);
-    let q = vec3<f32>(mix(p.x, face_xz.x, wall), p.y, mix(p.z, face_xz.y, wall));
-    var s = soil_look(q, n0, m, pixel_m);
+    var s = soil_look(p, n0, m, pixel_m);
+    if (wall > 0.0) {
+        let wx = abs(nb.x) / (abs(nb.x) + abs(nb.z) + 1e-4);
+        let sx = soil_look(vec3<f32>(p.z, p.y, p.y + 0.37), n0, m, pixel_m);
+        let sz = soil_look(vec3<f32>(p.x, p.y, p.y + 0.37), n0, m, pixel_m);
+        let side_a = mix(sz.albedo, sx.albedo, smoothstep(0.3, 0.7, wx));
+        let side_c = mix(sz.cavity, sx.cavity, smoothstep(0.3, 0.7, wx));
+        s.albedo = mix(s.albedo, side_a, wall);
+        s.cavity = mix(s.cavity, side_c, wall);
+    }
     // where the field is steep (pit walls, heap flanks, stone sides), trust the baked shape
     let steep = smoothstep(0.85, 0.55, n0.y);
     var n = normalize(mix(s.normal, nb, steep * 0.8));
     if (m.stone > 0.0) { n = normalize(mix(nb, s.normal, 0.3)); s = soil_look(p, n, m, pixel_m); n = normalize(mix(nb, s.normal, 0.5)); }
-    if (wall > 0.5 && m.stone == 0.0) { n = normalize(mix(nb, n, 0.3)); }
+    if (wall > 0.5 && m.stone == 0.0) { n = nb; }
 
     let v = -d;
     let l = F.sun.xyz;

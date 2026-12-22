@@ -432,9 +432,10 @@ impl Soil {
             }
         }
         for (k, d) in self.disc(x, z, r) {
-            let u = d / r;
-            // a flat-bottomed pit with steep, slightly rounded walls
-            let floor = rim - depth * smooth(1.0, 0.72, u);
+            let (cx, cz) = self.centre(k % self.n, k / self.n);
+            let u = d / (r * (1.0 + 0.10 * vn2(cx * 23.0, cz * 23.0)));
+            // a flat-bottomed pit with steep walls whose lip has crumbled a little
+            let floor = rim - depth * smooth(1.0, 0.72, u) * (1.0 - 0.15 * smooth(0.80, 1.0, u));
             let soil_top = self.in_place_top(k) + self.turned_depth(k);
             let cut = soil_top - floor.max(self.bed[k]);
             if cut > 0.0 {
@@ -598,7 +599,7 @@ impl Soil {
             } else {
                 0.9
             };
-            let shape = smooth(1.0, 0.35, e) * bear * lug;
+            let shape = smooth(1.0, 0.05, e) * bear * lug;
             let before = self.in_place_top(k) + self.turned_depth(k);
             let mut squeeze = 0.0;
             for h in ALL {
