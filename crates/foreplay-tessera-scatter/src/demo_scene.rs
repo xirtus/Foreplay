@@ -9,7 +9,7 @@ use std::f32::consts::{PI, TAU};
 
 use foreplay_quarry::{Lithology, StoneSpec, quarry};
 
-use crate::{ScatterInstance, ScatterLod, ScatterPrototype, ScatterVertex};
+use crate::{GroundMap, GroundResponse, ScatterInstance, ScatterLod, ScatterPrototype, ScatterVertex};
 
 /// Deterministic xorshift so the scene is identical on every machine.
 #[derive(Clone, Debug)]
@@ -615,6 +615,24 @@ pub fn prototypes() -> Vec<ScatterPrototype> {
     ]
 }
 
+/// How each of [`prototypes`] answers the ground map.
+#[must_use]
+pub fn responses() -> Vec<GroundResponse> {
+    use GroundResponse::{Ignore, Litter, Living, Rigid, Surface};
+    let mut r = vec![Ignore; id::FOLIAGE as usize + 1];
+    r[id::GROUND as usize] = Surface;
+    for p in [id::MOSS, id::FERN, id::FERN + 1, id::SORREL, id::GRASS] {
+        r[p as usize] = Living;
+    }
+    for p in [id::LEAF, id::OAK_LEAF] {
+        r[p as usize] = Litter;
+    }
+    for p in [id::PEBBLE, id::TWIG, id::MUSHROOMS] {
+        r[p as usize] = Rigid;
+    }
+    r
+}
+
 // ---- placement ----
 
 /// Object-to-world rows: `up` becomes the local y axis, turned by `yaw` around it.
@@ -878,4 +896,55 @@ pub fn forest(protos: &[ScatterPrototype], n: usize, seed: u64) -> Forest {
         }
     }
     Forest { instances: out, footprint }
+}
+
+// ---- a visitor ----
+
+/// Boot prints up to a dug hole and its heap: x, z, and the heading in radians (0 looks at -z).
+const STEPS: [(f32, f32, f32); 7] = [
+    (-0.72, 1.66, -0.22), (-0.90, 1.42, -0.16), (-0.80, 1.17, -0.08), (-1.00, 0.95, -0.05),
+    (-0.86, 0.72, 0.0), (-1.05, 0.56, 0.05), (-0.87, 0.52, 0.02),
+];
+const HOLE: (f32, f32, f32) = (-0.95, 0.18, 0.17);
+const HEAP: (f32, f32, f32) = (-1.38, 0.34, 0.24);
+
+/// An untouched map over the clearing, one centimetre per cell.
+#[must_use]
+pub fn clearing_map() -> GroundMap {
+    GroundMap::new([448, 448], 0.01, [-2.24, -1.9])
+}
+
+/// Writes the first `steps` boot prints into the map, and the hole with its heap, `dug` 0..1 done.
+pub fn visit(map: &mut GroundMap, steps: usize, dug: f32) {
+    let ([nx, _], [x0, z0, cell]) = (map.size(), map.frame());
+    map.update(|k, c| {
+        let (x, z) = (x0 + ((k % nx) as f32 + 0.5) * cell, z0 + ((k / nx) as f32 + 0.5) * cell);
+        let rough = fbm([x * 45.0, 90.0, z * 45.0], 3) - 0.45;
+        *c = crate::GroundCell::default();
+        for (n, &(px, pz, turn)) in STEPS.iter().enumerate().take(steps) {
+            let (dx, dz, (s, co)) = (x - px, z - pz, turn.sin_cos());
+            // along the boot and across it, toes at -v
+            let (u, v) = (dx * co + dz * s, dz * co - dx * s);
+            let side = if n % 2 == 0 { 0.008 } else { -0.008 };
+            let oval = |cv: f32, half: f32, wide: f32, off: f32| 1.0 - ((v - cv) / half).hypot((u - off) / wide);
+            let sole = oval(-0.045, 0.095, 0.050, side).max(oval(0.095, 0.045, 0.036, 0.0));
+            let inside = smooth(-0.05, 0.12, sole);
+            let lug = 0.5 + 0.5 * smooth(-0.3, 0.3, (v * TAU / 0.034).sin());
+            let rim = smooth(-0.45, -0.08, sole) * (1.0 - inside);
+            c.height += inside * (-0.021 - 0.008 * lug) + rim * (0.005 + 0.010 * rough.max(0.0));
+            c.wear = c.wear.max(0.92 * inside);
+            c.growth = c.growth.min(-0.45 * inside);
+        }
+        let (hx, hz, hr) = HOLE;
+        let r = (x - hx).hypot(z - hz) / hr + 0.35 * rough;
+        let hole = smooth(1.0, 0.72, r) * dug;
+        c.height -= hole * (0.15 + 0.03 * rough);
+        let (mx, mz, mr) = HEAP;
+        let q = ((x - mx) / mr).hypot((z - mz) / (mr * 1.25)) + 0.45 * rough;
+        let heap = (1.0 - q).clamp(0.0, 0.75) * dug;
+        c.height += heap * 0.14 + 0.030 * rough * smooth(0.0, 0.2, heap);
+        c.loose += heap * 150.0;
+        c.wear = c.wear.max(hole);
+        c.growth = c.growth.min(-hole).min(-smooth(0.02, 0.12, heap));
+    });
 }
