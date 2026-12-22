@@ -44,13 +44,18 @@ pub struct Grip {
     pub uneven: f32,
     /// Speed (m/s) at which the pores drink each bead from below: specks soon vanish.
     pub drinks: f32,
+    /// Share of the surface, in patches a few centimetres wide, where the stone is open and
+    /// drinks many times faster: beads there soon sink in and leave it bare.
+    pub thirsty: f32,
+    /// How much slower a bead slides than on glass: its edge has to climb over every grain.
+    pub slow: f32,
 }
 
 impl Grip {
     /// Weathered, slightly greasy rock: water beads but clings.
-    pub const ROCK: Grip = Grip { advancing: 1.35, receding: 0.70, uneven: 0.45, drinks: 2.0e-6 };
+    pub const ROCK: Grip = Grip { advancing: 1.35, receding: 0.70, uneven: 0.7, drinks: 2.0e-6, thirsty: 0.45, slow: 4.0 };
     /// Waxy leaves and paint: beads stand taller and let go sooner.
-    pub const WAX: Grip = Grip { advancing: 1.75, receding: 1.35, uneven: 0.25, drinks: 0.0 };
+    pub const WAX: Grip = Grip { advancing: 1.75, receding: 1.35, uneven: 0.25, drinks: 0.0, thirsty: 0.0, slow: 1.0 };
 
     fn angle(&self) -> f32 { 0.5 * (self.advancing + self.receding) }
     /// Volume of a spherical cap over its footprint radius cubed.
@@ -121,6 +126,8 @@ struct Tri {
 
 const TRI_CELL: f32 = 0.06;
 const BEAD_CELL: f32 = 0.012;
+/// Footprint radius (m) from which a bead is looked up in the short list of wide ones.
+const WIDE: f32 = 0.004;
 /// Edge (m) of the cells of the table [`BeadSheet::pack`] makes.
 pub const PACK_CELL: f32 = 0.016;
 /// Buckets of that table.
@@ -156,6 +163,17 @@ fn noise(p: V3) -> f32 {
     sum
 }
 
+/// How much faster than usual the stone at `p` drinks.
+fn thirst(p: V3, share: f32) -> f32 {
+    if share <= 0.0 {
+        return 1.0;
+    }
+    let n = 0.6 * noise(mul(p, 21.0)) + 0.4 * noise(mul(p, 67.0));
+    // The mix of two noises lies about 0.5 with a spread of 0.13.
+    let t = ((n - 0.5) / 0.13 + 3.0 * (share - 0.5) + 0.5).clamp(0.0, 1.0);
+    1.0 + 40.0 * t * t
+}
+
 /// The part of a level whose beads are followed one by one.
 pub struct BeadSheet {
     pub grip: Grip,
@@ -183,6 +201,8 @@ pub struct BeadSheet {
     since: u32,
     /// Beads that grew, met or move.
     active: Vec<u32>,
+    /// Beads wider than a cell: the lists by cell would miss their rims.
+    wide: Vec<u32>,
 }
 
 impl BeadSheet {
@@ -207,6 +227,7 @@ impl BeadSheet {
             turn: 0,
             since: 0,
             active: Vec::new(),
+            wide: Vec::new(),
         }
     }
 
@@ -296,22 +317,28 @@ impl BeadSheet {
         let n = self.due.floor();
         self.due -= n;
         for _ in 0..n as u32 {
-            let pick = self.random() * area;
-            let k = self.catch.partition_point(|&c| c < pick).min(self.tris.len() - 1);
-            let (mut u, mut v) = (self.random(), self.random());
-            if u + v > 1.0 {
-                (u, v) = (1.0 - u, 1.0 - v);
-            }
-            let t = self.tris[k];
-            let w = 1.0 - u - v;
-            let p = add(add(mul(t.p[0], w), mul(t.p[1], u)), mul(t.p[2], v));
-            let nn = unit(add(add(mul(t.n[0], w), mul(t.n[1], u)), mul(t.n[2], v)));
+            let (p, nn) = self.spot(area);
             let i = (self.random() * sizes.len() as f32) as usize;
             let d = sizes[i.min(sizes.len() - 1)];
             // Big drops splash part of themselves away again.
             let stays = 1.0 - 0.5 * ((d - 0.001) / 0.002).clamp(0.0, 1.0);
             self.place(p, nn, PI / 6.0 * d * d * d * stays);
         }
+    }
+
+    /// A random point of the surface, as likely as rain is to land there.
+    fn spot(&mut self, area: f32) -> (V3, V3) {
+        let pick = self.random() * area;
+        let k = self.catch.partition_point(|&c| c < pick).min(self.tris.len() - 1);
+        let (mut u, mut v) = (self.random(), self.random());
+        if u + v > 1.0 {
+            (u, v) = (1.0 - u, 1.0 - v);
+        }
+        let t = self.tris[k];
+        let w = 1.0 - u - v;
+        let p = add(add(mul(t.p[0], w), mul(t.p[1], u)), mul(t.p[2], v));
+        let n = unit(add(add(mul(t.n[0], w), mul(t.n[1], u)), mul(t.n[2], v)));
+        (p, n)
     }
 
     /// Put `vol` cubic metres of water at `p`: into the bead there, or as a new one.
@@ -325,6 +352,7 @@ impl BeadSheet {
             b.vol = total;
             b.a = self.grip.radius(total);
             b.awake = true;
+            self.widen(k);
             self.active.push(k as u32);
             return;
         }
@@ -338,6 +366,14 @@ impl BeadSheet {
         self.heads[h] = self.beads.len() as u32;
         self.active.push(self.beads.len() as u32);
         self.beads.push(Bead { p, n, vol, a: self.grip.radius(vol), vel: [0.0; 3], shed: 0.0, from: p, awake: true });
+        self.widen(self.beads.len() - 1);
+    }
+
+    /// Note a bead that has grown wide.
+    fn widen(&mut self, k: usize) {
+        if self.beads[k].a > WIDE && !self.wide.contains(&(k as u32)) {
+            self.wide.push(k as u32);
+        }
     }
 
     fn head(c: [i32; 3]) -> usize { bucket(c) & ((1 << 15) - 1) }
@@ -347,7 +383,11 @@ impl BeadSheet {
         self.next.clear();
         self.filed.clear();
         self.active.clear();
+        self.wide.clear();
         for (k, b) in self.beads.iter().enumerate() {
+            if b.a > WIDE {
+                self.wide.push(k as u32);
+            }
             let h = Self::head(cell(b.p, BEAD_CELL));
             self.next.push(self.heads[h]);
             self.filed.push(h as u32);
@@ -362,18 +402,26 @@ impl BeadSheet {
     fn touching(&self, p: V3, n: V3, reach: f32, not: usize) -> Option<usize> {
         let c = cell(p, BEAD_CELL);
         let mut best: Option<(f32, usize)> = None;
-        for x in -1..=1 {
-            for y in -1..=1 {
-                for z in -1..=1 {
+        let mut look = |k: usize| {
+            let b = &self.beads[k];
+            if k != not && b.vol > 0.0 && dot(b.n, n) > 0.2 {
+                let gap = len(sub(b.p, p)) - reach - b.a;
+                if gap < 0.0 && best.is_none_or(|(g, _)| gap < g) {
+                    best = Some((gap, k));
+                }
+            }
+        };
+        for &k in &self.wide {
+            look(k as usize);
+        }
+        // A wide bead itself may reach past the neighbouring cells.
+        let far = ((reach + WIDE) / BEAD_CELL).ceil().clamp(1.0, 4.0) as i32;
+        for x in -far..=far {
+            for y in -far..=far {
+                for z in -far..=far {
                     let mut k = self.heads[Self::head([c[0] + x, c[1] + y, c[2] + z])];
                     while k != u32::MAX {
-                        let b = &self.beads[k as usize];
-                        if k as usize != not && b.vol > 0.0 && dot(b.n, n) > 0.2 {
-                            let gap = len(sub(b.p, p)) - reach - b.a;
-                            if gap < 0.0 && best.is_none_or(|(g, _)| gap < g) {
-                                best = Some((gap, k as usize));
-                            }
-                        }
+                        look(k as usize);
                         k = self.next[k as usize];
                     }
                 }
@@ -399,7 +447,22 @@ impl BeadSheet {
 
     /// Give the surface its recent weather: `seconds` of rain in coarse steps, for a patch
     /// that has just come into view.
-    pub fn settle(&mut self, per_m2_s: f32, sizes: &[f32], seconds: f32) {
+    ///
+    /// Beads that have been meeting for a long time come in every size, so the water of the
+    /// hour before is laid down that way first: `depth` metres of it, in beads with radii from
+    /// half a millimetre to 7 mm, as many of each size as covers the same area.
+    pub fn settle(&mut self, per_m2_s: f32, sizes: &[f32], seconds: f32, depth: f32) {
+        let (area, mut left) = (self.catchment(), depth * self.catchment());
+        while left > 0.0 && area > 0.0 {
+            let a = 0.0005 * 14.0f32.powf(self.random());
+            let u = 0.0005 / a;
+            if self.random() < u * u * 4.0 || a > 0.0015 && self.random() < 0.05 {
+                let (p, n) = self.spot(area);
+                let vol = self.grip.shape() * a * a * a;
+                self.place(p, n, vol);
+                left -= vol;
+            }
+        }
         const STEP: f32 = 1.0 / 12.0;
         for _ in 0..(seconds / STEP) as u32 {
             self.rain(per_m2_s, sizes, STEP);
@@ -415,7 +478,7 @@ impl BeadSheet {
         // Slow losses: a sixteenth of the beads each step, for sixteen steps' worth.
         if loss > 0.0 {
             for b in self.beads.iter_mut().skip(self.turn).step_by(TURNS).filter(|b| b.vol > 0.0) {
-                let gone = (loss * PI * b.a * b.a).min(b.vol);
+                let gone = (loss * thirst(b.p, self.grip.thirsty) * PI * b.a * b.a).min(b.vol);
                 b.vol -= gone;
                 b.a = self.grip.radius(b.vol);
                 self.booked_out += f64::from(gone);
@@ -494,6 +557,7 @@ impl BeadSheet {
             b.p = p;
             b.n = n;
             b.vel = vel;
+            self.widen(k);
         }
     }
 
@@ -524,9 +588,13 @@ impl BeadSheet {
                 return;
             }
             // Viscous drag in the wedge at the edge of the bead.
-            let drag = 60.0 * MU * a;
+            let drag = 60.0 * self.grip.slow * MU * a;
             let mass = RHO * b.vol;
-            let goal = mul(down, ((push - grip).max(0.0) / drag).min(0.6) / sine.max(1e-6));
+            // The edge gives way where the stone holds least, so the path wanders.
+            let across = cross(b.n, down);
+            let swerve = 1.6 * self.grip.uneven * (noise(mul(b.p, 1.0 / 0.011)) - 0.5) + 1.2 * self.grip.uneven * (noise(mul(b.p, 1.0 / 0.004)) - 0.5);
+            let way = mul(add(down, mul(across, swerve)), 1.0 / (sine.max(1e-6) * (1.0 + swerve * swerve).sqrt()));
+            let goal = mul(way, ((push - grip).max(0.0) / drag).min(0.6));
             let h = left.min(if speed > 1e-4 { 0.5 * a / speed } else { left }).max(1.0e-4).min(left.max(1.0e-6));
             let ease = 1.0 - (-h * drag / mass).exp();
             b.vel = add(b.vel, mul(sub(goal, b.vel), ease));
@@ -565,7 +633,7 @@ impl BeadSheet {
                 let at = b.from;
                 b.from = b.p;
                 // The streak pinches into beads.
-                if b.shed > (0.08 + 0.5 * noise(mul(b.p, 311.0))) * 1.0e-9 {
+                if b.shed > 0.05e-9 * (4.5 * noise(mul(b.p, 311.0))).exp() {
                     let vol = b.shed;
                     b.shed = 0.0;
                     self.beads[k] = b;
@@ -623,7 +691,7 @@ impl BeadSheet {
             let down = sub([0.0, -1.0, 0.0], mul(b.n, -b.n[1]));
             // Resting beads sag downhill; runners draw out into a tail.
             let bond = (RHO * G * a * a * len(down) / SIGMA).min(1.0);
-            let stretch = 0.18 * bond + 0.5 * (v / 0.15).min(1.0);
+            let stretch = 0.06 * bond + 0.5 * (v / 0.15).min(1.0);
             let dir = mul(unit(if v > 0.01 { b.vel } else { down }), stretch.max(1.0e-3));
             let p = sub(b.p, origin);
             // Room for the tail and the shadow (see the shader's `grow`).
@@ -778,7 +846,7 @@ mod tests {
         s.set_surface(&plate(1.9, 0.6));
         let sizes = [0.0006, 0.0009, 0.0014, 0.0024];
         let t = std::time::Instant::now();
-        s.settle(1500.0, &sizes, 120.0);
+        s.settle(1500.0, &sizes, 120.0, 0.0);
         println!("settle {:.2} s", t.elapsed().as_secs_f32());
         let t = std::time::Instant::now();
         for _ in 0..120 {
