@@ -83,6 +83,9 @@ pub struct Plugin {
     pub repo: String,
     /// Honest notes: limits, what is next.
     pub notes: String,
+    /// Ids this plugin had before it was renamed; they keep working in games and commands.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub formerly: Vec<String>,
 }
 
 /// One `templates/<id>/template.fptemplate` file.
@@ -158,7 +161,10 @@ impl Catalog {
 
     #[must_use]
     pub fn plugin(&self, id: &str) -> Option<&Plugin> {
-        self.plugins.iter().find(|p| p.id == id)
+        self.plugins
+            .iter()
+            .find(|p| p.id == id)
+            .or_else(|| self.plugins.iter().find(|p| p.formerly.iter().any(|f| f == id)))
     }
 
     #[must_use]
@@ -178,15 +184,17 @@ impl Catalog {
     pub fn resolve(&self, selectors: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
         let mut want: Vec<String> = Vec::new();
         let mut drop: Vec<String> = Vec::new();
+        // a renamed plugin is found under its old id too
+        let current = |id: &str| self.plugin(id).map_or_else(|| id.to_string(), |p| p.id.clone());
         for s in selectors {
             if let Some(id) = s.strip_prefix('!') {
-                drop.push(id.to_string());
+                drop.push(current(id));
             } else if let Some(tag) = s.strip_prefix("tag:") {
                 want.extend(self.plugins.iter().filter(|p| p.tags.iter().any(|t| t == tag)).map(|p| p.id.clone()));
             } else if let Some(cat) = s.strip_prefix("category:") {
                 want.extend(self.plugins.iter().filter(|p| p.category == cat).map(|p| p.id.clone()));
             } else if self.plugin(s).is_some() {
-                want.push(s.clone());
+                want.push(current(s));
             } else {
                 return Err(format!("unknown plugin \"{s}\" (see `fpkit plugins`)"));
             }
@@ -199,8 +207,9 @@ impl Catalog {
                     if self.plugin(d).is_none() {
                         return Err(format!("plugin \"{}\" depends on unknown \"{d}\"", p.id));
                     }
-                    if !want.contains(d) {
-                        want.push(d.clone());
+                    let d = current(d);
+                    if !want.contains(&d) {
+                        want.push(d);
                     }
                 }
             }

@@ -262,10 +262,24 @@ fn build_catalog_specs() -> Vec<NodeClassSpec> {
         ),
 
         NodeClassSpec::new(
+            crate::IGUAZU_EFFECT_NODE_CLASS,
+            Some("Node3D"),
+            NodeCategory::Node3D,
+            "Persistent Iguazu particle effect. The `continuum_recipe` property holds a \
+             ResourcePath to a foreplay.ir.continuum-recipe/v1 document (or the inline recipe JSON); \
+             PlayerRuntime resolves it at scene sync into the runtime's resident producer.",
+        )
+        .with_property(CONTINUUM_EFFECT_ENABLED_PROPERTY, IrValue::Bool(true))
+        .with_property(
+            CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY,
+            IrValue::F64(1.0),
+        ),
+
+        NodeClassSpec::new(
             CONTINUUM_EFFECT_NODE_CLASS,
             Some("Node3D"),
             NodeCategory::Node3D,
-            "Persistent Continuum particle effect. The `continuum_recipe` property holds a \
+            "Older name of IguazuEffect3D; both load the same effect. The `continuum_recipe` property holds a \
              ResourcePath to a foreplay.ir.continuum-recipe/v1 document (or the inline recipe JSON); \
              PlayerRuntime resolves it at scene sync into the runtime's resident producer.",
         )

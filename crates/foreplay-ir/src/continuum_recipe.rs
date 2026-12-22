@@ -1136,7 +1136,7 @@ impl ContinuumEffectNode {
     /// a malformed inline recipe cannot reach a runtime producer.
     pub fn from_node(node: &IrNode) -> Result<Option<Self>, String> {
         let recipe_value = node.properties.get(CONTINUUM_EFFECT_RECIPE_PROPERTY);
-        if node.class_name != CONTINUUM_EFFECT_NODE_CLASS {
+        if !crate::is_iguazu_effect_class(&node.class_name) {
             if recipe_value.is_some() {
                 return Err(format!(
                     "Continuum recipes are attached to {CONTINUUM_EFFECT_NODE_CLASS} nodes; \
