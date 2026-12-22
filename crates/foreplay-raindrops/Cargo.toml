@@ -1,0 +1,22 @@
+[package]
+name = "foreplay-raindrops"
+description = "Procedural raindrops: liquid-lens drops, crown splashes, Worthington jets and capillary ripples, ray traced in real time with a macro lens and slow motion."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-or-later"
+repository.workspace = true
+
+[dependencies]
+wgpu = { workspace = true }
+winit = { workspace = true }
+bytemuck = { workspace = true }
+pollster = { workspace = true }
+image = { workspace = true }
+
+[[bin]]
+name = "raindrop_macro"
+path = "src/bin/raindrop_macro.rs"
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }
