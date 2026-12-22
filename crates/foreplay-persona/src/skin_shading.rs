@@ -341,7 +341,7 @@ pub fn shade_skin(
 ) -> Vec3 {
     // Red sees the smoothest surface and the widest wrap.
     let mix = Vec3::new(0.35, 0.75, 0.9);
-    let wrap = Vec3::new(0.42, 0.2, 0.14);
+    let wrap = Vec3::new(0.34, 0.2, 0.15);
     let mut diffuse = Vec3::ZERO;
     let mut spec_col = Vec3::ZERO;
     for (li, l) in lights.iter().enumerate() {
@@ -360,8 +360,8 @@ pub fn shade_skin(
         // Warm glow just past the terminator, and through thin parts lit from behind.
         let nl = s.n.dot(l.dir);
         let term = (((nl + 0.3) / 1.3).max(0.0) - nl.max(0.0)).max(0.0) * sw;
-        diffuse += l.colour * Vec3::new(0.5, 0.12, 0.06) * term * if li == 0 { 1.0 } else { 0.5 };
-        diffuse += l.colour * Vec3::new(0.7, 0.2, 0.1) * (-nl).max(0.0) * s.thin * sw;
+        diffuse += l.colour * Vec3::new(0.24, 0.08, 0.045) * term * if li == 0 { 1.0 } else { 0.5 };
+        diffuse += l.colour * Vec3::new(0.45, 0.15, 0.08) * (-nl).max(0.0) * s.thin * sw;
         let lobe = 0.85 * ggx(s.nd, v, l.dir, s.roughness, 0.028)
             + 0.15 * ggx(s.nd, v, l.dir, s.roughness * 0.55, 0.028);
         spec_col += l.colour * lobe * sn;
@@ -369,7 +369,9 @@ pub fn shade_skin(
     let a = s.ao;
     let ambient = sky(s.n) * Vec3::new(a.powf(0.7), a, a.powf(1.2));
     let dull = 1.0 - (s.cavity * 4.0).min(0.6);
-    s.albedo * (diffuse + ambient) + spec_col * a.sqrt() * dull
+    // Folds and nostrils stay dark: scattered light reaches them less too.
+    let fold = Vec3::new(a.powf(0.45), a.powf(0.65), a.powf(0.7));
+    s.albedo * (diffuse * fold + ambient) + spec_col * a.sqrt() * dull
 }
 
 fn seg_dist(p: Vec3, a: Vec3, b: Vec3) -> f32 {

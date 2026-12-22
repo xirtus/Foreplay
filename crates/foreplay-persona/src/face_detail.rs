@@ -79,6 +79,8 @@ pub struct SkinLook {
     pub flush: f32,
     /// Lip colour, 0 bare .. 1 deep red.
     pub lip_colour: f32,
+    /// 0 made-up lids and lips .. 1 bare skin.
+    pub bare: f32,
     /// Expression wrinkles.
     pub wrinkles: Wrinkles,
 }
@@ -383,6 +385,41 @@ pub fn detail_normal(
     (n - w1 * s1 - w2 * s2).normalize_or(n)
 }
 
+/// How the colour of a real face departs from its plain skin at rest point `p`
+/// (cm): a multiplier per channel. Reddish-brown lids and sockets, a red nose
+/// bridge over a paler tip, darker folds beside the nose and at the mouth
+/// corners, and a mottled, slightly red cheek.
+#[must_use]
+pub fn face_colour_map(p: Vec3, seed: u32, bare: f32) -> Vec3 {
+    let q = Vec3::new(p.x.abs(), p.y, p.z);
+    let spot = |x: f32, y: f32, rx: f32, ry: f32| {
+        let (dx, dy) = ((q.x - x) / rx, (q.y - y) / ry);
+        (-(dx * dx + dy * dy)).exp()
+    };
+    let tint = |c: &mut Vec3, to: Vec3, w: f32| *c *= Vec3::ONE.lerp(to, w.clamp(0.0, 1.0));
+    let mut c = Vec3::ONE;
+    // Lids and socket: strongest at the lid edges, gone at the brow.
+    let ry = if q.y > 162.35 { 1.7 } else { 1.55 };
+    let e = ((q.x - 3.35) / 2.35).powi(2) + ((q.y - 162.35) / ry).powi(2);
+    tint(&mut c, Vec3::new(0.56, 0.42, 0.5).lerp(Vec3::new(0.86, 0.76, 0.76), bare), smoothstep(1.0, 0.12, e));
+    tint(&mut c, Vec3::new(0.78, 0.78, 0.74), spot(1.35, 162.9, 0.6, 0.9));
+    // Nose.
+    let patchy = 0.8 + 0.4 * value_noise(p * 1.7, seed ^ 0xc0);
+    tint(&mut c, Vec3::new(0.86, 0.55, 0.62), patchy * spot(0.0, 161.6, 0.85, 1.5));
+    c *= Vec3::ONE + Vec3::new(0.12, 0.04, 0.09) * spot(0.0, 159.3, 0.8, 0.7);
+    tint(&mut c, Vec3::new(0.66, 0.5, 0.5), spot(1.95, 158.6, 0.3, 0.7));
+    // Mouth corners, the hollow under the lip, and the paler ring around them.
+    tint(&mut c, Vec3::new(0.6, 0.54, 0.52), spot(2.75, 155.42, 0.5, 0.26));
+    tint(&mut c, Vec3::new(0.8, 0.83, 0.8), spot(0.0, 154.2, 1.5, 0.5));
+    tint(&mut c, Vec3::new(0.96, 0.99, 0.96), spot(0.0, 155.6, 3.0, 1.9));
+    // Cheeks and chin: red, uneven at several sizes.
+    let blotch = 0.5 + 0.5 * fbm(p * 1.4 + Vec3::splat(4.0), 3, seed ^ 0xf1);
+    tint(&mut c, Vec3::new(0.98, 0.82, 0.84), blotch * spot(4.6, 159.6, 2.2, 1.9));
+    tint(&mut c, Vec3::new(1.0, 0.9, 0.93), blotch * spot(0.0, 152.4, 1.6, 0.9));
+    let fine = fbm(p * 4.5, 3, seed ^ 0xf2);
+    c * (Vec3::ONE + Vec3::new(0.07, 0.13, 0.14) * fine)
+}
+
 /// Linear skin albedo at rest point `p` (cm), from melanin and blood
 /// ([`crate::skin_shading::chromophore_albedo`]) with regional flush.
 #[must_use]
@@ -395,6 +432,7 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
     // Blood: cheeks, nose tip and ears flush; lids show vessels through thin skin.
     let mut blood = 0.3 + 0.32 * r.cheeks + 0.28 * r.nose + 0.35 * r.ears + 0.12 * r.lids;
     blood += 0.13 * fbm(p * 1.6 + Vec3::splat(3.0), 2, look.seed ^ 0x79);
+    blood += 0.35 * look.flush;
     mel += 0.04 * r.lids;
     // Uneven redness: broad blotches over the cheeks, nose and chin.
     blood +=
@@ -404,8 +442,6 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
             fbm(p * 0.45 + Vec3::splat(9.0), 3, look.seed ^ 0x7a),
         ) * (r.cheeks + r.nose + 0.4)
             * r.face;
-    blood += look.flush * (0.2 * r.face + 0.9 * r.cheeks + 1.3 * r.nose + 1.0 * r.lids + 0.5 * r.ears)
-        * (0.75 + 0.5 * fbm(p * 1.1 + Vec3::splat(4.0), 2, look.seed ^ 0xf1));
     // Freckles: small melanin spots, densest on the nose bridge and cheeks.
     if look.freckles > 0.0 && r.face > 0.0 {
         // Sun-exposed mask: nose bridge and upper cheeks, thinning outwards, with
@@ -430,12 +466,14 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
     {
         let (d, id) = worley(p / 1.7, look.seed ^ 0x301e);
         if id > 0.93 && r.lips < 0.1 && r.lids < 0.3 {
-            mel += smoothstep(0.07, 0.03, d) * 1.4;
+            mel += smoothstep(0.06, 0.025, d) * 0.9;
         }
     }
     let mut c = chromophore_albedo(mel, blood);
     c *= Vec3::ONE.lerp(Vec3::new(0.9, 0.86, 0.92), r.lids * 0.5);
-    c *= Vec3::ONE.lerp(Vec3::new(0.72, 0.6, 0.64), (r.lids * look.flush).min(1.0));
+    if look.flush > 0.0 && r.face > 0.0 {
+        c *= Vec3::ONE.lerp(face_colour_map(p, look.seed, look.bare), look.flush * r.face);
+    }
     // Beard shadow (men), stubble under the skin.
     let stubble = r.beard * smoothstep(0.55, 1.0, look.sex_spectrum);
     if stubble > 0.0 {
@@ -445,8 +483,8 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
     // Lips: thin epithelium over dense capillaries: much more blood, less melanin.
     if r.lips > 0.0 {
         let lip = chromophore_albedo(mel * 0.85 + 0.15, 1.05) * Vec3::new(0.78, 0.62, 0.68)
-            * Vec3::ONE.lerp(Vec3::new(1.02, 0.42, 0.48), look.lip_colour);
-        c = c.lerp(lip, r.lips);
+            * Vec3::ONE.lerp(Vec3::new(1.35, 0.4, 0.5), look.lip_colour);
+        c = c.lerp(lip, r.lips * (1.0 - 0.35 * look.bare));
     }
     // Pores and fine furrows read slightly darker.
     c *= 1.0 - skin_cavity(p, r, look);
