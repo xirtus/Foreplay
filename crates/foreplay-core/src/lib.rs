@@ -26,6 +26,7 @@ pub mod console_symbolic_math;
 pub mod control_points;
 pub mod controlrig_deformer;
 pub mod csg;
+pub mod destruction_support;
 pub mod experience;
 pub mod experience_switch;
 pub mod facade_grammar;
