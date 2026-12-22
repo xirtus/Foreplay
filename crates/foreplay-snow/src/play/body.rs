@@ -54,6 +54,28 @@ fn ell(p: Vec3, c: Vec3, r: Vec3) -> f32 {
     (k - 1.0) * r.min_element() * (0.6 + 0.4 * k)
 }
 /// Distance to each garment: parka 1, trousers 2, boots 3, face 5, beanie 4, goggles 7, scarf 6.
+/// Where the pockets sit, back and front, on the drawn parka.
+const POCKETS: (f32, f32) = (0.1, 0.165);
+/// The hood folded round the neck and the two front pockets, with the pockets between `pockets`
+/// (back and front, in z).
+fn trim(p: Vec3, pockets: (f32, f32)) -> f32 {
+    let (x, y, z) = (p.x, p.y, p.z);
+    let hood = (x.hypot(z + 0.035) - 0.098).hypot((y - 1.475) * 0.8 + (z + 0.02) * 0.35) - 0.040;
+    let pocket = ((x.abs() - 0.105).abs() - 0.05)
+        .max((y - 1.0).abs() - 0.055)
+        .max(z - pockets.1)
+        .max(pockets.0 - z);
+    hood.min(pocket)
+}
+/// Knit cuffs where the gloves meet the sleeves, for the human body whose hands are gloved.
+fn cuffs(p: Vec3) -> f32 {
+    let q = v(p.x.abs(), p.y, p.z);
+    let (e, w) = (flip(ELBOW), flip(WRIST));
+    let a = (w - e).normalize();
+    let t = (q - w).dot(a);
+    let r = (q - w - a * t).length();
+    ((r - 0.045).abs() - 0.009).max((t + 0.035).abs() - 0.028)
+}
 fn parts(p: Vec3) -> [(u8, f32); 7] {
     let (x, y, z) = (p.x, p.y, p.z);
     let q = v(x.abs(), y, z);
@@ -80,19 +102,7 @@ fn parts(p: Vec3) -> [(u8, f32); 7] {
         0.048,
     ));
     parka = smin(parka, arm + 0.003 * ((y + q.x) * 70.0).sin(), 0.035);
-    parka = smin(
-        parka,
-        (x.hypot(z + 0.035) - 0.098).hypot((y - 1.475) * 0.8 + (z + 0.02) * 0.35) - 0.040,
-        0.025,
-    ); // hood folded round the neck
-    parka = smin(
-        parka,
-        ((q.x - 0.105).abs() - 0.05)
-            .max((y - 1.0).abs() - 0.055)
-            .max(z - 0.165)
-            .max(0.1 - z),
-        0.012,
-    );
+    parka = smin(parka, trim(p, POCKETS), 0.012);
     let mut trousers = ell(p, v(0.0, 0.92, -0.005), v(0.165, 0.13, 0.130));
     trousers = smin(
         trousers,
@@ -179,39 +189,45 @@ fn parts(p: Vec3) -> [(u8, f32); 7] {
 pub fn build(s: &mut Snow) -> (Mesh, Skin) {
     match super::human::Grig::load().and_then(|g| super::human::dress(&g, &segments())) {
         Some((mut body, mut skin)) => {
-            let (kit, kit_skin) = drawn(s, &[3, 4, 6, 7]);
+            let (kit, kit_skin) = drawn(s, &[3, 4, 6, 7], super::human::POCKETS);
             let base = (body.v.len() / 8) as u32;
             body.v.extend_from_slice(&kit.v);
             body.i.extend(kit.i.iter().map(|i| i + base));
             skin.extend(kit_skin);
             (body, skin)
         }
-        None => drawn(s, &[1, 2, 3, 4, 5, 6, 7]),
+        None => drawn(s, &[1, 2, 3, 4, 5, 6, 7], None),
     }
 }
-/// The garments numbered in `keep`, meshed from their distance fields and skinned.
-fn drawn(s: &mut Snow, keep: &[u8]) -> (Mesh, Skin) {
-    let mut m = s.mesh_sdf(v3(-0.46, -0.01, -0.20), v3(0.46, 1.86, 0.20), 0.0115, |p| {
-        parts(g3(p))
-            .iter()
-            .filter(|e| keep.contains(&e.0))
-            .fold(1.0, |d, e| e.1.min(d))
+/// The garments numbered in `keep`, meshed from their distance fields and skinned, and the parka's
+/// hood and pockets alone (pockets between these z) when the parka itself comes from elsewhere.
+fn drawn(s: &mut Snow, keep: &[u8], trim_at: Option<(f32, f32)>) -> (Mesh, Skin) {
+    let all = |p: Vec3| {
+        let mut e = parts(p);
+        if let Some(at) = trim_at {
+            e[0].1 = trim(p, at);
+            e[6].1 = e[6].1.min(cuffs(p));
+        }
+        e.into_iter()
+            .filter(|e| keep.contains(&e.0) || (e.0 == 1 && trim_at.is_some()))
+    };
+    let mut m = s.mesh_sdf(v3(-0.46, -0.01, -0.24), v3(0.46, 1.86, 0.24), 0.0115, |p| {
+        all(g3(p)).fold(1.0, |d, e| e.1.min(d))
     });
     let seg = segments();
     let skin =
         m.v.chunks_exact_mut(8)
             .map(|q| {
                 let p = v(q[0], q[1], q[2]);
-                let id = parts(p)
-                    .iter()
-                    .filter(|e| keep.contains(&e.0))
-                    .fold((1, 9.0), |b, e| if e.1 < b.1 { *e } else { b })
+                let id = all(p)
+                    .fold((1, 9.0), |b, e| if e.1 < b.1 { e } else { b })
                     .0;
                 q[6] = id as f32;
                 let of: &[u8] = match id {
                     1 => &[0, 1, 3, 4, 5, 6],
                     2 => &[0, 7, 8, 10, 11],
                     3 => &[8, 9, 11, 12],
+                    6 if p.y < 1.2 => &[4, 6],
                     5 | 6 => &[1, 2],
                     _ => &[2],
                 };

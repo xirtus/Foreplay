@@ -143,6 +143,8 @@ const ALSO: [(&str, usize); 5] = [
     ("r_clavicle", 1),
     ("l_clavicle", 1),
 ];
+/// The parka's pockets (back and front, in z) on this body's belly.
+pub const POCKETS: Option<(f32, f32)> = Some((0.15, 0.205));
 /// Garments, as `body::parts` numbers them.
 const PARKA: u8 = 1;
 const TROUSERS: u8 = 2;
