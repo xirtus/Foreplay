@@ -6,6 +6,19 @@
 
 The simulation, contact memory, granular bed, foam history, lens, snow, builder mapping, pulse API, residue mesh and sand tools already exist. Do not restart the architecture. The job now is to **make the shallow-water look honest and inspectable** at the fixed Surf Cove cameras, beginning with the one blocker below.
 
+## Update 2026-12-22: band clean and on by default, Swash look pass
+
+The blocker below is fixed; the rest of this manual is kept as history.
+
+- **Spike cause:** the band edge sat in the 1.4 m deep breaker zone (z = -9.6), where the coarse row beside it piled up about 1 m, and the band ended (z = 2.4) before the highest run-up (z = 4.6). The rect is now z = -4.8..7.2. Rock and dry cells no longer lift the drawn surface, and the overlay hands depth over to the coarse sheet, so there is no sawtooth seam.
+- **Default:** the band is on. `FOREPLAY_SHORE_MICRO=0` gives the coarse-only sheet.
+- **Foam:** `shore_foam_lace.rs` ports the rank-equalised lace bake of Zicore/swash (MIT, see `neptune-swash-shoreline-review/SWASH-LICENSE.txt`); `shore_optics.wgsl` ports its density-to-thickness rule. The `swash_lace` web is gone from Surf Cove water.
+- **Light, water, sand:** low clear sun, absorption fitted to Swash's depth colours, wet sand that turns orange.
+- **Checked** (lavapipe, 1600x900): `--rocky-shore-verify` passes with the band on and off; 112 tests pass; `13-runup-0..5.png` cover one wave period. Sheets: [Swash, before, now](neptune-shoreline-implementation-proof/swash-look/swash_vs_before_vs_now.jpg), [run-up sequence](neptune-shoreline-implementation-proof/swash-look/runup_sequence.jpg).
+- **Second pass, same day:** foam coordinates are carried by the band's own current (`shore_drift.rs`, two displacement fields restarting 1.8 s / 2 apart, visual only); single bubbles and sun-lit foam relief; a neutral veil in deeper water and a sky fitted to look-targets 3.3 (far less teal); damp and saturated sand in two steps with a ragged border. [Sheet](neptune-shoreline-implementation-proof/swash-look/swash_second_pass.jpg).
+- **Third pass, same day:** shore-only colour and contrast after AgX with a stronger warm sun; the water mirrors rocks and dunes (short screen-space march) and its mirror no longer weakens over shallow rocks, which had made them look like glass. [Sheet](neptune-shoreline-implementation-proof/swash-look/swash_third_pass.jpg).
+- **Not at parity yet:** rocks are plainer than Swash's scans and carry blotchy shadows; eelgrass blades are flat cards; the waves are taller and foamier than Swash's calm sea; small dark fragments remain where a mirrored rock leaves the screen-space march. No frame time was measured on Metal.
+
 ## Start here — read in this order
 
 1. [Original research review and approved plan](neptune-swash-shoreline-review.html)

@@ -186,7 +186,11 @@ fn agx_tonemap(hdr_in: vec3<f32>) -> vec3<f32> {
 
     // Punchy subtle filmic saturation boost
     let luma = dot(val, vec3<f32>(0.2126, 0.7152, 0.0722));
-    val = clamp(mix(vec3<f32>(luma), val, 1.10), vec3<f32>(0.0), vec3<f32>(1.0));
+    // Surf Cove (sky_horizon.w = 1) keeps the colour and contrast of a clear
+    // low-sun day; AgX alone washes both out (Swash look-targets, section 3).
+    let shore = frame.sky_horizon.w * (1.0 - 0.7 * frame.sun_dir.w);
+    val = clamp(mix(vec3<f32>(luma), val, mix(1.10, 1.40, shore)), vec3<f32>(0.0), vec3<f32>(1.0));
+    val = mix(val, val * val * (3.0 - 2.0 * val), 0.30 * shore);
 
     // Convert AgX display-encoded curve back to linear so hardware sRGB target encodes once
     return pow(val, vec3<f32>(2.2));
@@ -203,7 +207,8 @@ fn evaluate_sky(dir_in: vec3<f32>) -> vec3<f32> {
     let time_s = frame.camera_pos.w;
 
     let up = clamp(dir.y, 0.0, 1.0);
-    let horizon_curve = pow(1.0 - up, 3.2);
+    // Surf Cove: the pale band stays within about ten degrees of the horizon.
+    let horizon_curve = pow(1.0 - up, mix(3.2, 6.0, frame.sky_horizon.w));
     var sky = mix(frame.sky_zenith.rgb, frame.sky_horizon.rgb, horizon_curve);
 
     // Rayleigh / Mie sun scattering halo
@@ -219,7 +224,9 @@ fn evaluate_sky(dir_in: vec3<f32>) -> vec3<f32> {
         let cloud_uv = dir.xz * cloud_t * 0.0022 + vec2<f32>(time_s * 0.012, time_s * 0.006);
         let c_base = fbm2(cloud_uv);
         let c_detail = fbm2(cloud_uv * 2.7 - vec2<f32>(time_s * 0.018, 0.0));
-        let coverage = mix(0.46, 0.24, storm);
+        // Surf Cove (sky_horizon.w = 1) starts nearly cloudless; the squall
+        // still closes the deck.
+        let coverage = mix(0.46 + 0.22 * frame.sky_horizon.w, 0.24, storm);
         let cloud_density = smoothstep(coverage, coverage + 0.34, c_base * 0.72 + c_detail * 0.36);
 
         // Simple silver-lining self-shadow along sun vector
@@ -479,23 +486,42 @@ fn decode_material(
                 * smoothstep(0.15, 0.75, n.y) * (1.0 - rain_wet * 0.68);
             let granite = mix(vec3f(0.15, 0.157, 0.157), vec3f(0.29, 0.271, 0.231), shelf);
             let sharpness = 1.0 - smoothstep(0.012, 0.059, surface_pixel_m);
-            let facing = wp.y * 8.2 + wp.x * 2.05 - wp.z * 1.7 + n_mid * 2.6 + n_hi * 0.45;
-            let cracks = (1.0 - smoothstep(0.035, 0.14 + fwidth(facing) * 0.6, abs(sin(facing))))
-                * smoothstep(0.45, 0.70, fracture + 0.18 * n_hi) * sharpness;
-            let feldspar = smoothstep(0.54, 0.82, noise3(wp * 36.0)) * sharpness;
+            // Two joint sets split the worn granite into blocks, as on the
+            // Swash boulders: long, slightly wandering, a few centimetres
+            // wide, dark inside. A third, finer set only shows in patches.
+            let wander = vec3f(n_mid, n_hi, n_low) - 0.5;
+            let j1 = dot(wp, vec3f(0.80, 0.22, -0.55)) / 1.37 + wander.x * 0.55 + wander.y * 0.07;
+            let j2 = dot(wp, vec3f(-0.21, 0.93, 0.30)) / 0.83 + wander.z * 0.60 + wander.y * 0.09;
+            let j3 = dot(wp, vec3f(0.46, 0.35, 0.82)) / 0.41 + wander.x * 1.10 + wander.y * 0.20;
+            let d1 = abs(j1 - round(j1)) * 1.37;
+            let d2 = abs(j2 - round(j2)) * 0.83;
+            let d3 = abs(j3 - round(j3)) * 0.41;
+            let px = surface_pixel_m;
+            let open2 = smoothstep(0.40, 0.56, noise3(wp * 0.9 + 7.0));
+            let open3 = smoothstep(0.56, 0.72, noise3(wp * 1.6 + 19.0)) * sharpness;
+            let cracks = max(max(1.0 - smoothstep(0.010, 0.040 + px, d1),
+                (1.0 - smoothstep(0.006, 0.026 + px, d2)) * open2),
+                (1.0 - smoothstep(0.002, 0.010 + px, d3)) * open3 * 0.7);
+            // The rims of an open joint are worn back and paler.
+            let rims = (1.0 - smoothstep(0.03, 0.14, d1)) * (1.0 - cracks);
+            let feldspar = 0.45 * smoothstep(0.50, 0.85, noise3(wp * 95.0))
+                * (1.0 - smoothstep(0.004, 0.012, px));
             let porous_darkening = mix(1.0, 0.46, rain_wet * (0.72 + 0.28 * crevice));
             m.albedo = mix(granite, vec3<f32>(0.22, 0.205, 0.11), patina * 0.62)
-                * (0.83 + n_hi * 0.22 + n_micro * 0.14 - 0.41 * cracks)
+                * (0.83 + n_hi * 0.22 + n_micro * 0.14 + rims * 0.10) * (1.0 - 0.80 * cracks)
                 * porous_darkening + vec3f(0.14, 0.133, 0.119) * feldspar * (1.0 - rain_wet * 0.54);
             m.roughness = mix(0.86 - n_hi * 0.17, 0.23 + crevice * 0.17, rain_wet);
-            let relief = vec3<f32>(n_dx, (n_hi - 0.5) * 0.4, n_dz) * 0.39;
+            let relief = vec3<f32>(n_dx, (n_hi - 0.5) * 0.4, n_dz) * 0.30;
             let micro = vec3<f32>(n_fine_dx, (n_micro - 0.5) * 0.4, n_fine_dz) * 0.62;
             m.normal_perturb = relief + micro * (1.0 - rain_wet * 0.52);
         }
         case MAT_SWASH_BEACH: {
             let ripples = sin(wp.z * 16.0 + wp.x * 1.8 + n_mid * 5.3) * 0.5 + 0.5;
             let fine = 1.0 - smoothstep(0.012, 0.049, surface_pixel_m);
-            let shell_grain = smoothstep(0.50, 0.82, noise3(wp * 42.0)) * fine;
+            // Grain is a few percent of luminance (Swash look-targets, section
+            // 6); shell fragments are rare instead of a regular blotch pattern.
+            let shell_grain = smoothstep(0.86, 0.95, noise3(wp * 42.0)) * fine;
+            let grain = 1.0 + (noise3(wp * 170.0) - 0.5) * 0.12 * fine;
             let dry = mix(vec3<f32>(0.32, 0.263, 0.196), vec3<f32>(0.54, 0.465, 0.342), n_hi * 0.63 + n_low * 0.37);
             let dunes = uv.x * smoothstep(0.21, 0.57, n_mid * 0.48 + n_low * 0.52);
             let dune_soil = mix(vec3f(0.24, 0.23, 0.135), vec3f(0.26, 0.30, 0.133), n_mid);
@@ -504,12 +530,24 @@ fn decode_material(
             // `wetness` carries the persistent pore layer: matte, broad albedo
             // darkening. `film` is the fast surface film: low roughness, a
             // flattened micro-normal and a narrow sun sheen (see shade_solid).
-            let pore_wet = clamp(wetness + frame.sun_dir.w * 0.22 * clamp(n.y, 0.0, 1.0), 0.0, 1.0);
+            // Moisture comes in steps, after Zicore/swash (MIT, sand.wgsl):
+            // capillarity draws an uneven, fairly narrow border between dry
+            // and damp sand, and only nearly full pores read as saturated.
+            let uneven = (noise2(wp.xz * 2.3) - 0.5) * 0.36 + (noise2(wp.xz * 8.7) - 0.5) * 0.24
+                + (noise2(wp.xz * 34.0) - 0.5) * 0.14 * fine;
+            let pore = clamp(wetness + uneven * smoothstep(0.02, 0.16, wetness) * (1.0 - wetness * 0.6),
+                0.0, 1.0);
+            let rain_damp = frame.sun_dir.w * 0.22 * clamp(n.y, 0.0, 1.0);
+            let damp = max(smoothstep(0.17, 0.25, pore), rain_damp);
             let film_wet = clamp(film, 0.0, 1.0);
+            let soaked = max(smoothstep(0.66, 0.82, pore), film_wet);
             m.albedo = mix(sand, vec3f(0.105, 0.088, 0.071) + shell_grain * 0.19, ash)
-                * mix(1.0, 0.45, pore_wet)
-                * mix(1.0, 0.82, film_wet);
-            let matte_rough = mix(0.87, 0.55 + n_hi * 0.12, pore_wet);
+                * grain
+                // Look-targets, section 3.1: damp 0.72 and saturated 0.50 of
+                // dry, and more orange, not only darker.
+                * mix(vec3f(1.0), vec3f(0.76, 0.72, 0.65), damp)
+                * mix(vec3f(1.0), vec3f(0.62, 0.58, 0.51), soaked);
+            let matte_rough = mix(mix(0.87, 0.80, damp), 0.52 + n_hi * 0.10, soaked);
             m.roughness = mix(matte_rough, 0.052 + n_hi * 0.045, film_wet);
             let film_flatten = 1.0 - 0.62 * film_wet;
             m.normal_perturb = vec3<f32>(n_fine_dx * 0.24 * film_flatten, 0.0,
