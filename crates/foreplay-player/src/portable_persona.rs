@@ -5,6 +5,8 @@ mod cloth_playback;
 mod glb;
 mod groom;
 mod face_hair;
+mod hair_contact;
+mod hair_fill;
 mod hairline_fuzz;
 mod preview;
 mod regional_normals;
@@ -1926,8 +1928,8 @@ mod tests {
         let groom_draw = loaded.groom_draw(node, &drawn).unwrap().unwrap();
         assert!(groom_draw.segment_count() > 0);
         let report = loaded.instances()[&id].contact_correction_report().unwrap();
-        assert_eq!(report.hair_offsets_applied, 124);
-        assert_eq!(report.root_offsets_applied, 1000);
+        assert!(report.hair_offsets_applied >= 124);
+        assert!(report.root_offsets_applied >= 1000);
         assert_eq!(report.rendered_strands, 68005);
         assert_eq!(report.rendered_strand_budget, 68005);
         assert_eq!(report.cloth_offsets_applied, 459);
@@ -1959,8 +1961,9 @@ mod tests {
             if expect_applied {
                 assert!(tier_report.hair_offsets_applied > 0, "{expected_tier:?}");
                 assert!(tier_report.root_offsets_applied > 0, "{expected_tier:?}");
-                assert!(tier_report.hair_offsets_applied <= 124);
-                assert!(tier_report.root_offsets_applied <= 1000);
+                // Every rendered strand is settled, not only the receipt's
+                // 1,000-strand sample.
+                assert!(tier_report.root_offsets_applied <= tier_report.rendered_strands);
             } else {
                 assert_eq!(tier_report.hair_offsets_applied, 0);
                 assert_eq!(tier_report.root_offsets_applied, 0);
