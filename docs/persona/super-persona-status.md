@@ -1,8 +1,8 @@
 # Super Persona status
 
-**Snapshot:** 2026-12-22 **01:44 CST**, round-53 status refresh (after round53
-G7 re-audit: still FAIL2 PASS/2FAIL; round52 G7-2 groom ladder and G7-3
-selection/export are recorded; G6 2/4,G5 1/4). [super-persona.md](super-persona.md) is the target specification;
+**Snapshot:** 2026-12-22 **01:48 CST**, round-54 status refresh (after round53
+G7-3 Studio-visible undo proof; G7 remains FAIL2 PASS/2FAIL pending OSC/LOD;
+G6 2/4,G5 1/4). [super-persona.md](super-persona.md) is the target specification;
 [super-persona-gap-audit.md](super-persona-gap-audit.md) is the gap register.
 Counts are reported evidence; this docs-only refresh did not re-run suites.
 Gate receipts were not modified. “Verified” is component evidence, not a
@@ -43,7 +43,17 @@ mesh/impostor/billboard/cull,cloth/tissue/skin draws shared,no GPU no-gap
 proof. G7-3 harness: **36 tools**,optional path defaults to persisted selection,
 attach remembers character_document_path,new real staged
 `super_persona_export_revision_package`;stale expected_revision rejected.
-Round53 cross-surface probe(2 passed) proves MCP selected-default edit visible+undoable in Studio (rev2→undo rev3→redo rev4). Still FAIL: no SuperPersona OSC bridge;no release-approval surface. **G7 remains round53 FAIL2 PASS/2FAIL.**
+Round53 cross-surface probe(2 passed) proves MCP selected-default edit visible+undoable in Studio (rev2→undo rev3→redo rev4). **Round53 undo report:** [g7-3-studio-undo-round53.md](g7-3-studio-undo-round53.md)
+adds `PersonaStudioPanel::reload_super_persona_project()` + **Reload from disk**
+button;dedicated `g7_3_studio_undo_agent_edit` test **1 passed**:
+MCP selected-default set_title rev1→rev2,stale rev1 rejected,Studio stale
+session does not overwrite,reload reads rev2,Studio undo rev3 restores prior
+title,redo→rev4,get_selection snapshot stays rev1,reselect rev3 succeeds.
+Also g7_scene_reload_integrity1 passed;super_persona_session19;persona_studio42
+passed/3 ignored;harness super_persona24. Still FAIL: no SuperPersona OSC
+bridge;selection remains a snapshot;reload is explicit,not automatic;no
+publish-release semantic change. **G7 remains FAIL2 PASS/2FAIL pending OSC/LOD;
+no candidate/no G8.**
 
 **Round-49 post-audit (no gate change):** G6-1 has a 3-view×4-state **PARTIAL**
 matrix from the existing preview path (12 cells,12-state changes verified) but
@@ -175,9 +185,30 @@ separate);G7-3 remains FAIL in round53 re-audit. **Round53 addendum:** new
 now proves MCP default-target edit rev2 is visible in a fresh
 `SuperPersonaSession` on the same saved ledger, Studio undo rev3 restores the
 pre-edit title, redo rev4 restores the MCP edit, and MCP sees rev4 with stale
-rev1 rejected; no parallel state. This closes the Studio-visible undo gap but
-no SuperPersona OSC endpoint exists, so G7-3 still needs a re-audit and is not
-claimed PASS.
+rev1 rejected; no parallel state. **Round53 dedicated undo report:**
+[g7-3-studio-undo-round53.md](g7-3-studio-undo-round53.md) adds
+`PersonaStudioPanel::reload_super_persona_project()` and a **Reload from disk**
+button;test `g7_3_studio_undo_agent_edit` **1 passed**:
+selected-default MCP set_title rev1→rev2,stale rev1 rejected,Studio stale
+session does not overwrite,reload rev2,Studio undo rev3 restores title,redo
+rev4;get_selection snapshot stays rev1,reselect rev3 succeeds;also
+g7_scene_reload_integrity1;super_persona_session19;persona_studio42/3
+ignored;harness24. This closes the Studio-visible undo gap;still no
+SuperPersona OSC bridge or automatic reload,selection snapshot/release
+semantics unchanged. Round53 re-audit still FAILs G7-3 and it is not PASS.
+**Round54 addendum — last named G7-3 blocker implemented:**
+`crates/foreplay-harness/src/super_persona_osc.rs` adds
+`SuperPersonaOscEndpoint::bind_loopback(port)` and
+`recv_and_apply(&SuperPersonaMcp)`. Protocol: typed OSC
+`/super_persona/<selection_token>/set_title` (`,is` int32 expected_revision +
+string title) or `/super_persona/<selection_token>/undo` (`,i` int32
+expected_revision); `selection_token` from select/get_selection is a digest of
+the full persistent selection snapshot. The endpoint keeps no state and calls
+the same dispatch/SuperPersonaProgram CAS path. Real UDP loopback test:
+set_title rev1→2 receipt → show, stale rev1 reject with unchanged bytes,
+reselect new token, old-token reject, OSC undo rev2→3 + reopen. Harness
+super_persona **25 passed**; full harness **110 passed/1 ignored**. No G7
+re-audit receipt was produced; G7-3 now awaits formal re-audit.
 
 ## Round-48 G6-2 material digest + FPPERS01 (implementation; G6-2 still FAIL)
 
@@ -432,6 +463,8 @@ face_refinement13 passed. **No G4-4 pass;G4 remains3/4.**
 | round52 default target + export | **36 harness tools** =30 command +6; optional path defaults to persisted selection; real staged `export_revision_package` | harness super_persona **24 passed**; full harness **109 passed/1 ignored**; round53 G7-3 still FAIL:no SuperPersona OSC;Studio undo proof2 passed after round53 cross-surface probe |
 | round52 G7-2 groom LOD | **VERIFIED component;G7-2 still FAIL** | Hero full→Near1/2→Crowd1/4→Impostor0;16→8→4→0→16 segments;even sampling;module28 passed/0 failed/1 ignored;no alternate mesh/cloth/cost beyond groom/no GPU gap proof |
 | round53 Studio undo proof | **VERIFIED component;G7-3 still not PASS** | `foreplay-editor --test g2_cross_surface_probe`: **2 passed**; MCP selected-default title rev2 → Studio undo rev3 → redo rev4; same ledger/selection; no SuperPersona OSC endpoint |
+| round53 dedicated undo report | **VERIFIED component;G7-3 still not PASS** | [g7-3-studio-undo-round53.md](g7-3-studio-undo-round53.md):reload_super_persona_project+Reload from disk button;dedicated g7_3_studio_undo_agent_edit **1 passed**;reload rev2,undo rev3,redo rev4;g7_scene_reload_integrity1;session19;studio42/3ignored;harness24;no OSC/automatic reload |
+| round54 SuperPersona OSC endpoint | **VERIFIED component; G7-3 awaits re-audit** | `foreplay-harness --lib super_persona_osc`: UDP loopback set_title rev1→2 receipt/show, stale rev1 reject, reselect/new token, old-token reject, OSC undo rev2→3 + reopen; harness super_persona **25 passed**; full harness **110 passed/1 ignored** |
 
 The one ignored super-persona test is fixture-gated Humanoit handoff. No full
 all-targets run. G0 snapshot counts remain persona all-targets274/0/7
@@ -464,8 +497,9 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
 2. **G7 at FAIL 2 PASS /2 FAIL (round53 receipt):G7-1/G7-4 PASS;G7-2/G7-3
    FAIL;no candidate;no G8.** Round52 G7-2 emits per-tier groom segments
    16→8→4→0→16 but still no body/skin/cloth/impostor LOD/GPU gap proof;G7-3 now
-   has selection-default+staged export(36 tools) but still no SuperPersona OSC
-   or Studio-visible undo. G6 remains last audited round49 at2/4.
+   has selection-default+staged export(36 tools) and round53 dedicated
+   Studio-visible undo proof(g7_3_studio_undo_agent_edit1 passed;cross-surface2)
+   but still no SuperPersona OSC. G6 remains last audited round49 at2/4.
 3. **G5-1 PASS;G5-2/G5-3/G5-4 remain FAIL.** Round46 persisted LOD verified,
    5 poses×2LOD×3views where available;round48 clip:wardrobe adds front/profile/
    studio,front hair unchanged;captures include static cloth geometry;still no
@@ -486,6 +520,12 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
 
 ## Stale claims still in other docs (not rewritten here)
 
+- g7-3-studio-undo-round53.md header still says G7 remains round-51 FAIL2/4
+  and no gate re-audit occurred;round53 receipt supersedes it:still FAIL2/4,
+  G7-3 FAIL for missing SuperPersona OSC.
+- Pre-round54 G7-3 text says no Studio-visible undo proof;round53 dedicated
+  undo report reload/undo test1 passed + cross-surface2;still no SuperPersona
+  OSC,reload explicit;G7 remains2/4 pending OSC/LOD.
 - Pre-round53 G7 text says round51 receipt is last;round53 re-audit now exists:
   still FAIL2 PASS/2FAIL onHEADad21f078…/digest38a028a9… at07:41:59Z (5,309
   files/937,495,549 B);G7-1/G7-4 PASS,G7-2/G7-3 FAIL;no candidate/no G8.

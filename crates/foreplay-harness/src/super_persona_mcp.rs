@@ -109,6 +109,18 @@ impl SuperPersonaSelection {
     }
 }
 
+/// Deterministic 128-bit target token for a persisted selection snapshot.
+/// It covers every selection field (project path/id/revision/title, document
+/// revision, source receipt and optional document path), so reselecting after
+/// a project change yields a different OSC address target.
+#[must_use]
+pub fn selection_target_token(selection: &SuperPersonaSelection) -> String {
+    let bytes = serde_json::to_vec(selection)
+        .expect("SuperPersonaSelection JSON serialization is infallible");
+    let digest = super_persona::ControlTake::sha256(&bytes);
+    format!("sp1-{}", &digest[..32])
+}
+
 const METHODS: [&str; 36] = [
     "super_persona_show",
     "super_persona_set_title",
@@ -281,7 +293,10 @@ impl SuperPersonaMcp {
         Ok(destination)
     }
 
-    fn load_selection(&self, method: &str) -> Result<Option<SuperPersonaSelection>, String> {
+    pub(crate) fn load_selection(
+        &self,
+        method: &str,
+    ) -> Result<Option<SuperPersonaSelection>, String> {
         let Some(path) = &self.selection_state_path else {
             return Ok(self.selection.borrow().clone());
         };
@@ -2430,19 +2445,23 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
             )
             .map_err(|error| format!("{method}: {error}"))?;
             state.persist_selection(method, Some(selection.clone()))?;
+            let selection_token = selection_target_token(&selection);
             Ok(json!({
                 "success": true,
                 "selection": selection,
+                "selection_token": selection_token,
                 "persisted": state.selection_state_path.is_some(),
             }))
         }
         "super_persona_get_selection" => {
             allow_keys(method, object, &[])?;
             let selection = state.load_selection(method)?;
+            let selection_token = selection.as_ref().map(selection_target_token);
             Ok(json!({
                 "success": true,
                 "selected": selection.is_some(),
                 "selection": selection,
+                "selection_token": selection_token,
             }))
         }
         "super_persona_clear_selection" => {
@@ -2453,6 +2472,7 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 "success": true,
                 "cleared": previous.is_some(),
                 "selection": null,
+                "selection_token": null,
             }))
         }
         "super_persona_undo" => {

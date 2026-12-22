@@ -66,3 +66,10 @@ Round53 evidence is checked-in docs/tests at HEAD `ad21f078` (includes round52
 28 passed and harness selection/export test. G6 remains FAIL 2/4; no G7
 candidate; no G8.
 Digest: [G7-scene-player-agent-r53-tree-digest.txt](logs/G7-scene-player-agent-r53-tree-digest.txt).
+
+**Round 54 note (uncommitted, not re-audited):** `docs/persona/research/g7-2-lod-tier-preview-round54.md`
+adds 4-tier (groom-budget) captures via the Studio preview: Hero 68,005 →
+Near 34,002 → Crowd 17,001 → Impostor 0; segments 6,094,372 → 3,047,218 →
+1,523,620 → 0 (50/25/0 %). Pixel parity: mask IoU vs Hero 0.904/0.818/0 and
+outside-hero-hair pixel changes max 4 levels (>10: 0). Hair silhouette changes
+measurably; no alternate body/skin/cloth/impostor LOD; G7-2 remains FAIL.

@@ -928,10 +928,11 @@ or character_document is already embedded in the project.
   method-only `export_character_document` is not a command variant, and an
   arbitrary-command passthrough remains unavailable.
 - The legacy sandbox OSC transport in `foreplay-editor`
-  (`persona_live_protocol.rs` / `worldcraft/persona_live.rs`) exists
-  separately (UDP 17470 with target/revision-token commands); this harness
-  `super_persona_*` surface does not implement a new OSC endpoint and does
-  not share its selected-person token state with the selection tools above.
+  (`persona_live_protocol.rs` / `worldcraft/persona_live.rs`) remains a
+  separate legacy surface (UDP 17470). The new harness `super_persona_osc`
+  endpoint below is distinct: it uses the SuperPersona selection token and
+  only exposes `set_title` and `undo` (no general super_persona command OSC
+  bridge, no legacy selected-person token sharing).
 
 - Round 53 Studio-visible undo proof: an MCP edit made on the persisted
   selection (path omitted) is observed by an already-open Studio session as a
@@ -947,6 +948,52 @@ or character_document is already embedded in the project.
 - Path checks are canonicalize-then-use (no directory-handle ownership), so a
   hostile local writer racing between resolution and save is outside the
   guarantee; roots should be directories controlled by the user/harness.
+
+## SuperPersona OSC endpoint (round 54)
+
+[`super_persona_osc.rs`](../../crates/foreplay-harness/src/super_persona_osc.rs)
+adds a minimal UDP loopback OSC transport for the same shared facade and
+selection state. `SuperPersonaOscEndpoint::bind_loopback(port)` binds
+`127.0.0.1:<port>` (0 = ephemeral; `local_addr()` reports it); the endpoint
+owns only a `UdpSocket`. `recv_and_apply(&SuperPersonaMcp)` waits for one
+datagram and calls `dispatch` against the same selection snapshot and
+`SuperPersonaProgram` CAS/open/apply/save path as JSON-RPC/MCP. No endpoint,
+thread or token keeps a second program or selection.
+
+Wire protocol (one typed OSC 1.0 message per UDP datagram; bundles rejected):
+
+- `/super_persona/<target_token>/set_title` — arguments `,is`: int32
+  `expected_revision`, string `title`.
+- `/super_persona/<target_token>/undo` — arguments `,i`: int32
+  `expected_revision`.
+
+`target_token` is returned as `selection_token` by
+`super_persona_select_character` and `super_persona_get_selection` (and is
+`null` when cleared): `sp1-` plus the first 128 bits of the SHA-256 of the
+compact canonical `SuperPersonaSelection` JSON. It covers project path/id/
+revision/title, document revision, source receipt and optional document path;
+reselecting after a revision/project change yields a new token. The endpoint
+also requires a typed `expected_revision` argument: stale revisions reject
+through the same `super_persona_set_title` / `super_persona_undo` dispatcher
+(`stale revision: expected <n>, actual <m>`), a wrong/old token rejects before
+dispatch, and no selection is a clear error. A stale/denied request leaves
+project bytes unchanged.
+
+Success returns the canonical dispatcher outcome (including the real
+`CommitReceipt` and `ProgramSummary`) plus `transport: "osc"`,
+`target_token`, and `osc_command`. Helpers:
+`encode_super_persona_set_title`, `encode_super_persona_undo`,
+`decode_super_persona_osc_packet`, `dispatch_super_persona_osc_packet`;
+one datagram is bounded at 65,535 bytes, OSC argument tags `i/f/d/s/b` are
+decoded with strict bounds/padding, and commands accept exact argument shapes.
+
+The UDP loopback test binds an ephemeral loopback port, sends real encoded
+datagrams through a `UdpSocket`, applies `set_title` at the selected revision
+(rev1→2), shows rev2 via the selected default target, rejects a stale
+`expected_revision` 1 with unchanged bytes, reselects at rev2 to obtain a new
+token and rejects the old token, then performs OSC `undo` at rev2→3 and
+reopens the project at the restored title. Run:
+`cargo test --offline --locked -p foreplay-harness --lib super_persona_osc`.
 
 ## Tests
 
@@ -1006,6 +1053,12 @@ or character_document is already embedded in the project.
   command tools, sets/validates/clears an animation clip, rejects invalid
   topology, sets an identity sculpt, submits a provider job via MCP
   `tools/call`, and verifies saved/undo state at revisions 5 and 6.
+- `crates/foreplay-harness/src/super_persona_osc.rs`
+  `super_persona_osc_set_title_undo_loopback_roundtrip`: real UDP loopback
+  OSC set_title with selected token → rev2 receipt → MCP show, stale rev1
+  rejection with unchanged bytes, reselect new token, old-token rejection,
+  OSC undo rev2→3, and reopened restored title. `--lib super_persona` →
+  **25 passed**; full harness → **110 passed/1 ignored**.
 - `crates/foreplay-editor/tests/g2_cross_surface_probe.rs`
   `mcp_selected_default_edit_is_visible_and_undoable_in_studio_session`:
   applies an MCP title edit through the selected default target (rev2), opens

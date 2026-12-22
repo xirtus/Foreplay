@@ -1046,6 +1046,7 @@ impl ShoreBed {
             1.0
         };
         let mut placed = 0.0_f64;
+        let mut remaining = budget_m3;
         let mut cells = 0_u32;
         let mut peak = 0.0_f32;
         for row in z0..=z1 {
@@ -1063,10 +1064,19 @@ impl ShoreBed {
                     continue;
                 }
                 let add = peak_m * (1.0 - r2).powi(2) * scale;
-                let take = add.min((MAX_FILL_M - self.delta[index]).max(0.0));
-                if take > 0.0 {
+                let headroom = (MAX_FILL_M - self.delta[index]).max(0.0);
+                let mut take = add.min(headroom).min((remaining / area) as f32);
+                // f32 rounding can push the last cell a hair past the f64
+                // budget; step one ULP down until it fits exactly.
+                let mut used = f64::from(take) * area;
+                if used > remaining && take > 0.0 {
+                    take = f32::from_bits(take.to_bits().saturating_sub(1));
+                    used = f64::from(take) * area;
+                }
+                if take > 0.0 && used <= remaining {
                     self.delta[index] += take;
-                    placed += f64::from(take) * area;
+                    placed += used;
+                    remaining -= used;
                     cells += 1;
                     peak = peak.max(take);
                 }
@@ -1222,6 +1232,7 @@ impl ShoreBed {
             1.0
         };
         let mut placed = 0.0_f64;
+        let mut remaining = budget_m3;
         let mut cells = 0_u32;
         let mut peak = 0.0_f32;
         for row in z0..=z1 {
@@ -1240,13 +1251,20 @@ impl ShoreBed {
                 }
                 let v = across / half_w;
                 let add = height_m * (1.0 - v * v).powi(2) * scale;
-                let take = add.min((MAX_FILL_M - self.delta[index]).max(0.0));
-                if take > 0.0 {
+                let headroom = (MAX_FILL_M - self.delta[index]).max(0.0);
+                let mut take = add.min(headroom).min((remaining / area) as f32);
+                let mut used = f64::from(take) * area;
+                if used > remaining && take > 0.0 {
+                    take = f32::from_bits(take.to_bits().saturating_sub(1));
+                    used = f64::from(take) * area;
+                }
+                if take > 0.0 && used <= remaining {
                     self.delta[index] += take;
                     self.packing[index] = self
                         .packing[index]
                         .max((0.25 + 0.45 * wetness).clamp(0.0, 1.0));
-                    placed += f64::from(take) * area;
+                    placed += used;
+                    remaining -= used;
                     cells += 1;
                     peak = peak.max(take);
                 }

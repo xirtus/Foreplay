@@ -46,6 +46,8 @@ super-persona = { path = "../super-persona", features = ["provider-http"] }
 super-persona = { path = "../super-persona", features = ["provider-http-test-support"] }
 # Wave D G3b tessera_main_view_capture example: file digests.
 sha2 = "0.10"
+# Wave I G3o eframe_screenshot_probe example: eframe/egui-wgpu screenshot diagnostics.
+log = "0.4"
 
 [lints]
 workspace = true

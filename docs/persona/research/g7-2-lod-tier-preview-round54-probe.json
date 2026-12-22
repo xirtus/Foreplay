@@ -1,0 +1,69 @@
+{
+  "schema": "foreplay.persona.g7-2-lod-tier-preview/1",
+  "round": 54,
+  "status": "partial G7-2; G7-2 still FAIL",
+  "captures": "port_mounts/persona-g7-2-lod-tiers-round54/",
+  "tiers": {
+    "hero": {
+      "budget": 68005,
+      "segments": 6094372,
+      "bytes": 585059712,
+      "preview_capture_ms": 2724.8,
+      "sha256": "d21635aad7a084a12ad2979f8205e03c2f7e4457514bfcb00e9016501a2a9923",
+      "mask_px": 35362,
+      "iou_vs_hero": 1.0,
+      "symdiff_vs_hero": 0
+    },
+    "near": {
+      "budget": 34002,
+      "segments": 3047218,
+      "bytes": 292532928,
+      "preview_capture_ms": 2496.9,
+      "sha256": "537b404ee4b1ccb639dcf83f895b06b826f275389348a154c13e651b5ea925a5",
+      "mask_px": 32006,
+      "iou_vs_hero": 0.9040189927081567,
+      "symdiff_vs_hero": 3396,
+      "changed_px_vs_hero": 35317,
+      "outside_hero_hair_any": 1213,
+      "outside_hero_hair_gt2": 5,
+      "outside_hero_hair_gt10": 0,
+      "outside_max_level": 4
+    },
+    "crowd": {
+      "budget": 17001,
+      "segments": 1523620,
+      "bytes": 146267520,
+      "preview_capture_ms": 2153.0,
+      "sha256": "0232357b83090e0b118bfbd20b9494ad554f72ab33c55255741cf943c0c67aef",
+      "mask_px": 28949,
+      "iou_vs_hero": 0.817876021143681,
+      "symdiff_vs_hero": 6443,
+      "changed_px_vs_hero": 36407,
+      "outside_hero_hair_any": 1523,
+      "outside_hero_hair_gt2": 5,
+      "outside_hero_hair_gt10": 0,
+      "outside_max_level": 4
+    },
+    "impostor": {
+      "budget": 0,
+      "segments": 0,
+      "bytes": 0,
+      "preview_capture_ms": 667.7,
+      "sha256": "0b0e15a4501c64aa0f1841b92993a8ba869444017038583cdfed64ab8a1867a4",
+      "mask_px": 0,
+      "iou_vs_hero": 0.0,
+      "symdiff_vs_hero": 35362,
+      "changed_px_vs_hero": 37207,
+      "outside_hero_hair_any": 1845,
+      "outside_hero_hair_gt2": 0,
+      "outside_hero_hair_gt10": 0,
+      "outside_max_level": 2
+    }
+  },
+  "cost_note": "single-shot Preview capture timings; deterministic segment/byte ratios 100/50/25/0% are the real cost proof; only groom pass is removed at Impostor; other draws shared",
+  "gaps": [
+    "no alternate body/skin/cloth LOD or impostor proxy/cull",
+    "hair silhouette changes: Near IoU .904, Crowd .818, Impostor no hair; no no-visible-gap acceptance",
+    "no predeclared tolerance; no repeated benchmark; no identity metric"
+  ]
+}

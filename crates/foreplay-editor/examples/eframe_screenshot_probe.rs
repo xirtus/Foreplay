@@ -9,6 +9,30 @@
 
 use eframe::egui;
 
+struct ProbeLogger;
+
+impl log::Log for ProbeLogger {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.level() <= log::Level::Trace
+            && (metadata.target().starts_with("eframe") || metadata.target().starts_with("egui_wgpu"))
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            eprintln!(
+                "LOG [{}] {}: {}",
+                record.level(),
+                record.target(),
+                record.args()
+            );
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+static PROBE_LOGGER: ProbeLogger = ProbeLogger;
+
 struct ProbeApp {
     frames: u64,
     requested_at: Option<u64>,
@@ -76,6 +100,8 @@ impl eframe::App for ProbeApp {
 }
 
 fn main() -> eframe::Result {
+    let _ = log::set_logger(&PROBE_LOGGER);
+    log::set_max_level(log::LevelFilter::Trace);
     eframe::run_native(
         "eframe screenshot probe",
         eframe::NativeOptions::default(),

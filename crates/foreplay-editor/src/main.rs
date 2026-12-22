@@ -206,6 +206,16 @@ struct WindowCaptureOutcome {
     message: String,
 }
 
+/// Counts `wgpu::CurrentSurfaceTexture` outcomes reported to eframe's
+/// `WgpuConfiguration::on_surface_status` callback in the real window. The callback is only
+/// called for non-success outcomes (`Occluded`, `Outdated`, `Lost`, …).
+#[derive(Default)]
+struct SurfaceStatusTally {
+    occluded: u64,
+    other: u64,
+    last: Option<String>,
+}
+
 /// Counters/facts read once per presented editor frame from the resident viewport state and the
 /// installed eframe host render state.
 #[derive(Clone)]
@@ -401,6 +411,7 @@ struct WindowProbeApp {
     inner: ForeplayEditorApp,
     capture: Option<WindowCaptureConfig>,
     outcome: Arc<std::sync::Mutex<Option<WindowCaptureOutcome>>>,
+    surface_status: Arc<std::sync::Mutex<SurfaceStatusTally>>,
     started: std::time::Instant,
     ui_passes: u64,
     logic_calls: u64,
@@ -424,11 +435,13 @@ impl WindowProbeApp {
         inner: ForeplayEditorApp,
         capture: Option<WindowCaptureConfig>,
         outcome: Arc<std::sync::Mutex<Option<WindowCaptureOutcome>>>,
+        surface_status: Arc<std::sync::Mutex<SurfaceStatusTally>>,
     ) -> Self {
         Self {
             inner,
             capture,
             outcome,
+            surface_status,
             started: std::time::Instant::now(),
             ui_passes: 0,
             logic_calls: 0,
@@ -482,6 +495,15 @@ impl WindowProbeApp {
         snapshot: &WindowHostSnapshot,
         cfg: &WindowCaptureConfig,
     ) -> serde_json::Value {
+        let surface_status = self
+            .surface_status
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let surface_status_json = serde_json::json!({
+            "acquire_occluded_calls": surface_status.occluded,
+            "acquire_other_status_calls": surface_status.other,
+            "last_non_success_status": surface_status.last,
+        });
         let host_same = snapshot.instance_same
             && snapshot.adapter_same
             && snapshot.device_same
@@ -523,6 +545,7 @@ impl WindowProbeApp {
                 "requested_snapshot_present": self.requested_snapshot.is_some(),
                 "screenshot_method": "egui::ViewportCommand::Screenshot -> eframe/egui-wgpu captures the window's rendered swapchain texture (output_frame.texture, after the egui render pass, before queue.present) and returns it as egui::Event::Screenshot { image: Arc<ColorImage> } on a later frame",
                 "os_screen_recording_used": false,
+                "surface_status": surface_status_json,
             },
             "handoff": {
                 "setup_kind": "Existing",
@@ -821,6 +844,9 @@ impl WindowProbeApp {
                     snapshot.zero_copy_present_frames
                 ),
             );
+            // The Close command is delivered on the next frame: keep repainting so the window
+            // actually closes after a timeout.
+            ctx.request_repaint();
             return;
         }
         if let Some(close_at) = self.close_at
@@ -830,9 +856,9 @@ impl WindowProbeApp {
             self.close_sent = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        if !self.close_sent {
-            ctx.request_repaint();
-        }
+        // Keep frames coming even after Close was sent: the Close command is only delivered on
+        // the next frame, and stopping repaints here would leave the window open forever.
+        ctx.request_repaint();
     }
 }
 
@@ -879,9 +905,7 @@ impl eframe::App for WindowProbeApp {
                 self.close_sent = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            if !self.close_sent {
-                ctx.request_repaint();
-            }
+            ctx.request_repaint();
         }
     }
 
@@ -1402,15 +1426,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // renderer then shares the wgpu device that owns the Tessera VisBuf bridge texture, so
         // the viewport can present it zero-copy (`install_tessera_egui_wgpu_host` below).
         // Without this eframe creates a second device and Tessera only has the CPU copy route.
-        if let Some(wgpu_config) = app.render_device.as_ref().and_then(
+        let surface_status: Arc<std::sync::Mutex<SurfaceStatusTally>> =
+            Arc::new(std::sync::Mutex::new(SurfaceStatusTally::default()));
+        if let Some(mut wgpu_config) = app.render_device.as_ref().and_then(
             foreplay_editor::tessera_eframe_host::existing_device_wgpu_configuration,
         ) {
+            // Wave I G3o: observe the swapchain acquire outcome in the real window (the default
+            // egui-wgpu callback is called only for non-Success outcomes; Occluded means it skips
+            // the paint/present for that frame). We tally it and delegate to the default action.
+            let base_status = Arc::clone(&wgpu_config.on_surface_status);
+            let tally = Arc::clone(&surface_status);
+            wgpu_config.on_surface_status = Arc::new(move |status| {
+                let mut guard = tally
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let first = match status {
+                    eframe::wgpu::CurrentSurfaceTexture::Occluded => {
+                        guard.occluded += 1;
+                        guard.occluded == 1
+                    }
+                    _ => {
+                        guard.other += 1;
+                        guard.other == 1
+                    }
+                };
+                guard.last = Some(format!("{status:?}"));
+                drop(guard);
+                if first {
+                    eprintln!(
+                        "eframe surface acquire non-success status: {status:?} (egui-wgpu default handling uses its SurfaceErrorAction)"
+                    );
+                }
+                base_status(status)
+            });
             native_options.wgpu_options = wgpu_config;
         }
         let window_capture_outcome: Arc<std::sync::Mutex<Option<WindowCaptureOutcome>>> =
             Arc::new(std::sync::Mutex::new(None));
         let window_capture_for_closure = window_capture.clone();
         let outcome_for_closure = Arc::clone(&window_capture_outcome);
+        let surface_status_for_closure = Arc::clone(&surface_status);
 
         eframe::run_native(
             window_title,
@@ -1441,6 +1496,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app,
                     window_capture_for_closure,
                     outcome_for_closure,
+                    surface_status_for_closure,
                 )))
             }),
         )?;

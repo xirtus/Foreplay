@@ -1897,6 +1897,7 @@ dependencies = [
  "foreplay-threejs",
  "gltf",
  "image",
+ "log",
  "pollster",
  "serde",
  "serde_json",
