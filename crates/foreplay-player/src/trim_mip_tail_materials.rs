@@ -40,8 +40,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use foreplay_ir::trim_mip_tail::{
-    TrimMipTailArtifact, TrimMipTailError, TrimMipTailLevel, TrimMipTailManifest, TrimMipTailRegion,
-    TrimMipTailValidationReport,
+    TrimMipTailArtifact, TrimMipTailError, TrimMipTailLevel, TrimMipTailManifest,
+    TrimMipTailRegion, TrimMipTailValidationReport,
 };
 use foreplay_ir::trim_sheet::TrimSheetSpec;
 use foreplay_render::{ImportedImage, ImportedPbrTextures};
@@ -208,13 +208,20 @@ fn read_verified_artifact(
     if digest != artifact.sha256 {
         return Err(artifact_error(
             &artifact.path,
-            format!("sha256 mismatch (manifest {}, file {digest})", artifact.sha256),
+            format!(
+                "sha256 mismatch (manifest {}, file {digest})",
+                artifact.sha256
+            ),
         ));
     }
     let (width, height) = image::image_dimensions(&full_path).map_err(|error| {
         artifact_error(
             &artifact.path,
-            format!("{} mip {}: PNG header not readable: {error}", role.key(), level.level),
+            format!(
+                "{} mip {}: PNG header not readable: {error}",
+                role.key(),
+                level.level
+            ),
         )
     })?;
     if width != level.width || height != level.height {
@@ -243,7 +250,11 @@ fn decode_level_payload(
     let image = image::load_from_memory(bytes).map_err(|error| {
         artifact_error(
             &artifact.path,
-            format!("{} mip {}: PNG decode failed: {error}", role.key(), level.level),
+            format!(
+                "{} mip {}: PNG decode failed: {error}",
+                role.key(),
+                level.level
+            ),
         )
     })?;
     let (width, height) = image.dimensions();
@@ -323,18 +334,19 @@ fn channel_image(
     role: MapRole,
     levels: &[DecodedLevel],
 ) -> Result<ImportedImage, TrimMipTailMaterialError> {
-    let base = levels.first().ok_or_else(|| {
-        TrimMipTailMaterialError::Artifact {
+    let base = levels
+        .first()
+        .ok_or_else(|| TrimMipTailMaterialError::Artifact {
             path: format!("{region_id}/{}", role.key()),
             reason: "channel has no level-0 payload".to_string(),
-        }
-    })?;
-    let image = ImportedImage::new(base.width, base.height, base.rgba.clone()).ok_or_else(|| {
-        TrimMipTailMaterialError::Artifact {
-            path: format!("{region_id}/{}", role.key()),
-            reason: "ImportedImage rejected the level-0 payload".to_string(),
-        }
-    })?;
+        })?;
+    let image =
+        ImportedImage::new(base.width, base.height, base.rgba.clone()).ok_or_else(|| {
+            TrimMipTailMaterialError::Artifact {
+                path: format!("{region_id}/{}", role.key()),
+                reason: "ImportedImage rejected the level-0 payload".to_string(),
+            }
+        })?;
     let mip_levels: Vec<Vec<u8>> = levels[1..].iter().map(|level| level.rgba.clone()).collect();
     image
         .with_mip_levels(mip_levels)
@@ -374,12 +386,13 @@ fn build_region_material(
         }
     }
 
-    let base = region.levels.first().ok_or_else(|| {
-        TrimMipTailMaterialError::Artifact {
+    let base = region
+        .levels
+        .first()
+        .ok_or_else(|| TrimMipTailMaterialError::Artifact {
             path: region.region_id.clone(),
             reason: "region has no levels".to_string(),
-        }
-    })?;
+        })?;
 
     let maps = ImportedPbrTextures {
         albedo: Some(channel_image(&region.region_id, MapRole::Albedo, &albedo)?),
@@ -388,7 +401,11 @@ fn build_region_material(
             MapRole::NormalFromHeight,
             &normal_from_height,
         )?),
-        roughness: Some(channel_image(&region.region_id, MapRole::Roughness, &roughness)?),
+        roughness: Some(channel_image(
+            &region.region_id,
+            MapRole::Roughness,
+            &roughness,
+        )?),
         ambient_occlusion: Some(channel_image(&region.region_id, MapRole::Ao, &ao)?),
         uv_sampler: Some(region_sampler(region.wrap_u, region.wrap_v)),
     };
@@ -437,11 +454,12 @@ impl TrimMipTailMaterialSet {
         spec: Option<&TrimSheetSpec>,
     ) -> Result<Self, TrimMipTailMaterialError> {
         let bytes = read_file(manifest_path)?;
-        let manifest: TrimMipTailManifest =
-            serde_json::from_slice(&bytes).map_err(|source| TrimMipTailMaterialError::Manifest {
+        let manifest: TrimMipTailManifest = serde_json::from_slice(&bytes).map_err(|source| {
+            TrimMipTailMaterialError::Manifest {
                 path: manifest_path.to_path_buf(),
                 source,
-            })?;
+            }
+        })?;
         let manifest_dir = manifest_path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -587,13 +605,15 @@ mod tests {
     fn committed_contract_loads_into_cached_materials_for_all_regions() {
         let manifest_path = committed_manifest_path();
         let spec = committed_spec();
-        let set =
-            TrimMipTailMaterialSet::load(&manifest_path, Some(&spec)).expect("committed contract loads");
+        let set = TrimMipTailMaterialSet::load(&manifest_path, Some(&spec))
+            .expect("committed contract loads");
         assert_eq!(set.len(), 12);
         assert_eq!(set.verification().files_checked, 336);
         assert_eq!(set.verification().dimension_checks, 336);
         assert_eq!(set.verification().total_bytes, 32_290_254);
-        let report = set.validation_report().expect("spec-bound validation report");
+        let report = set
+            .validation_report()
+            .expect("spec-bound validation report");
         assert_eq!(report.region_count, 12);
         assert_eq!(report.level_count, 84);
         assert_eq!(report.artifact_count, 336);

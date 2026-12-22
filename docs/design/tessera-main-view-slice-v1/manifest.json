@@ -1,0 +1,180 @@
+{
+  "schema": "foreplay.tessera_main_view_slice.manifest.v1",
+  "date": "2026-12-21",
+  "mode": "ENGINE R&D / Track X / Wave D G3b",
+  "state": "editor_view_mode_and_app_view_capture_landed__TA_not_closed_T01_not_closed",
+  "authority": [
+    "../continuum-tessera-closure-board.md",
+    "../continuum-tessera-next-wave-brief.md"
+  ],
+  "chosen_view": {
+    "app": "foreplay-editor",
+    "view_mode": "ViewMode3D::TesseraVisBuf",
+    "view_mode_combo_label": "Tessera VisBuf (GPU compressed)",
+    "path": "tabs::viewport_3d::show -> draw_tessera_visbuf_viewport -> Viewport3dResidentState::render_tessera_visbuf_frame -> tessera_view::TesseraVisBufViewState::render_frame -> HardwareCompressedVisBufRenderer::render_and_composite",
+    "capture_method": "headless egui (one Context, app.render_ui per frame, whole editor UI rasterized offscreen with egui_wgpu); not a desktop window screenshot",
+    "zero_copy_egui_present": false,
+    "zero_copy_blocker": "editor WgpuRenderDevice != eframe egui-wgpu RenderState.device; ZeroCopyViewportBridge texture cannot be registered with egui, so the composed frame goes through the editor existing CPU egui::TextureHandle route"
+  },
+  "gate": {
+    "app_view_receipt": true,
+    "desktop_window_screenshot": false,
+    "zero_copy_egui_present": false,
+    "ta_closed": false,
+    "t01_closed": false
+  },
+  "artifacts": [
+    {
+      "file": "README.md",
+      "bytes": 16921,
+      "sha256": "e4b93229aede4fa51b142598dbdf01ced38168394936ec58e6ee2ad456b761d5",
+      "role": "slice document (chosen view path, measured result, readback truth, blockers)"
+    },
+    {
+      "file": "editor_ui_legacy_control.png",
+      "bytes": 632192,
+      "sha256": "6443c6ddfe1d856eda2fcda960bf42537731cab99ceb42b068678b2fe726d256",
+      "role": "whole editor UI (1440x900) with ViewMode3D::LitPbrAgx legacy control",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "editor_ui_tessera_visbuf.png",
+      "bytes": 848153,
+      "sha256": "48d4c42e6d91f59273fb29872d771aea32683b1294085cf57383e1413aa020c1",
+      "role": "whole editor UI (1440x900) offscreen egui capture, ViewMode3D::TesseraVisBuf showing the sphere",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "legacy_control.png",
+      "bytes": 66116,
+      "sha256": "f3724f10449236f7c4cdd7df37a6d9a699c8ff7add1b194ed6bedb87e569b4b0",
+      "role": "legacy UnifiedSceneRenderer control (512x300, same camera)",
+      "width": 512,
+      "height": 300
+    },
+    {
+      "file": "receipt.json",
+      "bytes": 10923,
+      "sha256": "d088f2450d7ffc38f741f7d9d805f11fca321ba9068774eeaf6ef021b24c5711",
+      "role": "authoritative receipt: adapter, dispatch, routing, coverage/depth, readback truth"
+    },
+    {
+      "file": "tessera_view.png",
+      "bytes": 95908,
+      "sha256": "4d079923e228d9e0123301993de44da5f2dce183eb1034064493b44ca663ee13",
+      "role": "raw Tessera VisBuf composed frame (512x300) shown by the editor",
+      "width": 512,
+      "height": 300
+    },
+    {
+      "file": "tests-lib-viewport.log",
+      "bytes": 9095,
+      "sha256": "fd2bb49c9d96aadc4b5d792cf6a6f288d8372e11ee4b338108783d3532446572",
+      "role": "existing editor lib viewport tests: wave3b_viewport_3d_pbr_gi_shaded_rendering + test_zerocopy_viewport_bridge_and_hardware_gpu_status (1+1 passed)"
+    },
+    {
+      "file": "tests-tessera_view.log",
+      "bytes": 5686,
+      "sha256": "d215038b3a6faf0ac67e76af3cb2ba3e46cc64acdb990507f8394247fa05b53c",
+      "role": "cargo test -p foreplay-editor --lib tessera_view -- --nocapture (3 passed)"
+    },
+    {
+      "file": "tests-viewport_3d.log",
+      "bytes": 4990,
+      "sha256": "7cc4672755b3c1562cc42f458c7e0f9881173d0f9034ad3d3f445972c55adec5",
+      "role": "cargo test -p foreplay-editor --lib tabs::viewport_3d::tests -- --nocapture (5 passed)"
+    },
+    {
+      "file": "visbuf_depth.png",
+      "bytes": 6650,
+      "sha256": "412023c7d677cb4aa4725372e23ad6dea41a0d34581da7b3a3a1297a481d426f",
+      "role": "depth visualisation from the verification-only snapshot",
+      "width": 512,
+      "height": 300
+    }
+  ],
+  "source_files": [
+    {
+      "path": "crates/foreplay-editor/src/tessera_view.rs",
+      "bytes": 27752,
+      "sha256": "e7940713d238530a4451e4b1b693f6124a8d14f49926dd1e0cd637530967948a"
+    },
+    {
+      "path": "crates/foreplay-editor/src/tabs/viewport_3d.rs",
+      "bytes": 114023,
+      "sha256": "eeabaccd2ec1d0b4c7d8a794c2bae3270255dc97afd64710fbe0fa6ebc9bac30"
+    },
+    {
+      "path": "crates/foreplay-editor/src/lib.rs",
+      "bytes": 99823,
+      "sha256": "09add00d74677f6fd1f5d9708a2f88a707bda32300055429d607d54df110dbe2"
+    },
+    {
+      "path": "crates/foreplay-editor/Cargo.toml",
+      "bytes": 2105,
+      "sha256": "dfecc3a935b0619784c35ba6b6c004bda89ed279853e9beb5483904190c591e6"
+    },
+    {
+      "path": "crates/foreplay-editor/examples/tessera_main_view_capture.rs",
+      "bytes": 34918,
+      "sha256": "0dd403031d267a152a1068f9e3c6b9829c8f99965193e16e084b0f35eb705d0f"
+    }
+  ],
+  "tests": {
+    "tessera_view": {
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-mainview-target cargo test -p foreplay-editor --lib tessera_view -- --nocapture",
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0,
+      "log": "tests-tessera_view.log"
+    },
+    "viewport_3d": {
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-mainview-target cargo test -p foreplay-editor --lib tabs::viewport_3d::tests -- --nocapture",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "log": "tests-viewport_3d.log",
+      "note": "includes the new tessera_visbuf_view_mode_renders_persistent_editor_view_frame and 4 pre-existing viewport_3d tests"
+    },
+    "existing_lib_viewport": {
+      "command": "cargo test -p foreplay-editor --lib tests::wave3b_viewport_3d_pbr_gi_shaded_rendering ; cargo test -p foreplay-editor --lib tests::test_zerocopy_viewport_bridge_and_hardware_gpu_status",
+      "passed": 2,
+      "failed": 0,
+      "log": "tests-lib-viewport.log"
+    }
+  },
+  "commands": [
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-mainview-target cargo check -p foreplay-editor --lib",
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-mainview-target cargo check -p foreplay-editor --example tessera_main_view_capture",
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-mainview-target cargo run -p foreplay-editor --example tessera_main_view_capture -- --out docs/design/tessera-main-view-slice-v1",
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-mainview-target cargo test -p foreplay-editor --lib tessera_view -- --nocapture",
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-mainview-target cargo test -p foreplay-editor --lib tabs::viewport_3d::tests -- --nocapture",
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-mainview-target cargo test -p foreplay-editor --lib tests::wave3b_viewport_3d_pbr_gi_shaded_rendering -- --nocapture",
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-mainview-target cargo test -p foreplay-editor --lib tests::test_zerocopy_viewport_bridge_and_hardware_gpu_status -- --nocapture"
+  ],
+  "measured": {
+    "adapter": "Apple M5 / Metal / IntegratedGpu",
+    "view": "512x300, 6 egui frames in one Context, 1 renderer build, 6 frames rendered",
+    "scene": "1 Sphere MeshInstance3D node: 168 tris, 504 source verts -> 2 clusters, 1 instance; 6684 B vs 26208 B (3.92x)",
+    "dispatch": "clear [2400,1,1], raster [2,1,1], finalize [1,1,1], shade [64,38,1], composite 3 vertices / 1 instance",
+    "routing": "sw_clusters 2, sw_triangles 168, hw_clusters 0, hw_triangles 0, culled 96, contested 13, sw_pixels_written 26767, overflow 0",
+    "coverage_vs_legacy": "visbuf 26754, legacy 25102, both 25007, only_visbuf 1747, only_legacy 95, mask_iou 0.931394",
+    "depth": "mean_abs 2.62793e-4, p95 9.08136e-4, max 5.29206e-3, pearson 0.984821",
+    "readback": "draw path staging 0 / map_async 0; presentation copy 1 staging + 1 map_async + 1 poll per displayed frame (6 total); 1 verification read_back_frame after loop; composite==output texture true"
+  },
+  "known_defects": [
+    "sphere capture mask IoU 0.9314 (Wave C beech was 0.99929): only_visbuf=1747, light fan-shaped region at sphere upper-left and dotted single-pixel holes in the visbuf frame; not diagnosed in this slice (hw_clusters_count=0), recorded as open defect; no T-A tolerance gate claimed"
+  ],
+  "limitations": [
+    "The frame is visible in the editor viewport's production ViewMode3D::TesseraVisBuf path, captured through headless egui frames (ctx.run_ui + egui_wgpu offscreen rasterization of the whole editor UI, the same pattern as examples/wc_capture.rs). No on-screen desktop window was opened or screenshotted.",
+    "NOT a GPU zero-copy egui present: the editor's WgpuRenderDevice is a separate wgpu device from eframe's egui-wgpu Renderer, so the ZeroCopyViewportBridge texture cannot be registered with egui and is read back to CPU for the egui::TextureHandle upload (one presentation copy per displayed frame, counted in readback.presentation_copy).",
+    "The T-A gate is NOT closed and T-01 is NOT closed: no DAG, no GPU culling, no streaming, no skinning, fixed 7-material procedural shade (no texture/normal/UV material binding), one fixed scene, no 1M-triangle gate, no second backend, no frame-time parity.",
+    "mode=2 (near-plane crossing / >120 px screen extent) triangles are appended to hw_cluster_queue and not rasterized by any pass; hw_clusters_count records that gap for this camera/scene.",
+    "The legacy control is the editor viewport's existing uncompressed UnifiedSceneRenderer path (Viewport3dResidentState::render_legacy_control_frame) at the same camera and dimensions; depth was compared after decoding the visbuf reverse-Z float-bit payload as ndc_z = 1 - f32::from_bits(depth_bits). Coverage/depth agreement is measured, not a formal T-A tolerance gate.",
+    "The verification snapshot (read_back_frame: allocates staging buffers, copies, maps, polls) is called once after the UI frame loop and is not part of the view-mode draw path.",
+    "The scene is one Polyamour primitive Sphere mesh node inserted with EditorCommand::InsertNode and the editor's default directional light; the shaded RGB differs from the legacy PBR control by design (fixed procedural visbuf shade vs UnifiedSceneRenderer PBR)."
+  ],
+  "manifest_note": "manifest.json itself is not listed in artifacts; its digest is published in the report/message"
+}

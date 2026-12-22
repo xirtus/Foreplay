@@ -600,3 +600,16 @@ The new closure goal dispatched six disjoint agents; full status with commands/m
 - **G7 dense truth v2:** area-weighted mean-normal truth flips height-regen normal p95 to PASS 4.66°; truth operator explicitly named; POM 24-layer RMS/max still fail; T3 absent.
 
 Lead verification: relief 4, mip-tail consumer 3, nanite_compressed_visbuf 4, gpu_particles_advanced tests 4 passed; REA validator+16 tests pass; evidence verifier hashes **486 files**. Remaining blockers are listed at the end of the closure board.
+
+## Post-closure remediation — Wave D
+
+Six Wave-D agents advanced the remaining integration and authoring gaps; details/metrics are on the [closure board](continuum-tessera-closure-board.md).
+
+- **G3b Tessera editor view:** New `ViewMode3D::TesseraVisBuf` in the real editor viewport, persistent GPU visbuf state and a 1440×900 headless egui capture: 168 tris→2 clusters, 6,684 B, IoU 0.9314 vs legacy, depth p95 9.08e-4; 10 editor tests pass. Not a desktop/zero-copy present, T-A/T-01 still open; lower IoU/upper-left artifact documented.
+- **G4b Continuum producer:** `ContinuumParticleProducer` attached to `PlayerRuntime`; real `unified_scene_input` sets `particles: Some(resident_state=true)`; proof 13/13, 12,399/25,600 px changed, 1 seed state upload and 0 over 11 post-seed frames; 3 producer + 4 particle tests pass. Still 160-particle spike, no indirect/perf.
+- **G1b relief residual:** env_amp/depth-range/shadow-step probes ruled out; best change +0.000012 SSIM noise-level, not adopted; probe code removed and file restored byte-identical to Wave C (`55576bf`); 4 tests pass. Residual parity remains a fit limitation.
+- **P-01 IR recipes:** data-only `ContinuumRecipe`/`TesseraGeometryRecipe` in foreplay-ir, 5 canonical effects plus a Tessera budget; 61 unit + 4 integration tests pass (12 new). No runtime consumer yet.
+- **G5b REA refresh:** ledger now 49 claims/118 sources/15 unknowns/6 owners/9 gates, pin b59fcc9; validator and 16 self-tests pass; 3 proof-scoped verified, no row closed.
+- **G2b trim route:** reusable cached material loader + 12-quad hardware route frame 1024×512; 3+2 tests pass. Still proof-only, no live runtime/cook, zero-gutter atlas unchanged.
+
+Lead verification: foreplay-ir tests 61+4 pass; REA validator OK + 16 self-tests OK; agents' recorded latest tests for Tessera 10, Continuum 3+4, trim route 3+2 and parity cleanup 4 pass. Remaining blockers are listed at the end of the closure board; the goal is still active.

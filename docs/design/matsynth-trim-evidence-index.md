@@ -27,6 +27,12 @@
 | Continuum persistent slice (G4) | [continuum-persistent-runtime-v1](continuum-persistent-runtime-v1/README.md) | stateful runner and unified consumer: 16/16 checks; no production wire yet |
 | Dense truth v2 (G7) | [matsynth-trim-dense-truth-v2](matsynth-trim-dense-truth-v2/README.md) | area-weighted truth flips normal p95 to PASS (4.66°); truth operator named |
 | REA ledger + CI seed (G5/G6) | [REA ledger](../ports/convergence/rea/README.md) | 37 claims / 69 sources / 11 unknowns, validator+16 self-tests OK, CI workflow added |
+| Tessera editor view proof (G3b) | [tessera-main-view-slice-v1](tessera-main-view-slice-v1/README.md) | real ViewMode3D + persistent GPU visbuf; 10 editor tests; IoU 0.9314; not desktop/zero-copy; T-A not closed |
+| Continuum production producer (G4b) | [continuum-production-producer-v1](continuum-production-producer-v1/README.md) | PlayerRuntime unified frame input now particles: Some; 13/13 checks; 3+4 tests |
+| Relief residual probes (G1b) | [matsynth-causal-relief-parity-residual-v1](matsynth-causal-relief-parity-residual-v1/README.md) | env_amp/shadow-step probes ruled out; code restored to Wave C; no change adopted |
+| Continuum/Tessera IR recipes (P-01) | [continuum-tessera-ir-recipes-v1](continuum-tessera-ir-recipes-v1/README.md) | data-only recipes, 5 effects + Tessera budget, 61+4 ir tests pass |
+| REA ledger refresh | [REA ledger](../ports/convergence/rea/README.md) | 49 claims / 118 sources / 15 unknowns / 9 gates, 3 proof-scoped verified |
+| Trim mip-tail route (G2b) | [matsynth-trim-mip-tail-route-v1](matsynth-trim-mip-tail-route-v1/README.md) | reusable loader+cached materials; 12-quad frame 1024×512; 3+2 tests |
 
 ## Verify all evidence manifests
 

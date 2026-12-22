@@ -907,6 +907,16 @@ fn run() -> Result<(), Box<dyn Error>> {
     let off_again_matches_initial_off = hdr_digest(&run_a.off_again_out) == hdr_digest(&run_a.off_out);
     let off_again_matches_same_tick_control =
         hdr_digest(&run_a.off_again_out) == hdr_digest(control_final_off);
+    checks.check(
+        "effect_off_again_matches_same_tick_control",
+        off_again_matches_same_tick_control,
+        format!(
+            "tick {} after disabling equals the never-enabled twin at the same tick (hdr {} == {})",
+            run_a.off_again_tick,
+            &hdr_digest(&run_a.off_again_out)[..16],
+            &hdr_digest(control_final_off)[..16]
+        ),
+    );
 
     // ---- save captures ----
     let off_png = out_dir.join("capture-off.png");
@@ -1047,6 +1057,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             "steady_frames": steady_rows_json,
             "final_residency": residency_json(run_a.final_residency),
             "final_gpu_alloc": alloc_json(run_a.final_alloc),
+            "after_disable_gpu_alloc": alloc_json(run_a.after_disable_alloc),
             "note": "cumulative counters of the cached UnifiedSceneRenderer's AdvancedParticlesGpuRunner; per-frame rows are deltas",
         },
         "off_again": {
@@ -1057,7 +1068,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             "matches_initial_off_different_tick": off_again_matches_initial_off,
             "same_tick_off_control_hdr_sha256": hdr_digest(control_final_off),
             "matches_same_tick_off_control": off_again_matches_same_tick_control,
-            "note": "the never-enabled twin is the baseline; temporal SSR/SSGI/SSS history can make the after-disable frame differ from it (residual, not a gate)",
+            "note": "same-tick never-enabled twin is the baseline; the after-disable frame matches it (effect off restores the off path; the initial-off hash is at a different tick/frame index)",
         },
         "deterministic_replay": {
             "on_hdr_matches": hdr_digest(&run_c.on_out) == on_hdr_sha,

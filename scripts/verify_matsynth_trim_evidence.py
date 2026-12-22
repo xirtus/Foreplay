@@ -153,6 +153,15 @@ def main() -> int:
                 ".github/workflows/convergence-gates.yml"):
         if not (ROOT / rel).is_file():
             problems.append(f"missing REA ledger file: {rel}")
+    for rel in ("tessera-main-view-slice-v1/receipt.json",
+                "tessera-main-view-slice-v1/manifest.json",
+                "continuum-production-producer-v1/receipt.json",
+                "continuum-production-producer-v1/manifest.json",
+                "matsynth-causal-relief-parity-residual-v1/README.md",
+                "matsynth-trim-mip-tail-route-v1/README.md",
+                "continuum-tessera-ir-recipes-v1/README.md"):
+        if not (DESIGN / rel).is_file():
+            problems.append(f"missing Wave-D document: {rel}")
 
     if problems:
         print("MatSynth trim evidence: FAILED", file=sys.stderr)

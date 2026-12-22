@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use bevy_math::{Mat4, Vec3};
 use foreplay_ir::trim_sheet::TrimSheetSpec;
-use foreplay_player::trim_mip_tail_materials::{sha256_hex, TrimMipTailMaterialSet};
+use foreplay_player::trim_mip_tail_materials::{TrimMipTailMaterialSet, sha256_hex};
 use foreplay_render::{
     ClusteredLight3D, GiEnvironment, GpuAllocMetrics, HardwareDrawItem3D, HardwareVertex3D,
     ImportedPbrTextures, PerspectiveCamera3D, PmremCubemap, UnifiedPipelineConfig,
@@ -327,6 +327,22 @@ fn run() -> Result<(), Box<dyn Error>> {
     if cached_arcs.len() != set.len() {
         return Err("cached material Arc count mismatch".into());
     }
+    // Before any frame: set field + retained draw-list copy + frame input slot.
+    let strong_counts_before_render: Vec<usize> = set
+        .regions()
+        .iter()
+        .map(|region| Arc::strong_count(&region.material))
+        .collect();
+    let strong_count_before_min = strong_counts_before_render
+        .iter()
+        .copied()
+        .min()
+        .unwrap_or(0);
+    let strong_count_before_max = strong_counts_before_render
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(0);
 
     fs::create_dir_all(&args.out)?;
     let device = WgpuRenderDevice::new_or_fallback();
@@ -382,7 +398,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         );
     }
     let metrics_after = previous_metrics;
-    let first_sha = frames[0]["rgba8_sha256"].as_str().unwrap_or_default().to_string();
+    let first_sha = frames[0]["rgba8_sha256"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
     let identical_frames = frames
         .iter()
         .all(|frame| frame["rgba8_sha256"].as_str() == Some(first_sha.as_str()));
@@ -391,13 +410,35 @@ fn run() -> Result<(), Box<dyn Error>> {
         .skip(1)
         .map(|frame| frame["gpu_alloc_delta"].clone())
         .collect();
-    let steady_state_zero_uploads = frames.iter().skip(1).all(|frame| {
+    let steady_state_zero_pool_allocations = frames.iter().skip(1).all(|frame| {
         frame["gpu_alloc_delta"]["textures_created"].as_u64() == Some(0)
             && frame["gpu_alloc_delta"]["bind_groups_created"].as_u64() == Some(0)
+            && frame["gpu_alloc_delta"]["buffers_created"].as_u64() == Some(0)
+    });
+    // References held right now: the set's own field, the retained draw-list
+    // copy, and the frame input's slot (the temporary clone below not counted).
+    let strong_counts: Vec<usize> = set
+        .regions()
+        .iter()
+        .map(|region| Arc::strong_count(&region.material))
+        .collect();
+    let strong_count_min = strong_counts.iter().copied().min().unwrap_or(0);
+    let strong_count_max = strong_counts.iter().copied().max().unwrap_or(0);
+    // The identity the renderer's ImportedMaterialCache is keyed by: after all
+    // frames the set still hands back the same Arc that the frame input held.
+    let arc_identity_after_frames = set.regions().iter().all(|region| {
+        let again = set.material(&region.region_id).expect("cached material");
+        Arc::ptr_eq(&again, &region.material)
+            && cached_arcs
+                .iter()
+                .any(|cached| Arc::ptr_eq(cached, &region.material))
     });
 
     let frame_path = args.out.join("mip_tail_route_frame.png");
-    let artifacts = vec![artifact_record(&frame_path, "route_frame_all_12_regions_cached_materials")?];
+    let artifacts = vec![artifact_record(
+        &frame_path,
+        "route_frame_all_12_regions_cached_materials",
+    )?];
 
     let manifest_json = json!({
         "schema": "foreplay.matsynth_trim_mip_tail_route",
@@ -412,6 +453,19 @@ fn run() -> Result<(), Box<dyn Error>> {
             "reused_cached_arcs": cached_arcs.len(),
             "per_level_code_in_this_binary": false,
             "manifest_referenced_pngs_verified_by_loader": verification.files_checked,
+            "arc_identity_after_frames": {
+                "regions_checked": cached_arcs.len(),
+                "set_vs_draw_list_arc_ptr_eq": arc_identity_after_frames,
+                "arc_strong_count_before_render": {
+                    "min": strong_count_before_min, "max": strong_count_before_max,
+                },
+                "arc_strong_count_after_frames": {
+                    "min": strong_count_min, "max": strong_count_max,
+                },
+                "renderer_cache_key": "Arc::as_ptr(&ImportedPbrTextures) as usize; ImportedMaterialCache::prepare only calls ImportedMaterialLayout::material (the upload) when the key is missing",
+                "imported_material_allocations_counted_by_pool_metrics": false,
+                "note": "GpuAllocMetrics instruments the renderer's pooled textures/buffers/bind groups. The imported-material bind group and its textures are created via device.create_* inside ImportedMaterialLayout::material and are not counted by it. Material-cache reuse therefore rests on the stable Arc identity plus the pointer-keyed ImportedMaterialCache; the pooled metrics show the renderer itself reaches steady state on frame 2.",
+            },
         },
         "adapter": device.adapter_summary(),
         "contract": {
@@ -460,7 +514,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             "before": gpu_metrics_json(metrics_before),
             "after_all_frames": gpu_metrics_json(metrics_after),
             "steady_state_deltas": steady_state_deltas,
-            "steady_state_zero_texture_and_bind_group_uploads": steady_state_zero_uploads,
+            "first_frame_delta": frames[0]["gpu_alloc_delta"].clone(),
+            "steady_state_zero_pooled_allocations": steady_state_zero_pool_allocations,
         },
         "totals": {
             "frames_rendered": FRAMES,
@@ -484,14 +539,14 @@ fn run() -> Result<(), Box<dyn Error>> {
     )?;
     println!(
         "loaded {} regions / {} artifacts verified; drew {} quads in {} frame(s) at {}x{}; \
-         steady-state zero uploads: {}; identical frames: {}",
+         steady-state zero pooled allocations: {}; identical frames: {}",
         set.len(),
         verification.files_checked,
         set.len(),
         FRAMES,
         out_w,
         out_h,
-        steady_state_zero_uploads,
+        steady_state_zero_pool_allocations,
         identical_frames
     );
     Ok(())

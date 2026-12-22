@@ -365,7 +365,9 @@ impl TesseraVisBufViewState {
 
     /// Compressed-vs-uncompressed geometry accounting of the scene uploaded at construction.
     #[must_use]
-    pub fn vram_stats(&self) -> &foreplay_render::nanite_compressed_visbuf::CompressedVisBufVramStats {
+    pub fn vram_stats(
+        &self,
+    ) -> &foreplay_render::nanite_compressed_visbuf::CompressedVisBufVramStats {
         self.renderer.vram_stats()
     }
 
@@ -628,8 +630,14 @@ mod tests {
         let d = state.dispatch_counts();
         assert_eq!(d.raster_workgroups, [scene.counts.clusters as u32, 1, 1]);
         assert_eq!(d.finalize_workgroups, [1, 1, 1]);
-        assert_eq!(d.clear_workgroups, [(256 * 192usize).div_ceil(64) as u32, 1, 1]);
-        assert_eq!(d.shade_workgroups, [256u32.div_ceil(8), 192u32.div_ceil(8), 1]);
+        assert_eq!(
+            d.clear_workgroups,
+            [(256 * 192usize).div_ceil(64) as u32, 1, 1]
+        );
+        assert_eq!(
+            d.shade_workgroups,
+            [256u32.div_ceil(8), 192u32.div_ceil(8), 1]
+        );
         assert_eq!((d.composite_vertices, d.composite_instances), (3, 1));
 
         // `render()` has no staging/map_async; only the presentation copy does. The composed

@@ -40,9 +40,7 @@ use bevy_math::Vec3;
 use eframe::egui_wgpu;
 use eframe::wgpu;
 use foreplay_editor::camera::Camera3D;
-use foreplay_editor::tabs::viewport_3d::{
-    with_viewport_resident_state, RaysHouseTier, ViewMode3D, Viewport3dResidentState,
-};
+use foreplay_editor::tabs::viewport_3d::{RaysHouseTier, ViewMode3D, with_viewport_resident_state};
 use foreplay_editor::{EditorWorkspace, ForeplayEditorApp};
 use foreplay_ir::{EditorCommand, IrNode, IrValue};
 use foreplay_render::WgpuRenderDevice;
@@ -119,8 +117,10 @@ fn add_primitive_node(app: &mut ForeplayEditorApp) -> foreplay_ir::NodeId {
         properties: std::collections::BTreeMap::new(),
         groups: Vec::new(),
     };
-    node.properties
-        .insert("polyamour_primitive".into(), IrValue::String("Sphere".into()));
+    node.properties.insert(
+        "polyamour_primitive".into(),
+        IrValue::String("Sphere".into()),
+    );
     app.execute_command(EditorCommand::InsertNode { node });
     id
 }
@@ -179,10 +179,8 @@ impl OffscreenEditorUi {
             size_in_pixels: [width, height],
             pixels_per_point: 1.0,
         };
-        let rect = egui::Rect::from_min_size(
-            egui::Pos2::ZERO,
-            egui::vec2(width as f32, height as f32),
-        );
+        let rect =
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32));
         let input = egui::RawInput {
             screen_rect: Some(rect),
             time: Some(f64::from(step) / 60.0),
@@ -296,7 +294,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     app.view_mode_3d = ViewMode3D::TesseraVisBuf;
     let _ = sphere_id;
 
-    let editor_gpu = app.render_device.as_ref().ok_or("editor has no wgpu device")?;
+    let editor_gpu = app
+        .render_device
+        .as_ref()
+        .ok_or("editor has no wgpu device")?;
     let adapter_info = editor_gpu
         .adapter()
         .map(|a| a.get_info())
@@ -323,8 +324,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     // (the same headless pattern as examples/wc_capture.rs); the editor viewport itself renders
     // on `app.render_device`.
     let ui_gpu = WgpuRenderDevice::new_or_fallback();
-    let ui_device = ui_gpu.device().ok_or("no device for the egui offscreen renderer")?;
-    let ui_queue = ui_gpu.queue().ok_or("no queue for the egui offscreen renderer")?;
+    let ui_device = ui_gpu
+        .device()
+        .ok_or("no device for the egui offscreen renderer")?;
+    let ui_queue = ui_gpu
+        .queue()
+        .ok_or("no queue for the egui offscreen renderer")?;
 
     let ctx = egui::Context::default();
     foreplay_editor::worldcraft::install_icons(&ctx);
@@ -715,11 +720,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     println!(
         "  coverage: visbuf={} legacy={} both={} iou={:.4}",
-        vis_covered, legacy.rgba8.len() / 4, both, iou
+        vis_covered,
+        legacy.rgba8.len() / 4,
+        both,
+        iou
     );
-    println!(
-        "  depth: mean_abs={mean_abs:.6} p95={p95:.6} max={max_abs:.6} pearson={pearson:.5}"
-    );
+    println!("  depth: mean_abs={mean_abs:.6} p95={p95:.6} max={max_abs:.6} pearson={pearson:.5}");
     println!(
         "  routing: sw={} hw={} sw_tris={} hw_tris={} overflow={}",
         counters.sw_clusters_count,

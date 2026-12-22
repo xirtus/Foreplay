@@ -1,0 +1,17 @@
+   Compiling foreplay-ir v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-ir)
+   Compiling foreplay-core v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-core)
+   Compiling foreplay-platform v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-platform)
+   Compiling foreplay-persona v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona)
+   Compiling foreplay-render v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 51s
+     Running unittests src/lib.rs (/tmp/foreplay-relief-residual-target/debug/deps/foreplay_render-0ab1560b543dd693)
+
+running 4 tests
+test rays_house::causal_matsynth::tests::extract_combustion_lights_emits_dynamic_light_only_for_ignited_fuel ... ok
+test rays_house::causal_matsynth::tests::matsynth_holoprism_and_chebyshev_extract_compile_cleanly ... ok
+test rays_house::causal_matsynth::tests::local_slope_heuristic_is_budget_flat_while_the_certified_bound_grows ... ok
+test rays_house::causal_matsynth::tests::causal_matsynth_eval_shaders_validate_with_and_without_gaussian_relief ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 650 filtered out; finished in 0.19s
+
+TEST_EXIT=0
