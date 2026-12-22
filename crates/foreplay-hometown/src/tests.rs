@@ -117,6 +117,117 @@ fn name(b: &Building, p: &crate::parts::Part) -> String {
     }
 }
 
+mod edits {
+    use super::*;
+    use crate::edit::{Edit, Project, Target, pick};
+    use crate::frame::{Detail, build};
+    use bevy_math::Vec3;
+
+    fn find(p: &Project, s: usize, k: RoomKind) -> Id {
+        p.building.storeys[s].rooms.iter().find(|r| r.kind == k).unwrap_or_else(|| panic!("no {k:?}")).id
+    }
+
+    #[test]
+    fn a_click_goes_from_the_thing_to_the_building() {
+        let p = Project::new(Brief::new(Usage::House));
+        let f = build(&p.building, Detail::for_building(&p.building));
+        let room = p.building.room(find(&p, 0, RoomKind::Living)).expect("room").1;
+        let sofa = room.items.iter().find(|i| i.kind == ItemKind::Sofa).expect("sofa");
+        let at = Vec3::new(sofa.position[0] as f32, sofa.position[1] as f32, p.building.storeys[0].elevation as f32);
+        let from = at + Vec3::Z * 1.8;
+        let hit = pick(&f.parts, from, Vec3::NEG_Z, |_| false).expect("a hit");
+        let ladder = Target::ladder(&p.building, &f.parts, &hit, Vec3::NEG_Z);
+        assert!(matches!(ladder[0], Target::Item(_)), "{ladder:?}");
+        assert_eq!(ladder[1..], [Target::Room(room.id), Target::Storey(0), Target::Building]);
+        // from the street, the wall means the room behind it
+        let hit = pick(&f.parts, Vec3::new(1.0, -20.0, 2.6), Vec3::Y, |_| false).expect("the front");
+        let ladder = Target::ladder(&p.building, &f.parts, &hit, Vec3::Y);
+        assert!(matches!(ladder[0], Target::Room(_)), "{ladder:?}");
+        for t in ladder {
+            assert!(f.parts.iter().any(|q| t.holds(&p.building, q)), "{t:?} holds nothing");
+            assert!(!p.title(t).is_empty());
+        }
+    }
+
+    #[test]
+    fn rooms_can_be_emptied_changed_divided_and_joined() {
+        let mut p = Project::new(Brief::new(Usage::House));
+        let start = p.building.clone();
+        let living = find(&p, 0, RoomKind::Living);
+        p.apply(&Edit::Empty(Target::Room(living))).expect("empty");
+        assert!(p.building.room(living).expect("room").1.items.iter().all(|i| i.kind == ItemKind::CeilingLight));
+        p.apply(&Edit::RoomKind(living, RoomKind::Office)).expect("an office");
+        assert!(p.building.room(living).expect("room").1.items.iter().any(|i| i.kind == ItemKind::Desk));
+        let n = p.building.storeys[0].rooms.len();
+        p.apply(&Edit::Split { room: living, across: false, at: 0.5 }).expect("divide");
+        assert_eq!(p.building.storeys[0].rooms.len(), n + 1);
+        let new = p.building.storeys[0].rooms.last().expect("new").id;
+        p.apply(&Edit::Merge(living, new)).expect("join");
+        assert_eq!(p.building.storeys[0].rooms.len(), n);
+        assert_eq!(p.building.room(living).expect("room").1.outline.len(), 4);
+        // the rest of the house was left alone
+        assert_eq!(p.building.storeys[1], start.storeys[1]);
+        for _ in 0..4 {
+            assert!(p.undo());
+        }
+        assert_eq!(p.building, start);
+        assert!(p.redo() && !p.building.room(living).expect("room").1.items.iter().any(|i| i.kind == ItemKind::Sofa));
+        let stair = find(&p, 0, RoomKind::StairHall);
+        assert!(p.apply(&Edit::RoomKind(stair, RoomKind::Bedroom)).is_err());
+    }
+
+    #[test]
+    fn edited_rooms_live_through_more_floors() {
+        let mut p = Project::new(Brief::new(Usage::Office));
+        let open = find(&p, 1, RoomKind::OpenOffice);
+        p.apply(&Edit::RoomKind(open, RoomKind::Classroom)).expect("classroom");
+        p.apply(&Edit::Storeys(9)).expect("more floors");
+        assert_eq!(p.building.storeys.len(), 9);
+        assert_eq!(p.building.room(open).expect("room").1.kind, RoomKind::Classroom);
+        p.apply(&Edit::StoreyHeight(4.4)).expect("taller");
+        assert_eq!(p.building.room(open).expect("room").1.kind, RoomKind::Classroom);
+        p.apply(&Edit::Usage(Usage::Hotel)).expect("a hotel");
+        assert_eq!(p.building.usage, Usage::Hotel);
+    }
+
+    /// Every control on every selection either works or says why not, and what comes out stands.
+    #[test]
+    fn every_control_leaves_a_sound_building() {
+        use crate::edit::ControlKind;
+        for u in [Usage::House, Usage::Office] {
+            let p = Project::new(Brief { storeys: 2, ..Brief::new(u) });
+            let st = &p.building.storeys[0];
+            let mut all = vec![Target::Building, Target::Storey(0)];
+            all.extend(st.rooms.iter().map(|r| Target::Room(r.id)));
+            all.extend(st.walls.iter().map(|w| Target::Wall(w.id)));
+            all.extend(st.rooms.iter().filter_map(|r| r.items.first()).map(|i| Target::Item(i.id)));
+            let (mut done, mut refused) = (0, std::collections::BTreeMap::new());
+            for t in all {
+                for c in p.controls(t) {
+                    let values = match &c.kind {
+                        ControlKind::Slider { value, min, max, step, .. } => vec![(value + 3.0 * step).min(*max), (value + min) * 0.5],
+                        ControlKind::Choice { options, .. } => (0..options.len()).map(|n| n as f64).collect(),
+                        ControlKind::Button => vec![0.0],
+                    };
+                    for v in values {
+                        let e = p.turn(t, &c.name, v).unwrap_or_else(|| panic!("{t:?} {} does nothing", c.name));
+                        let mut q = p.clone();
+                        match q.apply(&e) {
+                            Ok(()) => {
+                                done += 1;
+                                assert!(q.building.problems().is_empty(), "{e:?}");
+                            }
+                            Err(why) => *refused.entry(why).or_insert(0) += 1,
+                        }
+                    }
+                }
+            }
+            eprintln!("{u:?}: {done} edits done, refused {refused:?}");
+            assert!(done > 60);
+        }
+    }
+}
+
 #[cfg(feature = "collapse")]
 mod falls {
     use super::*;
