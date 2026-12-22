@@ -78,7 +78,7 @@ fn main() -> Res<()> {
         land::rock(&mut s, [30.88 * 0.5 + 1.6, 69.5 * 0.5 + 1.6], [-44.0, 80.0]);
         draw(&s, shader, &views, &opt)?;
     }
-    let views = [View { name: "temple_roman", cam: cam([-15.0, 1.7, 36.0], [-0.5, 6.0, 8.0], 34.0, 0.10, 0.3, 600.0), sun: ([0.0, 6.0, 4.0], 26.0), reach: 80.0, exposure: 0.48 }];
+    let views = [View { name: "temple_roman", cam: cam([-16.5, 1.7, 39.0], [-1.0, 4.0, 8.0], 37.0, 0.50, 0.3, 600.0), sun: ([0.0, 6.0, 4.0], 26.0), reach: 80.0, exposure: 0.48 }];
     if views.iter().any(wants) {
         let t = Instant::now();
         let mut s = load(&temple(&TempleSpec::roman())?, "roman temple", t);
