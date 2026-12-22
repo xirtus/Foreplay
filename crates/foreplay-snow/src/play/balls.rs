@@ -20,12 +20,16 @@ pub struct Flying {
     age: f32,
     pub mesh: Mesh,
     pub id: u32,
+    /// who threw it: 0 the walker, 1 and on the rivals
+    pub by: u8,
 }
 #[derive(Clone, Copy, Debug)]
 enum What {
     Ground,
     Built,
     Thing(Surface),
+    /// someone, and where on them
+    Person(usize, u8),
 }
 #[derive(Clone, Copy, Debug)]
 struct Meet {
@@ -51,6 +55,9 @@ pub fn lob(from: Vec3, to: Vec3, speed: f32) -> Vec3 {
 pub struct Balls {
     pub list: Vec<Flying>,
     next: u32,
+    /// everyone who can be hit, set before each step: head, chest, hips, knees as (centre, radius).
+    /// The walker is first.
+    pub people: Vec<[(Vec3, f32); 5]>,
 }
 impl Balls {
     pub fn throw(&mut self, s: &mut Snow, t: Thrown, v: Vec3) {
@@ -69,7 +76,52 @@ impl Balls {
             age: 0.0,
             mesh: t.mesh,
             id: self.next,
+            by: 0,
         });
+    }
+    /// A ball thrown by rival `by` (1 and on).
+    pub fn throw_by(&mut self, s: &mut Snow, t: Thrown, v: Vec3, by: u8) {
+        self.throw(s, t, v);
+        if let Some(b) = self.list.last_mut() {
+            b.by = by;
+        }
+    }
+    /// The first person the ball meets between `a` and `b`, as (fraction, who, part, point, normal).
+    fn person(&self, by: u8, age: f32, a: Vec3, b: Vec3, r: f32) -> Option<Meet> {
+        let d = b - a;
+        let dd = d.length_squared().max(1e-12);
+        let mut best: Option<Meet> = None;
+        for (w, ps) in self.people.iter().enumerate() {
+            if w == by as usize && age < 0.35 {
+                continue;
+            }
+            for (k, (c, cr)) in ps.iter().enumerate() {
+                let rr = cr + r;
+                let m = a - *c;
+                let bq = m.dot(d);
+                let cq = m.length_squared() - rr * rr;
+                let disc = bq * bq - dd * cq;
+                if disc < 0.0 {
+                    continue;
+                }
+                let t = if cq < 0.0 {
+                    0.0
+                } else {
+                    (-bq - disc.sqrt()) / dd
+                };
+                if !(0.0..=1.0).contains(&t) || best.is_some_and(|x| x.t <= t) {
+                    continue;
+                }
+                let p = a + d * t;
+                best = Some(Meet {
+                    t,
+                    p,
+                    n: (p - *c).normalize_or(-d.normalize_or(Vec3::Y)),
+                    what: What::Person(w, k as u8),
+                });
+            }
+        }
+        best
     }
     pub fn step(&mut self, s: &mut Snow, env: &mut Env, eye: Vec3, dt: f32, out: &mut Vec<Event>) {
         let mut i = 0;
@@ -90,7 +142,15 @@ impl Balls {
                 let size = 0.002 + r.f() * 0.003;
                 s.grain(c3(b.p), c3(v), size, kg, 5.0, false);
             }
-            if let Some(m) = Self::trace(s, env, a, n, b.r) {
+            let (by, age, r) = (b.by, b.age, b.r);
+            let hit = Self::trace(s, env, a, n, r);
+            let who = self.person(by, age, a, n, r);
+            let m = match (hit, who) {
+                (Some(h), Some(w)) => Some(if w.t < h.t { w } else { h }),
+                (h, w) => h.or(w),
+            };
+            let b = &mut self.list[i];
+            if let Some(m) = m {
                 let b = self.list.remove(i);
                 Self::land(s, env, &b, m, eye, out);
                 continue;
@@ -180,6 +240,17 @@ impl Balls {
                     c3(Vec3::Y),
                 );
                 shatter(s, 0.0);
+            }
+            What::Person(who, part) => {
+                shatter(s, 0.0);
+                out.push(Event::Struck {
+                    who,
+                    by: b.by,
+                    part,
+                    v,
+                    r: b.r,
+                    pack: b.pack,
+                });
             }
             What::Built => {
                 let r = clamp(

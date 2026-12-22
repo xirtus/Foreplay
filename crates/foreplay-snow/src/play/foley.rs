@@ -229,6 +229,20 @@ impl Foley {
         }
         self.crunch(0.2 * v, 0.05, 3000.0, 0.2, 12, 4.0, 0.0);
     }
+    /// A bell-like note at `f` hertz after `wait` seconds: a rival knocked down.
+    pub fn chime(&mut self, f: f32, v: f32, wait: f32) {
+        if !self.on {
+            return;
+        }
+        let (n, pad) = ((0.5 * self.rate) as usize, (wait * self.rate) as usize);
+        let mut d = vec![0.0f32; pad];
+        for i in 0..n {
+            let t = i as f32 / self.rate;
+            let env = (t / 0.004).min(1.0) * (-t * 7.0).exp();
+            d.push(((TAU * f * t).sin() + 0.3 * (TAU * 2.01 * f * t).sin()) * 0.11 * v * env);
+        }
+        self.play(d, 0.0);
+    }
     /// What the walker's last update did, heard from `eye` turned by `turn`.
     pub fn hear(&mut self, events: &[Event], eye: Vec3, turn: Quat) {
         let right = turn * Vec3::X;
@@ -258,6 +272,25 @@ impl Foley {
                     let pan = d.normalize_or(Vec3::NEG_Z).dot(right);
                     let v = (speed / 18.0).clamp(0.15, 1.0) * far;
                     self.hit(wood || board, false, v, pan);
+                }
+                Event::Struck { who, by, part, .. } => {
+                    if who == 0 {
+                        self.hit(false, true, 0.9, 0.0);
+                    } else if by == 0 {
+                        self.pat(if part == 0 { 1.6 } else { 0.9 });
+                    }
+                }
+                Event::Down { who, by } => {
+                    if by == 0 && who != 0 {
+                        self.chime(660.0, 1.0, 0.0);
+                        self.chime(990.0, 1.0, 0.09);
+                    }
+                }
+                Event::Won { by } => {
+                    let v = if by == 0 { 1.2 } else { 0.6 };
+                    for (k, f) in [523.0, 659.0, 784.0].into_iter().enumerate() {
+                        self.chime(f, v, k as f32 * 0.13);
+                    }
                 }
             }
         }

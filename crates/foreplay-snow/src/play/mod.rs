@@ -14,6 +14,7 @@ pub mod body;
 mod build;
 pub mod cat;
 pub mod env;
+pub mod fight;
 pub mod foley;
 pub mod glove;
 pub mod ground;
@@ -31,6 +32,7 @@ use body::Body;
 use build::Dice;
 use cat::Cat;
 use env::Env;
+use fight::{Fight, Level, Mark};
 use foreplay_gameplay::avatar::{Avatar, AvatarInput};
 use ground::SnowGround;
 use igloo::Igloo;
@@ -69,6 +71,8 @@ pub struct Input {
     /// press: bring the snowcat and climb in, or climb out. Walk drives (forward and back, left and
     /// right steer), crouch lifts the blade
     pub cat: bool,
+    /// press: start a snowball fight against three rivals, or end it
+    pub fight: bool,
 }
 /// Something to hear, or to answer to.
 #[derive(Clone, Copy, Debug)]
@@ -87,6 +91,25 @@ pub enum Event {
         speed: f32,
         board: bool,
         wood: bool,
+    },
+    /// a snowball hit someone: who (0 the walker), thrown by whom, where (0 head, 1 chest, 2 hips,
+    /// 3 and 4 knees)
+    Struck {
+        who: usize,
+        by: u8,
+        part: u8,
+        v: Vec3,
+        r: f32,
+        pack: f32,
+    },
+    /// someone went down, and who threw the last ball
+    Down {
+        who: usize,
+        by: u8,
+    },
+    /// the fight is won
+    Won {
+        by: u8,
     },
 }
 
@@ -107,6 +130,7 @@ struct Shown {
     ice_seen: (u32, u32),
     /// the snowcat: body, blade, track cleats
     cat: [MeshId; 4],
+    rival_ball: MeshId,
     bricks: HashMap<usize, MeshId>,
     flying: HashMap<u32, MeshId>,
     spare: Vec<MeshId>,
@@ -122,6 +146,8 @@ pub struct Play {
     pub shovel: Shovel,
     pub igloo: Option<Igloo>,
     pub cat: Cat,
+    /// the snowball fight and its rivals
+    pub fight: Fight,
     /// laying igloo blocks
     pub icing: bool,
     igloo_gen: u32,
@@ -160,6 +186,7 @@ impl Play {
             shovel,
             igloo: None,
             cat: Cat::new(),
+            fight: Fight::new(),
             icing: false,
             igloo_gen: 0,
             env,
@@ -330,6 +357,16 @@ impl Play {
         if i.cat {
             self.toggle_cat();
         }
+        if i.fight {
+            let lv = self.fight.level;
+            self.set_fight(if self.fight.on { None } else { Some(lv) });
+        }
+        // knocked down: lie in the snow a while
+        let lying = Input {
+            crouch: true,
+            ..Default::default()
+        };
+        let i = if self.fight.down > 0.0 { &lying } else { i };
         if self.cat.on {
             self.drive_cat(dt, i);
         } else {
@@ -337,9 +374,61 @@ impl Play {
             self.hands(dt, i);
         }
         let eye = self.eye();
+        self.balls.people.clear();
+        self.balls.people.push(if self.cat.on {
+            [(Vec3::splat(1e4), 0.0); 5]
+        } else {
+            fight::targets(&self.body)
+        });
+        if self.fight.on {
+            let (env, igloo, cat) = (&self.env, &self.igloo, &self.cat);
+            let push = |s: &Snow, p: Vec2, r: f32| {
+                env.push(p, r)
+                    + SnowGround::new(s, env).wall_push(p, r)
+                    + igloo.as_ref().map_or(Vec2::ZERO, |g| g.push(p, r))
+                    + cat.push(p, r)
+            };
+            let me = Mark::of(&self.body, self.fight.down == 0.0 && !self.cat.on);
+            self.fight.update(
+                &mut self.snow,
+                &mut self.balls,
+                me,
+                eye.p,
+                dt,
+                &push,
+                &mut self.events,
+            );
+        }
+        let n = self.events.len();
         self.balls
             .step(&mut self.snow, &mut self.env, eye.p, dt, &mut self.events);
+        for k in n..self.events.len() {
+            if let Event::Struck {
+                who,
+                by,
+                part,
+                v,
+                r,
+                pack,
+            } = self.events[k]
+            {
+                let pw =
+                    self.fight
+                        .struck(&mut self.snow, who, by, part, v, r, pack, &mut self.events);
+                if who == 0 && pw > 0.0 {
+                    let side = v
+                        .normalize_or(Vec3::Z)
+                        .dot(Quat::from_rotation_y(self.yaw) * Vec3::X);
+                    self.kick += Vec3::new(side * 0.08 * pw, 0.05 * pw, 0.0);
+                }
+            }
+        }
         self.snow.d.spheres.clear();
+        if self.fight.on {
+            for f in &self.fight.rivals {
+                f.body.spheres(&mut self.snow);
+            }
+        }
         if self.cat.here {
             self.cat.spheres(&mut self.snow);
         }
@@ -736,9 +825,19 @@ impl Play {
         Some((p + n * 0.004, -n, v + u * 0.25))
     }
 
-    /// Snow made or lost by mistake since the start, in kilograms; balls in the air count.
+    /// Snow made or lost by mistake since the start, in kilograms; balls in the air and in
+    /// rivals' hands count.
     pub fn drift(&self) -> f64 {
-        self.snow.ledger().drift + self.balls.list.iter().map(|b| b.kg as f64).sum::<f64>()
+        self.snow.ledger().drift
+            + self.balls.list.iter().map(|b| b.kg as f64).sum::<f64>()
+            + self.fight.held()
+    }
+    /// Start a snowball fight at `level`, or end it with None.
+    pub fn set_fight(&mut self, level: Option<Level>) {
+        match level {
+            Some(lv) => self.fight.start(&mut self.snow, lv),
+            None => self.fight.stop(&mut self.snow),
+        }
     }
 
     // ---- drawing ----
@@ -779,6 +878,7 @@ impl Play {
                 r.mesh(&none),
                 r.mesh(&self.cat.cabin),
             ],
+            rival_ball: r.mesh(&self.fight.ball),
             bricks: HashMap::new(),
             flying: HashMap::new(),
             spare: vec![],
@@ -997,6 +1097,31 @@ impl Play {
                 cast: true,
                 show: true,
             });
+        }
+        // the rivals and the balls in their hands
+        if self.fight.on {
+            for fr in &self.fight.rivals {
+                let mut mat = Mat::stuff(-2.0, fr.coat, fr.knit);
+                mat.cake.w = 0.5;
+                mat.tint.z = f.bones.len() as f32;
+                f.bones.extend_from_slice(&fr.body.bones);
+                f.draws.push(Draw {
+                    mesh: sh.body,
+                    paint: Paint::Skin,
+                    mat,
+                    cast: true,
+                    show: true,
+                });
+                if fr.armed {
+                    f.draws.push(Draw {
+                        mesh: sh.rival_ball,
+                        paint: Paint::Snow,
+                        mat: Mat::snow(0.33, 0.16, 1.0, 0.0).at(fr.ball_at(), Quat::IDENTITY, 1.0),
+                        cast: true,
+                        show: true,
+                    });
+                }
+            }
         }
         // the walker, unless in the cab
         if !self.cat.on {
