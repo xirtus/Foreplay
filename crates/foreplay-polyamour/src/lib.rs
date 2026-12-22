@@ -47,6 +47,7 @@ pub mod sop_dag;
 mod sop_integrity_tests;
 pub mod sop_instance_copy;
 pub mod sop_kit;
+pub mod sop_layout_ops;
 pub mod sop_manifest;
 pub mod sop_match_size;
 pub mod sop_modeling;

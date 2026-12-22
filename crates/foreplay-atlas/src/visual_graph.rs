@@ -1724,6 +1724,10 @@ fn node_pins_for_kind(kind: &VisualGraphNodeKind) -> Vec<VisualPinDescriptor> {
                 SopOp::BooleanCsg { .. }
                 | SopOp::CopyToPoints { .. }
                 | SopOp::VdbCombine { .. }
+                | SopOp::SurfaceTransfer(_)
+                | SopOp::InstanceCopy(_)
+                | SopOp::FitAlign(_)
+                | SopOp::ScatterAlign(_)
                 | SopOp::AttrTransfer { .. } => {
                     pins.push(pin_desc("geo_in_0", Input, GeoDetail));
                     pins.push(pin_desc("geo_in_1", Input, GeoDetail));
@@ -1845,6 +1849,17 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::Knife(_) => "Knife",
         SopOp::SurfaceWalk(_) => "SurfaceWalk",
         SopOp::CurveAnimate(_) => "CurveAnimate",
+        SopOp::CornerNormals(_) => "CornerNormals",
+        SopOp::AttrPromote(_) => "AttrPromote",
+        SopOp::SurfaceTransfer(_) => "SurfaceTransfer",
+        SopOp::GroupConvert(_) => "GroupConvert",
+        SopOp::Fuse(_) => "Fuse",
+        SopOp::Clean(_) => "Clean",
+        SopOp::Measure(_) => "Measure",
+        SopOp::FitAlign(_) => "FitAlign",
+        SopOp::RestoreFit(_) => "RestoreFit",
+        SopOp::InstanceCopy(_) => "InstanceCopy",
+        SopOp::ScatterAlign(_) => "ScatterAlign",
     }
 }
 
