@@ -515,7 +515,7 @@ const HEAD: [Row; IDENTITY] = [
 ];
 
 /// The sliders.
-const SLIDERS: [(&str, Row); 115] = [
+const SLIDERS: [(&str, Row); 116] = [
     (
         "nose_length",
         [
@@ -1192,6 +1192,10 @@ const SLIDERS: [(&str, Row); 115] = [
     ),
     (
         "ear_free",
+        [1.00, 1.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00],
+    ),
+    (
+        "ear_folds",
         [1.00, 1.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00],
     ),
 ];

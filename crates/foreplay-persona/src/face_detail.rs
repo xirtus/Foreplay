@@ -679,7 +679,7 @@ pub fn head_atlas_uv(p: Vec3) -> Option<[f32; 2]> {
 #[must_use]
 pub fn skin_roughness(r: &RegionSample) -> f32 {
     let t_zone = (r.forehead * 0.8 + r.nose).min(1.0);
-    0.41 - 0.14 * t_zone - 0.09 * r.nose - 0.17 * r.lids - 0.2 * r.lips
+    0.4 - 0.14 * t_zone - 0.11 * r.nose - 0.17 * r.lids - 0.2 * r.lips
 }
 
 /// Iris colour at `rho` (0 pupil edge .. 1 limbus) and angle `theta`.

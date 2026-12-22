@@ -344,6 +344,8 @@ pub fn shade_skin(
     let wrap = Vec3::new(0.34, 0.2, 0.15);
     let mut diffuse = Vec3::ZERO;
     let mut spec_col = Vec3::ZERO;
+    // The film of oil fills the finest relief, so the shine runs smoother than the skin.
+    let gloss = s.n.lerp(s.nd, 0.6).normalize_or(s.n);
     for (li, l) in lights.iter().enumerate() {
         let (sn, sw) = l.visibility(s.p, s.n);
         let sh = Vec3::new(
@@ -362,8 +364,8 @@ pub fn shade_skin(
         let term = (((nl + 0.3) / 1.3).max(0.0) - nl.max(0.0)).max(0.0) * sw;
         diffuse += l.colour * Vec3::new(0.12, 0.05, 0.03) * term * if li == 0 { 1.0 } else { 0.5 };
         diffuse += l.colour * Vec3::new(0.45, 0.15, 0.08) * (-nl).max(0.0) * s.thin * sw;
-        let lobe = 0.8 * ggx(s.nd, v, l.dir, s.roughness, 0.028)
-            + 0.35 * ggx(s.nd, v, l.dir, s.roughness * 0.55, 0.028);
+        let lobe = 0.8 * ggx(gloss, v, l.dir, s.roughness, 0.028)
+            + 0.5 * ggx(gloss, v, l.dir, s.roughness * 0.55, 0.028);
         spec_col += l.colour * lobe * sn;
     }
     let a = s.ao;

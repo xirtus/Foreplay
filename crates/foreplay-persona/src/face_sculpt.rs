@@ -116,6 +116,9 @@ pub struct FaceSculpt {
     /// The top and back of the ear stand free of the head vs joined to it by
     /// a web of skin, as the scans leave it.
     pub ear_free: f32,
+    /// The folds inside the ear: the inner ridge with its two arms and the
+    /// groove under the rim, vs a smooth plate.
+    pub ear_folds: f32,
     /// The soft-patch controls (temples, brow bone ends, creases, skull),
     /// in [`RELIEF`] order; set them by name.
     relief: Relief,
@@ -276,7 +279,7 @@ const RELIEF: [(&str, Vec3, Vec3, Vec3); RELIEF_COUNT] = [
 ];
 
 /// Every control's name, for menus and command lines (same order as the fields).
-pub const SCULPT_CONTROLS: [&str; 115] = [
+pub const SCULPT_CONTROLS: [&str; 116] = [
     "nose_length",
     "nose_width",
     "nose_bridge",
@@ -392,6 +395,7 @@ pub const SCULPT_CONTROLS: [&str; 115] = [
     "ear_out",
     "ear_back",
     "ear_free",
+    "ear_folds",
 ];
 
 impl FaceSculpt {
@@ -444,6 +448,7 @@ impl FaceSculpt {
             "ear_out" => &mut self.ear_out,
             "ear_back" => &mut self.ear_back,
             "ear_free" => &mut self.ear_free,
+            "ear_folds" => &mut self.ear_folds,
             _ => {
                 let i = RELIEF.iter().position(|r| r.0 == name)?;
                 &mut self.relief.0[i]
@@ -524,6 +529,49 @@ impl FaceSculpt {
         (pull + Vec3::new(side, rim_up - web, 0.0)) * self.ear_free
     }
 
+    /// Folds the plate between the ear's bowl and its rim: a ridge that splits
+    /// into two arms toward the top front, a hollow between the arms, and a
+    /// groove under the rim. `q` is as for [`Self::ear_cm`].
+    fn ear_folds_cm(&self, q: Vec3) -> Vec3 {
+        /// Radius of the bowl's edge and of the rim's crest around the ear's
+        /// middle, every 15 degrees from 60 (forward and up) to 240.
+        const BOWL: [f32; 13] = [
+            1.2, 1.3, 1.0, 0.8, 0.7, 0.6, 0.6, 0.55, 0.5, 0.5, 0.55, 0.65, 0.7,
+        ];
+        const CREST: [f32; 13] = [
+            2.5, 2.42, 2.5, 2.5, 2.2, 1.95, 1.7, 1.45, 1.35, 1.25, 1.25, 1.35, 1.4,
+        ];
+        if self.ear_folds == 0.0 || q.x < 7.2 {
+            return Vec3::ZERO;
+        }
+        let (up, ahead) = (q.y - 159.6, q.z - 2.4);
+        let angle = up.atan2(ahead).to_degrees().rem_euclid(360.0);
+        let x = ((angle - 60.0) / 15.0).clamp(0.0, 12.0);
+        let i = (x as usize).min(11);
+        let at = |t: &[f32; 13]| t[i] + (t[i + 1] - t[i]) * (x - i as f32);
+        let (bowl, crest) = (at(&BOWL), at(&CREST));
+        // 0 at the bowl's edge, 1 at the rim's crest.
+        let u = (up.hypot(ahead) - bowl) / (crest - bowl);
+        let line = |c: f32, w: f32| (-((u - c) / w).powi(2)).exp();
+        let front = smooth01((130.0 - angle) / 40.0);
+        let ridge = line(0.42 + 0.1 * front, 0.24 * (1.0 - 0.4 * front))
+            * smooth01((angle - 72.0) / 30.0)
+            * smooth01((245.0 - angle) / 75.0);
+        // Shallower where the plate narrows, so it never closes to a slit.
+        let groove = line(0.78, 0.17)
+            * ((crest - bowl) / 1.5).min(1.0)
+            * smooth01((angle - 70.0) / 30.0)
+            * smooth01((232.0 - angle) / 100.0);
+        let arms = front
+            * smooth01((angle - 62.0) / 18.0)
+            * (0.11 * line(-0.02, 0.1) - 0.18 * line(0.2, 0.13));
+        let inside = smooth01((q.x - 7.2) / 0.5)
+            * smooth01((1.02 - u) / 0.16)
+            * smooth01((u + 0.25) / 0.25);
+        let out = (0.26 * ridge - 0.2 * groove + arms) * inside;
+        Vec3::new(out, 0.0, 0.0) * self.ear_folds
+    }
+
     /// Displacement in centimetres for a vertex at mean-mesh point `p` (cm).
     #[must_use]
     pub fn displacement_cm(&self, p: Vec3) -> Vec3 {
@@ -544,6 +592,7 @@ impl FaceSculpt {
 
         d += mirror(self.ear_cm(q));
         d += mirror(self.ear_groove_cm(q));
+        d += mirror(self.ear_folds_cm(q));
 
         // Nose, in a frame along the ridge from the nasion to the tip, so the
         // profile bends as one line (no lumps or notches).

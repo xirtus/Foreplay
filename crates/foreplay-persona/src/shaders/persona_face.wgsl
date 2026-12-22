@@ -456,7 +456,7 @@ fn skin_cavity(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
 
 fn skin_roughness(r: Region) -> f32 {
     let t_zone = min(r.forehead * 0.8 + r.nose, 1.0);
-    return 0.41 - 0.14 * t_zone - 0.09 * r.nose - 0.17 * r.lids - 0.2 * r.lips;
+    return 0.4 - 0.14 * t_zone - 0.11 * r.nose - 0.17 * r.lids - 0.2 * r.lips;
 }
 
 fn face_spot(q: vec3<f32>, x: f32, y: f32, rx: f32, ry: f32) -> f32 {
@@ -622,6 +622,7 @@ fn shade_skin(s: SkinPoint, v: vec3<f32>, lights: Lights) -> vec3<f32> {
     let wrap = vec3<f32>(0.34, 0.2, 0.15);
     var diffuse = vec3<f32>(0.0);
     var spec_col = vec3<f32>(0.0);
+    let gloss = norm_or(mix(s.n, s.nd, 0.6), s.n);
     for (var li = 0u; li < min(lights.count, MAX_LIGHTS); li++) {
         let l = lights.l[li];
         let sn = l.vis_sharp;
@@ -637,8 +638,8 @@ fn shade_skin(s: SkinPoint, v: vec3<f32>, lights: Lights) -> vec3<f32> {
         let term = max(max((nl + 0.3) / 1.3, 0.0) - max(nl, 0.0), 0.0) * sw;
         diffuse += l.colour * vec3<f32>(0.12, 0.05, 0.03) * term * select(0.5, 1.0, li == 0u);
         diffuse += l.colour * vec3<f32>(0.45, 0.15, 0.08) * max(-nl, 0.0) * s.thin * sw;
-        let lobe = 0.8 * ggx(s.nd, v, l.dir, s.roughness, 0.028)
-            + 0.35 * ggx(s.nd, v, l.dir, s.roughness * 0.55, 0.028);
+        let lobe = 0.8 * ggx(gloss, v, l.dir, s.roughness, 0.028)
+            + 0.5 * ggx(gloss, v, l.dir, s.roughness * 0.55, 0.028);
         spec_col += l.colour * lobe * sn;
     }
     let a = s.ao;
