@@ -1,0 +1,2336 @@
+[
+  {
+    "id": "abilities",
+    "name": "Abilities and attributes",
+    "category": "gameplay",
+    "summary": "Gameplay tags, attribute sets, abilities, cyberware, duels and 3D fighter moves (a GAS-style system without the bloat).",
+    "status": "shipping",
+    "crate": "foreplay-abilities",
+    "paths": [
+      "crates/foreplay-abilities"
+    ],
+    "entry": [
+      "GameplayTagContainer",
+      "AttributeSet"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "rpg",
+      "combat"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "advanced-lighting",
+    "name": "MegaLights, Substrate, Lumen cards, hair volumes",
+    "category": "render",
+    "summary": "Stochastic many-light direct lighting with Substrate layered BSDFs, Lumen-style surface cache cards and radiance cache, virtual shadow maps, hair volumes.",
+    "status": "experimental",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-render/src/megalights_substrate.rs",
+      "crates/foreplay-render/src/lumen_vsm_hair_volumes.rs"
+    ],
+    "entry": [
+      "MegaLightSource",
+      "LumenMeshCard"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "render"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "ai",
+    "name": "AI: GOAP, HTN, utility, crowds",
+    "category": "ai",
+    "summary": "GOAP and HTN planners, utility AI, state trees with smart objects, perception, crowds, flocks, companions, encounter director, Athena influence maps.",
+    "status": "shipping",
+    "crate": "foreplay-ai",
+    "paths": [
+      "crates/foreplay-ai"
+    ],
+    "entry": [
+      "GoapWorldState",
+      "InfluenceMap2D"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "ai"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "athenaion-level",
+    "name": "Athenaion open world",
+    "category": "world",
+    "summary": "Gemini's ancient-city open-world level (bin athenaion_open_world): architecture meshes, nature lookdev, vehicles.",
+    "status": "experimental",
+    "crate": "foreplay-player",
+    "paths": [
+      "crates/foreplay-player/src/bin/athenaion_open_world",
+      "crates/foreplay-player/src/bin/athenaion_open_world.rs"
+    ],
+    "entry": [],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "level"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "atlas",
+    "name": "Atlas (semantic task graph)",
+    "category": "tools",
+    "summary": "Semantic graph of the project for agents, feel-spec validation, diegetic MCP director.",
+    "status": "shipping",
+    "crate": "foreplay-atlas",
+    "paths": [
+      "crates/foreplay-atlas"
+    ],
+    "entry": [
+      "AtlasGraph",
+      "FeelSpecValidator"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "tools"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "atmosphere-weather",
+    "name": "Sky, clouds and weather",
+    "category": "render",
+    "summary": "Hillaire atmosphere, volumetric clouds, celestial bodies, weather presets with rain/snow and wet surfaces.",
+    "status": "shipping",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-render/src/atmosphere.rs",
+      "crates/foreplay-render/src/celestial.rs",
+      "crates/foreplay-render/src/weather_surface.rs"
+    ],
+    "entry": [
+      "HillaireAtmosphereParams",
+      "VolumetricCloudParams",
+      "WeatherPreset"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "render"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "audio",
+    "name": "Audio",
+    "category": "audio",
+    "summary": "Spatial 3D audio, acoustic ray tracing, procedural synthesis (skate foley), physical MetaSound-style graphs, interactive music, codecs.",
+    "status": "shipping",
+    "crate": "foreplay-audio",
+    "paths": [
+      "crates/foreplay-audio"
+    ],
+    "entry": [
+      "AudioListener3D",
+      "SkateFoleySynth"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "audio"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "The showcase play mode has no audio output yet."
+  },
+  {
+    "id": "avatar-locomotion",
+    "name": "Hero locomotion and parkour",
+    "category": "gameplay",
+    "summary": "One 120 Hz body rig over any WorldQuery: walk, sprint, crouch with headroom, Hyper slide (3.8 m/s gate, 0.2 s boost, stamina), jump with coyote time and stamina cost, double jump, vault, Hyper dodge roll, Hyper falling ledge catch, ledge hang with shimmy, Voyager wall run + wall kick, Voyager landing roll, coil tuck, wall climb, mantle, landing impacts; AvatarTuning::hyper() preset.",
+    "status": "shipping",
+    "crate": "foreplay-gameplay",
+    "paths": [
+      "crates/foreplay-gameplay/src/avatar/mod.rs",
+      "crates/foreplay-gameplay/src/avatar/ground.rs",
+      "crates/foreplay-gameplay/src/avatar/moves.rs",
+      "crates/foreplay-gameplay/src/lib.rs",
+      "crates/foreplay-gameplay/src/math.rs"
+    ],
+    "entry": [
+      "Avatar",
+      "AvatarInput",
+      "AvatarTuning",
+      "WorldQuery",
+      "AnimState"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase/src/play/game.rs"
+    ],
+    "controls": {
+      "Ctrl or C": "crouch, slide, tuck legs in the air, tap just before a big landing to roll it off, drop from a ledge",
+      "Shift": "sprint (run at a wall beside you to wall-run)",
+      "Space": "jump / double jump / vault; hold while falling to catch a ledge; jump off a wall run",
+      "W A S D": "move (shimmy while hanging)",
+      "X": "dodge roll (vaults a low ledge ahead instead)"
+    },
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "core",
+      "locomotion"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/ports/hyper-gamedev-suite/locomotion.md",
+      "docs/LOCOMOTION_GAPS.md"
+    ],
+    "repo": "",
+    "notes": "Every activity plugin hands the body back to this rig. A level implements WorldQuery (ground, solids, water, surface type; blocked_span for crawl spaces) and gets all of it. Sources: Hyper first (roll/catch/slide/traversal numbers), then Voyager fp_parkour (wall run, landing roll, coil), plus the island thread's ledge hang and Traversal IK targets. Gap table: docs/LOCOMOTION_GAPS.md."
+  },
+  {
+    "id": "causal-fields",
+    "name": "Gaussian causal fields",
+    "category": "render",
+    "summary": "Gaussian splat field for mist, wind, dust and impact puffs that reacts to the player, cars and water.",
+    "status": "shipping",
+    "crate": "foreplay-showcase",
+    "paths": [
+      "crates/foreplay-showcase/src/play/causal.rs",
+      "crates/foreplay-render/src/gaussian_causal_splats.rs"
+    ],
+    "entry": [
+      "CausalFields",
+      "ImpulseKind"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase/src/play/game.rs"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "vfx"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "combat",
+    "name": "Combat: guns, blade, enemies",
+    "category": "gameplay",
+    "summary": "First-person and over-the-shoulder shooting, weapon models, recoil, hit FX, a third-person blade with combos, and enemies that patrol, take cover and fight.",
+    "status": "experimental",
+    "crate": "foreplay-showcase",
+    "paths": [
+      "crates/foreplay-showcase/src/play/combat.rs",
+      "crates/foreplay-showcase/src/play/combat"
+    ],
+    "entry": [
+      "Combat",
+      "Vitals",
+      "CombatEvents"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase/src/play/game.rs"
+    ],
+    "controls": {
+      "1-6": "weapons",
+      "Left mouse": "fire",
+      "Q": "melee",
+      "R": "reload",
+      "Right mouse": "aim"
+    },
+    "depends": [
+      "voyager-weapons",
+      "avatar-locomotion"
+    ],
+    "tags": [
+      "sandbox",
+      "combat"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "continuum",
+    "name": "Continuum GPU particles",
+    "category": "vfx",
+    "summary": "GPU particle effects authored as JSON recipes (embers, sparks, smoke, ribbons) and placed in a scene as a ContinuumEffect3D node; 100k+ particles simulated and drawn on the GPU without readback.",
+    "status": "experimental",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-ir/src/continuum_recipe.rs",
+      "crates/foreplay-player/src/continuum_producer.rs",
+      "crates/foreplay-player/src/continuum_scene.rs",
+      "crates/foreplay-render/src/gpu_particles_advanced.rs"
+    ],
+    "entry": [
+      "ContinuumRecipe",
+      "ContinuumParticleProducer"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "vfx",
+      "particles"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/continuum-100k-runtime-v1",
+      "docs/design/continuum-c02-contract-v1"
+    ],
+    "repo": "",
+    "notes": "Like Niagara, our own. Put a ContinuumEffect3D node in the scene with a recipe (ContinuumRecipe::ember() and siblings, or a JSON recipe); the player builds a ContinuumParticleProducer for it. Proof bins: cargo run -p foreplay-player --bin continuum_scene_node_proof. Steady streams: ContinuumParticleProducer::enable_sustained_emission(target_alive) keeps a live count with recycling bursts. The seed is bit-identical on every platform. C-02 timing: cargo run --release -p foreplay-player --bin continuum_c02_contract."
+  },
+  {
+    "id": "destruction",
+    "name": "Destruction and crush",
+    "category": "physics",
+    "summary": "Fracture with structural stress, collapse, strain-based destruction with cloth tearing, vehicle demolition.",
+    "status": "shipping",
+    "crate": "foreplay-physics",
+    "paths": [
+      "crates/foreplay-physics/src/chaos_fracture.rs",
+      "crates/foreplay-physics/src/crush_collapse.rs",
+      "crates/foreplay-physics/src/vehicle_demolition.rs"
+    ],
+    "entry": [
+      "StructuralStressGraph",
+      "StrainDestructionGraph"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "destruction"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "The old destruction_cloth_crush module was folded into chaos_fracture.rs on 2026-12-21; foreplay_physics::destruction_cloth_crush stays as a re-export."
+  },
+  {
+    "id": "editor",
+    "name": "Foreplay editor",
+    "category": "tools",
+    "summary": "egui_dock editor: 2D, 3D, Model, Script, Three.js, Atlas, Port Diff and AssetLib workspaces over EditorCommand.",
+    "status": "shipping",
+    "crate": "foreplay-editor",
+    "paths": [
+      "crates/foreplay-editor"
+    ],
+    "entry": [
+      "ForeplayEditorApp"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "tools"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "engine-core",
+    "name": "Engine core (IR, core, platform, assets)",
+    "category": "core",
+    "summary": "Scene IR, ECS core types and transforms, platform layer (Linux, macOS, Windows, WebGPU, SexOS), asset loading (glTF, BVH, mannequins).",
+    "status": "shipping",
+    "crate": "foreplay-core",
+    "paths": [
+      "crates/foreplay-ir",
+      "crates/foreplay-core/src/lib.rs",
+      "crates/foreplay-platform",
+      "crates/foreplay-assets"
+    ],
+    "entry": [
+      "ForeplayTransform3D",
+      "HostTarget"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "core"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "foreplay-core holds many systems in one crate; `fpkit scan` lists its big modules as uncatalogued until they get their own plugin."
+  },
+  {
+    "id": "export",
+    "name": "Export and packaging",
+    "category": "tools",
+    "summary": "Game packaging and export targets.",
+    "status": "shipping",
+    "crate": "foreplay-export",
+    "paths": [
+      "crates/foreplay-export"
+    ],
+    "entry": [],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "tools"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "fernbank-island",
+    "name": "Fernbank Island level",
+    "category": "world",
+    "summary": "The showcase island: radial hill town with streets and plaza, harbour, basalt escarpment with triple falls and boulder cascade, glass underwater tunnel, reef and marine life, vegetation, ground and wall textures, camera views and the map.",
+    "status": "shipping",
+    "crate": "foreplay-showcase",
+    "paths": [
+      "crates/foreplay-showcase/src/layout.rs",
+      "crates/foreplay-showcase/src/scene.rs",
+      "crates/foreplay-showcase/src/town.rs",
+      "crates/foreplay-showcase/src/townlife.rs",
+      "crates/foreplay-showcase/src/harbor.rs",
+      "crates/foreplay-showcase/src/marine.rs",
+      "crates/foreplay-showcase/src/vegetation.rs",
+      "crates/foreplay-showcase/src/cliff.rs",
+      "crates/foreplay-showcase/src/cascade.rs",
+      "crates/foreplay-showcase/src/groundtex.rs",
+      "crates/foreplay-showcase/src/walltex.rs",
+      "crates/foreplay-showcase/src/rocktex.rs",
+      "crates/foreplay-showcase/src/views.rs",
+      "crates/foreplay-showcase/src/mapview.rs",
+      "crates/foreplay-showcase/src/noise.rs",
+      "crates/foreplay-showcase/src/mesh.rs",
+      "crates/foreplay-showcase/src/play/world.rs"
+    ],
+    "entry": [
+      "Scene",
+      "Layout",
+      "IslandWorld"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "level"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": "The sandbox template starts here. More levels register in foreplay_showcase::launch::LEVELS."
+  },
+  {
+    "id": "fernbank-vehicles-legacy",
+    "name": "Fernbank vehicles (source of `vehicles`)",
+    "category": "gameplay",
+    "summary": "CitySample-style driving and demolition world mode in foreplay-player; the `vehicles` plugin was ported from it.",
+    "status": "experimental",
+    "crate": "foreplay-player",
+    "paths": [
+      "crates/foreplay-player/src/fernbank_vehicles.rs"
+    ],
+    "entry": [
+      "VehicleArchetypeSpec"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "vehicles"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "first-person",
+    "name": "Voyager first person",
+    "category": "gameplay",
+    "summary": "True first-person view with the body visible, wide-angle hipfire lens, ADS optics and the Hyper FPS arm rig; V swaps first and third person anywhere.",
+    "status": "shipping",
+    "crate": "foreplay-fps",
+    "paths": [
+      "crates/foreplay-fps/src/first_person_scene.rs",
+      "crates/foreplay-fps/src/hyper_fps_rig.rs",
+      "crates/foreplay-fps/src/unified_controller.rs"
+    ],
+    "entry": [
+      "FirstPersonRenderConfig",
+      "HyperFpsMotionProfile",
+      "UnifiedPlayerController"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase/src/play/game.rs",
+      "crates/foreplay-showcase/src/play/combat.rs"
+    ],
+    "controls": {
+      "V": "first / third person"
+    },
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "first-person"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "flora",
+    "name": "Flora forests",
+    "category": "vegetation",
+    "summary": "Half a million grown trees with real individual leaves: space-colonised broadleaves, whorled conifers, ferns and shrubs; GPU-driven culling with stochastic leaf LOD (no popping) and octahedral impostors; seasons, weather, wet leaves, puddles, snow, and a living forest where trees die, fall and regrow.",
+    "status": "experimental",
+    "crate": "foreplay-flora",
+    "paths": [
+      "crates/foreplay-flora/src/lib.rs",
+      "crates/foreplay-flora/src/grow.rs",
+      "crates/foreplay-flora/src/world.rs",
+      "crates/foreplay-flora/src/env.rs",
+      "crates/foreplay-flora/src/render.rs",
+      "crates/foreplay-flora/src/shaders/cull.wgsl",
+      "crates/foreplay-flora/src/shaders/draw.wgsl"
+    ],
+    "entry": [
+      "FloraRenderer",
+      "Forest",
+      "trees_in",
+      "Env",
+      "grow_all"
+    ],
+    "used_by": [
+      "crates/foreplay-flora/src/bin/flora_forest.rs"
+    ],
+    "controls": {},
+    "depends": [
+      "audio"
+    ],
+    "tags": [
+      "sandbox",
+      "vegetation",
+      "weather"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/FLORA.md"
+    ],
+    "repo": "",
+    "notes": "Replaces Gemini's uncommitted Arbor/Flora work (Andreas 2026-12-18). Run: cargo run --release -p foreplay-flora --bin flora_forest"
+  },
+  {
+    "id": "fluid-lab",
+    "name": "FluidFlux lab app",
+    "category": "water",
+    "summary": "The fluid_flux_v2 lab: presets, captures and side-by-side compares for water work.",
+    "status": "experimental",
+    "crate": "foreplay-player",
+    "paths": [
+      "crates/foreplay-player/src/bin/fluid_flux_v2.rs"
+    ],
+    "entry": [],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "water",
+      "tools"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "foreplay-sand",
+    "name": "Wet sand you can walk on, dig, drip and build with",
+    "category": "physics",
+    "summary": "A wet sand shoreline with one mass ledger: live shallow-water waves over a water table, sand that soaks, drains and takes footprints, MLS-MPM flowing sand, drips, spade and bucket, castles the tide takes, a big rolled ball for a sand man (the shared lattice Roller). Wetting and drying use the shared foreplay-wetness numbers. The surfer is a Genny person (foreplay-people scan body) on the walker's bones.",
+    "status": "experimental",
+    "crate": "foreplay-sand",
+    "paths": [
+      "crates/foreplay-sand"
+    ],
+    "entry": [
+      "Shore",
+      "Field",
+      "Water",
+      "Play"
+    ],
+    "used_by": [],
+    "controls": {
+      "1 to 5": "hands, spade, bucket, drip, big ball",
+      "Enter": "let the tide in",
+      "F / N / G / B": "pack, set down, smooth, cut an arch",
+      "Left mouse / E": "throw, cut, turn the bucket out, drip, set the ball down or stack it",
+      "Right mouse / R": "scoop, fill the bucket, start a big ball"
+    },
+    "depends": [
+      "persona-people",
+      "wetness"
+    ],
+    "tags": [
+      "sandbox",
+      "physics",
+      "sand",
+      "water"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-sand/README.md"
+    ],
+    "repo": "",
+    "notes": "Run: cargo run --release -p foreplay-sand --features app --bin shoreline (--play, --game, --scene NAME, --shots DIR, --bench). FOREPLAY_SAND_PERSON=<seed> picks another surfer, 0 brings back the drawn figure. Physics match the browser version bit for bit (tests/browser_match.rs)."
+  },
+  {
+    "id": "foreplay-snow",
+    "name": "Snow you can dig, pack, throw and build with",
+    "category": "physics",
+    "summary": "Houdini-look snow with one mass ledger: a heightfield ground, MLS-MPM flowing snow, broken lumps and grains, snowballs, rolled balls stacked into snowmen, and built walls in 3 cm voxels. First-person hands dig and pack; the walker wears a parka over a real human body.",
+    "status": "experimental",
+    "crate": "foreplay-snow",
+    "paths": [
+      "crates/foreplay-snow",
+      "scripts/snow"
+    ],
+    "entry": [
+      "Snow",
+      "Detail",
+      "Play"
+    ],
+    "used_by": [],
+    "controls": {
+      "B": "roll a big ball, set it, stack a snowman",
+      "F": "pack the ball",
+      "Left mouse / E": "throw",
+      "N / G": "set the ball into a wall / smooth it",
+      "Right mouse / R": "dig a handful"
+    },
+    "depends": [
+      "avatar-locomotion"
+    ],
+    "tags": [
+      "sandbox",
+      "physics",
+      "snow"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-snow/README.md"
+    ],
+    "repo": "",
+    "notes": "Run: cargo run --release -p foreplay-snow --features app --bin snowfield (--bench, --shots DIR, --watch DIST,DEG). scripts/snow/fetch_body.sh fetches Meta's MHR mean body (Apache-2.0, sha-pinned, never committed) for the walker's human shape. A sand version is planned for sandcastles."
+  },
+  {
+    "id": "fp-parkour",
+    "name": "First-person parkour",
+    "category": "gameplay",
+    "summary": "Wall runs, ledge grabs and climbing from the first-person rig.",
+    "status": "experimental",
+    "crate": "foreplay-fps",
+    "paths": [
+      "crates/foreplay-fps/src/fp_parkour.rs"
+    ],
+    "entry": [
+      "ParkourState",
+      "ParkourInput"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "first-person",
+      "locomotion"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "fpkit",
+    "name": "fpkit (plugins and templates)",
+    "category": "tools",
+    "summary": "This catalog: plugin manifests, scan for new or stale systems, project templates and `fpkit new`.",
+    "status": "shipping",
+    "crate": "foreplay-kit",
+    "paths": [
+      "crates/foreplay-kit",
+      "plugins"
+    ],
+    "entry": [
+      "Catalog",
+      "scan",
+      "new_game"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "tools"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [
+      "docs/MAKING_A_GAME.md",
+      "docs/PLUGINS.md"
+    ],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "genny",
+    "name": "Genny anatomy and tissue",
+    "category": "character",
+    "summary": "Procedural human anatomy: skeleton, muscles, tendons, fat and skin grown from a compact AnatomyDna, plus a GPU tissue solver so bodies bulge, jiggle and slide under the skin when posed. Works on Persona bodies.",
+    "status": "experimental",
+    "crate": "foreplay-anatomy",
+    "paths": [
+      "crates/foreplay-anatomy",
+      "crates/foreplay-render/src/anatomy"
+    ],
+    "entry": [
+      "generate_anatomy",
+      "AnatomyDna",
+      "AnatomySolver",
+      "GennyCharacter",
+      "GennyCharacter::step_protocol",
+      "pose::protocol_pose",
+      "rigged::GennyBody"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "persona"
+    ],
+    "tags": [
+      "sandbox",
+      "character",
+      "anatomy",
+      "persona"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/genny/README.md",
+      "docs/ai/ANATOMY.md"
+    ],
+    "repo": "https://github.com/xirtus/genny",
+    "notes": "Genny = our procedural Houdini-style anatomy tool (the Houdini Otis rig is a reference only, never copied). Game entry: GennyCharacter (new -> settle -> step(pose, activation, dt) -> read_skin / correction_for). Realistic bodies to put it on: plugin persona-people (foreplay-people). Try: cargo run --release -p foreplay-render --example genny_pose_suite. Standalone GPL-3 repo: github.com/xirtus/genny."
+  },
+  {
+    "id": "gi-pathtracing",
+    "name": "GI and path tracing",
+    "category": "render",
+    "summary": "Wavefront path tracing with ReSTIR DI, hybrid RT GI, compute GI, Lumen-style zero-cost GI.",
+    "status": "experimental",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-render/src/gpu_pathtracer.rs",
+      "crates/foreplay-render/src/wavefront_restir.rs",
+      "crates/foreplay-render/src/hybrid_rt_gi.rs",
+      "crates/foreplay-render/src/gpu_gi_compute.rs",
+      "crates/foreplay-render/src/lumen_zero.rs"
+    ],
+    "entry": [
+      "GpuPathScene",
+      "RestirConfig"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "render"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "godot-bridge",
+    "name": "Godot bridge",
+    "category": "tools",
+    "summary": "GDScript parser, GDExtension, .tscn/.tres codecs and port host for Godot projects.",
+    "status": "shipping",
+    "crate": "foreplay-gdscript",
+    "paths": [
+      "crates/foreplay-gdscript",
+      "crates/foreplay-gdext",
+      "crates/foreplay-porthost",
+      "crates/foreplay-script"
+    ],
+    "entry": [
+      "GdExportVar"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "tools"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "harness-mcp",
+    "name": "Harness (MCP / JSON-RPC)",
+    "category": "tools",
+    "summary": "Agent API: drive the engine over JSON-RPC / MCP (scenes, captures, Hyper tools).",
+    "status": "shipping",
+    "crate": "foreplay-harness",
+    "paths": [
+      "crates/foreplay-harness"
+    ],
+    "entry": [
+      "HarnessSession"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "tools"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "hero-character",
+    "name": "Hero character and animation",
+    "category": "character",
+    "summary": "The playable hero: our own models (Andreas Xirtus) with CPU skinning, procedural gait and mode poses for every activity, props (board, wingsuit membranes, weapons), plus NPC model loading.",
+    "status": "shipping",
+    "crate": "foreplay-showcase",
+    "paths": [
+      "crates/foreplay-showcase/src/play/hero.rs",
+      "crates/foreplay-showcase/src/play/hero",
+      "crates/foreplay-showcase/src/play/models"
+    ],
+    "entry": [
+      "Hero",
+      "CharacterAsset",
+      "AnimLib"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase/src/play/game.rs"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "character"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": "Model files are local-only (assets-local/suprasurfer, scripts/fetch_suprasurfer_assets.sh); without them a procedural hero is used. Persona will replace both."
+  },
+  {
+    "id": "hyper-port",
+    "name": "Hyper port (Track H, source-faithful)",
+    "category": "gameplay",
+    "summary": "The source-faithful Rust port of the Hyper game-dev suite: session, navigation, survival, construction, narrative, widgets. Behaviour parity only; keep its assets separate from Fernbank.",
+    "status": "experimental",
+    "crate": "foreplay-player",
+    "paths": [
+      "crates/foreplay-player/src/hyper",
+      "crates/foreplay-player/src/hyper_play",
+      "crates/foreplay-player/src/hyper.rs",
+      "crates/foreplay-player/src/hyper_play.rs"
+    ],
+    "entry": [
+      "PlayState"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "hyper"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [
+      "docs/ports/hyper-gamedev-suite"
+    ],
+    "repo": "",
+    "notes": "Track H rules in AGENTS.md: never mix Fernbank assets in, never count Fernbank checks as Hyper parity."
+  },
+  {
+    "id": "hyper-survival",
+    "name": "Hyper survival sim (Oxide in Foreplay)",
+    "category": "gameplay",
+    "summary": "Headless bevy_ecs survival world: inventory, crafting, building snap, vitals, modifiers, living world, large battles, social economy; the Hyper Multiplayer Survival rules rebuilt schema-first.",
+    "status": "shipping",
+    "crate": "foreplay-sim",
+    "paths": [
+      "crates/foreplay-sim"
+    ],
+    "entry": [
+      "SimWorld",
+      "SimConfig"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "survival"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/ports/hyper-mst",
+      "docs/ports/hyper-gamedev-suite/HYPER_SPEC.md",
+      "templates/mst-multiplayer-survival"
+    ],
+    "repo": "",
+    "notes": "Headless survival rules. The one rules engine is oxide-mst (xirtus/oxide); Gemini's trunk 7644362 integrates it into foreplay-sim. The sandbox runs the player's vitals through oxide-mst (plugin oxide-mst)."
+  },
+  {
+    "id": "island-renderer",
+    "name": "Showcase renderer",
+    "category": "render",
+    "summary": "The wgpu renderer the sandbox runs on: PBR, GTAO, sky and fog, Fernbank grade, dynamic resolution, per-frame dynamic draws and overlays.",
+    "status": "shipping",
+    "crate": "foreplay-showcase",
+    "paths": [
+      "crates/foreplay-showcase/src/render.rs",
+      "crates/foreplay-showcase/src/shaders"
+    ],
+    "entry": [
+      "Renderer",
+      "View",
+      "PlayStats"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "core"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "jetpack",
+    "name": "Jetpack",
+    "category": "gameplay",
+    "summary": "Backpack thruster from any on-foot or airborne mode: hover by default, full thrust on jump, sink on crouch, strafe and boost, fuel that refills on the ground, flame-out into a fall.",
+    "status": "shipping",
+    "crate": "foreplay-gameplay",
+    "paths": [
+      "crates/foreplay-gameplay/src/avatar/jetpack.rs"
+    ],
+    "entry": [
+      "Jetpack",
+      "JetpackTuning"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase/src/play/game.rs"
+    ],
+    "controls": {
+      "Ctrl (jetpack)": "sink",
+      "J": "light / cut the jetpack",
+      "Shift (jetpack)": "boost",
+      "Space (jetpack)": "climb"
+    },
+    "depends": [
+      "avatar-locomotion"
+    ],
+    "tags": [
+      "sandbox",
+      "locomotion",
+      "flight"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "No flame VFX or backpack mesh yet; the HUD shows fuel."
+  },
+  {
+    "id": "learned-motion",
+    "name": "Learned motion (motion matching locomotion)",
+    "category": "character",
+    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person, plus a clip study tool and numbers for foot skate and pops. Bring your own clips; none ship in the repo.",
+    "status": "experimental",
+    "crate": "foreplay-motion",
+    "paths": [
+      "crates/foreplay-motion"
+    ],
+    "entry": [
+      "bvh::parse",
+      "Database::build",
+      "Matcher::step",
+      "Wish",
+      "grow::Gait",
+      "body::BodyDriver"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "character",
+      "animation"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/LEARNED_ANIMATION.md"
+    ],
+    "repo": "",
+    "notes": "Drives Genny people in the demo, not the game avatar yet, so it is not tagged sandbox. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
+  },
+  {
+    "id": "mass-city",
+    "name": "City crowds and traffic",
+    "category": "world",
+    "summary": "City-scale traffic signal graph and GPU vertex-animation crowd batching.",
+    "status": "experimental",
+    "crate": "foreplay-core",
+    "paths": [
+      "crates/foreplay-core/src/mass_city.rs"
+    ],
+    "entry": [
+      "SignalAspect"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "level",
+      "ai"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "matsynth",
+    "name": "Matsynth materials",
+    "category": "materials",
+    "summary": "PBR materials grown from math instead of photo scans: bark from girth growth, forest floor and leaf litter from deposition and decay, rock faces from joint fracture and weathering. Each material is a preset of a few dozen numbers fitted to a CC0 Poly Haven scan and baked at any resolution (albedo, normal, roughness, height). Use it for every natural surface instead of shipping scans. Also bakes whole objects (sky visibility, bent normal, sun-time shadow maps, process-driven weathering) so static objects light like a path tracer without rays, and regrows ground patches from game events (tyre ruts, footprints, splashes, rain, drying).",
+    "status": "experimental",
+    "crate": "",
+    "paths": [
+      "crates/foreplay-flora/src/materials.rs",
+      "crates/foreplay-flora/Cargo.toml"
+    ],
+    "entry": [
+      "matsynth::grow",
+      "matsynth::presets::get",
+      "matsynth::flora_layers",
+      "matsynth::fit::fit",
+      "matsynth::events::Surface",
+      "matsynth::object::terms",
+      "matsynth::object::weather"
+    ],
+    "used_by": [
+      "crates/foreplay-flora/src/materials.rs"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "materials",
+      "procedural"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "https://github.com/xirtus/Matsynth",
+    "notes": "Add as a pinned git dependency: matsynth = { git = \"https://github.com/xirtus/Matsynth\", rev = \"54b17dc...\" } (Flora pins it under the name foreplay-matsynth). CLI: cargo run --release --bin matsynth -- preset NAME --out DIR grows a preset as Poly Haven-named maps; matsynth fit fits a new preset to a scan. Flora switch: FLORA_MATERIALS=matsynth."
+  },
+  {
+    "id": "motion-library",
+    "name": "Motion library (locomotion blending, IK, facial)",
+    "category": "character",
+    "summary": "Quaternion TRS locomotion blending with inertialization, phase sync, warping, look-at and foot-plant IK, procedural clip crafting; PBIK, spline IK and spring dynamics; FACS facial solver, contextual multi-actor animation, N-legged locomotor.",
+    "status": "experimental",
+    "crate": "foreplay-core",
+    "paths": [
+      "crates/foreplay-core/src/locomotion_crafter.rs",
+      "crates/foreplay-core/src/controlrig_deformer.rs",
+      "crates/foreplay-core/src/metahuman_contextual.rs"
+    ],
+    "entry": [
+      "HumanoidRigMap",
+      "PbikEffector",
+      "FacsControl"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "character"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Not yet driving the sandbox hero (hero/anim.rs is procedural). Persona + this library are the planned replacement."
+  },
+  {
+    "id": "nanite-meshlets",
+    "name": "Meshlets and cluster culling",
+    "category": "render",
+    "summary": "Nanite-style meshlet clusters, GPU cluster culling, virtual geometry streaming and GPU foliage culling.",
+    "status": "experimental",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-render/src/meshlet.rs",
+      "crates/foreplay-render/src/meshlet",
+      "crates/foreplay-render/src/nanite_cluster_gpu.rs",
+      "crates/foreplay-render/src/nanite_virtual_stream.rs",
+      "crates/foreplay-render/src/gpu_foliage_cull.rs",
+      "crates/foreplay-render/src/visbuf_pipeline.rs"
+    ],
+    "entry": [
+      "GpuClusterInstance"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "render"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Showcase uses CPU cluster culling (FP_NO_CLUSTER_CULL to switch off); the visbuffer renderer is not wired yet."
+  },
+  {
+    "id": "neptune-water",
+    "name": "Neptune water (engine wiring)",
+    "category": "water",
+    "summary": "Our real-time water: IFFT ocean with sea shading, waterfalls with nappe sheets, streaks, spray and mist volume, lake and river surfaces, FLIP/SSFR liquid, caustics, hardware ray-traced reflections and sun shadows on the water (wgpu ray query, FP_RT=0 off).",
+    "status": "shipping",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-showcase/src/ocean.rs",
+      "crates/foreplay-showcase/src/falls_fx.rs",
+      "crates/foreplay-render/src/ifft_ocean_cpu.rs",
+      "crates/foreplay-render/src/neptune_plugin.rs",
+      "crates/foreplay-render/src/lib.rs",
+      "crates/foreplay-showcase/src/water_rt.rs",
+      "crates/foreplay-player/src/ocean_rt.rs"
+    ],
+    "entry": [
+      "SeaOcean",
+      "FallsFx",
+      "IfftOceanCpuField",
+      "WaterRt",
+      "MstOceanRt"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase/src/render.rs",
+      "crates/foreplay-player/src/bin/mst_pro.rs"
+    ],
+    "controls": {},
+    "depends": [
+      "neptune"
+    ],
+    "tags": [
+      "sandbox",
+      "water"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Name: Neptune (Andreas 2026-12-17). The water code itself lives in the standalone neptune crate (xirtus/neptune), re-exported by foreplay-render (ifft_ocean, fluid_*, water). This entry is the in-engine wiring: island sea + falls, and ifft_ocean_cpu, a CPU replica of Neptune's IFFT ocean for gameplay (tested against GPU readback). Ray tracing (2026-12-19, idea from gelatin-native): water_rt.rs traces the island water's reflections against a static-scene TLAS; ocean_rt.rs builds a TLAS for Neptune's InfiniteOceanRenderer::bind_ray_traced_scene (mst_pro)."
+  },
+  {
+    "id": "neptune",
+    "name": "Neptune (standalone crate)",
+    "category": "water",
+    "summary": "Standalone wgpu water engine: infinite CDLOD hex ocean, shallow water, multiphase waterfalls, ballistic particles and mist optics, APIC/FLIP with SSFR, water acoustics, NeptuneWorld presets.",
+    "status": "external",
+    "crate": "foreplay-gameplay",
+    "paths": [
+      "crates/foreplay-gameplay/src/neptune_water.rs"
+    ],
+    "entry": [
+      "NeptuneWater",
+      "UnifiedFluidWorld",
+      "OceanCascade6"
+    ],
+    "used_by": [
+      "crates/foreplay-gameplay/src/neptune_water.rs"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "water"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "https://github.com/xirtus/neptune",
+    "notes": "Standalone repo xirtus/neptune, pinned in the workspace Cargo.toml (tag v0.4.1; bump together, issue #6). Any level gets Neptune water for every rig (swim, dive, wade, surf, boats, fording) by wrapping its WorldQuery: NeptuneWater::new(&level, &UnifiedFluidWorld::new(OceanCascade6::calm_coastal(0.0))). Water the level already has wins. Fernbank Island keeps its in-engine ocean (neptune-water) because the renderer draws that one."
+  },
+  {
+    "id": "net",
+    "name": "Networking",
+    "category": "net",
+    "summary": "Deterministic lockstep and replay buffers, relay, rep graph with net prediction, shard hand-off, survival server.",
+    "status": "shipping",
+    "crate": "foreplay-net",
+    "paths": [
+      "crates/foreplay-net"
+    ],
+    "entry": [
+      "DeterministicLockstepBuffer",
+      "ReplayInterpolationBuffer"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "net"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "neural-deform",
+    "name": "Neural deformation",
+    "category": "character",
+    "summary": "Learned corrective deformation (tiny network weights, cluster hierarchy, fixed-point gradients) for muscles and cloth.",
+    "status": "experimental",
+    "crate": "foreplay-physics",
+    "paths": [
+      "crates/foreplay-physics/src/neural_deform.rs"
+    ],
+    "entry": [
+      "TinyNedoV3Weights"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "character"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "oxide-mst",
+    "name": "Oxide (standalone Hyper MST)",
+    "category": "gameplay",
+    "summary": "Standalone pure-Rust Hyper Multiplayer Survival framework: 331 items, 177 recipes, buildables, crops, fishing, status effects, authoritative multiplayer with replication.",
+    "status": "shipping",
+    "crate": "foreplay-gameplay",
+    "paths": [
+      "crates/foreplay-gameplay/src/oxide_body.rs",
+      "crates/foreplay-showcase/src/play/survival.rs"
+    ],
+    "entry": [
+      "OxideBody",
+      "Survival"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase/src/play/game.rs",
+      "crates/foreplay-showcase/src/launch.rs"
+    ],
+    "controls": {
+      "Ctrl or C in water": "kneel and drink"
+    },
+    "depends": [],
+    "tags": [
+      "net",
+      "sandbox",
+      "survival"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "https://github.com/xirtus/oxide",
+    "notes": "Standalone repo xirtus/oxide, pinned in the workspace Cargo.toml (tag v0.1.0; bump together, issue #6). In every sandbox game Oxide's PlayerVitals drive the hero: sprint drain/regen, jump and action costs, food, water, energy, wet, status effects, MST fall damage (OxideBody), with combat HP and stamina mirrored (Survival). Leave `oxide-mst` out of a project's plugins to switch it off. Next: inventory, crafting and building from MstWorld."
+  },
+  {
+    "id": "persona-cloth",
+    "name": "Cloth (Persona garments, B-spline cloth)",
+    "category": "physics",
+    "summary": "Garment cloth on Persona bodies (body capsules), smooth B-spline cloth patches with micro-wrinkles, Neptune cloth bridge for wet cloth.",
+    "status": "experimental",
+    "crate": "foreplay-physics",
+    "paths": [
+      "crates/foreplay-physics/src/persona_cloth.rs",
+      "crates/foreplay-physics/src/bspline_cloth.rs"
+    ],
+    "entry": [
+      "PersonaClothRig",
+      "BSplineClothPatch"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "persona"
+    ],
+    "tags": [
+      "sandbox",
+      "character",
+      "cloth"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "persona-people",
+    "name": "Persona people (realistic crowds and heroes)",
+    "category": "character",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, and painted everyday clothes. In the island showcase the passers-by become Persona people.",
+    "status": "experimental",
+    "crate": "foreplay-people",
+    "paths": [
+      "crates/foreplay-people",
+      "crates/foreplay-showcase/src/play/crowd.rs"
+    ],
+    "entry": [
+      "Person::random",
+      "Person::crowd",
+      "Person::new",
+      "PersonRecipe",
+      "Person::animate",
+      "Person::mesh",
+      "FaceMuscles",
+      "Expression",
+      "Motion",
+      "Outfit"
+    ],
+    "used_by": [
+      "foreplay-showcase"
+    ],
+    "controls": {},
+    "depends": [
+      "genny"
+    ],
+    "tags": [
+      "sandbox",
+      "character",
+      "persona",
+      "people"
+    ],
+    "license": "MPL-2.0 AND Apache-2.0",
+    "docs": [
+      "docs/people/README.md"
+    ],
+    "repo": "https://github.com/xirtus/genny",
+    "notes": "Proof sheet: cargo run --release -p foreplay-people --example people_showcase -- OUT 10 7. Build a person ~120 ms (do it at load), pose+skin 0.13 ms, render mesh 0.25 ms. Gaps: flat eyes on the scan mesh, painted hair/clothes, face muscles mix learned shapes (physical face sim next). Standalone GPL-3 copy with the tissue solver: github.com/xirtus/genny."
+  },
+  {
+    "id": "persona",
+    "name": "Persona digital humans",
+    "category": "character",
+    "summary": "Our MetaHuman alternative. Two lines in one crate: Super Persona (authored Tina groom with LOD and scalp underlay, DNA v2.8 rig, Player portable_persona, Persona Studio) and procedural Persona (MHR learned body shape space, faces with sculpt sliders, eyes, teeth and mouth, scalp hair, 4K skin bakes, foot and hand anatomy under the skin).",
+    "status": "experimental",
+    "crate": "foreplay-persona",
+    "paths": [
+      "crates/foreplay-persona",
+      "crates/foreplay-render/src/persona_gpu.rs",
+      "crates/foreplay-render/src/persona_hair_gpu.rs",
+      "crates/foreplay-player/src/portable_persona.rs",
+      "crates/foreplay-editor/src/persona_studio.rs"
+    ],
+    "entry": [
+      "PersonaBodySolver",
+      "PersonaShapeSpace",
+      "FaceRig",
+      "ScalpHair",
+      "DnaReader",
+      "GarmentDrapeSolver"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "character"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/persona/super-persona-status.md"
+    ],
+    "repo": "xirtus/Foreplay",
+    "notes": "Committed on the super-persona-wip trunk (Claude owns it since 2026-12-22). Tina fixtures live in git-ignored port_mounts; scripts/persona/test_with_fixtures.sh fails when they are missing."
+  },
+  {
+    "id": "play-runtime",
+    "name": "Play runtime (window, input, HUD, game loop)",
+    "category": "core",
+    "summary": "The game loop every sandbox game runs on: winit window, keyboard/mouse/pad mapping, fixed 120 Hz ticks, dynamic resolution, scripted headless runs with screenshots, HUD, the island game state machine that owns every activity, and the project launcher.",
+    "status": "shipping",
+    "crate": "foreplay-showcase",
+    "paths": [
+      "crates/foreplay-showcase/src/play/app.rs",
+      "crates/foreplay-showcase/src/play/game.rs",
+      "crates/foreplay-showcase/src/play/hud.rs",
+      "crates/foreplay-showcase/src/play/mod.rs",
+      "crates/foreplay-showcase/src/launch.rs"
+    ],
+    "entry": [
+      "Game",
+      "PlayInput",
+      "PlayFrame",
+      "IslandGame",
+      "run_project",
+      "PluginGate"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "core"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": "Next: split the island out of IslandGame so a template can bring its own level (WorldQuery + Scene)."
+  },
+  {
+    "id": "polyamour",
+    "name": "Polymour procedural modelling",
+    "category": "tools",
+    "summary": "Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout. Half-edge mesh core shared with the Polymour 3D suite.",
+    "status": "shipping",
+    "crate": "foreplay-polyamour",
+    "paths": [
+      "crates/foreplay-polyamour"
+    ],
+    "entry": [
+      "SopDag",
+      "SopOp",
+      "GeoDetail",
+      "SopOpManifest",
+      "FractureSet",
+      "ConstraintGraph",
+      "FhdaInterface",
+      "RemeshSpec"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "tools",
+      "procedural",
+      "destruction"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/polymour-overhaul/README.md",
+      "docs/design/polymour-overhaul/sidefx-procedural-tools-portfolio.md",
+      "docs/design/polymour-overhaul/rea"
+    ],
+    "repo": "https://github.com/xirtus/polymour",
+    "notes": "Build level geometry, props and breakables as SopDag recipes instead of hand meshes: chain SopOp nodes (PolyBevel, PolyExtrude, Remesh, RbdMaterialFracture...) and cook; CookReport.trace says what each node cost. Each op's study card is in docs/design/polymour-overhaul/rea/. Standalone app repo xirtus/polymour (formerly polyamour)."
+  },
+  {
+    "id": "ragdoll",
+    "name": "Active ragdoll",
+    "category": "physics",
+    "summary": "Euphoria-style active ragdoll with PD muscles and balance, ragdoll locomotion for hits, falls and bails.",
+    "status": "shipping",
+    "crate": "foreplay-physics",
+    "paths": [
+      "crates/foreplay-physics/src/euphoria_ragdoll.rs",
+      "crates/foreplay-physics/src/active_ragdoll_locomotion.rs"
+    ],
+    "entry": [
+      "PdMuscleConfig",
+      "BalanceState"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "character"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "raindrops",
+    "name": "Raindrops",
+    "category": "weather",
+    "summary": "Physically based raindrops for macro and slow motion: drop shape and terminal speed, crater, crown sheet with beaded fingers, Worthington jet, dispersive ripples and spray, all closed-form in time since impact so 200x slow motion and scrubbing are exact. Ray-traced drops with refraction, total internal reflection, dye absorption and shutter motion blur; macro thin-lens depth of field. World pass (RainWorldPass) puts the same splashes, ripples and falling drops into any level from its colour and depth, with a top-down water map for creeks and ponds; used in Rainline.",
+    "status": "experimental",
+    "crate": "foreplay-raindrops",
+    "paths": [
+      "crates/foreplay-raindrops/src/lib.rs",
+      "crates/foreplay-raindrops/src/physics.rs",
+      "crates/foreplay-raindrops/src/scene.rs",
+      "crates/foreplay-raindrops/src/world.rs",
+      "crates/foreplay-raindrops/src/gpu.rs",
+      "crates/foreplay-raindrops/shaders/raindrops.wgsl",
+      "crates/foreplay-raindrops/shaders/rain_world.wgsl"
+    ],
+    "entry": [
+      "Impact",
+      "Schedule",
+      "Timeline",
+      "Renderer",
+      "RainWorldPass"
+    ],
+    "used_by": [
+      "crates/foreplay-raindrops/src/bin/raindrop_macro.rs",
+      "crates/foreplay-player/src/bin/rainline/graphics.rs"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "weather",
+      "water"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Run: cargo run --release -p foreplay-raindrops --bin raindrop_macro -- --showcase [--set garden]. Bench: --bench 120 --size 1920x1080. Level: rainline --capture-rain-cinema DIR (slow-mo creek macro, then through the hornbeam)."
+  },
+  {
+    "id": "rapier-physics",
+    "name": "Rigid bodies (Rapier)",
+    "category": "physics",
+    "summary": "Rapier 2D/3D rigid bodies, joints and motors, character controller, trimesh/convex colliders.",
+    "status": "shipping",
+    "crate": "foreplay-physics",
+    "paths": [
+      "crates/foreplay-physics/src/rapier_backend.rs",
+      "crates/foreplay-physics/src/character_controller.rs",
+      "crates/foreplay-physics/src/trimesh_convex.rs"
+    ],
+    "entry": [
+      "JointConfig3D",
+      "ShapeConfig3D"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "core"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "rockforge",
+    "name": "RockForge geology",
+    "category": "world",
+    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export.",
+    "status": "shipping",
+    "crate": "foreplay-core",
+    "paths": [
+      "crates/foreplay-ir/src/rock_recipe.rs",
+      "crates/foreplay-core/src/rock_forge",
+      "crates/foreplay-terrain/src/rockforge.rs",
+      "crates/foreplay-export/src/rockforge.rs"
+    ],
+    "entry": [
+      "RockRecipe",
+      "cook_rock_recipe",
+      "cook_rock_terrain",
+      "plan_rock_cluster",
+      "export_rock_glb"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "terrain"
+    ],
+    "tags": [
+      "sandbox",
+      "geology",
+      "terrain",
+      "caves"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/ai/README.md"
+    ],
+    "repo": "https://github.com/xirtus/rockforge",
+    "notes": "In-engine RockForge. The standalone crate xirtus/rockforge v0.1.0 (rev 948cf17) also has the portable CaveForge mesher. Use it instead of boxes or scanned rocks (docs/ai hard rule: no placeholder rocks). Bench: cargo run --release -p foreplay-core --example rockforge_bench."
+  },
+  {
+    "id": "rpg-core",
+    "name": "RPG core: items, crafting, quests, saves",
+    "category": "gameplay",
+    "summary": "Inventory and equipment, crafting, loot tables, quests, perks, settlements, turn combat and save games as plain Rust data.",
+    "status": "shipping",
+    "crate": "foreplay-rpg",
+    "paths": [
+      "crates/foreplay-rpg"
+    ],
+    "entry": [
+      "Inventory",
+      "QuestDef",
+      "QuestState"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "rpg"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "rpg-town",
+    "name": "Town life: NPCs, dialogue, quests",
+    "category": "gameplay",
+    "summary": "Townsfolk with daily routines and dialogue, pickups, inventory bag, crafting and a quest chain, wired into the island.",
+    "status": "experimental",
+    "crate": "foreplay-showcase",
+    "paths": [
+      "crates/foreplay-showcase/src/play/rpg.rs",
+      "crates/foreplay-showcase/src/play/rpg"
+    ],
+    "entry": [
+      "Rpg",
+      "RpgConfig",
+      "RpgEvents"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase/src/play/game.rs"
+    ],
+    "controls": {
+      "1-9 (dialogue)": "choose",
+      "E": "talk / pick up / use",
+      "Tab": "bag"
+    },
+    "depends": [
+      "rpg-core"
+    ],
+    "tags": [
+      "sandbox",
+      "rpg"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "sisko",
+    "name": "Sisko combat kernel",
+    "category": "gameplay",
+    "summary": "Tactical combat kernel: projectile ballistics, material penetration and ricochet, hit zones, hit feedback and rewind hit history for netplay. Foreplay owns aim, camera, recoil and weapon feel.",
+    "status": "external",
+    "crate": "sisko-core",
+    "paths": [],
+    "entry": [
+      "BallisticSolver",
+      "Projectile"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "combat"
+    ],
+    "tags": [
+      "combat",
+      "first-person"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/ai/COMBAT_SISKO.md"
+    ],
+    "repo": "https://github.com/xirtus/sisko",
+    "notes": "sisko-core v0.1.0 (MPL-2.0, tag 8a31ead). Not in the Cargo graph of this branch yet: adding it is ENGINE R&D (see docs/ai/COMBAT_SISKO.md). Codex's branch codex/project-capabilities has the tactical-weapons adapter and the sisko-combat template; it joins the sandbox when that lands. Until then games use foreplay-fps combat."
+  },
+  {
+    "id": "skate-classic",
+    "name": "Skate v1 rig and flick-it",
+    "category": "gameplay",
+    "summary": "The first skate rig with flick-it stick controls, used by the skate-sandbox data preset.",
+    "status": "experimental",
+    "crate": "foreplay-physics",
+    "paths": [
+      "crates/foreplay-physics/src/skate"
+    ],
+    "entry": [
+      "SkateTuning",
+      "SkateInput"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "board-sports"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Superseded by `skate` (skate_v2) for games."
+  },
+  {
+    "id": "skate",
+    "name": "Skateboarding (Skate v2)",
+    "category": "gameplay",
+    "summary": "The skate_v2 rig: push, ollie, flip tricks, manuals, grinds on rails and ledges, powerslides, bails with ragdoll hand-off, trick lines and scoring. Andreas: the best skate setup we have.",
+    "status": "shipping",
+    "crate": "foreplay-physics",
+    "paths": [
+      "crates/foreplay-physics/src/skate_v2.rs",
+      "crates/foreplay-showcase/src/play/skate.rs"
+    ],
+    "entry": [
+      "SkateRigV2",
+      "SkateInput",
+      "SkateTrick",
+      "SkateSession"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase/src/play/skate.rs"
+    ],
+    "controls": {
+      "K": "drop the board and ride / pick it up",
+      "Space (skate)": "ollie"
+    },
+    "depends": [
+      "avatar-locomotion"
+    ],
+    "tags": [
+      "sandbox",
+      "board-sports"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "templates/skate-sandbox/README.md"
+    ],
+    "repo": "",
+    "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset."
+  },
+  {
+    "id": "smash-props",
+    "name": "Reactive props and explosions",
+    "category": "gameplay",
+    "summary": "Props that topple, break, scatter and explode (crates, stalls, barrels, lamp posts), with fire and blast impulses.",
+    "status": "experimental",
+    "crate": "foreplay-showcase",
+    "paths": [
+      "crates/foreplay-showcase/src/play/smash.rs"
+    ],
+    "entry": [
+      "Prop",
+      "PropClass",
+      "SmashFx"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase/src/play/game.rs"
+    ],
+    "controls": {},
+    "depends": [
+      "vehicles"
+    ],
+    "tags": [
+      "sandbox",
+      "destruction"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "soft-bodies",
+    "name": "Flesh, soft bodies and fluid destruction",
+    "category": "physics",
+    "summary": "Tetrahedral flesh soft bodies, modular vehicles, Voronoi/planar cuts and fluid emitters.",
+    "status": "experimental",
+    "crate": "foreplay-physics",
+    "paths": [
+      "crates/foreplay-physics/src/neural_deform.rs"
+    ],
+    "entry": [
+      "ChaosFleshTetMesh"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "destruction",
+      "character"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "ChaosFleshTetMesh moved to neural_deform.rs on 2026-12-21; foreplay_physics::chaos_flesh_vehicles_fluids stays as a re-export."
+  },
+  {
+    "id": "surf-feel-lab",
+    "name": "Surf feel lab",
+    "category": "gameplay",
+    "summary": "Earlier surf model with balance meter, perfect-wave field and surf tricks (Gemini).",
+    "status": "experimental",
+    "crate": "foreplay-physics",
+    "paths": [
+      "crates/foreplay-physics/src/surf.rs"
+    ],
+    "entry": [
+      "SurfFeelConfig",
+      "PerfectWaveField",
+      "BalanceMeter"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "water",
+      "board-sports"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Uncommitted on the Mac. Fold its trick list into `surf` when it lands."
+  },
+  {
+    "id": "surf",
+    "name": "Surfing",
+    "category": "gameplay",
+    "summary": "Paddle out, pop up and ride breaking waves on a surfboard; wave sets with a real break, pumping for speed, wipeouts on the leash.",
+    "status": "shipping",
+    "crate": "foreplay-gameplay",
+    "paths": [
+      "crates/foreplay-gameplay/src/surf.rs",
+      "crates/foreplay-gameplay/src/waves.rs"
+    ],
+    "entry": [
+      "SurfBoard",
+      "SurfInput",
+      "SurfSet",
+      "SeaState"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase/src/play/game.rs"
+    ],
+    "controls": {
+      "B": "paddle out / pop up / step off",
+      "Space (surf)": "pump"
+    },
+    "depends": [
+      "swimming"
+    ],
+    "tags": [
+      "sandbox",
+      "water",
+      "board-sports"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "surfaces",
+    "name": "Surface model (xtricky)",
+    "category": "physics",
+    "summary": "Ground materials with grip, rolling resistance, sinkage, sound and spray (mud, sand, ice, rock, wet stone); shared by feet, wheels and boards.",
+    "status": "shipping",
+    "crate": "foreplay-gameplay",
+    "paths": [
+      "crates/foreplay-gameplay/src/surface.rs"
+    ],
+    "entry": [
+      "SurfaceResponse",
+      "MaterialMix",
+      "Material",
+      "ContactPatch"
+    ],
+    "used_by": [
+      "crates/foreplay-gameplay/src/vehicle/mod.rs"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "core"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "swimming",
+    "name": "Swimming and diving",
+    "category": "gameplay",
+    "summary": "Surface swim riding the waves with buoyancy, dive with breath, river currents, wading out.",
+    "status": "shipping",
+    "crate": "foreplay-gameplay",
+    "paths": [
+      "crates/foreplay-gameplay/src/avatar/water.rs"
+    ],
+    "entry": [],
+    "used_by": [
+      "crates/foreplay-showcase/src/play/game.rs"
+    ],
+    "controls": {
+      "Ctrl (in water)": "dive",
+      "Space (in water)": "surface"
+    },
+    "depends": [
+      "avatar-locomotion"
+    ],
+    "tags": [
+      "sandbox",
+      "locomotion",
+      "water"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "terrain",
+    "name": "Terrain generation",
+    "category": "world",
+    "summary": "TerrainForge: terrain graph with Merkle-cached nodes, mountain synthesis, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology and rivers, roads routed over the terrain with grading and roadside dressing, shore contact, local edits and a CPU/GPU compute pool.",
+    "status": "shipping",
+    "crate": "foreplay-terrain",
+    "paths": [
+      "crates/foreplay-terrain"
+    ],
+    "entry": [
+      "TerrainGraph",
+      "HeightField",
+      "synthesize_mountain",
+      "route_road_anisotropic",
+      "grade_terrain_with_roads",
+      "GpuComputePool"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "level",
+      "terrain"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/ai/README.md"
+    ],
+    "repo": "",
+    "notes": "Called TerrainForge in docs/ai. Authoring and level generation: a game uses it to build or edit its world, and the island level reads the same height fields. Rocks bound to terrain come from RockForge (rockforge plugin)."
+  },
+  {
+    "id": "tessera",
+    "name": "Tessera virtual geometry",
+    "category": "rendering",
+    "summary": "Nanite-style virtual geometry: meshes split into compressed clusters with a LOD DAG, GPU-driven hierarchy culling with Hi-Z, page streaming and a compressed visibility-buffer renderer, for film-density meshes at game frame rates.",
+    "status": "experimental",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-render/src/tessera.rs",
+      "crates/foreplay-render/src/tessera",
+      "crates/foreplay-render/src/nanite_cluster_gpu.rs",
+      "crates/foreplay-render/src/nanite_compressed_visbuf.rs"
+    ],
+    "entry": [
+      "DgfBlockPool",
+      "HardwareCompressedVisBufRenderer"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "nanite-meshlets"
+    ],
+    "tags": [
+      "rendering",
+      "virtual-geometry"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Opt-in (not in the sandbox by default yet): give a MeshInstance3D the tessera_authored_glb_path property and view it with the editor's Tessera VisBuf mode. Try: cargo run -p foreplay-render --example tessera_gpu_driven_visbuf."
+  },
+  {
+    "id": "threejs",
+    "name": "Three.js import (3JSE)",
+    "category": "tools",
+    "summary": "Three.js scene compiler and importer.",
+    "status": "shipping",
+    "crate": "foreplay-threejs",
+    "paths": [
+      "crates/foreplay-threejs"
+    ],
+    "entry": [],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "tools"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "unified-sandbox",
+    "name": "Unified 3P / 1P / heroic flight session",
+    "category": "gameplay",
+    "summary": "Headless 120 Hz session that combines the Hyper third-person controller, Voyager FPS and heroic flight with lens/FOV rules.",
+    "status": "experimental",
+    "crate": "foreplay-fps",
+    "paths": [
+      "crates/foreplay-fps/src/unified_sandbox.rs"
+    ],
+    "entry": [
+      "UnifiedSandboxSession",
+      "SandboxInput"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "first-person",
+      "flight"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "vehicles",
+    "name": "Cars (crush, damage, xtricky surfaces)",
+    "category": "gameplay",
+    "summary": "Drivable cars with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris; 13 car models in the showcase garage.",
+    "status": "shipping",
+    "crate": "foreplay-gameplay",
+    "paths": [
+      "crates/foreplay-gameplay/src/vehicle",
+      "crates/foreplay-showcase/src/play/drive.rs",
+      "crates/foreplay-showcase/src/play/drive"
+    ],
+    "entry": [
+      "Vehicle",
+      "VehicleArchetype",
+      "VehicleInput",
+      "Garage"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase/src/play/drive.rs"
+    ],
+    "controls": {
+      "A/D": "steer",
+      "F": "get in / out of a car",
+      "Space (car)": "handbrake",
+      "W/S": "throttle / brake"
+    },
+    "depends": [
+      "avatar-locomotion",
+      "surfaces"
+    ],
+    "tags": [
+      "sandbox",
+      "vehicles"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
+  },
+  {
+    "id": "verifier",
+    "name": "Verifier",
+    "category": "tools",
+    "summary": "Adversarial proptest state machines and fuzz suites over the engine.",
+    "status": "shipping",
+    "crate": "foreplay-verifier",
+    "paths": [
+      "crates/foreplay-verifier"
+    ],
+    "entry": [],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "tools"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "vfx",
+    "name": "Particles and VFX",
+    "category": "render",
+    "summary": "Continuum GPU particles (Niagara-style emitters), flux swarms.",
+    "status": "experimental",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-render/src/continuum_vfx.rs",
+      "crates/foreplay-render/src/flux_swarm.rs"
+    ],
+    "entry": [
+      "ContinuumEmitterConfig"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "vfx"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "visbuffer-splats-sr",
+    "name": "Visibility buffer, 3D Gaussian splats, super-resolution",
+    "category": "render",
+    "summary": "GPU visibility buffer with meshlet culling, hybrid 3D Gaussian splatting and vendor-free WGSL super-resolution (ForeplaySR).",
+    "status": "experimental",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-render/src/gpu_visbuf_3dgs_sr.rs",
+      "crates/foreplay-render/src/hybrid_visbuf_sdf.rs"
+    ],
+    "entry": [
+      "GpuVisBufferTexel"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "render"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "voyager-fps-app",
+    "name": "Voyager FPS app",
+    "category": "gameplay",
+    "summary": "The standalone Voyager first-person shooter level (bin voyager_fps).",
+    "status": "experimental",
+    "crate": "foreplay-player",
+    "paths": [
+      "crates/foreplay-player/src/bin/voyager_fps.rs"
+    ],
+    "entry": [],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "first-person",
+      "combat"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [
+      "docs/ports/voyager-fps"
+    ],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "voyager-weapons",
+    "name": "Voyager weapons and ballistics",
+    "category": "gameplay",
+    "summary": "The Voyager FPS weapon stack: archetypes, fire modes, optics with PiP scopes, attachments, projectile ballistics, hitbox history, tactical stance.",
+    "status": "shipping",
+    "crate": "foreplay-fps",
+    "paths": [
+      "crates/foreplay-fps/src/voyager_port.rs",
+      "crates/foreplay-fps/src/weapon.rs",
+      "crates/foreplay-fps/src/ballistics.rs",
+      "crates/foreplay-fps/src/attachments.rs",
+      "crates/foreplay-fps/src/feedback.rs"
+    ],
+    "entry": [
+      "VoyagerWeaponController",
+      "VoyagerBallisticSolver",
+      "VoyagerTacticalStance",
+      "PerspectiveRig"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "combat",
+      "first-person"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/ports/voyager-fps",
+      "templates/voyager-fps/README.md"
+    ],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "wetness",
+    "name": "Wetness",
+    "category": "weather",
+    "summary": "One wetness model for every surface, lifted from the wet sand: pore saturation (darkens early, grainy damp sheen) and a surface film (a real mirror that drains in seconds), per-material soak, drainage and drying for sand, soil, stone, pavement, leaves and bark, runoff into puddles, canopy shelter, and the matching WGSL look.",
+    "status": "experimental",
+    "crate": "foreplay-wetness",
+    "paths": [
+      "crates/foreplay-wetness/src/lib.rs",
+      "crates/foreplay-wetness/src/map.rs",
+      "crates/foreplay-wetness/shaders/wet_look.wgsl"
+    ],
+    "entry": [
+      "Wet",
+      "Material",
+      "WetMap",
+      "retention",
+      "WET_LOOK_WGSL"
+    ],
+    "used_by": [
+      "crates/foreplay-raindrops/src/world.rs",
+      "crates/foreplay-player/src/bin/rainline/rain_wet.rs"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "weather",
+      "water"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse). foreplay-sand moves onto it next."
+  },
+  {
+    "id": "wingsuit",
+    "name": "Wingsuit and parachute",
+    "category": "gameplay",
+    "summary": "Wingsuit flight on a real lift/drag polar (banked turns, dive-to-climb zooms, stalls, flare) and a ram-air parachute.",
+    "status": "shipping",
+    "crate": "foreplay-gameplay",
+    "paths": [
+      "crates/foreplay-gameplay/src/avatar/flight.rs",
+      "crates/foreplay-fps/src/wingsuit_aerial.rs"
+    ],
+    "entry": [
+      "Polar",
+      "AerodynamicPolar"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase/src/play/game.rs"
+    ],
+    "controls": {
+      "G": "open wingsuit in the air; again for the parachute",
+      "Space (wingsuit)": "flare"
+    },
+    "depends": [
+      "avatar-locomotion"
+    ],
+    "tags": [
+      "sandbox",
+      "locomotion",
+      "flight"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "xtricky-snow",
+    "name": "Snow and board tricks (xtricky)",
+    "category": "physics",
+    "summary": "Deformable snowpack, spray plumes and trick kinds from the xtricky work.",
+    "status": "experimental",
+    "crate": "foreplay-physics",
+    "paths": [
+      "crates/foreplay-physics/src/xtricky_snow.rs"
+    ],
+    "entry": [
+      "SnowpackField",
+      "TrickKind"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "board-sports"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  }
+]

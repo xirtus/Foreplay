@@ -1,0 +1,18 @@
+[package]
+name = "foreplay-rpg"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Lean, deterministic Bevy 0.20 ECS RPG toolkit: Inventory, Equipment, Crafting, Quests, Dialogue, Idempotent SaveLedger, and Seeded LootTable"
+
+[dependencies]
+foreplay-ir = { path = "../foreplay-ir" }
+foreplay-abilities = { path = "../foreplay-abilities" }
+bevy_ecs = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

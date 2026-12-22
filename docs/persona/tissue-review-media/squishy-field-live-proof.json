@@ -1,0 +1,340 @@
+{
+  "schema": "persona.squishy-field-live-proof.v1",
+  "generatedAt": "2026-12-21T05:43:15.333Z",
+  "generator": "scripts/review/tissue_lab_web/prove_squishy_field_live.cjs",
+  "url": "http://127.0.0.1:8885/docs/persona/squishy-field-lab.html",
+  "browser": {
+    "product": "chromium",
+    "version": "160.0.8195.19",
+    "headless": true,
+    "viewport": {
+      "width": 1280,
+      "height": 1040
+    }
+  },
+  "page": {
+    "grid": {
+      "cols": 65,
+      "rows": 65,
+      "spacingM": 0.004
+    },
+    "dt": 0.008333333333333333,
+    "wasm": false,
+    "three": false
+  },
+  "screenshots": {
+    "peak": "docs/persona/tissue-review-media/squishy-field-live-peak.png",
+    "recovered": "docs/persona/tissue-review-media/squishy-field-live-recovered.png"
+  },
+  "consoleErrors": [],
+  "measurements": {
+    "hold": {
+      "phase": "hold",
+      "timeS": 0.9999999999999989,
+      "autoClock": 0,
+      "pressMm": 12,
+      "peakDentMm": 12,
+      "centerDentMm": 12.000000104308128,
+      "coveredVerts": 895,
+      "coveredMaskVerts": 491,
+      "compactVerts": 1225,
+      "maskVerts": 539,
+      "coveredAreaCm2": 143.20000216685003,
+      "coveredMaskAreaCm2": 78.56000254832907,
+      "maskAreaCm2": 86.24000216514105,
+      "dentVolumeCm3": 17.982453034290533,
+      "bulgeVolumeCm3": 17.982453034290536,
+      "bulgeOverDent": 1.0000000000000002,
+      "volumeDriftPercent": 1.884132149577375e-14,
+      "residualCenterMm": 12.000000104308128,
+      "jiggleMm": 0,
+      "rEffMm": 60,
+      "seamMax": 0.0005115722145949513,
+      "p95Ms": 0.10000038146972656,
+      "medianMs": 0,
+      "nonFinite": 0,
+      "clamped": 0,
+      "memoryTimeS": 1.2,
+      "volume": 1,
+      "thicknessMm": 30,
+      "volumeTargetCm3": 17.982453034290533
+    },
+    "recovery": {
+      "samples": [
+        {
+          "t": 1.0083333333333322,
+          "residualMm": 4.170933272689581
+        },
+        {
+          "t": 1.249999999999998,
+          "residualMm": 3.410131437703967
+        },
+        {
+          "t": 1.7499999999999962,
+          "residualMm": 2.2480976767838
+        },
+        {
+          "t": 2.5499999999999936,
+          "residualMm": 1.1542120482772589
+        }
+      ],
+      "lateResidualMm": 0.21800241665914655,
+      "fittedRecoveryRatePerS": 0.8333331342426955,
+      "expectedRecoveryRatePerS": 0.8333333333333334,
+      "monotone": true,
+      "ratioPredFirst": 1
+    },
+    "memoryZero": {
+      "residualMm": 0,
+      "memoryTimeS": 0
+    },
+    "v0": {
+      "bulgeOverDent": 0,
+      "dentVolumeCm3": 17.982453034290533,
+      "bulgeVolumeCm3": 0,
+      "volumeDriftPercent": -100,
+      "peakDentMm": 12
+    },
+    "thickness": [
+      {
+        "thicknessMm": 15,
+        "rEffMm": 42.42640687119285,
+        "maskVerts": 269,
+        "coveredMaskVerts": 239,
+        "coveredMaskAreaCm2": 38.23999988526339,
+        "seamMax": 0.0020572814500297437,
+        "peakDentMm": 12,
+        "bulgeOverDent": 0.9999999999999994,
+        "volumeDriftPercent": -5.6202459071583014e-14
+      },
+      {
+        "thicknessMm": 30,
+        "rEffMm": 60,
+        "maskVerts": 539,
+        "coveredMaskVerts": 491,
+        "coveredMaskAreaCm2": 78.56000254832907,
+        "seamMax": 0.0005115722145949513,
+        "peakDentMm": 12,
+        "bulgeOverDent": 1.0000000000000002,
+        "volumeDriftPercent": 1.884132149577375e-14
+      },
+      {
+        "thicknessMm": 50,
+        "rEffMm": 77.45966692414834,
+        "maskVerts": 909,
+        "coveredMaskVerts": 803,
+        "coveredMaskAreaCm2": 128.4800011126208,
+        "seamMax": 0.0002192522082773915,
+        "peakDentMm": 12,
+        "bulgeOverDent": 0.9999999999999984,
+        "volumeDriftPercent": -1.5863160831312097e-13
+      }
+    ],
+    "nudge": {
+      "peakJiggleMm": 4.112641644550636,
+      "peakAtS": 0.11666666666666665,
+      "lateJiggleMm": 0.14698589371184903,
+      "armed": false
+    },
+    "finalHold": {
+      "phase": "hold",
+      "timeS": 0.9999999999999989,
+      "autoClock": 0,
+      "pressMm": 12,
+      "peakDentMm": 12,
+      "centerDentMm": 12.000000104308128,
+      "coveredVerts": 895,
+      "coveredMaskVerts": 491,
+      "compactVerts": 1225,
+      "maskVerts": 539,
+      "coveredAreaCm2": 143.20000216685003,
+      "coveredMaskAreaCm2": 78.56000254832907,
+      "maskAreaCm2": 86.24000216514105,
+      "dentVolumeCm3": 17.982453034290533,
+      "bulgeVolumeCm3": 17.982453034290536,
+      "bulgeOverDent": 1.0000000000000002,
+      "volumeDriftPercent": 1.884132149577375e-14,
+      "residualCenterMm": 12.000000104308128,
+      "jiggleMm": 0,
+      "rEffMm": 60,
+      "seamMax": 0.0005115722145949513,
+      "p95Ms": 0.10000038146972656,
+      "medianMs": 0,
+      "nonFinite": 0,
+      "clamped": 0,
+      "memoryTimeS": 1.2,
+      "volume": 1,
+      "thicknessMm": 30,
+      "volumeTargetCm3": 17.982453034290533
+    }
+  },
+  "gates": [
+    {
+      "id": "page-load",
+      "description": "lab page loads and exposes window.__squishyLab.ready with no console/page errors",
+      "pass": true,
+      "measured": {
+        "httpStatus": 200,
+        "consoleErrors": []
+      }
+    },
+    {
+      "id": "hold-dent",
+      "description": "12 mm authored press gives a 12 mm centre dent at default (peak displacement = press)",
+      "pass": true,
+      "measured": {
+        "peakDentMm": 12,
+        "centerDentMm": 12
+      }
+    },
+    {
+      "id": "hold-volume",
+      "description": "v=1: bulge/dent = 1.000 and first-order volume drift is ~0% at the held dent",
+      "pass": true,
+      "measured": {
+        "bulgeOverDent": 1,
+        "volumeDriftPercent": 0
+      }
+    },
+    {
+      "id": "seam",
+      "description": "seam weight <= 0.02 on every thickness variant",
+      "pass": true,
+      "measured": {
+        "seamMaxByThickness": [
+          {
+            "thicknessMm": 15,
+            "seamMax": 0.00206
+          },
+          {
+            "thicknessMm": 30,
+            "seamMax": 0.00051
+          },
+          {
+            "thicknessMm": 50,
+            "seamMax": 0.00022
+          }
+        ]
+      }
+    },
+    {
+      "id": "coverage",
+      "description": "coverage at 12 mm: >=85% of mask vertices move >=0.5 mm (65^2 preview grid)",
+      "pass": true,
+      "measured": {
+        "coveredMaskVerts": 491,
+        "maskVerts": 539,
+        "fraction": 0.9109
+      }
+    },
+    {
+      "id": "memory-zero",
+      "description": "MemoryTime 0 leaves zero residual dent after release",
+      "pass": true,
+      "measured": {
+        "residualMm": 0,
+        "memoryTimeS": 0
+      }
+    },
+    {
+      "id": "v0",
+      "description": "v=0: bulge is exactly zero (volume drift -100% of the dent volume)",
+      "pass": true,
+      "measured": {
+        "bulgeOverDent": 0,
+        "dentVolumeCm3": 17.982453034290533,
+        "bulgeVolumeCm3": 0,
+        "volumeDriftPercent": -100,
+        "peakDentMm": 12
+      }
+    },
+    {
+      "id": "recovery-rate",
+      "description": "released residual decays at RecoveryRate = 1/1.2 s within 1% and is monotone",
+      "pass": true,
+      "measured": {
+        "fittedRecoveryRatePerS": 0.83333,
+        "expectedRecoveryRatePerS": 0.83333,
+        "samples": [
+          {
+            "t": 1.0083,
+            "residualMm": 4.1709
+          },
+          {
+            "t": 1.25,
+            "residualMm": 3.4101
+          },
+          {
+            "t": 1.75,
+            "residualMm": 2.2481
+          },
+          {
+            "t": 2.55,
+            "residualMm": 1.1542
+          }
+        ]
+      }
+    },
+    {
+      "id": "thickness-radius",
+      "description": "r_eff and covered area grow monotonically with tissue thickness 15 -> 30 -> 50 mm",
+      "pass": true,
+      "measured": [
+        {
+          "thicknessMm": 15,
+          "rEffMm": 42.43,
+          "coveredMaskVerts": 239,
+          "coveredMaskAreaCm2": 38.2
+        },
+        {
+          "thicknessMm": 30,
+          "rEffMm": 60,
+          "coveredMaskVerts": 491,
+          "coveredMaskAreaCm2": 78.6
+        },
+        {
+          "thicknessMm": 50,
+          "rEffMm": 77.46,
+          "coveredMaskVerts": 803,
+          "coveredMaskAreaCm2": 128.5
+        }
+      ]
+    },
+    {
+      "id": "jiggle-nudge",
+      "description": "0.08 m/s motion-jerk nudge produces a visible damped jiggle (>=0.5 mm peak) and decays",
+      "pass": true,
+      "measured": {
+        "peakJiggleMm": 4.112641644550636,
+        "peakAtS": 0.11666666666666665,
+        "lateJiggleMm": 0.14698589371184903,
+        "armed": false
+      }
+    },
+    {
+      "id": "finite",
+      "description": "0 non-finite and 0 clamped outputs in the measured held state",
+      "pass": true,
+      "measured": {
+        "nonFinite": 0,
+        "clamped": 0
+      }
+    },
+    {
+      "id": "render-perf",
+      "description": "field step+apply p95 <= 1.0 ms in the headless live page tick loop",
+      "pass": true,
+      "measured": {
+        "p95Ms": 0.1,
+        "medianMs": 0,
+        "compactVerts": 1225
+      }
+    }
+  ],
+  "summary": {
+    "gates": 12,
+    "passed": 12,
+    "failed": [],
+    "allPassed": true
+  }
+}

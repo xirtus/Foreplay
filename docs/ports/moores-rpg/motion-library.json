@@ -1,0 +1,11 @@
+{
+  "curves": 31,
+  "identity": "30bb53a7ffb33b9d0d3a7032b0d7c29881d2d492d9e7fb9ee91d0c1675621b55",
+  "manifest_sha256": "2061b256e2e38212f83d2be3ae73b13ae80cbe54f95fca3b00ea1bbe8652ddb0",
+  "mode": "library",
+  "packet_bytes": 65575292,
+  "poses": 849,
+  "schema": "foreplay.native_motion/1",
+  "source_bytes": 400548458,
+  "stored_bytes": 37226929
+}

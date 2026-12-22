@@ -1,0 +1,22 @@
+{
+  "test": "deep_snow::shared_save::tests::shared_snow_journal_reopens_the_exact_field_and_midair_snowball",
+  "result": "pass",
+  "journal_revisions": 2,
+  "mid_drive": {
+    "payload_bytes": 1120546,
+    "fingerprint": "670d2363835e02c5",
+    "continued_ticks_after_reopen": 42
+  },
+  "in_flight_snowball": {
+    "payload_bytes": 1115020,
+    "fingerprint": "c6006561b700e468",
+    "continued_ticks_after_reopen": 90
+  },
+  "checks": [
+    "saved payload reopens byte-identical from a fresh journal",
+    "the reopened snapshot re-encodes byte-identical",
+    "K10 position, field, bow wave and spray continue identically",
+    "carried snow, wall course, snowman and an airborne snowball continue identically"
+  ],
+  "save_slot_max_payload_bytes": 8388608
+}

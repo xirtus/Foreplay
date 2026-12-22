@@ -1,0 +1,15 @@
+{
+  "peak_undisturbed_depth_m": 0.9999988,
+  "peak_wheel_sink_m": 0.8632641,
+  "peak_residual_wheel_sink_m": 0.29064858,
+  "peak_tread_speed_mps": 3.8743274,
+  "deepest_section_speed_mps": 2.7379053,
+  "peak_slip_mps": 2.775884,
+  "min_grip_in_drift": 0.40753132,
+  "slip_work_j": 6397.858,
+  "covered_ticks": 171,
+  "final_station_m": 9.280852,
+  "reached_exit_under_power": true,
+  "excavated_m3": 7.655113,
+  "deposited_rim_m3": 2.528525
+}

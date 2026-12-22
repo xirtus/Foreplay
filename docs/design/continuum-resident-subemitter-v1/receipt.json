@@ -1,0 +1,1999 @@
+{
+  "adapter": {
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "board_item": "Wave G G4e — resident sub-emitter events",
+  "checks": [
+    {
+      "detail": "WgpuRenderDevice::is_hardware_accelerated() == true",
+      "name": "hardware_adapter",
+      "pass": true
+    },
+    {
+      "detail": "capacity=100000 active=100000 (60000 parents + 40000 reserved child-pool slots); particle_slots=100000",
+      "name": "scale_capacity_100k_seed_and_active_range",
+      "pass": true
+    },
+    {
+      "detail": "step 1 alive=60000 (all 60000 parents; child pool dead at seed) args=[360000, 1, 0, 0]",
+      "name": "seed_initial_alive_count",
+      "pass": true
+    },
+    {
+      "detail": "step 1 gen0(parents alive)=60000 gen1(children alive)=0 events=0 cursor=0",
+      "name": "generations_start_empty",
+      "pass": true
+    },
+    {
+      "detail": "per checkpoint (step: gen0 parents alive + gen1 children alive = alive; events→children; cursor): 1: 60000+0=60000 ; 0→0 ; cursor=0 | 20: 60000+0=60000 ; 0→0 ; cursor=0 | 30: 56033+7934=63967 ; 664→1328 ; cursor=7934 | 45: 46048+27904=73952 ; 682→1364 ; cursor=27904 | 60: 35993+40000=75993 ; 696→1392 ; cursor=48014 | 90: 16197+40000=56197 ; 699→1398 ; cursor=87606 | 120: 0+40000=40000 ; 0→0 ; cursor=120000",
+      "name": "counts_per_generation_consistent_at_every_checkpoint",
+      "pass": true
+    },
+    {
+      "detail": "step 120: gen0 alive=0 gen1 alive=40000 cursor=120000 (=120000 children over run, 40000 pool slots), alive=40000, final-step events=0 (all parents already expired)",
+      "name": "children_spawned_and_generation_1_ring_full_by_end",
+      "pass": true
+    },
+    {
+      "detail": "cursors: step1: cursor=0 events=0, step20: cursor=0 events=0, step30: cursor=7934 events=664, step45: cursor=27904 events=682, step60: cursor=48014 events=696, step90: cursor=87606 events=699, step120: cursor=120000 events=0",
+      "name": "death_events_spawn_children_mid_run",
+      "pass": true
+    },
+    {
+      "detail": "cursor=120000 > pool_len=40000 after 120 steps (3 wraps), capacity stays 100000",
+      "name": "child_ring_wrapped_without_growing_capacity",
+      "pass": true
+    },
+    {
+      "detail": "state uploads=1 bytes=6400000 at seed only; seeds=1 trail_uploads=1 counter_resets=1; post-seed state uploads=0 bytes=0 uniforms=119",
+      "name": "no_full_state_upload_after_seed",
+      "pass": true
+    },
+    {
+      "detail": "post-seed delta: buffers=0 bind_groups=0 textures=0 bytes=0",
+      "name": "post_seed_zero_gpu_allocation",
+      "pass": true
+    },
+    {
+      "detail": "compaction steps=120 dispatches=360 indirect_arg_cpu_uploads=0 readbacks=7; args_consistent all 7 checkpoints",
+      "name": "compaction_and_indirect_args_every_step_on_gpu",
+      "pass": true
+    },
+    {
+      "detail": "all 60000 parent slots keep authored seeds at all 7 checkpoints; children only in [60000..100000)",
+      "name": "no_writes_outside_child_pool_parents_intact",
+      "pass": true
+    },
+    {
+      "detail": "deterministic death schedule max children/step = 1490 <= child_pool_len 40000",
+      "name": "per_step_children_fit_child_pool",
+      "pass": true
+    },
+    {
+      "detail": "child_pool_len 40000 (+1) rejected=true active before/after=100000/100000 particle_state_uploads after=1",
+      "name": "child_pool_capacity_overflow_rejected_without_state_change",
+      "pass": true
+    },
+    {
+      "detail": "step 120 alive head=Some(60000) trail=Some(99999) (alive_count=40000); trail head=None trail=None; ring next_slot=60000 (probe seed=2437438000) newest_child_slot=99999 (alive=true, seed=3638955060, lifetime=3, radius=0.03)",
+      "name": "head_trail_probe_values",
+      "pass": true
+    },
+    {
+      "detail": "two fresh runners: 7 checkpoints; particle-state/alive/trail digests, args, counters, cursor and probes identical = true",
+      "name": "deterministic_two_run_digests",
+      "pass": true
+    },
+    {
+      "detail": "harness wall clock 14397.5 ms for 120 steps incl. 7 readbacks (no GPU timing claim)",
+      "name": "timing_is_wall_clock_only",
+      "pass": true
+    }
+  ],
+  "checks_passed": 17,
+  "checks_total": 17,
+  "config": {
+    "capacity": 100000,
+    "checkpoints": [
+      1,
+      20,
+      30,
+      45,
+      60,
+      90,
+      120
+    ],
+    "child_lifetime": 3.0,
+    "child_pool_len": 40000,
+    "child_pool_offset": 60000,
+    "dt_seconds": 0.016666668,
+    "parent_lifetime_range": [
+      0.4,
+      1.9
+    ],
+    "parents_seed_slots": 60000,
+    "resident_capacity": 100000,
+    "spawn_count": 2,
+    "splitmix_seed": 20261221,
+    "steps": 120,
+    "trigger": "OnDeath"
+  },
+  "date": "2026-12-21",
+  "generated_by": "continuum_resident_subemitter_proof",
+  "not_claimed": [
+    "No claim of full C-02: this is the resident sub-emitter event slice only (OnDeath script; OnCollision is covered by the unit test).",
+    "No stateless-oracle change: run/run_with_readback still use the atomic event-queue consumer (cs_consume_sub_emitters); the deterministic three-pass expansion (GPU_PARTICLES_SUB_EMITTER_WGSL) is resident-only.",
+    "Sub-emitters do not cascade: children live at/after child_pool_offset == parent_limit, so they never emit events (same as the oracle's parent_limit rule).",
+    "No unified renderer pixel capture / no unified full-frame GPU timing in this slice.",
+    "No cross-backend validation: Apple M5 Metal only.",
+    "No Tessera/editor/IR recipe/scene-node trigger changes."
+  ],
+  "not_measured": [
+    {
+      "item": "gpu_step_ms",
+      "reason": "not measured in this slice: harness wall clock only"
+    },
+    {
+      "item": "unified_renderer_subemitter_pixels",
+      "reason": "not rendered in this slice (runner-level proof)"
+    }
+  ],
+  "scale_runner": {
+    "active_count": 100000,
+    "alloc_after_seed": {
+      "bind_group_reuses": 0,
+      "bind_groups_created": 4,
+      "buffer_bytes_allocated": 81613104,
+      "buffer_reuses": 0,
+      "buffers_created": 23,
+      "texture_reuses": 0,
+      "textures_created": 0
+    },
+    "alloc_delta_post_seed": {
+      "bind_group_reuses": 476,
+      "bind_groups_created": 0,
+      "buffer_bytes_allocated": 0,
+      "buffer_reuses": 1357,
+      "buffers_created": 0,
+      "texture_reuses": 0,
+      "textures_created": 0
+    },
+    "alloc_end": {
+      "bind_group_reuses": 476,
+      "bind_groups_created": 4,
+      "buffer_bytes_allocated": 81613104,
+      "buffer_reuses": 1357,
+      "buffers_created": 23,
+      "texture_reuses": 0,
+      "textures_created": 0
+    },
+    "capacity": 100000,
+    "capacity_validation": {
+      "active_after": 100000,
+      "active_before": 100000,
+      "detail": "sub_emitter.child_pool_len = 40001 (pool end 100001) > resident capacity 100000",
+      "overflow_error": true,
+      "uploads_after": 1
+    },
+    "checkpoints": [
+      {
+        "alive_count": 60000,
+        "alive_head_slot": 0,
+        "alive_index_set_sha256": "f3735378d09429bcb8bfd491357b590972799ee2ef9cdfab38eb3641eb657550",
+        "alive_trail_slot": 59999,
+        "args_consistent": true,
+        "billboard_args": [
+          360000,
+          1,
+          0,
+          0
+        ],
+        "generation_0_parents_alive": 60000,
+        "generation_1_children_alive": 0,
+        "next_child_cursor": 0,
+        "parent_deaths_this_step": 0,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "02131c33e2880f9ecb4db06fcb4c4dcb20845c62560c23bf1cc4bddce3b4d7d5",
+        "pool_first_slot_60000_probe": {
+          "age": 0.0,
+          "alive": false,
+          "color": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "lifetime": 0.0,
+          "radius": 0.0,
+          "seed": 0
+        },
+        "pool_last_slot_99999_probe": {
+          "age": 0.0,
+          "alive": false,
+          "color": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "lifetime": 0.0,
+          "radius": 0.0,
+          "seed": 0
+        },
+        "queued_spawn_events_this_step": 0,
+        "ribbon_args": [
+          45000,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_probe": {
+          "age": 0.0,
+          "alive": false,
+          "color": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "lifetime": 0.0,
+          "radius": 0.0,
+          "seed": 0
+        },
+        "ring_newest_child_slot": 99999,
+        "ring_next_probe": {
+          "age": 0.0,
+          "alive": false,
+          "color": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "lifetime": 0.0,
+          "radius": 0.0,
+          "seed": 0
+        },
+        "ring_next_slot": 60000,
+        "spawned_children_this_step": 0,
+        "step": 1,
+        "trail_count": 7500,
+        "trail_head_slot": 0,
+        "trail_index_set_sha256": "7ffe3e46e799c2ceff81366618b21d3606d2bc9227b3b1a124a98a6040f6772a",
+        "trail_trail_slot": 59992
+      },
+      {
+        "alive_count": 60000,
+        "alive_head_slot": 0,
+        "alive_index_set_sha256": "f3735378d09429bcb8bfd491357b590972799ee2ef9cdfab38eb3641eb657550",
+        "alive_trail_slot": 59999,
+        "args_consistent": true,
+        "billboard_args": [
+          360000,
+          1,
+          0,
+          0
+        ],
+        "generation_0_parents_alive": 60000,
+        "generation_1_children_alive": 0,
+        "next_child_cursor": 0,
+        "parent_deaths_this_step": 0,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "57abd36c97617697d5c2597c057f5f5e2334715e344e94a0549e9c681515bd23",
+        "pool_first_slot_60000_probe": {
+          "age": 0.0,
+          "alive": false,
+          "color": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "lifetime": 0.0,
+          "radius": 0.0,
+          "seed": 0
+        },
+        "pool_last_slot_99999_probe": {
+          "age": 0.0,
+          "alive": false,
+          "color": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "lifetime": 0.0,
+          "radius": 0.0,
+          "seed": 0
+        },
+        "queued_spawn_events_this_step": 0,
+        "ribbon_args": [
+          45000,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_probe": {
+          "age": 0.0,
+          "alive": false,
+          "color": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "lifetime": 0.0,
+          "radius": 0.0,
+          "seed": 0
+        },
+        "ring_newest_child_slot": 99999,
+        "ring_next_probe": {
+          "age": 0.0,
+          "alive": false,
+          "color": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "lifetime": 0.0,
+          "radius": 0.0,
+          "seed": 0
+        },
+        "ring_next_slot": 60000,
+        "spawned_children_this_step": 0,
+        "step": 20,
+        "trail_count": 7500,
+        "trail_head_slot": 0,
+        "trail_index_set_sha256": "7ffe3e46e799c2ceff81366618b21d3606d2bc9227b3b1a124a98a6040f6772a",
+        "trail_trail_slot": 59992
+      },
+      {
+        "alive_count": 63967,
+        "alive_head_slot": 0,
+        "alive_index_set_sha256": "c8bd5a418dfa5fd8fdb13da9fbcdc7e163a4d9369aaf5d6b3a023c778e3ca7ac",
+        "alive_trail_slot": 67933,
+        "args_consistent": true,
+        "billboard_args": [
+          383802,
+          1,
+          0,
+          0
+        ],
+        "generation_0_parents_alive": 56033,
+        "generation_1_children_alive": 7934,
+        "next_child_cursor": 7934,
+        "parent_deaths_this_step": 664,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "510c087635c5f6d527c6b28f23470f35fc1b11db131a83edf54c4eb2942f75f0",
+        "pool_first_slot_60000_probe": {
+          "age": 0.083333336,
+          "alive": true,
+          "color": [
+            0.2,
+            0.85,
+            0.45
+          ],
+          "lifetime": 3.0,
+          "radius": 0.03,
+          "seed": 3792507760
+        },
+        "pool_last_slot_99999_probe": {
+          "age": 0.0,
+          "alive": false,
+          "color": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "lifetime": 0.0,
+          "radius": 0.0,
+          "seed": 0
+        },
+        "queued_spawn_events_this_step": 664,
+        "ribbon_args": [
+          42108,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_probe": {
+          "age": 0.0,
+          "alive": true,
+          "color": [
+            0.2,
+            0.85,
+            0.45
+          ],
+          "lifetime": 3.0,
+          "radius": 0.03,
+          "seed": 2073047371
+        },
+        "ring_newest_child_slot": 67933,
+        "ring_next_probe": {
+          "age": 0.0,
+          "alive": false,
+          "color": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "lifetime": 0.0,
+          "radius": 0.0,
+          "seed": 0
+        },
+        "ring_next_slot": 67934,
+        "spawned_children_this_step": 1328,
+        "step": 30,
+        "trail_count": 7018,
+        "trail_head_slot": 0,
+        "trail_index_set_sha256": "50eccc6a196482f131be57fa073f988cdb5baf02a7a85089e736ca8385f51ab2",
+        "trail_trail_slot": 59992
+      },
+      {
+        "alive_count": 73952,
+        "alive_head_slot": 1,
+        "alive_index_set_sha256": "064cc43c10e0966f3373dc5aed87a001b7ee95edd058cd8c6f5c0b292662615d",
+        "alive_trail_slot": 87903,
+        "args_consistent": true,
+        "billboard_args": [
+          443712,
+          1,
+          0,
+          0
+        ],
+        "generation_0_parents_alive": 46048,
+        "generation_1_children_alive": 27904,
+        "next_child_cursor": 27904,
+        "parent_deaths_this_step": 682,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "8091b7a4fb875f6651a15331372d9c08b8745b87d93de38f7158c62925be59c5",
+        "pool_first_slot_60000_probe": {
+          "age": 0.3333334,
+          "alive": true,
+          "color": [
+            0.2,
+            0.85,
+            0.45
+          ],
+          "lifetime": 3.0,
+          "radius": 0.03,
+          "seed": 3792507760
+        },
+        "pool_last_slot_99999_probe": {
+          "age": 0.0,
+          "alive": false,
+          "color": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "lifetime": 0.0,
+          "radius": 0.0,
+          "seed": 0
+        },
+        "queued_spawn_events_this_step": 682,
+        "ribbon_args": [
+          34710,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_probe": {
+          "age": 0.0,
+          "alive": true,
+          "color": [
+            0.2,
+            0.85,
+            0.45
+          ],
+          "lifetime": 3.0,
+          "radius": 0.03,
+          "seed": 1270817641
+        },
+        "ring_newest_child_slot": 87903,
+        "ring_next_probe": {
+          "age": 0.0,
+          "alive": false,
+          "color": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "lifetime": 0.0,
+          "radius": 0.0,
+          "seed": 0
+        },
+        "ring_next_slot": 87904,
+        "spawned_children_this_step": 1364,
+        "step": 45,
+        "trail_count": 5785,
+        "trail_head_slot": 8,
+        "trail_index_set_sha256": "d9800258ff8cc0033bc1cbb13eb6950c14413d984ae3264bc95aa36c72869a2b",
+        "trail_trail_slot": 59992
+      },
+      {
+        "alive_count": 75993,
+        "alive_head_slot": 2,
+        "alive_index_set_sha256": "a9de3440ef5d437c1bbbb34013978cca6c142d65bfc94a370cf377693684e22c",
+        "alive_trail_slot": 99999,
+        "args_consistent": true,
+        "billboard_args": [
+          455958,
+          1,
+          0,
+          0
+        ],
+        "generation_0_parents_alive": 35993,
+        "generation_1_children_alive": 40000,
+        "next_child_cursor": 48014,
+        "parent_deaths_this_step": 696,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "5565f040d94918f88563a253f965db3183ae4a8caa5cfcd95f49733f5d51ceed",
+        "pool_first_slot_60000_probe": {
+          "age": 0.083333336,
+          "alive": true,
+          "color": [
+            0.2,
+            0.85,
+            0.45
+          ],
+          "lifetime": 3.0,
+          "radius": 0.03,
+          "seed": 1018255743
+        },
+        "pool_last_slot_99999_probe": {
+          "age": 0.083333336,
+          "alive": true,
+          "color": [
+            0.2,
+            0.85,
+            0.45
+          ],
+          "lifetime": 3.0,
+          "radius": 0.03,
+          "seed": 4013973103
+        },
+        "queued_spawn_events_this_step": 696,
+        "ribbon_args": [
+          27204,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_probe": {
+          "age": 0.0,
+          "alive": true,
+          "color": [
+            0.2,
+            0.85,
+            0.45
+          ],
+          "lifetime": 3.0,
+          "radius": 0.03,
+          "seed": 1760975253
+        },
+        "ring_newest_child_slot": 68013,
+        "ring_next_probe": {
+          "age": 0.48333353,
+          "alive": true,
+          "color": [
+            0.2,
+            0.85,
+            0.45
+          ],
+          "lifetime": 3.0,
+          "radius": 0.03,
+          "seed": 2038474536
+        },
+        "ring_next_slot": 68014,
+        "spawned_children_this_step": 1392,
+        "step": 60,
+        "trail_count": 4534,
+        "trail_head_slot": 24,
+        "trail_index_set_sha256": "e50b14597c5742f9d718ba556fbfba47384b1cc71d0d8c17a5431e904c3ce02d",
+        "trail_trail_slot": 59992
+      },
+      {
+        "alive_count": 56197,
+        "alive_head_slot": 9,
+        "alive_index_set_sha256": "543697caffd9b38d0904e0a305d3524a2ae319201ae680b440e2401148558ae6",
+        "alive_trail_slot": 99999,
+        "args_consistent": true,
+        "billboard_args": [
+          337182,
+          1,
+          0,
+          0
+        ],
+        "generation_0_parents_alive": 16197,
+        "generation_1_children_alive": 40000,
+        "next_child_cursor": 87606,
+        "parent_deaths_this_step": 699,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "2bef7e275761fc104296b97cbc99229f39b8e86c02829e8df2fa0af225447d73",
+        "pool_first_slot_60000_probe": {
+          "age": 0.083333336,
+          "alive": true,
+          "color": [
+            0.2,
+            0.85,
+            0.45
+          ],
+          "lifetime": 3.0,
+          "radius": 0.03,
+          "seed": 2437438000
+        },
+        "pool_last_slot_99999_probe": {
+          "age": 0.083333336,
+          "alive": true,
+          "color": [
+            0.2,
+            0.85,
+            0.45
+          ],
+          "lifetime": 3.0,
+          "radius": 0.03,
+          "seed": 459364091
+        },
+        "queued_spawn_events_this_step": 699,
+        "ribbon_args": [
+          11874,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_probe": {
+          "age": 0.0,
+          "alive": true,
+          "color": [
+            0.2,
+            0.85,
+            0.45
+          ],
+          "lifetime": 3.0,
+          "radius": 0.03,
+          "seed": 1679302531
+        },
+        "ring_newest_child_slot": 67605,
+        "ring_next_probe": {
+          "age": 0.5000002,
+          "alive": true,
+          "color": [
+            0.2,
+            0.85,
+            0.45
+          ],
+          "lifetime": 3.0,
+          "radius": 0.03,
+          "seed": 3713133585
+        },
+        "ring_next_slot": 67606,
+        "spawned_children_this_step": 1398,
+        "step": 90,
+        "trail_count": 1979,
+        "trail_head_slot": 24,
+        "trail_index_set_sha256": "352e2111de5eee59916f5081285a6f1f2e36f2d3fa8600df483827a6a979c457",
+        "trail_trail_slot": 59992
+      },
+      {
+        "alive_count": 40000,
+        "alive_head_slot": 60000,
+        "alive_index_set_sha256": "d4fb6637c585b762311b79d2c73df5b647cade3937a0ba02ee93085b18732ddb",
+        "alive_trail_slot": 99999,
+        "args_consistent": true,
+        "billboard_args": [
+          240000,
+          1,
+          0,
+          0
+        ],
+        "generation_0_parents_alive": 0,
+        "generation_1_children_alive": 40000,
+        "next_child_cursor": 120000,
+        "parent_deaths_this_step": 0,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "8c6adc55985b18020a7b3c1b2207ac7b6ddb32e69587df44481800be1bc88e83",
+        "pool_first_slot_60000_probe": {
+          "age": 0.58333343,
+          "alive": true,
+          "color": [
+            0.2,
+            0.85,
+            0.45
+          ],
+          "lifetime": 3.0,
+          "radius": 0.03,
+          "seed": 2437438000
+        },
+        "pool_last_slot_99999_probe": {
+          "age": 0.1,
+          "alive": true,
+          "color": [
+            0.2,
+            0.85,
+            0.45
+          ],
+          "lifetime": 3.0,
+          "radius": 0.03,
+          "seed": 3638955060
+        },
+        "queued_spawn_events_this_step": 0,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_probe": {
+          "age": 0.1,
+          "alive": true,
+          "color": [
+            0.2,
+            0.85,
+            0.45
+          ],
+          "lifetime": 3.0,
+          "radius": 0.03,
+          "seed": 3638955060
+        },
+        "ring_newest_child_slot": 99999,
+        "ring_next_probe": {
+          "age": 0.58333343,
+          "alive": true,
+          "color": [
+            0.2,
+            0.85,
+            0.45
+          ],
+          "lifetime": 3.0,
+          "radius": 0.03,
+          "seed": 2437438000
+        },
+        "ring_next_slot": 60000,
+        "spawned_children_this_step": 0,
+        "step": 120,
+        "trail_count": 0,
+        "trail_head_slot": null,
+        "trail_index_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "trail_trail_slot": null
+      }
+    ],
+    "child_pool_len": 40000,
+    "child_pool_offset": 60000,
+    "compaction_metrics": {
+      "alive_compaction_steps": 120,
+      "compaction_dispatches": 360,
+      "compaction_readbacks": 7,
+      "indirect_arg_cpu_uploads": 0
+    },
+    "deterministic_two_run": {
+      "checkpoints_a": [
+        {
+          "alive_count": 60000,
+          "alive_head_slot": 0,
+          "alive_index_set_sha256": "f3735378d09429bcb8bfd491357b590972799ee2ef9cdfab38eb3641eb657550",
+          "alive_trail_slot": 59999,
+          "args_consistent": true,
+          "billboard_args": [
+            360000,
+            1,
+            0,
+            0
+          ],
+          "generation_0_parents_alive": 60000,
+          "generation_1_children_alive": 0,
+          "next_child_cursor": 0,
+          "parent_deaths_this_step": 0,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "02131c33e2880f9ecb4db06fcb4c4dcb20845c62560c23bf1cc4bddce3b4d7d5",
+          "pool_first_slot_60000_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "pool_last_slot_99999_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "queued_spawn_events_this_step": 0,
+          "ribbon_args": [
+            45000,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "ring_newest_child_slot": 99999,
+          "ring_next_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "ring_next_slot": 60000,
+          "spawned_children_this_step": 0,
+          "step": 1,
+          "trail_count": 7500,
+          "trail_head_slot": 0,
+          "trail_index_set_sha256": "7ffe3e46e799c2ceff81366618b21d3606d2bc9227b3b1a124a98a6040f6772a",
+          "trail_trail_slot": 59992
+        },
+        {
+          "alive_count": 60000,
+          "alive_head_slot": 0,
+          "alive_index_set_sha256": "f3735378d09429bcb8bfd491357b590972799ee2ef9cdfab38eb3641eb657550",
+          "alive_trail_slot": 59999,
+          "args_consistent": true,
+          "billboard_args": [
+            360000,
+            1,
+            0,
+            0
+          ],
+          "generation_0_parents_alive": 60000,
+          "generation_1_children_alive": 0,
+          "next_child_cursor": 0,
+          "parent_deaths_this_step": 0,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "57abd36c97617697d5c2597c057f5f5e2334715e344e94a0549e9c681515bd23",
+          "pool_first_slot_60000_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "pool_last_slot_99999_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "queued_spawn_events_this_step": 0,
+          "ribbon_args": [
+            45000,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "ring_newest_child_slot": 99999,
+          "ring_next_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "ring_next_slot": 60000,
+          "spawned_children_this_step": 0,
+          "step": 20,
+          "trail_count": 7500,
+          "trail_head_slot": 0,
+          "trail_index_set_sha256": "7ffe3e46e799c2ceff81366618b21d3606d2bc9227b3b1a124a98a6040f6772a",
+          "trail_trail_slot": 59992
+        },
+        {
+          "alive_count": 63967,
+          "alive_head_slot": 0,
+          "alive_index_set_sha256": "c8bd5a418dfa5fd8fdb13da9fbcdc7e163a4d9369aaf5d6b3a023c778e3ca7ac",
+          "alive_trail_slot": 67933,
+          "args_consistent": true,
+          "billboard_args": [
+            383802,
+            1,
+            0,
+            0
+          ],
+          "generation_0_parents_alive": 56033,
+          "generation_1_children_alive": 7934,
+          "next_child_cursor": 7934,
+          "parent_deaths_this_step": 664,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "510c087635c5f6d527c6b28f23470f35fc1b11db131a83edf54c4eb2942f75f0",
+          "pool_first_slot_60000_probe": {
+            "age": 0.083333336,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 3792507760
+          },
+          "pool_last_slot_99999_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "queued_spawn_events_this_step": 664,
+          "ribbon_args": [
+            42108,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_probe": {
+            "age": 0.0,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 2073047371
+          },
+          "ring_newest_child_slot": 67933,
+          "ring_next_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "ring_next_slot": 67934,
+          "spawned_children_this_step": 1328,
+          "step": 30,
+          "trail_count": 7018,
+          "trail_head_slot": 0,
+          "trail_index_set_sha256": "50eccc6a196482f131be57fa073f988cdb5baf02a7a85089e736ca8385f51ab2",
+          "trail_trail_slot": 59992
+        },
+        {
+          "alive_count": 73952,
+          "alive_head_slot": 1,
+          "alive_index_set_sha256": "064cc43c10e0966f3373dc5aed87a001b7ee95edd058cd8c6f5c0b292662615d",
+          "alive_trail_slot": 87903,
+          "args_consistent": true,
+          "billboard_args": [
+            443712,
+            1,
+            0,
+            0
+          ],
+          "generation_0_parents_alive": 46048,
+          "generation_1_children_alive": 27904,
+          "next_child_cursor": 27904,
+          "parent_deaths_this_step": 682,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "8091b7a4fb875f6651a15331372d9c08b8745b87d93de38f7158c62925be59c5",
+          "pool_first_slot_60000_probe": {
+            "age": 0.3333334,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 3792507760
+          },
+          "pool_last_slot_99999_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "queued_spawn_events_this_step": 682,
+          "ribbon_args": [
+            34710,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_probe": {
+            "age": 0.0,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 1270817641
+          },
+          "ring_newest_child_slot": 87903,
+          "ring_next_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "ring_next_slot": 87904,
+          "spawned_children_this_step": 1364,
+          "step": 45,
+          "trail_count": 5785,
+          "trail_head_slot": 8,
+          "trail_index_set_sha256": "d9800258ff8cc0033bc1cbb13eb6950c14413d984ae3264bc95aa36c72869a2b",
+          "trail_trail_slot": 59992
+        },
+        {
+          "alive_count": 75993,
+          "alive_head_slot": 2,
+          "alive_index_set_sha256": "a9de3440ef5d437c1bbbb34013978cca6c142d65bfc94a370cf377693684e22c",
+          "alive_trail_slot": 99999,
+          "args_consistent": true,
+          "billboard_args": [
+            455958,
+            1,
+            0,
+            0
+          ],
+          "generation_0_parents_alive": 35993,
+          "generation_1_children_alive": 40000,
+          "next_child_cursor": 48014,
+          "parent_deaths_this_step": 696,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "5565f040d94918f88563a253f965db3183ae4a8caa5cfcd95f49733f5d51ceed",
+          "pool_first_slot_60000_probe": {
+            "age": 0.083333336,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 1018255743
+          },
+          "pool_last_slot_99999_probe": {
+            "age": 0.083333336,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 4013973103
+          },
+          "queued_spawn_events_this_step": 696,
+          "ribbon_args": [
+            27204,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_probe": {
+            "age": 0.0,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 1760975253
+          },
+          "ring_newest_child_slot": 68013,
+          "ring_next_probe": {
+            "age": 0.48333353,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 2038474536
+          },
+          "ring_next_slot": 68014,
+          "spawned_children_this_step": 1392,
+          "step": 60,
+          "trail_count": 4534,
+          "trail_head_slot": 24,
+          "trail_index_set_sha256": "e50b14597c5742f9d718ba556fbfba47384b1cc71d0d8c17a5431e904c3ce02d",
+          "trail_trail_slot": 59992
+        },
+        {
+          "alive_count": 56197,
+          "alive_head_slot": 9,
+          "alive_index_set_sha256": "543697caffd9b38d0904e0a305d3524a2ae319201ae680b440e2401148558ae6",
+          "alive_trail_slot": 99999,
+          "args_consistent": true,
+          "billboard_args": [
+            337182,
+            1,
+            0,
+            0
+          ],
+          "generation_0_parents_alive": 16197,
+          "generation_1_children_alive": 40000,
+          "next_child_cursor": 87606,
+          "parent_deaths_this_step": 699,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "2bef7e275761fc104296b97cbc99229f39b8e86c02829e8df2fa0af225447d73",
+          "pool_first_slot_60000_probe": {
+            "age": 0.083333336,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 2437438000
+          },
+          "pool_last_slot_99999_probe": {
+            "age": 0.083333336,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 459364091
+          },
+          "queued_spawn_events_this_step": 699,
+          "ribbon_args": [
+            11874,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_probe": {
+            "age": 0.0,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 1679302531
+          },
+          "ring_newest_child_slot": 67605,
+          "ring_next_probe": {
+            "age": 0.5000002,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 3713133585
+          },
+          "ring_next_slot": 67606,
+          "spawned_children_this_step": 1398,
+          "step": 90,
+          "trail_count": 1979,
+          "trail_head_slot": 24,
+          "trail_index_set_sha256": "352e2111de5eee59916f5081285a6f1f2e36f2d3fa8600df483827a6a979c457",
+          "trail_trail_slot": 59992
+        },
+        {
+          "alive_count": 40000,
+          "alive_head_slot": 60000,
+          "alive_index_set_sha256": "d4fb6637c585b762311b79d2c73df5b647cade3937a0ba02ee93085b18732ddb",
+          "alive_trail_slot": 99999,
+          "args_consistent": true,
+          "billboard_args": [
+            240000,
+            1,
+            0,
+            0
+          ],
+          "generation_0_parents_alive": 0,
+          "generation_1_children_alive": 40000,
+          "next_child_cursor": 120000,
+          "parent_deaths_this_step": 0,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "8c6adc55985b18020a7b3c1b2207ac7b6ddb32e69587df44481800be1bc88e83",
+          "pool_first_slot_60000_probe": {
+            "age": 0.58333343,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 2437438000
+          },
+          "pool_last_slot_99999_probe": {
+            "age": 0.1,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 3638955060
+          },
+          "queued_spawn_events_this_step": 0,
+          "ribbon_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_probe": {
+            "age": 0.1,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 3638955060
+          },
+          "ring_newest_child_slot": 99999,
+          "ring_next_probe": {
+            "age": 0.58333343,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 2437438000
+          },
+          "ring_next_slot": 60000,
+          "spawned_children_this_step": 0,
+          "step": 120,
+          "trail_count": 0,
+          "trail_head_slot": null,
+          "trail_index_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "trail_trail_slot": null
+        }
+      ],
+      "checkpoints_b": [
+        {
+          "alive_count": 60000,
+          "alive_head_slot": 0,
+          "alive_index_set_sha256": "f3735378d09429bcb8bfd491357b590972799ee2ef9cdfab38eb3641eb657550",
+          "alive_trail_slot": 59999,
+          "args_consistent": true,
+          "billboard_args": [
+            360000,
+            1,
+            0,
+            0
+          ],
+          "generation_0_parents_alive": 60000,
+          "generation_1_children_alive": 0,
+          "next_child_cursor": 0,
+          "parent_deaths_this_step": 0,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "02131c33e2880f9ecb4db06fcb4c4dcb20845c62560c23bf1cc4bddce3b4d7d5",
+          "pool_first_slot_60000_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "pool_last_slot_99999_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "queued_spawn_events_this_step": 0,
+          "ribbon_args": [
+            45000,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "ring_newest_child_slot": 99999,
+          "ring_next_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "ring_next_slot": 60000,
+          "spawned_children_this_step": 0,
+          "step": 1,
+          "trail_count": 7500,
+          "trail_head_slot": 0,
+          "trail_index_set_sha256": "7ffe3e46e799c2ceff81366618b21d3606d2bc9227b3b1a124a98a6040f6772a",
+          "trail_trail_slot": 59992
+        },
+        {
+          "alive_count": 60000,
+          "alive_head_slot": 0,
+          "alive_index_set_sha256": "f3735378d09429bcb8bfd491357b590972799ee2ef9cdfab38eb3641eb657550",
+          "alive_trail_slot": 59999,
+          "args_consistent": true,
+          "billboard_args": [
+            360000,
+            1,
+            0,
+            0
+          ],
+          "generation_0_parents_alive": 60000,
+          "generation_1_children_alive": 0,
+          "next_child_cursor": 0,
+          "parent_deaths_this_step": 0,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "57abd36c97617697d5c2597c057f5f5e2334715e344e94a0549e9c681515bd23",
+          "pool_first_slot_60000_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "pool_last_slot_99999_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "queued_spawn_events_this_step": 0,
+          "ribbon_args": [
+            45000,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "ring_newest_child_slot": 99999,
+          "ring_next_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "ring_next_slot": 60000,
+          "spawned_children_this_step": 0,
+          "step": 20,
+          "trail_count": 7500,
+          "trail_head_slot": 0,
+          "trail_index_set_sha256": "7ffe3e46e799c2ceff81366618b21d3606d2bc9227b3b1a124a98a6040f6772a",
+          "trail_trail_slot": 59992
+        },
+        {
+          "alive_count": 63967,
+          "alive_head_slot": 0,
+          "alive_index_set_sha256": "c8bd5a418dfa5fd8fdb13da9fbcdc7e163a4d9369aaf5d6b3a023c778e3ca7ac",
+          "alive_trail_slot": 67933,
+          "args_consistent": true,
+          "billboard_args": [
+            383802,
+            1,
+            0,
+            0
+          ],
+          "generation_0_parents_alive": 56033,
+          "generation_1_children_alive": 7934,
+          "next_child_cursor": 7934,
+          "parent_deaths_this_step": 664,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "510c087635c5f6d527c6b28f23470f35fc1b11db131a83edf54c4eb2942f75f0",
+          "pool_first_slot_60000_probe": {
+            "age": 0.083333336,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 3792507760
+          },
+          "pool_last_slot_99999_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "queued_spawn_events_this_step": 664,
+          "ribbon_args": [
+            42108,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_probe": {
+            "age": 0.0,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 2073047371
+          },
+          "ring_newest_child_slot": 67933,
+          "ring_next_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "ring_next_slot": 67934,
+          "spawned_children_this_step": 1328,
+          "step": 30,
+          "trail_count": 7018,
+          "trail_head_slot": 0,
+          "trail_index_set_sha256": "50eccc6a196482f131be57fa073f988cdb5baf02a7a85089e736ca8385f51ab2",
+          "trail_trail_slot": 59992
+        },
+        {
+          "alive_count": 73952,
+          "alive_head_slot": 1,
+          "alive_index_set_sha256": "064cc43c10e0966f3373dc5aed87a001b7ee95edd058cd8c6f5c0b292662615d",
+          "alive_trail_slot": 87903,
+          "args_consistent": true,
+          "billboard_args": [
+            443712,
+            1,
+            0,
+            0
+          ],
+          "generation_0_parents_alive": 46048,
+          "generation_1_children_alive": 27904,
+          "next_child_cursor": 27904,
+          "parent_deaths_this_step": 682,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "8091b7a4fb875f6651a15331372d9c08b8745b87d93de38f7158c62925be59c5",
+          "pool_first_slot_60000_probe": {
+            "age": 0.3333334,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 3792507760
+          },
+          "pool_last_slot_99999_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "queued_spawn_events_this_step": 682,
+          "ribbon_args": [
+            34710,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_probe": {
+            "age": 0.0,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 1270817641
+          },
+          "ring_newest_child_slot": 87903,
+          "ring_next_probe": {
+            "age": 0.0,
+            "alive": false,
+            "color": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "lifetime": 0.0,
+            "radius": 0.0,
+            "seed": 0
+          },
+          "ring_next_slot": 87904,
+          "spawned_children_this_step": 1364,
+          "step": 45,
+          "trail_count": 5785,
+          "trail_head_slot": 8,
+          "trail_index_set_sha256": "d9800258ff8cc0033bc1cbb13eb6950c14413d984ae3264bc95aa36c72869a2b",
+          "trail_trail_slot": 59992
+        },
+        {
+          "alive_count": 75993,
+          "alive_head_slot": 2,
+          "alive_index_set_sha256": "a9de3440ef5d437c1bbbb34013978cca6c142d65bfc94a370cf377693684e22c",
+          "alive_trail_slot": 99999,
+          "args_consistent": true,
+          "billboard_args": [
+            455958,
+            1,
+            0,
+            0
+          ],
+          "generation_0_parents_alive": 35993,
+          "generation_1_children_alive": 40000,
+          "next_child_cursor": 48014,
+          "parent_deaths_this_step": 696,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "5565f040d94918f88563a253f965db3183ae4a8caa5cfcd95f49733f5d51ceed",
+          "pool_first_slot_60000_probe": {
+            "age": 0.083333336,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 1018255743
+          },
+          "pool_last_slot_99999_probe": {
+            "age": 0.083333336,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 4013973103
+          },
+          "queued_spawn_events_this_step": 696,
+          "ribbon_args": [
+            27204,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_probe": {
+            "age": 0.0,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 1760975253
+          },
+          "ring_newest_child_slot": 68013,
+          "ring_next_probe": {
+            "age": 0.48333353,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 2038474536
+          },
+          "ring_next_slot": 68014,
+          "spawned_children_this_step": 1392,
+          "step": 60,
+          "trail_count": 4534,
+          "trail_head_slot": 24,
+          "trail_index_set_sha256": "e50b14597c5742f9d718ba556fbfba47384b1cc71d0d8c17a5431e904c3ce02d",
+          "trail_trail_slot": 59992
+        },
+        {
+          "alive_count": 56197,
+          "alive_head_slot": 9,
+          "alive_index_set_sha256": "543697caffd9b38d0904e0a305d3524a2ae319201ae680b440e2401148558ae6",
+          "alive_trail_slot": 99999,
+          "args_consistent": true,
+          "billboard_args": [
+            337182,
+            1,
+            0,
+            0
+          ],
+          "generation_0_parents_alive": 16197,
+          "generation_1_children_alive": 40000,
+          "next_child_cursor": 87606,
+          "parent_deaths_this_step": 699,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "2bef7e275761fc104296b97cbc99229f39b8e86c02829e8df2fa0af225447d73",
+          "pool_first_slot_60000_probe": {
+            "age": 0.083333336,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 2437438000
+          },
+          "pool_last_slot_99999_probe": {
+            "age": 0.083333336,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 459364091
+          },
+          "queued_spawn_events_this_step": 699,
+          "ribbon_args": [
+            11874,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_probe": {
+            "age": 0.0,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 1679302531
+          },
+          "ring_newest_child_slot": 67605,
+          "ring_next_probe": {
+            "age": 0.5000002,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 3713133585
+          },
+          "ring_next_slot": 67606,
+          "spawned_children_this_step": 1398,
+          "step": 90,
+          "trail_count": 1979,
+          "trail_head_slot": 24,
+          "trail_index_set_sha256": "352e2111de5eee59916f5081285a6f1f2e36f2d3fa8600df483827a6a979c457",
+          "trail_trail_slot": 59992
+        },
+        {
+          "alive_count": 40000,
+          "alive_head_slot": 60000,
+          "alive_index_set_sha256": "d4fb6637c585b762311b79d2c73df5b647cade3937a0ba02ee93085b18732ddb",
+          "alive_trail_slot": 99999,
+          "args_consistent": true,
+          "billboard_args": [
+            240000,
+            1,
+            0,
+            0
+          ],
+          "generation_0_parents_alive": 0,
+          "generation_1_children_alive": 40000,
+          "next_child_cursor": 120000,
+          "parent_deaths_this_step": 0,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "8c6adc55985b18020a7b3c1b2207ac7b6ddb32e69587df44481800be1bc88e83",
+          "pool_first_slot_60000_probe": {
+            "age": 0.58333343,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 2437438000
+          },
+          "pool_last_slot_99999_probe": {
+            "age": 0.1,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 3638955060
+          },
+          "queued_spawn_events_this_step": 0,
+          "ribbon_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_probe": {
+            "age": 0.1,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 3638955060
+          },
+          "ring_newest_child_slot": 99999,
+          "ring_next_probe": {
+            "age": 0.58333343,
+            "alive": true,
+            "color": [
+              0.2,
+              0.85,
+              0.45
+            ],
+            "lifetime": 3.0,
+            "radius": 0.03,
+            "seed": 2437438000
+          },
+          "ring_next_slot": 60000,
+          "spawned_children_this_step": 0,
+          "step": 120,
+          "trail_count": 0,
+          "trail_head_slot": null,
+          "trail_index_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "trail_trail_slot": null
+        }
+      ],
+      "equal": true,
+      "residency_a": {
+        "counter_resets": 1,
+        "particle_state_bytes_uploaded": 6400000,
+        "particle_state_uploads": 1,
+        "resident_seeds": 1,
+        "resident_steps": 120,
+        "trail_ring_uploads": 1,
+        "uniform_uploads": 120
+      },
+      "residency_b": {
+        "counter_resets": 1,
+        "particle_state_bytes_uploaded": 6400000,
+        "particle_state_uploads": 1,
+        "resident_seeds": 1,
+        "resident_steps": 120,
+        "trail_ring_uploads": 1,
+        "uniform_uploads": 120
+      }
+    },
+    "initial_alive_count": 60000,
+    "max_children_per_step_schedule": 1490,
+    "residency_after_seed": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 6400000,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 1,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 1
+    },
+    "residency_delta_post_seed": {
+      "counter_resets": 0,
+      "particle_state_bytes_uploaded": 0,
+      "particle_state_uploads": 0,
+      "resident_seeds": 0,
+      "resident_steps": 119,
+      "trail_ring_uploads": 0,
+      "uniform_uploads": 119
+    },
+    "residency_end": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 6400000,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 120,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 120
+    },
+    "ring_wraps": 3,
+    "seed_slots_authored": 60000,
+    "spawn_count": 2,
+    "total_children_spawned": 120000,
+    "wall_ms": 14397.489249999999
+  },
+  "schema": "continuum.resident-subemitter-receipt/v1",
+  "status": "pass"
+}

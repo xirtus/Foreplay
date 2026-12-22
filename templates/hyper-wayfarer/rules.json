@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "classes": [
+    {"name":"Tidekeeper","passive":"Low tide","description":"Recover 1.5 extra health each second.","effect":"Health","strength":1.5},
+    {"name":"Trail guide","passive":"Second wind","description":"Recover 6 extra stamina each second.","effect":"Stamina","strength":6},
+    {"name":"Rune weaver","passive":"Quiet ward","description":"Take 30% less health loss from pulses.","effect":"Ward","strength":0.3}
+  ],
+  "spells": [
+    {"name":"Gale","description":"35% faster movement for 6 seconds.","effect":"Speed","cost":28,"recharge":1200,"duration":720,"strength":0.35},
+    {"name":"Aegis","description":"Reduce health loss from pulses by 75% for 7 seconds.","effect":"Ward","cost":32,"recharge":1500,"duration":840,"strength":0.75},
+    {"name":"Spring","description":"Recover 15 stamina and 2 energy per second for 4 seconds.","effect":"Recovery","cost":27,"recharge":1080,"duration":480,"strength":15,"energy":2},
+    {"name":"Mend","description":"Restore up to 30 missing health.","effect":"Heal","cost":23,"recharge":600,"duration":0,"strength":30}
+  ]
+}

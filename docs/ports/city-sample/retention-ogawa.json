@@ -1,0 +1,331 @@
+{
+  "counts": {
+    "attributes": 203,
+    "bytes": 8693994,
+    "caches": 29,
+    "candidate_tables": 18,
+    "categorical_cells": 4495961,
+    "exact_position_rows": 1076649,
+    "other_position_rows": 0,
+    "points": 1192802,
+    "sample_rows": 114432
+  },
+  "files": {
+    "0": {
+      "counts": {
+        "attributes": 6,
+        "caches": 1,
+        "categorical_cells": 3442,
+        "points": 1721
+      },
+      "sha256": "715c180b6acab216f17a60e898066058265633960327cbe0f360b2af6696d0a2"
+    },
+    "1": {
+      "counts": {
+        "attributes": 3,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 163097,
+        "exact_position_rows": 163097,
+        "other_position_rows": 0,
+        "points": 163097
+      },
+      "sha256": "20de9bdbe5d75ed45b59460ff6d0386d8ea7ddd20db3b955852bebccb54372f2"
+    },
+    "10": {
+      "counts": {
+        "attributes": 4,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 5872,
+        "exact_position_rows": 2936,
+        "other_position_rows": 0,
+        "points": 2936
+      },
+      "sha256": "89120259747463d22b8708b33130ee47bdfafea4b29e4c7877bacb187ec6e984"
+    },
+    "11": {
+      "counts": {
+        "attributes": 4,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 1504,
+        "exact_position_rows": 752,
+        "other_position_rows": 0,
+        "points": 752
+      },
+      "sha256": "110e9db9a514c765fdf840a22bf8fb8976ce5da1d3d4393d8a78c4ef6d0e438c"
+    },
+    "12": {
+      "counts": {
+        "attributes": 4,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 82,
+        "exact_position_rows": 41,
+        "other_position_rows": 0,
+        "points": 41
+      },
+      "sha256": "59e42bda02e28c49f91bb4fa9d6e5199f5297a1a031e884f388bf3ae991950d9"
+    },
+    "13": {
+      "counts": {
+        "attributes": 4,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 86,
+        "exact_position_rows": 43,
+        "other_position_rows": 0,
+        "points": 43
+      },
+      "sha256": "0dab7c4c7194fd954cb62e14b43cabea933cd24faed8e3d4bd243ad57d265f9b"
+    },
+    "14": {
+      "counts": {
+        "attributes": 4,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 182,
+        "exact_position_rows": 91,
+        "other_position_rows": 0,
+        "points": 91
+      },
+      "sha256": "bad0a6b9e91f640852f9b37f787b6ef90d1322400de4ec5605f3ff76fdfa0528"
+    },
+    "15": {
+      "counts": {
+        "attributes": 4,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 1474,
+        "exact_position_rows": 737,
+        "other_position_rows": 0,
+        "points": 737
+      },
+      "sha256": "f38f6165725cd1c898f5c71136dc437a87a4ab445133173cff74fc1319cac7d8"
+    },
+    "16": {
+      "counts": {
+        "attributes": 4,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 1292,
+        "exact_position_rows": 646,
+        "other_position_rows": 0,
+        "points": 646
+      },
+      "sha256": "c05e77d7d1bb84af614d8bd0025e3671a4381c33ada297208a4010f4366fd671"
+    },
+    "17": {
+      "counts": {
+        "attributes": 27,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 574,
+        "exact_position_rows": 287,
+        "other_position_rows": 0,
+        "points": 287
+      },
+      "sha256": "7f725156315224adf8012e05e692628386617e7fc4904ba6096479b1945e7fce"
+    },
+    "18": {
+      "counts": {
+        "attributes": 4,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 2316,
+        "exact_position_rows": 1158,
+        "other_position_rows": 0,
+        "points": 1158
+      },
+      "sha256": "6d6b0a1f6cc558dd22b6e776575fc6f8ea23b05aa595dbc378634bad1403911e"
+    },
+    "19": {
+      "counts": {
+        "attributes": 6,
+        "caches": 1,
+        "categorical_cells": 272,
+        "points": 136
+      },
+      "sha256": "bcf3aa4f5ad4c18c5049e11bd0ec732051057d293dc7fd4a6f3e5a064d31a499"
+    },
+    "2": {
+      "counts": {
+        "attributes": 12,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 2812165,
+        "exact_position_rows": 562433,
+        "other_position_rows": 0,
+        "points": 562433
+      },
+      "sha256": "c94b9486cc9d891e1998cb098bf3a76c41f2fafe065b432a65093674230953c1"
+    },
+    "20": {
+      "counts": {
+        "attributes": 6,
+        "caches": 1,
+        "categorical_cells": 272,
+        "points": 136
+      },
+      "sha256": "bcf3aa4f5ad4c18c5049e11bd0ec732051057d293dc7fd4a6f3e5a064d31a499"
+    },
+    "21": {
+      "counts": {
+        "attributes": 3,
+        "caches": 1,
+        "categorical_cells": 14090,
+        "points": 14090
+      },
+      "sha256": "59630a535f4cd9598ec6ffd81be08b19d9a831236bf8a0476c82b8df9a8a5c37"
+    },
+    "22": {
+      "counts": {
+        "attributes": 12,
+        "caches": 1,
+        "categorical_cells": 384660,
+        "points": 76932
+      },
+      "sha256": "87f9313f9e19288de507f38c02f237cf83e8b1de11c8bf2c93d7520c84e34da9"
+    },
+    "23": {
+      "counts": {
+        "attributes": 5,
+        "caches": 1,
+        "categorical_cells": 5019,
+        "points": 1673
+      },
+      "sha256": "c7ecb653c2af1aa7853b50c0f852348af742989a3b3617e5b0dcaa896cbfd440"
+    },
+    "24": {
+      "counts": {
+        "attributes": 7,
+        "caches": 1,
+        "categorical_cells": 7338,
+        "points": 2446
+      },
+      "sha256": "5566dc8f116cba51a1be16e097c092de9206c87d27dd511084bd168aeff15c1a"
+    },
+    "25": {
+      "counts": {
+        "attributes": 6,
+        "caches": 1,
+        "categorical_cells": 44847,
+        "points": 14949
+      },
+      "sha256": "158eaa8453c48075765a6c5b7f60d9970c6997639eb173e4de786a379e6271f6"
+    },
+    "26": {
+      "counts": {
+        "attributes": 6,
+        "caches": 1,
+        "categorical_cells": 176,
+        "points": 88
+      },
+      "sha256": "7e8d983696c7c14f0ce9f078dab42806d209fb97a2f206cfab8c589947dfd45b"
+    },
+    "27": {
+      "counts": {
+        "attributes": 7,
+        "caches": 1,
+        "categorical_cells": 6918,
+        "points": 2306
+      },
+      "sha256": "e5a196a4651b89676d9741dc7a403b75dcb1ec3f78e1941a802653689eb5272b"
+    },
+    "28": {
+      "counts": {
+        "attributes": 6,
+        "caches": 1,
+        "categorical_cells": 5028,
+        "points": 1676
+      },
+      "sha256": "ed9512a205ccefef8189eb1cb6f0e658fc922e02b428f0dea7d5d57aaa9a468c"
+    },
+    "3": {
+      "counts": {
+        "attributes": 5,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 47247,
+        "exact_position_rows": 15749,
+        "other_position_rows": 0,
+        "points": 15749
+      },
+      "sha256": "fdfbcfe09608015d2710bea074938486dec448a7aef986b5a49634e23fc2fb28"
+    },
+    "4": {
+      "counts": {
+        "attributes": 7,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 86697,
+        "exact_position_rows": 28899,
+        "other_position_rows": 0,
+        "points": 28899
+      },
+      "sha256": "76ec7ee2fc35a8b89a6c6ab528754d19250adfbbe0b728f7ba980be874887417"
+    },
+    "5": {
+      "counts": {
+        "attributes": 6,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 697116,
+        "exact_position_rows": 232372,
+        "other_position_rows": 0,
+        "points": 232372
+      },
+      "sha256": "23211811e4bb145fb95f1954e3f842a5d3c9c7b6b8b7b5b0edd43bea6534cb60"
+    },
+    "6": {
+      "counts": {
+        "attributes": 6,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 19608,
+        "exact_position_rows": 9804,
+        "other_position_rows": 0,
+        "points": 9804
+      },
+      "sha256": "e2414c8ec1888bc1c87ba0a6d0fba8659a364dfc7a8aa439794165fcc729b840"
+    },
+    "7": {
+      "counts": {
+        "attributes": 7,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 115584,
+        "exact_position_rows": 38528,
+        "other_position_rows": 0,
+        "points": 38528
+      },
+      "sha256": "b11373547f7279f0f286dfbb7d105948f6cb36e897c9a229fab956087f9c6650"
+    },
+    "8": {
+      "counts": {
+        "attributes": 6,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 45453,
+        "exact_position_rows": 15151,
+        "other_position_rows": 0,
+        "points": 15151
+      },
+      "sha256": "fcd4b0000d01b042bcd37ab5648dc358ce7793c997d4040ca89b1a1e0215ada3"
+    },
+    "9": {
+      "counts": {
+        "attributes": 22,
+        "caches": 1,
+        "candidate_tables": 1,
+        "categorical_cells": 23550,
+        "exact_position_rows": 3925,
+        "other_position_rows": 0,
+        "points": 3925
+      },
+      "sha256": "4d8e63d1ce54152c980fa80f07e6804cb8a66b620b886a16d84212ef524a243c"
+    }
+  },
+  "schema": "foreplay.city-ogawa/1"
+}

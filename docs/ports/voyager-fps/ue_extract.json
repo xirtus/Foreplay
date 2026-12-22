@@ -1,0 +1,300 @@
+{
+  "schema": "foreplay.ue_extract/0.1",
+  "project": {
+    "name": "VoyagerThirdPersonShooter",
+    "uproject_file": "/Users/xmacbookm5/Documents/Unreal Projects/VoyagerThirdPersonShooter/VoyagerThirdPersonShooter.uproject",
+    "engine_association": "5.8",
+    "enabled_plugins": [
+      "CommonUI",
+      "EnhancedInput",
+      "FieldSystemPlugin",
+      "AnimationWarping",
+      "RigLogic",
+      "LiveLink",
+      "LiveLinkControlRig",
+      "PoseSearch",
+      "AnimationLocomotionLibrary",
+      "MotionWarping",
+      "HairStrands",
+      "Chooser",
+      "Mover",
+      "EditorScriptingUtilities"
+    ],
+    "modules": []
+  },
+  "configs": {
+    "gameplay_tags": [
+      "Abilities.ContextualAnim",
+      "Abilities.MoveTo",
+      "Foley",
+      "Foley.Event",
+      "Foley.Event.Handplant",
+      "Foley.Event.Jump",
+      "Foley.Event.Land",
+      "Foley.Event.Run",
+      "Foley.Event.RunBackwds",
+      "Foley.Event.RunStrafe",
+      "Foley.Event.Scuff",
+      "Foley.Event.ScuffPivot",
+      "Foley.Event.ScuffWall",
+      "Foley.Event.Tumble",
+      "Foley.Event.Walk",
+      "Foley.Event.WalkBackwds",
+      "GameplayCue.ContextualAnim",
+      "MotionMatching",
+      "MotionMatching.Default",
+      "MotionMatching.Idle",
+      "MotionMatching.Loops",
+      "MotionMatching.Pivots",
+      "MotionMatching.Starts",
+      "MotionMatching.Stops"
+    ],
+    "input_actions": [],
+    "input_axes": [],
+    "physics": {
+      "bSubstepping": "False",
+      "bSubsteppingAsync": "False",
+      "MaxSubstepDeltaTime": "0.016667",
+      "MaxSubsteps": "6",
+      "DefaultGravityZ": "-1800.000000"
+    }
+  },
+  "cpp": {
+    "has_cpp": false,
+    "file_count": 0,
+    "classes": [],
+    "feel_spec_knobs": []
+  },
+  "content": {
+    "total_files": 7999,
+    "total_megabytes": 6350.45,
+    "dual_tier_estimate": {
+      "tier0_logic_data_mb": 188.0,
+      "tier1_heavy_media_mb": 6162.46
+    },
+    "by_category": {
+      "ai": {
+        "count": 52,
+        "megabytes": 3.36
+      },
+      "animation": {
+        "count": 854,
+        "megabytes": 401.29
+      },
+      "audio": {
+        "count": 1103,
+        "megabytes": 226.95
+      },
+      "blueprint": {
+        "count": 784,
+        "megabytes": 155.25
+      },
+      "data": {
+        "count": 98,
+        "megabytes": 1.02
+      },
+      "input": {
+        "count": 141,
+        "megabytes": 2.57
+      },
+      "level": {
+        "count": 22,
+        "megabytes": 23.51
+      },
+      "material": {
+        "count": 1865,
+        "megabytes": 1038.87
+      },
+      "other": {
+        "count": 647,
+        "megabytes": 679.75
+      },
+      "skeletal_mesh": {
+        "count": 27,
+        "megabytes": 109.04
+      },
+      "static_mesh": {
+        "count": 572,
+        "megabytes": 380.49
+      },
+      "texture": {
+        "count": 1700,
+        "megabytes": 3275.07
+      },
+      "ui": {
+        "count": 33,
+        "megabytes": 2.29
+      },
+      "vfx": {
+        "count": 101,
+        "megabytes": 50.99
+      }
+    },
+    "top_dirs": {
+      "Localization": {
+        "count": 20,
+        "megabytes": 8.73
+      },
+      "Splash": {
+        "count": 4,
+        "megabytes": 2.66
+      },
+      "Voyager": {
+        "count": 7975,
+        "megabytes": 6339.06
+      }
+    },
+    "logic_asset_sample": [
+      "Voyager/Addons/AdvancedAI/Blueprints/BP_AdvancedAI_Controller.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BP_DeadBodyStimuli.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/BB_AdvancedAI.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/BT_AdvancedAI.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Services/BTS_CheckIsDead.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_AimingTime.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_ChangeAIState.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_ChangeAIStateToAttack.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_ClearFocus.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_CrouchSwitch.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_CustomMoveTo.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_DetermineToThrowGrenade.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_FindPathPatrolLocation.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_FindRandomPatrol.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_MoveCloserToTarget.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_MoveToAssaultPath.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_SearchPoint.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_SetFocus.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_SetMovingSpeed.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_StartAttack.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_StopAttack.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_Strafe.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/BehaviorTree/Tasks/BTT_UnCrouch.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/Components/AIComp.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/Components/StandingAIComp.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/Enums/AIBehaviourType.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/Enums/AdvancedAIStateEnum.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/Interfaces/BPI_AdvancedAI.uasset",
+      "Voyager/Addons/AdvancedAI/Blueprints/Structs/AIAudioInfoStruct.uasset",
+      "Voyager/Addons/AdvancedAI/EQS/EQS_RollLocation.uasset",
+      "Voyager/Addons/AdvancedAI/EQS/EQS_RunFromGrenade.uasset",
+      "Voyager/Addons/AdvancedAI/Libraries/BP_AdvancedAIConstants.uasset",
+      "Voyager/Addons/DemoRoom/Blueprints/BP_DemoDisplay.uasset",
+      "Voyager/Addons/DemoRoom/Blueprints/BP_DemoRoom.uasset",
+      "Voyager/Addons/DemoRoom/Blueprints/BP_DemoRoom_2.uasset",
+      "Voyager/Addons/DemoRoom/Misc/DT_Colourways.uasset",
+      "Voyager/Addons/Destructibles/Blueprints/BP_DestructibleParent.uasset",
+      "Voyager/Addons/Destructibles/Blueprints/ChildClasses/BP_DestructibleBox.uasset",
+      "Voyager/Addons/Destructibles/Blueprints/ChildClasses/BP_DestructibleSmallBox.uasset",
+      "Voyager/Addons/Destructibles/Blueprints/ChildClasses/BP_DestructibleVase1.uasset",
+      "Voyager/Addons/Destructibles/Blueprints/ChildClasses/BP_DestructibleVase2.uasset",
+      "Voyager/Addons/Destructibles/Blueprints/ChildClasses/BP_DestructibleWideBox.uasset",
+      "Voyager/Addons/Destructibles/Blueprints/Interfaces/BPI_Destructibles.uasset",
+      "Voyager/Addons/Destructibles/EQS/EQS_DestructibleBreak.uasset",
+      "Voyager/Addons/EventTriggerMesh/BP_EventTriggerMesh.uasset",
+      "Voyager/Addons/EventTriggerMesh/Blueprints/BPI_SaveGameFromEventTriggerMesh.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Handplant_L.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Handplant_R.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Jump.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Land.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Run_L.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Run_R.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Scuff_L.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Scuff_R.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/BP_NotifyState_EarlyTransition.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/BP_NotifyState_MontageBlendOut.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/E_EarlyTransition_Condition.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/E_EarlyTransition_Destination.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/E_FoleyEventSide.uasset",
+      "Voyager/Addons/GASP/Blueprints/AnimNotifies/E_TraversalBlendOutCondition.uasset",
+      "Voyager/Addons/GASP/Blueprints/BP_VoyagerGaitModeVolume.uasset",
+      "Voyager/Addons/GASP/Blueprints/CBP_SandboxCharacter.uasset",
+      "Voyager/Addons/GASP/Blueprints/Cameras/BPI_GameplayCamera.uasset",
+      "Voyager/Addons/GASP/Blueprints/Cameras/CameraAsset_SandboxCharacter.uasset",
+      "Voyager/Addons/GASP/Blueprints/Cameras/CameraDirector_SandboxCharacter.uasset",
+      "Voyager/Addons/GASP/Blueprints/Cameras/CameraRigPrefab_BasicThirdPersonBehavior.uasset",
+      "Voyager/Addons/GASP/Blueprints/Cameras/CameraRig_BaseDefaults.uasset",
+      "Voyager/Addons/GASP/Blueprints/Cameras/CameraRig_CollisionOffset.uasset",
+      "Voyager/Addons/GASP/Blueprints/Cameras/E_CameraMode.uasset",
+      "Voyager/Addons/GASP/Blueprints/Cameras/E_CameraStyle.uasset",
+      "Voyager/Addons/GASP/Blueprints/Components/AC_TraceTraversal.uasset",
+      "Voyager/Addons/GASP/Blueprints/Components/AC_TraceTraversal_Calculations.uasset",
+      "Voyager/Addons/GASP/Blueprints/Data/BFL_DebugShapes.uasset",
+      "Voyager/Addons/GASP/Blueprints/Data/BPI_InteractionTransform.uasset",
+      "Voyager/Addons/GASP/Blueprints/Data/CharacterInputState.uasset",
+      "Voyager/Addons/GASP/Blueprints/Data/Curve_StrafeSpeedMap.uasset",
+      "Voyager/Addons/GASP/Blueprints/Data/E_AnalogStickBehavior.uasset",
+      "Voyager/Addons/GASP/Blueprints/Data/E_ExperimentalStateMachineState.uasset",
+      "Voyager/Addons/GASP/Blueprints/Data/E_Gait.uasset",
+      "Voyager/Addons/GASP/Blueprints/Data/E_MovementDirection.uasset",
+      "Voyager/Addons/GASP/Blueprints/Data/E_MovementDirectionBias.uasset",
+      "Voyager/Addons/GASP/Blueprints/Data/E_MovementMode.uasset",
+      "Voyager/Addons/GASP/Blueprints/Data/E_MovementState.uasset",
+      "Voyager/Addons/GASP/Blueprints/Data/E_RotationMode.uasset",
+      "Voyager/Addons/GASP/Blueprints/Data/E_Stance.uasset",
+      "Voyager/Addons/GASP/Blueprints/Data/E_TraversalActionType.uasset",
+      "Voyager/Addons/GASP/Blueprints/GM_Sandbox.uasset",
+      "Voyager/Addons/GASP/Blueprints/Libraries/BP_GaspLibrary.uasset",
+      "Voyager/Addons/GASP/Blueprints/PC_Sandbox.uasset",
+      "Voyager/Addons/GASP/Blueprints/PreCMCTick.uasset",
+      "Voyager/Addons/GASP/Blueprints/RetargetedCharacters/CBP_SandboxCharacter_Echo.uasset",
+      "Voyager/Addons/GASP/Blueprints/RetargetedCharacters/CBP_SandboxCharacter_Manny.uasset",
+      "Voyager/Addons/GASP/Blueprints/RetargetedCharacters/CBP_SandboxCharacter_Metahuman_Bodies.uasset",
+      "Voyager/Addons/GASP/Blueprints/RetargetedCharacters/CBP_SandboxCharacter_Metahuman_Kellan.uasset",
+      "Voyager/Addons/GASP/Blueprints/RetargetedCharacters/CBP_SandboxCharacter_Quinn.uasset",
+      "Voyager/Addons/GASP/Blueprints/RetargetedCharacters/CBP_SandboxCharacter_RetargetShowcase_Mannequins.uasset",
+      "Voyager/Addons/GASP/Blueprints/RetargetedCharacters/CBP_SandboxCharacter_SetupComparison.uasset",
+      "Voyager/Addons/GASP/Blueprints/RetargetedCharacters/CBP_SandboxCharacter_TwinBlast.uasset",
+      "Voyager/Addons/GASP/Blueprints/RetargetedCharacters/CBP_SandboxCharacter_UE4_Mannequin.uasset",
+      "Voyager/Addons/GASP/Input/IA_Aim.uasset",
+      "Voyager/Addons/GASP/Input/IA_Crouch.uasset",
+      "Voyager/Addons/GASP/Input/IA_Interact.uasset",
+      "Voyager/Addons/GASP/Input/IA_Jump.uasset",
+      "Voyager/Addons/GASP/Input/IA_Look.uasset",
+      "Voyager/Addons/GASP/Input/IA_Look_Gamepad.uasset",
+      "Voyager/Addons/GASP/Input/IA_Move.uasset",
+      "Voyager/Addons/GASP/Input/IA_Move_WorldSpace.uasset",
+      "Voyager/Addons/GASP/Input/IA_NextCharacter.uasset",
+      "Voyager/Addons/GASP/Input/IA_Sprint.uasset",
+      "Voyager/Addons/GASP/Input/IA_Strafe.uasset",
+      "Voyager/Addons/GASP/Input/IA_Traverse.uasset",
+      "Voyager/Addons/GASP/Input/IA_Walk.uasset",
+      "Voyager/Addons/GASP/Input/IMC_Sandbox.uasset",
+      "Voyager/Addons/GASP/Widgets/Controls.uasset",
+      "Voyager/Addons/GASP/Widgets/GameAnimationWidget.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/A.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/B.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/Center_Button.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/Controller.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/Controller_Detail.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/D_Down.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/D_Left.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/D_Pad.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/D_Right.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/D_Up.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/LB.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/LS.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/LS_Down.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/LT.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/RB.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/RS.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/RS_Down.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/RT.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/Select.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/Start.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/X.uasset",
+      "Voyager/Addons/GASP/Widgets/Images/Y.uasset",
+      "Voyager/Addons/GASP/Widgets/ReadMe.uasset",
+      "Voyager/Addons/GASP/Widgets/WidgetData/EUB_OpenWidget.uasset",
+      "Voyager/Addons/GASP/Widgets/WidgetData/EUW_CharacterSelectButton.uasset",
+      "Voyager/Addons/GASP/Widgets/WidgetData/EUW_SimpleConsoleButton.uasset",
+      "Voyager/Addons/GASP/Widgets/WidgetData/EUW_SimpleConsoleSpinBox.uasset",
+      "Voyager/Addons/GASP/Widgets/WidgetData/StillCam.uasset",
+      "Voyager/Addons/GASP/Widgets/WidgetData/WB_SimpleController.uasset",
+      "Voyager/Addons/GASP/Widgets/WidgetData/WB_SimpleTextBlock.uasset",
+      "Voyager/Addons/GamepadButtons/BP_GamepadInputRichImages.uasset",
+      "Voyager/Addons/GamepadButtons/DT_GamepadImagesRichText.uasset"
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "counts": {
+    "action_phases": 2,
+    "links": 26,
+    "packages": 5
+  },
+  "files": {
+    "catch.json": {
+      "bytes": 71,
+      "sha256": "021fc31b1a9da9599713a174a985e7e3d387356210f6c408b27602cb8fe0ebf5"
+    }
+  },
+  "schema": "foreplay.catch/1"
+}

@@ -1,0 +1,22 @@
+{
+  "counts": {
+    "actors": 1122,
+    "components": 1194,
+    "distance_limited": 301,
+    "empty": 212,
+    "excluded": 135,
+    "hidden": 26,
+    "inherited": 219,
+    "literal": 152,
+    "localized": 830,
+    "localized_renderable": 679,
+    "renderable": 821
+  },
+  "files": {
+    "signs.json": {
+      "bytes": 226763,
+      "sha256": "c8bdf1b7b1e1a7506433b1b90f203201f715d172065230d130f1a2a03393b170"
+    }
+  },
+  "schema": "foreplay.hyper_signs/1"
+}

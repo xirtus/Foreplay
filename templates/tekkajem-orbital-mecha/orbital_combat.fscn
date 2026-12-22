@@ -1,0 +1,222 @@
+[foreplay_scene name="TekkaJemOrbitalArena" format=1]
+[feel_spec key="celestial.star_brightness" value=2.6]
+[feel_spec key="celestial.star_count" value=12500.0]
+[feel_spec key="celestial.turbidity" value=1.48]
+[feel_spec key="flight.afterburner_multiplier" value=3.4]
+[feel_spec key="flight.cd_0" value=0.018]
+[feel_spec key="flight.cl_alpha" value=4.6]
+[feel_spec key="flight.coordinated_turn_gain" value=1.0]
+[feel_spec key="flight.hover_cruise_speed_mps" value=72.0]
+[feel_spec key="flight.max_thrust_n" value=24000.0]
+[feel_spec key="flight.stall_angle_deg" value=24.0]
+[feel_spec key="flight.supersonic_max_speed_mps" value=460.0]
+[feel_spec key="flight.wing_area_m2" value=2.6]
+[feel_spec key="grapple.detach_momentum_scale" value=1.1]
+[feel_spec key="grapple.detach_up_boost" value=4.5]
+[feel_spec key="grapple.max_rope_length" value=65.0]
+[feel_spec key="grapple.swing_pump_accel" value=16.0]
+[feel_spec key="grapple.winch_pull_accel" value=24.0]
+[feel_spec key="grapple.winch_speed" value=18.0]
+[feel_spec key="magboot.align_slerp_rate" value=14.0]
+[feel_spec key="magboot.attach_distance_m" value=2.4]
+[feel_spec key="magboot.breakaway_impulse_mps" value=9.5]
+[feel_spec key="magboot.hull_velocity_inherit" value=1.0]
+[feel_spec key="magboot.surface_normal_gravity_mps2" value=9.81]
+[feel_spec key="orbital.angular_damping" value=5.2]
+[feel_spec key="orbital.boost_drain_per_s" value=14.0]
+[feel_spec key="orbital.boost_energy_max" value=100.0]
+[feel_spec key="orbital.boost_regen_per_s" value=20.0]
+[feel_spec key="orbital.pitch_rate_deg_s" value=135.0]
+[feel_spec key="orbital.roll_rate_deg_s" value=210.0]
+[feel_spec key="orbital.yaw_rate_deg_s" value=115.0]
+[feel_spec key="orbital.zero_g_linear_damping" value=1.4]
+[feel_spec key="stealth.cloak_dither_fade_s" value=0.35]
+[feel_spec key="stealth.extraction_timer_s" value=38.0]
+[feel_spec key="stealth.planar_reflection_blur_mips" value=4.0]
+[feel_spec key="stealth.planar_reflection_scale" value=0.5]
+[feel_spec key="synergy.companion.follow_distance" value=3.5]
+[feel_spec key="synergy.decoy_aggro_radius_m" value=36.0]
+[feel_spec key="synergy.decoy_duration_s" value=8.5]
+[feel_spec key="synergy.decoy_threat_multiplier" value=4.5]
+[feel_spec key="synergy.hull_scan_radius_m" value=48.0]
+[feel_spec key="voltekka.beam_duration_s" value=2.6]
+[feel_spec key="voltekka.beam_range_m" value=180.0]
+[feel_spec key="voltekka.charge_per_hit" value=18.0]
+[feel_spec key="voltekka.charge_required" value=100.0]
+
+[node id="1:1" name="TekkaJemOrbitalArena" type="Node3D" groups=["arena", "orbital", "world"]]
+atmosphere = "Low-Earth orbit battleground above procedural curvature Earth, 12,500 starfield, golden Armada cruiser hulls, and planar-reflective gold sabotage vault"
+fixed_step_hz = 60.0
+orbital_altitude_km = 420.0
+position = Vec3(0.0, 0.0, 0.0)
+rollback_enabled = true
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+
+[node id="2:1" name="TekkamanMechaHero" type="CharacterBody3D" parent="1:1" groups=["gas_combatant", "hero", "orbital_6dof", "players"]]
+combat_stance = "Orbital6DOF"
+flight_mode = "ZeroGThruster"
+floor_stop_on_slope = false
+gas_abilities = ["ga_lance_melee_combo", "ga_lance_magnetic_throw", "ga_tek_wire_grapple", "ga_voltekka_chest_beam", "ga_synergy_hologram_decoy", "ga_magboot_surface_lock"]
+gas_health = 180.0
+gas_mana = 100.0
+gas_max_health = 180.0
+gas_max_mana = 100.0
+gas_tags = ["Faction.Hero", "Mode.Orbital6DOF", "Stance.Mecha"]
+hero_rig = "tekkaman_armor"
+magboot_locked = false
+max_slides = 6
+mutan_abilities_unlocked = 44
+position = Vec3(0.0, 12.0, 28.0)
+rig_path = ResourcePath("res://models/tekkaman_orbital_mecha.glb")
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+voltekka_charge = 0.0
+
+[node id="3:1" name="OrbitalSpringArm" type="SpringArm3D" parent="2:1" groups=["cameras", "ztarget"]]
+desired_length = 7.5
+look_ahead_gain = 0.45
+margin = 0.3
+min_length = 1.2
+position = Vec3(0.0, 1.8, 0.0)
+recovery_speed = 8.0
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+spring_length = 7.5
+z_target_cone_deg = 48.0
+z_target_enabled = true
+
+[node id="4:1" name="OrbitalCombatCamera3D" type="Camera3D" parent="3:1" groups=["cameras"]]
+current = true
+far = 12000.0
+fov = 78.0
+hdr_bloom_enabled = true
+near = 0.1
+position = Vec3(0.0, 1.4, 7.5)
+rotation = Quat(-0.08, 0.0, 0.0, 0.9968)
+scale = Vec3(1.0, 1.0, 1.0)
+
+[node id="5:1" name="PegasSupportUnit" type="CharacterBody3D" parent="1:1" groups=["allies", "companion", "mecha"]]
+follow_distance_m = 4.5
+position = Vec3(-4.5, 11.5, 31.0)
+rig_path = ResourcePath("res://models/pegas_support_unit.glb")
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+voltekka_emitter_sync = true
+
+[node id="6:1" name="SynergyHologramCompanion" type="CharacterBody3D" parent="1:1" groups=["allies", "hologram", "tactical"]]
+decoy_aggro_radius_m = 36.0
+decoy_duration_s = 8.5
+gas_abilities = ["ga_synergy_hologram_decoy", "ga_synergy_showtime_knights"]
+hologram_tint = Color(0.68, 0.34, 1.0, 0.85)
+non_solid_decoy = true
+position = Vec3(3.2, 12.6, 26.5)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+showtime_projection_count = 6
+
+[node id="7:1" name="GoldenArmadaFlagshipHull" type="StaticBody3D" parent="1:1" groups=["armada_hull", "geometry", "magboot_surface"]]
+color = Color(0.84, 0.68, 0.24, 1.0)
+magboot_attachable = true
+metalness = 0.92
+position = Vec3(0.0, 0.0, -22.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+roughness = 0.22
+scale = Vec3(1.0, 1.0, 1.0)
+shader_backend = "tsl"
+size = Vec3(64.0, 12.0, 140.0)
+surface_gravity_mps2 = 9.81
+
+[node id="8:1" name="AndroStealthGoldVault" type="Area3D" parent="7:1" groups=["interior", "planar_reflection", "stealth_zone"]]
+cloak_dither_fade_s = 0.35
+extraction_timer_s = 38.0
+material_kind = "planar_gold_vault"
+planar_reflection_blur_mips = 4
+planar_reflection_enabled = true
+planar_reflection_scale = 0.5
+position = Vec3(0.0, 3.0, -10.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+shader_backend = "tsl"
+size = Vec3(24.0, 8.0, 34.0)
+
+[node id="9:1" name="DobraiGuardianBoss" type="CharacterBody3D" parent="8:1" groups=["boss", "enemies", "gas_combatant", "ztarget_target"]]
+gas_attack_power = 32.0
+gas_defense_power = 18.0
+gas_health = 2400.0
+gas_max_health = 2400.0
+position = Vec3(0.0, 1.5, -8.0)
+rig_path = ResourcePath("res://models/dobrai_guardian.glb")
+rotation = Quat(0.0, 1.0, 0.0, 0.0)
+scale = Vec3(1.8, 1.8, 1.8)
+triangle_budget = 119998
+
+[node id="10:1" name="OrbitalFlightRingAlpha" type="Area3D" parent="1:1" groups=["flight_ring", "objectives"]]
+boost_refill = 35.0
+position = Vec3(14.0, 18.0, -4.0)
+ring_radius_m = 4.2
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+
+[node id="11:1" name="ArmadaTurretBattery1" type="RigidBody3D" parent="7:1" groups=["enemies", "turret", "ztarget_target"]]
+aggro_prefers_decoy = true
+gas_health = 320.0
+gravity_scale = 0.0
+mass = 1200.0
+position = Vec3(-18.0, 7.5, 16.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+
+[node id="12:1" name="ProceduralEarthSphere" type="MeshInstance3D" parent="1:1" groups=["environment", "planet"]]
+atmosphere_shell_enabled = true
+color = Color(0.14, 0.45, 0.88, 1.0)
+position = Vec3(0.0, -480.0, -600.0)
+radius_m = 420.0
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+shader_backend = "tsl"
+
+[node id="13:1" name="OrbitalStarfieldParticles" type="GPUParticles3D" parent="1:1" groups=["environment", "starfield"]]
+amount = 12500
+color = Color(0.92, 0.96, 1.0, 1.0)
+emitting = true
+lifetime = 999.0
+position = Vec3(0.0, 0.0, 0.0)
+
+[node id="14:1" name="OrbitalCelestialSky" type="WorldEnvironment" parent="1:1" groups=["environment", "sky"]]
+ambient_tint = Color(0.72, 0.82, 1.0, 1.0)
+day_of_year = 172.0
+haze = 0.06
+latitude_deg = 28.5729
+mie_anisotropy = 0.72
+nebula_volumetric_style = true
+rayleigh_scale = 0.45
+solar_time_hours = 23.0
+star_brightness = 2.6
+sun_elevation_deg = -12.0
+turbidity = 1.48
+
+[node id="15:1" name="OrbitalSolarRimLight" type="DirectionalLight3D" parent="14:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.84, 1.0)
+light_energy = 2.4
+position = Vec3(60.0, 42.0, -80.0)
+rotation = Quat(-0.28, 0.42, 0.14, 0.851)
+scale = Vec3(1.0, 1.0, 1.0)
+
+[node id="16:1" name="MutanProgressionDirector" type="Node" parent="1:1" groups=["progression", "rpg_ledger"]]
+idempotent_grant_ledger = true
+link_gate_fusion = true
+mutan_ability_count = 44
+mutan_enemy_count = 18
+mutan_level_count = 45
+mutan_world_mechanics = 54
+
+[connection signal="ability_activated" from="2:1" to="9:1" method="_on_orbital_mecha_ability_hit"]
+
+[connection signal="magboot_attached" from="2:1" to="7:1" method="_on_hull_gravity_lock"]
+
+[connection signal="decoy_deployed" from="6:1" to="11:1" method="_on_synergy_decoy_draw_fire"]
+
+[connection signal="body_entered" from="8:1" to="16:1" method="_on_andro_vault_breach_start"]
+
+[connection signal="body_entered" from="10:1" to="2:1" method="_on_flight_ring_boost_refill"]

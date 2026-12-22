@@ -1,0 +1,23 @@
+{
+  "counts": {
+    "charged": 13,
+    "charging_cases": 12,
+    "condition_pairs": 35,
+    "dual": 5,
+    "known": 12,
+    "mapped_inputs": 8,
+    "schools": 7,
+    "spells": 14
+  },
+  "files": {
+    "controls.json": {
+      "bytes": 175,
+      "sha256": "1a328ef2fdbb6b027b4c415523290ef1f675a313e9f4a0e55730a04513542140"
+    },
+    "magic.bin": {
+      "bytes": 225,
+      "sha256": "a9b831d0b00ed04207063bc2e0c738e7a24e85967bf757dcc98c409a721c4645"
+    }
+  },
+  "schema": "foreplay.magic/1"
+}

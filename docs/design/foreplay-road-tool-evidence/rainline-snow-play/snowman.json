@@ -1,0 +1,24 @@
+{
+  "assembled_triangles": 8412,
+  "controls": [
+    "E Grab or release",
+    "WASD Roll",
+    "F Stack nearby"
+  ],
+  "donor_mass_decrease_kg": 127.26836204528809,
+  "frame_rate": 6,
+  "mass_residual_kg": 0.0,
+  "native_frames": 41,
+  "snowman": {
+    "assembled_kg": 127.26836204528809,
+    "held_kg": 0.0,
+    "pieces": 3,
+    "radii_m": [
+      0.38999995589256287,
+      0.30999988317489624,
+      0.22999997437000275
+    ],
+    "rolled_m": 7.8956298828125,
+    "transferred_kg": 127.26836204528809
+  }
+}

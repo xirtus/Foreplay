@@ -1,0 +1,212 @@
+{
+  "adapter": {
+    "adapter_summary": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "is_hardware_accelerated_report": true,
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "camera": {
+    "aspect": 1.7777778,
+    "eye": [
+      31.568428,
+      19.077213,
+      43.365067
+    ],
+    "far": 93.98459,
+    "fov_y_degrees": 40.0,
+    "look_at": [
+      0.6864295,
+      12.214547,
+      0.47340584
+    ],
+    "near": 32.13829,
+    "up": [
+      0.0,
+      1.0,
+      0.0
+    ],
+    "view_proj_cols": [
+      1.2541908,
+      -0.20671397,
+      -0.8805453,
+      -0.5794404,
+      1.1514545e-8,
+      2.724605,
+      -0.19567676,
+      -0.12876455,
+      -0.9030171,
+      -0.2871028,
+      -1.2229798,
+      -0.8047785,
+      -0.43343067,
+      -33.00201,
+      35.726124,
+      55.647766
+    ]
+  },
+  "clusters": {
+    "compressed_geometry_bytes": 103388,
+    "compression_ratio": 3.8859442101597863,
+    "equivalent_uncompressed_bytes": 401760,
+    "max_compressed_work_items": 2048,
+    "max_tris_per_cluster": 128,
+    "max_tris_per_cluster_cap": 128,
+    "max_verts_per_cluster_cap": 256,
+    "pool_headers": 46,
+    "profile": "ClusterVertexProfile::Full12B",
+    "uncompressed_vertex_buffer_bytes": 0,
+    "work_items": 46
+  },
+  "coverage": {
+    "both": 32413,
+    "legacy_coverage_fraction": 0.05497911241319445,
+    "legacy_covered_pixels": 32428,
+    "mask_iou": 0.9992909113330867,
+    "only_legacy": 15,
+    "only_visbuf": 8,
+    "visbuf_coverage_fraction": 0.054967244466145836,
+    "visbuf_covered_pixels": 32421
+  },
+  "date": "2026-12-21",
+  "depth_agreement": {
+    "compared_pixels": 32413,
+    "decode": "ndc_z = 1.0 - f32::from_bits(depth_bits); background depth_bits == 0; legacy background depth_ndc >= 0.99999",
+    "gate_status": "measured only; T-A gate is NOT claimed",
+    "max_abs_depth_ndc": 0.13754165,
+    "mean_abs_depth_ndc": 0.00008139853339486094,
+    "p95_abs_depth_ndc": 0.00009995699,
+    "pearson_r": 0.9992335932060414
+  },
+  "dispatch_counts": {
+    "clear_workgroups": [
+      9216,
+      1,
+      1
+    ],
+    "composite_instances": 1,
+    "composite_vertices": 3,
+    "finalize_workgroups": [
+      1,
+      1,
+      1
+    ],
+    "raster_workgroups": [
+      46,
+      1,
+      1
+    ],
+    "shade_workgroups": [
+      128,
+      72,
+      1
+    ]
+  },
+  "files": {
+    "composite_view_png": {
+      "path": "composite_view.png",
+      "sha256": "cda835224ca728ad75f49f08f23b18d0c7ec59bc870ad061ad758913bc39b7c0"
+    },
+    "legacy_control_png": {
+      "path": "legacy_control.png",
+      "sha256": "3540b81ed921843231faab360c15e82fa357f06c3aa417fc167fd9cb53f46fba"
+    },
+    "visbuf_depth_png": {
+      "path": "visbuf_depth.png",
+      "sha256": "3eb32b7e82e44d8fb2ad294bd69f8194feba71eec18052a49f84881d9b317a81"
+    },
+    "visbuf_frame_png": {
+      "path": "visbuf_frame.png",
+      "sha256": "cda835224ca728ad75f49f08f23b18d0c7ec59bc870ad061ad758913bc39b7c0"
+    },
+    "visbuf_frame_rgba8_sha256": "b656b72f544f8c9d41a16bb0c78f522277ab836ea61e9dba5f1dbf2d5238ffd1"
+  },
+  "limitations": [
+    "GPU-resident output texture path only: this proof has no in-app main-view presentation and no visible-frame receipt. The PNGs come from explicit verification readbacks.",
+    "T-A is NOT closed. T-01 is NOT closed. No 1M-triangle DAG gate, no GPU culling, no cluster DAG, no streaming, no skinning, no textured materials, no second backend.",
+    "mode=2 (near-plane crossing / >max_sw_raster_extent_px) triangles are appended to hw_cluster_queue and are NOT rasterized by any pass; hw_clusters_count records that gap.",
+    "The fixed procedural 7-material shade shader is used; no external material/texture binding is part of this slice.",
+    "The legacy control is the existing uncompressed UnifiedSceneRenderer mesh path with the same camera; depth was compared after decoding the visbuf reverse-Z float-bit payload as ndc_z = 1 - f32::from_bits(depth_bits).",
+    "Steady-state render calls contain only queue.write_buffer, create_command_encoder, compute passes, copy_buffer_to_texture and submit. They create no buffer, texture, bind group, shader or pipeline. Per-frame command encoder creation remains.",
+    "verify snapshot readbacks are explicitly separate: read_back_frame() allocates staging buffers, maps and polls; it is NOT part of render()/render_and_composite()."
+  ],
+  "mesh": {
+    "bounds_max": [
+      7.8255816,
+      24.629095,
+      8.206342
+    ],
+    "bounds_min": [
+      -6.4527225,
+      -0.20000076,
+      -7.25953
+    ],
+    "material_id_mapping": "leaf/foliage -> MAT_BOTANICAL_FOLIAGE; bark/trunk/branch -> MAT_BOTANICAL_BARK; else MAT_DEFAULT",
+    "material_names": [
+      "beech_bark_lod2",
+      "beech_leaves_lod2"
+    ],
+    "nodes_with_mesh": 3,
+    "path": "crates/foreplay-player/src/bin/rainline/data/beech-2.glb",
+    "primitives_non_triangle": 0,
+    "primitives_total": 3,
+    "sha256": "51621ca52150d310bc0dceb44e933e074317b8419fbf5ecc37923b8ec0b5e029",
+    "triangles": 5708,
+    "vertices": 6837
+  },
+  "mode": "ENGINE R&D / Track X / Tessera Lane L1 (T-A blocking slice)",
+  "readback": {
+    "draw_path_geometry_readbacks": 0,
+    "draw_path_map_async_calls": 0,
+    "draw_path_staging_buffers": 0,
+    "verification_readback_scope": "HardwareCompressedVisBufRenderer::read_back_frame + composite view readback, explicitly after the render loop; not part of render()/render_and_composite()",
+    "verification_snapshots": 2
+  },
+  "render": {
+    "cpu_submit_ms_per_frame": [
+      14.202834,
+      2.223583,
+      1.898334,
+      2.23875
+    ],
+    "frame_count_total_before_snapshot": 4,
+    "height": 576,
+    "pixels": 589824,
+    "warmup_frames": 4,
+    "width": 1024
+  },
+  "routing_counters": {
+    "contested_pixels_count": 60774,
+    "culled_triangles_count": 2927,
+    "hw_cluster_queue_len": 0,
+    "hw_clusters_count": 0,
+    "hw_indirect_args": {
+      "first_instance": 0,
+      "first_vertex": 0,
+      "instance_count": 0,
+      "vertex_count": 384
+    },
+    "hw_queue_consumed_by_any_pass": false,
+    "hw_queue_overflow_count": 0,
+    "hw_triangles_count": 0,
+    "sw_clusters_count": 46,
+    "sw_pixels_written": 93195,
+    "sw_triangles_count": 5708
+  },
+  "schema": "foreplay.tessera_gpu_first_slice.v1",
+  "steady_state": {
+    "basis": "code path of HardwareCompressedVisBufRenderer::render/render_and_composite: queue.write_buffer x3 (raster/shade/lights uniforms) + queue.write_buffer routing header reset (counters + hw args are per-frame) + create_command_encoder + compute passes + copy_buffer_to_texture + submit",
+    "bind_group_creations_after_warmup": 0,
+    "buffer_or_texture_creations_after_warmup": 0,
+    "new_command_encoder_per_frame": true,
+    "pipeline_creations_after_warmup": 0,
+    "routing_header_reset_per_frame": true
+  },
+  "t01_closed": false,
+  "ta_closed": false,
+  "visible_frame_receipt": false
+}

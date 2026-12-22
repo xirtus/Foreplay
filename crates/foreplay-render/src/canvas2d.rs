@@ -292,7 +292,13 @@ impl CanvasItemBatcher2D {
     }
 
     /// Helper: push a Polygon2D item.
-    pub fn push_polygon2d(&mut self, id: u64, z_index: i32, position: Vec2, polygon: CanvasPolygon2D) {
+    pub fn push_polygon2d(
+        &mut self,
+        id: u64,
+        z_index: i32,
+        position: Vec2,
+        polygon: CanvasPolygon2D,
+    ) {
         self.add_item(CanvasItem {
             id,
             z_index,
@@ -333,7 +339,8 @@ impl CanvasItemBatcher2D {
                             Mat4::IDENTITY
                         };
 
-                        let transformed_4 = bone_mat.transform_point3(bevy_math::Vec3::new(pos.x, pos.y, 0.0));
+                        let transformed_4 =
+                            bone_mat.transform_point3(bevy_math::Vec3::new(pos.x, pos.y, 0.0));
                         skinned_pos += Vec2::new(transformed_4.x, transformed_4.y) * w;
                         total_weight += w;
                     }
@@ -352,11 +359,8 @@ impl CanvasItemBatcher2D {
     /// tessellate geometry into vertices and indices, and coalesce adjacent batches.
     #[must_use]
     pub fn build_batches(&self) -> Vec<CanvasBatch2D> {
-        let mut sorted_items: Vec<&CanvasItem> = self
-            .items
-            .iter()
-            .filter(|it| it.visible)
-            .collect();
+        let mut sorted_items: Vec<&CanvasItem> =
+            self.items.iter().filter(|it| it.visible).collect();
 
         // Stable sort: z_index first, then y position if y_sort_enabled
         sorted_items.sort_by(|a, b| {
@@ -417,13 +421,35 @@ impl CanvasItemBatcher2D {
                     let uv3 = [src_uv_rect.min.x, src_uv_rect.max.y];
 
                     let verts = [
-                        CanvasVertex2D { position: [p0.x, p0.y], uv: uv0, color: col },
-                        CanvasVertex2D { position: [p1.x, p1.y], uv: uv1, color: col },
-                        CanvasVertex2D { position: [p2.x, p2.y], uv: uv2, color: col },
-                        CanvasVertex2D { position: [p3.x, p3.y], uv: uv3, color: col },
+                        CanvasVertex2D {
+                            position: [p0.x, p0.y],
+                            uv: uv0,
+                            color: col,
+                        },
+                        CanvasVertex2D {
+                            position: [p1.x, p1.y],
+                            uv: uv1,
+                            color: col,
+                        },
+                        CanvasVertex2D {
+                            position: [p2.x, p2.y],
+                            uv: uv2,
+                            color: col,
+                        },
+                        CanvasVertex2D {
+                            position: [p3.x, p3.y],
+                            uv: uv3,
+                            color: col,
+                        },
                     ];
 
-                    Self::append_geometry(&mut batches, item.z_index, Some(*texture_id), &verts, &[0, 1, 2, 0, 2, 3]);
+                    Self::append_geometry(
+                        &mut batches,
+                        item.z_index,
+                        Some(*texture_id),
+                        &verts,
+                        &[0, 1, 2, 0, 2, 3],
+                    );
                 }
 
                 CanvasItemKind::NinePatchRect {
@@ -439,13 +465,15 @@ impl CanvasItemBatcher2D {
                         item_mod[3] * modulate[3],
                     ];
 
-                    let (verts, indices) = Self::tessellate_nine_patch(
-                        dest_rect,
-                        *margins,
-                        col,
-                        &transform_pt,
+                    let (verts, indices) =
+                        Self::tessellate_nine_patch(dest_rect, *margins, col, &transform_pt);
+                    Self::append_geometry(
+                        &mut batches,
+                        item.z_index,
+                        Some(*texture_id),
+                        &verts,
+                        &indices,
                     );
-                    Self::append_geometry(&mut batches, item.z_index, Some(*texture_id), &verts, &indices);
                 }
 
                 CanvasItemKind::Line {
@@ -461,7 +489,8 @@ impl CanvasItemBatcher2D {
                         item_mod[3] * color[3],
                     ];
 
-                    let (verts, indices) = Self::tessellate_line(points, *width, col, *closed, &transform_pt);
+                    let (verts, indices) =
+                        Self::tessellate_line(points, *width, col, *closed, &transform_pt);
                     if !verts.is_empty() {
                         Self::append_geometry(&mut batches, item.z_index, None, &verts, &indices);
                     }
@@ -486,7 +515,13 @@ impl CanvasItemBatcher2D {
                         });
                     }
 
-                    Self::append_geometry(&mut batches, item.z_index, poly.texture_id, &verts, &poly.indices);
+                    Self::append_geometry(
+                        &mut batches,
+                        item.z_index,
+                        poly.texture_id,
+                        &verts,
+                        &poly.indices,
+                    );
                 }
             }
         }
@@ -505,15 +540,16 @@ impl CanvasItemBatcher2D {
             return;
         }
 
-        let can_merge = batches.last().is_some_and(|b| {
-            b.z_index == z_index && b.texture_id == texture_id
-        });
+        let can_merge = batches
+            .last()
+            .is_some_and(|b| b.z_index == z_index && b.texture_id == texture_id);
 
         if can_merge {
             let last = batches.last_mut().expect("checked can_merge");
             let base_idx = last.vertices.len() as u32;
             last.vertices.extend_from_slice(new_vertices);
-            last.indices.extend(new_indices.iter().map(|idx| idx + base_idx));
+            last.indices
+                .extend(new_indices.iter().map(|idx| idx + base_idx));
         } else {
             batches.push(CanvasBatch2D {
                 z_index,
@@ -535,8 +571,18 @@ impl CanvasItemBatcher2D {
         let m_right = margins[2];
         let m_bottom = margins[3];
 
-        let xs = [rect.min.x, rect.min.x + m_left, rect.max.x - m_right, rect.max.x];
-        let ys = [rect.min.y, rect.min.y + m_top, rect.max.y - m_bottom, rect.max.y];
+        let xs = [
+            rect.min.x,
+            rect.min.x + m_left,
+            rect.max.x - m_right,
+            rect.max.x,
+        ];
+        let ys = [
+            rect.min.y,
+            rect.min.y + m_top,
+            rect.max.y - m_bottom,
+            rect.max.y,
+        ];
 
         let total_w = rect.width().max(1e-4);
         let total_h = rect.height().max(1e-4);
@@ -601,10 +647,26 @@ impl CanvasItemBatcher2D {
             let v3 = transform(p0 - normal);
 
             let base = vertices.len() as u32;
-            vertices.push(CanvasVertex2D { position: [v0.x, v0.y], uv: [0.0, 0.0], color });
-            vertices.push(CanvasVertex2D { position: [v1.x, v1.y], uv: [1.0, 0.0], color });
-            vertices.push(CanvasVertex2D { position: [v2.x, v2.y], uv: [1.0, 1.0], color });
-            vertices.push(CanvasVertex2D { position: [v3.x, v3.y], uv: [0.0, 1.0], color });
+            vertices.push(CanvasVertex2D {
+                position: [v0.x, v0.y],
+                uv: [0.0, 0.0],
+                color,
+            });
+            vertices.push(CanvasVertex2D {
+                position: [v1.x, v1.y],
+                uv: [1.0, 0.0],
+                color,
+            });
+            vertices.push(CanvasVertex2D {
+                position: [v2.x, v2.y],
+                uv: [1.0, 1.0],
+                color,
+            });
+            vertices.push(CanvasVertex2D {
+                position: [v3.x, v3.y],
+                uv: [0.0, 1.0],
+                color,
+            });
 
             indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         }
@@ -683,12 +745,7 @@ impl LightOccluder2D {
     #[must_use]
     pub fn new_rect(min: Vec2, max: Vec2) -> Self {
         Self {
-            polygon: vec![
-                min,
-                Vec2::new(max.x, min.y),
-                max,
-                Vec2::new(min.x, max.y),
-            ],
+            polygon: vec![min, Vec2::new(max.x, min.y), max, Vec2::new(min.x, max.y)],
             closed: true,
             cull_mode: OccluderCullMode::Disabled,
         }
@@ -950,8 +1007,14 @@ mod tests {
             indices: vec![0, 1],
             texture_id: None,
             bone_weights: Some(vec![
-                CanvasBoneWeight2D { bone_indices: [0, 0, 0, 0], weights: [1.0, 0.0, 0.0, 0.0] },
-                CanvasBoneWeight2D { bone_indices: [1, 0, 0, 0], weights: [1.0, 0.0, 0.0, 0.0] },
+                CanvasBoneWeight2D {
+                    bone_indices: [0, 0, 0, 0],
+                    weights: [1.0, 0.0, 0.0, 0.0],
+                },
+                CanvasBoneWeight2D {
+                    bone_indices: [1, 0, 0, 0],
+                    weights: [1.0, 0.0, 0.0, 0.0],
+                },
             ]),
         };
 
@@ -1092,7 +1155,11 @@ mod tests {
         batcher.add_item(item);
 
         let batches = batcher.build_batches();
-        assert_eq!(batches.len(), 0, "invisible items must produce zero batches");
+        assert_eq!(
+            batches.len(),
+            0,
+            "invisible items must produce zero batches"
+        );
     }
 
     #[test]

@@ -82,19 +82,31 @@ pub fn apply_sculpt_stroke(mesh: &mut PolyMesh, stroke: &SculptStroke) {
     if stroke.symmetry.mirror_x {
         centers_and_normals.push((
             Vec3::new(-stroke.hit_point.x, stroke.hit_point.y, stroke.hit_point.z),
-            Vec3::new(-stroke.hit_normal.x, stroke.hit_normal.y, stroke.hit_normal.z),
+            Vec3::new(
+                -stroke.hit_normal.x,
+                stroke.hit_normal.y,
+                stroke.hit_normal.z,
+            ),
         ));
     }
     if stroke.symmetry.mirror_y {
         centers_and_normals.push((
             Vec3::new(stroke.hit_point.x, -stroke.hit_point.y, stroke.hit_point.z),
-            Vec3::new(stroke.hit_normal.x, -stroke.hit_normal.y, stroke.hit_normal.z),
+            Vec3::new(
+                stroke.hit_normal.x,
+                -stroke.hit_normal.y,
+                stroke.hit_normal.z,
+            ),
         ));
     }
     if stroke.symmetry.mirror_z {
         centers_and_normals.push((
             Vec3::new(stroke.hit_point.x, stroke.hit_point.y, -stroke.hit_point.z),
-            Vec3::new(stroke.hit_normal.x, stroke.hit_normal.y, -stroke.hit_normal.z),
+            Vec3::new(
+                stroke.hit_normal.x,
+                stroke.hit_normal.y,
+                -stroke.hit_normal.z,
+            ),
         ));
     }
 

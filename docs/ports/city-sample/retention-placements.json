@@ -1,0 +1,18 @@
+{
+  "bytes": 267788185,
+  "counts": {
+    "cluster_nodes": 57,
+    "cluster_only": 9,
+    "components": 1213798,
+    "custom_floats": 23321555,
+    "empty": 1770,
+    "explicit_mesh": 942681,
+    "filtered_components": 431,
+    "instances": 19881566,
+    "no_override": 271017,
+    "source_files": 94893,
+    "streams": 942772
+  },
+  "schema": "foreplay.city-placements/3",
+  "sha256": "0b02535e02352d97ec3bd475f71544875d17810e48c142c4fed2b73ac4ac0924"
+}

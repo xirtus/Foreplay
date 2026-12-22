@@ -1,0 +1,25 @@
+{
+  "id": "soft-bodies",
+  "name": "Flesh, soft bodies and fluid destruction",
+  "category": "physics",
+  "summary": "Tetrahedral flesh soft bodies, modular vehicles, Voronoi/planar cuts and fluid emitters.",
+  "status": "experimental",
+  "crate": "foreplay-physics",
+  "paths": [
+    "crates/foreplay-physics/src/neural_deform.rs"
+  ],
+  "entry": [
+    "ChaosFleshTetMesh"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "destruction",
+    "character"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "ChaosFleshTetMesh moved to neural_deform.rs on 2026-12-21; foreplay_physics::chaos_flesh_vehicles_fluids stays as a re-export."
+}

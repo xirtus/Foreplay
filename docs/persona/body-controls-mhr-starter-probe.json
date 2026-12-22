@@ -1,0 +1,1163 @@
+{
+  "absolute_measurement_count": 27,
+  "absolute_offset_roundtrip": true,
+  "asymmetry_left_moved": 190,
+  "asymmetry_right_moved": 0,
+  "bounds_y_m": [
+    -0.000585833506193012,
+    1.7262287139892578
+  ],
+  "geometric_controls_evaluated": 127,
+  "max_abs_x_m": 0.6532132029533386,
+  "mesh_name": "mesh",
+  "neutral_moved": 0,
+  "reference_measurements": "BodyMeasurements::default()",
+  "registry_control_count": 128,
+  "rows": [
+    {
+      "group": "Measurements",
+      "max_mm": 273.2267761230469,
+      "mean_mm": 6.751969814300537,
+      "moved": 1001,
+      "name": "measurements.underbust",
+      "unit": "cm",
+      "value": 50.400001525878906
+    },
+    {
+      "group": "Proportions",
+      "max_mm": 197.28326416015625,
+      "mean_mm": 114.92861938476562,
+      "moved": 15062,
+      "name": "proportions.height",
+      "unit": "cm",
+      "value": 20.0
+    },
+    {
+      "group": "Measurements",
+      "max_mm": 142.0,
+      "mean_mm": 48.41754150390625,
+      "moved": 7090,
+      "name": "measurements.upper_arm_length",
+      "unit": "cm",
+      "value": 14.199999809265137
+    },
+    {
+      "group": "Measurements",
+      "max_mm": 128.00001525878906,
+      "mean_mm": 49.05299377441406,
+      "moved": 9378,
+      "name": "measurements.neck_to_waist",
+      "unit": "cm",
+      "value": 12.800000190734863
+    },
+    {
+      "group": "Measurements",
+      "max_mm": 123.0000228881836,
+      "mean_mm": 1.3166557550430298,
+      "moved": 380,
+      "name": "measurements.shoulder_to_apex",
+      "unit": "cm",
+      "value": 12.300000190734863
+    },
+    {
+      "group": "Proportions",
+      "max_mm": 119.97318267822266,
+      "mean_mm": 7.262979507446289,
+      "moved": 4393,
+      "name": "proportions.inseam",
+      "unit": "cm",
+      "value": 12.0
+    },
+    {
+      "group": "Build",
+      "max_mm": 119.79776000976562,
+      "mean_mm": 31.725688934326172,
+      "moved": 7972,
+      "name": "build.pelvic_tilt",
+      "unit": "deg",
+      "value": 25.0
+    },
+    {
+      "group": "Measurements",
+      "max_mm": 114.3992691040039,
+      "mean_mm": 1.881471872329712,
+      "moved": 744,
+      "name": "measurements.front_interscye_length",
+      "unit": "cm",
+      "value": 13.699999809265137
+    },
+    {
+      "group": "Build",
+      "max_mm": 105.60002899169922,
+      "mean_mm": 43.66457748413086,
+      "moved": 14778,
+      "name": "build.shoulder_to_hip_ratio",
+      "unit": "ratio",
+      "value": 1.850000023841858
+    },
+    {
+      "group": "Measurements",
+      "max_mm": 97.88670349121094,
+      "mean_mm": 0.7905881404876709,
+      "moved": 265,
+      "name": "measurements.high_hip",
+      "unit": "cm",
+      "value": 48.400001525878906
+    },
+    {
+      "group": "Measurements",
+      "max_mm": 84.00005340576172,
+      "mean_mm": 25.061912536621094,
+      "moved": 6184,
+      "name": "measurements.lower_arm_length",
+      "unit": "cm",
+      "value": 8.399999618530273
+    },
+    {
+      "group": "Proportions",
+      "max_mm": 71.01863861083984,
+      "mean_mm": 18.97252655029297,
+      "moved": 6906,
+      "name": "proportions.arm_length",
+      "unit": "cm",
+      "value": 10.0
+    },
+    {
+      "group": "Proportions",
+      "max_mm": 70.00005340576172,
+      "mean_mm": 28.948139190673828,
+      "moved": 14778,
+      "name": "proportions.shoulder_width",
+      "unit": "cm",
+      "value": 14.0
+    },
+    {
+      "group": "Age",
+      "max_mm": 69.06645965576172,
+      "mean_mm": 45.686187744140625,
+      "moved": 19455,
+      "name": "age.years",
+      "unit": "yr",
+      "value": 120.0
+    },
+    {
+      "group": "Measurements",
+      "max_mm": 68.64637756347656,
+      "mean_mm": 1.1587547063827515,
+      "moved": 799,
+      "name": "measurements.neck_base",
+      "unit": "cm",
+      "value": 15.699999809265137
+    },
+    {
+      "group": "Proportions",
+      "max_mm": 67.9970932006836,
+      "mean_mm": 12.03711986541748,
+      "moved": 5383,
+      "name": "proportions.hip_girth",
+      "unit": "cm",
+      "value": 25.0
+    },
+    {
+      "group": "Proportions",
+      "max_mm": 64.2703857421875,
+      "mean_mm": 1.552339792251587,
+      "moved": 1537,
+      "name": "proportions.waist_girth",
+      "unit": "cm",
+      "value": 30.0
+    },
+    {
+      "group": "Proportions",
+      "max_mm": 59.999942779541016,
+      "mean_mm": 31.600534439086914,
+      "moved": 14986,
+      "name": "proportions.torso_length",
+      "unit": "cm",
+      "value": 6.0
+    },
+    {
+      "group": "Measurements",
+      "max_mm": 54.000003814697266,
+      "mean_mm": 0.5780443549156189,
+      "moved": 380,
+      "name": "measurements.bust_span",
+      "unit": "cm",
+      "value": 10.800000190734863
+    },
+    {
+      "group": "Build",
+      "max_mm": 50.916202545166016,
+      "mean_mm": 20.54684829711914,
+      "moved": 19455,
+      "name": "build.body_fat",
+      "unit": "",
+      "value": 1.0
+    },
+    {
+      "group": "Measurements",
+      "max_mm": 43.4720458984375,
+      "mean_mm": 0.4889562726020813,
+      "moved": 1216,
+      "name": "measurements.elbow",
+      "unit": "cm",
+      "value": 15.699999809265137
+    },
+    {
+      "group": "Build",
+      "max_mm": 42.673458099365234,
+      "mean_mm": 12.134620666503906,
+      "moved": 14986,
+      "name": "build.posture_arch",
+      "unit": "",
+      "value": 1.0
+    },
+    {
+      "group": "Proportions",
+      "max_mm": 40.54130554199219,
+      "mean_mm": 9.450767517089844,
+      "moved": 7854,
+      "name": "proportions.chest_girth",
+      "unit": "cm",
+      "value": 25.0
+    },
+    {
+      "group": "Calf",
+      "max_mm": 39.99999237060547,
+      "mean_mm": 1.1577333211898804,
+      "moved": 1078,
+      "name": "calf.left.height",
+      "unit": "cm",
+      "value": 4.0
+    },
+    {
+      "group": "Calf",
+      "max_mm": 39.99999237060547,
+      "mean_mm": 1.1577333211898804,
+      "moved": 1078,
+      "name": "calf.right.height",
+      "unit": "cm",
+      "value": 4.0
+    },
+    {
+      "group": "Proportions",
+      "max_mm": 39.999961853027344,
+      "mean_mm": 11.4224853515625,
+      "moved": 5779,
+      "name": "proportions.neck_length",
+      "unit": "cm",
+      "value": 4.0
+    },
+    {
+      "group": "Build",
+      "max_mm": 37.70530700683594,
+      "mean_mm": 0.9107063412666321,
+      "moved": 1537,
+      "name": "build.abdominal_distension",
+      "unit": "",
+      "value": 1.0
+    },
+    {
+      "group": "Measurements",
+      "max_mm": 36.82704544067383,
+      "mean_mm": 0.40414363145828247,
+      "moved": 438,
+      "name": "measurements.knee",
+      "unit": "cm",
+      "value": 15.199999809265137
+    },
+    {
+      "group": "Breast",
+      "max_mm": 33.386619567871094,
+      "mean_mm": 0.34964966773986816,
+      "moved": 380,
+      "name": "breast.left.size",
+      "unit": "%",
+      "value": 45.0
+    },
+    {
+      "group": "Breast",
+      "max_mm": 33.386619567871094,
+      "mean_mm": 0.34964966773986816,
+      "moved": 380,
+      "name": "breast.right.size",
+      "unit": "%",
+      "value": 45.0
+    },
+    {
+      "group": "Proportions",
+      "max_mm": 27.540325164794922,
+      "mean_mm": 1.2755764722824097,
+      "moved": 5946,
+      "name": "proportions.shoulder_balance",
+      "unit": "",
+      "value": 1.0
+    },
+    {
+      "group": "Build",
+      "max_mm": 26.88518714904785,
+      "mean_mm": 15.469806671142578,
+      "moved": 19455,
+      "name": "build.muscle_mass",
+      "unit": "",
+      "value": 1.0
+    },
+    {
+      "group": "Proportions",
+      "max_mm": 26.69289779663086,
+      "mean_mm": 0.5257163047790527,
+      "moved": 812,
+      "name": "proportions.thigh_girth",
+      "unit": "cm",
+      "value": 12.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 25.0000057220459,
+      "mean_mm": 0.3753367066383362,
+      "moved": 444,
+      "name": "glute.left.projection",
+      "unit": "mm",
+      "value": 25.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 25.0000057220459,
+      "mean_mm": 0.3753367066383362,
+      "moved": 444,
+      "name": "glute.right.projection",
+      "unit": "mm",
+      "value": 25.0
+    },
+    {
+      "group": "Proportions",
+      "max_mm": 24.615018844604492,
+      "mean_mm": 0.3403899371623993,
+      "moved": 795,
+      "name": "proportions.neck_girth",
+      "unit": "cm",
+      "value": 6.0
+    },
+    {
+      "group": "Build",
+      "max_mm": 24.06424331665039,
+      "mean_mm": 13.834524154663086,
+      "moved": 19455,
+      "name": "build.bone_frame",
+      "unit": "",
+      "value": 1.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 21.503488540649414,
+      "mean_mm": 0.31087690591812134,
+      "moved": 444,
+      "name": "glute.left.size",
+      "unit": "%",
+      "value": 40.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 21.503488540649414,
+      "mean_mm": 0.31087690591812134,
+      "moved": 444,
+      "name": "glute.right.size",
+      "unit": "%",
+      "value": 40.0
+    },
+    {
+      "group": "Measurements",
+      "max_mm": 20.330636978149414,
+      "mean_mm": 2.158738374710083,
+      "moved": 5280,
+      "name": "measurements.hand_circumference",
+      "unit": "cm",
+      "value": 9.800000190734863
+    },
+    {
+      "group": "Breast",
+      "max_mm": 20.000003814697266,
+      "mean_mm": 0.21409060060977936,
+      "moved": 380,
+      "name": "breast.left.projection",
+      "unit": "mm",
+      "value": 20.0
+    },
+    {
+      "group": "Breast",
+      "max_mm": 20.000003814697266,
+      "mean_mm": 0.21409060060977936,
+      "moved": 380,
+      "name": "breast.right.projection",
+      "unit": "mm",
+      "value": 20.0
+    },
+    {
+      "group": "Hand",
+      "max_mm": 19.999996185302734,
+      "mean_mm": 3.1913273334503174,
+      "moved": 5200,
+      "name": "hand.left.length",
+      "unit": "cm",
+      "value": 2.0
+    },
+    {
+      "group": "Hand",
+      "max_mm": 19.999996185302734,
+      "mean_mm": 3.1913273334503174,
+      "moved": 5200,
+      "name": "hand.right.length",
+      "unit": "cm",
+      "value": 2.0
+    },
+    {
+      "group": "Foot",
+      "max_mm": 19.999996185302734,
+      "mean_mm": 1.3641529083251953,
+      "moved": 2376,
+      "name": "foot.left.length",
+      "unit": "cm",
+      "value": 2.0
+    },
+    {
+      "group": "Foot",
+      "max_mm": 19.999996185302734,
+      "mean_mm": 1.3641529083251953,
+      "moved": 2376,
+      "name": "foot.right.length",
+      "unit": "cm",
+      "value": 2.0
+    },
+    {
+      "group": "Hand",
+      "max_mm": 19.999990463256836,
+      "mean_mm": 1.6394237279891968,
+      "moved": 3198,
+      "name": "hand.left.finger_length",
+      "unit": "cm",
+      "value": 2.0
+    },
+    {
+      "group": "Hand",
+      "max_mm": 19.999990463256836,
+      "mean_mm": 1.6394237279891968,
+      "moved": 3198,
+      "name": "hand.right.finger_length",
+      "unit": "cm",
+      "value": 2.0
+    },
+    {
+      "group": "Breast",
+      "max_mm": 19.999980926513672,
+      "mean_mm": 0.21409054100513458,
+      "moved": 380,
+      "name": "breast.left.lift",
+      "unit": "mm",
+      "value": 20.0
+    },
+    {
+      "group": "Breast",
+      "max_mm": 19.999980926513672,
+      "mean_mm": 0.21409054100513458,
+      "moved": 380,
+      "name": "breast.right.lift",
+      "unit": "mm",
+      "value": 20.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 18.00000762939453,
+      "mean_mm": 0.2702425718307495,
+      "moved": 444,
+      "name": "glute.left.lift",
+      "unit": "mm",
+      "value": 18.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 18.00000762939453,
+      "mean_mm": 0.2702425718307495,
+      "moved": 444,
+      "name": "glute.right.lift",
+      "unit": "mm",
+      "value": 18.0
+    },
+    {
+      "group": "Measurements",
+      "max_mm": 17.432697296142578,
+      "mean_mm": 0.5529573559761047,
+      "moved": 5292,
+      "name": "measurements.wrist",
+      "unit": "cm",
+      "value": 10.300000190734863
+    },
+    {
+      "group": "Breast",
+      "max_mm": 16.67890739440918,
+      "mean_mm": 0.10845500230789185,
+      "moved": 380,
+      "name": "breast.left.width",
+      "unit": "%",
+      "value": 25.0
+    },
+    {
+      "group": "Breast",
+      "max_mm": 16.67890739440918,
+      "mean_mm": 0.10845500230789185,
+      "moved": 380,
+      "name": "breast.right.width",
+      "unit": "%",
+      "value": 25.0
+    },
+    {
+      "group": "Proportions",
+      "max_mm": 15.832334518432617,
+      "mean_mm": 0.31471890211105347,
+      "moved": 960,
+      "name": "proportions.forearm_girth",
+      "unit": "cm",
+      "value": 5.0
+    },
+    {
+      "group": "Build",
+      "max_mm": 15.666529655456543,
+      "mean_mm": 8.410046577453613,
+      "moved": 19455,
+      "name": "build.sex_spectrum",
+      "unit": "",
+      "value": 1.0
+    },
+    {
+      "group": "Foot",
+      "max_mm": 15.000000953674316,
+      "mean_mm": 0.1766391545534134,
+      "moved": 802,
+      "name": "foot.left.toe_length",
+      "unit": "cm",
+      "value": 1.5
+    },
+    {
+      "group": "Foot",
+      "max_mm": 15.000000953674316,
+      "mean_mm": 0.1766391545534134,
+      "moved": 802,
+      "name": "foot.right.toe_length",
+      "unit": "cm",
+      "value": 1.5
+    },
+    {
+      "group": "Foot",
+      "max_mm": 14.999985694885254,
+      "mean_mm": 0.8902876973152161,
+      "moved": 2378,
+      "name": "foot.left.instep",
+      "unit": "cm",
+      "value": 1.5
+    },
+    {
+      "group": "Foot",
+      "max_mm": 14.999985694885254,
+      "mean_mm": 0.8902876973152161,
+      "moved": 2378,
+      "name": "foot.right.instep",
+      "unit": "cm",
+      "value": 1.5
+    },
+    {
+      "group": "Hip",
+      "max_mm": 14.9998140335083,
+      "mean_mm": 0.6913941502571106,
+      "moved": 9220,
+      "name": "hip.left.width",
+      "unit": "mm",
+      "value": 15.0
+    },
+    {
+      "group": "Hip",
+      "max_mm": 14.9998140335083,
+      "mean_mm": 0.6913941502571106,
+      "moved": 9220,
+      "name": "hip.right.width",
+      "unit": "mm",
+      "value": 15.0
+    },
+    {
+      "group": "Proportions",
+      "max_mm": 14.41932201385498,
+      "mean_mm": 0.32676780223846436,
+      "moved": 796,
+      "name": "proportions.upper_arm_girth",
+      "unit": "cm",
+      "value": 6.0
+    },
+    {
+      "group": "Breast",
+      "max_mm": 14.316611289978027,
+      "mean_mm": 0.12785939872264862,
+      "moved": 380,
+      "name": "breast.left.gravity",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Breast",
+      "max_mm": 14.316611289978027,
+      "mean_mm": 0.12785939872264862,
+      "moved": 380,
+      "name": "breast.right.gravity",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Calf",
+      "max_mm": 14.09988784790039,
+      "mean_mm": 0.30248093605041504,
+      "moved": 794,
+      "name": "calf.left.girth",
+      "unit": "cm",
+      "value": 6.0
+    },
+    {
+      "group": "Calf",
+      "max_mm": 14.09988784790039,
+      "mean_mm": 0.30248093605041504,
+      "moved": 794,
+      "name": "calf.right.girth",
+      "unit": "cm",
+      "value": 6.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 13.999998092651367,
+      "mean_mm": 0.0680926963686943,
+      "moved": 236,
+      "name": "glute.left.width",
+      "unit": "mm",
+      "value": 14.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 13.999998092651367,
+      "mean_mm": 0.0680926963686943,
+      "moved": 236,
+      "name": "glute.right.width",
+      "unit": "mm",
+      "value": 14.0
+    },
+    {
+      "group": "Breast",
+      "max_mm": 13.90532398223877,
+      "mean_mm": 0.04897604510188103,
+      "moved": 218,
+      "name": "breast.left.upper",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Breast",
+      "max_mm": 13.90532398223877,
+      "mean_mm": 0.04897604510188103,
+      "moved": 218,
+      "name": "breast.right.upper",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Build",
+      "max_mm": 13.699710845947266,
+      "mean_mm": 3.19360089302063,
+      "moved": 7854,
+      "name": "build.ribcage_depth",
+      "unit": "ratio",
+      "value": 1.5499999523162842
+    },
+    {
+      "group": "Glute",
+      "max_mm": 11.999919891357422,
+      "mean_mm": 0.11413206160068512,
+      "moved": 444,
+      "name": "glute.left.high",
+      "unit": "mm",
+      "value": 12.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 11.999919891357422,
+      "mean_mm": 0.11413206160068512,
+      "moved": 444,
+      "name": "glute.right.high",
+      "unit": "mm",
+      "value": 12.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 11.995673179626465,
+      "mean_mm": 0.10165727883577347,
+      "moved": 444,
+      "name": "glute.left.dip",
+      "unit": "mm",
+      "value": 12.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 11.995673179626465,
+      "mean_mm": 0.10165727883577347,
+      "moved": 444,
+      "name": "glute.right.dip",
+      "unit": "mm",
+      "value": 12.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 11.98836898803711,
+      "mean_mm": 0.08869446814060211,
+      "moved": 678,
+      "name": "glute.left.transition",
+      "unit": "mm",
+      "value": 12.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 11.98836898803711,
+      "mean_mm": 0.08869446814060211,
+      "moved": 678,
+      "name": "glute.right.transition",
+      "unit": "mm",
+      "value": 12.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 11.668723106384277,
+      "mean_mm": 0.047298088669776917,
+      "moved": 236,
+      "name": "glute.left.adductor",
+      "unit": "mm",
+      "value": 16.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 11.668723106384277,
+      "mean_mm": 0.047298088669776917,
+      "moved": 236,
+      "name": "glute.right.adductor",
+      "unit": "mm",
+      "value": 16.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 11.366771697998047,
+      "mean_mm": 0.15176090598106384,
+      "moved": 444,
+      "name": "glute.left.gravity",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 11.366771697998047,
+      "mean_mm": 0.15176090598106384,
+      "moved": 444,
+      "name": "glute.right.gravity",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Breast",
+      "max_mm": 11.246867179870605,
+      "mean_mm": 0.029143232852220535,
+      "moved": 142,
+      "name": "breast.left.lower",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Breast",
+      "max_mm": 11.246867179870605,
+      "mean_mm": 0.029143232852220535,
+      "moved": 142,
+      "name": "breast.right.lower",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Breast",
+      "max_mm": 11.000007629394531,
+      "mean_mm": 0.11774994432926178,
+      "moved": 380,
+      "name": "breast.left.spacing",
+      "unit": "mm",
+      "value": 22.0
+    },
+    {
+      "group": "Breast",
+      "max_mm": 11.000007629394531,
+      "mean_mm": 0.11774994432926178,
+      "moved": 380,
+      "name": "breast.right.spacing",
+      "unit": "mm",
+      "value": 22.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 11.000007629394531,
+      "mean_mm": 0.10466872155666351,
+      "moved": 444,
+      "name": "glute.left.spread",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 11.000007629394531,
+      "mean_mm": 0.10466872155666351,
+      "moved": 444,
+      "name": "glute.right.spread",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 10.970056533813477,
+      "mean_mm": 0.05091599375009537,
+      "moved": 222,
+      "name": "glute.left.upper",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 10.970056533813477,
+      "mean_mm": 0.05091599375009537,
+      "moved": 222,
+      "name": "glute.right.upper",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Proportions",
+      "max_mm": 9.999998092651367,
+      "mean_mm": 1.1533843278884888,
+      "moved": 5028,
+      "name": "proportions.head_width",
+      "unit": "cm",
+      "value": 2.0
+    },
+    {
+      "group": "Foot",
+      "max_mm": 9.999908447265625,
+      "mean_mm": 0.5544669032096863,
+      "moved": 2378,
+      "name": "foot.left.arch",
+      "unit": "",
+      "value": 1.0
+    },
+    {
+      "group": "Foot",
+      "max_mm": 9.999908447265625,
+      "mean_mm": 0.5544669032096863,
+      "moved": 2378,
+      "name": "foot.right.arch",
+      "unit": "",
+      "value": 1.0
+    },
+    {
+      "group": "Hip",
+      "max_mm": 9.999603271484375,
+      "mean_mm": 0.2762501835823059,
+      "moved": 8562,
+      "name": "hip.left.taper",
+      "unit": "mm",
+      "value": 10.0
+    },
+    {
+      "group": "Hip",
+      "max_mm": 9.999603271484375,
+      "mean_mm": 0.2762501835823059,
+      "moved": 8562,
+      "name": "hip.right.taper",
+      "unit": "mm",
+      "value": 10.0
+    },
+    {
+      "group": "Hip",
+      "max_mm": 9.9981050491333,
+      "mean_mm": 0.6707947850227356,
+      "moved": 7132,
+      "name": "hip.left.shelf",
+      "unit": "mm",
+      "value": 10.0
+    },
+    {
+      "group": "Hip",
+      "max_mm": 9.9981050491333,
+      "mean_mm": 0.6707947850227356,
+      "moved": 7132,
+      "name": "hip.right.shelf",
+      "unit": "mm",
+      "value": 10.0
+    },
+    {
+      "group": "Proportions",
+      "max_mm": 9.193215370178223,
+      "mean_mm": 0.051909446716308594,
+      "moved": 222,
+      "name": "proportions.ankle_girth",
+      "unit": "cm",
+      "value": 4.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 9.140297889709473,
+      "mean_mm": 0.05147162079811096,
+      "moved": 328,
+      "name": "glute.left.roundness",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 9.140297889709473,
+      "mean_mm": 0.05147162079811096,
+      "moved": 328,
+      "name": "glute.right.roundness",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Breast",
+      "max_mm": 8.223160743713379,
+      "mean_mm": 0.033441103994846344,
+      "moved": 264,
+      "name": "breast.left.roundness",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Breast",
+      "max_mm": 8.223160743713379,
+      "mean_mm": 0.033441103994846344,
+      "moved": 264,
+      "name": "breast.right.roundness",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 8.069440841674805,
+      "mean_mm": 0.029430558905005455,
+      "moved": 196,
+      "name": "glute.left.lower",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 8.069440841674805,
+      "mean_mm": 0.029430558905005455,
+      "moved": 196,
+      "name": "glute.right.lower",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Hand",
+      "max_mm": 7.500014305114746,
+      "mean_mm": 0.656545877456665,
+      "moved": 5280,
+      "name": "hand.left.width",
+      "unit": "cm",
+      "value": 1.5
+    },
+    {
+      "group": "Hand",
+      "max_mm": 7.500014305114746,
+      "mean_mm": 0.656545877456665,
+      "moved": 5280,
+      "name": "hand.right.width",
+      "unit": "cm",
+      "value": 1.5
+    },
+    {
+      "group": "Hip",
+      "max_mm": 7.499910831451416,
+      "mean_mm": 0.3456970453262329,
+      "moved": 9306,
+      "name": "hip.left.depth",
+      "unit": "mm",
+      "value": 15.0
+    },
+    {
+      "group": "Hip",
+      "max_mm": 7.499910831451416,
+      "mean_mm": 0.3456970453262329,
+      "moved": 9306,
+      "name": "hip.right.depth",
+      "unit": "mm",
+      "value": 15.0
+    },
+    {
+      "group": "Foot",
+      "max_mm": 7.408857345581055,
+      "mean_mm": 0.4490000903606415,
+      "moved": 2378,
+      "name": "foot.left.width",
+      "unit": "cm",
+      "value": 1.5
+    },
+    {
+      "group": "Foot",
+      "max_mm": 7.408857345581055,
+      "mean_mm": 0.4490000903606415,
+      "moved": 2378,
+      "name": "foot.right.width",
+      "unit": "cm",
+      "value": 1.5
+    },
+    {
+      "group": "Glute",
+      "max_mm": 6.497386932373047,
+      "mean_mm": 0.0634298026561737,
+      "moved": 472,
+      "name": "glute.left.fold",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 6.497386932373047,
+      "mean_mm": 0.0634298026561737,
+      "moved": 472,
+      "name": "glute.right.fold",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Foot",
+      "max_mm": 5.635604381561279,
+      "mean_mm": 0.07215861231088638,
+      "moved": 896,
+      "name": "foot.left.toe_spread",
+      "unit": "",
+      "value": 1.0
+    },
+    {
+      "group": "Foot",
+      "max_mm": 5.635604381561279,
+      "mean_mm": 0.07215861231088638,
+      "moved": 896,
+      "name": "foot.right.toe_spread",
+      "unit": "",
+      "value": 1.0
+    },
+    {
+      "group": "Hand",
+      "max_mm": 4.9999680519104,
+      "mean_mm": 0.4892856776714325,
+      "moved": 5280,
+      "name": "hand.left.thickness",
+      "unit": "cm",
+      "value": 1.0
+    },
+    {
+      "group": "Hand",
+      "max_mm": 4.9999680519104,
+      "mean_mm": 0.4892856776714325,
+      "moved": 5280,
+      "name": "hand.right.thickness",
+      "unit": "cm",
+      "value": 1.0
+    },
+    {
+      "group": "Hand",
+      "max_mm": 4.970758438110352,
+      "mean_mm": 0.2609712779521942,
+      "moved": 3192,
+      "name": "hand.left.finger_splay",
+      "unit": "",
+      "value": 1.0
+    },
+    {
+      "group": "Hand",
+      "max_mm": 4.970758438110352,
+      "mean_mm": 0.2609712779521942,
+      "moved": 3192,
+      "name": "hand.right.finger_splay",
+      "unit": "",
+      "value": 1.0
+    },
+    {
+      "group": "Hand",
+      "max_mm": 4.4999542236328125,
+      "mean_mm": 0.0709049329161644,
+      "moved": 770,
+      "name": "hand.left.nail_length",
+      "unit": "",
+      "value": 1.0
+    },
+    {
+      "group": "Hand",
+      "max_mm": 4.4999542236328125,
+      "mean_mm": 0.0709049329161644,
+      "moved": 770,
+      "name": "hand.right.nail_length",
+      "unit": "",
+      "value": 1.0
+    },
+    {
+      "group": "Foot",
+      "max_mm": 4.025250434875488,
+      "mean_mm": 0.04024069756269455,
+      "moved": 520,
+      "name": "foot.left.heel_width",
+      "unit": "cm",
+      "value": 1.0
+    },
+    {
+      "group": "Foot",
+      "max_mm": 4.025250434875488,
+      "mean_mm": 0.04024069756269455,
+      "moved": 520,
+      "name": "foot.right.heel_width",
+      "unit": "cm",
+      "value": 1.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 3.975674629211426,
+      "mean_mm": 0.011202157475054264,
+      "moved": 196,
+      "name": "glute.left.turn",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Glute",
+      "max_mm": 3.975674629211426,
+      "mean_mm": 0.011202157475054264,
+      "moved": 196,
+      "name": "glute.right.turn",
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "group": "Hand",
+      "max_mm": 3.339132308959961,
+      "mean_mm": 0.17203360795974731,
+      "moved": 3188,
+      "name": "hand.left.finger_taper",
+      "unit": "",
+      "value": 1.0
+    },
+    {
+      "group": "Hand",
+      "max_mm": 3.339132308959961,
+      "mean_mm": 0.17203360795974731,
+      "moved": 3188,
+      "name": "hand.right.finger_taper",
+      "unit": "",
+      "value": 1.0
+    }
+  ],
+  "silent_or_noop": [],
+  "vertices": 19455
+}

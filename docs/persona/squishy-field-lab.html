@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Persona squishy field · Phase 4 prototype</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0c1015;
+      --panel: #151b23;
+      --panel-2: #1b232d;
+      --line: #2a3441;
+      --text: #e9e3d9;
+      --muted: #93a1b1;
+      --warm: #e7a27d;
+      --warm-2: #ffd9bd;
+      --cool: #7fc7d9;
+      --good: #88d6a8;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    body { padding: 28px clamp(16px, 3vw, 44px) 56px; }
+    h1 { font-size: clamp(26px, 3vw, 38px); line-height: 1.1; margin: 0 0 8px; letter-spacing: -0.02em; }
+    h1 small { display: block; font-size: 13px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; color: var(--warm); margin-bottom: 10px; }
+    h2 { font-size: 14px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 0 0 14px; }
+    p { margin: 0 0 10px; }
+    a { color: var(--cool); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .lede { max-width: 92ch; color: #c6c0b6; font-size: 16px; }
+    .nav { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 12px 0 22px; font-size: 13px; }
+    .lab { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
+    .stage { position: relative; border: 1px solid var(--line); border-radius: 16px; overflow: hidden;
+      background: radial-gradient(120% 100% at 50% 15%, #28333f 0%, #131920 60%, #0f141a 100%); }
+    #patch { display: block; width: 100%; aspect-ratio: 16 / 10.5; touch-action: none; cursor: crosshair; }
+    .stage-tag { position: absolute; left: 14px; bottom: 12px; font-size: 12px; color: #a8b7c7; letter-spacing: .03em; pointer-events: none; }
+    .stage-badge { position: absolute; top: 13px; left: 14px; background: rgba(12,16,21,.66); border: 1px solid var(--line);
+      border-radius: 999px; padding: 4px 11px; font-size: 12px; color: var(--warm-2); letter-spacing: .04em; pointer-events: none; }
+    .panel { border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, var(--panel), #11171e); padding: 18px 16px 16px; }
+    .control { margin-bottom: 13px; }
+    .control label { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; margin-bottom: 5px; color: #cdd5dd; }
+    .control output { font-variant-numeric: tabular-nums; color: var(--warm-2); }
+    input[type=range] { width: 100%; accent-color: var(--warm); }
+    .checks { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 10px 0 12px; font-size: 13px; color: #c9d2dc; }
+    .checks label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+    .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    button { appearance: none; border: 1px solid #3b4655; background: #1f2833; color: var(--text); border-radius: 9px;
+      padding: 7px 11px; font: inherit; font-size: 13px; cursor: pointer; }
+    button:hover { border-color: #647082; }
+    button.primary { background: #4a2f24; border-color: #8a5a42; color: var(--warm-2); }
+    button:disabled { opacity: .45; cursor: default; }
+    .hint { margin-top: 12px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+    .metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
+    .metric { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-height: 70px; }
+    .metric span { display: block; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+    .metric strong { display: block; font-size: 21px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+    .metric small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .note { margin-top: 24px; max-width: 100ch; color: #b9c3cf; font-size: 13px; }
+    .note code { background: #1b232d; border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; font-size: 12px; }
+    .status { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); background: #11171e; font-size: 12px; color: var(--warm-2); }
+    @media (max-width: 940px) {
+      .lab { grid-template-columns: 1fr; }
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+<header>
+  <h1><small>Foreplay Project Review · Persona</small>Persona squishy field</h1>
+  <p class="lede">An additive post-skinning field: a soft, thickness-scaled <em>belly</em> patch with authored Depth / Jiggle / Volume / Flex masks, an accepted plastic dent that recovers exponentially, and a volume-preserving bulge. It sits on top of the tetrahedral solver — it never replaces or feeds back into the cage.</p>
+  <nav class="nav" aria-label="Related pages">
+    <a href="squishy-field.md">Design spec</a>
+    <a href="tissue-jiggle-lab.html">Persona jiggle lab</a>
+    <a href="tissue-review-media/squishy-field-proof.json">Node measurement receipt</a>
+    <a href="../../scripts/review/tissue_lab_web/squishy-field.js">squishy-field.js</a>
+    <a href="../../scripts/review/tissue_lab_web/measure-squishy-field.mjs">measure harness</a>
+  </nav>
+</header>
+
+<main class="lab">
+  <section class="stage" aria-label="Live synthetic belly patch">
+    <canvas id="patch" aria-label="Deformable synthetic belly patch. Hold pointer to press."></canvas>
+    <div class="stage-badge" id="phase-badge">auto cycle</div>
+    <div class="stage-tag">synthetic belly patch · 256 × 256 mm · 65² vertices · 2.5 mm response grid is in the Node harness</div>
+  </section>
+
+  <aside class="panel" aria-label="Field controls">
+    <h2>Authored controls</h2>
+    <div class="control">
+      <label for="press">Press depth <output id="press-out">12.0 mm</output></label>
+      <input id="press" type="range" min="2" max="18" step="0.5" value="12">
+    </div>
+    <div class="control">
+      <label for="thickness">Tissue thickness <output id="thickness-out">30 mm</output></label>
+      <input id="thickness" type="range" min="12" max="60" step="1" value="30">
+    </div>
+    <div class="control">
+      <label for="volume">Volume scalar v <output id="volume-out">1.00</output></label>
+      <input id="volume" type="range" min="0" max="1" step="0.01" value="1">
+    </div>
+    <div class="control">
+      <label for="memory">Memory time <output id="memory-out">1.20 s</output></label>
+      <input id="memory" type="range" min="0" max="2" step="0.05" value="1.20">
+    </div>
+    <div class="checks">
+      <label><input id="auto" type="checkbox" checked> auto press cycle</label>
+    </div>
+    <div class="buttons">
+      <button id="hold" class="primary">Hold to press</button>
+      <button id="nudge">Nudge 0.08 m/s</button>
+      <button id="reset">Reset</button>
+    </div>
+    <p class="hint">Hold the pointer on the patch (or the button) to press. Release to watch the accepted plastic dent recover at <code>RecoveryRate = 1 / MemoryTime</code>; MemoryTime 0 is purely elastic. Set v=0 for no bulge (foam) and v=1 for bulge ≈ dent (incompressible).</p>
+  </aside>
+</main>
+
+<section class="metrics" aria-label="Live measurements">
+  <div class="metric"><span>Peak dent</span><strong id="m-peak">—</strong><small id="m-peak-sub">at centre</small></div>
+  <div class="metric"><span>Coverage ≥ 0.5 mm</span><strong id="m-cov">—</strong><small id="m-cov-sub">verts / mask</small></div>
+  <div class="metric"><span>Bulge / dent</span><strong id="m-ratio">—</strong><small id="m-ratio-sub">first-order volume</small></div>
+  <div class="metric"><span>Volume drift</span><strong id="m-drift">—</strong><small>of dent volume</small></div>
+  <div class="metric"><span>Residual centre dent</span><strong id="m-residual">—</strong><small id="m-residual-sub">plastic memory</small></div>
+  <div class="metric"><span>Response radius</span><strong id="m-radius">—</strong><small id="m-radius-sub">thickness-scaled</small></div>
+  <div class="metric"><span>Mask seam weight</span><strong id="m-seam">—</strong><small>max at boundary (≤ 0.02)</small></div>
+  <div class="metric"><span>Field step p95</span><strong id="m-p95">—</strong><small id="m-p95-sub">step + apply, tick only</small></div>
+  <div class="metric"><span>NaN / clamped</span><strong id="m-finite">—</strong><small>field outputs</small></div>
+  <div class="metric"><span>Field state</span><strong id="m-tick">—</strong><small id="m-tick-sub">ticks · 120 Hz</small></div>
+</section>
+
+<section class="note">
+  <h2>What is live here</h2>
+  <p>The page imports <code>scripts/review/tissue_lab_web/squishy-field.js</code> directly (no bundle, no WASM, no Three.js). The synthetic 65² patch is a flat skin plane with normals +Z: a single site has a geodesic softness mask, a compact <code>smoothstep(1 − d / r_eff)</code> kernel where <code>r_eff = R · (thickness / 30 mm)^0.5</code>, and a bulge ring between 0.55 and 1.5·r_eff. The simulated field runs at the lab's fixed 120 Hz tick; the canvas is only a 2D shaded heightfield view of the resulting additive normal displacement. A real integration would call the same <code>field.step(dt)</code> once per tick after <code>applyWholeSkin()</code> and then <code>field.apply(positions)</code>, followed by the existing normal recompute. See the <a href="squishy-field.md">design spec</a> for the integration contract, what the numbers mean, and the caveats.</p>
+</section>
+
+<script type="module">
+import {
+  SQUISHY_FIELD_DEFAULTS,
+  smoothstep01,
+  thicknessScaledRadius,
+  geodesicDistancesFrom,
+  buildGeodesicFieldMask,
+  SquishySite,
+  SquishyField,
+} from "../../scripts/review/tissue_lab_web/squishy-field.js";
+
+const DT = 1 / 120;
+const COLS = 65;
+const ROWS = 65;
+const SPACING = 0.004;
+const RADIUS_M = 0.06;
+const THICKNESS_REF_M = 0.03;
+const THICKNESS_EXPONENT = 0.5;
+const THICKNESS_OPTIONS = { thicknessRefM: THICKNESS_REF_M, thicknessExponent: THICKNESS_EXPONENT, thicknessMinRatio: 0.25, thicknessMaxRatio: 4 };
+
+// ------------------------------------------------------------- geometry ----
+function buildGrid() {
+  const n = COLS * ROWS;
+  const positions = new Float32Array(n * 3);
+  for (let r = 0; r < ROWS; r += 1) {
+    for (let c = 0; c < COLS; c += 1) {
+      const i = r * COLS + c;
+      positions[i * 3] = (c - (COLS - 1) / 2) * SPACING;
+      positions[i * 3 + 1] = (r - (ROWS - 1) / 2) * SPACING;
+      positions[i * 3 + 2] = 0;
+    }
+  }
+  const tris = [];
+  for (let r = 0; r < ROWS - 1; r += 1) {
+    for (let c = 0; c < COLS - 1; c += 1) {
+      const a = r * COLS + c; const b = a + 1; const d = a + COLS; const e = d + 1;
+      tris.push(a, b, e, a, e, d);
+    }
+  }
+  const indices = Uint32Array.from(tris);
+  const areas = new Float32Array(n);
+  const normals = new Float32Array(n * 3);
+  const adjSets = Array.from({ length: n }, () => new Set());
+  for (let t = 0; t < indices.length; t += 3) {
+    const a = indices[t]; const b = indices[t + 1]; const c = indices[t + 2];
+    const ux = positions[b * 3] - positions[a * 3]; const uy = positions[b * 3 + 1] - positions[a * 3 + 1]; const uz = positions[b * 3 + 2] - positions[a * 3 + 2];
+    const vx = positions[c * 3] - positions[a * 3]; const vy = positions[c * 3 + 1] - positions[a * 3 + 1]; const vz = positions[c * 3 + 2] - positions[a * 3 + 2];
+    const nx = uy * vz - uz * vy; const ny = uz * vx - ux * vz; const nz = ux * vy - uy * vx;
+    const area = 0.5 * Math.hypot(nx, ny, nz);
+    for (const v of [a, b, c]) { areas[v] += area / 3; normals[v * 3] += nx; normals[v * 3 + 1] += ny; normals[v * 3 + 2] += nz; }
+    adjSets[a].add(b); adjSets[a].add(c); adjSets[b].add(a); adjSets[b].add(c); adjSets[c].add(a); adjSets[c].add(b);
+  }
+  for (let i = 0; i < n; i += 1) {
+    const len = Math.hypot(normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2]) || 1;
+    normals[i * 3] /= len; normals[i * 3 + 1] /= len; normals[i * 3 + 2] /= len;
+  }
+  const adjacency = adjSets.map((s) => Array.from(s));
+  const center = ((ROWS >> 1) * COLS) + (COLS >> 1);
+  const distances = geodesicDistancesFrom({ positions, adjacency, seed: center });
+  return { n, positions, indices, areas, normals, adjacency, center, distances };
+}
+
+const grid = buildGrid();
+const base = grid.positions;
+const out = new Float32Array(grid.n * 3);
+
+function buildSite(thicknessMm) {
+  const thicknessM = thicknessMm / 1000;
+  const rEff = thicknessScaledRadius(RADIUS_M, thicknessM, THICKNESS_OPTIONS);
+  const mask = buildGeodesicFieldMask({
+    positions: base, adjacency: grid.adjacency, seedIndex: grid.center, radiusM: rEff, distances: grid.distances,
+  });
+  const outer = rEff * 1.5 * 1.001;
+  const ids = [];
+  for (let i = 0; i < grid.n; i += 1) if (grid.distances[i] < outer) ids.push(i);
+  const vertexIds = Uint32Array.from(ids);
+  const local = new Int32Array(grid.n).fill(-1);
+  for (let i = 0; i < ids.length; i += 1) local[ids[i]] = i;
+  const n = ids.length;
+  const gd = new Float32Array(n); const area = new Float32Array(n); const normals = new Float32Array(n * 3);
+  const depthMask = new Float32Array(n); const jiggleMask = new Float32Array(n);
+  const volumeMask = new Float32Array(n); const bulgeWeights = new Float32Array(n); const flexMask = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) {
+    const g = ids[i]; gd[i] = grid.distances[g]; area[i] = grid.areas[g];
+    normals[i * 3] = grid.normals[g * 3]; normals[i * 3 + 1] = grid.normals[g * 3 + 1]; normals[i * 3 + 2] = grid.normals[g * 3 + 2];
+    volumeMask[i] = state.volume;
+    const d = grid.distances[g];
+    const inner = rEff * 0.55; const peak = rEff * 0.95; const ringOuter = rEff * 1.5;
+    if (d <= inner) bulgeWeights[i] = 0;
+    else if (d < peak) bulgeWeights[i] = smoothstep01((d - inner) / (peak - inner));
+    else if (d < ringOuter) bulgeWeights[i] = 1 - smoothstep01((d - peak) / (ringOuter - peak));
+    else bulgeWeights[i] = 0;
+  }
+  for (let k = 0; k < mask.indices.length; k += 1) {
+    const i = local[mask.indices[k]]; const w = mask.weight[k];
+    depthMask[i] = w; jiggleMask[i] = w;
+  }
+  const site = new SquishySite({
+    id: "synthetic-belly", vertexIds, center: [0, 0, 0], geodesicDistance: gd,
+    radiusM: RADIUS_M, thicknessM, thicknessRefM: THICKNESS_REF_M, thicknessExponent: THICKNESS_EXPONENT,
+    thicknessMinRatio: THICKNESS_OPTIONS.thicknessMinRatio, thicknessMaxRatio: THICKNESS_OPTIONS.thicknessMaxRatio,
+    area, normals, depthMask, jiggleMask, volumeMask, bulgeWeights, flexMask,
+    memoryTimeS: state.memoryS, plasticYield: SQUISHY_FIELD_DEFAULTS.plasticYield,
+    acceptTimeS: SQUISHY_FIELD_DEFAULTS.acceptTimeS, frequencyHz: SQUISHY_FIELD_DEFAULTS.frequencyHz,
+    dampingRatio: SQUISHY_FIELD_DEFAULTS.dampingRatio, maxDentM: SQUISHY_FIELD_DEFAULTS.maxDentM,
+  });
+  let seam = 0;
+  const maskSet = new Set(mask.indices);
+  for (const g of maskSet) {
+    let boundary = false;
+    for (const nb of grid.adjacency[g]) if (!maskSet.has(nb)) { boundary = true; break; }
+    if (!boundary) continue;
+    const i = local[g];
+    seam = Math.max(seam, depthMask[i] * site.falloff[i]);
+  }
+  let maskArea = 0;
+  for (const g of maskSet) maskArea += grid.areas[g];
+  return { site, rEff, maskCount: mask.indices.length, maskAreaCm2: maskArea * 1e4, seam, local, centerLocal: local[grid.center] };
+}
+
+// --------------------------------------------------------------- state ----
+const state = {
+  pressMm: 12, thicknessMm: 30, volume: 1, memoryS: 1.2,
+  auto: true, hold: false, manual: false, dirty: true,
+  autoClock: 0, nudgeT: -1,
+};
+let siteInfo = null;
+let field = null;
+const tickTimes = [];
+let nanCount = 0;
+
+function rebuild() {
+  siteInfo = buildSite(state.thicknessMm);
+  field = new SquishyField({ vertexCount: grid.n, maxDisplacementM: SQUISHY_FIELD_DEFAULTS.maxDisplacementM });
+  field.add(siteInfo.site);
+  field.apply(base, out);
+  state.autoClock = 0; state.nudgeT = -1; nanCount = 0; tickTimes.length = 0;
+  state.dirty = true;
+}
+
+function quantile(sorted, q) {
+  if (!sorted.length) return 0;
+  const p = (sorted.length - 1) * q; const i = Math.floor(p); const f = p - i;
+  return sorted[i] + (sorted[Math.min(i + 1, sorted.length - 1)] - sorted[i]) * f;
+}
+
+function stepOnce(dt) {
+  const site = siteInfo.site;
+  let press = 0;
+  if (state.hold) press = state.pressMm / 1000;
+  else if (state.auto && !state.manual) {
+    state.autoClock += dt;
+    const phase = state.autoClock % 4.4;
+    if (phase < 1.35) {
+      press = (state.pressMm / 1000) * smoothstep01(phase / 0.25) * (1 - smoothstep01(Math.max(0, phase - 1.1) / 0.25));
+    }
+  }
+  if (state.nudgeT >= 0) {
+    const t = state.nudgeT;
+    const v = t < 0.08 ? 0.08 : t < 0.33 ? 0.08 * (1 - smoothstep01((t - 0.08) / 0.25)) : 0;
+    site.observeMotion(v);
+    state.nudgeT += dt;
+    if (state.nudgeT >= 0.33) state.nudgeT = -1;
+  }
+  const t0 = performance.now();
+  site.setPressDepth(press);
+  field.step(dt);
+  field.apply(base, out);
+  const ms = performance.now() - t0;
+  tickTimes.push(ms);
+  if (tickTimes.length > 240) tickTimes.shift();
+  state.dirty = true;
+}
+
+function snapshot() {
+  const site = siteInfo.site;
+  let covered = 0; let coveredArea = 0; let coveredMask = 0; let coveredMaskArea = 0; let nonFinite = 0;
+  for (let i = 0; i < site.n; i += 1) {
+    const j = i * 3;
+    const dx = site.delta[j]; const dy = site.delta[j + 1]; const dz = site.delta[j + 2];
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dz)) { nonFinite += 1; continue; }
+    if (Math.hypot(dx, dy, dz) >= 0.0005) {
+      covered += 1; coveredArea += site.area[i];
+      if (site.depthMask[i] > 0) { coveredMask += 1; coveredMaskArea += site.area[i]; }
+    }
+  }
+  for (let i = 0; i < out.length; i += 1) if (!Number.isFinite(out[i])) nonFinite += 1;
+  nanCount = nonFinite;
+  const dent = site.dentVolumeM3;
+  const sorted = tickTimes.slice().sort((a, b) => a - b);
+  const phase = state.hold ? "hold" : state.auto && !state.manual ? "auto" : "idle";
+  return {
+    phase, timeS: site.time, autoClock: state.autoClock,
+    pressMm: site.pressDepthM * 1000,
+    peakDentMm: site.maxDentMNow * 1000,
+    centerDentMm: site.dent[siteInfo.centerLocal] * 1000,
+    coveredVerts: covered, coveredMaskVerts: coveredMask, compactVerts: site.n, maskVerts: siteInfo.maskCount,
+    coveredAreaCm2: coveredArea * 1e4, coveredMaskAreaCm2: coveredMaskArea * 1e4, maskAreaCm2: siteInfo.maskAreaCm2,
+    dentVolumeCm3: dent * 1e6, bulgeVolumeCm3: site.bulgeVolumeM3 * 1e6,
+    bulgeOverDent: dent > 0 ? site.bulgeVolumeM3 / dent : 0,
+    volumeDriftPercent: dent > 0 ? ((site.bulgeVolumeM3 - dent) / dent) * 100 : 0,
+    residualCenterMm: site.dent[siteInfo.centerLocal] * 1000,
+    jiggleMm: site.jigglePosition * 1000,
+    rEffMm: siteInfo.rEff * 1000, seamMax: siteInfo.seam,
+    p95Ms: quantile(sorted, 0.95), medianMs: quantile(sorted, 0.5),
+    nonFinite, clamped: field.clampedVertices,
+    memoryTimeS: site.memoryTimeS, volume: state.volume, thicknessMm: state.thicknessMm,
+    volumeTargetCm3: site.volumeTargetM3 * 1e6,
+  };
+}
+
+// ------------------------------------------------------------- rendering ----
+const canvas = document.getElementById("patch");
+const ctx = canvas.getContext("2d", { alpha: true });
+let view = { w: 0, h: 0, dpr: 1, S: 2000, cx: 0, cy: 0 };
+let z = new Float32Array(grid.n);
+let shade = new Float32Array(grid.n);
+let sx = new Float32Array(grid.n);
+let sy = new Float32Array(grid.n);
+const light = (() => { const l = [-0.5, -0.65, 0.9]; const n = Math.hypot(...l); return l.map((v) => v / n); })();
+
+function resize() {
+  const w = canvas.clientWidth || 800; const h = canvas.clientHeight || 520;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  }
+  view = { w, h, dpr, S: Math.min(w / 0.36, h / 0.2), cx: w * 0.5, cy: h * 0.47 };
+}
+
+function render() {
+  resize();
+  const { w, h, dpr, S, cx, cy } = view;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  // soft drop shadow under the patch
+  ctx.save();
+  ctx.translate(cx, cy + 0.062 * 0.48 * S);
+  ctx.scale(1, 0.32);
+  const shadow = ctx.createRadialGradient(0, 0, 10, 0, 0, 0.21 * S);
+  shadow.addColorStop(0, "rgba(0,0,0,0.38)");
+  shadow.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = shadow;
+  ctx.beginPath(); ctx.arc(0, 0, 0.21 * S, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+
+  // height field + gradient shading from the additive field output
+  for (let i = 0; i < grid.n; i += 1) z[i] = out[i * 3 + 2];
+  const inv2 = 1 / (2 * SPACING);
+  for (let r = 0; r < ROWS; r += 1) {
+    for (let c = 0; c < COLS; c += 1) {
+      const i = r * COLS + c;
+      const xl = c > 0 ? i - 1 : i; const xr = c < COLS - 1 ? i + 1 : i;
+      const yu = r > 0 ? i - COLS : i; const yd = r < ROWS - 1 ? i + COLS : i;
+      const gx = (z[xr] - z[xl]) * ((c > 0 && c < COLS - 1) ? inv2 : 1 / SPACING);
+      const gy = (z[yd] - z[yu]) * ((r > 0 && r < ROWS - 1) ? inv2 : 1 / SPACING);
+      let nx = -gx; let ny = -gy; let nz = 1;
+      const nl = Math.hypot(nx, ny, nz); nx /= nl; ny /= nl; nz /= nl;
+      const lit = Math.max(0, nx * light[0] + ny * light[1] + nz * light[2]);
+      shade[i] = 0.40 + 0.72 * lit;
+      const x = base[i * 3]; const y = base[i * 3 + 1];
+      sx[i] = cx + (x + 0.32 * y) * S;
+      sy[i] = cy + (0.48 * y - z[i] * 1.25) * S;
+    }
+  }
+  const STRIDE = 1;
+  for (let r0 = 0; r0 < ROWS - 1; r0 += STRIDE) {
+    for (let c0 = 0; c0 < COLS - 1; c0 += STRIDE) {
+      const r1 = Math.min(r0 + STRIDE, ROWS - 1); const c1 = Math.min(c0 + STRIDE, COLS - 1);
+      const ia = r0 * COLS + c0; const ib = r0 * COLS + c1; const ic = r1 * COLS + c0; const id = r1 * COLS + c1;
+      let s = (shade[ia] + shade[ib] + shade[ic] + shade[id]) * 0.25;
+      // subtle warmth in the dent: deepening shadow tint
+      const depth = clamp01(-((z[ia] + z[ib] + z[ic] + z[id]) * 0.25) / 0.012);
+      const rr = Math.min(255, Math.max(0, Math.round((226 - 12 * depth) * s))) ;
+      const gg = Math.min(255, Math.max(0, Math.round((165 - 14 * depth) * s)));
+      const bb = Math.min(255, Math.max(0, Math.round((140 - 8 * depth) * s)));
+      ctx.fillStyle = `rgb(${rr},${gg},${bb})`;
+      ctx.strokeStyle = ctx.fillStyle;
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(sx[ia], sy[ia]); ctx.lineTo(sx[ib], sy[ib]); ctx.lineTo(sx[id], sy[id]); ctx.lineTo(sx[ic], sy[ic]);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+  }
+
+  // response-radius ring + centre contact dot (world-space circle projected)
+  const site = siteInfo.site;
+  const ratio = clamp01(site.pressDepthM / Math.max(1e-6, state.pressMm / 1000));
+  if (ratio > 0.02) {
+    ctx.save();
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 5]);
+    ctx.strokeStyle = `rgba(255,220,195,${0.35 + 0.5 * ratio})`;
+    ctx.beginPath();
+    const N = 40;
+    for (let k = 0; k <= N; k += 1) {
+      const a = (k / N) * Math.PI * 2;
+      const x = Math.cos(a) * siteInfo.rEff; const y = Math.sin(a) * siteInfo.rEff;
+      const px = cx + (x + 0.32 * y) * S; const py = cy + 0.48 * y * S;
+      if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = `rgba(255,224,200,${0.15 + 0.35 * ratio})`;
+    ctx.beginPath(); ctx.arc(cx, cy, 5 + 4 * ratio, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+}
+
+function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+// -------------------------------------------------------------- UI wiring ----
+const el = (id) => document.getElementById(id);
+const outPress = el("press-out"); const outThickness = el("thickness-out");
+const outVolume = el("volume-out"); const outMemory = el("memory-out");
+
+function syncOutputs() {
+  outPress.textContent = `${state.pressMm.toFixed(1)} mm`;
+  outThickness.textContent = `${state.thicknessMm} mm`;
+  outVolume.textContent = state.volume.toFixed(2);
+  outMemory.textContent = `${state.memoryS.toFixed(2)} s`;
+}
+
+function updateMetrics() {
+  const s = snapshot();
+  el("m-peak").textContent = `${s.peakDentMm.toFixed(2)} mm`;
+  el("m-peak-sub").textContent = `centre ${s.centerDentMm.toFixed(2)} mm`;
+  el("m-cov").textContent = `${s.coveredMaskVerts}`;
+  el("m-cov-sub").textContent = `${((s.coveredMaskVerts / s.maskVerts) * 100).toFixed(1)}% of ${s.maskVerts} mask verts · ${s.coveredMaskAreaCm2.toFixed(1)} cm² (${s.coveredVerts} incl. bulge ring)`;
+  el("m-ratio").textContent = s.bulgeOverDent.toFixed(3);
+  el("m-ratio-sub").textContent = `${s.bulgeVolumeCm3.toFixed(2)} / ${s.dentVolumeCm3.toFixed(2)} cm³`;
+  el("m-drift").textContent = `${s.volumeDriftPercent >= 0 ? "+" : ""}${s.volumeDriftPercent.toFixed(2)}%`;
+  el("m-residual").textContent = `${s.residualCenterMm.toFixed(2)} mm`;
+  el("m-residual-sub").textContent = s.memoryTimeS > 0 ? `τ = ${s.memoryTimeS.toFixed(2)} s · ${s.jiggleMm >= 0 ? "+" : ""}${s.jiggleMm.toFixed(2)} mm jiggle` : "memory disabled (purely elastic)";
+  el("m-radius").textContent = `${s.rEffMm.toFixed(1)} mm`;
+  el("m-radius-sub").textContent = `thickness ${s.thicknessMm} mm → r_eff`;
+  el("m-seam").textContent = s.seamMax.toFixed(4);
+  el("m-p95").textContent = `${s.p95Ms.toFixed(3)} ms`;
+  el("m-p95-sub").textContent = `median ${s.medianMs.toFixed(3)} ms · ${s.compactVerts} compact verts`;
+  el("m-finite").textContent = `${s.nonFinite} / ${s.clamped}`;
+  el("m-tick").textContent = `${s.timeS.toFixed(1)} s`;
+  el("m-tick-sub").textContent = `${s.phase} · ${s.autoClock.toFixed(1)} s auto`;
+  const badge = el("phase-badge");
+  badge.textContent = s.phase === "hold" ? "pointer / button press" : s.phase === "auto" ? `auto cycle · ${s.pressMm.toFixed(1)} mm press` : "idle";
+}
+
+el("press").addEventListener("input", (event) => { state.pressMm = Number(event.target.value); syncOutputs(); });
+el("thickness").addEventListener("input", (event) => { state.thicknessMm = Number(event.target.value); syncOutputs(); rebuild(); });
+el("volume").addEventListener("input", (event) => {
+  state.volume = Number(event.target.value); syncOutputs();
+  siteInfo.site.volumeMask.fill(state.volume);
+});
+el("memory").addEventListener("input", (event) => { state.memoryS = Number(event.target.value); syncOutputs(); siteInfo.site.memoryTimeS = state.memoryS; });
+el("auto").addEventListener("change", (event) => { state.auto = event.target.checked; if (state.auto) state.manual = false; state.autoClock = 0; });
+
+let pointerHold = false;
+function setHold(value) { state.hold = value; el("hold").classList.toggle("primary", !value); }
+canvas.addEventListener("pointerdown", (event) => { canvas.setPointerCapture?.(event.pointerId); pointerHold = true; setHold(true); event.preventDefault(); });
+const releasePointer = () => { if (pointerHold) { pointerHold = false; setHold(false); } };
+canvas.addEventListener("pointerup", releasePointer);
+canvas.addEventListener("pointercancel", releasePointer);
+canvas.addEventListener("pointerleave", releasePointer);
+el("hold").addEventListener("pointerdown", (event) => { el("hold").setPointerCapture?.(event.pointerId); setHold(true); event.preventDefault(); });
+el("hold").addEventListener("pointerup", () => setHold(false));
+el("hold").addEventListener("pointercancel", () => setHold(false));
+el("hold").addEventListener("lostpointercapture", () => setHold(false));
+el("nudge").addEventListener("click", () => { state.nudgeT = 0; });
+el("reset").addEventListener("click", () => resetAll());
+
+function resetAll() {
+  field.reset();
+  field.apply(base, out);
+  state.autoClock = 0; state.nudgeT = -1; tickTimes.length = 0; nanCount = 0;
+  state.dirty = true;
+}
+
+// --------------------------------------------------------------- main loop ----
+let lastNow = performance.now();
+let accumulator = 0;
+let frameCount = 0;
+function frame(now) {
+  const real = Math.min(0.1, (now - lastNow) / 1000); lastNow = now;
+  if (!state.manual) {
+    accumulator += real;
+    let steps = 0;
+    while (accumulator >= DT && steps < 12) { stepOnce(DT); accumulator -= DT; steps += 1; }
+    if (accumulator > DT) accumulator = 0;
+  }
+  if (state.dirty || state.manual) { render(); state.dirty = false; }
+  frameCount += 1;
+  if (frameCount % 6 === 0) updateMetrics();
+  requestAnimationFrame(frame);
+}
+
+// Stable harness hooks for the headless proof and for debugging.
+window.__squishyLab = {
+  ready: true,
+  state,
+  snapshot,
+  render,
+  reset: resetAll,
+  rebuild,
+  setAuto(value) { state.auto = Boolean(value); el("auto").checked = state.auto; },
+  setHold(value) { setHold(Boolean(value)); },
+  setManual(value) { state.manual = Boolean(value); },
+  setPressMm(value) { state.pressMm = Number(value); el("press").value = String(state.pressMm); syncOutputs(); },
+  setThicknessMm(value) { state.thicknessMm = Number(value); el("thickness").value = String(state.thicknessMm); syncOutputs(); rebuild(); },
+  setVolume(value) { state.volume = Number(value); el("volume").value = String(state.volume); siteInfo.site.volumeMask.fill(state.volume); syncOutputs(); },
+  setMemoryS(value) { state.memoryS = Number(value); el("memory").value = String(state.memoryS); siteInfo.site.memoryTimeS = state.memoryS; syncOutputs(); },
+  advanceTicks(n) { const count = Math.max(0, n | 0); for (let k = 0; k < count; k += 1) stepOnce(DT); render(); updateMetrics(); return snapshot(); },
+  nudge() { state.nudgeT = 0; },
+  stop() { state.manual = true; },
+  get site() { return siteInfo.site; },
+  get field() { return field; },
+  get siteInfo() { return siteInfo; },
+};
+
+rebuild();
+syncOutputs();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

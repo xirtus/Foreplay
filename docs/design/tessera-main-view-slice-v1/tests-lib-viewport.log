@@ -1,0 +1,216 @@
+warning: unused import: `compute_linear_hdr_metrics`
+  --> crates/foreplay-render/src/rays_house/denoiser.rs:36:45
+   |
+36 |     ReferencePathTracer, ReferencePtConfig, compute_linear_hdr_metrics,
+   |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `foreplay-render` (lib) generated 1 warning (run `cargo fix --lib -p foreplay-render` to apply 1 suggestion)
+warning: method `frame_count` is never used
+   --> crates/foreplay-player/src/portable_persona/cloth_playback.rs:105:12
+    |
+ 35 | impl ClothPlayback {
+    | ------------------ method in this implementation
+...
+105 |     pub fn frame_count(&self) -> usize {
+    |            ^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
+  --> crates/foreplay-player/src/character_motion.rs:42:1
+   |
+42 | / pub struct MotionRig {
+43 | |     pub names: Vec<String>,
+44 | |     pub parents: Vec<i32>,
+45 | |     pub inv_binds: Vec<Mat4>,
+46 | | }
+   | |_^
+   |
+   = note: requested on the command line with `-W missing-debug-implementations`
+
+warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
+   --> crates/foreplay-player/src/character_motion.rs:221:1
+    |
+221 | / pub struct CharacterHyperMotion {
+222 | |     idle: Clip,
+223 | |     walk: Clip,
+224 | | }
+    | |_^
+
+warning: `foreplay-player` (lib) generated 3 warnings
+warning: unused variable: `telem`
+    --> crates/foreplay-editor/src/tabs/polyamour_model.rs:3511:73
+     |
+3511 | fn render_sculpt_mode_toolbar(app: &mut ForeplayEditorApp, ui: &mut Ui, telem: &PolyamourMeshTelemetry) {
+     |                                                                         ^^^^^ help: if this is intentional, prefix it with an underscore: `_telem`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `rig_npz`
+    --> crates/foreplay-editor/src/super_persona_session.rs:3123:19
+     |
+3123 |         let Some((rig_npz, lod1_npz)) = local_mhr_static_paths() else {
+     |                   ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_rig_npz`
+
+warning: unused variable: `lod1_npz`
+    --> crates/foreplay-editor/src/super_persona_session.rs:3123:28
+     |
+3123 |         let Some((rig_npz, lod1_npz)) = local_mhr_static_paths() else {
+     |                            ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_lod1_npz`
+
+warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
+   --> crates/foreplay-editor/src/tabs/mandala_graph.rs:204:1
+    |
+204 | / pub struct MandalaGraphState {
+205 | |     pub active_subtab: MandalaSubTab,
+206 | |     pub sop_graph_name: String,
+207 | |     pub sop_dag: SopDag,
+...   |
+250 | |     pub last_batch_summary: Option<String>,
+251 | | }
+    | |_^
+    |
+    = note: requested on the command line with `-W missing-debug-implementations`
+
+warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
+  --> crates/foreplay-editor/src/tessera_view.rs:80:1
+   |
+80 | / pub struct TesseraVisBufScene {
+81 | |     pub pool: PackedClusterPool,
+82 | |     pub work_items: Vec<GpuCompressedClusterWorkItem>,
+83 | |     pub instances: Vec<GpuVisBufInstance>,
+84 | |     pub counts: TesseraVisBufSceneCounts,
+85 | | }
+   | |_^
+
+warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
+   --> crates/foreplay-editor/src/tessera_view.rs:285:1
+    |
+285 | / pub struct TesseraVisBufViewState {
+286 | |     pub width: u32,
+287 | |     pub height: u32,
+288 | |     /// [`scene_digest`] of the scene/size this renderer was built for.
+...   |
+303 | |     pub adapter_name: String,
+304 | | }
+    | |_^
+
+warning: `foreplay-editor` (lib test) generated 6 warnings (run `cargo fix --lib -p foreplay-editor --tests` to apply 3 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.67s
+     Running unittests src/lib.rs (/tmp/foreplay-tessera-mainview-target/debug/deps/foreplay_editor-fc9a4016f56eb832)
+
+running 1 test
+test tests::wave3b_viewport_3d_pbr_gi_shaded_rendering ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 247 filtered out; finished in 0.01s
+
+warning: unused import: `compute_linear_hdr_metrics`
+  --> crates/foreplay-render/src/rays_house/denoiser.rs:36:45
+   |
+36 |     ReferencePathTracer, ReferencePtConfig, compute_linear_hdr_metrics,
+   |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `foreplay-render` (lib) generated 1 warning (run `cargo fix --lib -p foreplay-render` to apply 1 suggestion)
+warning: method `frame_count` is never used
+   --> crates/foreplay-player/src/portable_persona/cloth_playback.rs:105:12
+    |
+ 35 | impl ClothPlayback {
+    | ------------------ method in this implementation
+...
+105 |     pub fn frame_count(&self) -> usize {
+    |            ^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
+  --> crates/foreplay-player/src/character_motion.rs:42:1
+   |
+42 | / pub struct MotionRig {
+43 | |     pub names: Vec<String>,
+44 | |     pub parents: Vec<i32>,
+45 | |     pub inv_binds: Vec<Mat4>,
+46 | | }
+   | |_^
+   |
+   = note: requested on the command line with `-W missing-debug-implementations`
+
+warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
+   --> crates/foreplay-player/src/character_motion.rs:221:1
+    |
+221 | / pub struct CharacterHyperMotion {
+222 | |     idle: Clip,
+223 | |     walk: Clip,
+224 | | }
+    | |_^
+
+warning: `foreplay-player` (lib) generated 3 warnings
+warning: unused variable: `telem`
+    --> crates/foreplay-editor/src/tabs/polyamour_model.rs:3511:73
+     |
+3511 | fn render_sculpt_mode_toolbar(app: &mut ForeplayEditorApp, ui: &mut Ui, telem: &PolyamourMeshTelemetry) {
+     |                                                                         ^^^^^ help: if this is intentional, prefix it with an underscore: `_telem`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `rig_npz`
+    --> crates/foreplay-editor/src/super_persona_session.rs:3123:19
+     |
+3123 |         let Some((rig_npz, lod1_npz)) = local_mhr_static_paths() else {
+     |                   ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_rig_npz`
+
+warning: unused variable: `lod1_npz`
+    --> crates/foreplay-editor/src/super_persona_session.rs:3123:28
+     |
+3123 |         let Some((rig_npz, lod1_npz)) = local_mhr_static_paths() else {
+     |                            ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_lod1_npz`
+
+warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
+   --> crates/foreplay-editor/src/tabs/mandala_graph.rs:204:1
+    |
+204 | / pub struct MandalaGraphState {
+205 | |     pub active_subtab: MandalaSubTab,
+206 | |     pub sop_graph_name: String,
+207 | |     pub sop_dag: SopDag,
+...   |
+250 | |     pub last_batch_summary: Option<String>,
+251 | | }
+    | |_^
+    |
+    = note: requested on the command line with `-W missing-debug-implementations`
+
+warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
+  --> crates/foreplay-editor/src/tessera_view.rs:80:1
+   |
+80 | / pub struct TesseraVisBufScene {
+81 | |     pub pool: PackedClusterPool,
+82 | |     pub work_items: Vec<GpuCompressedClusterWorkItem>,
+83 | |     pub instances: Vec<GpuVisBufInstance>,
+84 | |     pub counts: TesseraVisBufSceneCounts,
+85 | | }
+   | |_^
+
+warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
+   --> crates/foreplay-editor/src/tessera_view.rs:285:1
+    |
+285 | / pub struct TesseraVisBufViewState {
+286 | |     pub width: u32,
+287 | |     pub height: u32,
+288 | |     /// [`scene_digest`] of the scene/size this renderer was built for.
+...   |
+303 | |     pub adapter_name: String,
+304 | | }
+    | |_^
+
+warning: `foreplay-editor` (lib test) generated 6 warnings (run `cargo fix --lib -p foreplay-editor --tests` to apply 3 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.15s
+     Running unittests src/lib.rs (/tmp/foreplay-tessera-mainview-target/debug/deps/foreplay_editor-fc9a4016f56eb832)
+
+running 1 test
+test tests::test_zerocopy_viewport_bridge_and_hardware_gpu_status ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 247 filtered out; finished in 3.83s
+

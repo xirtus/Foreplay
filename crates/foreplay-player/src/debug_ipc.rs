@@ -120,9 +120,9 @@ impl DebugIpcServer {
     pub fn bind(addr: &str) -> Result<Self, DebugIpcError> {
         let listener = TcpListener::bind(addr)
             .map_err(|e| DebugIpcError::Io(format!("failed to bind listener at {addr}: {e}")))?;
-        listener
-            .set_nonblocking(true)
-            .map_err(|e| DebugIpcError::Io(format!("failed to set nonblocking on listener: {e}")))?;
+        listener.set_nonblocking(true).map_err(|e| {
+            DebugIpcError::Io(format!("failed to set nonblocking on listener: {e}"))
+        })?;
 
         Ok(Self {
             listener,
@@ -195,8 +195,9 @@ impl DebugIpcServer {
                 return Ok(None);
             }
 
-            let cmd = serde_json::from_str::<DebugCommand>(line_str)
-                .map_err(|e| DebugIpcError::Serialization(format!("failed to parse command: {e}")))?;
+            let cmd = serde_json::from_str::<DebugCommand>(line_str).map_err(|e| {
+                DebugIpcError::Serialization(format!("failed to parse command: {e}"))
+            })?;
             return Ok(Some(cmd));
         }
 
@@ -256,8 +257,9 @@ impl DebugIpcClient {
 
     /// Sends a `DebugCommand` as a newline-delimited JSON string.
     pub fn send_command(&mut self, cmd: &DebugCommand) -> Result<(), DebugIpcError> {
-        let json_line = serde_json::to_string(cmd)
-            .map_err(|e| DebugIpcError::Serialization(format!("failed to serialize command: {e}")))?;
+        let json_line = serde_json::to_string(cmd).map_err(|e| {
+            DebugIpcError::Serialization(format!("failed to serialize command: {e}"))
+        })?;
 
         self.stream
             .write_all(json_line.as_bytes())
@@ -281,8 +283,9 @@ impl DebugIpcClient {
         }
 
         let trimmed = line.trim();
-        let event = serde_json::from_str::<DebugEvent>(trimmed)
-            .map_err(|e| DebugIpcError::Serialization(format!("failed to deserialize event '{trimmed}': {e}")))?;
+        let event = serde_json::from_str::<DebugEvent>(trimmed).map_err(|e| {
+            DebugIpcError::Serialization(format!("failed to deserialize event '{trimmed}': {e}"))
+        })?;
 
         Ok(event)
     }
@@ -310,7 +313,9 @@ mod tests {
 
         let mut client = DebugIpcClient::connect(addr).expect("client connects");
 
-        client.send_command(&DebugCommand::Ping).expect("client sends ping");
+        client
+            .send_command(&DebugCommand::Ping)
+            .expect("client sends ping");
 
         // Server receives command
         let mut received = None;
@@ -325,7 +330,9 @@ mod tests {
         assert_eq!(received, Some(DebugCommand::Ping));
 
         // Server replies with Pong
-        server.send_event(&DebugEvent::Pong).expect("server sends pong");
+        server
+            .send_event(&DebugEvent::Pong)
+            .expect("server sends pong");
 
         // Client reads Pong
         let reply = client.read_event().expect("client reads pong");
@@ -365,8 +372,12 @@ mod tests {
         let mut client = DebugIpcClient::connect(addr).expect("client connects");
 
         // Send two commands back-to-back
-        client.send_command(&DebugCommand::Pause).expect("send pause");
-        client.send_command(&DebugCommand::Resume).expect("send resume");
+        client
+            .send_command(&DebugCommand::Pause)
+            .expect("send pause");
+        client
+            .send_command(&DebugCommand::Resume)
+            .expect("send resume");
 
         let mut received = Vec::new();
         for _ in 0..100 {
@@ -392,7 +403,9 @@ mod tests {
         // Client 1 connects and disconnects
         {
             let mut client1 = DebugIpcClient::connect(addr).expect("client1 connects");
-            client1.send_command(&DebugCommand::Ping).expect("client1 pings");
+            client1
+                .send_command(&DebugCommand::Ping)
+                .expect("client1 pings");
             for _ in 0..100 {
                 if let Some(cmd) = server.poll_command().expect("poll succeeds") {
                     assert_eq!(cmd, DebugCommand::Ping);
@@ -408,7 +421,9 @@ mod tests {
 
         // Client 2 connects to the same server
         let mut client2 = DebugIpcClient::connect(addr).expect("client2 connects");
-        client2.send_command(&DebugCommand::GetTelemetry).expect("client2 sends cmd");
+        client2
+            .send_command(&DebugCommand::GetTelemetry)
+            .expect("client2 sends cmd");
 
         let mut received2 = None;
         for _ in 0..100 {

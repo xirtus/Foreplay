@@ -1,0 +1,493 @@
+{
+  "schema": "foreplay.matsynth_trim_sheet_manifest",
+  "schema_version": 1,
+  "asset_id": "trim.baseline.matsynth_12region",
+  "builder": {
+    "name": "matsynth_trim_builder",
+    "crate_version": "1.1.0",
+    "matsynth_source_revision": "daf0bd23dbc0ae10b444f85f3fe440f231559944",
+    "command": "/tmp/foreplay-trim-builder-target/debug/matsynth_trim_builder --out docs/design/matsynth-trim-baseline-fixture --width 3072 --height 1536"
+  },
+  "atlas": {
+    "width": 3072,
+    "height": 1536,
+    "physical_width_m": 4.0,
+    "physical_height_m": 2.0,
+    "px_per_m": 768.0,
+    "target_px_per_m": 768.0,
+    "covered_pixels": 4718592,
+    "uncovered_pixels": 0
+  },
+  "height": {
+    "file": "height16.png",
+    "encoding": "u16_linear_normalized",
+    "min_m": -0.10475394129753113,
+    "max_m": 0.10109660029411316,
+    "range_m": 0.2058505415916443,
+    "mean_m": 0.009634290165536468,
+    "std_m": 0.02312085198860071,
+    "quantization_step_m": 3.1410779215937177e-6,
+    "decode": "height_m = min_m + (u16_code / 65535) * range_m"
+  },
+  "channels": [
+    {
+      "role": "albedo",
+      "file": "albedo_srgb.png",
+      "encoding": "rgb8_srgb",
+      "source": "MatSynth Material.albedo (linear) encoded with foreplay_matsynth::material::to_srgb"
+    },
+    {
+      "role": "normal",
+      "file": "normal_gl.png",
+      "encoding": "rgb8_unorm",
+      "convention": "tangent space, OpenGL +Y up and +Z out; decode n = rgb/255*2 - 1, renormalise",
+      "source": "MatSynth Material.normals() central differences of Material.height in metres"
+    },
+    {
+      "role": "roughness",
+      "file": "roughness.png",
+      "encoding": "gray8_unorm",
+      "source": "MatSynth Material.rough (perceptual roughness), encoded 0..1"
+    },
+    {
+      "role": "ao",
+      "file": "ao.png",
+      "encoding": "gray8_unorm",
+      "source": "MatSynth Material.ao(), local height AO over 8 directions and 3 radii"
+    },
+    {
+      "role": "height",
+      "file": "height16.png",
+      "encoding": "gray16_unorm_normalized",
+      "convention": "decode height_m = min_m + (u16_code / 65535) * range_m using the height block below",
+      "source": "MatSynth Material.height (metres, f32) cropped per region; global min/max normalisation"
+    }
+  ],
+  "region_count": 12,
+  "regions": [
+    {
+      "id": "trim_top_red_plaster_weathered",
+      "recipe": "red_plaster_weathered",
+      "seed": 128034743844864,
+      "pixel_rect": {
+        "x": 0,
+        "y": 0,
+        "width": 1536,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 2.0,
+        "height": 0.5
+      },
+      "source_side_px": 1536,
+      "source_size_m": 2.0,
+      "height_min_m": 0.00034719749237410724,
+      "height_max_m": 0.0018206859240308404,
+      "height_mean_m": 0.0007781832907606873,
+      "height_std_m": 0.00029297532527258557,
+      "albedo_mean_linear": [
+        0.2784447899896097,
+        0.124496520646902,
+        0.07723690174014387
+      ],
+      "roughness_mean": 0.8439057215659381,
+      "ao_mean": 0.9930826177025867
+    },
+    {
+      "id": "trim_top_white_stucco",
+      "recipe": "white_stucco",
+      "seed": 128034743844865,
+      "pixel_rect": {
+        "x": 1536,
+        "y": 0,
+        "width": 1536,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 2.0,
+        "y": 0.0,
+        "width": 2.0,
+        "height": 0.5
+      },
+      "source_side_px": 1536,
+      "source_size_m": 2.0,
+      "height_min_m": 0.00034506572410464287,
+      "height_max_m": 0.0015384196303784847,
+      "height_mean_m": 0.000564176737194296,
+      "height_std_m": 0.00023292940290995458,
+      "albedo_mean_linear": [
+        0.6705880344830903,
+        0.6538365510835623,
+        0.6404078347537102
+      ],
+      "roughness_mean": 0.8804302197750076,
+      "ao_mean": 0.9931396644463651
+    },
+    {
+      "id": "trim_mid_medieval_blocks_05",
+      "recipe": "medieval_blocks_05",
+      "seed": 128034743844866,
+      "pixel_rect": {
+        "x": 0,
+        "y": 384,
+        "width": 768,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 0.0,
+        "y": 0.5,
+        "width": 1.0,
+        "height": 0.5
+      },
+      "source_side_px": 768,
+      "source_size_m": 1.0,
+      "height_min_m": -0.0013517426559701562,
+      "height_max_m": 0.01901654712855816,
+      "height_mean_m": 0.012530911854314132,
+      "height_std_m": 0.006148506329052799,
+      "albedo_mean_linear": [
+        0.34818508850701746,
+        0.2419119023728523,
+        0.1463662601285031
+      ],
+      "roughness_mean": 0.837254807697415,
+      "ao_mean": 0.9157851224050925
+    },
+    {
+      "id": "trim_mid_large_sandstone_blocks",
+      "recipe": "large_sandstone_blocks",
+      "seed": 128034743844867,
+      "pixel_rect": {
+        "x": 768,
+        "y": 384,
+        "width": 768,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 1.0,
+        "y": 0.5,
+        "width": 1.0,
+        "height": 0.5
+      },
+      "source_side_px": 768,
+      "source_size_m": 1.0,
+      "height_min_m": -0.01040396187454462,
+      "height_max_m": 0.06304372102022171,
+      "height_mean_m": 0.04261750600136203,
+      "height_std_m": 0.014183099047733608,
+      "albedo_mean_linear": [
+        0.13427502689239995,
+        0.12414913046408953,
+        0.09938999824624525
+      ],
+      "roughness_mean": 0.8237052133918041,
+      "ao_mean": 0.9012739498379637
+    },
+    {
+      "id": "trim_mid_old_stone_wall",
+      "recipe": "old_stone_wall",
+      "seed": 128034743844868,
+      "pixel_rect": {
+        "x": 1536,
+        "y": 384,
+        "width": 768,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 2.0,
+        "y": 0.5,
+        "width": 1.0,
+        "height": 0.5
+      },
+      "source_side_px": 768,
+      "source_size_m": 1.0,
+      "height_min_m": -0.003909343853592873,
+      "height_max_m": 0.018588975071907043,
+      "height_mean_m": 0.01011943428107261,
+      "height_std_m": 0.005449582406372894,
+      "albedo_mean_linear": [
+        0.25539720342519306,
+        0.1950737682421959,
+        0.13377265483021952
+      ],
+      "roughness_mean": 0.9367275365030865,
+      "ao_mean": 0.8892749473693079
+    },
+    {
+      "id": "trim_mid_sandstone_blocks_04",
+      "recipe": "sandstone_blocks_04",
+      "seed": 128034743844869,
+      "pixel_rect": {
+        "x": 2304,
+        "y": 384,
+        "width": 768,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 3.0,
+        "y": 0.5,
+        "width": 1.0,
+        "height": 0.5
+      },
+      "source_side_px": 768,
+      "source_size_m": 1.0,
+      "height_min_m": -0.003529069945216179,
+      "height_max_m": -0.0007499284693039954,
+      "height_mean_m": -0.002152114730891065,
+      "height_std_m": 0.0003991791721161795,
+      "albedo_mean_linear": [
+        0.5535004372530037,
+        0.3685021733205455,
+        0.21267634742131727
+      ],
+      "roughness_mean": 1.0,
+      "ao_mean": 0.9558507238527656
+    },
+    {
+      "id": "trim_bottom_gravel_ground_01",
+      "recipe": "gravel_ground_01",
+      "seed": 128034743844870,
+      "pixel_rect": {
+        "x": 0,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 0.0,
+        "y": 1.0,
+        "width": 0.6666667,
+        "height": 1.0
+      },
+      "source_side_px": 768,
+      "source_size_m": 1.0,
+      "height_min_m": -0.001004165387712419,
+      "height_max_m": 0.0061447955667972565,
+      "height_mean_m": 0.00011924829416716087,
+      "height_std_m": 0.0006860518871028931,
+      "albedo_mean_linear": [
+        0.31762414345131634,
+        0.2553484493782416,
+        0.16704384103014527
+      ],
+      "roughness_mean": 0.8616453941626787,
+      "ao_mean": 0.9795838549972965
+    },
+    {
+      "id": "trim_bottom_cobblestone_01",
+      "recipe": "cobblestone_01",
+      "seed": 128034743844871,
+      "pixel_rect": {
+        "x": 512,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 0.6666667,
+        "y": 1.0,
+        "width": 0.6666667,
+        "height": 1.0
+      },
+      "source_side_px": 768,
+      "source_size_m": 1.0,
+      "height_min_m": -0.0189132709056139,
+      "height_max_m": 0.01619132049381733,
+      "height_mean_m": 0.001107036212322733,
+      "height_std_m": 0.0057337785072665345,
+      "albedo_mean_linear": [
+        0.11236096675324209,
+        0.09829283400192666,
+        0.06333393089715289
+      ],
+      "roughness_mean": 0.8215895898149578,
+      "ao_mean": 0.8385049271250864
+    },
+    {
+      "id": "trim_bottom_rock_face",
+      "recipe": "rock_face",
+      "seed": 128034743844872,
+      "pixel_rect": {
+        "x": 1024,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 1.3333334,
+        "y": 1.0,
+        "width": 0.6666667,
+        "height": 1.0
+      },
+      "source_side_px": 768,
+      "source_size_m": 1.0,
+      "height_min_m": -0.021301928907632828,
+      "height_max_m": 0.028087079524993896,
+      "height_mean_m": 0.004937938530875287,
+      "height_std_m": 0.008022360419562686,
+      "albedo_mean_linear": [
+        0.11172202788281045,
+        0.055913532378312425,
+        0.028627442240921397
+      ],
+      "roughness_mean": 0.8337126550348634,
+      "ao_mean": 0.8611734815343274
+    },
+    {
+      "id": "trim_bottom_cliff_side",
+      "recipe": "cliff_side",
+      "seed": 128034743844873,
+      "pixel_rect": {
+        "x": 1536,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 2.0,
+        "y": 1.0,
+        "width": 0.6666667,
+        "height": 1.0
+      },
+      "source_side_px": 768,
+      "source_size_m": 1.0,
+      "height_min_m": -0.10475394129753113,
+      "height_max_m": 0.10109660029411316,
+      "height_mean_m": 0.054599537966941135,
+      "height_std_m": 0.05103376233865164,
+      "albedo_mean_linear": [
+        0.20055538277049934,
+        0.08566810328192324,
+        0.02949900982672767
+      ],
+      "roughness_mean": 0.8574320476363937,
+      "ao_mean": 0.7991077665196826
+    },
+    {
+      "id": "trim_bottom_worn_cracked_plaster",
+      "recipe": "worn_cracked_plaster",
+      "seed": 128034743844874,
+      "pixel_rect": {
+        "x": 2048,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 2.6666667,
+        "y": 1.0,
+        "width": 0.6666667,
+        "height": 1.0
+      },
+      "source_side_px": 768,
+      "source_size_m": 1.0,
+      "height_min_m": -0.00017879554070532322,
+      "height_max_m": 0.0011119748232886195,
+      "height_mean_m": 0.00020385394949815863,
+      "height_std_m": 0.0002620324368667244,
+      "albedo_mean_linear": [
+        0.18165827780560542,
+        0.15502727502431904,
+        0.10160472703984642
+      ],
+      "roughness_mean": 0.8727516251007424,
+      "ao_mean": 0.9873914313149422
+    },
+    {
+      "id": "trim_bottom_quarry_wall",
+      "recipe": "quarry_wall",
+      "seed": 128034743844875,
+      "pixel_rect": {
+        "x": 2560,
+        "y": 768,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 3.3333333,
+        "y": 1.0,
+        "width": 0.6666667,
+        "height": 1.0
+      },
+      "source_side_px": 768,
+      "source_size_m": 1.0,
+      "height_min_m": -0.015977460891008377,
+      "height_max_m": 0.02245122194290161,
+      "height_mean_m": 0.005293523936307383,
+      "height_std_m": 0.005316118718715706,
+      "albedo_mean_linear": [
+        0.08767405040480725,
+        0.0705745021276698,
+        0.04398043198887317
+      ],
+      "roughness_mean": 0.8037686512058523,
+      "ao_mean": 0.9003355235545314
+    }
+  ],
+  "artifacts": [
+    {
+      "role": "albedo_srgb",
+      "file": "albedo_srgb.png",
+      "bytes": 5806651,
+      "sha256": "00ebe8c8025808ff402a83cd99413703a24d0f5d61faa1ce5533b0fe510b9fca",
+      "width": 3072,
+      "height": 1536,
+      "pixel_format": "rgb8_srgb"
+    },
+    {
+      "role": "normal_gl",
+      "file": "normal_gl.png",
+      "bytes": 7660341,
+      "sha256": "e34a53b6b46e23b9eb166739218578f71ff7852e4109ff08c60552711a57ffd1",
+      "width": 3072,
+      "height": 1536,
+      "pixel_format": "rgb8_unorm"
+    },
+    {
+      "role": "roughness",
+      "file": "roughness.png",
+      "bytes": 1239426,
+      "sha256": "14478fcadc48f6e78e9e5d5eb0dc7ff5f421b7c32409e5fc9362089b6ebbb370",
+      "width": 3072,
+      "height": 1536,
+      "pixel_format": "gray8_unorm"
+    },
+    {
+      "role": "ao",
+      "file": "ao.png",
+      "bytes": 2259143,
+      "sha256": "bb7841ef42e178a1b3de445bc9923c3081080eb7ff06e417005252b7850f633e",
+      "width": 3072,
+      "height": 1536,
+      "pixel_format": "gray8_unorm"
+    },
+    {
+      "role": "height16",
+      "file": "height16.png",
+      "bytes": 5903365,
+      "sha256": "43c2ad8ffd9c72cd98bec357657b620108e9462471c7952d42d8baf01eb4c61b",
+      "width": 3072,
+      "height": 1536,
+      "pixel_format": "gray16_unorm_normalized"
+    },
+    {
+      "role": "spec",
+      "file": "trim_sheet_spec.json",
+      "bytes": 5526,
+      "sha256": "77ec8fbd40e9240228b3eee8e20fd36c440103798237c7a2a0c233020123fc6c",
+      "pixel_format": "json"
+    }
+  ],
+  "limitations": [
+    "Baseline M2 fixture only: not a completion claim, not an AAA-quality proof.",
+    "Level-0 maps only: no mip chain, no normal regeneration per mip, no gutter/dilation, no seam validation.",
+    "No UV unwrap, UV assignment, chart IDs, UDIM, POM, or baked shadows/object-space visibility.",
+    "AO is MatSynth's local height AO (Material::ao), not mesh, sky or sun visibility.",
+    "Each region is the top-left crop of a square tile grown at n = max(region_w, region_h); cropped edges are not guaranteed to wrap, so wrap_u is spec metadata rather than a measured seam guarantee.",
+    "Regions are uniform texel density by construction from pixel/physical rectangles, not from an unwrapped mesh; density tests use synthetic corner triangles.",
+    "height16.png is globally normalised 16-bit with the metric range recorded in the manifest; it is not a float32 metric map.",
+    "Determinism is claimed for the same binary/toolchain/host; cross-platform bit equality is not claimed."
+  ]
+}

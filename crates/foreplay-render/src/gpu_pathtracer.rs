@@ -12,7 +12,7 @@ use bevy_math::Vec3;
 use std::time::Instant;
 use wgpu::util::DeviceExt;
 
-use crate::{pbr_gi::agx_tonemap_srgb, RenderHardwareError, RenderTriangleMesh, WgpuRenderDevice};
+use crate::{RenderHardwareError, RenderTriangleMesh, WgpuRenderDevice, pbr_gi::agx_tonemap_srgb};
 
 /// Flattened BVH node uploaded to GPU storage buffer.
 ///
@@ -109,17 +109,17 @@ impl Default for GpuPathCamera {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct GpuCameraUniforms {
-    origin_sample: [f32; 4],   // xyz: origin, w: sample_index
-    forward_fov: [f32; 4],     // xyz: forward, w: fov_y_radians
-    right_aspect: [f32; 4],    // xyz: right, w: aspect_ratio
-    up_aperture: [f32; 4],     // xyz: up, w: aperture
-    params: [u32; 4],          // x: width, y: height, z: samples_per_pixel, w: max_bounces
+    origin_sample: [f32; 4], // xyz: origin, w: sample_index
+    forward_fov: [f32; 4],   // xyz: forward, w: fov_y_radians
+    right_aspect: [f32; 4],  // xyz: right, w: aspect_ratio
+    up_aperture: [f32; 4],   // xyz: up, w: aperture
+    params: [u32; 4],        // x: width, y: height, z: samples_per_pixel, w: max_bounces
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct DenoiserUniforms {
-    params: [u32; 4],          // x: width, y: height, z: enable_svgf (1 or 0), w: step_size
+    params: [u32; 4], // x: width, y: height, z: enable_svgf (1 or 0), w: step_size
 }
 
 /// Bounding volume hierarchy scene containing flattened nodes and triangles ready for GPU upload.
@@ -156,7 +156,13 @@ impl GpuPathScene {
         let mut ordered_tris = Vec::with_capacity(tris.len());
         let mut indices: Vec<usize> = (0..tris.len()).collect();
 
-        build_bvh_recursive(&mut tris, &mut indices, &mut bvh_nodes, &mut ordered_tris, 0);
+        build_bvh_recursive(
+            &mut tris,
+            &mut indices,
+            &mut bvh_nodes,
+            &mut ordered_tris,
+            0,
+        );
 
         Self {
             bvh_nodes,
@@ -173,22 +179,34 @@ impl GpuPathScene {
             let i2 = chunk[2] as usize;
 
             if i0 < mesh.positions.len() && i1 < mesh.positions.len() && i2 < mesh.positions.len() {
-                let p0 = mesh.model_matrix.transform_point3(Vec3::from_array(mesh.positions[i0]));
-                let p1 = mesh.model_matrix.transform_point3(Vec3::from_array(mesh.positions[i1]));
-                let p2 = mesh.model_matrix.transform_point3(Vec3::from_array(mesh.positions[i2]));
+                let p0 = mesh
+                    .model_matrix
+                    .transform_point3(Vec3::from_array(mesh.positions[i0]));
+                let p1 = mesh
+                    .model_matrix
+                    .transform_point3(Vec3::from_array(mesh.positions[i1]));
+                let p2 = mesh
+                    .model_matrix
+                    .transform_point3(Vec3::from_array(mesh.positions[i2]));
 
                 let n0 = if i0 < mesh.normals.len() {
-                    mesh.model_matrix.transform_vector3(Vec3::from_array(mesh.normals[i0])).normalize_or_zero()
+                    mesh.model_matrix
+                        .transform_vector3(Vec3::from_array(mesh.normals[i0]))
+                        .normalize_or_zero()
                 } else {
                     Vec3::Y
                 };
                 let n1 = if i1 < mesh.normals.len() {
-                    mesh.model_matrix.transform_vector3(Vec3::from_array(mesh.normals[i1])).normalize_or_zero()
+                    mesh.model_matrix
+                        .transform_vector3(Vec3::from_array(mesh.normals[i1]))
+                        .normalize_or_zero()
                 } else {
                     Vec3::Y
                 };
                 let n2 = if i2 < mesh.normals.len() {
-                    mesh.model_matrix.transform_vector3(Vec3::from_array(mesh.normals[i2])).normalize_or_zero()
+                    mesh.model_matrix
+                        .transform_vector3(Vec3::from_array(mesh.normals[i2]))
+                        .normalize_or_zero()
                 } else {
                     Vec3::Y
                 };
@@ -327,8 +345,20 @@ fn build_bvh_recursive(
             + Vec3::from_slice(&all_tris[b].p1[..3])
             + Vec3::from_slice(&all_tris[b].p2[..3]))
             / 3.0;
-        let va = if axis == 0 { ca.x } else if axis == 1 { ca.y } else { ca.z };
-        let vb = if axis == 0 { cb.x } else if axis == 1 { cb.y } else { cb.z };
+        let va = if axis == 0 {
+            ca.x
+        } else if axis == 1 {
+            ca.y
+        } else {
+            ca.z
+        };
+        let vb = if axis == 0 {
+            cb.x
+        } else if axis == 1 {
+            cb.y
+        } else {
+            cb.z
+        };
         va.partial_cmp(&vb).unwrap_or(std::cmp::Ordering::Equal)
     });
 
@@ -995,7 +1025,12 @@ impl GpuComputePathTracer {
         let up = right.cross(forward).normalize_or_zero();
 
         let cam_uniforms = GpuCameraUniforms {
-            origin_sample: [camera.origin.x, camera.origin.y, camera.origin.z, self.current_sample_index as f32],
+            origin_sample: [
+                camera.origin.x,
+                camera.origin.y,
+                camera.origin.z,
+                self.current_sample_index as f32,
+            ],
             forward_fov: [forward.x, forward.y, forward.z, camera.fov_y_radians],
             right_aspect: [right.x, right.y, right.z, camera.aspect_ratio],
             up_aperture: [up.x, up.y, up.z, camera.aperture],
@@ -1150,12 +1185,14 @@ impl GpuComputePathTracer {
         })?;
 
         rx.recv()
-            .map_err(|_| RenderHardwareError::Execution("Path trace readback channel closed".into()))?
+            .map_err(|_| {
+                RenderHardwareError::Execution("Path trace readback channel closed".into())
+            })?
             .map_err(RenderHardwareError::BufferMap)?;
 
-        let mapped = slice.get_mapped_range().map_err(|e| {
-            RenderHardwareError::Execution(format!("Buffer map range failed: {e}"))
-        })?;
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|e| RenderHardwareError::Execution(format!("Buffer map range failed: {e}")))?;
         let rgba8 = mapped.to_vec();
         drop(mapped);
         staging_buf.unmap();
@@ -1248,7 +1285,8 @@ impl GpuComputePathTracer {
                             let s_lum = s_col[0] * 0.2126 + s_col[1] * 0.7152 + s_col[2] * 0.0722;
 
                             let w_n = c_norm.dot(s_norm).max(0.0).powi(16);
-                            let w_z = (-(c_depth - s_depth).abs() / (c_depth * 0.1).max(0.01)).exp();
+                            let w_z =
+                                (-(c_depth - s_depth).abs() / (c_depth * 0.1).max(0.01)).exp();
                             let w_l = (-(c_lum - s_lum).abs() / 0.5).exp();
 
                             let weight = wx * wy * w_n * w_z * w_l;
@@ -1260,7 +1298,8 @@ impl GpuComputePathTracer {
                     }
 
                     if sum_w > 1e-4 {
-                        filtered_hdr[c_idx] = [sum_col[0] / sum_w, sum_col[1] / sum_w, sum_col[2] / sum_w];
+                        filtered_hdr[c_idx] =
+                            [sum_col[0] / sum_w, sum_col[1] / sum_w, sum_col[2] / sum_w];
                     }
                 }
             }
@@ -1330,7 +1369,11 @@ fn trace_ray_cpu(
         let n1 = Vec3::from_slice(&tri.n1[..3]);
         let n2 = Vec3::from_slice(&tri.n2[..3]);
         let geom_norm = (n0 * w + n1 * u + n2 * v).normalize_or_zero();
-        let norm = if geom_norm.dot(-ray_dir) > 0.0 { geom_norm } else { -geom_norm };
+        let norm = if geom_norm.dot(-ray_dir) > 0.0 {
+            geom_norm
+        } else {
+            -geom_norm
+        };
 
         if b == 0 {
             first_norm = norm;
@@ -1358,7 +1401,11 @@ fn trace_ray_cpu(
     (radiance, first_norm, first_depth)
 }
 
-fn intersect_scene_cpu(orig: Vec3, dir: Vec3, scene: &GpuPathScene) -> (bool, f32, usize, f32, f32) {
+fn intersect_scene_cpu(
+    orig: Vec3,
+    dir: Vec3,
+    scene: &GpuPathScene,
+) -> (bool, f32, usize, f32, f32) {
     let mut closest_t = 1000.0_f32;
     let mut closest_idx = 0;
     let mut closest_u = 0.0;
@@ -1439,11 +1486,20 @@ mod tests {
         );
 
         assert_eq!(scene.triangles.len(), 24);
-        assert!(scene.bvh_nodes.len() > 1, "BVH should have internal and leaf nodes");
+        assert!(
+            scene.bvh_nodes.len() > 1,
+            "BVH should have internal and leaf nodes"
+        );
         // Root node should be internal (is_leaf == 0)
         assert_eq!(scene.bvh_nodes[0].counts[0], 0, "Root must be internal");
-        assert!(scene.bvh_nodes[0].aabb_min[3] >= 0.0, "Left child must be valid");
-        assert!(scene.bvh_nodes[0].aabb_max[3] >= 0.0, "Right child must be valid");
+        assert!(
+            scene.bvh_nodes[0].aabb_min[3] >= 0.0,
+            "Left child must be valid"
+        );
+        assert!(
+            scene.bvh_nodes[0].aabb_max[3] >= 0.0,
+            "Right child must be valid"
+        );
     }
 
     #[test]
@@ -1463,7 +1519,10 @@ mod tests {
         let (hit, t, idx, _u, _v) = intersect_scene_cpu(ray_orig, ray_dir, &scene);
 
         assert!(hit, "Ray pointing at center of box must hit");
-        assert!((t - 4.0).abs() < 1e-3, "Front face at z=1.0, distance from z=5 is 4.0");
+        assert!(
+            (t - 4.0).abs() < 1e-3,
+            "Front face at z=1.0, distance from z=5 is 4.0"
+        );
         assert!(idx < scene.triangles.len());
     }
 
@@ -1521,12 +1580,18 @@ mod tests {
         assert!(output.elapsed_ms >= 0.0);
 
         if device.is_hardware_accelerated() {
-            assert!(output.hardware_accelerated, "Hardware GPU acceleration must be active on Metal");
+            assert!(
+                output.hardware_accelerated,
+                "Hardware GPU acceleration must be active on Metal"
+            );
         }
 
         // Verify non-zero pixels
         let has_content = output.rgba8.iter().any(|&b| b > 0);
-        assert!(has_content, "Path tracer must output non-black rendered pixels");
+        assert!(
+            has_content,
+            "Path tracer must output non-black rendered pixels"
+        );
     }
 
     #[test]

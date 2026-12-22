@@ -1,0 +1,234 @@
+{
+  "method": "Analytic pinhole projection at 16:9, 1920x1080, 58 degree vertical FOV; presets read from foreplay-render/src/atmosphere.rs.",
+  "assumptions": [
+    "The 80,000 snow particles are uniformly distributed in the 32 m cube; real render visibility also depends on the actual camera.",
+    "The sample diameter is the maximum crystal/aggregate width; it is not a claim that every flake is 4 mm.",
+    "No depth, occlusion, near clipping, or alpha coverage is included in the expected particle count."
+  ],
+  "current_snow_preset": {
+    "particle_count": 80000,
+    "cell_extent_m": 32.0,
+    "density": 0.85,
+    "fall_speed_mps": 2.2,
+    "streak_length_m": 0.08,
+    "wind": [
+      6.8,
+      0.0,
+      -3.1
+    ]
+  },
+  "current_rain_preset": {
+    "particle_count": 100000,
+    "cell_extent_m": 36.0,
+    "density": 0.92,
+    "fall_speed_mps": 16.5,
+    "streak_length_m": 0.55,
+    "wind": [
+      5.5,
+      0.0,
+      2.2
+    ]
+  },
+  "pixels_per_meter_1080p_58deg": {
+    "0.25": 3896.7431513862753,
+    "0.5": 1948.3715756931376,
+    "1.0": 974.1857878465688,
+    "2.0": 487.0928939232844,
+    "5.0": 194.83715756931375,
+    "10.0": 97.41857878465687,
+    "16.0": 60.88661174041055
+  },
+  "projected_diameter_px": {
+    "0.5mm": {
+      "0.25": 1.9483715756931377,
+      "0.5": 0.9741857878465688,
+      "1.0": 0.4870928939232844,
+      "2.0": 0.2435464469616422,
+      "5.0": 0.09741857878465687,
+      "10.0": 0.048709289392328436,
+      "16.0": 0.030443305870205276
+    },
+    "1mm": {
+      "0.25": 3.8967431513862754,
+      "0.5": 1.9483715756931377,
+      "1.0": 0.9741857878465688,
+      "2.0": 0.4870928939232844,
+      "5.0": 0.19483715756931375,
+      "10.0": 0.09741857878465687,
+      "16.0": 0.06088661174041055
+    },
+    "2mm": {
+      "0.25": 7.793486302772551,
+      "0.5": 3.8967431513862754,
+      "1.0": 1.9483715756931377,
+      "2.0": 0.9741857878465688,
+      "5.0": 0.3896743151386275,
+      "10.0": 0.19483715756931375,
+      "16.0": 0.1217732234808211
+    },
+    "4mm": {
+      "0.25": 15.586972605545101,
+      "0.5": 7.793486302772551,
+      "1.0": 3.8967431513862754,
+      "2.0": 1.9483715756931377,
+      "5.0": 0.779348630277255,
+      "10.0": 0.3896743151386275,
+      "16.0": 0.2435464469616422
+    },
+    "8mm": {
+      "0.25": 31.173945211090203,
+      "0.5": 15.586972605545101,
+      "1.0": 7.793486302772551,
+      "2.0": 3.8967431513862754,
+      "5.0": 1.55869726055451,
+      "10.0": 0.779348630277255,
+      "16.0": 0.4870928939232844
+    },
+    "12mm": {
+      "0.25": 46.760917816635306,
+      "0.5": 23.380458908317653,
+      "1.0": 11.690229454158827,
+      "2.0": 5.845114727079413,
+      "5.0": 2.338045890831765,
+      "10.0": 1.1690229454158825,
+      "16.0": 0.7306393408849267
+    }
+  },
+  "distance_to_pixel_threshold": [
+    {
+      "diameter_mm": 0.5,
+      "distance_for_1px_m": 0.4870928939232844,
+      "distance_for_2px_m": 0.2435464469616422,
+      "distance_for_3px_m": 0.16236429797442817,
+      "distance_for_4px_m": 0.1217732234808211,
+      "distance_for_8px_m": 0.06088661174041055
+    },
+    {
+      "diameter_mm": 1.0,
+      "distance_for_1px_m": 0.9741857878465688,
+      "distance_for_2px_m": 0.4870928939232844,
+      "distance_for_3px_m": 0.32472859594885634,
+      "distance_for_4px_m": 0.2435464469616422,
+      "distance_for_8px_m": 0.1217732234808211
+    },
+    {
+      "diameter_mm": 2.0,
+      "distance_for_1px_m": 1.9483715756931377,
+      "distance_for_2px_m": 0.9741857878465688,
+      "distance_for_3px_m": 0.6494571918977127,
+      "distance_for_4px_m": 0.4870928939232844,
+      "distance_for_8px_m": 0.2435464469616422
+    },
+    {
+      "diameter_mm": 4.0,
+      "distance_for_1px_m": 3.8967431513862754,
+      "distance_for_2px_m": 1.9483715756931377,
+      "distance_for_3px_m": 1.2989143837954253,
+      "distance_for_4px_m": 0.9741857878465688,
+      "distance_for_8px_m": 0.4870928939232844
+    },
+    {
+      "diameter_mm": 8.0,
+      "distance_for_1px_m": 7.793486302772551,
+      "distance_for_2px_m": 3.8967431513862754,
+      "distance_for_3px_m": 2.5978287675908507,
+      "distance_for_4px_m": 1.9483715756931377,
+      "distance_for_8px_m": 0.9741857878465688
+    },
+    {
+      "diameter_mm": 12.0,
+      "distance_for_1px_m": 11.690229454158827,
+      "distance_for_2px_m": 5.845114727079413,
+      "distance_for_3px_m": 3.896743151386276,
+      "distance_for_4px_m": 2.9225573635397066,
+      "distance_for_8px_m": 1.4612786817698533
+    }
+  ],
+  "uniform_snow_visibility": {
+    "cell_m": 32.0,
+    "particles_per_m3": 2.44140625,
+    "view_cone": [
+      {
+        "range_m": 1.0,
+        "cone_volume_m3": 0.5720184434919268,
+        "expected_uniform_particles": 1.396529403056462
+      },
+      {
+        "range_m": 2.0,
+        "cone_volume_m3": 4.576147547935414,
+        "expected_uniform_particles": 11.172235224451695
+      },
+      {
+        "range_m": 5.0,
+        "cone_volume_m3": 71.50230543649083,
+        "expected_uniform_particles": 174.56617538205768
+      },
+      {
+        "range_m": 10.0,
+        "cone_volume_m3": 572.0184434919266,
+        "expected_uniform_particles": 1396.5294030564614
+      },
+      {
+        "range_m": 16.0,
+        "cone_volume_m3": 2342.987544542932,
+        "expected_uniform_particles": 5720.184434919268
+      }
+    ]
+  },
+  "current_snow_ribbon_px": [
+    {
+      "distance_m": 0.25,
+      "current_width_px": 136.38601029851964,
+      "current_height_px": 311.73945211090205,
+      "physical_4mm_width_1080p_px": 15.586972605545101
+    },
+    {
+      "distance_m": 0.5,
+      "current_width_px": 68.19300514925982,
+      "current_height_px": 155.86972605545103,
+      "physical_4mm_width_1080p_px": 7.793486302772551
+    },
+    {
+      "distance_m": 1.0,
+      "current_width_px": 34.09650257462991,
+      "current_height_px": 77.93486302772551,
+      "physical_4mm_width_1080p_px": 3.8967431513862754
+    },
+    {
+      "distance_m": 2.0,
+      "current_width_px": 17.048251287314955,
+      "current_height_px": 38.967431513862756,
+      "physical_4mm_width_1080p_px": 1.9483715756931377
+    },
+    {
+      "distance_m": 5.0,
+      "current_width_px": 6.819300514925982,
+      "current_height_px": 15.5869726055451,
+      "physical_4mm_width_1080p_px": 0.779348630277255
+    },
+    {
+      "distance_m": 10.0,
+      "current_width_px": 3.409650257462991,
+      "current_height_px": 7.79348630277255,
+      "physical_4mm_width_1080p_px": 0.3896743151386275
+    },
+    {
+      "distance_m": 16.0,
+      "current_width_px": 2.1310314109143693,
+      "current_height_px": 4.8709289392328445,
+      "physical_4mm_width_1080p_px": 0.2435464469616422
+    }
+  ],
+  "motion_angles": {
+    "snow_horizontal_wind_mps": 7.473285756613352,
+    "snow_air_speed_mps": 7.7903786814249285,
+    "snow_slant_from_vertical_deg": 73.59652597005244,
+    "rain_horizontal_wind_mps": 5.923681287847955,
+    "rain_air_speed_mps": 17.53111519556015,
+    "rain_slant_from_vertical_deg": 19.74869565807571
+  },
+  "rainline_1440x900_40deg_reference": {
+    "pixels_per_meter_at_1m": 1236.3648387545802,
+    "note": "Rainline's own capture cameras use varied lenses; this is a reference, not all of them."
+  }
+}

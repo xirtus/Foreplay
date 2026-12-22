@@ -11,7 +11,9 @@ foreplay-ir = { path = "../foreplay-ir" }
 bevy_ecs = { workspace = true }
 bevy_reflect = { workspace = true }
 bevy_math = { workspace = true, features = ["bevy_reflect"] }
+bytemuck = { workspace = true }
 cosmic-text = { workspace = true }
+libm = "0.2.16"
 thiserror = { workspace = true }
 serde = { workspace = true }
 

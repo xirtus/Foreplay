@@ -1,0 +1,2 @@
+bank_receiver_count,wetting_input_steps_120hz,min_bank_transmittance,min_authored_pine_crown_transmittance,isolated_no_spray_ticks_120hz,evaporated_volume_m3,foot_acceleration_scale,dry_foot_speed_mps,wet_foot_speed_mps,walk_input_steps_120hz,walk_start_x_m,walk_start_y_m,walk_start_z_m,standard_local_poi,spawn_above_water
+28,2900,1.000000,0.466317,2863,0.000000610,0.949239,2.475000,2.382361,12,-63.6,1.5717142,50.8,Waterfall Bank,true

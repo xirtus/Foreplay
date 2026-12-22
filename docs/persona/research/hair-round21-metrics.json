@@ -1,0 +1,154 @@
+{
+  "schema": "foreplay.hair-metrics.round21/1",
+  "date": "2026-12-21",
+  "rule": "Player chroma = sqrt(1/r) instead of Studio 1/r (r = sat(mean tint)/0.28); fill unchanged 3*r^0.75 (buns 7.063); wavy chroma 1 unaffected (hash unchanged).",
+  "player": {
+    "wavy": {
+      "no_shadow": {
+        "mean_lab_l": 44.107,
+        "mean_lab_a": 7.7804,
+        "mean_lab_b": 8.0502,
+        "mean_chroma_ab": 13.9441,
+        "luma_p50": 0.148073,
+        "luma_p95": 0.225876,
+        "spec_ratio": 1.525443,
+        "hair_mask_px": 27663,
+        "hairline_arc_covered": 0,
+        "hf_luma_energy": 0.005013647
+      },
+      "h06": {
+        "mean_lab_l": 44.3301,
+        "mean_lab_a": 8.4845,
+        "mean_lab_b": 10.7011,
+        "mean_chroma_ab": 16.5028,
+        "luma_p50": 0.149133,
+        "luma_p95": 0.212417,
+        "spec_ratio": 1.42435,
+        "hair_mask_px": 27640,
+        "hairline_arc_covered": 0,
+        "hf_luma_energy": 0.005039221
+      }
+    },
+    "high": {
+      "no_shadow": {
+        "mean_lab_l": 43.9001,
+        "mean_lab_a": 11.7398,
+        "mean_lab_b": 7.876,
+        "mean_chroma_ab": 14.6015,
+        "luma_p50": 0.146198,
+        "luma_p95": 0.211392,
+        "spec_ratio": 1.445931,
+        "hair_mask_px": 14127,
+        "hairline_arc_covered": 0,
+        "hf_luma_energy": 0.002037401
+      },
+      "h06": {
+        "mean_lab_l": 46.406,
+        "mean_lab_a": 13.0731,
+        "mean_lab_b": 9.6784,
+        "mean_chroma_ab": 16.7188,
+        "luma_p50": 0.160442,
+        "luma_p95": 0.20375,
+        "spec_ratio": 1.269927,
+        "hair_mask_px": 14124,
+        "hairline_arc_covered": 0,
+        "hf_luma_energy": 0.001912143
+      }
+    },
+    "low": {
+      "no_shadow": {
+        "mean_lab_l": 42.7697,
+        "mean_lab_a": 11.6619,
+        "mean_lab_b": 7.6452,
+        "mean_chroma_ab": 14.6117,
+        "luma_p50": 0.139793,
+        "luma_p95": 0.209601,
+        "spec_ratio": 1.49937,
+        "hair_mask_px": 8531,
+        "hairline_arc_covered": 0,
+        "hf_luma_energy": 0.00358955
+      },
+      "h06": {
+        "mean_lab_l": 44.0951,
+        "mean_lab_a": 12.2205,
+        "mean_lab_b": 8.3063,
+        "mean_chroma_ab": 15.3967,
+        "luma_p50": 0.143393,
+        "luma_p95": 0.204744,
+        "spec_ratio": 1.427855,
+        "hair_mask_px": 8529,
+        "hairline_arc_covered": 0,
+        "hf_luma_energy": 0.003246418
+      }
+    }
+  },
+  "player_high_sweep_f7.063": {
+    "0.5": {
+      "mean_lab_l": 46.4298,
+      "mean_lab_a": 12.4847,
+      "mean_lab_b": 8.8172,
+      "mean_chroma_ab": 15.7225,
+      "luma_p50": 0.160359,
+      "luma_p95": 0.20384,
+      "spec_ratio": 1.271143,
+      "hair_mask_px": 14121,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.001918592
+    },
+    "0.75": {
+      "mean_lab_l": 46.3189,
+      "mean_lab_a": 14.6347,
+      "mean_lab_b": 12.3932,
+      "mean_chroma_ab": 19.6919,
+      "luma_p50": 0.159681,
+      "luma_p95": 0.203456,
+      "spec_ratio": 1.274141,
+      "hair_mask_px": 14124,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.00189762
+    },
+    "1.0": {
+      "mean_lab_l": 46.157,
+      "mean_lab_a": 16.5105,
+      "mean_lab_b": 17.0339,
+      "mean_chroma_ab": 24.3994,
+      "luma_p50": 0.157823,
+      "luma_p95": 0.202822,
+      "spec_ratio": 1.28512,
+      "hair_mask_px": 14131,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.00187732
+    }
+  },
+  "player_low_sweep": {
+    "rule_c0.319": {
+      "mean_lab_l": 44.1161,
+      "mean_lab_a": 10.8429,
+      "mean_lab_b": 6.6181,
+      "mean_chroma_ab": 13.2958,
+      "luma_p50": 0.143563,
+      "luma_p95": 0.204917,
+      "spec_ratio": 1.427374,
+      "hair_mask_px": 8523,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.00325371
+    },
+    "c0.5": {
+      "mean_lab_l": 44.1021,
+      "mean_lab_a": 11.8643,
+      "mean_lab_b": 7.8468,
+      "mean_chroma_ab": 14.8347,
+      "luma_p50": 0.143409,
+      "luma_p95": 0.204744,
+      "spec_ratio": 1.427695,
+      "hair_mask_px": 8524,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.0032515
+    }
+  },
+  "hash_checks": {
+    "wavy_player_rule21_equals_round19_h06": true,
+    "player_default_unchanged": true
+  },
+  "board": "fdf27243c9219bc55d2e7b7586febf70a0f72ae87afc76c78f19087e9dfe12f5"
+}

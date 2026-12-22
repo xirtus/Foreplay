@@ -1,0 +1,74 @@
+{
+  "cargo_checks_executed": true,
+  "failed_steps": [],
+  "gpu_caveat": "No GPU, performance or visual gate was executed. This local wrapper never turns the absence of a GPU into a pass; the workflow's gpu-gate-guard job only records skipped-unavailable.",
+  "gpu_checks_executed": false,
+  "gpu_gate_status": "skipped-unavailable",
+  "not_run": [
+    "GitHub Actions (workflow execution, runner provisioning, artifacts)",
+    "branch protection / required-check configuration",
+    "gpu-gate-guard CI job (CI-only availability record; not a GPU measurement)",
+    "foreplay-verifier megawave suite (excluded; see docs/design/continuum-ci-cargo-gates-v1/README.md)"
+  ],
+  "schema": "foreplay.convergence-ci.local-receipt",
+  "schema_version": "1.0.0",
+  "status": "pass",
+  "steps": [
+    {
+      "command": "python3 scripts/verify_rea_evidence_ledger.py",
+      "exit_code": 0,
+      "id": "rea-evidence-ledger",
+      "status": "pass",
+      "summary": "REA evidence ledger: OK (49 claims, 118 sources, 15 unknowns, 6 owners, 9 gates; verified=3; open unknowns=12; skipped gates=2; pin=b59fcc9)"
+    },
+    {
+      "command": "python3 docs/ports/convergence/rea/test_ledger_validator.py",
+      "exit_code": 0,
+      "id": "rea-ledger-validator-self-tests",
+      "status": "pass",
+      "summary": "Ran 16 tests: OK"
+    },
+    {
+      "command": "python3 docs/ports/convergence/rea/gate_wrapper.py --output target/convergence-ci/rea-gate-receipt.json",
+      "exit_code": 0,
+      "id": "rea-ledger-gate-wrapper",
+      "receipt_sha256": "a5a2667a9f6df767cef535ee61df93defbb617410cfaeac421b5486d300e8b2a",
+      "status": "pass",
+      "summary": "deterministic gate receipt written"
+    },
+    {
+      "command": "cargo test -p foreplay-ir --locked",
+      "exit_code": 0,
+      "id": "cargo-foreplay-ir-tests",
+      "status": "pass",
+      "summary": "unit: 61 passed, 0 failed; integration: 4 passed, 0 failed; doc: 0 passed, 0 failed",
+      "test_results": [
+        {
+          "failed": 0,
+          "ignored": 0,
+          "kind": "unit",
+          "passed": 61,
+          "status": "ok"
+        },
+        {
+          "failed": 0,
+          "ignored": 0,
+          "kind": "integration",
+          "passed": 4,
+          "status": "ok"
+        },
+        {
+          "failed": 0,
+          "ignored": 0,
+          "kind": "doc",
+          "passed": 0,
+          "status": "ok"
+        }
+      ]
+    }
+  ],
+  "workflow": ".github/workflows/convergence-gates.yml",
+  "workflow_sha256": "ebfb00ecd6cd137bf9f88b9d1580e33c0e39efed4d30b7ac97ede2decf5ab7cd",
+  "wrapper": "scripts/run_convergence_ci.sh",
+  "wrapper_sha256": "1ae9ed635261c87b4884d45fac968f319f14d23af47cb6351195c8ec956ceea1"
+}

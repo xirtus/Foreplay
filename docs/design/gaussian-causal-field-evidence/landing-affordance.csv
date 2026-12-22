@@ -1,0 +1,8 @@
+case,proposal,verified,covered_sectors,weighted_coverage,local_points,other_branch_points,min_grip,min_bearing_pa,controller_tick,feet_z_m
+reachable,Proposed,landed,9,1.000000,9,0,0.925274,16672001.000000,80,4.773334
+stale-scan,Proposed,missing-support,9,1.000000,9,0,0.925274,16672001.000000,,
+low-clearance,Proposed,capsule-blocked,9,1.000000,9,0,0.925274,16672001.000000,,
+too-far,Proposed,controller-miss,9,1.000000,9,0,0.925274,16672001.000000,190,7.506663
+slush,LowGrip,not-proposed,9,1.000000,9,0,0.113700,121.211884,,
+split-branch,SparseCoverage,not-proposed,3,0.510366,3,6,0.925274,16672001.000000,,
+missing-response,MissingResponse,not-proposed,9,1.000000,9,0,0.925274,16672001.000000,,

@@ -1,0 +1,254 @@
+[foreplay_scene name="ElectricDreamsForestRavine" format=1]
+[feel_spec key="ed.pcg.ditch.clutter_density" value=1.0]
+[feel_spec key="ed.pcg.ditch.cull_z_height_m" value=1.5]
+[feel_spec key="ed.pcg.forest.hero_trees_density" value=0.85]
+[feel_spec key="ed.pcg.forest.clutter_density" value=1.0]
+[feel_spec key="ed.pcg.ground.puddle_coverage" value=0.35]
+[feel_spec key="ed.pcg.fog_cards.density" value=0.65]
+[feel_spec key="ed.substrate.bytes_per_pixel" value=170.0]
+[feel_spec key="ed.substrate.moss_fuzz_amount" value=0.72]
+[feel_spec key="ed.substrate.wetness_clearcoat" value=0.68]
+[feel_spec key="ed.substrate.water_ior" value=1.333]
+[feel_spec key="ed.lumen.reflections_contrast" value=0.75]
+[feel_spec key="ed.lumen.hardware_raytracing" value=1.0]
+[feel_spec key="ed.drone.tilt_iir_speed" value=8.0]
+[feel_spec key="ed.drone.cam_loc_iir_primary" value=4.0]
+[feel_spec key="ed.drone.cam_loc_iir_secondary" value=12.0]
+[feel_spec key="ed.drone.cam_rot_iir_primary" value=4.0]
+[feel_spec key="ed.drone.cam_rot_iir_secondary" value=7.0]
+
+[node id="1:1" name="ElectricDreamsForestRavine" type="Node3D" groups=["world", "pcg", "electric_dreams"]]
+deterministic_seed = 42059
+position = Vec3(0.0, 0.0, 0.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+source_project = "ElectricDreamsSample (Opal / UE 5.9)"
+world_bounds_max_xz = Vec2(640.0, 640.0)
+world_bounds_min_xz = Vec2(-640.0, -640.0)
+
+[node id="2:1" name="OpalHoverDrone" type="CharacterBody3D" parent="1:1" groups=["players", "drone", "hover_drone"]]
+allow_speed_change = true
+constrain_xy_plane = true
+default_speed_index = 2
+look_curve_keys = [[-1.0, -1.0], [-0.6, -0.275], [0.6, 0.275], [1.0, 1.0]]
+movement_curve_keys = [[0.0, 0.0], [0.5, 0.25], [1.0, 1.0]]
+position = Vec3(-18.0, 6.5, 42.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+tilt_enabled = true
+tilt_iir_speed = 8.0
+ue_class = "AHoverDronePawn / BP_OpalHoverDrone"
+
+[node id="3:1" name="OpalDroneCineCamera3D" type="Camera3D" parent="2:1" groups=["cameras", "cine_cam"]]
+ambient_shake_class = "DroneAmbientCameraShake"
+aperture_fstop = 11.0
+auto_focus = true
+current = true
+far = 4000.0
+focal_length_mm = 30.0
+fov = 75.0
+loc_iir_speeds = Vec2(4.0, 12.0)
+near = 0.05
+player_rot_iir_speeds = Vec2(8.0, 12.0)
+position = Vec3(0.0, 0.0, 0.0)
+rot_iir_speeds = Vec2(4.0, 7.0)
+rotation = Quat(-0.08, 0.0, 0.0, 0.9968)
+scale = Vec3(1.0, 1.0, 1.0)
+ue_class = "USPCam_AttachedCamera / CamMode_Drone"
+
+[node id="4:1" name="LumenSubstrateEnvironment" type="WorldEnvironment" parent="1:1" groups=["environment", "lumen", "substrate"]]
+auto_exposure_extend_range = true
+gbuffer_format = 3
+lumen_gi_enabled = true
+lumen_hardware_raytracing = true
+lumen_height_fog = false
+lumen_reflections_contrast = 0.75
+lumen_trace_mesh_sdfs = true
+nanite_max_candidate_clusters = 16777216
+nanite_max_nodes = 10485760
+nanite_max_visible_clusters = 10485760
+nanite_project_enabled = true
+position = Vec3(0.0, 0.0, 0.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+substrate_accurate_srgb = true
+substrate_bytes_per_pixel = 170
+substrate_enabled = true
+tsr_history_sample_count = 32
+vsm_enabled = true
+vsm_max_physical_pages = 1536
+
+[node id="5:1" name="ForestCanopySunLight" type="DirectionalLight3D" parent="4:1" groups=["lights", "sun"]]
+cloud_light_function = ResourcePath("res://lighting/M_SunLightFunction_00")
+light_color = Color(1.0, 0.94, 0.84, 1.0)
+light_energy = 2.4
+position = Vec3(45.0, 120.0, -30.0)
+rotation = Quat(-0.38, 0.29, 0.12, 0.871)
+scale = Vec3(1.0, 1.0, 1.0)
+shadow_enabled = true
+volumetric_cloud_profile = ResourcePath("res://lighting/M_VolumetricCloudProfiles_01")
+
+[node id="6:1" name="RavineDitchSpline" type="Path3D" parent="1:1" groups=["pcg", "spline", "ravine"]]
+closed_loop = false
+control_points = [Vec3(-120.0, 14.0, -85.0), Vec3(-62.0, 9.2, -36.0), Vec3(-14.0, 4.1, 2.0), Vec3(38.0, 1.5, 28.0), Vec3(95.0, 0.4, 74.0), Vec3(155.0, -0.5, 118.0)]
+corridor_core_radius_m = 6.5
+corridor_falloff_radius_m = 14.0
+position = Vec3(0.0, 0.0, 0.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+terrain_carve_profile = "canyon_v_gorge"
+
+[node id="7:1" name="PCGDitchAssemblyGraph" type="Node3D" parent="1:1" groups=["pcg", "pcg_graph", "ditch"]]
+assembly_prefabs = ["ASM_RiverEmbankment_00_PCG", "ASM_RiverEmbankment_01_PCG", "ASM_RiverEmbankment_02_PCG", "ASM_RiverEmbankment_02A_PCG", "ASM_RiverEmbankment_02B_PCG", "ASM_RiverEmbankment_03_PCG", "ASM_RiverEmbankment_04_PCG", "ASM_RiverSurroundingFloor_00_PCG", "ASM_LargeBoulder_01A_PCG", "ASM_Perimeter_Cliff_01_PCG", "ASM_SmallCliff_02_PCG", "ASM_HornBeamJungle_01_PCG", "ASM_HornBeamJungle_02_PCG", "ASM_HornBeamJungle_04_PCG", "ASM_HornBeamJungle_05_PCG", "ASM_FlowerBush_00_PCG"]
+clutter_density_channels = 5
+cull_ground_z_height_m = 1.5
+custom_nodes = ["SG_CopyPointsWithHierarchy", "ApplyHierarchy"]
+decal_material = ResourcePath("res://pcg/decals/MI_Dirt")
+embankment_360_seed = 701
+embankment_seed = 509
+node_count = 391
+position = Vec3(0.0, 0.0, 0.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+source_ue_graph = "/Game/PCG/Graphs/Ditch/PCGDemo_Ditch"
+spline_ref = NodePath("RavineDitchSpline")
+
+[node id="8:1" name="PCGForestBiomeGraph" type="Node3D" parent="1:1" groups=["pcg", "pcg_graph", "forest"]]
+biome_layer_order = ["canopy_trees", "cliff_boulders", "understory_shrubs", "groundcover_ferns", "bank_reeds"]
+clearings_search_distance_m = 18.0
+clearings_spacing_m = 9.5
+cliff_assemblies = ["PL_LargeCliff_01b_PCG", "PL_LargeCliff_01c_PCG", "PL_LargeCliff_02b_PCG", "PL_LargeCliff_02c_PCG", "PL_LargeCliff_02d_PCG", "PL_LargeCliff_02e_PCG", "PL_LargeBoulder_01_PCG", "PL_MediumGround_02_PCG"]
+clutter_density = 1.0
+forest_cliffs_node_count = 175
+forest_node_count = 404
+hero_rocks_per_sqm = 0.08
+hero_trees_per_sqm = 0.12
+hero_trees_scale_range = Vec2(0.85, 1.35)
+mountain_switch_graph = "/Game/PCG/Graphs/Forest/ForestToMountainsSwitch"
+position = Vec3(0.0, 0.0, 0.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+source_ue_graph = "/Game/PCG/Graphs/Forest/PCGDemo_Forest"
+subgraphs = ["DiscardPointsInBumpyAreas", "PCGDemo_ForestCliffs", "PCGDemo_MountainTrees"]
+
+[node id="9:1" name="PCGLargeAssemblyGraph" type="Node3D" parent="1:1" groups=["pcg", "pcg_graph", "assembly"]]
+assembly_prefabs = ["FallenTree_PCG", "EmbankmentRoots_00_PCG", "EmbankmentRoots_01_PCG", "EmbankmentTree_PCG", "Embankment_00_PCG", "Embankment_02_PCG", "Embankment_03_PCG", "HornbeamJungleV1_PCG", "LargeGround_PCG", "RiverEmbankment_02_PCG", "RockLayer2_PCG"]
+enable_cliff = true
+enable_fallen_trees = true
+enable_landslide = true
+fallen_trees_seed = 911
+hierarchy_custom_nodes = ["SG_CopyPointsWithHierarchy", "ApplyHierarchy", "PostCopyPoints-OffsetIndices", "Passthrough"]
+large_assembly_node_count = 242
+max_hierarchy_depth = 4
+plants_scale_range = Vec2(0.75, 1.3)
+position = Vec3(0.0, 0.0, 0.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+small_assembly_node_count = 8
+source_ue_graph = "/Game/PCG/Graphs/LargeAssembly/LargeAssemblyGraph"
+
+[node id="10:1" name="PCGGroundAndPuddlesGraph" type="Node3D" parent="1:1" groups=["pcg", "pcg_graph", "ground", "water"]]
+ground_assemblies = ["Asmbl_RiverbedRocks_00_PCG", "PCG_GroundBump_01_PCG", "PL_DriedRapid_01_PCG", "PL_MediumRiverbedEmbankment_01_PCG"]
+ground_node_count = 230
+leakage_decal = ResourcePath("res://pcg/decals/MI_Leakage_8k")
+position = Vec3(0.0, 0.0, 0.0)
+puddle_material = ResourcePath("res://pcg/materials/M_MudPuddle_01_PCG")
+rock_blueprints = ["Rock_A_BP", "Rock_B_BP", "Rock_D_BP"]
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+source_ue_graph = "/Game/PCG/Graphs/Ground/PCGDemo_Ground"
+water_plane_mesh = ResourcePath("res://pcg/meshes/SM_WaterPlane_01")
+
+[node id="11:1" name="PCGBackgroundVistasGraph" type="Node3D" parent="1:1" groups=["pcg", "pcg_graph", "background"]]
+background_assemblies = ["Asmbl_BG_Hoodoo_01b_SmartAsset_PCG", "Asmbl_BG_Hoodoo_02b_SmartAsset_PCG", "Asmbl_BG_Mountain_01b_SmartAsset_PCG", "PL_Vista_Cliff_01c_PCG", "VistaCliffs_01_PCG"]
+background_node_count = 68
+global_max_range_m = 2500.0
+global_world_scale = 1.0
+lookat_custom_node = "/Game/PCG/Assets/PCGCustomNodes/LookAt"
+placement_subgraph_node_count = 86
+position = Vec3(0.0, 0.0, 0.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+source_ue_graph = "/Game/PCG/Graphs/Forest/PCGDemo_Background"
+variants_subgraph_node_count = 49
+
+[node id="12:1" name="PCGFogCardsEmitter" type="Node3D" parent="1:1" groups=["pcg", "fx", "fog"]]
+affect_distance_field_lighting = false
+affect_dynamic_indirect_lighting = false
+blend_mode = "TranslucentColoredTransmittance"
+fog_cards_node_count = 53
+lookat_2d_enabled = true
+mist_card_material = ResourcePath("res://fx/materials/MI_MistCard_RGBTiling")
+mist_card_mesh = ResourcePath("res://fx/meshes/SM_MistCard_v2")
+position = Vec3(0.0, 3.2, 12.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+source_ue_graph = "/Game/PCG/Graphs/FX/PCGDemo_FogCards"
+
+[node id="13:1" name="SubstrateWetMossCliffMaterial" type="Node3D" parent="1:1" groups=["substrate", "material", "wet_rock"]]
+base_rock_color = Color(0.16, 0.15, 0.13, 1.0)
+base_rock_roughness = 0.72
+clearcoat_ior = 1.333
+clearcoat_roughness = 0.04
+clearcoat_thickness = 0.18
+dfao_moss_contrast = 1.4
+moss_fuzz_color = Color(0.14, 0.28, 0.09, 1.0)
+moss_fuzz_roughness = 0.85
+physical_surface = "SolidRock"
+position = Vec3(0.0, 0.0, 0.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+source_ue_material = "/Game/Custom/CustomMaterials/Materials/Master_Materials/M_MS_Default_Material_VT_DynamicLayering"
+substrate_operator = "VerticalLayer(HorizontalMix(SheenFuzzSlab, ClearCoatSlab), StandardDfgPbr)"
+
+[node id="14:1" name="SubstratePuddleWaterSurface" type="StaticBody3D" parent="1:1" groups=["water", "substrate", "single_layer_water"]]
+color = Color(0.18, 0.24, 0.19, 0.92)
+ior = 1.333
+physical_surface = "WaterShallow"
+position = Vec3(14.0, 0.05, 18.0)
+ripple_flatness = 0.35
+ripple_speed = 0.65
+ripple_tiling = 3.2
+roughness = 0.025
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+size = Vec3(26.0, 0.12, 18.0)
+source_ue_material = "/Game/Effects/Environments/PuddleMaterial/M_PuddleWater"
+substrate_operator = "VerticalLayer(ClearCoatSlab, RoughRefractionGlass)"
+water_depth_prepass = true
+water_vsm_filtering = true
+
+[node id="15:1" name="SubstrateFoliageCanopyMaterial" type="Node3D" parent="1:1" groups=["foliage", "substrate", "wind"]]
+cuticle_roughness = 0.36
+dermis_mfp_mm = Vec3(1.8, 3.2, 0.9)
+leaf_base_color = Color(0.11, 0.24, 0.08, 1.0)
+lobe_mix = 0.45
+position = Vec3(0.0, 0.0, 0.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+simple_wind_enabled = true
+source_ue_material = "/Game/Custom/CustomMaterials/Materials/Master_Materials/Custom_MS_Master/M_MS_Foliage_Overwrite/M_MS_CustomFoliage"
+substrate_operator = "VerticalLayer(StandardDfgPbr, DualLobeSkinSss)"
+translucency_strength = 0.65
+
+[node id="16:1" name="SoundscapeAudioDirector" type="Node3D" parent="1:1" groups=["audio", "soundscape"]]
+base_control_bus_mix = "CBM_BaseMix"
+live_control_bus_mix = "CBM_LiveMix"
+palettes = ["amb_ss_palette_cave", "amb_ss_palette_foliage", "amb_ss_palette_insects", "amb_ss_palette_water", "amb_ss_palette_wildlife_close", "amb_ss_palette_wildlife_far", "amb_ss_palette_wildlife_distant"]
+position = Vec3(0.0, 0.0, 0.0)
+rotation = Quat(0.0, 0.0, 0.0, 1.0)
+scale = Vec3(1.0, 1.0, 1.0)
+soundscape_tags = ["Soundscape.Cave", "Soundscape.Grotto", "Soundscape.OpenAir", "Soundscape.RiverbedCanopyDense", "Soundscape.RiverbedCanopyLight", "Soundscape.TrenchCanopyDense", "Soundscape.TrenchCanopyLight"]
+ue_subsystem = "UEDSMixManagerSubsystem"
+
+[connection signal="spline_updated" from="6:1" to="7:1" method="_on_ravine_spline_updated"]
+
+[connection signal="ditch_bounds_ready" from="7:1" to="8:1" method="_on_ditch_exclusion_ready"]
+
+[connection signal="forest_points_ready" from="8:1" to="9:1" method="_on_forest_points_ready"]
+
+[connection signal="assembly_bounds_ready" from="9:1" to="10:1" method="_on_assembly_cull_ground"]
+
+[connection signal="drone_moved" from="2:1" to="3:1" method="_on_drone_camera_follow"]
+
+[connection signal="drone_moved" from="2:1" to="16:1" method="_on_soundscape_zone_evaluated"]

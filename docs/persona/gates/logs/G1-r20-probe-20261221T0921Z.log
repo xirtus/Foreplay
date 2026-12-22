@@ -1,0 +1,14 @@
+RUN G1-r20-probe-20261221T0921Z
+START 2026-12-21T09:21:07Z
+CMD cargo test --locked -q -p super-persona --test g1_import_probe -- --nocapture
+
+running 3 tests
+..test save_reopen_in_fresh_process_preserves_project_bytes has been running for over 60 seconds
+.
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 136.49s
+
+real 144.51
+user 119.94
+sys 4.43
+EXIT 0
+END 2026-12-21T09:23:31Z

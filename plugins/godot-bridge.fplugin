@@ -1,0 +1,27 @@
+{
+  "id": "godot-bridge",
+  "name": "Godot bridge",
+  "category": "tools",
+  "summary": "GDScript parser, GDExtension, .tscn/.tres codecs and port host for Godot projects.",
+  "status": "shipping",
+  "crate": "foreplay-gdscript",
+  "paths": [
+    "crates/foreplay-gdscript",
+    "crates/foreplay-gdext",
+    "crates/foreplay-porthost",
+    "crates/foreplay-script"
+  ],
+  "entry": [
+    "GdExportVar"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "tools"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

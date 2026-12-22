@@ -109,7 +109,11 @@ impl PolyMesh {
         let mut normal = Vec3::ZERO;
         for i in 0..n {
             let i_next = (i + 1) % n;
-            let vi = self.positions.get(face.verts[i] as usize).copied().unwrap_or(Vec3::ZERO);
+            let vi = self
+                .positions
+                .get(face.verts[i] as usize)
+                .copied()
+                .unwrap_or(Vec3::ZERO);
             let vj = self
                 .positions
                 .get(face.verts[i_next] as usize)
@@ -289,7 +293,8 @@ impl PolyMesh {
                 out.positions.extend_from_slice(&[p0, p1, p2]);
                 out.normals.extend_from_slice(&[n0, n1, n2]);
                 out.uvs.extend_from_slice(&[uv0, uv1, uv2]);
-                out.indices.extend_from_slice(&[base_idx, base_idx + 1, base_idx + 2]);
+                out.indices
+                    .extend_from_slice(&[base_idx, base_idx + 1, base_idx + 2]);
                 out.material_slots.extend_from_slice(&[
                     face.material_slot,
                     face.material_slot,
@@ -315,7 +320,11 @@ impl PolyMesh {
         }
 
         // Project 3D points onto 2D plane perpendicular to normal
-        let up = if normal.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
+        let up = if normal.y.abs() > 0.99 {
+            Vec3::Z
+        } else {
+            Vec3::Y
+        };
         let u_axis = normal.cross(up).normalize_or_zero();
         let v_axis = normal.cross(u_axis).normalize_or_zero();
 
@@ -469,8 +478,16 @@ impl HalfEdgeMesh {
             let mut area = 0.0;
             for i in 0..n {
                 let next = (i + 1) % n;
-                let v0 = mesh.positions.get(face.verts[i] as usize).copied().unwrap_or(Vec3::ZERO);
-                let v1 = mesh.positions.get(face.verts[next] as usize).copied().unwrap_or(Vec3::ZERO);
+                let v0 = mesh
+                    .positions
+                    .get(face.verts[i] as usize)
+                    .copied()
+                    .unwrap_or(Vec3::ZERO);
+                let v1 = mesh
+                    .positions
+                    .get(face.verts[next] as usize)
+                    .copied()
+                    .unwrap_or(Vec3::ZERO);
                 let cross = (v0 - center).cross(v1 - center);
                 area += 0.5 * cross.length();
             }
@@ -596,7 +613,11 @@ impl HalfEdgeMesh {
                 let c = if e[0] < e[1] { e } else { [e[1], e[0]] };
                 if c == curr_edge {
                     let opp = [quad[(i + 2) % 4], quad[(i + 3) % 4]];
-                    opp_edge = Some(if opp[0] < opp[1] { opp } else { [opp[1], opp[0]] });
+                    opp_edge = Some(if opp[0] < opp[1] {
+                        opp
+                    } else {
+                        [opp[1], opp[0]]
+                    });
                     break;
                 }
             }

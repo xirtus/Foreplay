@@ -1,0 +1,92 @@
+{
+  "format_version": 1,
+  "asset_id": "continuum.ember_shell.runtime_100k.v1",
+  "source_revision": "continuum-100k-runtime-v1",
+  "seed": 1337,
+  "units": {
+    "length": "m",
+    "time": "s"
+  },
+  "owner": "continuum",
+  "fallback": "cpu_reference",
+  "capabilities": [
+    "compute_shader",
+    "storage_buffer_read_write",
+    "resident_particles_v1",
+    "trail_ribbon_meshes_v1",
+    "cpu_reference_simulation"
+  ],
+  "particle_count": 100000,
+  "dt_seconds": 0.016666668,
+  "trail_capacity": 8,
+  "ribbon": {
+    "sections": 6,
+    "size_m": 0.06
+  },
+  "emitter": {
+    "shape": "sphere_shell",
+    "center_m": [
+      0.0,
+      0.2,
+      0.0
+    ],
+    "shell_radius_m": 0.85,
+    "shell_jitter": 0.12,
+    "radial_speed_mps": [
+      0.1,
+      0.55
+    ],
+    "tangential_speed_mps": [
+      0.05,
+      0.4
+    ],
+    "lifetime_s": [
+      0.12,
+      0.65
+    ],
+    "radius_m": [
+      0.14,
+      0.22
+    ],
+    "color_linear": [
+      0.11,
+      0.05,
+      0.012
+    ],
+    "color_jitter": 0.2,
+    "emit_trail": true
+  },
+  "dynamics": {
+    "gravity_mps2": [
+      0.0,
+      -0.45,
+      0.0
+    ],
+    "drag_per_second": 0.12,
+    "curl_amplitude_mps2": 0.0,
+    "curl_frequency_rad_per_m": 0.65,
+    "floor_y_m": 0.0,
+    "bounce_restitution": 0.45,
+    "bounce_friction": 0.25,
+    "water_surface_y_m": -1000.0,
+    "water_flow_xz_mps": [
+      0.0,
+      0.0
+    ],
+    "water_splash_boost_mps": 0.55,
+    "sdf_sphere_center_m": [
+      0.0,
+      -1000.0,
+      0.0
+    ],
+    "sdf_sphere_radius_m": 0.0,
+    "vertices_per_particle": 6
+  },
+  "budget": {
+    "particle_cap": 100000,
+    "trail_capacity": 8,
+    "tier": "target_100k_60hz",
+    "max_state_bytes": null,
+    "target_frame_time_ms": 16.666668
+  }
+}

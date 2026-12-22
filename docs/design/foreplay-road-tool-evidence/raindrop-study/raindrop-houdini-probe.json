@@ -1,0 +1,390 @@
+{
+  "inputs": {
+    "width_px": 1440,
+    "height_px": 900,
+    "vertical_fov_deg": 58.0,
+    "focal_px": 811.82,
+    "water_density_kg_m3": 1000.0,
+    "water_surface_tension_n_m": 0.072,
+    "water_dynamic_viscosity_pa_s": 0.001,
+    "water_ior": 1.333,
+    "rain_min_mm": 0.5,
+    "rain_max_mm": 5.0,
+    "rain_lambda_per_mm": 2.2,
+    "max_rain_particles": 48000,
+    "rain_extent_m": 36.0,
+    "shutter_s": 0.020833333333333332,
+    "capture_vertical_fov_deg": 53.0
+  },
+  "terminal_speed_and_impact": [
+    {
+      "diameter_mm": 0.5,
+      "terminal_speed_mps": 2.02,
+      "reynolds": 1010,
+      "weber": 28.3,
+      "ohnesorge": 0.0053,
+      "k_yarin_we_oh_minus_0_4": 231,
+      "k_josserand_we_sqrt_re": 900
+    },
+    {
+      "diameter_mm": 1.0,
+      "terminal_speed_mps": 4.0,
+      "reynolds": 3997,
+      "weber": 221.9,
+      "ohnesorge": 0.0037,
+      "k_yarin_we_oh_minus_0_4": 2078,
+      "k_josserand_we_sqrt_re": 14030
+    },
+    {
+      "diameter_mm": 2.0,
+      "terminal_speed_mps": 6.55,
+      "reynolds": 13095,
+      "weber": 1190.9,
+      "ohnesorge": 0.0026,
+      "k_yarin_we_oh_minus_0_4": 12810,
+      "k_josserand_we_sqrt_re": 136281
+    },
+    {
+      "diameter_mm": 3.0,
+      "terminal_speed_mps": 7.95,
+      "reynolds": 23842,
+      "weber": 2631.7,
+      "ohnesorge": 0.0022,
+      "k_yarin_we_oh_minus_0_4": 30700,
+      "k_josserand_we_sqrt_re": 406364
+    },
+    {
+      "diameter_mm": 4.0,
+      "terminal_speed_mps": 8.72,
+      "reynolds": 34862,
+      "weber": 4220.1,
+      "ohnesorge": 0.0019,
+      "k_yarin_we_oh_minus_0_4": 52144,
+      "k_josserand_we_sqrt_re": 787955
+    },
+    {
+      "diameter_mm": 5.0,
+      "terminal_speed_mps": 9.14,
+      "reynolds": 45686,
+      "weber": 5797.8,
+      "ohnesorge": 0.0017,
+      "k_yarin_we_oh_minus_0_4": 74907,
+      "k_josserand_we_sqrt_re": 1239237
+    }
+  ],
+  "projected_diameter": [
+    {
+      "diameter_mm": 1.0,
+      "projected_px": {
+        "0.3": 2.71,
+        "0.5": 1.62,
+        "1.0": 0.81,
+        "2.0": 0.41,
+        "4.0": 0.2,
+        "10.0": 0.08
+      }
+    },
+    {
+      "diameter_mm": 2.0,
+      "projected_px": {
+        "0.3": 5.41,
+        "0.5": 3.25,
+        "1.0": 1.62,
+        "2.0": 0.81,
+        "4.0": 0.41,
+        "10.0": 0.16
+      }
+    },
+    {
+      "diameter_mm": 4.0,
+      "projected_px": {
+        "0.3": 10.82,
+        "0.5": 6.49,
+        "1.0": 3.25,
+        "2.0": 1.62,
+        "4.0": 0.81,
+        "10.0": 0.32
+      }
+    }
+  ],
+  "motion_smear_vs_lens_diameter": [
+    {
+      "diameter_mm": 1.0,
+      "distance_m": 0.3,
+      "terminal_speed_mps": 4.0,
+      "projected_diameter_px": 2.71,
+      "smear_px_at_default_shutter": 225.4,
+      "smear_ratio_to_diameter_at_default_shutter": 83.3,
+      "shutter_s_for_one_diameter_smear": 0.00025,
+      "one_over_shutter_s_for_one_diameter_smear": 3997.2,
+      "smear_px_at_1_1000s": 10.8
+    },
+    {
+      "diameter_mm": 1.0,
+      "distance_m": 0.5,
+      "terminal_speed_mps": 4.0,
+      "projected_diameter_px": 1.62,
+      "smear_px_at_default_shutter": 135.2,
+      "smear_ratio_to_diameter_at_default_shutter": 83.3,
+      "shutter_s_for_one_diameter_smear": 0.00025,
+      "one_over_shutter_s_for_one_diameter_smear": 3997.2,
+      "smear_px_at_1_1000s": 6.5
+    },
+    {
+      "diameter_mm": 1.0,
+      "distance_m": 1.0,
+      "terminal_speed_mps": 4.0,
+      "projected_diameter_px": 0.81,
+      "smear_px_at_default_shutter": 67.6,
+      "smear_ratio_to_diameter_at_default_shutter": 83.3,
+      "shutter_s_for_one_diameter_smear": 0.00025,
+      "one_over_shutter_s_for_one_diameter_smear": 3997.2,
+      "smear_px_at_1_1000s": 3.2
+    },
+    {
+      "diameter_mm": 1.0,
+      "distance_m": 2.0,
+      "terminal_speed_mps": 4.0,
+      "projected_diameter_px": 0.41,
+      "smear_px_at_default_shutter": 33.8,
+      "smear_ratio_to_diameter_at_default_shutter": 83.3,
+      "shutter_s_for_one_diameter_smear": 0.00025,
+      "one_over_shutter_s_for_one_diameter_smear": 3997.2,
+      "smear_px_at_1_1000s": 1.6
+    },
+    {
+      "diameter_mm": 2.0,
+      "distance_m": 0.3,
+      "terminal_speed_mps": 6.55,
+      "projected_diameter_px": 5.41,
+      "smear_px_at_default_shutter": 369.1,
+      "smear_ratio_to_diameter_at_default_shutter": 68.2,
+      "shutter_s_for_one_diameter_smear": 0.000305,
+      "one_over_shutter_s_for_one_diameter_smear": 3273.8,
+      "smear_px_at_1_1000s": 17.7
+    },
+    {
+      "diameter_mm": 2.0,
+      "distance_m": 0.5,
+      "terminal_speed_mps": 6.55,
+      "projected_diameter_px": 3.25,
+      "smear_px_at_default_shutter": 221.5,
+      "smear_ratio_to_diameter_at_default_shutter": 68.2,
+      "shutter_s_for_one_diameter_smear": 0.000305,
+      "one_over_shutter_s_for_one_diameter_smear": 3273.8,
+      "smear_px_at_1_1000s": 10.6
+    },
+    {
+      "diameter_mm": 2.0,
+      "distance_m": 1.0,
+      "terminal_speed_mps": 6.55,
+      "projected_diameter_px": 1.62,
+      "smear_px_at_default_shutter": 110.7,
+      "smear_ratio_to_diameter_at_default_shutter": 68.2,
+      "shutter_s_for_one_diameter_smear": 0.000305,
+      "one_over_shutter_s_for_one_diameter_smear": 3273.8,
+      "smear_px_at_1_1000s": 5.3
+    },
+    {
+      "diameter_mm": 2.0,
+      "distance_m": 2.0,
+      "terminal_speed_mps": 6.55,
+      "projected_diameter_px": 0.81,
+      "smear_px_at_default_shutter": 55.4,
+      "smear_ratio_to_diameter_at_default_shutter": 68.2,
+      "shutter_s_for_one_diameter_smear": 0.000305,
+      "one_over_shutter_s_for_one_diameter_smear": 3273.8,
+      "smear_px_at_1_1000s": 2.7
+    },
+    {
+      "diameter_mm": 4.0,
+      "distance_m": 0.3,
+      "terminal_speed_mps": 8.72,
+      "projected_diameter_px": 10.82,
+      "smear_px_at_default_shutter": 491.4,
+      "smear_ratio_to_diameter_at_default_shutter": 45.4,
+      "shutter_s_for_one_diameter_smear": 0.000459,
+      "one_over_shutter_s_for_one_diameter_smear": 2178.9,
+      "smear_px_at_1_1000s": 23.6
+    },
+    {
+      "diameter_mm": 4.0,
+      "distance_m": 0.5,
+      "terminal_speed_mps": 8.72,
+      "projected_diameter_px": 6.49,
+      "smear_px_at_default_shutter": 294.8,
+      "smear_ratio_to_diameter_at_default_shutter": 45.4,
+      "shutter_s_for_one_diameter_smear": 0.000459,
+      "one_over_shutter_s_for_one_diameter_smear": 2178.9,
+      "smear_px_at_1_1000s": 14.2
+    },
+    {
+      "diameter_mm": 4.0,
+      "distance_m": 1.0,
+      "terminal_speed_mps": 8.72,
+      "projected_diameter_px": 3.25,
+      "smear_px_at_default_shutter": 147.4,
+      "smear_ratio_to_diameter_at_default_shutter": 45.4,
+      "shutter_s_for_one_diameter_smear": 0.000459,
+      "one_over_shutter_s_for_one_diameter_smear": 2178.9,
+      "smear_px_at_1_1000s": 7.1
+    },
+    {
+      "diameter_mm": 4.0,
+      "distance_m": 2.0,
+      "terminal_speed_mps": 8.72,
+      "projected_diameter_px": 1.62,
+      "smear_px_at_default_shutter": 73.7,
+      "smear_ratio_to_diameter_at_default_shutter": 45.4,
+      "shutter_s_for_one_diameter_smear": 0.000459,
+      "one_over_shutter_s_for_one_diameter_smear": 2178.9,
+      "smear_px_at_1_1000s": 3.5
+    }
+  ],
+  "capture_fov_53_reference": {
+    "vertical_fov_deg": 53.0,
+    "focal_px": 902.6,
+    "projected_diameter_px": {
+      "1.0": {
+        "0.25": 3.61,
+        "0.3": 3.01,
+        "0.5": 1.81,
+        "1.0": 0.9,
+        "2.0": 0.45
+      },
+      "2.0": {
+        "0.25": 7.22,
+        "0.3": 6.02,
+        "0.5": 3.61,
+        "1.0": 1.81,
+        "2.0": 0.9
+      },
+      "4.0": {
+        "0.25": 14.44,
+        "0.3": 12.03,
+        "0.5": 7.22,
+        "1.0": 3.61,
+        "2.0": 1.81
+      }
+    },
+    "lens_tier_at_three_px_threshold": [
+      {
+        "distance_m": 0.3,
+        "three_px_diameter_mm": 1.0,
+        "fraction_of_drops_resolved": 0.33492
+      },
+      {
+        "distance_m": 0.5,
+        "three_px_diameter_mm": 1.66,
+        "fraction_of_drops_resolved": 0.07755
+      },
+      {
+        "distance_m": 1.0,
+        "three_px_diameter_mm": 3.32,
+        "fraction_of_drops_resolved": 0.00195
+      },
+      {
+        "distance_m": 2.0,
+        "three_px_diameter_mm": 6.65,
+        "fraction_of_drops_resolved": 0.0
+      }
+    ],
+    "frustum_volume_m3": {
+      "0_3_to_2_0_m": 2.114,
+      "0_3_to_1_0_m": 0.258
+    },
+    "expected_drops_0_3_to_2_0m_at_0_92": 2.0,
+    "expected_drops_0_3_to_1_0m_at_0_92": 0.24,
+    "four_mm_at_0_5m_smear_px_at_default_shutter": 327.8,
+    "four_mm_at_0_5m_smear_px_at_1_1000s": 15.7
+  },
+  "spherical_lens_mapping": [
+    {
+      "normalized_impact_parameter": 0.0,
+      "environment_ray_angle_deg": -0.0
+    },
+    {
+      "normalized_impact_parameter": 0.1,
+      "environment_ray_angle_deg": 2.87
+    },
+    {
+      "normalized_impact_parameter": 0.2,
+      "environment_ray_angle_deg": 5.82
+    },
+    {
+      "normalized_impact_parameter": 0.4,
+      "environment_ray_angle_deg": 12.23
+    },
+    {
+      "normalized_impact_parameter": 0.6,
+      "environment_ray_angle_deg": 20.24
+    },
+    {
+      "normalized_impact_parameter": 0.8,
+      "environment_ray_angle_deg": 32.5
+    },
+    {
+      "normalized_impact_parameter": 0.9,
+      "environment_ray_angle_deg": 43.38
+    },
+    {
+      "normalized_impact_parameter": 0.95,
+      "environment_ray_angle_deg": 52.7
+    },
+    {
+      "normalized_impact_parameter": 0.99,
+      "environment_ray_angle_deg": 67.86
+    },
+    {
+      "normalized_impact_parameter": 0.999,
+      "environment_ray_angle_deg": 77.79
+    }
+  ],
+  "paraxial_ball_lens_efl_mm": {
+    "1.0": 1.0,
+    "2.0": 2.0,
+    "4.0": 4.0
+  },
+  "lens_tier_at_three_px_threshold": [
+    {
+      "distance_m": 0.3,
+      "three_px_diameter_mm": 1.11,
+      "fraction_of_drops_resolved": 0.26208
+    },
+    {
+      "distance_m": 0.5,
+      "three_px_diameter_mm": 1.85,
+      "fraction_of_drops_resolved": 0.05152
+    },
+    {
+      "distance_m": 1.0,
+      "three_px_diameter_mm": 3.7,
+      "fraction_of_drops_resolved": 0.00083
+    },
+    {
+      "distance_m": 2.0,
+      "three_px_diameter_mm": 7.39,
+      "fraction_of_drops_resolved": 0.0
+    }
+  ],
+  "frustum_volume_m3": {
+    "0_3_to_2_0_m": 2.613,
+    "0_3_to_1_0_m": 0.319
+  },
+  "uniform_rain_density_and_candidates": {
+    "density_at_full_capacity_per_m3": 1.029,
+    "density_at_0_92_intensity_per_m3": 0.947,
+    "expected_drops_0_3_to_2_0m_at_0_92": 2.47,
+    "expected_drops_0_3_to_1_0m_at_0_92": 0.3,
+    "near_lod_example_population": 512,
+    "near_lod_example_density_in_0_3_to_2_0m": 195.9,
+    "near_lod_bias_vs_physical_density": 207.0
+  },
+  "notes": [
+    "Speed/impact numbers are calculations from the live Atlas/Gunn-Kinzer fit, not measurements.",
+    "K values are engineering regime guides; reviewed thresholds and film/roughness conditions vary.",
+    "The spherical mapping is an exact Snell trace of a smooth sphere in air, not a screen-space shader.",
+    "The 512 near-lens candidates are an illustrative LOD population, not a weather concentration.",
+    "No lens tier, splash simulation, or fluid solve exists yet; this is a design probe."
+  ]
+}

@@ -1,0 +1,572 @@
+{
+  "adapter": {
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "alive_series": [
+    100000,
+    100000,
+    100000,
+    100000,
+    100000,
+    100000,
+    100000,
+    97547,
+    94358,
+    91218,
+    88146,
+    85049,
+    81913,
+    78817,
+    75600,
+    72389,
+    69344,
+    66323,
+    63148,
+    60018,
+    56937,
+    53842,
+    50705,
+    47420
+  ],
+  "alive_series_per_round_equal": true,
+  "all_command_buffers_completed": true,
+  "board_item": "Wave M G4o — C-02 particle-step optimization / native per-CB sub-pass profile",
+  "bundle_ms": {
+    "max": 5.63104,
+    "mean": 3.310498,
+    "min": 2.981791,
+    "n": 24,
+    "p50": 3.227251,
+    "p95": 3.372834
+  },
+  "bundle_samples_ms": [
+    5.631039850413799,
+    3.290042281150818,
+    3.3336253836750984,
+    3.2921256497502327,
+    3.3229170367121696,
+    3.265458159148693,
+    3.2166652381420135,
+    3.358125686645508,
+    3.2541677355766296,
+    3.2557090744376183,
+    3.227250650525093,
+    3.28254047781229,
+    3.37283406406641,
+    3.2609589397907257,
+    3.188583068549633,
+    3.1384993344545364,
+    3.1224163249135017,
+    3.1009577214717865,
+    3.2172920182347298,
+    3.0595818534493446,
+    3.191208466887474,
+    3.0423756688833237,
+    2.9817912727594376,
+    3.0457917600870132
+  ],
+  "by_label_ms": {
+    "(wgpu internal) PendingWrites": {
+      "max": 0.010375,
+      "mean": 0.006493,
+      "min": 0.006166,
+      "n": 23,
+      "p50": 0.006292,
+      "p95": 0.006542
+    },
+    "(wgpu internal) Pre Pass": {
+      "max": 0.000084,
+      "mean": 0.00002,
+      "min": 0.0,
+      "n": 144,
+      "p50": 0.0,
+      "p95": 0.000084
+    },
+    "(wgpu internal) Signal": {
+      "max": 2.688333,
+      "mean": 2.570066,
+      "min": 2.397875,
+      "n": 24,
+      "p50": 2.577417,
+      "p95": 2.673625
+    },
+    "(wgpu internal) Transit": {
+      "max": 2.182792,
+      "mean": 0.090984,
+      "min": 0.0,
+      "n": 24,
+      "p50": 0.000041,
+      "p95": 0.000084
+    },
+    "cs_compact_block_counts_pass": {
+      "max": 2.404874,
+      "mean": 1.794736,
+      "min": 0.177249,
+      "n": 24,
+      "p50": 1.947917,
+      "p95": 2.309083
+    },
+    "cs_compact_scan_blocks_pass": {
+      "max": 1.00525,
+      "mean": 0.64283,
+      "min": 0.1265,
+      "n": 24,
+      "p50": 0.6695,
+      "p95": 0.928125
+    },
+    "cs_compact_scatter_pass": {
+      "max": 2.332666,
+      "mean": 0.380561,
+      "min": 0.283541,
+      "n": 24,
+      "p50": 0.29225,
+      "p95": 0.352126
+    },
+    "cs_consume_sub_emitters_pass": {
+      "max": 0.115959,
+      "mean": 0.109582,
+      "min": 0.086291,
+      "n": 24,
+      "p50": 0.110417,
+      "p95": 0.111958
+    },
+    "cs_particles_step_pass": {
+      "max": 0.20775,
+      "mean": 0.177045,
+      "min": 0.151,
+      "n": 24,
+      "p50": 0.178958,
+      "p95": 0.192334
+    }
+  },
+  "date": "2026-12-22",
+  "first_step_label_order": [
+    "cs_particles_step_pass",
+    "(wgpu internal) Pre Pass",
+    "cs_consume_sub_emitters_pass",
+    "cs_compact_block_counts_pass",
+    "cs_compact_scan_blocks_pass",
+    "cs_compact_scatter_pass",
+    "(wgpu internal) Signal",
+    "(wgpu internal) Transit"
+  ],
+  "hardware_accelerated": true,
+  "hook_installed": {
+    "hooked_selectors": [
+      "-[MTLCommandQueue commandBuffer]",
+      "-[MTLCommandQueue commandBufferWithUnretainedReferences]"
+    ],
+    "queue_class": "AGXG17GFamilyCommandQueue"
+  },
+  "label_share_percent_of_bundle_p50": {
+    "cs_build_trail_geometry_pass": 0.0,
+    "cs_compact_block_counts_pass": 60.358398,
+    "cs_compact_scan_blocks_pass": 20.74521,
+    "cs_compact_scatter_pass": 9.055695,
+    "cs_consume_sub_emitters_pass": 3.421395,
+    "cs_particles_step_pass": 5.545215,
+    "cs_reset_sub_step_counters_pass": 0.0
+  },
+  "limitations": [
+    "GPU command-buffer windows of the particle-step submit only (no surface overlay / tonemap / presentation); not a frame claim.",
+    "Per-buffer windows can overlap in GPU time when wgpu splits a submit across command buffers; the bundle figure is the union of all CB windows and equals the exact-production particle_step stage definition.",
+    "The harness calls step_resident directly with the exact producer frame_input; the full PlayerRuntime gate is continuum_c02_exact_timing_proof.",
+    "The per-step alive readback is verification-only and is drained before the next timed window."
+  ],
+  "method": "native MTLCommandBuffer.GPUStartTime..GPUEndTime via continuum_metal_timing interposition; one wgpu command buffer per compute pass, attributed by wgpu label",
+  "missing_expected_label_step_counts": {
+    "cs_build_trail_geometry_pass": 24,
+    "cs_reset_sub_step_counters_pass": 24
+  },
+  "recipe": {
+    "dt_seconds": 0.016666666666666666,
+    "particle_count": 100000,
+    "path": "docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+    "render_radius_scale": 0.16,
+    "ribbon_sections": 6,
+    "seed": 1337,
+    "sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+    "trail_capacity": 8
+  },
+  "rounds": 1,
+  "rounds_out": [
+    {
+      "alive_first": 100000,
+      "alive_last": 47420,
+      "bundle_p50_ms": 3.227251,
+      "bundle_p95_ms": 3.372834,
+      "round": 0,
+      "steps": 24
+    }
+  ],
+  "schema": "continuum.c02-sim-native-subpass-receipt/v1",
+  "status": "pass",
+  "step1_label_counts": {
+    "(wgpu internal) Pre Pass": 6,
+    "(wgpu internal) Signal": 1,
+    "(wgpu internal) Transit": 1,
+    "cs_compact_block_counts_pass": 1,
+    "cs_compact_scan_blocks_pass": 1,
+    "cs_compact_scatter_pass": 1,
+    "cs_consume_sub_emitters_pass": 1,
+    "cs_particles_step_pass": 1
+  },
+  "steps_per_round": 24,
+  "total_samples": 24,
+  "window_diagnostics": [
+    {
+      "records": [
+        {
+          "dur_ms": 0.20775,
+          "end_ms": 2.391375,
+          "label": "cs_particles_step_pass",
+          "start_ms": 2.183625
+        },
+        {
+          "dur_ms": 0.0,
+          "end_ms": 2.28675,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 2.28675
+        },
+        {
+          "dur_ms": 0.086291,
+          "end_ms": 2.832041,
+          "label": "cs_consume_sub_emitters_pass",
+          "start_ms": 2.74575
+        },
+        {
+          "dur_ms": 0.000041,
+          "end_ms": 2.453666,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 2.453625
+        },
+        {
+          "dur_ms": 0.179708,
+          "end_ms": 3.52075,
+          "label": "cs_compact_block_counts_pass",
+          "start_ms": 3.341042
+        },
+        {
+          "dur_ms": 0.0,
+          "end_ms": 2.879625,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 2.879625
+        },
+        {
+          "dur_ms": 0.1265,
+          "end_ms": 4.0165,
+          "label": "cs_compact_scan_blocks_pass",
+          "start_ms": 3.89
+        },
+        {
+          "dur_ms": 0.000084,
+          "end_ms": 3.561,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 3.560917
+        },
+        {
+          "dur_ms": 0.283541,
+          "end_ms": 4.301041,
+          "label": "cs_compact_scatter_pass",
+          "start_ms": 4.0175
+        },
+        {
+          "dur_ms": 0.000083,
+          "end_ms": 4.058625,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 4.058542
+        },
+        {
+          "dur_ms": 2.564333,
+          "end_ms": 7.24225,
+          "label": "(wgpu internal) Signal",
+          "start_ms": 4.677917
+        },
+        {
+          "dur_ms": 0.0,
+          "end_ms": 4.343875,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 4.343875
+        },
+        {
+          "dur_ms": 2.182792,
+          "end_ms": 2.182792,
+          "label": "(wgpu internal) Transit",
+          "start_ms": 0.0
+        }
+      ],
+      "step": 0
+    },
+    {
+      "records": [
+        {
+          "dur_ms": 0.00625,
+          "end_ms": 0.00625,
+          "label": "(wgpu internal) PendingWrites",
+          "start_ms": 0.0
+        },
+        {
+          "dur_ms": 0.189084,
+          "end_ms": 0.196501,
+          "label": "cs_particles_step_pass",
+          "start_ms": 0.007417
+        },
+        {
+          "dur_ms": 0.0,
+          "end_ms": 0.101,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 0.101
+        },
+        {
+          "dur_ms": 0.109251,
+          "end_ms": 0.306626,
+          "label": "cs_consume_sub_emitters_pass",
+          "start_ms": 0.197375
+        },
+        {
+          "dur_ms": 0.0,
+          "end_ms": 0.275126,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 0.275126
+        },
+        {
+          "dur_ms": 2.211625,
+          "end_ms": 2.519167,
+          "label": "cs_compact_block_counts_pass",
+          "start_ms": 0.307542
+        },
+        {
+          "dur_ms": 0.0,
+          "end_ms": 0.35575,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 0.35575
+        },
+        {
+          "dur_ms": 0.516125,
+          "end_ms": 3.037,
+          "label": "cs_compact_scan_blocks_pass",
+          "start_ms": 2.520875
+        },
+        {
+          "dur_ms": 0.0,
+          "end_ms": 2.67125,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 2.67125
+        },
+        {
+          "dur_ms": 0.288875,
+          "end_ms": 3.326792,
+          "label": "cs_compact_scatter_pass",
+          "start_ms": 3.037917
+        },
+        {
+          "dur_ms": 0.0,
+          "end_ms": 3.083542,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 3.083542
+        },
+        {
+          "dur_ms": 2.622084,
+          "end_ms": 2.929876,
+          "label": "(wgpu internal) Signal",
+          "start_ms": 0.307792
+        },
+        {
+          "dur_ms": 0.0,
+          "end_ms": 3.376501,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 3.376501
+        },
+        {
+          "dur_ms": 0.0,
+          "end_ms": 0.09625,
+          "label": "(wgpu internal) Transit",
+          "start_ms": 0.09625
+        }
+      ],
+      "step": 4
+    },
+    {
+      "records": [
+        {
+          "dur_ms": 0.00625,
+          "end_ms": 0.00625,
+          "label": "(wgpu internal) PendingWrites",
+          "start_ms": 0.0
+        },
+        {
+          "dur_ms": 0.183167,
+          "end_ms": 0.190292,
+          "label": "cs_particles_step_pass",
+          "start_ms": 0.007126
+        },
+        {
+          "dur_ms": 0.0,
+          "end_ms": 0.102125,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 0.102125
+        },
+        {
+          "dur_ms": 0.1105,
+          "end_ms": 0.301667,
+          "label": "cs_consume_sub_emitters_pass",
+          "start_ms": 0.191167
+        },
+        {
+          "dur_ms": 0.0,
+          "end_ms": 0.255542,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 0.255542
+        },
+        {
+          "dur_ms": 1.678541,
+          "end_ms": 1.981167,
+          "label": "cs_compact_block_counts_pass",
+          "start_ms": 0.302626
+        },
+        {
+          "dur_ms": 0.0,
+          "end_ms": 0.337167,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 0.337167
+        },
+        {
+          "dur_ms": 0.928125,
+          "end_ms": 2.910376,
+          "label": "cs_compact_scan_blocks_pass",
+          "start_ms": 1.98225
+        },
+        {
+          "dur_ms": 0.0,
+          "end_ms": 2.04675,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 2.04675
+        },
+        {
+          "dur_ms": 0.318,
+          "end_ms": 3.229875,
+          "label": "cs_compact_scatter_pass",
+          "start_ms": 2.911875
+        },
+        {
+          "dur_ms": 0.000042,
+          "end_ms": 2.971542,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 2.9715
+        },
+        {
+          "dur_ms": 2.673625,
+          "end_ms": 2.9765,
+          "label": "(wgpu internal) Signal",
+          "start_ms": 0.302875
+        },
+        {
+          "dur_ms": 0.000084,
+          "end_ms": 3.281751,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 3.281667
+        },
+        {
+          "dur_ms": 0.000041,
+          "end_ms": 0.096667,
+          "label": "(wgpu internal) Transit",
+          "start_ms": 0.096626
+        }
+      ],
+      "step": 10
+    },
+    {
+      "records": [
+        {
+          "dur_ms": 0.006417,
+          "end_ms": 0.006417,
+          "label": "(wgpu internal) PendingWrites",
+          "start_ms": 0.0
+        },
+        {
+          "dur_ms": 0.154417,
+          "end_ms": 0.161792,
+          "label": "cs_particles_step_pass",
+          "start_ms": 0.007375
+        },
+        {
+          "dur_ms": 0.000084,
+          "end_ms": 0.1025,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 0.102417
+        },
+        {
+          "dur_ms": 0.110541,
+          "end_ms": 0.273292,
+          "label": "cs_consume_sub_emitters_pass",
+          "start_ms": 0.16275
+        },
+        {
+          "dur_ms": 0.000042,
+          "end_ms": 0.221667,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 0.221625
+        },
+        {
+          "dur_ms": 1.745167,
+          "end_ms": 2.019542,
+          "label": "cs_compact_block_counts_pass",
+          "start_ms": 0.274375
+        },
+        {
+          "dur_ms": 0.000084,
+          "end_ms": 0.309626,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 0.309542
+        },
+        {
+          "dur_ms": 0.736542,
+          "end_ms": 2.757292,
+          "label": "cs_compact_scan_blocks_pass",
+          "start_ms": 2.02075
+        },
+        {
+          "dur_ms": 0.0,
+          "end_ms": 2.132917,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 2.132917
+        },
+        {
+          "dur_ms": 0.291499,
+          "end_ms": 3.04975,
+          "label": "cs_compact_scatter_pass",
+          "start_ms": 2.758251
+        },
+        {
+          "dur_ms": 0.000042,
+          "end_ms": 2.800917,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 2.800875
+        },
+        {
+          "dur_ms": 2.454333,
+          "end_ms": 2.728875,
+          "label": "(wgpu internal) Signal",
+          "start_ms": 0.274542
+        },
+        {
+          "dur_ms": 0.0,
+          "end_ms": 3.092917,
+          "label": "(wgpu internal) Pre Pass",
+          "start_ms": 3.092917
+        },
+        {
+          "dur_ms": 0.000083,
+          "end_ms": 0.093625,
+          "label": "(wgpu internal) Transit",
+          "start_ms": 0.093542
+        }
+      ],
+      "step": 23
+    }
+  ]
+}

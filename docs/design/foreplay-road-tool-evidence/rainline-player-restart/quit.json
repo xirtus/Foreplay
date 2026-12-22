@@ -1,0 +1,57 @@
+{
+  "process_id": 83391,
+  "witness": {
+    "xz_m": [
+      28.4725,
+      37.0475
+    ],
+    "forward_xz": [
+      0.46697152,
+      0.88427234
+    ]
+  },
+  "parked_pos_m": [
+    25.912619,
+    4.551773,
+    26.29143
+  ],
+  "parked_rotation": [
+    -0.053776193,
+    0.03452749,
+    0.010652987,
+    0.99789906
+  ],
+  "distance_outside_focus_m": 0.7560711,
+  "stored_cells": 4456,
+  "surface": {
+    "rut_m": 0.0626,
+    "shear": 0.86198217,
+    "pigment": 0.6302281,
+    "retained_water_m": 0.050836
+  },
+  "neptune_rain_step": {
+    "accepted_to_date_m3": 0.0016079938470188182,
+    "diffuse_runoff_m3": 0.025889431712254978,
+    "displaced_water_m3": 0.0,
+    "pool_accepted_m3": 0.00017068419007504332,
+    "pool_solver_flux_delta_m2_s": 0.0010498481569811702,
+    "pool_volume_after_handoff_m3": 0.33841733650356476,
+    "pool_volume_after_solver_m3": 0.3384173387645271,
+    "pool_volume_before_m3": 0.3382466523134897,
+    "queued_m3": 0.041416673066040854,
+    "receiver_balance_error_m3": 0.0,
+    "sent_to_pools": 2,
+    "source_balance_error_m3": -2.168404344971009e-15,
+    "trail": {
+      "active_cells": 3280,
+      "evaporated_m3": 0.0,
+      "infiltrated_m3": 0.000048216000410556795,
+      "neighbor_transfer_m3": 0.0006709719734578673,
+      "previous_storage_m3": 0.045099725500282545,
+      "rainfall_m3": 0.016072000136852265,
+      "runoff_m3": 0.014593082979028836,
+      "stored_m3": 0.04653042665769542
+    }
+  },
+  "ticks": 1746
+}

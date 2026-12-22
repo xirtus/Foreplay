@@ -50,10 +50,7 @@ pub fn verify_fpck_archive_adversarial_suite() -> VerificationReceipt {
         "assets/textures/board.bin".into(),
         vec![0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x00, 0x11],
     );
-    files.insert(
-        "nested/deep/directory/level.dat".into(),
-        vec![42u8; 1024],
-    );
+    files.insert("nested/deep/directory/level.dat".into(), vec![42u8; 1024]);
 
     cases_executed += 1;
     let packed = match FpckArchive::pack_bytes(&files) {
@@ -298,27 +295,27 @@ void fragment() {
 
     // 2. Hostile Syntax Mutations Corpus (Zero Panics, Deterministic Ok/Err)
     let hostile_shader_corpus: Vec<&str> = vec![
-        "", // empty
-        "   \n\t\r\n   ", // whitespace only
-        "shader_type", // incomplete header
-        "shader_type;", // missing type name
-        "shader_type invalid_type;", // unsupported type
-        "shader_type \"spatial\";", // quoted type
-        "shader_type 99999;", // numeric type
-        "void fragment() {}", // missing shader_type
-        "shader_type spatial;\nvoid fragment() {", // unclosed block
-        "shader_type spatial;\nvoid fragment() }", // unexpected closing brace
-        "shader_type spatial;\nvoid fragment() { { { {", // unbalanced opening braces
-        "shader_type spatial;\n} } } { { {", // scrambled braces
-        "shader_type spatial;\nuniform", // incomplete uniform
-        "shader_type spatial;\nuniform int x = ;", // malformed uniform value
+        "",                                                                         // empty
+        "   \n\t\r\n   ",                                    // whitespace only
+        "shader_type",                                       // incomplete header
+        "shader_type;",                                      // missing type name
+        "shader_type invalid_type;",                         // unsupported type
+        "shader_type \"spatial\";",                          // quoted type
+        "shader_type 99999;",                                // numeric type
+        "void fragment() {}",                                // missing shader_type
+        "shader_type spatial;\nvoid fragment() {",           // unclosed block
+        "shader_type spatial;\nvoid fragment() }",           // unexpected closing brace
+        "shader_type spatial;\nvoid fragment() { { { {",     // unbalanced opening braces
+        "shader_type spatial;\n} } } { { {",                 // scrambled braces
+        "shader_type spatial;\nuniform",                     // incomplete uniform
+        "shader_type spatial;\nuniform int x = ;",           // malformed uniform value
         "shader_type spatial;\nuniform vec99 invalid_type;", // invalid uniform type
         "shader_type spatial;\nuniform float x : hint_range(1.0);", // incomplete hint
         "shader_type spatial;\0void fragment() { ALBEDO = vec3(1.0); }", // NUL byte injection
         "shader_type spatial; // 🔥🚀🛹\nvoid fragment() { ALBEDO = vec3(1.0); }", // Unicode emoji
         "shader_type spatial;\n/* unclosed multi-line comment\nvoid fragment() {}", // unclosed comment
         "shader_type spatial;\nvoid vertex() {}\nvoid vertex() {}", // duplicate vertex functions
-        "shader_type spatial;\nuniform vec4 x;\nuniform vec4 x;", // duplicate uniforms
+        "shader_type spatial;\nuniform vec4 x;\nuniform vec4 x;",   // duplicate uniforms
     ];
 
     for &hostile in &hostile_shader_corpus {
@@ -420,7 +417,8 @@ pub fn verify_script_sandbox_termination_suite() -> VerificationReceipt {
             let ready_res = vm.ready(&mut node);
             let phys_res = vm.step_physics_process(0.016, &mut node);
 
-            let exceeded_in_ready = matches!(ready_res, Err(VmError::BudgetExceeded { budget: 100 }));
+            let exceeded_in_ready =
+                matches!(ready_res, Err(VmError::BudgetExceeded { budget: 100 }));
             let exceeded_in_phys = matches!(phys_res, Err(VmError::BudgetExceeded { budget: 100 }));
 
             if !exceeded_in_ready && !exceeded_in_phys {
@@ -448,8 +446,10 @@ pub fn verify_script_sandbox_termination_suite() -> VerificationReceipt {
                 let ready_res = runner.call_on_ready(&mut node);
                 let phys_res = runner.call_on_physics_update(&mut node, 0.016);
 
-                let exceeded_in_ready = matches!(ready_res, Err(JsEvalError::BudgetExceeded { budget: 100 }));
-                let exceeded_in_phys = matches!(phys_res, Err(JsEvalError::BudgetExceeded { budget: 100 }));
+                let exceeded_in_ready =
+                    matches!(ready_res, Err(JsEvalError::BudgetExceeded { budget: 100 }));
+                let exceeded_in_phys =
+                    matches!(phys_res, Err(JsEvalError::BudgetExceeded { budget: 100 }));
 
                 if !exceeded_in_ready && !exceeded_in_phys {
                     invariants_held = false;
@@ -501,7 +501,10 @@ pub fn verify_script_sandbox_termination_suite() -> VerificationReceipt {
     if let Ok(mut vm) = GdVm::from_source(gd_missing_var) {
         let mut node = make_node();
         let res = vm.ready(&mut node);
-        if !matches!(res, Err(VmError::VariableNotFound { .. }) | Err(VmError::TypeError { .. })) {
+        if !matches!(
+            res,
+            Err(VmError::VariableNotFound { .. }) | Err(VmError::TypeError { .. })
+        ) {
             invariants_held = false;
         }
 
@@ -558,7 +561,9 @@ pub fn verify_tscn_bidirectional_roundtrip_suite() -> VerificationReceipt {
             properties: BTreeMap::new(),
             groups: vec!["root_group".into()],
         };
-        root_node.properties.insert("score".into(), IrValue::I64((i * 100) as i64));
+        root_node
+            .properties
+            .insert("score".into(), IrValue::I64((i * 100) as i64));
         scene.nodes.insert(root_id, root_node);
 
         let child1_id = NodeId::new(10 + i as u32, 1).unwrap();
@@ -571,7 +576,9 @@ pub fn verify_tscn_bidirectional_roundtrip_suite() -> VerificationReceipt {
             properties: BTreeMap::new(),
             groups: vec!["player".into(), "physics".into()],
         };
-        child1.properties.insert("speed".into(), IrValue::F64(15.5 + i as f64));
+        child1
+            .properties
+            .insert("speed".into(), IrValue::F64(15.5 + i as f64));
         scene.nodes.insert(child1_id, child1);
 
         let child2_id = NodeId::new(20 + i as u32, 1).unwrap();
@@ -649,7 +656,8 @@ pub fn verify_tscn_bidirectional_roundtrip_suite() -> VerificationReceipt {
 /// Executes the official Godot 4 200-Scene Conformance Corpus gate and produces a verification receipt.
 pub fn verify_godot4_200_scene_conformance_gate() -> VerificationReceipt {
     let report = run_200_tscn_conformance_gate();
-    let invariants_held = report.is_100_percent() && report.total_scenes == 200 && report.passed == 200;
+    let invariants_held =
+        report.is_100_percent() && report.total_scenes == 200 && report.passed == 200;
 
     VerificationReceipt {
         suite_name: "godot4_200_scene_conformance_gate".into(),
@@ -661,7 +669,8 @@ pub fn verify_godot4_200_scene_conformance_gate() -> VerificationReceipt {
 /// Executes the PLAN.md Phase 5 1,000-Frame Physics Differential Gate and produces a verification receipt.
 pub fn verify_1000_frame_physics_differential_gate() -> VerificationReceipt {
     let report = run_1000_frame_differential_gate();
-    let invariants_held = report.passed_frames == report.total_frames && report.total_frames == 1000;
+    let invariants_held =
+        report.passed_frames == report.total_frames && report.total_frames == 1000;
 
     VerificationReceipt {
         suite_name: "1000_frame_physics_differential_gate".into(),
@@ -680,9 +689,16 @@ pub fn verify_project_exporter_bundle_invariants_suite() -> VerificationReceipt 
     let mut cases_executed = 0;
     let mut invariants_held = true;
 
-    let base_config = ExportConfig::new("ForeplaySkater", "com.foreplay.skater", "res://scenes/main.fscn")
-        .with_file("scenes/main.fscn", b"[fscn_scene]\nname=\"MainLevel\"\n".to_vec())
-        .with_file("scripts/skater.ts", b"export class Skater {}\n".to_vec());
+    let base_config = ExportConfig::new(
+        "ForeplaySkater",
+        "com.foreplay.skater",
+        "res://scenes/main.fscn",
+    )
+    .with_file(
+        "scenes/main.fscn",
+        b"[fscn_scene]\nname=\"MainLevel\"\n".to_vec(),
+    )
+    .with_file("scripts/skater.ts", b"export class Skater {}\n".to_vec());
 
     let all_targets = ExportTarget::all();
 

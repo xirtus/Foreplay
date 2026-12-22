@@ -1,0 +1,21 @@
+{
+  "actors": {
+    "Control": 21,
+    "Door": 7,
+    "Fire": 1,
+    "Light": 25
+  },
+  "cranks": 2,
+  "flash_keys": 6,
+  "inputs": 9,
+  "leaves": 5,
+  "links": {
+    "off": 2,
+    "on": 3,
+    "toggle": 22,
+    "unlock": 3
+  },
+  "pressure": 4,
+  "private_sha256": "74cc3672a848fd6dd89942c2c0e4955bf9d529a0c02f1a01ee01fe16a0d0baac",
+  "schema": "foreplay.hyper_fixtures/1"
+}

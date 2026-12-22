@@ -1,0 +1,23 @@
+{
+  "access": {},
+  "counts": {
+    "calls": 0,
+    "config_files": 5,
+    "events": 0,
+    "parameters": 5,
+    "requirements": 0,
+    "schedule": 0,
+    "scopes": 0,
+    "typed_access": 0
+  },
+  "events": {},
+  "private_gzip": {
+    "bytes": 544,
+    "sha256": "e07d3b5032e274921edc58cf3db8896968a9a7550ce53d47330d4200e99b160a"
+  },
+  "query_owners": 0,
+  "required_types": 0,
+  "schedule": {},
+  "schema": "foreplay.ue_behavior_graph/1",
+  "tree_sha256": "e1896d8f3c2879a4da705da4d462e88073690fa6e38235489967dd6ba375767b"
+}

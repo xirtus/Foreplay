@@ -1,0 +1,122 @@
+{
+  "schema": "foreplay.continuum.c02-closure-manifest/v1",
+  "date": "2026-12-22",
+  "board_item": "Wave K G4k",
+  "generated_by": "C-02 closure dossier (read-only evaluation of existing receipts; no new GPU run)",
+  "base_commit": "af4f52d6f114e0db314a86b86df704ce72282d80",
+  "verdict": "NOT_CLOSED",
+  "verdict_counts": {
+    "PASS": 3,
+    "PARTIAL": 4,
+    "FAIL": 0,
+    "NOT_MEASURED": 0
+  },
+  "gate_table": "docs/design/continuum-c02-closure-v1/gates.json",
+  "gate_table_sha256": "46854dbd914ca570e4006009dabd2d8c790c8632b348b793f3049134b679a1b3",
+  "files": [
+    {
+      "path": "docs/design/continuum-c02-closure-v1/README.md",
+      "bytes": 24165,
+      "sha256": "c5d9ca169c27b5d6b3e5092c7114b0fe5e9b4378ac2aa338a5acd6df6cfd913c"
+    },
+    {
+      "path": "docs/design/continuum-c02-closure-v1/gates.json",
+      "bytes": 23076,
+      "sha256": "46854dbd914ca570e4006009dabd2d8c790c8632b348b793f3049134b679a1b3"
+    },
+    {
+      "path": "scripts/verify_continuum_c02_closure.py",
+      "bytes": 18321,
+      "sha256": "a0e2071defbb72cd59695fcabd13c5933b3261756a14e6e8f3ae93fa9ff374ac"
+    },
+    {
+      "path": "scripts/test_verify_continuum_c02_closure.py",
+      "bytes": 2422,
+      "sha256": "d0887b049a279a7c16a38468276eae4d3ad2eee11e378e1b1c98841625b84dca"
+    }
+  ],
+  "upstream_evidence_files": [
+    {
+      "path": "docs/design/continuum-100k-runtime-v1/receipt.json",
+      "bytes": 83835,
+      "sha256": "9dd4c733c554579f40f2ca7d03bb3cac0e25db056aedbb1ff7f15d321f6db5ab"
+    },
+    {
+      "path": "docs/design/continuum-100k-runtime-v1/README.md",
+      "bytes": 18908,
+      "sha256": "c77cf7a3c3db11c8e57126be192a7357266b8941d41647f963f64337d887befd"
+    },
+    {
+      "path": "docs/design/continuum-100k-runtime-v1/manifest.json",
+      "bytes": 4569,
+      "sha256": "7d11113e48ffc5dd30f8a69aa75ab430beea00315e83b424a17933784ccc3987"
+    },
+    {
+      "path": "docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+      "bytes": 1744,
+      "sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e"
+    },
+    {
+      "path": "docs/design/continuum-gpu-timing-native-v1/receipt.json",
+      "bytes": 48135,
+      "sha256": "3cbd7f749cb2cdb46657bab1012d827abd06bf94f46ad9dac482d2a5093d36d3"
+    },
+    {
+      "path": "docs/design/continuum-gpu-timing-native-v1/series.json",
+      "bytes": 1088554,
+      "sha256": "d4e98372d8d61d932dd5d1dd757afc1e24b967757105b5ffaa805b3030eb114a"
+    },
+    {
+      "path": "docs/design/continuum-gpu-timing-native-v1/README.md",
+      "bytes": 19029,
+      "sha256": "7b18d03175c044cc49c338f016e941fbcd40f09e9134d83ef719dbbaf7d1e8fb"
+    },
+    {
+      "path": "docs/design/continuum-gpu-timing-native-v1/manifest.json",
+      "bytes": 1881,
+      "sha256": "952d793f86b97c50eda73469cbcbe845add0ce18cae576e316701e9071e30e3b"
+    },
+    {
+      "path": "docs/design/continuum-indirect-scale-v1/receipt.json",
+      "bytes": 47308,
+      "sha256": "ba9b3b7165ce4ab9a043883c4ecde67f2351976f059149687d9ef1f16945e219"
+    },
+    {
+      "path": "docs/design/continuum-indirect-scale-v1/README.md",
+      "bytes": 19174,
+      "sha256": "24ba7b0593251d4b4262d5b76313559d469cd66b0a0672faaa10fdfc08172759"
+    },
+    {
+      "path": "docs/design/continuum-production-producer-v1/receipt.json",
+      "bytes": 23341,
+      "sha256": "2260e721be4d92da253fcf63ac405566e55e554a4cd8de95e73d2761f88d5da8"
+    },
+    {
+      "path": "docs/design/continuum-production-producer-v1/README.md",
+      "bytes": 13670,
+      "sha256": "d0fb18a663ec8a8232c1c0825de1986690e3cae93dc64fd12cea9c38c15b03a8"
+    },
+    {
+      "path": "docs/design/continuum-tessera-rea-completion-report.md",
+      "bytes": 132715,
+      "sha256": "159a8f7bf23f134e6a6788cac5b5f8168cf6fedd6b5a0656b687ff566aa51c36"
+    },
+    {
+      "path": "docs/design/continuum-tessera-next-wave-brief.md",
+      "bytes": 33758,
+      "sha256": "4315db06b020c598ce685b4450e01f6bc19b4a68dcdf8396080e1afc5a0239b8"
+    },
+    {
+      "path": "docs/design/continuum-scorecard-v1/scorecard.json",
+      "bytes": 37214,
+      "sha256": "6745f450d138be8424ba6edf31f248c79687bce8e51a35c7d3066caa97c8a0b1"
+    }
+  ],
+  "verification": {
+    "command": "python3 scripts/verify_continuum_c02_closure.py",
+    "tests": "cd scripts && python3 -m unittest test_verify_continuum_c02_closure -v",
+    "result": "gate-table verification OK; 4/4 tests pass",
+    "gpu_run_performed": false
+  },
+  "note": "No scorecard row, receipt, feature code, or closure board entry was modified by this dossier. C-02 is not closed: 3 PASS / 4 PARTIAL gates; see gates.json and README.md for remaining evidence."
+}

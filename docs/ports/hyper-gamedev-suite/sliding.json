@@ -1,0 +1,15 @@
+{
+  "counts": {
+    "clips": 8,
+    "links": 63,
+    "packages": 5,
+    "transitions": 2
+  },
+  "files": {
+    "sliding.json": {
+      "bytes": 2799,
+      "sha256": "be76ecf8ed01b77c74a1c577509070edf30ebcaed3020c69ebe9326ceef90db1"
+    }
+  },
+  "schema": "foreplay.sliding/1"
+}

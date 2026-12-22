@@ -1,0 +1,24 @@
+{
+  "evidence_files": [
+    {
+      "bytes": 24126,
+      "path": "receipt.json",
+      "sha256": "98f24ff2bcb194d03c6cb78a9e4291e564b353505b7ca25efb1ca96d37bdd247"
+    }
+  ],
+  "generated_by": "continuum_gpu_timing_proof",
+  "note": "README.md is written after the proof run and is intentionally not listed here; every evidence file except manifest is listed with sha256 + bytes",
+  "schema": "continuum.gpu-timing-manifest/v1",
+  "source_files": [
+    {
+      "bytes": 372928,
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "sha256": "b2aa1825acfa8fc9c968780f12582cd4b0a04270f0270370c23d97b74072e6da"
+    },
+    {
+      "bytes": 48832,
+      "path": "crates/foreplay-player/src/bin/continuum_gpu_timing_proof.rs",
+      "sha256": "6f728fd4dc3760859557e20949d5510c0e93632a0972003390358294b493d5d4"
+    }
+  ]
+}

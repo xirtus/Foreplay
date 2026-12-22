@@ -1,0 +1,450 @@
+{
+  "schema": "foreplay.hair-research-register/1",
+  "generated_utc": "2026-12-20",
+  "owner": "hair-research",
+  "report": "docs/persona/research/hair-research.md",
+  "scope": "Super Persona hair appearance, authoring, LOD, simulation \u2014 research only; no source changes",
+  "inputs": [
+    "docs/persona/tina-hair-round9.md",
+    "docs/persona/mhpkg-groom-attrs-round8.md",
+    "docs/persona/mhpkg-groom-cpp-findings.md",
+    "docs/persona/mhpkg-visual-board.md",
+    "docs/persona/super-persona-status.md",
+    "docs/persona/authored-groom-documents.md"
+  ],
+  "probes": {
+    "p1_sample_share": {
+      "strands_total": 68005,
+      "budget": 20000,
+      "sampled_curves": 20000,
+      "sampled_vertices": 916187,
+      "sampled_segments": 896187,
+      "total_segments": 3047186,
+      "curve_fraction": 0.2941,
+      "segment_fraction": 0.2941
+    },
+    "p2_segment_bytes": {
+      "segment_struct_bytes": 80,
+      "budget_20k_bytes": 71694960,
+      "budget_20k_next_pow2_bytes": 83886080,
+      "full_68005_bytes": 243774880,
+      "full_68005_next_pow2_bytes": 335544320,
+      "desktop_raised_limit": "min(1GiB, adapter) storage binding; min(2GiB, adapter) buffer",
+      "min_webgpu_binding": 134217728
+    },
+    "p3_colour_collapse": {
+      "strands": 68005,
+      "strands_with_dev_gt_0_02": 60025,
+      "fraction": 0.883,
+      "mean_abs_deviation": 0.2457,
+      "max_deviation": 0.5,
+      "mean_tint_below_0_02": 7980,
+      "fraction_below_floor": 0.117,
+      "mean_tint": 0.4413
+    }
+  },
+  "approaches": [
+    {
+      "id": "H01",
+      "name": "baseline pinned strand path + A/B metric harness",
+      "family": "measurement",
+      "targets": [
+        "all"
+      ],
+      "risk": "low",
+      "cost": "S",
+      "licence": "MPL-2.0 (in-repo)",
+      "go_no_go": "regenerate pinned/face-front.png <=0.5% changed pixels; record \u00a72 metrics",
+      "sources": [
+        "https://github.com/GPUOpen-Effects/TressFX"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a72, \u00a74 H01"
+    },
+    {
+      "id": "H02",
+      "name": "source per-vertex groom_color authority + absorption fit",
+      "family": "lookdev",
+      "targets": [
+        "red",
+        "shiny",
+        "gradient"
+      ],
+      "risk": "low-med",
+      "cost": "S-M",
+      "licence": "papers; own code; Blender GPL not copied",
+      "go_no_go": "hair-mask chroma error vs UE -25%, spec_ratio -15% toward ref, hairline not -5%; gradient moves >=5% of mask px",
+      "sources": [
+        "https://doi.org/10.1145/882262.882345",
+        "https://history.siggraph.org/wp-content/uploads/2022/10/2015-Talks-Chiang_A-Practical-and-Controllable-Hair-and-Fur-Model-for-Production-Path-Tracing.pdf",
+        "https://docs.blender.org/manual/en/latest/render/shader_nodes/shader/hair_principled.html"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H02"
+    },
+    {
+      "id": "H03",
+      "name": "Chiang 2016 energy-conserving BCSDF",
+      "family": "lookdev",
+      "targets": [
+        "shiny",
+        "hue"
+      ],
+      "risk": "med",
+      "cost": "M",
+      "licence": "paper; Blender GPL code not copied",
+      "go_no_go": "hair-mask luminance error -15%, spec_ratio within 15% of ref",
+      "sources": [
+        "https://history.siggraph.org/wp-content/uploads/2022/10/2015-Talks-Chiang_A-Practical-and-Controllable-Hair-and-Fur-Model-for-Production-Path-Tracing.pdf"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H03"
+    },
+    {
+      "id": "H04",
+      "name": "Huang 2022 microfacet + elliptical BCSDF",
+      "family": "lookdev/physical",
+      "targets": [
+        "shiny",
+        "shape"
+      ],
+      "risk": "med",
+      "cost": "M",
+      "licence": "paper only",
+      "go_no_go": ">=10% better than best H02/H03 on chroma+spec; else park for LOD",
+      "sources": [
+        "https://doi.org/10.1111/cgf.14588"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H04"
+    },
+    {
+      "id": "H05",
+      "name": "dual scattering / multiple scattering (Zinke 2008)",
+      "family": "lookdev",
+      "targets": [
+        "thin",
+        "flat"
+      ],
+      "risk": "med",
+      "cost": "M",
+      "licence": "papers only",
+      "go_no_go": "backlit hair brightness/softness moves >=20% toward ref after luminance normalisation",
+      "sources": [
+        "https://www.cemyuksel.com/research/dualscattering/",
+        "https://blog.selfshadow.com/publications/s2016-shading-course/karis/s2016_pbs_epic_hair.pdf"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H05"
+    },
+    {
+      "id": "H06",
+      "name": "real self-shadow (HairVolumeVoxelGrid or deep opacity maps)",
+      "family": "lookdev",
+      "targets": [
+        "shiny",
+        "depth"
+      ],
+      "risk": "low-med",
+      "cost": "M",
+      "licence": "paper; in-repo grid",
+      "go_no_go": "spec_ratio -20% toward ref, mask not darkened >20%, <2ms @512^2",
+      "sources": [
+        "https://www.cemyuksel.com/research/deepopacity/"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H06"
+    },
+    {
+      "id": "H07",
+      "name": "OIT + analytic anti-aliasing",
+      "family": "rendering",
+      "targets": [
+        "shiny",
+        "AA",
+        "temporal"
+      ],
+      "risk": "med",
+      "cost": "M",
+      "licence": "MIT demo + papers",
+      "go_no_go": "flicker (sub-pixel frame deltas) -30%, hairline unchanged, <2ms @512^2",
+      "sources": [
+        "https://github.com/Scthe/frostbitten-hair-webgpu"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H07"
+    },
+    {
+      "id": "H08",
+      "name": "full-density draw + coverage-driven budget",
+      "family": "density",
+      "targets": [
+        "thin"
+      ],
+      "risk": "low",
+      "cost": "S",
+      "licence": "in-repo",
+      "go_no_go": "log 68005 rendered curves; <=2.5x 20k frame time; <=512MB buffer; hair-mask area grows",
+      "sources": [
+        "https://dev.epicgames.com/documentation/en-us/unreal-engine/setting-up-level-of-detail-for-grooms-in-unreal-engine"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H08"
+    },
+    {
+      "id": "H09",
+      "name": "guide->follower interpolation from root UV",
+      "family": "authoring",
+      "targets": [
+        "thin",
+        "arbitrary styles"
+      ],
+      "risk": "med",
+      "cost": "M",
+      "licence": "production DCC principle",
+      "go_no_go": "715 guides -> held-out 68k: hair-mask IoU >=0.92, roots exact, mid-strand dist <5% length",
+      "sources": [
+        "https://docs.blender.org/manual/en/latest/modeling/geometry_nodes/hair/generation/interpolate_hair_curves.html",
+        "https://www.sidefx.com/docs/houdini/nodes/sop/guidegroom.html"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H09"
+    },
+    {
+      "id": "H10",
+      "name": "hierarchical clumping (root-UV guide association)",
+      "family": "authoring",
+      "targets": [
+        "silhouette",
+        "locks"
+      ],
+      "risk": "med",
+      "cost": "M",
+      "licence": "production DCC principle",
+      "go_no_go": "strength sweep monotonic; roots 0 displacement; area at 1.0 within +/-10% of source, no hairline gap",
+      "sources": [
+        "https://www.sidefx.com/docs/houdini/nodes/sop/hairclump.html",
+        "https://docs.blender.org/manual/en/latest/modeling/geometry_nodes/hair/guides/clump_hair_curves.html"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H10"
+    },
+    {
+      "id": "H11",
+      "name": "frizz / curl / bend / noise",
+      "family": "authoring",
+      "targets": [
+        "naturalness"
+      ],
+      "risk": "low",
+      "cost": "S",
+      "licence": "production DCC principle",
+      "go_no_go": "HF luminance energy within 15% of ref; hairline unchanged; roots fixed",
+      "sources": [
+        "https://www.sidefx.com/docs/houdini/nodes/sop/guideprocess.html",
+        "https://docs.blender.org/manual/en/latest/modeling/geometry_nodes/hair/deformation/frizz_hair_curves.html"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H11"
+    },
+    {
+      "id": "H12",
+      "name": "strand -> hair cards / hair meshes",
+      "family": "LOD/export",
+      "targets": [
+        "LOD",
+        "cost"
+      ],
+      "risk": "med",
+      "cost": "M-L",
+      "licence": "papers; local baker MPL-2.0",
+      "go_no_go": "512^2: silhouette IoU >=0.92, colour error <=15% of strand delta, cost <1/4 of full strands",
+      "sources": [
+        "https://www.cemyuksel.com/research/hairmeshes/",
+        "https://doi.org/10.1145/3757377.3763864"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H12"
+    },
+    {
+      "id": "H13",
+      "name": "aggregated elliptical thick-hair LOD (2024)",
+      "family": "LOD",
+      "targets": [
+        "seamless LOD"
+      ],
+      "risk": "high",
+      "cost": "L",
+      "licence": "paper only; no public code found",
+      "go_no_go": "64 strands -> 1 ellipse: error below visible threshold and >=2x cheaper; else stop at research",
+      "sources": [
+        "https://arxiv.org/abs/2405.10565"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H13"
+    },
+    {
+      "id": "H14",
+      "name": "hybrid raster + volume raymarch LOD",
+      "family": "LOD",
+      "targets": [
+        "far LOD"
+      ],
+      "risk": "med",
+      "cost": "M",
+      "licence": "MIT (vkhr); Unity pkg ideas only",
+      "go_no_go": "64^3 volume: colour L1 <10%, silhouette within 5%, cost <1/2 of strands",
+      "sources": [
+        "https://github.com/CaffeineViking/vkhr"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H14"
+    },
+    {
+      "id": "H15",
+      "name": "follow-the-leader guide dynamics",
+      "family": "simulation",
+      "targets": [
+        "motion"
+      ],
+      "risk": "low-med",
+      "cost": "S-M",
+      "licence": "MIT (TressFX)",
+      "go_no_go": "715 guides 120Hz: root anchor 0mm, stretch <=1%, <0.5ms CPU step, stable 600 ticks",
+      "sources": [
+        "https://github.com/GPUOpen-Effects/TressFX"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H15"
+    },
+    {
+      "id": "H16",
+      "name": "XPBD strand sim + SDF/capsule collisions",
+      "family": "simulation",
+      "targets": [
+        "motion",
+        "contact"
+      ],
+      "risk": "med",
+      "cost": "M-L",
+      "licence": "papers; in-repo shader",
+      "go_no_go": "guide-only 600 ticks: p95 penetration <=0.5mm, stretch <=1.05x, <2ms/frame, stable 30/60/120Hz",
+      "sources": [
+        "https://mmacklin.com/xpbd.pdf",
+        "https://www.sidefx.com/docs/houdini/nodes/sop/vellumconstraints.html"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H16"
+    },
+    {
+      "id": "H17",
+      "name": "discrete elastic rods (Cosserat twist)",
+      "family": "simulation",
+      "targets": [
+        "twist fidelity"
+      ],
+      "risk": "high",
+      "cost": "L",
+      "licence": "MIT / MPL-2.0 code refs",
+      "go_no_go": "single-guide twirl: only if realtime cost met or offline bake accepted",
+      "sources": [
+        "https://www.cs.columbia.edu/cg/rods/"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H17"
+    },
+    {
+      "id": "H18",
+      "name": "neural hair (HairMSNN, GaussianHaircut, Neuralocks)",
+      "family": "moonshot",
+      "targets": [
+        "all"
+      ],
+      "risk": "very high",
+      "cost": "XL",
+      "licence": "varies; CUDA/GPU; weights separate",
+      "go_no_go": "not now; only if frozen <1M-param model runs in WebGPU and beats rule-based on held-out views",
+      "sources": [
+        "https://github.com/facebookresearch/HairMSNN",
+        "https://github.com/eth-ait/GaussianHaircut"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H18"
+    },
+    {
+      "id": "H19",
+      "name": "photometric / differentiable parameter calibration",
+      "family": "tool",
+      "targets": [
+        "red",
+        "shiny",
+        "falsification"
+      ],
+      "risk": "low",
+      "cost": "S",
+      "licence": "own harness",
+      "go_no_go": "loss -25% train and -15% held-out; else the model family is wrong -> H03/H04",
+      "sources": [
+        "https://docs.blender.org/manual/en/latest/render/shader_nodes/shader/hair_principled.html"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H19"
+    },
+    {
+      "id": "H20",
+      "name": "shell / SDF volumetric hair (non-strand)",
+      "family": "moonshot",
+      "targets": [
+        "far crowd"
+      ],
+      "risk": "high",
+      "cost": "M",
+      "licence": "papers",
+      "go_no_go": "no-go for hero; far-crowd only if silhouette IoU >=0.85 at <1/3 strand cost",
+      "sources": [
+        "https://github.com/CaffeineViking/vkhr"
+      ],
+      "local_evidence": "docs/persona/research/hair-research.md \u00a74 H20"
+    }
+  ],
+  "ranking": {
+    "P0": [
+      "H01",
+      "H08",
+      "H02",
+      "H06",
+      "H05"
+    ],
+    "P1": [
+      "H03",
+      "H19",
+      "H09",
+      "H10",
+      "H11",
+      "H13"
+    ],
+    "P2": [
+      "H12",
+      "H14",
+      "H07",
+      "H15",
+      "H16"
+    ],
+    "P3": [
+      "H04",
+      "H17",
+      "H18",
+      "H20"
+    ]
+  },
+  "top_three": [
+    {
+      "rank": 1,
+      "name": "measure, then draw all 68,005 curves",
+      "ids": [
+        "H01",
+        "H08"
+      ]
+    },
+    {
+      "rank": 2,
+      "name": "lookdev authority: per-vertex source colour + real self-shadow, then dual scattering",
+      "ids": [
+        "H02",
+        "H06",
+        "H05"
+      ]
+    },
+    {
+      "rank": 3,
+      "name": "root-UV groom authoring: guide interpolation / clumping / frizz",
+      "ids": [
+        "H09",
+        "H10",
+        "H11"
+      ]
+    }
+  ],
+  "precise_next_step": "Extend the pinned Studio capture to the full 68,005 curve budget (STUDIO_AUTHORED_STRAND_BUDGET at crates/foreplay-editor/src/persona_studio/source_intake.rs:40), log rendered curves, and emit hair_metrics.json for the pinned front 512^2 board; baseline against the current 20,000-curve line before touching lookdev constants."
+}

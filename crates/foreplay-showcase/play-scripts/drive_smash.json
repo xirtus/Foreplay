@@ -1,0 +1,1 @@
+[{"t":0.3,"vehicle":true},{"t":0.9,"shot":"smash_ready"},{"t":1.0,"mv":[0,1]},{"t":3.2,"shot":"smash_a"},{"t":3.8,"shot":"smash_b"},{"t":4.4,"shot":"smash_c"},{"t":5.0,"shot":"smash_d"},{"t":5.6,"shot":"smash_e"},{"t":6.3,"shot":"smash_f"},{"t":7.0,"mv":[0,-1]},{"t":8.5,"mv":[0,0]},{"t":9.0,"look":[3.0,0]},{"t":9.6,"shot":"smash_after"}]

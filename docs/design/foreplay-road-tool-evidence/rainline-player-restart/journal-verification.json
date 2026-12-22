@@ -1,0 +1,12 @@
+{
+  "revision": 1,
+  "player_payload_bytes": 756455,
+  "stored_cells": 4456,
+  "same_neptune": true,
+  "same_parked_pose": true,
+  "quit_pid": 83391,
+  "resume_pid": 85502,
+  "matching_projection_texels": 65536,
+  "reloaded_revision": 2,
+  "reloaded_payload_bytes": 778459
+}

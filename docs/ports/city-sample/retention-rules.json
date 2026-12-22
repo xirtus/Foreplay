@@ -1,0 +1,22 @@
+{
+  "bytes": 131590,
+  "counts": {
+    "anchors": 1923,
+    "buildings": 28,
+    "crowd.LaneDensities": 4,
+    "level_paths": 84,
+    "level_references": 404,
+    "levels": 216,
+    "modules": 2243,
+    "partition_flags": 4,
+    "patterns": 540,
+    "prop_groups": 927,
+    "repetitions": 824,
+    "terminals": 3449,
+    "traffic.LaneDensities": 5,
+    "traffic.SpeedLimits": 2,
+    "window_flags": 820
+  },
+  "schema": "foreplay.city-grammar/1",
+  "sha256": "eb7bc1ef5cae4166cbb343b22fe6c3ad04748b9482adf9db867dde30e67d2883"
+}

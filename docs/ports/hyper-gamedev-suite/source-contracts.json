@@ -1,0 +1,30 @@
+{
+  "counts": {
+    "assertion_calls": 4044,
+    "cpp_files": 621,
+    "declarations": 379,
+    "dlls": 89,
+    "export_entries": 19606,
+    "modules_matching_packaged_pdb": 21,
+    "observed_import_symbols": 64201,
+    "pdbs": 23,
+    "pdbs_with_types": 23,
+    "with_literal_contract": 379,
+    "with_local_run_test": 379
+  },
+  "declarations_by_plugin": {
+    "HyperFPS": 137,
+    "HyperGlobalSaveSystemPlugin": 92,
+    "HyperInstanceOptimizer": 26,
+    "HyperLoadingScreen": 52,
+    "HyperOnlineIntegration": 14,
+    "HyperPSOPrecaching": 58
+  },
+  "schema": "foreplay.ue_source_contracts/1",
+  "sha256": "88a1bd2045ec240fff001c0d3a88a94598e9efd0a5315029ba49ec6440262a9b",
+  "test_forms": {
+    "COMPLEX": 11,
+    "SIMPLE": 368
+  },
+  "tree_sha256": "7f03afb429bc1702d501a17a4a1a32f2e1dd3bac29501f2d3bb7386d7d322dd6"
+}

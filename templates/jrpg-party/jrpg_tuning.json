@@ -1,0 +1,118 @@
+{
+  "schema_version": "1.0.0",
+  "combat": {
+    "base_tick_pool": 100.0,
+    "weakness_damage_multiplier": 1.5,
+    "resist_damage_multiplier": 0.5,
+    "back_row_melee_multiplier": 0.5,
+    "overdrive_max": 100.0
+  },
+  "party_roster": [
+    {
+      "id": "kira",
+      "name": "Kira",
+      "row": "Front",
+      "agility": 46.0,
+      "base_hp": 180.0,
+      "base_mp": 55.0,
+      "affinities": {
+        "Fire": "Resist",
+        "Ice": "Weak"
+      },
+      "overdrive_skill": "Crimson Tempest"
+    },
+    {
+      "id": "argon",
+      "name": "Argon",
+      "row": "Front",
+      "agility": 30.0,
+      "base_hp": 260.0,
+      "base_mp": 35.0,
+      "affinities": {
+        "Physical": "Resist",
+        "Lightning": "Weak"
+      },
+      "overdrive_skill": "Aegis Breaker"
+    },
+    {
+      "id": "cursed_ana",
+      "name": "Cursed Ana",
+      "row": "Back",
+      "agility": 38.0,
+      "base_hp": 145.0,
+      "base_mp": 110.0,
+      "affinities": {
+        "Dark": "Absorb",
+        "Light": "Weak"
+      },
+      "overdrive_skill": "Abyssal Requiem"
+    },
+    {
+      "id": "mark",
+      "name": "Mark",
+      "row": "Back",
+      "agility": 34.0,
+      "base_hp": 165.0,
+      "base_mp": 80.0,
+      "affinities": {
+        "Wind": "Resist",
+        "Earth": "Weak"
+      },
+      "overdrive_skill": "Volley Barrage"
+    }
+  ],
+  "enemy_archetypes": [
+    {
+      "id": "demon",
+      "name": "Ashen Demon",
+      "row": "Front",
+      "agility": 28.0,
+      "max_hp": 420.0,
+      "affinities": {
+        "Fire": "Absorb",
+        "Ice": "Weak",
+        "Light": "Weak",
+        "Dark": "Null"
+      }
+    },
+    {
+      "id": "horned_mutant",
+      "name": "Horned Mutant",
+      "row": "Front",
+      "agility": 22.0,
+      "max_hp": 580.0,
+      "affinities": {
+        "Physical": "Resist",
+        "Lightning": "Weak",
+        "Earth": "Null"
+      }
+    }
+  ],
+  "skills": [
+    {
+      "id": "quick_slash",
+      "attack_kind": "Melee",
+      "element": "Physical",
+      "action_cost": 0.6,
+      "mp_cost": 6.0,
+      "power": 32.0
+    },
+    {
+      "id": "blizzara",
+      "attack_kind": "Magic",
+      "element": "Ice",
+      "action_cost": 1.0,
+      "mp_cost": 16.0,
+      "power": 65.0
+    },
+    {
+      "id": "delay_buster",
+      "attack_kind": "Melee",
+      "element": "Physical",
+      "action_cost": 1.4,
+      "delay_ticks": 3.0,
+      "mp_cost": 18.0,
+      "power": 58.0
+    }
+  ]
+}

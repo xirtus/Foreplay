@@ -1,0 +1,40 @@
+{
+  "schema": "foreplay.persona.g5-4-contact-correction-round78/1",
+  "round": 78,
+  "status": "in-memory contact correction passes same round77 contract; rest geometry proxy only; not G5-4 pass",
+  "contract": "docs/persona/gates/G5-4-tolerance-contract-round77.json (unchanged)",
+  "margin_mm": 0.25,
+  "before": {
+    "hair_points": 4515,
+    "hair_behind": 5,
+    "hair_deep_0p5mm": 3,
+    "hair_worst_mm": -1.0257,
+    "root_max_mm": 0.1801,
+    "cloth_vertices": 11216,
+    "cloth_deep_0p5mm": 134,
+    "cloth_worst_mm": -1.724
+  },
+  "after": {
+    "hair_deep_0p5mm": 0,
+    "hair_worst_mm": 0.25,
+    "root_max_mm": 0.0001,
+    "cloth_deep_0p5mm": 0,
+    "cloth_worst_mm": 0.2488
+  },
+  "fit_cost": {
+    "hair_pushed": 10,
+    "hair_max_push_mm": 1.2757,
+    "cloth_pushed": 459,
+    "cloth_max_push_mm": 1.974,
+    "roots_snapped": 100,
+    "root_max_push_mm": 0.1801
+  },
+  "test": "hair_contact_probe::tests::mc_tina_rest_pose_contact_correction_fit_passes_same_contract; 2 passed 0 failed, 273 filtered, 24.22s",
+  "limits": [
+    "rest pose only, raw accessor positions, no skinning/morph",
+    "normal-sign proxy not watertight parity",
+    "no pose or LOD recheck",
+    "no combined hair+cloth pair intersection",
+    "in-memory only; authored assets unchanged"
+  ]
+}

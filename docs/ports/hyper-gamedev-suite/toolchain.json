@@ -1,0 +1,80 @@
+{
+  "config_operations": {
+    "assign": 3239,
+    "clear": 19,
+    "remove": 66,
+    "unique": 426
+  },
+  "config_shapes": {
+    "bool": 331,
+    "cvar": 25,
+    "empty": 4,
+    "numeric": 416,
+    "other": 270,
+    "record": 2562,
+    "restricted": 142
+  },
+  "file_kinds": {
+    "config": 81,
+    "csharp": 18,
+    "javascript": 2,
+    "json": 2,
+    "plugin": 7,
+    "project": 1,
+    "python": 4
+  },
+  "houdini": {},
+  "key": "hyper-gamedev-suite",
+  "metrics": {
+    "build_bool_switches": 1,
+    "build_gate_candidates": 4,
+    "declared_modules": 16,
+    "explicit_module_phases": 16,
+    "first_content_digest": 2,
+    "guarded_module_groups": 4,
+    "module_dependency_groups": 33,
+    "omitted_print_statements": 0,
+    "plugin_refs_true": 37,
+    "profile_edges_external": 0,
+    "profile_edges_local": 0,
+    "python_ast": 4,
+    "python_local_call_candidates": 49,
+    "tuned_entries": 403
+  },
+  "outside_workflow_scope": {
+    "binary": 168,
+    "cpp": 325,
+    "header": 296,
+    "image": 14,
+    "modules": 7,
+    "notes": 2
+  },
+  "private_sha256": "5403eaae090d2dc7046ccefeed9e75097f5747785b7fff4b359f607c5725925e",
+  "python_calls": {
+    "author": 14,
+    "other": 263,
+    "package": 2,
+    "publish": 3,
+    "read": 8,
+    "render": 11,
+    "validate": 2
+  },
+  "schema": "foreplay.ue_toolchain/1",
+  "scope": "Static declarations and selected numeric controls. Lexical markers can include inactive branches. No execution, config merge, code bodies or media.",
+  "selected": 115,
+  "source_index_sha256": "f076f97cfce4361f5ebc5dd87b0f8ac6d3a23bd1280ce6048733611682c52d8b",
+  "stage_markers": {
+    "author": 6,
+    "automation": 2,
+    "build": 38,
+    "cook": 1,
+    "hda_graph": 7,
+    "math": 18,
+    "package": 12,
+    "publish": 2,
+    "read": 22,
+    "render": 2,
+    "report": 25,
+    "validate": 36
+  }
+}

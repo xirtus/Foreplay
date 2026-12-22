@@ -1,0 +1,83 @@
+{
+  "artifacts": {
+    "editor_ui_tessera_eframe_host.png": {
+      "bytes": 849028,
+      "sha256": "ce8624fb1a65db94988afc5239ef588f865d4bb15d9bbea5aa24a9e1317e4f8d"
+    },
+    "receipt.json": {
+      "bytes": 8062,
+      "sha256": "bd6773f2f5a5e41125870ce1461e6e55c28c84630e62b6b569a32149e1f2078f"
+    }
+  },
+  "authority": [
+    "../continuum-tessera-closure-board.md",
+    "../tessera-gate-t-v1/README.md",
+    "../tessera-gate-t-v1/receipt.json"
+  ],
+  "commands": [
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-eframe-target cargo test -p foreplay-editor --lib tessera_eframe_host -- --nocapture",
+    "CARGO_TARGET_DIR=/tmp/foreplay-tessera-eframe-target cargo run -p foreplay-editor --example tessera_eframe_host_capture -- --out docs/design/tessera-eframe-host-v1"
+  ],
+  "date": "2026-12-21",
+  "gate_flags": {
+    "g3g_actual_eframe_window_zero_copy_verified": false,
+    "g3g_deterministic_same_device_host_test_added": true,
+    "g3g_headless_same_device_zero_copy_frames_measured": true,
+    "g3g_same_device_host_wiring_delivered": true,
+    "g3g_wgpu_setup_existing_handoff_built": true,
+    "stock_eframe_cpu_presentation_copy_removed_for_installed_host": true,
+    "t01_closed": false,
+    "ta_closed_for_gate_capture_wave_e": true
+  },
+  "measured": {
+    "frames": 6,
+    "height": 300,
+    "presentation_readbacks": 1,
+    "registrations": 1,
+    "scene_digest": 15434189039345706841,
+    "tessera_frames_rendered": 6,
+    "tessera_renderer_builds": 1,
+    "width": 512,
+    "zero_copy_present_frames": 5
+  },
+  "mode": "ENGINE R&D / Track X / Wave F G3g (Tessera stock eframe host same-device zero-copy)",
+  "schema": "foreplay.tessera_eframe_host.manifest.v1",
+  "source_files": [
+    {
+      "bytes": 23944,
+      "path": "crates/foreplay-editor/src/tessera_eframe_host.rs",
+      "sha256": "e00ec9afc387ee9068776e7135119b8371ad16129bf0f60d00300bcec7c09828"
+    },
+    {
+      "bytes": 32473,
+      "path": "crates/foreplay-editor/src/tessera_view.rs",
+      "sha256": "5f5ce59afed6c8ae927b9ede486887d2a74755fb97f4ab2f28a81b4dc1172fe2"
+    },
+    {
+      "bytes": 125423,
+      "path": "crates/foreplay-editor/src/tabs/viewport_3d.rs",
+      "sha256": "f7fbdddeda6f8f1bc1d693483de44faaca4c97bdf8d6f003f9762e767695fcb5"
+    },
+    {
+      "bytes": 109074,
+      "path": "crates/foreplay-editor/src/lib.rs",
+      "sha256": "84345c5d70117a2f6f6ee76c916c0747a541231cc327c76dee2d71ddf9e07809"
+    },
+    {
+      "bytes": 40221,
+      "path": "crates/foreplay-editor/src/main.rs",
+      "sha256": "4ebe33fd12a451767ccef86146c412494aa81006b93a4f4abc1ee1cb448821f9"
+    },
+    {
+      "bytes": 30934,
+      "path": "crates/foreplay-editor/examples/tessera_eframe_host_capture.rs",
+      "sha256": "2d33378a1c3adcc72de2ae289d50f87f7d1a703d72e56e573ceeae0fd61e07ca"
+    },
+    {
+      "bytes": 209612,
+      "path": "crates/foreplay-render/src/wgpu_backend.rs",
+      "sha256": "d993f40235067b2ab213cb3f41c7779e58157c48047e32a3997cda260af60468"
+    }
+  ],
+  "state": "same_device_host_wiring_delivered__headless_same_device_zero_copy_measured__actual_eframe_window_unverified"
+}

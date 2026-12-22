@@ -1,0 +1,127 @@
+{
+  "base_commit": "76e9c7f1da021c13d4148b6de4e2806fce311b23",
+  "board": "docs/design/continuum-tessera-closure-board.md (Wave L G4n)",
+  "checks": {
+    "passed": 20,
+    "total": 20
+  },
+  "evidence_files": [
+    {
+      "bytes": 18985,
+      "path": "README.md",
+      "sha256": "ad09291c46bdb3f35e27464abe0a5e25cddcdc6c80029e4d3235a622c813026c"
+    },
+    {
+      "bytes": 2098,
+      "path": "capture-off-control.png",
+      "sha256": "09d0d71c32447d3007b68d6ff5e4788b8cb191e2378a2cd27fce5c801beb2699"
+    },
+    {
+      "bytes": 2098,
+      "path": "capture-off.png",
+      "sha256": "09d0d71c32447d3007b68d6ff5e4788b8cb191e2378a2cd27fce5c801beb2699"
+    },
+    {
+      "bytes": 17665,
+      "path": "capture-on-minus-off.png",
+      "sha256": "486ed658875f2264c960dab74d8675ef6466f6fc25a92d2ae3d13155453ce419"
+    },
+    {
+      "bytes": 18504,
+      "path": "capture-on-step01.png",
+      "sha256": "0f7cdce482dd94a15cfcb7f839a9685f88b3da3556d9d3ee15d9306a079f9334"
+    },
+    {
+      "bytes": 30999,
+      "path": "capture-on.png",
+      "sha256": "ee8ffaf9fdba503004af5e0c5f6682c90cffdda32153beda6cfa63349b0af155"
+    },
+    {
+      "bytes": 56068,
+      "path": "receipt.json",
+      "sha256": "80086d9c3e1340f66c20fd60360860d05ecfac9133791af01fa8d7304b97a8c0"
+    }
+  ],
+  "generated_by": "cargo run -p foreplay-player --bin continuum_c02_readback_free_proof -- --out docs/design/continuum-c02-readback-free-v1 --steps <n>",
+  "linked_inputs": [
+    {
+      "bytes": 1744,
+      "path": "docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+      "sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e"
+    }
+  ],
+  "parameters": {
+    "capture_step": 24,
+    "readback_mode": "ZeroCopyGpuOnly",
+    "render_radius_scale": 0.16,
+    "size": 192,
+    "steps": 24,
+    "target_particles": 100000
+  },
+  "recipe_asset_id": "continuum.ember_shell.runtime_100k.v1",
+  "recipe_document": {
+    "bytes": 1744,
+    "path": "docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+    "sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e"
+  },
+  "recipe_format_version": 1,
+  "recipe_matches_on_disk": true,
+  "recipe_schema": "foreplay.ir.continuum-recipe/v1",
+  "recipe_sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+  "recipe_source_revision": "continuum-100k-runtime-v1",
+  "schema": "continuum.c02-readback-free-manifest/v1",
+  "slice": "Wave L G4n \u2014 100k PlayerRuntime readback-free unified frame path (ZeroCopyGpuOnly GPU target, 24 steps)",
+  "source_files": [
+    {
+      "bytes": 38000,
+      "path": "crates/foreplay-player/src/continuum_producer.rs",
+      "sha256": "30afc37cc66cfc38c7edbddd33186d657b710b0d2b325fe4307481c51c786242"
+    },
+    {
+      "bytes": 84028,
+      "path": "crates/foreplay-player/src/runtime.rs",
+      "sha256": "7c1e83731959e1da880cbfafca04a1a8abab81e92d068f62b4e1703c1a1f4946"
+    },
+    {
+      "bytes": 3024,
+      "path": "crates/foreplay-player/src/lib.rs",
+      "sha256": "0c24fc2f3b7c7844d9455ff503df5563af7115974db2e0a2cc218a5f9d17a2c4"
+    },
+    {
+      "bytes": 81331,
+      "path": "crates/foreplay-player/src/bin/continuum_c02_readback_free_proof.rs",
+      "sha256": "0ded9da1bcd6345ac33c9c9ec9f90c53b272fc5d4aee6801bcc802be6e8844a1"
+    },
+    {
+      "bytes": 382196,
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "sha256": "54170070c0e1245d534a5404b1bc008340fce2ac8ef0799b2e5a21da378b40e0"
+    },
+    {
+      "bytes": 47594,
+      "path": "crates/foreplay-render/src/gpu_scratch.rs",
+      "sha256": "bb9b42ddc47f802a48f74d7d87c5b25c3fd41441177d208c44ee4def3b3c683f"
+    },
+    {
+      "bytes": 20449,
+      "path": "crates/foreplay-render/src/zero_copy_viewport.rs",
+      "sha256": "668f3dde8c55e9138af889e09c168cd04fd96746f38af19182704f3acb2b737d"
+    },
+    {
+      "bytes": 292601,
+      "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
+      "sha256": "03a7535f19ce24e373212c7d5d404717c1c103d40e437b6bf8faab4cab337f55"
+    },
+    {
+      "bytes": 48223,
+      "path": "crates/foreplay-ir/src/continuum_recipe.rs",
+      "sha256": "cbdeca6d5a8a5b0e3636c770c7146932925f3ba8ff7de0f72769647426c57c25"
+    },
+    {
+      "bytes": 50487,
+      "path": "crates/foreplay-ir/src/lib.rs",
+      "sha256": "a8e395ccc2bc8eabf563590b37330485e31d71f5912d35be668fbd3f39a1c67b"
+    }
+  ],
+  "verify": "for each entry in evidence_files/source_files/linked_inputs, sha256(file) == sha256 field"
+}

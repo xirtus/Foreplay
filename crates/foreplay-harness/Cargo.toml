@@ -8,6 +8,7 @@ description = "3JSE-style AI Agent API / MCP server, Undo/Redo journal, and 10-G
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
+foreplay-net = { path = "../foreplay-net" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-render = { path = "../foreplay-render" }
 foreplay-physics = { path = "../foreplay-physics" }
@@ -16,11 +17,14 @@ foreplay-platform = { path = "../foreplay-platform" }
 foreplay-atlas = { path = "../foreplay-atlas" }
 foreplay-porthost = { path = "../foreplay-porthost" }
 foreplay-polyamour = { path = "../foreplay-polyamour" }
+foreplay-persona = { path = "../foreplay-persona" }
 foreplay-gdscript = { path = "../foreplay-gdscript" }
 foreplay-gdext = { path = "../foreplay-gdext" }
 foreplay-script = { path = "../foreplay-script" }
 foreplay-export = { path = "../foreplay-export" }
 foreplay-player = { path = "../foreplay-player" }
+super-persona = { path = "../super-persona" }
+foreplay-terrain = { path = "../foreplay-terrain" }
 foreplay-threejs = { path = "../foreplay-threejs" }
 bevy_math = { workspace = true }
 serde = { workspace = true }

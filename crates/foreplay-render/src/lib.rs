@@ -1,23 +1,209 @@
+pub mod anatomy;
+pub mod arbor_nanite_gpu;
+pub mod atmosphere;
 pub mod benchmark;
+pub mod det_math;
+pub mod bobbin_jit;
 pub mod canvas2d;
+pub mod canvas2d_gpu;
+pub mod celestial;
+pub mod cine_postprocess;
+pub mod clustered_decals;
+pub mod clustered_lighting;
+pub mod console_magic;
+pub mod continuum;
+pub mod continuum_vfx;
+pub mod cwbvh_batch_ray;
+pub mod destructible_meshlet;
+pub mod fabric_optics;
+pub mod fluid_flip_gpu;
+pub mod fluid_flux_exact_gpu;
+pub mod fluid_flux_gpu;
+pub mod fluid_houdini_upgrade;
+pub mod fluid_particles_gpu;
+pub mod fluid_ssfr_gpu;
+pub mod fluid_surface;
+pub use neptune;
+pub use neptune::acoustics as fluid_acoustics;
+pub use neptune::lip_extractor as fluid_lip_extractor;
+pub mod ifft_ocean;
+pub mod ifft_ocean_cpu;
+pub use neptune::ocean_render;
+pub use neptune::vapor as fluid_spray_volume;
+pub use neptune::waterfall as fluid_waterfall_streaks;
+pub use neptune::world as neptune_world;
+pub mod flux_swarm;
+pub mod frame_pipeline_1000fps;
+pub mod gaussian_causal_splats;
+pub mod gen2_moonshots;
+pub mod gi_probes;
+pub mod gpu_foliage_cull;
 pub mod gpu_gi_compute;
+pub mod gpu_grass_compute;
+pub mod gpu_particles_advanced;
 pub mod gpu_pathtracer;
+pub mod gpu_scratch;
+pub mod gpu_visbuf_3dgs_sr;
+pub mod hybrid_rt_gi;
+pub mod hybrid_visbuf_sdf;
+pub mod late_frame_warp;
+pub mod lightmapper_bake;
+pub mod lumen_vsm_hair_volumes;
+pub mod lumen_zero;
+#[cfg(test)]
+mod material_test;
+pub mod megalights_substrate;
 pub mod meshlet;
+pub mod multimesh_indirect;
+pub mod nanite_breakthroughs;
+pub mod nanite_bvh_tile;
+pub mod nanite_cluster_codec;
+pub mod mst_ground_system;
+pub mod nanite_cluster_gpu;
+pub mod nanite_cluster_pages;
+pub mod nanite_compressed_visbuf;
+pub mod nanite_dag_heuristics;
+pub mod nanite_frame_graph;
+pub mod nanite_skinned_fastpath;
+pub mod nanite_sw_raster;
+pub mod nanite_virtual_stream;
+pub mod nanite_vsm_sparse_sdf;
+pub mod neural_cloth_gpu;
+pub mod neptune_plugin;
+pub mod water;
+pub mod neural_microframe;
+pub mod neural_wavelet_gi;
+pub mod noir_atmosphere;
+pub mod ntc;
+pub mod occlusion_cull;
 pub mod pbr_gi;
+pub mod pbr_material_atlas;
 pub mod perceptual;
+pub mod persona_crowd_anim_gpu;
+pub mod persona_frame_graph;
+pub mod persona_gpu;
+pub mod persona_hair_gpu;
+pub mod persona_portrait;
+pub mod persona_skin_eye_gpu;
 pub mod pipeline;
+pub mod pipeline_cache;
+pub mod precipitation;
+pub mod rays_house;
+pub mod screen_space_gi;
 pub mod sexos_gpu;
 pub mod shader;
+pub mod subsurface_taa;
+pub mod temple_dispatch;
+pub mod temple_gpu;
+pub mod tessera;
 pub mod textures;
+pub mod unified_pipeline;
+pub mod vellum_gpu;
+pub mod velo_cluster;
+pub mod visbuf_pipeline;
+pub mod volumetric_fog;
+pub mod vram_lean;
 pub mod wavefront_restir;
+pub mod weather_surface;
 pub mod wgpu_backend;
 pub mod zero_copy_viewport;
 
-pub use benchmark::{run_10k_entity_render_benchmark, DrawCommand, RenderBenchmarkReceipt};
+pub use benchmark::{DrawCommand, RenderBenchmarkReceipt, run_10k_entity_render_benchmark};
+pub use bobbin_jit::{
+    BOBBIN_FUTAMURA_TEMPLATE_WGSL, BOBBIN_SM86_ARCH, BOBBIN_SM86_MAGIC, BobbinLiveSpecializer,
+    BobbinMaterialKernelKind, Fnv1aBuildHasher, Fnv1aHasher, FutamuraMicroKernel,
+    FutamuraSpecializationKey, FutamuraTierFlags, ShaderSpecializationKey, SpecializedKernel,
+    fnv1a_64, fold_wgsl_template, partial_evaluate_wgsl,
+};
 pub use canvas2d::{
     CanvasBatch2D, CanvasBoneWeight2D, CanvasItem, CanvasItemBatcher2D, CanvasItemKind,
     CanvasModulate, CanvasPolygon2D, CanvasVertex2D, DirectionalLight2D, LightOccluder2D,
     OccluderCullMode, PointLight2D, Rect2D, SdfLightField2D,
+};
+pub use canvas2d_gpu::{
+    CANVAS2D_GEOMETRY_WGSL, CANVAS2D_GROUP_COMPOSITE_WGSL, CANVAS2D_JFA_SDF_WGSL,
+    CANVAS2D_LIGHT_RESOLVE_WGSL, Canvas2DGpuConfig, Canvas2DGpuInput, Canvas2DGpuOutput,
+    Canvas2DGpuRenderer, Canvas2DSurfaceTexture, CanvasGroup2D, CanvasGroupBlendMode,
+    compute_exact_sdf_cpu,
+};
+pub use celestial::{
+    CelestialClock, CelestialFeelSpec, CelestialVault, DayPhase, EARTH_OBLIQUITY_DEG,
+    SIDEREAL_MONTH_DAYS, SYNODIC_MONTH_DAYS, SkyAtmosphereConfig, SkyPalette, StarRecord,
+    SunMoonEphemeris, evaluate_sky_direction_color, evaluate_sky_palette, kelvin_to_linear_rgb,
+    mie_phase_hg, rayleigh_phase,
+};
+pub use cine_postprocess::{
+    COLOR_GRADE_LUT_LEN, COLOR_GRADE_LUT_SIZE, CineCameraLens, ColorGradeLut3D, ColorGradePreset,
+    FilmPostConfig, FilmPostReceipt, UnifiedFilmPostPass,
+};
+pub use clustered_lighting::{
+    CLUSTER_BINNING_COMPUTE_WGSL, CSM_CASCADE_COUNT, ClusterAabb, ClusterGridConfig,
+    ClusteredLight3D, CpuClusterBinResult, DEFAULT_CLUSTER_GRID_X, DEFAULT_CLUSTER_GRID_Y,
+    DEFAULT_CLUSTER_GRID_Z, DEFAULT_MAX_LIGHTS_PER_CLUSTER, DEFAULT_SHADOW_MAP_RESOLUTION,
+    GpuClusterUniforms, GpuClusteredLight, GpuCsmCascade, GpuShadowEntry, GpuTonemapUniforms,
+    HdrExposureConfig, MAX_CLUSTERED_LIGHTS, MAX_OMNI_SHADOW_CASTERS, MAX_SPOT_SHADOW_CASTERS,
+    ShadowAtlasPlan, ShadowConfig, ShadowRenderJob, ShadowStabilizationMode, TONEMAP_RESOLVE_WGSL,
+    TonemapOperator, apply_exposure_and_tonemap_cpu, bin_lights_cpu,
+    build_clustered_lights_and_shadow_plan, compute_cluster_aabbs_cpu, compute_csm_cascades,
+    compute_pssm_splits, compute_single_cluster_aabb, compute_temporal_shadow_jitter,
+    evaluate_light_attenuation, f16_bits_to_f32, f32_to_f16_bits, halton_sequence,
+    linear_to_srgb_channel, octahedral_decode, octahedral_encode, sphere_intersects_aabb,
+    spot_cone_intersects_aabb, vogel_disk_sample,
+};
+pub use console_magic::{
+    AnalyticMaterialPreset, AnalyticPbrOutput, CHECKERBOARD_BAYER_PATTERN,
+    CheckerboardTemporalScheduler, DEFAULT_IMPOSTOR_DISTANCE_M, IMPOSTOR_QUAD_TRIANGLES,
+    MathMaterialTier, OctahedralImpostorAtlas, OctahedralSample, PALETTE_INDEX_BYTES,
+    PALETTE_MATERIAL_CAPACITY, PaletteIndexedMaterialTable, PaletteMaterialEntry,
+    STANDARD_INSTANCE_MATERIAL_BYTES, TIER0_MAX_DISTANCE_M, TIER1_MAX_DISTANCE_M,
+    evaluate_analytic_pbr, evaluate_math_material_lod, evaluate_vertex_sh_pbr,
+    select_material_tier,
+};
+pub use cwbvh_batch_ray::{
+    AcousticProbeSnapshot, BatchRayDesc, BatchRayHit, BatchRayKind, BatchRayReceipt,
+    CwbvhBatchRaycaster,
+};
+pub use destructible_meshlet::{
+    DEFAULT_MAX_MESHLET_PAGES, DEFAULT_MESHLETS_PER_PAGE, DEFAULT_TRIANGLES_PER_PAGE,
+    DestructibleBrickInput, DestructibleWorldMutator, DynamicMeshletPagePool, MeshletPageSlot,
+    MutationReceipt, brick_mesh_id, triangles_from_indexed_mesh,
+};
+pub use fluid_flux_exact_gpu::{
+    FLUID_FLUX_CAUSTICS_WGSL, FLUID_FLUX_EXACT_WGSL, FLUID_FLUX_HEIGHT_WET_WGSL,
+    FLUID_FLUX_INVERSE_MASK_WGSL, FLUID_FLUX_NORMAL_MAP_WGSL, FLUX_INVERSE_EMPTY_DIST,
+    FluidFluxExactConfig, FluidFluxExactGpu, FluxCausticsGpu, FluxExactModifier,
+    FluxExactModifierKind, FluxInverseMaskGpu, FluxInverseVolumeKind, FluxInverseVolumePrimitive,
+    FluxNormalMapGpu, MAX_EXACT_MODIFIERS, MAX_INVERSE_VOLUMES, TensorParityReport,
+    UE59_DRY_WALL_EPS, eval_inverse_sdf_cpu,
+};
+pub use flux_swarm::{
+    AnalyticForceField, FLUX_PARTICLE_STRIDE_BYTES, FluxParticle32, FluxSwarmEngine,
+    FluxSwarmStepReceipt,
+};
+pub use frame_pipeline_1000fps::{
+    FULL_FRAME_STAGE_COUNT, FrameBudget1000FpsEngine, FrameBudgetReceipt,
+    LATE_LATCH_ROOT_WORD_OFFSET, LateLatchCamera, PIPELINE_STAGES, PUSHBUF_CAPACITY_WORDS,
+    PipelineStageRole, PipelinedFrameArena, PipelinedFrameSlot, SoaTransformBuffer,
+};
+pub use gen2_moonshots::{
+    CHRONOS_EMITTER_BYTES, ChronosEmitter64, GEN2_MOONSHOTS_WGSL, Gen2EfficiencyScorecard,
+    Gen2GpuSmokeInput, Gen2HardwareExecReceipt, HOLOBRICK_BYTES, HOLOBRICK_VOXEL_COUNT,
+    HOLOBRICK_VOXEL_DIM, HOLOPRISM_FACE_BYTES, HOLOPRISM_MAX_FACES, HOLOPRISM_MODE_COUNT,
+    HoloBrickHit, HoloPrismFace64, HoloPrismHit, HoloPrismIllumSample, HoloPrismJet2,
+    HoloPrismSurface, HolographicCascadeConfig, MAX_VORTON_RINGS, PenumbraCascadeLevel,
+    PenumbraHologramResult, PenumbraHologramSolver, PortalConnection, PortalHarmonicNetwork,
+    PortalShTransferRoom, PortalTransferReceipt, SdfOccluderEmitter, SpectralSwarmFrameOutput,
+    SpectralSwarmGridConfig, StatelessParticleSample, UnifiedHoloBrick64, VORTON_RING_BYTES,
+    VortonFluidField, VortonRing64, benchmark_gen2_vs_ue5_and_gen1, evaluate_frustum_visible_swarm,
+    execute_gen2_gpu_smoke_on_device,
+};
+pub use gi_probes::{
+    DEFAULT_PMREM_MIP_COUNT, DEFAULT_PMREM_RESOLUTION, GiEnvironment, GpuGiUniforms,
+    GpuIrradianceProbe, GpuLightmapSh9Probe, GpuReflectionProbe, GpuSdfGiCascade, LightmapShVolume,
+    MAX_REFLECTION_PROBES, PmremCubemap, ReflectionProbe, SDF_CLIPMAP_GI_UPDATE_WGSL,
+    SDF_GI_MAX_CASCADES, SdfClipmapCascade, SdfClipmapConfig, SdfClipmapGi, SdfScenePrimitive,
+    Sh9Coefficients, SkyEnvironmentDesc, cube_face_uv_to_dir, dir_to_cube_face_uv, env_brdf_approx,
+    evaluate_reflection_probes_cpu,
 };
 pub use gpu_gi_compute::{
     GpuEmitter, GpuRadianceCascadesResult, GpuRadianceCascadesSolver, GpuRadianceProbe,
@@ -26,40 +212,171 @@ pub use gpu_pathtracer::{
     GpuBvhNode, GpuComputePathTracer, GpuPathCamera, GpuPathScene, GpuPathTraceOutput,
     GpuPathTriangle,
 };
-pub use meshlet::{
-    build_meshlets, cull_meshlets, pack_gpu_meshlets, GpuDrawIndexedIndirect, GpuMeshletBounds,
-    GpuMeshletCullUniforms, GpuMeshletCuller, Meshlet, MAX_MESHLET_TRIANGLES,
-    MAX_MESHLET_VERTICES, WGSL_MESHLET_CULL_COMPUTE,
+pub use gpu_scratch::{
+    ComputeBinding, ComputeEncoderHelper, GpuAllocMetrics, GpuBufferPool, GpuBufferSlot,
 };
-pub use sexos_gpu::{
-    Aabb3, CachedBlas, Cwbvh8, Cwbvh8Node, Cwbvh8Stats, DirectAssetKind, DirectTransferRecord,
-    ForeplaySatinStage, GpuDirectAssetStreamer, IommuLendState, SasSharedCapability, SasStudioBus,
-    SatinFrameBatch, SatinRootTable, SatinStageDispatch, StudioPeer, TlasBlasCache,
-    TlasInstanceDesc, TlasSyncStats, UsermodeSubmitRing,
+pub use gpu_visbuf_3dgs_sr::{
+    Composite3dgsOutput, FOREPLAY_SR_WGSL, ForeplaySrConfig, ForeplaySrHistoryBuffer,
+    ForeplaySrOutput, ForeplaySrUpscaler, GPU_VISBUF_CULL_RESOLVE_WGSL, GPU_VISBUF_RASTER_WGSL,
+    GaussianSplat3D, GpuDispatchIndirectArgs, GpuGaussianSplat3D, GpuIndirectDrawIndexedArgs,
+    GpuMeshletCullDesc, GpuVisBufCullStats, GpuVisBufCullUniforms, GpuVisBufFrameOutput,
+    GpuVisBufInstance, GpuVisBufResolveStats, GpuVisBufVertex, GpuVisBufferTexel,
+    HYBRID_3DGS_COMPOSITE_WGSL, HardwareVisBufferDispatcher, MAX_VISBUF_MESHLET_TRIS,
+    ProjectedSplat2D, VISBUF_CLEAR_DEPTH_BITS, VISBUF_CLEAR_PAYLOAD, VISBUF_INSTANCE_BITS,
+    VISBUF_MESHLET_BITS, VISBUF_PRIM_BITS, build_visbuf_meshlets, composite_3dgs_over_visbuffer,
+    composite_3dgs_over_visbuffer_gpu, eval_sh_deg3_rgb, float_to_sortable_u32, halton_jitter_2_3,
+    pack_visbuf_payload, project_and_sort_3dgs_splats, radix_sort_splat_depth_keys, rgb_to_ycocg,
+    unpack_visbuf_payload, ycocg_to_rgb,
+};
+pub use lumen_zero::{
+    LUMEN_ZERO_CHECKERBOARD_PATTERN, LUMEN_ZERO_DEFAULT_MID_MAX_M, LUMEN_ZERO_DEFAULT_NEAR_MAX_M,
+    LUMEN_ZERO_MAX_TEMPORAL_M, LumenZeroConfig, LumenZeroFrameReceipt, LumenZeroGiEngine,
+    LumenZeroTier, evaluate_far_sky_bounce, evaluate_mid_cascade,
+};
+pub use meshlet::{
+    CLUSTERS_PER_PAGE, ClusterPageEntry, ClusterPageTable, GpuDrawIndexedIndirect,
+    GpuMeshletBounds, GpuMeshletCullUniforms, GpuMeshletCuller, HiZPyramid, HiZTwoPassResult,
+    MAX_MESHLET_TRIANGLES, MAX_MESHLET_VERTICES, Meshlet, MeshletClusterNode, MeshletDag,
+    VIS_CLEAR_PIXEL, VIS_CLUSTER_ID_MASK, VisBuffer, WGSL_MESHLET_CULL_COMPUTE, build_meshlet_dag,
+    build_meshlet_dag_with_locks, build_meshlets, build_meshlets_ordered, cull_hiz_two_pass,
+    cull_meshlets, depth_f32_to_u32, depth_u32_to_f32, pack_gpu_meshlets, pack_meshlet_indices,
+    pack_vis_pixel, unpack_vis_pixel,
+};
+pub use neptune::{
+    InfiniteOceanCamera, InfiniteOceanConfig, InfiniteOceanRenderer, NeptuneAcousticRing,
+    NeptuneAcousticTelemetry, NeptuneCameraView, NeptunePreset, NeptuneRenderTargets, NeptuneWorld,
+    NeptuneWorldConfig,
+};
+pub use neptune_plugin::{NeptuneAudioMix, NeptunePlugin, NeptunePluginConfig, NeptunePresetKind};
+pub use neural_microframe::{
+    CoResidentViewKind, CoResidentVramBridge, CoResidentVramView, DynamicWearLatents,
+    InlineFntcMaterialEvaluator, InlinePbrSample, MicroFrameMultiplier, MicroFrameReceipt,
+    TENSOR_CORE_WORKGROUP_TILE_BYTES, TensorMicroFrameExtrapolator,
+    equivalent_bc7_pbr13_vram_bytes,
+};
+pub use noir_atmosphere::{
+    GpuNoirAtmosphereUniforms, GpuNoirRainDrop, NOIR_CITY_BLOCK_SIZE_M, NOIR_CITY_PITCH_M,
+    NOIR_CITY_ROAD_WIDTH_M, NOIR_CYBER_ATMOSPHERE_WGSL, NOIR_ISLAND_COAST_RADIUS_M, NOIR_WET_F0,
+    NoirAtmosphereConfig, NoirCullDecision, NoirDetailKind, NoirDetailRangeCuller, NoirFeelSpec,
+    NoirFogSample, NoirQualityTier, NoirSearchlight, NoirTierBudget, WetPuddleSample,
+    bayer_dither_threshold, eval_noir_height_fog, eval_searchlight_rain_beam,
+    eval_wet_puddle_ripple, fresnel_schlick_noir, henyey_greenstein_noir, rain_streak_modulation,
+    should_draw_dithered,
 };
 pub use pbr_gi::{
-    agx_tonemap_srgb, render_shaded_pbr_viewport_rgba8, PbrMaterialDesc, PbrViewportParams,
-    RadianceCascade2D, RenderTriangleMesh, VoxelGiGrid,
+    PbrMaterialDesc, PbrViewportParams, RadianceCascade2D, RenderTriangleMesh, VoxelGiGrid,
+    agx_tonemap_srgb, render_shaded_pbr_viewport_rgba8,
+};
+pub use pbr_material_atlas::{
+    HdrDepthResolvePipeline, HdrDepthResolvePixel, HdrDepthResolveResult, HdrDepthSceneQuad,
+    PBR_ATLAS_LAYER_COUNT, PbrAtlasLayer, ProceduralPbrAtlas, ProceduralPbrLayerData,
+    UploadedPbrAtlasTextures, compute_water_thickness_and_fade, linear_to_ndc_depth_wgpu,
+    linearize_depth_wgpu,
 };
 pub use perceptual::{compute_psnr_rgba8, compute_ssim_rgba8};
-pub use pipeline::{cull_aabbs_frustum, EmissionShape, Frustum, GpuParticles3DSim, Particle3D, Plane, ViewportDebugDraw};
-pub use shader::{compile_gdshader_to_wgsl, ShaderCompileError, ShaderType, ShaderUniform, UniformHint, UniformType, VisualShaderGraph, VisualShaderNode};
+pub use persona_crowd_anim_gpu::{
+    CROWD_PGA_WORKGROUP_SIZE, CrowdAnimDispatchUniforms, CrowdAnimStepDesc, CrowdNpcStateGpu,
+    PERSONA_CROWD_PGA_COMPUTE_WGSL, PersonaCrowdAnimGpuPipeline, validate_wgsl_on_device,
+};
+pub use persona_frame_graph::{
+    PersonaFrameGraphConfig, PersonaFrameGraphPipeline, PersonaFrameGraphTelemetry,
+};
+pub use persona_gpu::{
+    PERSONA_DEFORM_COMPUTE_WGSL, PERSONA_HAIR_CARD_WGSL, PERSONA_MESH_SSS_WGSL,
+    PERSONA_SKIN_SSS_WGSL, PersonaAuthoredSkinChannels, PersonaCharacterSubmesh,
+    PersonaDeformUniforms, PersonaEyeIrisAuthored, PersonaEyeLookOverride, PersonaGpuFrameDispatch,
+    PersonaHairCardQuadGpu, PersonaHairUniforms, PersonaLineupEntry, PersonaLodBudget,
+    PersonaMeshInput, PersonaSkinFrameUniforms, PersonaSkinningMode, PersonaStudioLightingOverride,
+};
+pub use persona_hair_gpu::{
+    HairCurveCwbvh8Upload, HairCurveSegGpu, HairParticleGpu, HairStrandMetaGpu,
+    HairVoxelPressureGpu, HairXpbdGpuUpload, HairXpbdSimUniformsGpu, HeroStrandSegmentGpu,
+    HeroStrandUniformsGpu, MarschnerHairUniformsGpu, PERSONA_HAIR_FTL_XPBD_WGSL,
+    PERSONA_HAIR_MARSCHNER_WGSL, PERSONA_HAIR_STRAND_3D_WGSL, PersonaHairGpuPipeline,
+    PersonaHeroStrandPass, evaluate_energy_conserving_marschner_dual_scatter,
+};
+pub use persona_skin_eye_gpu::{
+    CORNEA_IOR, ChebyshevKanFasciaModel, KAN_FASCIA_CHEBYSHEV_DEGREE, KAN_FASCIA_CHEBYSHEV_TERMS,
+    KAN_FASCIA_HIDDEN_DIM, KAN_FASCIA_INPUT_DIM, KAN_FASCIA_OUTPUT_DIM, KAN_FASCIA_WEIGHT_BYTES,
+    KAN_FASCIA_WEIGHT_SCALARS, ML_DEFORMER_BASELINE_BYTES, PERSONA_EYE_WGSL,
+    PERSONA_KAN_FASCIA_WGSL, PERSONA_SKIN_MICRO_WGSL, PersonaEyeGpuPass, PersonaEyeUniforms,
+    PersonaEyeVertexGpu, PersonaEyeVertexLayout, PersonaFasciaVertexInGpu,
+    PersonaFasciaVertexOutGpu, PersonaKanFasciaUniforms, PersonaSkinMicroUniforms, TEAR_FILM_IOR,
+    TightGarmentContactVertex, eval_chebyshev_deg4_clenshaw, pack_tight_garment_contact_u32,
+    unpack_tight_garment_contact_u32,
+};
+pub use pipeline::{
+    EmissionShape, Frustum, GpuParticles3DSim, Particle3D, Plane, ViewportDebugDraw,
+    cull_aabbs_frustum,
+};
+pub use sexos_gpu::{
+    Aabb3, CachedBlas, Cwbvh8, Cwbvh8Node, Cwbvh8Stats, CwbvhRefitReceipt, DirectAssetKind,
+    DirectTransferRecord, ForeplaySatinStage, GpuDirectAssetStreamer, IommuLendState,
+    SasSharedCapability, SasStudioBus, SatinFrameBatch, SatinPlatformBridge, SatinRootTable,
+    SatinStageDispatch, StudioPeer, TlasBlasCache, TlasInstanceDesc, TlasSyncStats,
+    UsermodeSubmitRing,
+};
+pub use shader::{
+    ShaderCompileError, ShaderType, ShaderUniform, UniformHint, UniformType, VisualShaderGraph,
+    VisualShaderNode, compile_gdshader_to_wgsl,
+};
+pub use tessera::{
+    DGF128_DEFAULT_GRID_EXP, DGF128_MAX_TRIS, DGF128_MAX_VERTS, DGF128_VISBUF_DECODE_WGSL,
+    DecodedDgfBlock, DgfBlock128, DgfBlockPool, DielectricBoundaryResult, DielectricMedium,
+    MAX_DIELECTRIC_DEPTH, NestedDielectricStack, TESSERA_NESTED_DIELECTRIC_RESOLVE_WGSL,
+    TesseraClusterPipeline, TesseraFramePlan, TesseraWorkGraphOutput, TesseraWorkGraphStage,
+};
 pub use textures::{DecodedTexture, GpuTexture, MipFilter, TextureAssetLoader, TextureError};
+pub use unified_pipeline::{
+    CompiledWgpuMaterialPipeline, GdShaderDrawItem3D, GdShaderMaterialParams, GdShaderSceneLight,
+    GdShaderSpatialSceneUniforms, GdShaderUniformValue, GdShaderVertex3D, ImportedImage,
+    ImportedPbrTextures, UnifiedBakedLightingReceiver, UnifiedDrawExtras, UnifiedMultiMeshDraw,
+    UnifiedPipelineConfig, UnifiedReadbackMode, UnifiedRenderFrameInput, UnifiedRenderFrameOutput,
+    UnifiedSceneRenderer, compile_gdshader_for_wgpu_material,
+    compile_gdshader_for_wgpu_material_with_options,
+};
+pub use velo_cluster::{
+    VELOCLUSTER_COARSE_TRIANGLE_DIVISOR, VELOCLUSTER_IMPOSTOR_INDICES,
+    VELOCLUSTER_IMPOSTOR_TRIANGLES, VELOCLUSTER_MAX_INDIRECT_DRAWS, VELOCLUSTER_VERTEX_BYTES,
+    VeloClusterBucketCapacities, VeloClusterConfig, VeloClusterEngine, VeloClusterFramePlan,
+    VeloClusterInstance, VeloLodRepresentation,
+};
+pub use visbuf_pipeline::{OneDrawVisBufPipeline, VisBufFrameStats};
+pub use vram_lean::{
+    AliasedPlacement, AliasingPlan, DEFAULT_VRAM_ALIGNMENT, QUANTIZED_VERTEX_BYTES,
+    QuantizedMeshletVertex, STANDARD_VERTEX_BYTES, TransientResourceDesc, TransientVramAliaser,
+    bandwidth_savings_vs_standard_48b, quantize_meshlet_vertices,
+};
+pub use water::{
+    BuoyancyBodyState, BuoyancyProbe, BuoyancyResult, BuoyancySolver, CausticsSample,
+    FluxEmitterMode, FluxEmitterShape, FluxObstacleMask, FluxSourceEmitter,
+    GpuMeniscusCausticsUniforms, GpuOceanUniforms, GpuWaterCascade, GpuWaterImpactUniforms,
+    GpuWaterOpticsUniforms, JerlovWaterOptics, JerlovWaterType, MAX_WATER_IMPACTS, MeniscusSample,
+    MultiDomainFluxBorder, NUM_WATER_CASCADES, OceanWaveField, PETZOLD_ASYMMETRY_G,
+    RiverSplineEmitter, ShallowWaterGrid, UNIVERSAL_WATER_WGSL, UnderwaterMeniscusAndCaustics,
+    UnderwaterMeniscusConfig, WATER_F0, WATER_IOR, WaterCascadeConfig, WaterFeelSpec, WaterImpact,
+    WaterImpactField, WaterSample,
+};
 pub use wavefront_restir::{
-    RestirConfig, RestirLight, RestirReservoir, WavefrontFrameResult, WavefrontHit, WavefrontRay,
-    WavefrontRestirEngine, WavefrontUniforms, WGSL_RESTIR_DI_INITIAL_TEMPORAL_COMPUTE,
+    RestirConfig, RestirLight, RestirReservoir, WGSL_RESTIR_DI_INITIAL_TEMPORAL_COMPUTE,
     WGSL_RESTIR_DI_SPATIAL_RESOLVE_COMPUTE, WGSL_WF_INTERSECT_COMPUTE, WGSL_WF_RAYGEN_COMPUTE,
+    WavefrontFrameResult, WavefrontHit, WavefrontRay, WavefrontRestirEngine, WavefrontUniforms,
+};
+pub use weather_surface::{
+    DeformableSurfaceField, MAX_PUDDLE_DEPTH_M, MAX_RUT_DEPTH_M, MAX_SNOW_DEPTH_M,
+    SurfaceCouplingSample, SurfaceMaterialType, WeatherCondition,
 };
 pub use wgpu_backend::{
-    ComputeParticle3D, HardwareBonePalette, HardwareDrawItem3D, HardwareFrameOutput,
-    HardwareLight3D, HardwareLightType, HardwareVertex3D, RenderHardwareError, WgpuFrameTelemetry,
+    ComputeParticle3D, HardwareBonePalette, HardwareCapabilities, HardwareDrawItem3D,
+    HardwareFrameOutput, HardwareHdrFrameOutput, HardwareLight3D, HardwareLightType,
+    HardwareSceneConfig, HardwareTier, HardwareVertex3D, RenderHardwareError, WgpuFrameTelemetry,
     WgpuRenderDevice,
 };
 pub use zero_copy_viewport::{SurfaceError, SurfaceSwapchainPresenter, ZeroCopyViewportBridge};
 
-use std::collections::BTreeMap;
 use bevy_math::{Mat4, Quat, Vec2, Vec3, Vec4};
 use foreplay_ir::Rid;
+use std::collections::BTreeMap;
 
 #[derive(Debug)]
 pub enum MeshTag {}
@@ -170,7 +487,12 @@ impl PerspectiveCamera3D {
     /// Project a 3D world position into 2D viewport coordinates `(x, y)` in `[0, width)` x `[0, height)`.
     /// Returns `None` if the point is behind the camera or clipped outside the near/far planes.
     #[must_use]
-    pub fn project_point(&self, world_pos: Vec3, viewport_width: f32, viewport_height: f32) -> Option<Vec2> {
+    pub fn project_point(
+        &self,
+        world_pos: Vec3,
+        viewport_width: f32,
+        viewport_height: f32,
+    ) -> Option<Vec2> {
         let vp = self.view_projection_matrix();
         let clip = vp * Vec4::new(world_pos.x, world_pos.y, world_pos.z, 1.0);
 
@@ -193,7 +515,12 @@ impl PerspectiveCamera3D {
 
     /// Construct a 3D ray passing from camera through screen coordinate `(x, y)` for picking.
     #[must_use]
-    pub fn viewport_to_ray(&self, screen_pos: Vec2, viewport_width: f32, viewport_height: f32) -> Ray3D {
+    pub fn viewport_to_ray(
+        &self,
+        screen_pos: Vec2,
+        viewport_width: f32,
+        viewport_height: f32,
+    ) -> Ray3D {
         let ndc_x = (screen_pos.x / viewport_width.max(1.0)) * 2.0 - 1.0;
         let ndc_y = 1.0 - (screen_pos.y / viewport_height.max(1.0)) * 2.0;
 
@@ -204,8 +531,16 @@ impl PerspectiveCamera3D {
         let p_near = inv_vp * p_near_clip;
         let p_far = inv_vp * p_far_clip;
 
-        let p_near_w = if p_near.w.abs() > 1e-7 { p_near.truncate() / p_near.w } else { self.position };
-        let p_far_w = if p_far.w.abs() > 1e-7 { p_far.truncate() / p_far.w } else { self.position + Vec3::NEG_Z * 1000.0 };
+        let p_near_w = if p_near.w.abs() > 1e-7 {
+            p_near.truncate() / p_near.w
+        } else {
+            self.position
+        };
+        let p_far_w = if p_far.w.abs() > 1e-7 {
+            p_far.truncate() / p_far.w
+        } else {
+            self.position + Vec3::NEG_Z * 1000.0
+        };
 
         let direction = (p_far_w - p_near_w).normalize_or_zero();
         Ray3D {
@@ -279,9 +614,17 @@ impl GizmoDrawList {
         for i in 0..=steps {
             let offset = -half + (i as f32) * step;
             // Lines parallel to Z
-            self.add_line(Vec3::new(offset, 0.0, -half), Vec3::new(offset, 0.0, half), color);
+            self.add_line(
+                Vec3::new(offset, 0.0, -half),
+                Vec3::new(offset, 0.0, half),
+                color,
+            );
             // Lines parallel to X
-            self.add_line(Vec3::new(-half, 0.0, offset), Vec3::new(half, 0.0, offset), color);
+            self.add_line(
+                Vec3::new(-half, 0.0, offset),
+                Vec3::new(half, 0.0, offset),
+                color,
+            );
         }
     }
 
@@ -326,8 +669,14 @@ impl MeshDescriptor {
     pub fn cube(size: f32) -> Self {
         let h = size * 0.5;
         let corners = [
-            [-h, -h, -h], [h, -h, -h], [h, h, -h], [-h, h, -h],
-            [-h, -h,  h], [h, -h,  h], [h, h,  h], [-h, h,  h],
+            [-h, -h, -h],
+            [h, -h, -h],
+            [h, h, -h],
+            [-h, h, -h],
+            [-h, -h, h],
+            [h, -h, h],
+            [h, h, h],
+            [-h, h, h],
         ];
 
         let mut vertices = Vec::with_capacity(8);
@@ -342,16 +691,11 @@ impl MeshDescriptor {
 
         let indices = vec![
             // Front (-Z)
-            0, 2, 1, 0, 3, 2,
-            // Back (+Z)
-            4, 5, 6, 4, 6, 7,
-            // Left (-X)
-            0, 7, 3, 0, 4, 7,
-            // Right (+X)
-            1, 2, 6, 1, 6, 5,
-            // Top (+Y)
-            3, 7, 6, 3, 6, 2,
-            // Bottom (-Y)
+            0, 2, 1, 0, 3, 2, // Back (+Z)
+            4, 5, 6, 4, 6, 7, // Left (-X)
+            0, 7, 3, 0, 4, 7, // Right (+X)
+            1, 2, 6, 1, 6, 5, // Top (+Y)
+            3, 7, 6, 3, 6, 2, // Bottom (-Y)
             0, 1, 5, 0, 5, 4,
         ];
 
@@ -408,12 +752,42 @@ impl MeshDescriptor {
     #[must_use]
     pub fn gizmo_arrows(length: f32) -> Self {
         let vertices = vec![
-            Vertex3D { position: [0.0, 0.0, 0.0], normal: [0.0, 0.0, 0.0], uv: [0.0, 0.0], color: [1.0, 0.0, 0.0, 1.0] },
-            Vertex3D { position: [length, 0.0, 0.0], normal: [0.0, 0.0, 0.0], uv: [0.0, 0.0], color: [1.0, 0.0, 0.0, 1.0] },
-            Vertex3D { position: [0.0, 0.0, 0.0], normal: [0.0, 0.0, 0.0], uv: [0.0, 0.0], color: [0.0, 1.0, 0.0, 1.0] },
-            Vertex3D { position: [0.0, length, 0.0], normal: [0.0, 0.0, 0.0], uv: [0.0, 0.0], color: [0.0, 1.0, 0.0, 1.0] },
-            Vertex3D { position: [0.0, 0.0, 0.0], normal: [0.0, 0.0, 0.0], uv: [0.0, 0.0], color: [0.0, 0.0, 1.0, 1.0] },
-            Vertex3D { position: [0.0, 0.0, length], normal: [0.0, 0.0, 0.0], uv: [0.0, 0.0], color: [0.0, 0.0, 1.0, 1.0] },
+            Vertex3D {
+                position: [0.0, 0.0, 0.0],
+                normal: [0.0, 0.0, 0.0],
+                uv: [0.0, 0.0],
+                color: [1.0, 0.0, 0.0, 1.0],
+            },
+            Vertex3D {
+                position: [length, 0.0, 0.0],
+                normal: [0.0, 0.0, 0.0],
+                uv: [0.0, 0.0],
+                color: [1.0, 0.0, 0.0, 1.0],
+            },
+            Vertex3D {
+                position: [0.0, 0.0, 0.0],
+                normal: [0.0, 0.0, 0.0],
+                uv: [0.0, 0.0],
+                color: [0.0, 1.0, 0.0, 1.0],
+            },
+            Vertex3D {
+                position: [0.0, length, 0.0],
+                normal: [0.0, 0.0, 0.0],
+                uv: [0.0, 0.0],
+                color: [0.0, 1.0, 0.0, 1.0],
+            },
+            Vertex3D {
+                position: [0.0, 0.0, 0.0],
+                normal: [0.0, 0.0, 0.0],
+                uv: [0.0, 0.0],
+                color: [0.0, 0.0, 1.0, 1.0],
+            },
+            Vertex3D {
+                position: [0.0, 0.0, length],
+                normal: [0.0, 0.0, 0.0],
+                uv: [0.0, 0.0],
+                color: [0.0, 0.0, 1.0, 1.0],
+            },
         ];
         let indices = vec![0, 1, 2, 3, 4, 5];
         Self { vertices, indices }
@@ -548,7 +922,10 @@ impl RenderingServer {
     /// Get viewport debug draw mode.
     #[must_use]
     pub fn get_viewport_debug_draw(&self, viewport: ViewportRid) -> ViewportDebugDraw {
-        self.viewports.get(&viewport.raw).map(|v| v.debug_draw).unwrap_or_default()
+        self.viewports
+            .get(&viewport.raw)
+            .map(|v| v.debug_draw)
+            .unwrap_or_default()
     }
 
     /// Update viewport render resolution.
@@ -741,7 +1118,9 @@ mod tests {
         cam.look_at(Vec3::ZERO, Vec3::Y);
 
         // Center origin should project to exact viewport center
-        let screen = cam.project_point(Vec3::ZERO, 1920.0, 1080.0).expect("visible point");
+        let screen = cam
+            .project_point(Vec3::ZERO, 1920.0, 1080.0)
+            .expect("visible point");
         assert!((screen.x - 960.0).abs() < 1.0);
         assert!((screen.y - 540.0).abs() < 1.0);
 
@@ -802,7 +1181,11 @@ mod tests {
         let mut gizmos = GizmoDrawList::new();
         assert_eq!(gizmos.lines().len(), 0);
 
-        gizmos.add_aabb(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0), [1.0; 4]);
+        gizmos.add_aabb(
+            Vec3::new(-1.0, -1.0, -1.0),
+            Vec3::new(1.0, 1.0, 1.0),
+            [1.0; 4],
+        );
         assert_eq!(gizmos.lines().len(), 12);
 
         gizmos.clear();
@@ -861,7 +1244,9 @@ void fragment() {
         // Connect color node to OutputSpatial albedo port (0)
         graph.connect_ports((col_node, 0), (0, 0));
 
-        let wgsl = graph.compile_wgsl().expect("visual shader compiles to wgsl");
+        let wgsl = graph
+            .compile_wgsl()
+            .expect("visual shader compiles to wgsl");
         assert!(wgsl.contains("ALBEDO"));
         assert!(wgsl.contains("@fragment"));
     }
@@ -908,7 +1293,14 @@ void fragment() {
         let receipt = run_10k_entity_render_benchmark(10_000);
         assert_eq!(receipt.total_entities, 10_000);
         assert!(receipt.visible_entities > 0);
-        assert!(receipt.zero_alloc_steady_state, "must have zero heap allocations in steady-state loop");
-        assert!(receipt.meets_120_fps_gate, "frame time {}ms must be <8.33ms (>120 FPS)", receipt.frame_time_ms);
+        assert!(
+            receipt.zero_alloc_steady_state,
+            "must have zero heap allocations in steady-state loop"
+        );
+        assert!(
+            receipt.meets_120_fps_gate,
+            "frame time {}ms must be <8.33ms (>120 FPS)",
+            receipt.frame_time_ms
+        );
     }
 }

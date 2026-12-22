@@ -1,0 +1,12 @@
+{
+  "bytes": 137619491,
+  "counts": {
+    "components": 57390,
+    "empty": 4,
+    "filtered_components": 30,
+    "instances": 5190406,
+    "packages": 3485
+  },
+  "schema": "foreplay.electric-instances/1",
+  "sha256": "a855a68031f1fc994abbb807c91222aef60b7e3ad20dea24f7d3baefeb619597"
+}

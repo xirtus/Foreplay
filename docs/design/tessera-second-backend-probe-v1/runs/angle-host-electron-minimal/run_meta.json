@@ -1,0 +1,26 @@
+{
+  "label": "angle-host-electron-minimal",
+  "command": [
+    "/tmp/foreplay-tessera-second-backend-target/release/tessera-second-backend-probe",
+    "--out",
+    "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/tessera-second-backend-probe-v1/runs/angle-host-electron-minimal",
+    "--label",
+    "angle-host-electron-minimal",
+    "--backend",
+    "gl",
+    "--skip-dag"
+  ],
+  "cwd": "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine",
+  "env": {
+    "DYLD_FALLBACK_LIBRARY_PATH": null,
+    "DYLD_LIBRARY_PATH": "/Applications/VidBee.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries",
+    "VK_DRIVER_FILES": null,
+    "VK_ICD_FILENAMES": null,
+    "VK_LOADER_DRIVERS_SELECT": null,
+    "WGPU_ADAPTER_NAME": null,
+    "WGPU_BACKEND": null
+  },
+  "exit_code": 0,
+  "elapsed_s": 0.42,
+  "started_utc": "2026-12-22T12:43:09Z"
+}

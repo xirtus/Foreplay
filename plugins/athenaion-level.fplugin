@@ -1,0 +1,23 @@
+{
+  "id": "athenaion-level",
+  "name": "Athenaion open world",
+  "category": "world",
+  "summary": "Gemini's ancient-city open-world level (bin athenaion_open_world): architecture meshes, nature lookdev, vehicles.",
+  "status": "experimental",
+  "crate": "foreplay-player",
+  "paths": [
+    "crates/foreplay-player/src/bin/athenaion_open_world",
+    "crates/foreplay-player/src/bin/athenaion_open_world.rs"
+  ],
+  "entry": [],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "level"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

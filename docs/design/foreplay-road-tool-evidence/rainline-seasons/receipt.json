@@ -1,0 +1,153 @@
+{
+  "adapter": "Apple M5",
+  "backend": "Metal",
+  "bog_xz_m": [
+    32.33976,
+    40.205055
+  ],
+  "boot_cut_m": 0.025468573,
+  "boot_penetration_m": 0.08919409,
+  "climates": [
+    {
+      "frame": "ravine-summer.png",
+      "melt_delivered_to_neptune_kg": 0.0,
+      "neptune": {
+        "ice_water_equivalent_m3": 0.0,
+        "liquid_m3": 16.663572254754445,
+        "phase_balance_error_m3": 0.0,
+        "standing_ice_cells": 0
+      },
+      "pack_kg": 0.0,
+      "season": "summer",
+      "snow": {
+        "mean_snow_depth_m": 0.0,
+        "peak_snow_depth_m": 0.0,
+        "snow_texels": 0,
+        "texels": 65536
+      },
+      "weather": {
+        "drifted_kg": 0.0,
+        "evaporated_kg": 0.0,
+        "mass_after_kg": 0.0,
+        "mass_before_kg": 0.0,
+        "melt_kg": 0.0,
+        "rainfall_kg": 0.0,
+        "refrozen_kg": 0.0,
+        "runoff_kg": 0.0,
+        "snowfall_kg": 0.0
+      },
+      "weather_residual_kg": 0.0
+    },
+    {
+      "frame": "ravine-autumn.png",
+      "melt_delivered_to_neptune_kg": 0.0,
+      "neptune": {
+        "ice_water_equivalent_m3": 0.0,
+        "liquid_m3": 16.663572254754445,
+        "phase_balance_error_m3": 0.0,
+        "standing_ice_cells": 0
+      },
+      "pack_kg": 113.2766491289094,
+      "season": "autumn",
+      "snow": {
+        "mean_snow_depth_m": 0.0000359872143946002,
+        "peak_snow_depth_m": 0.0031490272,
+        "snow_texels": 0,
+        "texels": 65536
+      },
+      "weather": {
+        "drifted_kg": 0.0,
+        "evaporated_kg": 0.0,
+        "mass_after_kg": 113.2766491289094,
+        "mass_before_kg": 0.0,
+        "melt_kg": 0.0,
+        "rainfall_kg": 0.0,
+        "refrozen_kg": 0.0,
+        "runoff_kg": 0.0,
+        "snowfall_kg": 113.2766491289094
+      },
+      "weather_residual_kg": 0.0
+    },
+    {
+      "frame": "ravine-winter.png",
+      "melt_delivered_to_neptune_kg": 0.0,
+      "neptune": {
+        "ice_water_equivalent_m3": 11.385999482288799,
+        "liquid_m3": 5.277572772465646,
+        "phase_balance_error_m3": 0.0,
+        "standing_ice_cells": 3449
+      },
+      "pack_kg": 276152.3662513939,
+      "season": "winter",
+      "snow": {
+        "mean_snow_depth_m": 0.12166329132068246,
+        "peak_snow_depth_m": 0.54350215,
+        "snow_texels": 62868,
+        "texels": 65536
+      },
+      "weather": {
+        "drifted_kg": 0.0,
+        "evaporated_kg": 0.0,
+        "mass_after_kg": 276152.3662513939,
+        "mass_before_kg": 113.2766491289094,
+        "melt_kg": 0.0,
+        "rainfall_kg": 0.0,
+        "refrozen_kg": 0.0,
+        "runoff_kg": 0.0,
+        "snowfall_kg": 276039.0895875406
+      },
+      "weather_residual_kg": 0.000014724384527653456
+    },
+    {
+      "frame": "ravine-spring.png",
+      "melt_delivered_to_neptune_kg": 30.0,
+      "neptune": {
+        "ice_water_equivalent_m3": 0.0,
+        "liquid_m3": 16.663572254754445,
+        "phase_balance_error_m3": 0.0,
+        "standing_ice_cells": 0
+      },
+      "pack_kg": 276122.3662502018,
+      "season": "spring",
+      "snow": {
+        "mean_snow_depth_m": 0.003706171835416112,
+        "peak_snow_depth_m": 0.04220945,
+        "snow_texels": 16988,
+        "texels": 65536
+      },
+      "weather": {
+        "drifted_kg": 0.0,
+        "evaporated_kg": 0.0,
+        "mass_after_kg": 276122.3662502018,
+        "mass_before_kg": 276152.3662513939,
+        "melt_kg": 258848.33199719503,
+        "rainfall_kg": 0.0,
+        "refrozen_kg": 0.0,
+        "runoff_kg": 30.0,
+        "snowfall_kg": 0.0
+      },
+      "weather_residual_kg": -1.1920928955078125e-6
+    }
+  ],
+  "ice_support": {
+    "capacity_n": 29568.111,
+    "carries_load": true,
+    "height_m": 4.7957263,
+    "normal": [
+      0.0019416765,
+      0.99999774,
+      -0.00091933995
+    ],
+    "skate_friction": 0.024,
+    "thickness_m": 0.28660426
+  },
+  "resolution_px": [
+    1440,
+    900
+  ],
+  "river_ice_support": false,
+  "save_reopened_exact": true,
+  "snow_peak_tread_rim_m": 0.0238,
+  "winter_slide_stamps": 9,
+  "winter_steps": 5
+}

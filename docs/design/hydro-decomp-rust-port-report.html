@@ -1,0 +1,1415 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="Audit of NextrixVFX/Hydro-Decomp and a clean-room-style plan for an original Rust water-racing game using Foreplay, Neptune, RockForge, Oxide and Sisko.">
+  <link rel="icon" href="data:,">
+  <title>Borrow the feeling. Build the game. | Hydro-Decomp Rust study</title>
+  <style>
+    :root {
+      --paper: #f2eee5;
+      --paper-deep: #e8e1d5;
+      --card: #fbf9f4;
+      --ink: #11252d;
+      --muted: #52656c;
+      --line: #c8c1b4;
+      --navy: #062431;
+      --navy-2: #0d3543;
+      --mint: #76e3c4;
+      --sea: #0c776e;
+      --coral: #d45f3c;
+      --amber: #dca640;
+      --sky: #77b5c7;
+      --verified: #0c776e;
+      --callee: #82b4c5;
+      --cited: #dca640;
+      --absent: #c9c1b4;
+      --shadow: 0 26px 70px rgba(0, 0, 0, .24);
+      --serif: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
+      --sans: "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
+      --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.62 var(--sans); text-rendering: optimizeLegibility; }
+    ::selection { background: var(--mint); color: var(--navy); }
+    a { color: #075d57; text-decoration-thickness: 1px; text-underline-offset: .19em; }
+    a:hover { color: var(--coral); }
+    a:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid var(--coral); outline-offset: 3px; }
+    .wrap { width: min(1180px, calc(100% - 2.2rem)); margin-inline: auto; }
+    .skip { position: absolute; left: 1rem; top: -5rem; z-index: 100; background: var(--mint); color: var(--navy); padding: .55rem .85rem; font-weight: 700; }
+    .skip:focus { top: 1rem; }
+    .hero {
+      position: relative; min-height: 92vh; overflow: hidden; color: #eef6f3;
+      background:
+        radial-gradient(880px 580px at 83% 13%, rgba(118, 227, 196, .17), transparent 64%),
+        radial-gradient(680px 580px at 9% 91%, rgba(212, 95, 60, .17), transparent 68%),
+        linear-gradient(146deg, #041a24 0%, #072c3a 52%, #0a3945 100%);
+      display: flex; flex-direction: column; justify-content: center;
+      padding: clamp(4.5rem, 10vw, 8rem) 0 clamp(4rem, 8vw, 6.5rem);
+    }
+    .hero::before {
+      content: ""; position: absolute; inset: 0; opacity: .2; pointer-events: none;
+      background-image: linear-gradient(rgba(183, 233, 223, .25) 1px, transparent 1px), linear-gradient(90deg, rgba(183, 233, 223, .2) 1px, transparent 1px);
+      background-size: 56px 56px;
+      -webkit-mask-image: linear-gradient(90deg, black, transparent 82%), linear-gradient(0deg, black, transparent 86%);
+      mask-image: linear-gradient(90deg, black, transparent 82%), linear-gradient(0deg, black, transparent 86%);
+    }
+    .hero .wrap { position: relative; z-index: 2; }
+    .hero-art { position: absolute; right: -14%; bottom: -13%; width: min(960px, 90vw); height: auto; opacity: .5; pointer-events: none; z-index: 1; }
+    .topline { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .6rem 2rem; border-top: 1px solid rgba(177, 223, 213, .42); padding-top: .8rem; color: #a9c9c3; font: 700 .72rem/1.3 var(--mono); letter-spacing: .11em; text-transform: uppercase; }
+    .eyebrow { margin: 3.4rem 0 .75rem; color: var(--mint); font: 700 .77rem/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+    .hero h1 { max-width: 970px; margin: 0; font: 400 clamp(3.7rem, 9.6vw, 8.4rem)/.91 var(--serif); letter-spacing: -.055em; }
+    .hero h1 em { color: var(--mint); font-weight: 400; }
+    .dek { max-width: 745px; margin: 1.8rem 0 0; color: #c8dcd7; font-size: clamp(1.03rem, 2vw, 1.3rem); line-height: 1.5; }
+    .verdict-banner { display: flex; gap: 1rem 1.3rem; align-items: flex-start; max-width: 850px; margin-top: 2.2rem; padding: 1.15rem 1.25rem; border-left: 3px solid var(--coral); background: rgba(4, 21, 28, .48); backdrop-filter: blur(7px); }
+    .verdict-banner .tag { flex: 0 0 auto; padding: .2rem .48rem; border: 1px solid rgba(118, 227, 196, .62); color: var(--mint); font: 700 .68rem/1.5 var(--mono); letter-spacing: .1em; }
+    .verdict-banner p { margin: 0; color: #f1f8f5; font-weight: 600; font-size: 1.03rem; }
+    .hero-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin: 3.4rem 0 0; border: 1px solid rgba(177, 223, 213, .28); background: rgba(177, 223, 213, .28); }
+    .hero-stats div { min-height: 134px; padding: 1.1rem 1rem 1rem; background: rgba(5, 26, 35, .76); }
+    .hero-stats dt { margin: 0; color: #b1cdc8; font: 700 .68rem/1.5 var(--mono); letter-spacing: .07em; text-transform: uppercase; }
+    .hero-stats dd { margin: .25rem 0 0; color: #fff; font: 400 clamp(1.9rem, 4vw, 3rem)/1 var(--serif); letter-spacing: -.035em; }
+    .hero-stats small { display: block; margin-top: .42rem; color: #a9c9c3; font-size: .79rem; }
+    .toc { position: sticky; top: 0; z-index: 40; border-bottom: 1px solid var(--line); background: rgba(242, 238, 229, .95); backdrop-filter: blur(12px); }
+    .toc .wrap { display: flex; gap: .1rem 1.25rem; overflow-x: auto; white-space: nowrap; padding-top: .68rem; padding-bottom: .68rem; scrollbar-width: thin; }
+    .toc a { flex: 0 0 auto; color: #36565d; font: 700 .7rem/1.4 var(--mono); letter-spacing: .055em; text-transform: uppercase; text-decoration: none; }
+    .toc a:hover { color: var(--coral); }
+    main { padding-bottom: 3rem; }
+    .sec { padding-top: clamp(3.3rem, 7vw, 5.5rem); }
+    .sec-kicker { margin: 0 0 .65rem; color: var(--coral); font: 700 .72rem/1.4 var(--mono); letter-spacing: .13em; text-transform: uppercase; }
+    h2 { max-width: 900px; margin: 0; font: 400 clamp(2.25rem, 5.2vw, 4.45rem)/.99 var(--serif); letter-spacing: -.042em; }
+    h3 { margin: 0; font: 400 1.62rem/1.08 var(--serif); letter-spacing: -.02em; }
+    h4 { margin: 0 0 .45rem; font: 700 .78rem/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+    .lede { max-width: 805px; margin: 1rem 0 0; color: #314850; font-size: clamp(1.04rem, 1.8vw, 1.2rem); line-height: 1.57; }
+    .sec > p { max-width: 790px; }
+    p { margin: .85rem 0 0; }
+    .muted { color: var(--muted); }
+    .small { font-size: .9rem; }
+    .fine { color: var(--muted); font-size: .81rem; line-height: 1.5; }
+    .mono { font-family: var(--mono); }
+    .split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+    .split.wide { grid-template-columns: minmax(0, 1.25fr) minmax(0, .75fr); }
+    .split > *, .fit-note > *, .waves > *, .mechanics-grid > *, .pillars > *, .lab-grid > *, .stats-row > *, .hero-stats > *, .exit-list > * { min-width: 0; }
+    .card { background: var(--card); border: 1px solid var(--line); padding: clamp(1.1rem, 2.6vw, 1.7rem); }
+    .dark-card { background: var(--navy); border: 1px solid #194350; color: #e7f1ef; padding: clamp(1.1rem, 2.6vw, 1.7rem); }
+    .dark-card h3 { color: #fff; }
+    .dark-card p { color: #bdd7d2; }
+    .callout { margin-top: 1rem; padding: 1rem 1.15rem; border-left: 3px solid var(--sea); background: #e5ede7; }
+    .callout p { margin: 0; }
+    .callout.coral { border-left-color: var(--coral); background: #f5e7df; }
+    .callout.amber { border-left-color: var(--amber); background: #f5edd8; }
+    .pull { margin: 1.9rem 0 0; padding: 1.5rem 0 1.45rem; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); font: 400 clamp(1.55rem, 3.4vw, 2.55rem)/1.16 var(--serif); letter-spacing: -.025em; }
+    .pull strong { font-weight: 400; color: var(--sea); }
+    .mini-label { display: inline-block; color: var(--coral); font: 700 .69rem/1.3 var(--mono); letter-spacing: .11em; text-transform: uppercase; }
+    .list-flat { list-style: none; padding: 0; margin: .9rem 0 0; }
+    .list-flat li { padding: .82rem 0 .82rem 1.25rem; border-top: 1px solid var(--line); position: relative; }
+    .list-flat li:last-child { border-bottom: 1px solid var(--line); }
+    .list-flat li::before { content: ""; position: absolute; left: 0; top: 1.23rem; width: .48rem; height: .48rem; border: 1px solid var(--sea); background: var(--mint); }
+    .list-flat strong { font-weight: 700; }
+    .quote { color: #233b43; font: 400 clamp(1.35rem, 2.7vw, 2rem)/1.25 var(--serif); letter-spacing: -.02em; margin-top: 1.3rem; }
+    .source-link { display: inline-flex; align-items: center; gap: .28em; margin: .18rem .3rem .1rem 0; padding: .1rem .46rem; border: 1px solid #cec5b7; background: #ece6da; color: #24515a; font: 600 .69rem/1.6 var(--mono); text-decoration: none; white-space: nowrap; }
+    .source-link:hover { border-color: var(--sea); color: var(--sea); background: #e1ece6; }
+    .source-link::after { content: "↗"; font-size: .88em; }
+    .code-sketch { margin-top: 1rem; background: #0a2632; border: 1px solid #1d4854; color: #dcebe6; }
+    .code-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem 1rem; padding: .75rem 1rem; border-bottom: 1px solid #1d4854; color: #99bdb7; font: 700 .66rem/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+    .code-head strong { color: var(--mint); }
+    .code-sketch pre { margin: 0; padding: 1rem 1.1rem 1.1rem; overflow-x: auto; font: .8rem/1.58 var(--mono); tab-size: 2; }
+    .code-sketch code { color: #dcebe6; }
+    .code-comment { color: #82a8a2; }
+    .code-key { color: #f0ba75; }
+    .code-type { color: #7be1c6; }
+    .tag-row { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: 1.15rem; }
+    .tag { display: inline-flex; align-items: center; padding: .19rem .56rem; border: 1px solid var(--line); border-radius: 999px; color: #38545b; background: rgba(255, 255, 255, .34); font: 700 .67rem/1.5 var(--mono); letter-spacing: .035em; text-transform: uppercase; }
+    .tag.sea { border-color: #9bcabf; background: #dcece4; color: #155c52; }
+    .tag.coral { border-color: #e1b5a4; background: #f5e2d9; color: #88391f; }
+    .tag.amber { border-color: #dfc691; background: #f5ebce; color: #79530a; }
+    figure { margin: 1.45rem 0 0; padding: clamp(.65rem, 1.8vw, 1rem); border: 1px solid var(--line); background: var(--card); }
+    figure svg { display: block; width: 100%; height: auto; }
+    figcaption { padding: .65rem .3rem .1rem; color: var(--muted); font-size: .89rem; line-height: 1.5; }
+    .dark-figure { background: var(--navy); border-color: #194350; }
+    .dark-figure figcaption { color: #afcdc7; }
+    .stats-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin-top: 1.3rem; border: 1px solid var(--line); background: var(--line); }
+    .stats-row div { padding: 1rem; background: var(--card); }
+    .stats-row strong { display: block; color: var(--sea); font: 400 2rem/1 var(--serif); letter-spacing: -.035em; }
+    .stats-row span { display: block; margin-top: .45rem; color: var(--muted); font-size: .8rem; line-height: 1.4; }
+    .chart { margin-top: 1.3rem; padding: clamp(1rem, 3vw, 1.75rem); border: 1px solid var(--line); background: var(--card); }
+    .chart-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1rem; align-items: baseline; }
+    .chart-head h3 { font-size: 1.65rem; }
+    .legend { display: flex; flex-wrap: wrap; gap: .45rem 1rem; margin: .7rem 0 1.25rem; color: var(--muted); font: 600 .72rem/1.4 var(--mono); }
+    .legend i { display: inline-block; width: .68rem; height: .68rem; margin-right: .34rem; vertical-align: -.05rem; }
+    .legend .v { background: var(--verified); } .legend .c { background: var(--callee); } .legend .ci { background: var(--cited); } .legend .a { background: var(--absent); }
+    .ledger-row + .ledger-row { margin-top: 1.25rem; }
+    .ledger-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .2rem .8rem; margin-bottom: .35rem; }
+    .ledger-title strong { font-size: 1rem; }
+    .ledger-title span { color: var(--muted); font: 600 .72rem/1.4 var(--mono); }
+    .stack { display: flex; height: 32px; overflow: hidden; border: 1px solid #c2bbae; background: #e7e1d7; border-radius: 2px; }
+    .stack span { display: block; height: 100%; min-width: 2px; }
+    .stack .v { background: var(--verified); } .stack .c { background: var(--callee); } .stack .ci { background: var(--cited); } .stack .a { background: var(--absent); }
+    .ledger-numbers { display: flex; flex-wrap: wrap; gap: .2rem .95rem; margin: .45rem 0 0; color: var(--muted); font-size: .79rem; }
+    .ledger-numbers b { color: var(--ink); }
+    .subchart { display: grid; grid-template-columns: 180px minmax(120px, 1fr) 105px; column-gap: .7rem; row-gap: .62rem; align-items: center; margin-top: 1.35rem; padding-top: 1.15rem; border-top: 1px solid var(--line); font-size: .84rem; }
+    .subchart .label { font-weight: 700; } .subchart .label small { display: block; color: var(--muted); font-weight: 400; font-size: .72rem; }
+    .track { height: 12px; border-radius: 999px; background: #e7e0d3; overflow: hidden; }
+    .track i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #0a6b63, #3da991); }
+    .subchart .pct { text-align: right; color: var(--sea); font: 700 .78rem/1.3 var(--mono); }
+    .table-wrap { margin-top: 1.3rem; overflow-x: auto; border: 1px solid var(--line); background: var(--card); }
+    table { width: 100%; min-width: 660px; border-collapse: collapse; }
+    th, td { padding: .72rem .85rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+    th { color: #29464e; background: #ebe5d9; font: 700 .68rem/1.35 var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+    td { font-size: .87rem; line-height: 1.48; }
+    tr:last-child td { border-bottom: 0; }
+    td strong { font-weight: 700; }
+    .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .status { display: inline-block; padding: .17em .56em; border-radius: 999px; font: 700 .64rem/1.55 var(--mono); letter-spacing: .03em; text-transform: uppercase; white-space: nowrap; }
+    .status.ready { background: #d4ebe2; color: #0b5b50; }
+    .status.caution { background: #f4e7c7; color: #7a4e0c; }
+    .status.gate { background: #f3d8cd; color: #87341d; }
+    .status.gap { background: #dce8ef; color: #234c71; }
+    .mechanics-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 1.35rem; }
+    .mech { position: relative; padding: 1.4rem 1.45rem 1.45rem; border: 1px solid var(--line); background: var(--card); overflow: hidden; }
+    .mech::before { content: ""; position: absolute; top: 0; left: 0; width: 3.5rem; height: 4px; background: var(--sea); }
+    .mech .num { display: block; margin-bottom: .58rem; color: var(--coral); font: 700 .69rem/1.4 var(--mono); letter-spacing: .1em; }
+    .mech h3 { font-size: 1.55rem; }
+    .mech p { color: #30474e; font-size: .94rem; line-height: 1.6; }
+    .mech .source-link { margin-top: .7rem; }
+    .note { margin-top: 1rem; padding: 1rem 1.1rem; background: #f4e5db; border-left: 3px solid var(--coral); }
+    .note p { margin: 0; }
+    .no-combat { border-top: 1px solid var(--ink); margin-top: 1.8rem; padding-top: 1.2rem; }
+    .lab { margin-top: 1.35rem; padding: clamp(1rem, 2.8vw, 1.7rem); background: var(--navy); color: #eaf5f2; }
+    .lab h3 { color: #fff; font-size: 1.8rem; }
+    .lab-lead { color: #b8d6d0; max-width: 880px; }
+    .lab-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(230px, .65fr); gap: 1.5rem; align-items: start; margin-top: 1.15rem; }
+    .lab svg { display: block; width: 100%; height: auto; border: 1px solid #23505c; background: #061e29; }
+    .controls { display: grid; gap: .82rem; }
+    .control label { display: flex; justify-content: space-between; gap: .7rem; color: #d6e9e4; font-size: .85rem; font-weight: 700; }
+    .control output { color: var(--mint); font: 700 .8rem/1.3 var(--mono); }
+    input[type="range"] { width: 100%; accent-color: var(--mint); margin: .35rem 0 0; }
+    .readouts { display: grid; grid-template-columns: repeat(3, 1fr); gap: .6rem; margin-top: .3rem; }
+    .readout { padding: .7rem .6rem; border: 1px solid #24515c; background: #082631; }
+    .readout span { display: block; color: #99bcb7; font: 700 .62rem/1.35 var(--mono); letter-spacing: .05em; text-transform: uppercase; }
+    .readout strong { display: block; margin-top: .25rem; color: #fff; font: 400 1.5rem/1 var(--serif); letter-spacing: -.03em; }
+    .hint { min-height: 3.5rem; margin-top: .2rem; padding: .7rem .8rem; border-left: 2px solid var(--coral); background: #0b2d39; color: #d9ebe6; font-size: .87rem; line-height: 1.5; }
+    .reset { display: inline-block; width: fit-content; margin-top: .15rem; padding: .45rem .78rem; border: 1px solid #4a7b82; background: transparent; color: #cbe4df; font: 700 .68rem/1.3 var(--mono); letter-spacing: .06em; text-transform: uppercase; cursor: pointer; }
+    .reset:hover { border-color: var(--mint); color: var(--mint); }
+    .lab-caption { margin: .85rem 0 0; color: #9bbdb8; font-size: .82rem; line-height: 1.5; }
+    .fit-note { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin-top: 1.25rem; border: 1px solid #234b55; background: #234b55; }
+    .fit-note div { padding: 1rem; background: #0c2c38; }
+    .fit-note h4 { color: var(--mint); }
+    .fit-note p { margin: 0; color: #b9d6d1; font-size: .84rem; line-height: 1.5; }
+    .map-figure { background: #062431; border-color: #174654; }
+    .map-figure figcaption { color: #adccc6; }
+    .course-steps { counter-reset: cstep; }
+    .course-step { display: grid; grid-template-columns: 2.3rem 1fr; column-gap: .8rem; padding: 1rem 0; border-top: 1px solid var(--line); }
+    .course-step:last-child { border-bottom: 1px solid var(--line); }
+    .course-step::before { counter-increment: cstep; content: "0" counter(cstep); color: var(--coral); font: 700 .74rem/1.5 var(--mono); letter-spacing: .08em; }
+    .course-step h3 { font-size: 1.28rem; }
+    .course-step p { margin-top: .3rem; color: #3a5158; font-size: .92rem; }
+    .pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-top: 1.3rem; }
+    .pillar { padding: 1.2rem 1.2rem 1.25rem; border-top: 3px solid var(--sea); background: var(--card); border-left: 1px solid var(--line); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    .pillar .pnum { color: var(--coral); font: 700 .68rem/1.4 var(--mono); letter-spacing: .09em; }
+    .pillar h3 { margin-top: .5rem; font-size: 1.35rem; }
+    .pillar p { color: #364c53; font-size: .9rem; }
+    .mode-table td:first-child { width: 22%; }
+    .waves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 1.3rem; }
+    .wavecard { position: relative; padding: 1.25rem 1.3rem 1.3rem; background: var(--card); border: 1px solid var(--line); }
+    .wavecard.legal { border-top: 3px solid var(--coral); }
+    .wavecard .whead { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: .5rem; }
+    .wavecard .wn { color: var(--coral); font: 700 .72rem/1.4 var(--mono); letter-spacing: .1em; }
+    .wavecard .size { padding: .1rem .42rem; border: 1px solid var(--line); color: var(--muted); font: 700 .63rem/1.5 var(--mono); text-transform: uppercase; }
+    .wavecard h3 { font-size: 1.38rem; }
+    .wavecard p { color: #374e55; font-size: .9rem; margin-top: .45rem; }
+    .wavecard .gate { margin-top: .65rem; padding-top: .6rem; border-top: 1px dashed var(--line); color: #314c53; font-size: .84rem; }
+    .wavecard .gate b { color: var(--sea); font: 700 .66rem/1.4 var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+    .exit-gate { margin-top: 1.2rem; padding: clamp(1.2rem, 3vw, 2rem); background: #0c2b37; color: #e5f2ee; border-left: 4px solid var(--mint); }
+    .exit-gate h3 { color: #fff; font-size: 1.75rem; }
+    .exit-gate p { color: #b4d3cd; }
+    .exit-list { list-style: none; padding: 0; margin: 1rem 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem 1.6rem; }
+    .exit-list li { position: relative; padding-left: 1.25rem; color: #d8eae5; font-size: .88rem; line-height: 1.5; }
+    .exit-list li::before { content: "↳"; position: absolute; left: 0; color: var(--mint); font-family: var(--mono); }
+    .approach td:nth-child(2) { white-space: nowrap; }
+    .decision { display: inline-block; padding: .13em .45em; border-radius: 2px; font: 700 .65rem/1.5 var(--mono); text-transform: uppercase; letter-spacing: .04em; }
+    .decision.adopt { background: #d5ece3; color: #0b5c51; }
+    .decision.prototype { background: #dce9f0; color: #214f75; }
+    .decision.fallback { background: #f3e8cb; color: #74500c; }
+    .decision.reject { background: #f3dbd0; color: #89351c; }
+    .decision.defer { background: #e8e1d5; color: #4e5c60; }
+    .risk td:first-child { font-weight: 700; }
+    .sources td:first-child { white-space: nowrap; font: 700 .73rem/1.5 var(--mono); color: var(--sea); }
+    .sources a { overflow-wrap: anywhere; }
+    .footer { margin-top: 5rem; padding: 2rem 0 3rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .82rem; }
+    .footer strong { color: var(--ink); }
+    .wide-note { max-width: 880px; }
+    .no-break { break-inside: avoid; }
+    @media (max-width: 900px) {
+      .stats-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .hero-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .split.wide, .lab-grid { grid-template-columns: 1fr; }
+      .fit-note { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .pillars { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 720px) {
+      .wrap { width: min(100% - 1.35rem, 1180px); }
+      .hero { min-height: 0; }
+      .hero h1 { font-size: clamp(3.15rem, 15vw, 5.8rem); }
+      .verdict-banner { display: block; }
+      .verdict-banner .tag { display: inline-block; margin-bottom: .55rem; }
+      .hero-stats { grid-template-columns: 1fr 1fr; margin-top: 2rem; }
+      .hero-stats div { min-height: 114px; padding: .85rem; }
+      .hero-stats dd { font-size: 2.1rem; }
+      .split, .mechanics-grid, .waves, .exit-list { grid-template-columns: 1fr; }
+      .subchart { grid-template-columns: 115px minmax(80px, 1fr) 82px; column-gap: .45rem; font-size: .78rem; }
+      .subchart .label small { display: none; }
+      .fit-note { grid-template-columns: 1fr; }
+      .readouts { grid-template-columns: 1fr; }
+      .toc a { font-size: .65rem; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { scroll-behavior: auto !important; } }
+    @media print {
+      body { background: #fff; }
+      .toc, .reset, .skip { display: none !important; }
+      .hero { min-height: 0; padding: 2.4rem 0 2rem; }
+      .hero-art { opacity: .22; }
+      a { color: inherit; text-decoration: none; }
+      .sec { padding-top: 2.6rem; }
+      .mech, .wavecard, figure, .chart, .lab, .card, .pillar { break-inside: avoid; }
+      .source-link { border: 0; background: transparent; padding: 0; color: inherit; }
+      .source-link::after { content: ""; }
+    }
+  </style>
+</head>
+<body>
+<a class="skip" href="#verdict">Skip to the verdict</a>
+
+<header class="hero" id="top">
+  <svg class="hero-art" viewBox="0 0 900 520" aria-hidden="true">
+    <defs>
+      <linearGradient id="heroLine" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#76e3c4" stop-opacity="0"/>
+        <stop offset=".38" stop-color="#76e3c4" stop-opacity=".9"/>
+        <stop offset="1" stop-color="#dca640" stop-opacity=".42"/>
+      </linearGradient>
+    </defs>
+    <g fill="none" stroke="url(#heroLine)" stroke-width="1.4">
+      <path d="M-30 270 C 72 198, 134 267, 228 236 S 364 122, 480 176 S 600 324, 704 214 S 828 112, 940 139"/>
+      <path d="M-30 301 C 72 229, 134 298, 228 267 S 364 153, 480 207 S 600 355, 704 245 S 828 143, 940 170" opacity=".8"/>
+      <path d="M-30 332 C 72 260, 134 329, 228 298 S 364 184, 480 238 S 600 386, 704 276 S 828 174, 940 201" opacity=".62"/>
+      <path d="M-30 363 C 72 291, 134 360, 228 329 S 364 215, 480 269 S 600 417, 704 307 S 828 205, 940 232" opacity=".47"/>
+      <path d="M-30 394 C 72 322, 134 391, 228 360 S 364 246, 480 300 S 600 448, 704 338 S 828 236, 940 263" opacity=".34"/>
+      <path d="M-30 425 C 72 353, 134 422, 228 391 S 364 277, 480 331 S 600 479, 704 369 S 828 267, 940 294" opacity=".23"/>
+    </g>
+    <g fill="#76e3c4">
+      <circle cx="228" cy="236" r="4"/><circle cx="480" cy="176" r="5"/><circle cx="704" cy="214" r="4"/>
+    </g>
+    <g fill="#dca640" opacity=".7">
+      <circle cx="364" cy="153" r="2.5"/><circle cx="600" cy="355" r="2.5"/><circle cx="828" cy="112" r="2.5"/>
+    </g>
+  </svg>
+  <div class="wrap">
+    <div class="topline"><span>Foreplay · Research dossier</span><span>Hydro-Decomp @ 57be60b · 21 Dec 2026</span></div>
+    <p class="eyebrow">Source audit + Rust port plan</p>
+    <h1>Borrow the <em>feeling</em>.<br>Build the game.</h1>
+    <p class="dek">What NextrixVFX/Hydro-Decomp actually gives us, what it does not, and how to turn its best water-racing ideas into an original Rust game on Foreplay, Neptune, RockForge, Oxide and Sisko.</p>
+    <div class="verdict-banner">
+      <span class="tag">VERDICT</span>
+      <p>Enough to learn from. Not enough to ship from — and not licensed to copy. Rebuild the behaviour loop; do not transplant the C++.</p>
+    </div>
+    <dl class="hero-stats">
+      <div><dt>Race-reachable functions verified</dt><dd>56.5%</dd><small>2,772 of 4,905 in the upstream ledger</small></div>
+      <div><dt>Boat functions verified</dt><dd>75.0%</dd><small>198 of 264 rows, recounting the CSV</small></div>
+      <div><dt>Project-license files found</dt><dd>0</dd><small>only third-party notices are present</small></div>
+      <div><dt>Game assets included</dt><dd>0</dd><small>needs a user-owned copy and Base.apf</small></div>
+    </dl>
+  </div>
+</header>
+
+<nav class="toc" aria-label="Report sections">
+  <div class="wrap">
+    <a href="#verdict">Verdict</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#mechanics">The feel loop</a>
+    <a href="#hull-lab">Hull lab</a>
+    <a href="#foreplay">Foreplay fit</a>
+    <a href="#course">RockForge courses</a>
+    <a href="#game">The new game</a>
+    <a href="#plan">Build plan</a>
+    <a href="#approaches">Options tested</a>
+    <a href="#risks">Risks</a>
+    <a href="#sources">Sources</a>
+  </div>
+</nav>
+
+<main class="wrap">
+  <section class="sec" id="verdict" aria-labelledby="verdict-title">
+    <p class="sec-kicker">01 · The answer in one page</p>
+    <h2 id="verdict-title">A useful specimen.<br>A poor blueprint.</h2>
+    <p class="lede">Hydro-Decomp is an ambitious, partly verified recreation of a shipped commercial game. Its authors have done the difficult work of turning machine code into readable findings. That makes it valuable as a research specimen for the way a racing boat behaves — not as a source tree to move into Rust.</p>
+
+    <div class="split wide" style="margin-top:1.35rem">
+      <div class="card">
+        <span class="mini-label">What this is enough for</span>
+        <ul class="list-flat">
+          <li><strong>Choosing the right physics model.</strong> The source shows why a boat is more than a buoyant box: wetted triangles, changing volume, planing, normal-direction drag, aero and a speed/depth-dependent steering response.</li>
+          <li><strong>Writing better original tests.</strong> Its questions — does the hull settle, does trim recover, does a wave jump upset the nose, does a slide come back, where can a boat recover — survive even if no line of C++ does.</li>
+          <li><strong>Designing fairer race systems.</strong> Waypoints, branches, speed hints, checkpoint order, recovery sectors and a driver layer separate from the boat all suggest a clean Rust architecture.</li>
+          <li><strong>Knowing what not to port.</strong> The low-value, high-risk machinery is Windows-only, offset-oriented and tied to retail data.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <span class="mini-label">What this is not enough for</span>
+        <ul class="list-flat">
+          <li><strong>Copying code.</strong> No project-level license was found. Public readability is not permission to reuse.</li>
+          <li><strong>Shipping a standalone game.</strong> It needs a user-owned Windows install and <code>Base.apf</code>; no game data or assets are in the repository.</li>
+          <li><strong>Reproducing the exact feel from source alone.</strong> The tuned values, hull meshes, routes and media are loaded from the retail pack. The code carries the mechanism; the owned data carries the tune.</li>
+          <li><strong>Calling the port done at parity.</strong> 3,549 of all functions (41.1%) and 1,123 race-reachable functions are marked absent; the upstream README also reports seven failing checks and calls Linux/macOS work unfinished.</li>
+        </ul>
+      </div>
+    </div>
+
+    <p class="pull">What survives translation is a <strong>pattern</strong>, not a file: additive water → wetted hull → shaped force → six-degree-of-freedom motion → a readable racing line.</p>
+
+    <div class="note no-break">
+      <p><strong>Be precise about the word “free”.</strong> The repository can be read for free. That is not the same as being open source. GitHub reports no license, and the tracked tree contains only third-party license files for CELT, miniaudio and Bullet — not a grant for the Hydro-Decomp project code. Treat this report as an inventory and an engineering proposal, not legal advice; obtain counsel before deciding what may be reused. <a class="source-link" href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/README.md#L194-L199" target="_blank" rel="noopener">README · Legal</a></p>
+    </div>
+
+    <div class="stats-row" aria-label="Audit summary">
+      <div><strong>779</strong><span>tracked files in the pinned snapshot</span></div>
+      <div><strong>246,393</strong><span>source lines under hydro/ and engine/, including vendored Bullet reference</span></div>
+      <div><strong>8,638</strong><span>retail functions in the inventory ledger</span></div>
+      <div><strong>7</strong><span>self-checks reported failing upstream</span></div>
+    </div>
+  </section>
+
+  <section class="sec" id="evidence" aria-labelledby="evidence-title">
+    <p class="sec-kicker">02 · Evidence, with its edges</p>
+    <h2 id="evidence-title">What the snapshot actually contains</h2>
+    <p class="lede">This audit pinned <code>57be60b</code> (tag <code>26.0.0.1</code>, 16 December 2026), cloned the repository, independently recounted <code>docs/inventory.csv</code>, scanned the tracked tree, and read the boat, water, AI and race sources. It did not run the Windows build, the game, its self-test or the external oracle.</p>
+
+    <div class="chart" aria-labelledby="coverage-title">
+      <div class="chart-head">
+        <h3 id="coverage-title">Coverage by function count</h3>
+        <span class="fine">Recomputed from docs/inventory.csv</span>
+      </div>
+      <div class="legend" aria-hidden="true">
+        <span><i class="v"></i>verified</span><span><i class="c"></i>callee</span><span><i class="ci"></i>cited</span><span><i class="a"></i>absent</span>
+      </div>
+
+      <div class="ledger-row">
+        <div class="ledger-title"><strong>All tracked retail functions</strong><span>8,638 total</span></div>
+        <div class="stack" role="img" aria-label="All functions: 3,698 verified, 760 callee, 631 cited, 3,549 absent">
+          <span class="v" style="width:42.81%"></span><span class="c" style="width:8.80%"></span><span class="ci" style="width:7.30%"></span><span class="a" style="width:41.09%"></span>
+        </div>
+        <p class="ledger-numbers"><span><b>3,698</b> verified · 42.8%</span><span><b>760</b> callee</span><span><b>631</b> cited</span><span><b>3,549</b> absent</span></p>
+      </div>
+
+      <div class="ledger-row">
+        <div class="ledger-title"><strong>Race-reachable</strong><span>4,905 total · 56.5% verified</span></div>
+        <div class="stack" role="img" aria-label="Race-reachable functions: 2,772 verified, 543 callee, 467 cited, 1,123 absent">
+          <span class="v" style="width:56.51%"></span><span class="c" style="width:11.07%"></span><span class="ci" style="width:9.52%"></span><span class="a" style="width:22.90%"></span>
+        </div>
+        <p class="ledger-numbers"><span><b>2,772</b> verified</span><span><b>543</b> callee</span><span><b>467</b> cited</span><span><b>1,123</b> absent</span></p>
+      </div>
+
+      <div class="ledger-row">
+        <div class="ledger-title"><strong>Game-reachable, including front end</strong><span>2,431 total · 37.4% verified</span></div>
+        <div class="stack" role="img" aria-label="Game-reachable functions: 910 verified, 212 callee, 151 cited, 1,158 absent">
+          <span class="v" style="width:37.43%"></span><span class="c" style="width:8.72%"></span><span class="ci" style="width:6.21%"></span><span class="a" style="width:47.64%"></span>
+        </div>
+        <p class="ledger-numbers"><span><b>910</b> verified</span><span><b>212</b> callee</span><span><b>151</b> cited</span><span><b>1,158</b> absent</span></p>
+      </div>
+
+      <div class="subchart" aria-label="Verified share of function rows by subsystem">
+        <div class="label">Boat <small>n = 264</small></div><div class="track"><i style="width:75.0%"></i></div><div class="pct">75.0%</div>
+        <div class="label">Physics (Bullet) <small>n = 646</small></div><div class="track"><i style="width:70.1%"></i></div><div class="pct">70.1%</div>
+        <div class="label">AI <small>n = 42</small></div><div class="track"><i style="width:69.0%"></i></div><div class="pct">69.0%</div>
+        <div class="label">Water <small>n = 325</small></div><div class="track"><i style="width:67.4%"></i></div><div class="pct">67.4%</div>
+        <div class="label">Game modes / race <small>n = 766</small></div><div class="track"><i style="width:32.8%"></i></div><div class="pct">32.8%</div>
+        <div class="label">Audio <small>n = 163</small></div><div class="track"><i style="width:24.5%"></i></div><div class="pct">24.5%</div>
+        <div class="label">Network / online <small>n = 77</small></div><div class="track"><i style="width:3.9%"></i></div><div class="pct">3.9%</div>
+      </div>
+
+      <p class="fine" style="margin-top:1.05rem"><strong>Read this correctly:</strong> these are <em>function-row counts</em>, aggregating each subsystem's base rows and its “by address” rows. The upstream README's 82% boat / 76% AI / 68% water figures are shares of code, so both can be true. “Verified” means the authors ran retail machine code on chosen inputs and reproduced its written outputs in their recreation; it is not proof of complete game parity. “Callee” ran inside a checked case but was not recreated alone. “Cited” runs or is referenced without an oracle case. “Absent” is not automatically missing from the playable build.</p>
+    </div>
+
+    <div class="split" style="margin-top:1.1rem">
+      <div class="card no-break">
+        <span class="mini-label">Availability ledger</span>
+        <div class="table-wrap" style="margin-top:.65rem">
+          <table>
+            <thead><tr><th scope="col">Question</th><th scope="col">Finding</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Can it build here?</strong></td><td>No macOS/Linux target. Requires Windows 10/11 x64, Visual Studio 2022+, MSBuild and MASM for <code>x87.asm</code>. <a href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/README.md#L116-L136" target="_blank" rel="noopener">README · Building</a></td></tr>
+              <tr><td><strong>Can it run without retail files?</strong></td><td>No. It loads a user-owned <code>HydroThunder.exe</code> / <code>Base.apf</code>; “No game data is included, and none ever will be.” <a href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/README.md#L138-L148" target="_blank" rel="noopener">README · Game data</a></td></tr>
+              <tr><td><strong>Can the verification be rerun?</strong></td><td>Not from the repository alone. Oracle, golden vectors, code generators and gates live in a separate <code>hydro-tools/</code>. Without golden data the self-test reports nothing to check. <a href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/README.md#L172-L192" target="_blank" rel="noopener">README · The tools</a></td></tr>
+              <tr><td><strong>Are there assets?</strong></td><td>No. The repository's own count is no executable, asset pack or extracted/derived asset data. A tracked-file scan found no candidate binary payloads outside vendored third-party code.</td></tr>
+              <tr><td><strong>Does the self-test pass?</strong></td><td>Upstream reports 561 passing and 7 failing checks: four pack-load cases, plus <code>boat_load_sections</code>, <code>water_material</code> and <code>gfx_post</code>. This audit did not rerun them. <a href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/README.md#L49-L52" target="_blank" rel="noopener">README · Progress</a></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="dark-card no-break">
+        <span class="mini-label" style="color:var(--mint)">The strategic consequence</span>
+        <h3 style="margin-top:.55rem">You cannot inherit the feel. You can inherit a very good set of questions.</h3>
+        <p>The source makes clear what has to be built: a water-aware hull model, a solver-safe planar-to-planing transition, steering that changes with speed and depth, cause-seeking wave queries, and a race line with useful recovery. Every one of those can be expressed as a new Rust contract and a test.</p>
+        <p>What cannot be inherited is the commercial game's particular hull data, course layouts, names, look, sound, writing or tuned numbers. Even a licensed copy of the code would not supply those from this repository — they live in the owned game pack.</p>
+        <div class="tag-row"><span class="tag sea">behaviour reference</span><span class="tag amber">not a dependency</span><span class="tag coral">not a code donation</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="mechanics" aria-labelledby="mechanics-title">
+    <p class="sec-kicker">03 · The feel loop</p>
+    <h2 id="mechanics-title">Why it feels like a boat,<br>not a car on a wavy road</h2>
+    <p class="lede">The most valuable material is not the menu, renderer or platform code. It is the loop from local water samples to forces on a changing wetted hull, and back to readable motion. Four design choices do most of the work.</p>
+
+    <figure class="dark-figure">
+      <svg viewBox="0 0 1160 430" role="img" aria-labelledby="force-chain-title force-chain-desc">
+        <title id="force-chain-title">The Hydro-Decomp feel loop</title>
+        <desc id="force-chain-desc">A water field feeds a clipped hull mesh, which yields force and torque on a six-degree-of-freedom body. Wake and spray events feed back to the water, excluding the emitting boat from its own probes.</desc>
+        <defs>
+          <marker id="flow-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 Z" fill="#7aa2a0"/>
+          </marker>
+          <linearGradient id="wet-plane" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#76e3c4" stop-opacity=".08"/>
+            <stop offset="1" stop-color="#43bca0" stop-opacity=".34"/>
+          </linearGradient>
+        </defs>
+        <g font-family="Avenir Next, Segoe UI, sans-serif">
+          <rect x="8" y="46" width="238" height="254" rx="14" fill="#0a2c39" stroke="#245461"/>
+          <rect x="292" y="46" width="262" height="254" rx="14" fill="#0a2c39" stroke="#245461"/>
+          <rect x="600" y="46" width="268" height="254" rx="14" fill="#0a2c39" stroke="#245461"/>
+          <rect x="914" y="46" width="238" height="254" rx="14" fill="#0a2c39" stroke="#245461"/>
+
+          <text x="30" y="79" fill="#76e3c4" font-size="12" font-weight="700" letter-spacing="1.6">01 / WATER FIELD</text>
+          <text x="30" y="108" fill="#f2faf7" font-size="20" font-weight="700">Compose, don't replace</text>
+          <g fill="none" stroke-width="2.4">
+            <path d="M30 151 C56 134 75 169 102 151 S147 136 174 151 S216 167 226 152" stroke="#76e3c4"/>
+            <path d="M30 169 C56 152 75 187 102 169 S147 154 174 169 S216 185 226 170" stroke="#4bb69d" opacity=".7"/>
+            <path d="M30 187 C56 170 75 205 102 187 S147 172 174 187 S216 203 226 188" stroke="#dca640" opacity=".64"/>
+          </g>
+          <text x="30" y="230" fill="#c3ddd6" font-size="14">height · normal · flow · breaking</text>
+          <text x="30" y="258" fill="#f0b59e" font-size="14">exclude the boat's own wake</text>
+          <text x="30" y="282" fill="#91afa9" font-size="12">several wave kinds accumulate</text>
+
+          <text x="314" y="79" fill="#76e3c4" font-size="12" font-weight="700" letter-spacing="1.6">02 / WETTED HULL</text>
+          <text x="314" y="108" fill="#f2faf7" font-size="20" font-weight="700">Clip. Integrate.</text>
+          <path d="M326 167 L510 157 L490 198 L407 218 L326 188 Z" fill="#113d4a" stroke="#e3f1ed" stroke-width="2"/>
+          <g fill="none" stroke="#7fada8" stroke-width="1.1">
+            <path d="M361 162 L380 205 M402 160 L419 216 M449 159 L448 202 M326 167 L380 205 L449 159 M380 205 L468 166"/>
+          </g>
+          <path d="M326 178 L510 168 L510 242 L326 242 Z" fill="url(#wet-plane)"/>
+          <g fill="none" stroke="#76e3c4" stroke-width="1.1">
+            <path d="M361 178 L380 205 M380 205 L419 216 M402 178 L419 216 M419 216 L448 190 M326 178 L380 205 L449 178"/>
+          </g>
+          <path d="M320 178 C350 170 370 184 397 178 S448 170 480 178 S501 180 512 175" fill="none" stroke="#76e3c4" stroke-width="2"/>
+          <text x="314" y="264" fill="#c3ddd6" font-size="14">wetted area · volume · centroid</text>
+          <text x="314" y="284" fill="#91afa9" font-size="12">partial triangles are clipped at the surface</text>
+
+          <text x="622" y="79" fill="#76e3c4" font-size="12" font-weight="700" letter-spacing="1.6">03 / SHAPED FORCE</text>
+          <text x="622" y="108" fill="#f2faf7" font-size="20" font-weight="700">Let the regime change</text>
+          <g font-size="14">
+            <circle cx="629" cy="137" r="3" fill="#76e3c4"/><text x="642" y="142" fill="#d3e9e4">buoyancy — displaced volume</text>
+            <circle cx="629" cy="164" r="3" fill="#76e3c4"/><text x="642" y="169" fill="#d3e9e4">drag — normal + anisotropic</text>
+            <circle cx="629" cy="191" r="3" fill="#dca640"/><text x="642" y="196" fill="#d3e9e4">planing — wetted × normal inflow²</text>
+            <circle cx="629" cy="218" r="3" fill="#76e3c4"/><text x="642" y="223" fill="#d3e9e4">steering — speed × depth blend</text>
+            <circle cx="629" cy="245" r="3" fill="#d3e9e4"/><text x="642" y="250" fill="#d3e9e4">aero + power-slide — extra shape</text>
+          </g>
+          <text x="622" y="281" fill="#91afa9" font-size="12">tuned tables come from the owned game pack</text>
+
+          <text x="936" y="79" fill="#76e3c4" font-size="12" font-weight="700" letter-spacing="1.6">04 / 6-DOF BODY</text>
+          <text x="936" y="108" fill="#f2faf7" font-size="20" font-weight="700">Force becomes motion</text>
+          <g fill="none" stroke-width="2">
+            <path d="M1028 180 L1028 139" stroke="#76e3c4" marker-end="url(#flow-arrow)"/>
+            <path d="M1028 180 L1081 180" stroke="#76e3c4" marker-end="url(#flow-arrow)"/>
+            <path d="M994 194 Q1028 223 1062 194" stroke="#dca640" marker-end="url(#flow-arrow)"/>
+            <circle cx="1028" cy="180" r="9" fill="#e9f5f1"/>
+          </g>
+          <text x="936" y="253" fill="#c3ddd6" font-size="14">heave · pitch · roll · yaw</text>
+          <text x="936" y="279" fill="#91afa9" font-size="12">force + torque → rigid-body contact</text>
+
+          <path d="M249 173 L287 173" fill="none" stroke="#7aa2a0" stroke-width="2.3" marker-end="url(#flow-arrow)"/>
+          <path d="M557 173 L595 173" fill="none" stroke="#7aa2a0" stroke-width="2.3" marker-end="url(#flow-arrow)"/>
+          <path d="M871 173 L909 173" fill="none" stroke="#7aa2a0" stroke-width="2.3" marker-end="url(#flow-arrow)"/>
+
+          <path d="M1033 303 L1033 337 L423 337 L423 307" fill="none" stroke="#dca640" stroke-width="2.2" stroke-dasharray="8 9" marker-end="url(#flow-arrow)"/>
+          <text x="580" y="323" text-anchor="middle" fill="#e2bc6d" font-size="13">wake + spray become tagged water sources</text>
+          <text x="728" y="364" text-anchor="middle" fill="#90afa9" font-size="12">the emitting boat excludes those sources from its own next hull probes</text>
+          <text x="8" y="411" fill="#70938f" font-size="12">Read left to right. The water field stays the single source of surface data; feedback changes the field, not a second hidden wave function.</text>
+        </g>
+      </svg>
+      <figcaption><strong>The causal loop worth rebuilding.</strong> Diagram derived from reading the boat, water-query and wave sources — not a screenshot or a one-to-one data-flow diagram of their implementation. In Rust, the names, ownership and types should be new and idiomatic.</figcaption>
+    </figure>
+
+    <div class="mechanics-grid">
+      <article class="mech">
+        <span class="num">IDEA 01 · THE HULL IS THE SENSOR</span>
+        <h3>Clip wetted geometry; do not average it away</h3>
+        <p>Hydro-Decomp's fluid solver transforms a hull mesh into the water frame, samples height and flow at its vertices, flags submerged vertices, interpolates every waterline crossing and clips partly submerged triangles. It accumulates wetted area, displaced volume, centroid and wave normal. That is why trim, bow lift and landings can be shaped rather than faked.</p>
+        <p>A single centre spring, or a handful of identical spheres, can make something float. It cannot by itself give the same changing wetted shape through a carved turn or a wave jump.</p>
+        <a class="source-link" href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/boat/fluid.hxx#L130-L225" target="_blank" rel="noopener">fluid.hxx · prepare</a>
+        <a class="source-link" href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/boat/fluid.hxx#L254-L487" target="_blank" rel="noopener">fluid.hxx · solve</a>
+      </article>
+
+      <article class="mech">
+        <span class="num">IDEA 02 · PLANING IS A MODE SHIFT</span>
+        <h3>Let speed change which terms dominate</h3>
+        <p>The hull applies a planar-speed multiplier to drag and buoyancy, a speed-keyed velocity-scale curve, a planing term scaled by wetted fraction and normal inflow, a projected power-slide term and an aero force relative to the water's mean flow. These are not decorative effects. They make displacement, transition and planing behave like different boats.</p>
+        <p>The exact values belong to the retail data, not this repository. In our game these become original tuning assets with trace names, not constants pasted from a decompilation.</p>
+        <a class="source-link" href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/boat/hull.hxx#L48-L231" target="_blank" rel="noopener">hull.hxx · force shaping</a>
+        <a class="source-link" href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/boat/fluid.hxx#L470-L487" target="_blank" rel="noopener">fluid.hxx · planing totals</a>
+      </article>
+
+      <article class="mech">
+        <span class="num">IDEA 03 · STEERING AUTHORITY HAS CONTEXT</span>
+        <h3>Fast, shallow and loaded are different requests</h3>
+        <p>The steering response blends between low- and high-speed steering angles, then between that result and a separate deep-water angle. Depth is taken from the fluid solve, so wetted state feeds control authority directly. The drive is applied into angular motion using the body's orientation rather than pretending a rudder is just a lateral force.</p>
+        <p>That is a strong candidate for the “planted at speed, loose on a crest” feeling. It is also easy to test headlessly: same input, different depth and speed, different achievable yaw.</p>
+        <a class="source-link" href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/boat/hull.hxx#L412-L460" target="_blank" rel="noopener">hull.hxx · steering</a>
+      </article>
+
+      <article class="mech">
+        <span class="num">IDEA 04 · WATER IS A SHARED, OWNED FIELD</span>
+        <h3>Add waves; remember who made them</h3>
+        <p>The wave kernels accumulate into the query's vertex height and displacement rather than assigning a surface. The query also takes excluded wave ids, which is how a boat can ignore waves it just created. Directional, ramp, bump, point, whirlpool, banked-turn, ocean and wake families all contribute to one sampled field.</p>
+        <p>The Rust replacement should preserve the causal rule, not the object layout: one Neptune-owned surface, explicit wake source ids, and one versioned probe result reused by physics, VFX, audio and AI.</p>
+        <a class="source-link" href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/world/wave.hxx#L11-L40" target="_blank" rel="noopener">wave.hxx · additive contract</a>
+        <a class="source-link" href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/world/query.hxx#L456-L507" target="_blank" rel="noopener">query.hxx · exclusion + query</a>
+      </article>
+
+      <article class="mech" style="grid-column:1 / -1">
+        <span class="num">IDEA 05 · THE RACE LINE IS A GRAPH, AND FAILURE SHOULD BE SHORT</span>
+        <h3>Separate the route, the driver and the boat</h3>
+        <p>Waypoints build branches and sectors with speed hints. Start, checkpoint and finish nodes are collected into an ordered route; recovery chooses the nearest eligible sector, with an “Allow Recovery” flag. The AI follows width-aware path points with a 75-unit lookahead, runs up to three ray-test avoidance passes, then hands steering, throttle and boost to a shared controls layer. The source also contains catch-up behaviour: a racer can receive a higher speed target and boost when another boat is ahead along the route or when its position is worse. Driver kinds — human, AI, ghost, nuisance, UI — live apart from the hull.</p>
+        <p>For our game that suggests: a `RaceDirector` owns gates and timing; an AI driver emits the same `WatercraftInput` as a person; a recovery rule returns a racer to the nearest safe gate; and optional catch-up is visible, tunable difficulty — not hidden physics.</p>
+        <a class="source-link" href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/boat/ai.hxx#L203-L305" target="_blank" rel="noopener">ai.hxx · path following</a>
+        <a class="source-link" href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/boat/ai.hxx#L398-L580" target="_blank" rel="noopener">ai.hxx · avoid + tick</a>
+        <a class="source-link" href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/boat/track.hxx#L276-L348" target="_blank" rel="noopener">track.hxx · sectors + checkpoints</a>
+        <a class="source-link" href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/boat/track.hxx#L500-L570" target="_blank" rel="noopener">track.hxx · distance + recovery</a>
+      </article>
+    </div>
+
+    <div class="no-combat">
+      <span class="mini-label">An honest boundary</span>
+      <h3 style="margin-top:.45rem">There is no combat loop here to port</h3>
+      <p>The compiled game described by the snapshot is a racer: Race, Time Trial, Slalom, Ghost and Championship, plus boost, ramps, pickups, hazards, nuisance boats, damage and respawn. Searching the compiled boat/world sources found no player-fired weapon system, and <code>reference/shot.hxx</code> is an explicitly uncompiled menu-camera file, not a weapon. Sisko therefore enters as a new optional ruleset with new tuning — not as a restoration claim.</p>
+      <p><a class="source-link" href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/README.md#L57-L75" target="_blank" rel="noopener">README · what runs today</a> <a class="source-link" href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/reference/shot.hxx#L1-L11" target="_blank" rel="noopener">reference/shot.hxx · not compiled</a></p>
+    </div>
+  </section>
+
+  <section class="sec" id="hull-lab" aria-labelledby="hull-lab-title">
+    <p class="sec-kicker">04 · A teaching sketch, not a reconstruction</p>
+    <h2 id="hull-lab-title">A boat is a wetted shape</h2>
+    <p class="lede">Move the boat up and down, pitch the bow and change speed. The readout makes one idea tangible: submerged area and shape change continuously, so the forces that depend on them should too.</p>
+
+    <div class="lab">
+      <div>
+        <h3 id="hull-demo-label">Hull probe playground</h3>
+        <p class="lab-lead">One generic two-dimensional hull section, clipped against a flat waterline. This is a conceptual sketch with invented geometry; it uses no Hydro-Decomp coefficients, meshes, solver or data. The planing cue is a toy index for conversation, not a predicted force.</p>
+        <div class="lab-grid">
+          <svg id="hull-svg" viewBox="0 0 720 420" role="img" aria-labelledby="hull-demo-label hull-demo-desc">
+            <desc id="hull-demo-desc">A side outline of a boat trimmed and moved across a flat waterline. The part below the waterline is filled sea green and the wetted percentage and deepest submerged point are reported beside the drawing.</desc>
+            <defs>
+              <linearGradient id="lab-water" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#0d5264"/><stop offset="1" stop-color="#062735"/>
+              </linearGradient>
+              <clipPath id="hullWaterClip"><rect x="0" y="220" width="720" height="200"/></clipPath>
+            </defs>
+            <g fill="none" stroke="#1d4652" stroke-width="1">
+              <path d="M0 110 H720 M0 160 H720 M0 280 H720 M0 340 H720"/>
+              <path d="M140 0 V420 M400 0 V420 M650 0 V420"/>
+            </g>
+            <rect x="0" y="220" width="720" height="200" fill="url(#lab-water)"/>
+            <text x="18" y="210" fill="#8cb2ad" font-family="Avenir Next, Segoe UI, sans-serif" font-size="12">waterline · y = 0 m</text>
+            <text x="18" y="244" fill="#53828a" font-family="ui-monospace, monospace" font-size="11">FIXTURE WATER BODY</text>
+            <path id="hull-surface" d="M0 220 C45 216 78 223 122 220 S194 217 244 220 S324 223 384 220 S470 217 532 220 S632 223 720 220" fill="none" stroke="#76e3c4" stroke-width="2.4"/>
+            <polygon id="hull-outline" points="" fill="rgba(242,250,247,.07)" stroke="#e7f3ef" stroke-width="2.3" stroke-linejoin="round"/>
+            <g clip-path="url(#hullWaterClip)">
+              <polygon id="hull-wet" points="" fill="rgba(118,227,196,.42)" stroke="none"/>
+            </g>
+            <g id="hull-mesh-dry" fill="none" stroke="rgba(196,225,219,.25)" stroke-width="1.15"></g>
+            <g clip-path="url(#hullWaterClip)">
+              <g id="hull-mesh-wet" fill="none" stroke="rgba(226,255,247,.65)" stroke-width="1.15"></g>
+            </g>
+            <g id="hull-keel-marker" fill="none" stroke="#dca640" stroke-width="1.5">
+              <circle id="keel-dot" cx="360" cy="233" r="4"/>
+              <path id="keel-drop" d="M360 233 V300" stroke-dasharray="3 5"/>
+            </g>
+            <text id="deep-label" x="372" y="305" fill="#e2bc6d" font-family="ui-monospace, monospace" font-size="12">deepest point</text>
+          </svg>
+          <div>
+            <div class="controls">
+              <div class="control">
+                <label for="heave">Heave <output id="heave-out" for="heave">+0.08 m</output></label>
+                <input id="heave" type="range" min="-0.45" max="0.45" step="0.01" value="0.08">
+              </div>
+              <div class="control">
+                <label for="trim">Bow trim <output id="trim-out" for="trim">−3°</output></label>
+                <input id="trim" type="range" min="-14" max="14" step="1" value="-3">
+              </div>
+              <div class="control">
+                <label for="speed">Speed <output id="speed-out" for="speed">8 m/s</output></label>
+                <input id="speed" type="range" min="0" max="30" step="1" value="8">
+              </div>
+            </div>
+            <div class="readouts" aria-live="polite">
+              <div class="readout"><span>Wetted silhouette</span><strong id="wet-readout">—</strong></div>
+              <div class="readout"><span>Deepest point</span><strong id="draft-readout">—</strong></div>
+              <div class="readout"><span>Toy planing cue</span><strong id="plane-readout">—</strong></div>
+            </div>
+            <p class="hint" id="hull-hint">Move a slider to probe the shape.</p>
+            <button class="reset" id="hull-reset" type="button">Reset sketch</button>
+          </div>
+        </div>
+        <p class="lab-caption">What carries into the real rig: per-probe surface samples, clipped wetted polygons, a changing centroid, and telemetry for wetted fraction, normal inflow and trim. What does not: this silhouette, these coefficients or the toy cue.</p>
+      </div>
+    </div>
+    <noscript><p class="fine" style="margin-top:.8rem">The hull playground needs JavaScript to move. The source evidence and modelling conclusions above remain fully readable without it.</p></noscript>
+  </section>
+
+  <section class="sec" id="foreplay" aria-labelledby="foreplay-title">
+    <p class="sec-kicker">05 · Foreplay fit</p>
+    <h2 id="foreplay-title">Use the owners that already exist</h2>
+    <p class="lede">Foreplay already has the right kind of system for most of this game. The marine hull is the genuine new capability. Water, caves, inventory, walking and — once pinned — projectiles should not be rebuilt beside the existing owners.</p>
+
+    <div class="dark-card" style="margin-top:1.3rem">
+      <span class="mini-label" style="color:var(--mint)">One correction to the brief</span>
+      <h3 style="margin-top:.5rem">Oxide does not own locomotion — and Sisko is not in this Cargo graph yet</h3>
+      <p>In this checkout, <code>oxide-mst</code> owns survival, inventory, equipment, crafting, building and saves. The guide explicitly says it does not navigate the player or own collision/physics. On-foot movement belongs to the 120 Hz <code>foreplay-gameplay::avatar</code> rig; the new boat should get its own watercraft rig. <code>sisko-core v0.1.0</code> exists upstream, but it is absent from <code>Cargo.lock</code> and from this workspace's dependencies, so Sisko is an ENGINE R&amp;D gate, not a present-tense capability.</p>
+      <p><a class="source-link" href="../ai/OXIDE.md" style="border-color:#3f6970;background:#0b2d39;color:#cde5df">docs/ai/OXIDE.md</a> <a class="source-link" href="../ai/COMBAT_SISKO.md" style="border-color:#3f6970;background:#0b2d39;color:#cde5df">docs/ai/COMBAT_SISKO.md</a> <a class="source-link" href="../../crates/foreplay-gameplay/src/lib.rs" style="border-color:#3f6970;background:#0b2d39;color:#cde5df">WorldQuery + rigs</a></p>
+    </div>
+
+    <div class="table-wrap fit-table">
+      <table>
+        <thead><tr><th scope="col">Need</th><th scope="col">Existing owner</th><th scope="col">Use it how</th><th scope="col">Status</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>Ocean, waves, flow, whitewater, spray</strong></td>
+            <td><strong>Neptune v0.3.0</strong><br><code>0d57c00</code> pinned and used by <code>foreplay-player</code></td>
+            <td>Sole water authority. CPU-readable gameplay samples are derived from the same field as the visuals. Do not add a second ocean or a renderer-owned height function.</td>
+            <td><span class="status ready">pinned · wired</span></td>
+          </tr>
+          <tr>
+            <td><strong>Quick buoyancy for props</strong></td>
+            <td>Neptune <code>buoyancy</code>: exact spherical caps on rigid pontoons</td>
+            <td>Use for buoys, flotsam and a first float smoke test. It is not the target racing hull: the pinned API integrates spherical pontoons, not a clipped hull mesh.</td>
+            <td><span class="status caution">bootstrap only</span></td>
+          </tr>
+          <tr>
+            <td><strong>120 Hz vehicle architecture</strong></td>
+            <td><code>foreplay-gameplay::vehicle</code> — wheel, tyre and suspension rig</td>
+            <td>Reuse the fixed-step discipline, input/event style and test habits. Do not bolt a boat into the wheeled <code>Vehicle</code>.</td>
+            <td><span class="status caution">pattern, not fit</span></td>
+          </tr>
+          <tr>
+            <td><strong>Walk, dock, jump, animation</strong></td>
+            <td><code>foreplay-gameplay::avatar</code> and the shared character path</td>
+            <td>Use for dock, garage and optional shore exploration. Keep it on its existing 120 Hz step and input contract.</td>
+            <td><span class="status ready">in tree</span></td>
+          </tr>
+          <tr>
+            <td><strong>Inventory, gear, upgrades, saves, co-op state</strong></td>
+            <td><strong>Oxide MST v0.1.0</strong><br><code>d2a367d</code> pinned and wired</td>
+            <td>Owns crafted parts, equipped loadout, ammo, consumables and persistent world state. It does not supply boat motion or a second race step.</td>
+            <td><span class="status ready">pinned · wired</span></td>
+          </tr>
+          <tr>
+            <td><strong>Rock and cave geometry</strong></td>
+            <td>RockForge: <code>foreplay-core::rock_forge</code>, <code>rock_authoring</code>, <code>foreplay-terrain::rockforge::bound_cave</code></td>
+            <td>Cook one accepted recipe into visual mesh, collision proxy, attributed geometry and terrain-bound cave openings. The new course compiler consumes that revision.</td>
+            <td><span class="status ready">in tree</span></td>
+          </tr>
+          <tr>
+            <td><strong>Rock blocking a Neptune reach</strong></td>
+            <td><code>RockWaterObstacles</code> in <code>foreplay-player/src/rock_water.rs</code></td>
+            <td>Rasterises committed rock triangles into Neptune's obstacle layer by stable id, with remove/refresh. Water depth and foam remain Neptune-owned.</td>
+            <td><span class="status ready">in tree</span></td>
+          </tr>
+          <tr>
+            <td><strong>Projectiles, penetration, ricochet, hit zones</strong></td>
+            <td><code>sisko-core v0.1.0</code>, upstream <code>8a31ead</code></td>
+            <td>Only after an ENGINE R&amp;D pin and adapter. Sisko returns the shot result; the game applies damage or impulse once. Optional Skirmish mode.</td>
+            <td><span class="status gate">not in Cargo.lock</span></td>
+          </tr>
+          <tr>
+            <td><strong>Route graph, gates, timing, placement, respawn rule</strong></td>
+            <td>No generic shared authority found in the current gameplay modules</td>
+            <td>Start as game-owned <code>RaceDirector</code>. Promote to a shared module only when a second game needs the same contract.</td>
+            <td><span class="status gap">proposed · game-owned</span></td>
+          </tr>
+          <tr>
+            <td><strong>Batched, tagged water probes for a hull</strong></td>
+            <td><code>WorldQuery::water_at</code> gives one point: height, normal, <code>Vec2</code> flow, breaking</td>
+            <td>The first real engine seam: add a versioned batch query with a set of probe points and wake-source exclusions. Let Neptune answer it without creating a second wave function.</td>
+            <td><span class="status gate">engine gap</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p class="fine" style="margin-top:.7rem">Foreplay facts checked against the working tree on 21 December 2026. The manifest pins and the water/vehicle APIs above are the authority; design reports and local checkouts are not. Neptune's five-pontoon “boat” preset in <code>buoyancy.rs</code> is an example from another production context, not evidence that Foreplay has a Hydro-style hull solver today.</p>
+
+    <div class="fit-note" aria-label="Proposed ownership boundaries">
+      <div><h4>Water · Neptune</h4><p>Surface height, normal, flow, breaking, wave sources, rendering, spray. One versioned snapshot feeds every consumer.</p></div>
+      <div><h4>Rock + route · RockForge + RaceDirector</h4><p>Recipe owns accepted cave geometry. The course compiler owns the legal route; RockWaterObstacles tells Neptune which rock is solid.</p></div>
+      <div><h4>Motion · new Watercraft rig</h4><p>Hull state, wetted solve, force shaping, contacts, boost state and events. 120 Hz, one step per tick, no render-loop mutation.</p></div>
+      <div><h4>Persistence + hits · Oxide + Sisko</h4><p>Oxide owns owned things and saves. Sisko owns hit outcomes once pinned. Health/impulse events are applied once by one game authority.</p></div>
+    </div>
+
+    <div class="callout amber">
+      <p><strong>The engine gap is not “write another water system”.</strong> It is a batch, source-tagged <code>WorldQuery</code> seam and a new watercraft body. Start in ENGINE R&amp;D with a test-only <code>FlatFluid</code> provider, then bind the same seam to Neptune. The proof that it works is one field revision appearing in the hull forces, spray, audio and AI observations for the same tick.</p>
+    </div>
+
+    <div class="code-sketch" aria-label="Proposed Rust interface sketch">
+      <div class="code-head"><strong>Proposed interface sketch — not an existing API</strong><span>One water owner · one hull step · one event stream</span></div>
+      <pre><code><span class="code-comment">// ENGINE R&amp;D: replace the single-point read with a batched, source-tagged query.</span>
+<span class="code-key">pub type</span> WaterSourceId = <span class="code-type">u32</span>;
+<span class="code-key">pub struct</span> <span class="code-type">WaterProbe</span> {
+    <span class="code-key">pub</span> height_m: f32,
+    <span class="code-key">pub</span> normal: Vec3,
+    <span class="code-key">pub</span> flow_mps: Vec2,
+    <span class="code-key">pub</span> breaking: f32,
+}
+<span class="code-key">pub struct</span> <span class="code-type">WaterProbeRequest</span>&lt;'a&gt; {
+    <span class="code-key">pub</span> world_points: &amp;'a [Vec3],
+    <span class="code-key">pub</span> exclude_sources: &amp;'a [WaterSourceId],
+    <span class="code-key">pub</span> expected_revision: WaterRevision,
+}
+<span class="code-key">pub trait</span> <span class="code-type">WaterProbeSource</span> {
+    <span class="code-key">fn</span> probe(&amp;self, request: WaterProbeRequest&lt;'_&gt;) -&gt; WaterProbeBatch;
+}
+
+<span class="code-comment">// GAME / new rig: a person, AI or ghost all emit the same intent.</span>
+<span class="code-key">pub struct</span> <span class="code-type">WatercraftInput</span> { <span class="code-key">pub</span> throttle: f32, <span class="code-key">pub</span> steer: f32, <span class="code-key">pub</span> boost: bool }
+<span class="code-key">pub struct</span> <span class="code-type">WatercraftSpec</span> {
+    <span class="code-key">pub</span> hull_probes: HullProbeMesh,
+    <span class="code-key">pub</span> mass_kg: f32,
+    <span class="code-key">pub</span> hull_inertia: Vec3,
+    <span class="code-key">pub</span> planing_curves: PlaningTuning,
+    <span class="code-key">pub</span> steer_by_speed: SteerEnvelope,
+    <span class="code-key">pub</span> steer_by_depth: SteerEnvelope,
+}
+<span class="code-key">pub enum</span> <span class="code-type">WatercraftEvent</span> {
+    Launched { normal_speed: f32 }, Splash { at: Vec3, energy: f32 },
+    WakeSource { id: WaterSourceId }, Impact { normal_speed: f32, probe: u16 },
+    Recovered { gate: GateId },
+}</code></pre>
+    </div>
+    <p class="fine" style="margin-top:.6rem">The sketch is a discussion aid for W1, not a committed signature. The invariants matter more than the names: probe requests carry a revision and exclude set; a wake id belongs to one source; one step produces the events that presentation consumes; and no presentation type can mutate the hull or water authority.</p>
+  </section>
+
+  <section class="sec" id="course" aria-labelledby="course-title">
+    <p class="sec-kicker">06 · RockForge as a course designer</p>
+    <h2 id="course-title">A cave should be a race surface,<br>not a backdrop</h2>
+    <p class="lede">RockForge already knows how to turn geological recipes into attributed rock, terrain-bound cave openings and water obstacles. The missing piece is a compiler that accepts only the caves that make a fair navigable course — and publishes the route and telemetry instead of leaving them to hand placement.</p>
+
+    <figure class="map-figure">
+      <svg viewBox="0 0 1160 470" role="img" aria-labelledby="course-map-title course-map-desc">
+        <title id="course-map-title">Schematic of a compiled RockForge race channel</title>
+        <desc id="course-map-desc">Original plan-view sketch: a rock mass contains a winding water channel with four gates, a start line, a ford narrows and a wide recovery pocket. A route line follows the channel.</desc>
+        <defs>
+          <linearGradient id="map-rock" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#153b47"/><stop offset="1" stop-color="#0a2935"/>
+          </linearGradient>
+          <pattern id="map-strata" width="34" height="22" patternUnits="userSpaceOnUse" patternTransform="rotate(-18)">
+            <path d="M0 0 H34" stroke="#2c5a63" stroke-width="1" opacity=".55"/>
+          </pattern>
+          <filter id="map-glow" x="-80%" y="-80%" width="260%" height="260%">
+            <feGaussianBlur stdDeviation="5" result="b"/>
+            <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+        </defs>
+        <rect width="1160" height="470" fill="#051e2a"/>
+        <g stroke="#153c47" stroke-width="1" opacity=".6">
+          <path d="M0 92 H1160 M0 184 H1160 M0 276 H1160 M0 368 H1160 M193 0 V470 M386 0 V470 M579 0 V470 M772 0 V470 M965 0 V470"/>
+        </g>
+        <path d="M47 228 C64 136 171 63 311 72 C422 78 471 132 580 96 C721 49 850 74 951 104 C1072 140 1130 191 1114 262 C1096 345 991 399 849 390 C716 381 679 330 568 345 C453 361 394 414 261 397 C133 381 45 337 47 228 Z" fill="url(#map-rock)" stroke="#255562" stroke-width="2"/>
+        <path d="M47 228 C64 136 171 63 311 72 C422 78 471 132 580 96 C721 49 850 74 951 104 C1072 140 1130 191 1114 262 C1096 345 991 399 849 390 C716 381 679 330 568 345 C453 361 394 414 261 397 C133 381 45 337 47 228 Z" fill="url(#map-strata)"/>
+        <path d="M92 282 C156 211 221 176 292 206 C356 234 378 280 420 258 C477 230 499 153 580 150 C667 146 711 226 785 223 C855 220 874 163 942 173 C1025 184 1055 227 1064 246" fill="none" stroke="#093d54" stroke-width="102" stroke-linecap="round"/>
+        <path d="M92 282 C156 211 221 176 292 206 C356 234 378 280 420 258 C477 230 499 153 580 150 C667 146 711 226 785 223 C855 220 874 163 942 173 C1025 184 1055 227 1064 246" fill="none" stroke="#14788f" stroke-width="76" stroke-linecap="round"/>
+        <path d="M92 282 C156 211 221 176 292 206 C356 234 378 280 420 258 C477 230 499 153 580 150 C667 146 711 226 785 223 C855 220 874 163 942 173 C1025 184 1055 227 1064 246" fill="none" stroke="#62d5ca" stroke-width="2.5" stroke-dasharray="4 13" opacity=".68"/>
+        <g fill="#0e303c" stroke="#2b606a" stroke-width="1.5">
+          <ellipse cx="195" cy="160" rx="42" ry="25"/><ellipse cx="422" cy="128" rx="51" ry="24"/>
+          <ellipse cx="692" cy="311" rx="55" ry="28"/><ellipse cx="1007" cy="303" rx="42" ry="26"/>
+          <ellipse cx="550" cy="289" rx="24" ry="16"/><ellipse cx="858" cy="116" rx="30" ry="16"/>
+        </g>
+
+        <g fill="none" stroke="#dca640" stroke-linecap="round">
+          <g transform="translate(166 259) rotate(-62)"><path d="M0 -57 V57" stroke-width="3"/><circle cx="0" cy="-57" r="8" fill="#dca640" stroke="none"/><circle cx="0" cy="57" r="8" fill="#dca640" stroke="none"/><text x="-26" y="82" fill="#e6bd6c" font-family="ui-monospace, monospace" font-size="12" stroke="none">START</text></g>
+          <g transform="translate(350 238) rotate(-25)"><path d="M0 -54 V54" stroke-width="2"/><circle cx="0" cy="-54" r="7" fill="#dca640" stroke="none"/><circle cx="0" cy="54" r="7" fill="#dca640" stroke="none"/><text x="-8" y="-63" fill="#e6bd6c" font-family="ui-monospace, monospace" font-size="12" stroke="none">G1</text></g>
+          <g transform="translate(534 170) rotate(20)"><path d="M0 -49 V49" stroke-width="2"/><circle cx="0" cy="-49" r="7" fill="#dca640" stroke="none"/><circle cx="0" cy="49" r="7" fill="#dca640" stroke="none"/><text x="-8" y="-58" fill="#e6bd6c" font-family="ui-monospace, monospace" font-size="12" stroke="none">G2</text></g>
+          <g transform="translate(764 221) rotate(78)"><path d="M0 -49 V49" stroke-width="2"/><circle cx="0" cy="-49" r="7" fill="#dca640" stroke="none"/><circle cx="0" cy="49" r="7" fill="#dca640" stroke="none"/><text x="-8" y="-59" fill="#e6bd6c" font-family="ui-monospace, monospace" font-size="12" stroke="none">G3</text></g>
+          <g transform="translate(977 189) rotate(-40)"><path d="M0 -59 V59" stroke-width="3"/><circle cx="0" cy="-59" r="8" fill="#eef8f3" stroke="none"/><circle cx="0" cy="59" r="8" fill="#eef8f3" stroke="none"/><text x="-31" y="-69" fill="#eef8f3" font-family="ui-monospace, monospace" font-size="12" stroke="none">FINISH</text></g>
+        </g>
+
+        <path d="M104 285 C184 218 240 184 296 207 C353 232 377 271 420 256 C474 235 504 155 581 152 C659 148 710 224 785 222 C852 219 878 168 941 175 C1004 183 1038 218 1051 239" fill="none" stroke="#f0f7ee" stroke-width="2" opacity=".78" stroke-dasharray="2 9" stroke-linecap="round"/>
+
+        <g font-family="ui-monospace, monospace" font-size="12">
+          <rect x="20" y="20" width="335" height="62" rx="6" fill="#072736" stroke="#23505c"/>
+          <text x="36" y="44" fill="#76e3c4" font-weight="700" letter-spacing="1">ROCKFORGE RACE COURSE · PLAN SKETCH</text>
+          <text x="36" y="65" fill="#9bbdb8">recipe → wetted corridor → gates → route digest</text>
+
+          <rect x="728" y="392" width="412" height="58" rx="6" fill="#072736" stroke="#23505c"/>
+          <circle cx="748" cy="414" r="5" fill="#14788f"/><text x="762" y="418" fill="#b9d8d2">water channel</text>
+          <line x1="888" y1="414" x2="929" y2="414" stroke="#dca640" stroke-width="2"/><circle cx="909" cy="400" r="4" fill="#dca640"/><circle cx="909" cy="428" r="4" fill="#dca640"/><text x="941" y="418" fill="#b9d8d2">gate</text>
+          <text x="1014" y="418" fill="#b9d8d2">route</text>
+          <line x1="1049" y1="414" x2="1120" y2="414" stroke="#f0f7ee" stroke-dasharray="2 7" stroke-width="2"/>
+          <text x="748" y="440" fill="#70938f">Illustrative layout, not a track from any game.</text>
+        </g>
+        <g font-family="Avenir Next, Segoe UI, sans-serif" font-size="14">
+          <text x="392" y="62" fill="#c4ddd7">narrows: min clearance test</text>
+          <path d="M490 68 L526 137" stroke="#7fa8a3" stroke-width="1.2" marker-end="url(#course-small-arrow)"/>
+          <text x="711" y="306" fill="#c4ddd7">recovery pocket</text>
+        </g>
+        <defs>
+          <marker id="course-small-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0 0 L10 5 L0 10 Z" fill="#7fa8a3"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption><strong>From a rock recipe to a race surface.</strong> A plan-view sketch of the proposed compiler output. The channel, gates, recovery pockets and route are generated from the accepted cave and its water domain — never a second collision mesh or a hand-painted lane.</figcaption>
+    </figure>
+
+    <div class="split" style="margin-top:1.3rem">
+      <div class="course-steps">
+        <div class="course-step">
+          <div>
+            <h3>Cook and accept the rock revision</h3>
+            <p>RockForge produces visual geometry, collision proxy, material masks and terrain-bound cave openings from one recipe. The compiler receives those artefacts and their digests, not a loose preview mesh.</p>
+          </div>
+        </div>
+        <div class="course-step">
+          <div>
+            <h3>Fit the water domain to the cave</h3>
+            <p>Neptune owns depth, bed and flow. Register rock through <code>RockWaterObstacles::upsert</code>, with stable ids, so moving a recipe refreshes the obstacle layer without replacing Neptune as solver. An authored basin, inflow and outlet make a cave a channel rather than a floating lake.</p>
+          </div>
+        </div>
+        <div class="course-step">
+          <div>
+            <h3>Extract a navigable corridor</h3>
+            <p>Roll a drive volume through the accepted channel. Require a connected route from start to finish, boat-width plus margin everywhere, usable headroom, and water coverage across the route. If any test fails, reject the seed. Do not edit a generated mesh by hand to rescue it.</p>
+          </div>
+        </div>
+        <div class="course-step">
+          <div>
+            <h3>Place gates, lanes and recovery</h3>
+            <p>Derive gate centres and orientations from the corridor, not from arbitrary world positions. Emit branches, speed hints, recovery sectors and AI lanes into one route graph. Keep the gate/rule data separate from the visual gates so a replay can validate the same plan.</p>
+          </div>
+        </div>
+        <div class="course-step">
+          <div>
+            <h3>Validate the whole course and freeze a digest</h3>
+            <p>Check gate order, path connectivity, clearances, surface coverage and recoverability together. Fingerprint recipe + water setting + route revision. A terrain edit invalidates that fingerprint and recooks the affected corridor, its collision and the AI lanes in one transaction.</p>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card no-break">
+          <span class="mini-label">What is already in the tree</span>
+          <ul class="list-flat" style="margin-top:.6rem">
+            <li><strong>Recipe to rock geometry.</strong> <code>cook_rock_recipe</code> in <code>foreplay-core::rock_forge</code> produces fractured pieces; <code>cook_rock_geometry</code> in <code>foreplay-polyamour</code> turns them into attributed geometry.</li>
+            <li><strong>Terrain-bound caves.</strong> <code>preview_bound_cave_in_scene</code> and its group variant already read terrain, roads and checkpoints and return world-space cave geometry.</li>
+            <li><strong>Rock into water obstacles.</strong> <code>RockWaterObstacles</code> already has <code>new</code>, <code>upsert</code> and <code>remove</code>, with validation against the target Neptune grid.</li>
+          </ul>
+          <p><a class="source-link" href="../../crates/foreplay-core/src/rock_forge.rs">rock_forge.rs</a> <a class="source-link" href="../../crates/foreplay-polyamour/src/rock_authoring.rs">rock_authoring.rs</a> <a class="source-link" href="../../crates/foreplay-terrain/src/rockforge/bound_cave.rs">bound_cave.rs</a> <a class="source-link" href="../../crates/foreplay-player/src/rock_water.rs">rock_water.rs</a></p>
+        </div>
+        <div class="card no-break" style="margin-top:1rem">
+          <span class="mini-label">What is genuinely new</span>
+          <ul class="list-flat" style="margin-top:.6rem">
+            <li><strong>A race-course compiler.</strong> Nothing in the inspected tree declares “accepted cave + basin = legal route + gates + AI lanes”. This is the piece to design.</li>
+            <li><strong>A tolerance-envelope check.</strong> Evaluate the route across the water-preset's allowed tide/wave band, not only at still-water height. A gate that disappears at low water is not a gate.</li>
+            <li><strong>Signed acceptance output.</strong> Course id, recipe digests, water preset, route graph, gate descriptors and rejection reasons — one immutable plan for race, replay and AI.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="callout coral">
+      <p><strong>One revision, every consumer.</strong> The visual cave, collision proxy, obstacle mask, route graph and checkpoint placement all cite the same accepted rock revision. A preview-only change must never leave the physics channel different from the picture. If RockForge rejects or re-cooks the cave, everything downstream is invalidated together.</p>
+    </div>
+  </section>
+
+  <section class="sec" id="game" aria-labelledby="game-title">
+    <p class="sec-kicker">07 · The new game</p>
+    <h2 id="game-title">A race that could only happen on water</h2>
+    <p class="lede"><strong>Project Breakwater</strong> is a working title for an original waterline-first racing sandbox. The aim is not to remake Hydro Thunder's identity. It is to make a different game whose best moments come from the same physical conversation: a craft, an imperfect surface, a line you chose and a correction you can still make.</p>
+
+    <div class="pillars">
+      <article class="pillar">
+        <span class="pnum">PILLAR 01</span>
+        <h3>Read the water, not the minimap</h3>
+        <p>Wave phase, a lee behind a rock, a seam where a channel speeds up, the lip of a ledge: the environment gives the line its rhythm. Gem-like pickups and markers support that reading rather than replacing it.</p>
+      </article>
+      <article class="pillar">
+        <span class="pnum">PILLAR 02</span>
+        <h3>Keep momentum human</h3>
+        <p>At low speed the craft is forgiving and explains itself. At planing speed it commits. A missed gate, wall kiss or bad landing costs a correction, not the whole heat. Recovery is short, readable and part of the race.</p>
+      </article>
+      <article class="pillar">
+        <span class="pnum">PILLAR 03</span>
+        <h3>Every cave is a certified circuit</h3>
+        <p>RockForge can generate the look. A separate compiler must prove the water, width, headroom, gates and recovery all work before anyone races it. Procedural does not mean unfair or unreadable.</p>
+      </article>
+    </div>
+
+    <div class="split" style="margin-top:1.3rem">
+      <div class="card">
+        <span class="mini-label">The loop of one heat</span>
+        <h3 style="margin-top:.5rem">Dock → launch → read → correct → return</h3>
+        <p><strong>At the dock</strong>, the player walks on the existing avatar rig, takes a crafted part from Oxide-owned inventory, equips a hull and chooses an original craft and route class. <strong>At the line</strong>, Neptune supplies the same water field that was previewed before launch. <strong>Mid-race</strong>, the watercraft rig gives telemetry — wetted state, trim, speed, surface, energy — to the camera, HUD, audio and AI. <strong>After the heat</strong>, payout and wear return to Oxide. The next run starts from a changed loadout, not a reset button.</p>
+        <p>Survival metres do not appear during a sprint. Oxide's value here is persistence, ownership and crafting: the reason the next run is different.</p>
+      </div>
+      <div class="card">
+        <span class="mini-label">Mode ladder</span>
+        <div class="table-wrap" style="margin-top:.65rem">
+          <table class="mode-table" style="min-width:520px">
+            <thead><tr><th scope="col">Mode</th><th scope="col">Job</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Tide Circuit</strong></td><td>Six boats, two or three laps, original cave/open-water routes, boost pickups, hazards, recovery. No player weapons in the default ruleset.</td></tr>
+              <tr><td><strong>Split Time</strong></td><td>Single craft against a saved ghost and sector times. The same fixed input tape should reproduce a close approximation of the run on the same build.</td></tr>
+              <tr><td><strong>Threadline</strong></td><td>Slalom gates laid out by the course compiler from the accepted channel; precision and combo score rather than pure top speed.</td></tr>
+              <tr><td><strong>Sisko Skirmish</strong></td><td>Optional team mode with projectiles and objectives. Uses Sisko hit results and its own tuning. It never silently swaps into the default race.</td></tr>
+              <tr><td><strong>Dock / Fieldwork</strong></td><td>On-foot shore and shallow-cave exploration, salvage and Oxide crafting. No separate survival simulation inside the boat or the timed race.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="dark-card no-break" style="margin-top:1rem">
+      <span class="mini-label" style="color:var(--mint)">Sisko combat, without turning the racer into a shooter</span>
+      <h3 style="margin-top:.5rem">Add a second ruleset — not a second physics model</h3>
+      <div class="split" style="margin-top:.75rem">
+        <div>
+          <p><strong>Default race stays clean.</strong> Weapons off, damage from the world and from collisions only. That keeps the primary acceptance test — can the water-racing loop carry a game? — honest.</p>
+          <p><strong>Skirmish uses one shot path.</strong> After the ENGINE R&amp;D pin, Sisko owns projectile motion, penetration, ricochet and hit zones. The game applies the resulting event once: a hull impulse, a localised damage/leak state, a one-shot visual/sound cue. There is no parallel “game bullet” solver.</p>
+        </div>
+        <div>
+          <p><strong>Start above water.</strong> Begin with air-to-air and air-to-surface arcs and splash-only water entry. Underwater trajectories need a material-volume adapter that does not exist yet; leave them out of the first combat wave.</p>
+          <p><strong>Design for recovery.</strong> Flare buoys mark a rival, grapnel darts trade speed for position, dampener bursts scrub lift. A hit changes a line; it does not remove someone's next thirty seconds. Respawn at the last eligible gate, never the start line.</p>
+        </div>
+      </div>
+      <p style="margin-top:.8rem"><a class="source-link" href="../ai/COMBAT_SISKO.md" style="border-color:#3f6970;background:#0b2d39;color:#cde5df">Sisko ownership rules</a> <a class="source-link" href="https://github.com/xirtus/sisko/blob/v0.1.0/crates/sisko-core/src/ballistics.rs" target="_blank" rel="noopener" style="border-color:#3f6970;background:#0b2d39;color:#cde5df">sisko-core v0.1.0 ballistics</a></p>
+    </div>
+
+    <div class="callout coral">
+      <p><strong>Original identity is part of the design.</strong> New name, craft designs, hull silhouettes, route architecture, place names, characters, UI, music, voice and sound. Do not recreate the specific course maps, boats, logos, HUD or dialogue “with a filter”. The common ground with Hydro Thunder should be the physical interaction and the racing emotions, not recognisable expression.</p>
+    </div>
+  </section>
+
+  <section class="sec" id="plan" aria-labelledby="plan-title">
+    <p class="sec-kicker">08 · Build plan</p>
+    <h2 id="plan-title">Earn each gate.<br>Then earn the next one.</h2>
+    <p class="lede">This is a dependency order, not a calendar. Sizes are relative: L is the kind of wave that needs a dedicated owner and a measured exit. W0 is a hard gate; W6b (Sisko) can be deferred without blocking the game's core. Nothing here says “port the C++”.</p>
+
+    <div class="waves">
+      <article class="wavecard legal">
+        <div class="whead"><span class="wn">W0 · GATE</span><span class="size">before code</span></div>
+        <h3>Rights decision + study fence</h3>
+        <p>Decide with counsel whether the project may use the Hydro-Decomp source at all; if permission is needed, get it before implementation. Otherwise keep the authors' code as read-only research and have the implementer consume only new behaviour sheets. Record who saw what. Ban C++ text, generated snippets, offsets, labels and asset extracts from the runtime.</p>
+        <div class="gate"><b>Exit gate</b> Written decision + stated clean-room boundary; a review proves no Hydro source or game data entered runtime files. If permission is refused, the study still stands; direct reuse stops here.</div>
+      </article>
+
+      <article class="wavecard">
+        <div class="whead"><span class="wn">W1 · ENGINE R&amp;D</span><span class="size">Size M</span></div>
+        <h3>Headless marine rig v0</h3>
+        <p>Add a separate 120 Hz <code>Watercraft</code> rig with plain input, state, tuning asset and events. Introduce the batch <code>WaterProbe</code> seam behind a test water provider. Start with the simplest flat/analytic provider; bind Neptune only after input tapes are reproducible. Ship telemetry from day one: wetted fraction, normal inflow, trim, contiguous contact, speed, boost energy.</p>
+        <div class="gate"><b>Exit gate</b> Ten-minute idle/straight/corner tapes remain finite; the boat settles without sinking; inputs produce monotonic speed response; one step per tick; repeated run gives the same digest on the same build; baseline step time recorded.</div>
+      </article>
+
+      <article class="wavecard">
+        <div class="whead"><span class="wn">W2 · ENGINE R&amp;D</span><span class="size">Size L</span></div>
+        <h3>Wetted hull and force shaping</h3>
+        <p>Replace the flat-field bootstrap with a hull probe mesh, triangle waterline clipping, submerged volume/centroid accumulation, normal and tangential drag, planing, aero/power-slide, speed/depth steering and contact. Carry body pitch and roll from torque, not animation. These are new formulas and new tuning — read the Hydro findings as hypotheses, prove them in our traces.</p>
+        <div class="gate"><b>Exit gate</b> Three labelled signatures exist in headless traces: wave-hop / trim recovery, high-speed carved slide, boost slam into a crest. Provisional targets: after a hard cross-wave hit, no stuck capsize on an ordinary landing and trim returns within 1.2 s; no hull falls through the support. Tuning changes update the expected ranges in review.</div>
+      </article>
+
+      <article class="wavecard">
+        <div class="whead"><span class="wn">W3 · ENGINE R&amp;D</span><span class="size">Size M</span></div>
+        <h3>Neptune water + causal wake feedback</h3>
+        <p>Bind the batch probe to Neptune's gameplay surface and add wave-source identity: a craft's wake can be sampled by rivals but excluded from its own next hull probes. Publish the same snapshot ids to VFX, spray/audio and AI. Whitewater uses breaking, not a second hand-made lookup. Wake sources expire and cannot keep a solver cell alive forever.</p>
+        <div class="gate"><b>Exit gate</b> A numeric probe proves own wake contributes exactly zero to its creator's next hull solve and non-zero to a nearby rival; removing a wake source restores the field. One field revision is reused by physics, FX and AI. A straights-and-sweepers wave tape reproduces on repeat.</div>
+      </article>
+
+      <article class="wavecard">
+        <div class="whead"><span class="wn">W4 · ENGINE R&amp;D</span><span class="size">Size L</span></div>
+        <h3>RockForge race-course compiler</h3>
+        <p>Consume an accepted rock revision and Neptune basin; validate one connected, wetted, boat-sized corridor through the generated cave; derive gates, speed hints, recovery pockets and AI lanes. Register collision with the same revision through <code>RockWaterObstacles</code>. Reject bad seeds with reasons rather than hand-touching geometry.</p>
+        <div class="gate"><b>Exit gate</b> 1,000 cooked seeds: every accepted course passes connectivity, width, depth, headroom, gate-order and recovery checks; every rejected seed carries a deterministic reason; accepted re-cooks keep the same digest. No invalid course reaches play.</div>
+      </article>
+
+      <article class="wavecard">
+        <div class="whead"><span class="wn">W5 · GAME</span><span class="size">Size M</span></div>
+        <h3>RaceDirector, AI, ghosts and recovery</h3>
+        <p>Build the game-owned route graph and race director. Race, Split Time and Threadline first. Human and AI drivers emit the same <code>WatercraftInput</code>. Gate order, split timing, laps, gridding and recovery reference the same immutable course plan. Route-aware AI avoids rock and water hazards through the world query. Catch-up, if used, is a named difficulty setting.</p>
+        <div class="gate"><b>Exit gate</b> 50 seeded six-boat races finish with gates in order and no AI stalled for more than 10 s on the test circuit. A recorded input tape reproduces its timing after two runs on the same build. A disqualified/recovered boat resumes at an eligible gate, not on top of a rival.</div>
+      </article>
+
+      <article class="wavecard">
+        <div class="whead"><span class="wn">W6 · GAME + OPTIONAL R&amp;D</span><span class="size">Size M</span></div>
+        <h3>Oxide dock loop, then Sisko Skirmish</h3>
+        <p><strong>6a:</strong> use the existing Oxide host for crafted parts, equipped boat, consumables and saves, with the avatar walking the dock. No mirrored inventory. <strong>6b:</strong> after a separate ENGINE R&amp;D pin and adapter, add only the optional Skirmish ruleset. Sisko returns each hit once; the game applies impulse/damage once.</p>
+        <div class="gate"><b>Exit gate</b> A crafted part survives a cold reopen and changes the boat's measured performance. Firing consumes one Oxide-owned round and a single Sisko hit produces one health/impulse change, including under retry. Host/save ownership holds; no ship-critical requirement waits on 6b.</div>
+      </article>
+
+      <article class="wavecard">
+        <div class="whead"><span class="wn">W7 · PRESENTATION + RELEASE</span><span class="size">Size L</span></div>
+        <h3>Camera, feedback, accessibility, content, network</h3>
+        <p>Give every important force a readable cue: trim in the chase camera, water contact in sound, a clear low-speed/planing transition, big but information-preserving spray. Add difficulty assists, remapping, reduced motion, colour-safe gates. Multiplayer host authority and replay follow offline determinism, not the reverse. Content and art remain original.</p>
+        <div class="gate"><b>Exit gate</b> The vertical slice passes the playtest below; 3D audio/visual/telemetry agree on contact and boost per tick; accessibility scenarios pass; network, if enabled, reconciles state at gates and recovery without duplicating events.</div>
+      </article>
+    </div>
+
+    <div class="exit-gate" aria-labelledby="exit-title">
+      <span class="mini-label" style="color:var(--mint)">First vertical slice · proposed acceptance</span>
+      <h3 id="exit-title" style="margin-top:.4rem">One RockForge cave, one open leg, two laps, four boats, no weapons.</h3>
+      <p>These are design targets, not results from this audit. Freeze them before implementation; change a target only with a recorded reason.</p>
+      <ul class="exit-list">
+        <li><strong>Stability.</strong> Ten minutes of recorded inputs at 120 Hz; no non-finite state; repeat run gives the same final digest on the same build.</li>
+        <li><strong>Water feel.</strong> A hard cross-wave produces visible bow lift and a recoverable landing; trim settles within 1.2 s; no ordinary landing traps the craft upside down.</li>
+        <li><strong>Race.</strong> 50 seeded six-boat races finish; all AI pass gates in order; none stalls more than 10 s on the test circuit.</li>
+        <li><strong>Generated content.</strong> 1,000 seeds: all accepted courses validate; invalid ones are rejected with reasons; same seed and inputs give the same course digest.</li>
+        <li><strong>Ownership.</strong> A crafted part survives cold reopen and changes a measured boat property; one Sisko shot, when enabled, changes health or impulse exactly once.</li>
+        <li><strong>Budget.</strong> Provisional engine target: p95 marine simulation ≤ 2 ms per tick for eight boats on the M5 test machine, excluding rendering and measured separately.</li>
+        <li><strong>Human signal.</strong> Eight first-time players: at least six complete a first lap without explanation and at least six choose another run; at least six can name a wave or trim decision they made.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="sec" id="approaches" aria-labelledby="approaches-title">
+    <p class="sec-kicker">09 · Design-space sweep</p>
+    <h2 id="approaches-title">Eighteen ways we could have tried it</h2>
+    <p class="lede">The first idea is rarely the right one on a research-heavy feature. These are the approaches considered, including the high-risk and deliberately unfashionable ones, with the cheapest probe or stop condition that would settle each.</p>
+
+    <div class="table-wrap approach">
+      <table style="min-width:1000px">
+        <thead><tr><th scope="col">#</th><th scope="col">Approach</th><th scope="col">Call</th><th scope="col">Why</th><th scope="col">Quick probe / no-go condition</th></tr></thead>
+        <tbody>
+          <tr><td class="num">01</td><td><strong>Port C++ function by function</strong></td><td><span class="decision reject">reject</span></td><td>Offset images, MSVC intrinsics, instruction-translated bodies and no license. It imports retirement risk into a new game.</td><td>No C++ tokens in runtime. Reconsider only with explicit broad permission and a parity goal that justifies the debt.</td></tr>
+          <tr><td class="num">02</td><td><strong>Link the C++ core via FFI or WebAssembly</strong></td><td><span class="decision reject">reject</span></td><td>Brings the Windows renderer/platform stack and the licensing question; neither Rust-native nor simpler.</td><td>No target spike until a license and cross-platform build exist — neither does today.</td></tr>
+          <tr><td class="num">03</td><td><strong>Behaviour sheets → independent Rust</strong></td><td><span class="decision adopt">adopt</span></td><td>Keeps the physical insight and test questions, removes copied expression and pointer-era architecture.</td><td>Reviewer can trace every implementation choice to a new spec/test, not a Hydro source line. Reuse scan is clean.</td></tr>
+          <tr><td class="num">04</td><td><strong>Triangle-mesh wetted hull</strong></td><td><span class="decision adopt">adopt</span></td><td>Makes changing submerged shape, trim, torque and landings causal rather than animated.</td><td>Must beat the pontoon/arcade baselines on the wave-hop, carve and slam traces without leaving the CPU budget.</td></tr>
+          <tr><td class="num">05</td><td><strong>Neptune spherical pontoons as the final racer</strong></td><td><span class="decision fallback">fallback</span></td><td>Already exists; great for buoys and simple floaters. Limited at capturing a planing hull's changing wetted plane.</td><td>After W1, run the three signature traces. Keep it for props; use only as an explicit assist hull if the main model is unaffordable.</td></tr>
+          <tr><td class="num">06</td><td><strong>Analytic station / strip hull</strong></td><td><span class="decision fallback">fallback</span></td><td>Could be much cheaper than triangle clipping while still giving lengthwise trim.</td><td>Only if W2 misses budget and the same feel gates pass. One authority: do not ship mesh and strip solvers side by side.</td></tr>
+          <tr><td class="num">07</td><td><strong>SDF / voxel hull volume</strong></td><td><span class="decision prototype">prototype</span></td><td>Robust clipping for complex shapes; may buy robustness at the cost of resolution, normals and sampling work.</td><td>Benchmark one hull against the triangle path. Promote only if it is both better on penetration/edge cases and inside the same tick budget.</td></tr>
+          <tr><td class="num">08</td><td><strong>Per-boat SPH, FLIP or full CFD</strong></td><td><span class="decision reject">reject early</span></td><td>Simulates water we do not need to own; Neptune already owns the field. Very costly and harder to replay.</td><td>Only an offline-baked basis that reduces to a cheap field could qualify — and must match the replay digest and budget.</td></tr>
+          <tr><td class="num">09</td><td><strong>GPU ocean readback as gameplay truth</strong></td><td><span class="decision reject">reject</span></td><td>Stall/latency risk, driver variation and two sources of truth between physics and the picture.</td><td>Never. CPU-authoritative state feeds the GPU; the reverse is not a gameplay interface.</td></tr>
+          <tr><td class="num">10</td><td><strong>CPU-authoritative wave field → GPU mirror</strong></td><td><span class="decision adopt">adopt</span></td><td>One queryable surface for hulls, AI, VFX and audio; debugging remains possible without a GPU.</td><td>Same revision id + same quantised samples feed probe and render. If any consumer keeps its own wave function, stop and unify.</td></tr>
+          <tr><td class="num">11</td><td><strong>Arcade kinematic boat + cosmetic roll</strong></td><td><span class="decision fallback">fallback</span></td><td>Cheap, legible and controllable; loses the actual causal reason a wave changes trim or landing.</td><td>Allowed for a low-detail ghost/assist, not the flagship. If testers cannot tell a wave decision from animation after W2, revisit.</td></tr>
+          <tr><td class="num">12</td><td><strong>Recreate named Hydro boats / tracks</strong></td><td><span class="decision reject">reject</span></td><td>Copyright, trademark and trade-dress exposure; also makes this a poorer original game.</td><td>No asset extraction or traced layouts in game files. Layout comparisons stay in research notes, not content.</td></tr>
+          <tr><td class="num">13</td><td><strong>RockForge cave + automated route solve</strong></td><td><span class="decision adopt">adopt</span></td><td>Converts procedural geometry into a testable race product, using the engine's existing geology strength.</td><td>1,000-seed test: every accepted course validates; every invalid one is rejected with a reason before play.</td></tr>
+          <tr><td class="num">14</td><td><strong>Learned AI drivers before deterministic bots</strong></td><td><span class="decision defer">defer</span></td><td>Opaque, data-hungry and would hide route/feel problems rather than solve them.</td><td>Only after W5 bots finish without stalls. Any learned policy must still emit the same input and pass the same recoverability checks.</td></tr>
+          <tr><td class="num">15</td><td><strong>Rollback networking before offline feel</strong></td><td><span class="decision defer">defer</span></td><td>Multiplies every solver, event, AI and content defect and adds latency to the hardest problem.</td><td>Offline input tapes and replays stable first. Then host authority, then two-client reconciliation; rollback only if measured need.</td></tr>
+          <tr><td class="num">16</td><td><strong>Weapons in the default race</strong></td><td><span class="decision reject">reject</span></td><td>Turns a focused handling question into a combat balance problem on day one.</td><td>Skirmish is a separate ruleset, after Sisko is pinned and the base loop passes. Default race stays weapon-free.</td></tr>
+          <tr><td class="num">17</td><td><strong>Reuse the wheeled Vehicle rig for boats</strong></td><td><span class="decision reject">reject</span></td><td>A tyre contact model is not a wetted hull model; we would spend the project fighting its assumptions.</td><td>Reuse the 120 Hz discipline, input/event shape and tests only. No boat special-case inside `Vehicle`.</td></tr>
+          <tr><td class="num">18</td><td><strong>Fixed internal substeps under a 120 Hz truth</strong></td><td><span class="decision prototype">prototype</span></td><td>Could stabilise hard landings and thin rigid contacts without changing the public tick.</td><td>Adopt only if W2 shows penetration/jitter at 120 Hz and the p95 budget still holds. Fixed count only; no variable-step branches.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="fine" style="margin-top:.65rem">These are desk probes and planned kill criteria from this study, not claims that every approach was implemented. The two probes actually exercised here were the source audit and the interactive clipped-section sketch; both are useful precisely because they are cheap to falsify.</p>
+  </section>
+
+  <section class="sec" id="risks" aria-labelledby="risks-title">
+    <p class="sec-kicker">10 · Risks and stop conditions</p>
+    <h2 id="risks-title">What would make this go wrong</h2>
+    <p class="lede">The plan is deliberately narrow until the watercraft feels good. Most failure modes are avoided by refusing to start the next exciting system before the current one has a gate.</p>
+    <div class="table-wrap risk">
+      <table style="min-width:900px">
+        <thead><tr><th scope="col">Risk</th><th scope="col">Early warning</th><th scope="col">Action / stop condition</th></tr></thead>
+        <tbody>
+          <tr><td>No permission to reuse the source</td><td>No written licence answer; engineers begin citing exact C++ lines in implementation notes.</td><td>W0 stops runtime work. If no permission: research-only boundary or separate clean-room team. Do not rationalise “it's public on GitHub”.</td></tr>
+          <tr><td>The study boundary is crossed</td><td>Copied identifiers, comments, generated bodies, object offsets or retail constants appear in a commit.</td><td>Block the review, remove the contaminated change and redo it from the behaviour sheet. A “clean-room” claim with the same reader/implementer is not a clean room.</td></tr>
+          <tr><td>Retail tuning or assets leak into the game</td><td>Boat tables, hull meshes, audio, tracks, names or screenshots from <code>Base.apf</code> appear in project files.</td><td>No import. Keep owned-copy observations in private evidence, record only the behavioural hypothesis, and author new data.</td></tr>
+          <tr><td>Four systems, no game</td><td>Oxide dock, Sisko gunplay, RockForge caves and racing are each halfway; no lap is fun.</td><td>Protect W1–W5. Defer W6b without guilt. One complete vertical slice beats four showcases.</td></tr>
+          <tr><td>Water has two truths</td><td>Hull probes call a helper the renderer does not use, or VFX heights visibly lag physics at a crest.</td><td>Stop and unify on Neptune's revision + batch probe. A split gameplay/visual water field is not a shippable state.</td></tr>
+          <tr><td>Hull simulation misses budget</td><td>Eight-boat tick over p95 target; jitter forces ever smaller substeps or increases sample counts.</td><td>Profile sampling first. Compare strip or SDF fallbacks against the same feel traces; do not silently drop to pontoon-based fake trim.</td></tr>
+          <tr><td>Generated course is unfair</td><td>AI stalls, gates unreachable in the allowed swell, a “recovery” sector is in a rock, accepted seeds need hand edits.</td><td>Reject, don't patch. Validate at water/tide envelope extremes and keep the rejection reason with the seed.</td></tr>
+          <tr><td>Rubber-banding feels rigged</td><td>Players notice opponents speed up behind them; catch-up dominates line and boost choices.</td><td>Name it, make it a visible difficulty setting, range-limit it, and test with catch-up off. It is not a hidden force term.</td></tr>
+          <tr><td>Combat kills the racing rhythm</td><td>Playtesters talk about weapon spam, not water; a single hit removes several corners of racing.</td><td>Keep Skirmish separate; shorten hit effects; restore at the last gate. If base racing is stronger without it, ship without it.</td></tr>
+          <tr><td>Overclaiming “parity” or broad legal safety</td><td>“Exact Hydro Thunder physics”, “clean-room guaranteed”, or a screenshot comparison as release evidence.</td><td>Say “inspired watercraft study”. Require counsel review for public claims. Parity remains a measure for the authors' own C++ recreation, not our product.</td></tr>
+          <tr><td>Replay means different things on different machines</td><td>A digest passes on macOS but fails after a compiler, libm or CPU change; ghost diverges.</td><td>Promise same-build determinism first; quantise published digests, test target platforms and treat cross-platform bitwise identity as an open ENGINE R&amp;D problem.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout amber">
+      <p><strong>A practical definition of done for the study boundary:</strong> every runtime behaviour can be described without naming a Hydro-Decomp type or offset, and every golden trace comes from our new spec and our own fixture. If removing all access to the C++ leaves the design unable to proceed, the abstraction was not finished.</p>
+    </div>
+  </section>
+
+  <section class="sec" id="sources" aria-labelledby="sources-title">
+    <p class="sec-kicker">11 · Sources, method and limits</p>
+    <h2 id="sources-title">The paper trail</h2>
+    <p class="lede">Hydro-Decomp links below are pinned to the audited commit so the findings remain inspectable. Foreplay links stay repository-relative so they follow this checkout. The machine-readable ledger records the counts, hashes, paths and probe list behind the report.</p>
+
+    <div class="split" style="margin-top:1.3rem">
+      <div class="card">
+        <span class="mini-label">Hydro-Decomp · commit 57be60b</span>
+        <h3 style="margin-top:.4rem">Repository and source evidence</h3>
+        <ul class="list-flat" style="margin-top:.55rem">
+          <li><a href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/README.md" target="_blank" rel="noopener"><strong>README</strong></a> — status, coverage, build, external tools, legal statement.</li>
+          <li><a href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/docs/INVENTORY.md" target="_blank" rel="noopener"><strong>docs/INVENTORY.md</strong></a> · <a href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/docs/inventory.csv" target="_blank" rel="noopener"><strong>inventory.csv</strong></a> — 8,638-row function ledger; recount source.</li>
+          <li><a href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/boat/fluid.hxx" target="_blank" rel="noopener"><strong>boat/fluid.hxx</strong></a> — waterline clip, submerged pieces, volume and force solve.</li>
+          <li><a href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/boat/hull.hxx" target="_blank" rel="noopener"><strong>boat/hull.hxx</strong></a> — aero, damping, slide, fluid force scaling and steering.</li>
+          <li><a href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/boat/ai.hxx" target="_blank" rel="noopener"><strong>boat/ai.hxx</strong></a> — path follow, ray avoidance, speed target/boost logic, AI tick.</li>
+          <li><a href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/boat/track.hxx" target="_blank" rel="noopener"><strong>boat/track.hxx</strong></a> — branches, checkpoints, sectors, recovery topology.</li>
+          <li><a href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/world/wave.hxx" target="_blank" rel="noopener"><strong>world/wave.hxx</strong></a> · <a href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/world/query.hxx" target="_blank" rel="noopener"><strong>world/query.hxx</strong></a> — additive kernels, per-surface query and wave exclusion.</li>
+          <li><a href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/hydro/workspace/core/world/water.hxx" target="_blank" rel="noopener"><strong>world/water.hxx</strong></a> — ocean spectrum and sample parameters.</li>
+          <li><a href="https://github.com/NextrixVFX/Hydro-Decomp/blob/57be60b841e0da608e2f9fe733933ab91e990bb2/reference/shot.hxx" target="_blank" rel="noopener"><strong>reference/shot.hxx</strong></a> — explicitly not compiled; a menu camera, not combat.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <span class="mini-label">Foreplay · working-tree snapshot 2916968</span>
+        <h3 style="margin-top:.4rem">Local authorities consulted</h3>
+        <ul class="list-flat" style="margin-top:.55rem">
+          <li><a href="../ai/README.md"><strong>docs/ai/README.md</strong></a> — mode contract, one owner per quantity, current pins and traps.</li>
+          <li><a href="../ai/WATER_NEPTUNE.md"><strong>WATER_NEPTUNE.md</strong></a> · <a href="../../crates/foreplay-gameplay/src/lib.rs"><strong>foreplay-gameplay/src/lib.rs</strong></a> — Neptune ownership, <code>WaterSample</code>, <code>WorldQuery</code>.</li>
+          <li><a href="../ai/OXIDE.md"><strong>OXIDE.md</strong></a> — survival/inventory/save authority, and its non-ownership of motion.</li>
+          <li><a href="../ai/COMBAT_SISKO.md"><strong>COMBAT_SISKO.md</strong></a> — projectile hit ownership and the missing pin.</li>
+          <li><a href="../ai/DRIVING.md"><strong>DRIVING.md</strong></a> · <a href="../../crates/foreplay-gameplay/src/vehicle/mod.rs"><strong>vehicle/mod.rs</strong></a> — why the existing 120 Hz rig is wheeled, not a marine hull.</li>
+          <li><a href="../../crates/foreplay-player/src/rock_water.rs"><strong>rock_water.rs</strong></a> — committed rock → Neptune obstacle mask adapter.</li>
+          <li><a href="../../crates/foreplay-core/src/rock_forge.rs"><strong>rock_forge.rs</strong></a> · <a href="../../crates/foreplay-polyamour/src/rock_authoring.rs"><strong>rock_authoring.rs</strong></a> · <a href="../../crates/foreplay-terrain/src/rockforge/bound_cave.rs"><strong>bound_cave.rs</strong></a> — geology, attributed geometry, terrain-bound cave recipes.</li>
+          <li><a href="../../crates/foreplay-player/Cargo.toml"><strong>foreplay-player/Cargo.toml</strong></a> · <a href="../../Cargo.lock"><strong>Cargo.lock</strong></a> — Neptune and Oxide pins; no Sisko entry.</li>
+          <li><a href="hydro-decomp-rust-port-evidence.json"><strong>hydro-decomp-rust-port-evidence.json</strong></a> — this report's audit counts, hashes and source coordinates.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="split" style="margin-top:1rem">
+      <div class="card">
+        <span class="mini-label">Actually run</span>
+        <ul class="list-flat" style="margin-top:.55rem">
+          <li>Cloned the repository and checked the pinned commit/tag, history and tree counts.</li>
+          <li>Recomputed all coverage totals from <code>docs/inventory.csv</code>; aggregated labelled plus “by address” subsystem rows.</li>
+          <li>Scanned tracked, non-vendored files for a project licence/SPDX markers and candidate binary asset extensions; verified the upstream “no project licence” finding.</li>
+          <li>Read the named boat, water, AI, race and reference sources; checked the Cargo lockfile, Foreplay guide and relevant current source.</li>
+          <li>Inspected the cached Neptune v0.3.0 source for its spherical-pontoon buoyancy and single-surface contracts.</li>
+          <li>Rendered this report in a local browser and exercised the clipped-section slider sketch.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <span class="mini-label">Not run — and why</span>
+        <ul class="list-flat" style="margin-top:.55rem">
+          <li><strong>MSBuild / <code>hydro.slnx</code>:</strong> no Windows build host was used, and the README requires Windows, Visual Studio and MASM.</li>
+          <li><strong><code>hydro.exe</code>:</strong> it needs the user-owned <code>Base.apf</code> game data, which was not present.</li>
+          <li><strong>Upstream <code>--selftest</code> or retail oracle:</strong> no selftest build, golden vectors or <code>hydro-tools/</code> were in the repository.</li>
+          <li><strong>In-game measurements:</strong> no latency, fuel, speed, hull tuning or subjective-feel claim in this report comes from running the original game.</li>
+        </ul>
+      </div>
+    </div>
+
+    <p class="fine" style="margin-top:1.1rem"><strong>Limits.</strong> This is a source and metadata audit, not a security review, a build reproduction or legal advice. The upstream inventory is a claim by the project's authors; this audit verifies that its numbers are internally reproducible, not that every oracle test truly corresponds to retail. Foreplay is an active tree; its snapshot here is <code>2916968940b4edadf87b22bee903ae076dd6cafa</code> and the relevant guide pins are recorded in the evidence ledger.</p>
+  </section>
+
+  <footer class="footer">
+    <div class="split" style="align-items:end">
+      <div><strong>Foreplay research dossier</strong><br>Hydro-Decomp source audit + original Rust water-racer plan<br>21 December 2026 · audited snapshot <span class="mono">57be60b</span></div>
+      <div style="text-align:right"><a href="#top">Back to top ↑</a><br><span class="fine">No Hydro-Decomp runtime code or game assets are included in this report.</span></div>
+    </div>
+  </footer>
+
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const heave = $('heave');
+  const trim = $('trim');
+  const speed = $('speed');
+  const hullSvg = $('hull-svg');
+  if (!heave || !trim || !speed || !hullSvg) return;
+
+  const heaveOut = $('heave-out');
+  const trimOut = $('trim-out');
+  const speedOut = $('speed-out');
+  const wetOut = $('wet-readout');
+  const draftOut = $('draft-readout');
+  const planeOut = $('plane-readout');
+  const hint = $('hull-hint');
+  const outline = $('hull-outline');
+  const wet = $('hull-wet');
+  const meshDry = $('hull-mesh-dry');
+  const meshWet = $('hull-mesh-wet');
+  const keelDot = $('keel-dot');
+  const keelDrop = $('keel-drop');
+  const deepLabel = $('deep-label');
+  const surface = $('hull-surface');
+
+  const DEFAULTS = { heave: 0.08, trim: -3, speed: 8 };
+  const SCALE = 68;
+  const WATER_Y = 220;
+  const ORIGIN_X = 360;
+
+  // Invented teaching silhouette. It is not a Hydro-Decomp hull or mesh.
+  const hullLocal = [
+    [-2.55, 0.38], [2.55, 0.53], [2.25, 0.12], [1.35, -0.22],
+    [0.55, -0.46], [-1.25, -0.47], [-2.50, -0.06]
+  ];
+  const top = [[-2.55, 0.38], [-1.26, 0.43], [0, 0.465], [1.28, 0.49], [2.55, 0.53]];
+  const mid = [[-2.50, -0.06], [-1.25, -0.17], [0, -0.17], [1.25, -0.12], [2.25, 0.12]];
+  const keel = [[-1.25, -0.47], [0.55, -0.46], [1.35, -0.22]];
+  const segments = [];
+  for (let i = 0; i < 5; i++) segments.push([top[i], mid[i]]);
+  for (let i = 0; i < 4; i++) segments.push([mid[i], top[i + 1]]);
+  for (let i = 0; i < 4; i++) segments.push([mid[i], mid[i + 1]]);
+  segments.push([mid[1], keel[0]], [keel[0], keel[1]], [keel[1], keel[2]], [keel[2], mid[4]]);
+  segments.push([keel[0], mid[2]], [keel[1], mid[3]], [keel[2], mid[3]]);
+
+  function transformPoint(p, c, s, dy) {
+    return { x: p[0] * c - p[1] * s, y: p[0] * s + p[1] * c + dy };
+  }
+  function screenPoint(p) {
+    return { x: ORIGIN_X + p.x * SCALE, y: WATER_Y - p.y * SCALE };
+  }
+  function pointString(points) {
+    return points.map((p) => {
+      const q = screenPoint(p);
+      return q.x.toFixed(1) + ',' + q.y.toFixed(1);
+    }).join(' ');
+  }
+  function polygonArea(points) {
+    if (points.length < 3) return 0;
+    let a = 0;
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      const q = points[(i + 1) % points.length];
+      a += p.x * q.y - q.x * p.y;
+    }
+    return Math.abs(a) * 0.5;
+  }
+  function clipBelow(points) {
+    const out = [];
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i];
+      const b = points[(i + 1) % points.length];
+      const inA = a.y <= 0;
+      const inB = b.y <= 0;
+      if (inA) out.push(a);
+      if (inA !== inB) {
+        const t = a.y / (a.y - b.y);
+        out.push({ x: a.x + (b.x - a.x) * t, y: 0 });
+      }
+    }
+    return out;
+  }
+  function drawMesh(group, worldSegments) {
+    group.replaceChildren();
+    for (const [a, b] of worldSegments) {
+      const p = screenPoint(a);
+      const q = screenPoint(b);
+      const line = document.createElementNS(svgNS, 'line');
+      line.setAttribute('x1', p.x.toFixed(1));
+      line.setAttribute('y1', p.y.toFixed(1));
+      line.setAttribute('x2', q.x.toFixed(1));
+      line.setAttribute('y2', q.y.toFixed(1));
+      group.appendChild(line);
+    }
+  }
+  function signed(v, digits) {
+    return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(digits);
+  }
+
+  function updateHull() {
+    const dy = Number(heave.value);
+    const deg = Number(trim.value);
+    const mph = Number(speed.value);
+    const rad = deg * Math.PI / 180;
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+
+    const world = hullLocal.map((p) => transformPoint(p, c, s, dy));
+    const wetWorld = clipBelow(world);
+    const totalArea = polygonArea(world);
+    const wetFraction = totalArea > 0 ? Math.min(1, polygonArea(wetWorld) / totalArea) : 0;
+    const minY = Math.min(...world.map((p) => p.y));
+    const draft = Math.max(0, -minY);
+    const cue = Math.min(1, wetFraction * Math.pow(mph / 24, 2) * 2);
+
+    heaveOut.textContent = signed(dy, 2) + ' m';
+    trimOut.textContent = signed(deg, 0) + '°';
+    speedOut.textContent = mph.toFixed(0) + ' m/s';
+    wetOut.textContent = Math.round(wetFraction * 100) + '%';
+    draftOut.textContent = draft.toFixed(2) + ' m';
+    planeOut.textContent = cue.toFixed(2);
+
+    if (wetFraction <= 0.005) {
+      hint.textContent = 'Airborne — no wetted area means no buoyancy, drag or planing from this surface in the real model either. The landing is the next significant event.';
+    } else if (mph < 4) {
+      hint.textContent = 'Low-speed displacement: more of the section is in the water, so a speed/depth-blended steering response should feel more authoritative and forgiving.';
+    } else if (wetFraction > 0.68) {
+      hint.textContent = 'Ploughing: carrying this much wetted area at speed is a tuning problem. The design target is to shed wetted area as speed rises. Watch trim, mass placement and the step.';
+    } else if (cue > 0.55) {
+      hint.textContent = 'Planing regime: lower speed-scaled drag/buoyancy and the normal-inflow planing term are doing more work than raw thrust. Small trim changes matter.';
+    } else {
+      hint.textContent = 'Transition: a small heave or trim change moves the waterline quickly. This is where a boat can feel planted on one tick and vague on the next.';
+    }
+
+    outline.setAttribute('points', pointString(world));
+    wet.setAttribute('points', pointString(wetWorld));
+    const worldSegments = segments.map(([a, b]) => [
+      transformPoint(a, c, s, dy), transformPoint(b, c, s, dy)
+    ]);
+    drawMesh(meshDry, worldSegments);
+    drawMesh(meshWet, worldSegments);
+
+    const low = world.reduce((best, p) => (p.y < best.y ? p : best), world[0]);
+    const lowScreen = screenPoint(low);
+    if (draft > 0.005) {
+      keelDot.style.display = '';
+      keelDrop.style.display = '';
+      deepLabel.style.display = '';
+      keelDot.setAttribute('cx', lowScreen.x.toFixed(1));
+      keelDot.setAttribute('cy', lowScreen.y.toFixed(1));
+      keelDrop.setAttribute('d', 'M' + lowScreen.x.toFixed(1) + ' ' + lowScreen.y.toFixed(1) + ' V390');
+      deepLabel.setAttribute('x', (lowScreen.x + 10).toFixed(1));
+      deepLabel.setAttribute('y', Math.min(402, lowScreen.y + 18).toFixed(1));
+      deepLabel.textContent = 'deepest point ' + draft.toFixed(2) + ' m';
+    } else {
+      keelDot.style.display = 'none';
+      keelDrop.style.display = 'none';
+      deepLabel.style.display = 'none';
+    }
+  }
+
+  function surfacePath(phase) {
+    let d = 'M0 ' + WATER_Y;
+    for (let x = 12; x <= 720; x += 12) {
+      const y = WATER_Y + Math.sin(x * 0.026 + phase) * 2.3 + Math.sin(x * 0.061 - phase * 0.7) * 1.1;
+      d += ' L' + x + ' ' + y.toFixed(2);
+    }
+    return d;
+  }
+
+  heave.addEventListener('input', updateHull);
+  trim.addEventListener('input', updateHull);
+  speed.addEventListener('input', updateHull);
+  $('hull-reset').addEventListener('click', () => {
+    heave.value = DEFAULTS.heave;
+    trim.value = DEFAULTS.trim;
+    speed.value = DEFAULTS.speed;
+    updateHull();
+  });
+
+  updateHull();
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce) {
+    surface.setAttribute('d', surfacePath(0));
+  } else {
+    let phase = 0;
+    let last = 0;
+    const animate = (now) => {
+      if (last) phase += (now - last) * 0.0014;
+      last = now;
+      surface.setAttribute('d', surfacePath(phase));
+      window.requestAnimationFrame(animate);
+    };
+    window.requestAnimationFrame(animate);
+  }
+})();
+</script>
+</body>
+</html>

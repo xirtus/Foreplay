@@ -1,0 +1,93 @@
+{
+  "gate": "G6 \u2014 Render / export",
+  "round": 74,
+  "attempted_at_utc": "2026-12-22T11:35:10Z",
+  "recorded_at_utc": "2026-12-22T11:45:00Z",
+  "result": "fail",
+  "signed": false,
+  "candidate_signed_receipt_issued": false,
+  "summary": "Round74 G6 re-audit after cards/G4v55/G7: **G6 still FAIL \u2014 2 PASS / 2 FAIL** (G6-3 PASS, G6-4 PASS; G6-1 FAIL, G6-2 FAIL). G6-1 now has the round49 1536\u00d72048 12-cell PARTIAL matrix (neutral/blink/jaw/turn \u00d7 front/studio18\u00b0/profile) plus per-surface readout, but readout explicitly lists unresolved teeth+cartilage no material, missing normal/SRMF/Scatter/AO/emissive channels, old head-only preview board, no fixed-rig light audit; G4-4 and G5 fail. G4 v55 local DCC eye maps are not in this board/readout. G6-2 stays FAIL byte_level_zero_ue_eula_verified=false/no derived-byte proof. G6-3 retained PASS after round74 export_package 3 tests pass (110s). G6-4 PASS retained. No G6 candidate.",
+  "snapshot": {
+    "head": "da4469d04ce23e82ed78b60baaa909079d1f9d7a",
+    "head_message": "Round 73: all cross widths worsen front holes; full XPBD state persisted/re-injected on reopen",
+    "content_sha256": "09a8eb88037a5d2dc9d65ea318235d1ca8715b0d335bece4b20df90d0ebe82aa",
+    "computed_at_utc": "2026-12-22T11:39:27Z",
+    "files": 5602,
+    "total_bytes": 960122065,
+    "method": "git archive HEAD; docs/persona/gates excluded",
+    "digest_log": "docs/persona/gates/logs/G6-render-export-r74-tree-digest.txt",
+    "worktree_note": "HEAD da4469d0; clean except this audit artifacts."
+  },
+  "bullets": [
+    {
+      "id": "G6-1",
+      "status": "fail",
+      "evidence": "Round49 matrix exists: port_mounts/persona-g6-1-matrix-round49/g6-1-PARTIAL-matrix-board.png 1536\u00d72048 sha28e54db3\u2026, 12\u00d7512\u00b2 cells, rows neutral/blink/jaw/turn, cols front/studio18\u00b0yaw4\u00b0pitch/profile; probe hashes; round52 per-surface readout docs/persona/research/g6-1-surface-readout.md. It is HEAD-focused (capture includes `head`), not full-body/outfit view. Readout: 8 materials/12 textures/12 images, 7 head primitives; teeth_lod0_mesh and cartilage_lod0_mesh have NO material assignment\u2192fallback; head/body baseColor only (no normal/MR/AO/emissive; metal0 rough.65 const); eyes baseColor only (old stage, not v55 local DCC map tile); eyeshell no normal; top baseColorFactor only no texture; shorts partial; no occlusion/emissive anywhere; groom separate authored look; no cloth sim/stability (G5-3/4 fail). No independent fixed-rig light audit; no exact complete channel readout. G4-4 still FAIL (v55 local DCC eye maps cover colour+approx normal only; not SRMF/teeth/face etc) and round55 maps are local-only not in this older board. Therefore G6-1 FAIL: readout is truthful and explicitly labels partial/unresolved, so it cannot be a final board.",
+      "smallest_gap": "Produce post-v55 full-assembled fixed-rig 3-view\u00d74-state board with material assignment for teeth/cartilage and complete per-channel readout (SRMF/normal/Scatter/micro masks), use current authored evidence/lighting, and close G4-4/G5 blockers; no final board while unresolved."
+    },
+    {
+      "id": "G6-2",
+      "status": "fail",
+      "evidence": "Since round49 no export_package/provenance fix: round48 manifest.cooked.byte_level_zero_ue_eula_verified always false and loader rejects true; metadata flags only; round47 whole-file SHA ledger catches only exact reference files not derived/re-encoded; report explicitly denies independent byte-level zero-UE-EULA proof/legal clearance. Round55 introduces local licensed DCC eye maps (local-only, redistrib powers not cleared) but not a portable byte audit. Round48 logical material digest covers look/preview/9+11 keys, not v55 DCC map pixels/card atlas/physics. Round62-73 G5 card geometry/atlas/physics state persisted in document but export package has no card embedding (search no cards in export_package). G6-2 FAIL unchanged.",
+      "smallest_gap": "Establish auditable provenance for derived/re-encoded bytes (not exact-file deny only) and explicit zero-UE-EULA status/legal clearance; include new authored materials/cards if trying to ship."
+    },
+    {
+      "id": "G6-3",
+      "status": "pass",
+      "evidence": "G6-3 PASS retained: ran cargo test --offline --locked -q -p super-persona --test export_package at round74 \u2192 3 passed; 0 failed; 110.30s. Round46/48 evidence for export\u2192fresh-process evaluated summary equality; source tree deleted; tamper/rights/path/sidecar rejection. Caveat: tests do not cover new G5 derived card geometry/atlas/DCC eye pixels (export_package has no card support); retained on original contract scope.",
+      "smallest_gap": "None for original G6-3; new G5 derived card/atlas assets are not embedded in export package (not proven required refs, but revisit before final release)."
+    },
+    {
+      "id": "G6-4",
+      "status": "pass",
+      "evidence": "Round46 G6-4 PASS retained: G6-not-matched-reaudit.md 15 rows,4 CLOSED,11 explicit ACCEPTED LIMITATION,0 unclassified. Round74 newer evidence does not add a new not-matched list or change this bookkeeping pass; G6-1 remains fail.",
+      "smallest_gap": "None for G6-4 (re-audit/classification complete). Do not use accepted-limitation labels to claim a final G6 board while G6-1/G4-4/G5 remain FAIL."
+    }
+  ],
+  "pass_count": 2,
+  "partial_count": 0,
+  "fail_count": 2,
+  "gaps": [
+    "G6-1: round49 partial matrix/readout only; teeth+cartilage no material, broad channel gaps, head-focused preview not fixed-rig final; post-v55 board absent.",
+    "G6-2: byte_level_zero_ue_eula_verified=false/no independent derived-byte zero-EULA proof; new local DCC eye maps and card assets not covered."
+  ],
+  "verification_limits": [
+    "Round74 tests: export_package 3 passed. G6-1 evidence from checked docs/probe; viewed 1536\u00d72048 board (bust/head-focused, not full-body). No G6-1 re-render. G6-4 retained. No G6 candidate. G7 round59 candidate pass separately."
+  ],
+  "not_matched_reaudit": {
+    "file": "docs/persona/gates/G6-not-matched-reaudit.md",
+    "rows": 15,
+    "closed": 4,
+    "accepted_limitations": 11,
+    "unclassified": 0,
+    "old_list_commit": "1ef2b16ea",
+    "status": "G6-4 PASS (classification only; no G6 final claim)"
+  },
+  "verification_runs": [
+    {
+      "run": "G6-render-export-r47-export-package-test-20261222T0512Z",
+      "command": "cargo test --offline --locked -q -p super-persona --test export_package",
+      "result": "2 passed; 0 failed",
+      "log": "docs/persona/gates/logs/G6-render-export-r47-export-package-test-20261222T0512Z.log"
+    },
+    {
+      "run": "G6-render-export-r48-byteledger-tests-20261222T0529Z",
+      "command": "reference_bytes/export_package tests before dependency fix",
+      "result": "compile error: unresolved foreplay_assets in committed HEAD; test state incomplete",
+      "log": "docs/persona/gates/logs/G6-render-export-r48-byteledger-tests-20261222T0529Z.log"
+    },
+    {
+      "run": "G6-render-export-r48-tests-20261222T0534Z",
+      "command": "after uncommitted dependency fix: cargo test -p super-persona --lib reference_bytes; --test export_package",
+      "result": "6 passed; 3 passed (incl round48_export_material_digest_and_cooked_fppers01_fresh_load)",
+      "log": "docs/persona/gates/logs/G6-render-export-r48-tests-20261222T0534Z.log"
+    },
+    {
+      "run": "G6-render-export-r74-export-package-test-20261222T1140Z",
+      "command": "cargo test --offline --locked -q -p super-persona --test export_package",
+      "result": "3 passed; 0 failed; 110.30s",
+      "log": "docs/persona/gates/logs/G6-render-export-r74-export-package-test-20261222T1140Z.log"
+    }
+  ],
+  "prior_receipt": "docs/persona/gates/G6-render-export-receipt-round47.md"
+}

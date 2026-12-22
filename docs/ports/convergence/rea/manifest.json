@@ -1,0 +1,119 @@
+{
+  "schema": "foreplay.rea-evidence-ledger.manifest",
+  "schema_version": "1.0.0",
+  "ledger_id": "continuum-tessera-rea-evidence-ledger",
+  "title": "Continuum / Tessera / MatSynth - REA evidence ledger (Wave N-O refresh)",
+  "created": "2026-12-22",
+  "scope": "Wave N/O refresh of repo-grounding for closure board G5/G6: pins the current HEAD 63705c68 (includes the Wave O closure commit 8b6231f8; Round 81 adds no cited evidence) from the Wave M snapshot 4e4511ca, re-reads every commit-pinned source/target (hash, excerpt, relocated lines), and adds the Wave N/O evidence: T-01 gap fixes (dispatch count 13, same-view IoU, host timing, beech-2 GLB hero), the Wave N release 60Hz measurement (G2 FAIL), the Wave O pipelined throughput proof (4 repeats, 1 PASS / 3 FAIL), the Wave O second-backend probe (no cross-backend frame) and refreshed T-01/C-02 remaining-gap records. Context: the worktree was not clean at snapshot time (concurrent Round 71-81 and Wave P edits); none of that uncommitted material is cited. Not a complete UE source-boundary disposition and not a production/runtime closure claim.",
+  "authority": "Ledger-local citations only: REA-E/REA-U/REA-S/REA-G ids are not REA-exported ev_/unk_ evidence. The validator checks byte-level citations and cross-references, not semantic truth or runtime execution. Verified claims are proof-scoped receipt records and close no closure-board row.",
+  "pin": {
+    "repository_base_commit": "63705c68df4c2864f20d8618f743ce6a3944700f",
+    "repository_base_commit_short": "63705c68",
+    "worktree_clean_at_snapshot": false,
+    "dirty_source_paths": [
+      "crates/foreplay-editor/src/persona_studio/source_intake.rs",
+      "crates/foreplay-persona/src/contact_correction.rs",
+      "crates/super-persona/src/character/groom.rs",
+      "docs/design/continuum-c02-closure-v2/README.md",
+      "docs/design/continuum-c02-closure-v2/gates.json",
+      "docs/design/continuum-c02-closure-v2/manifest.json",
+      "docs/design/continuum-tessera-final-closure-verdict-v1/",
+      "docs/design/tessera-eframe-window-unlocked-v1/",
+      "docs/ports/convergence/rea/README.md",
+      "docs/ports/convergence/rea/claims.json",
+      "docs/ports/convergence/rea/gates.json",
+      "docs/ports/convergence/rea/manifest.json",
+      "docs/ports/convergence/rea/sources.json",
+      "docs/ports/convergence/rea/test_ledger_validator.py",
+      "docs/ports/convergence/rea/unknowns.json",
+      "scripts/test_verify_continuum_c02_closure_v2.py",
+      "scripts/verify_continuum_c02_closure_v2.py",
+      "scripts/verify_continuum_tessera_final_closure_verdict.py"
+    ],
+    "ue_reference": {
+      "version": "5.9.0",
+      "changelist": "61469031",
+      "branch": "++UE5+Release-5.9",
+      "present_in_repository": false
+    }
+  },
+  "files": {
+    "sources": {
+      "path": "sources.json",
+      "sha256": "c1efea1ca244e7c101890f9313a1965988a96787fbaaa6751706edf6778f235d",
+      "record_count": 353
+    },
+    "claims": {
+      "path": "claims.json",
+      "sha256": "ddb7fde2458eae3f7f52a750b1c504f5def978081fd5310a730f1d7d4c5e490a",
+      "record_count": 121
+    },
+    "unknowns": {
+      "path": "unknowns.json",
+      "sha256": "ddeb8aa104c5fd8eefac036b23b1096d7b86b0bef69e9375294da12b9617a32c",
+      "record_count": 16
+    },
+    "owners": {
+      "path": "owners.json",
+      "sha256": "6ccc7e2b8ea6299336f9496ac0468437bac00835fc078c3664939f83bee320c2",
+      "record_count": 6
+    },
+    "gates": {
+      "path": "gates.json",
+      "sha256": "8c6557877913847fc29364de733aa03a1fd307c09308c1876b8d46b608bfee26",
+      "record_count": 69
+    },
+    "schema": {
+      "path": "schema.json",
+      "sha256": "ed1b34a69ad02569b87bd95f2d419825dcea66ccc21ce8a1aff98259ba880681"
+    }
+  },
+  "coverage": {
+    "family_min_claims": {
+      "ledger": 9,
+      "tessera": 38,
+      "continuum": 32,
+      "verification": 8,
+      "matsynth": 23,
+      "foil": 4
+    },
+    "required_row_refs": [
+      "C-01",
+      "C-02",
+      "C-11",
+      "C-12",
+      "C-18",
+      "G1",
+      "G2",
+      "G3",
+      "G4",
+      "G5",
+      "G6",
+      "G7",
+      "M-01",
+      "M-02",
+      "M-03",
+      "M-04",
+      "M-05",
+      "M-06",
+      "P-01",
+      "P-05",
+      "T-01",
+      "T-02",
+      "T-03"
+    ],
+    "full_row_ledger_complete": false
+  },
+  "required_gate_ids": [
+    "REA-G-0001"
+  ],
+  "ci": {
+    "workflow": ".github/workflows/convergence-gates.yml",
+    "workflow_name": "Convergence gates",
+    "required_job_name": "rea-evidence-ledger",
+    "validator": "scripts/verify_rea_evidence_ledger.py",
+    "wrapper": "docs/ports/convergence/rea/gate_wrapper.py",
+    "validator_command": "python3 scripts/verify_rea_evidence_ledger.py",
+    "wrapper_command": "python3 docs/ports/convergence/rea/gate_wrapper.py --output <receipt.json>"
+  }
+}

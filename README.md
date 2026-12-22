@@ -1,8 +1,3 @@
-> **Agents: the current engine is on branch [`super-persona-wip-2026-12-21`](https://github.com/xirtus/Foreplay/tree/super-persona-wip-2026-12-21), not `master`.**
-> `master` is out of date and lacks fpkit, the plugin catalog and our tools (Neptune, Oxide, Sisko, Genny, Persona, Flora, RockForge, TerrainForge, Continuum, Tessera).
-> Run `git checkout super-persona-wip-2026-12-21`, then start a game with `cargo run -p foreplay-kit --bin fpkit -- new "Game Name"` (see `docs/MAKING_A_GAME.md` there).
-> This branch will be moved up to that trunk later; this note goes away then.
-
 <div align="center">
 
 # Foreplay Game Engine
@@ -24,6 +19,10 @@
 </div>
 
 ---
+
+> **Building a game or changing the engine?** Start with the
+> [Foreplay AI field guide](docs/ai/README.md): the system lookup table,
+> current pins, and the GAME vs ENGINE R&D contract are written for agents.
 
 ## Why Foreplay?
 
@@ -98,6 +97,29 @@ Foreplay ships with **8 full-screen workspaces**, **7 bottom docks**, and **5 wo
 
 ---
 
+## REA Cloning Program — Unreal Canvas AI Map & Content Builder
+
+Epic's Unreal Engine 5.9 ships **Unreal Canvas** (experimental): a shared
+agentic workspace where humans and AI generate and refine images, video, 3D
+meshes, Gaussian splats and audio from prompts, reference media or a live UE
+scene, organised as canvases, cards, decks, graphs and agent conversations.
+The editor bridge sends viewport captures, render passes, live
+colour/depth/normal/object-mask streams, selected assets and spatial
+annotations, and editor tools (via Unreal MCP) can import/place generated
+content back into the level ([Epic overview](https://dev.epicgames.com/documentation/unreal-engine/unreal-canvas-overview-in-unreal-engine)).
+
+Foreplay's plan is to **REA (reverse-engineer-anything) that map/content
+building workflow and clone it natively into Foreplay** as an original
+Rust/egui/WebGPU **AI map and content-building workspace** — spec-first and
+clean-room, no Epic code or assets copied — built on `foreplay-editor`,
+`foreplay-harness` (MCP), `foreplay-atlas` (diegetic AI director),
+`foreplay-ai`, `foreplay-render`, `foreplay-ir`, `foreplay-export` and
+Foreplay's PCG/procedural map systems. This is our path to AI-driven map
+building inside our own engine, not a wrapper around Unreal. Full plan:
+[docs/ports/unreal-canvas/README.md](docs/ports/unreal-canvas/README.md).
+
+---
+
 ## Code Examples
 
 ### Write Gameplay in GDScript 2.0 (Godot 4 Compatible)
@@ -155,6 +177,12 @@ ring.submit_batch(pushbuf_gpu_va, &batch); // Rings VOLTA_USERMODE_A: 0 kernel s
 ---
 
 ## 30-Second Quick Start
+
+[Foreplay Project Review](docs/PROJECT_REVIEW.md) brings plans, reports, visual evidence, trajectory logs, and current checkout activity into one live dashboard. [Open the local dashboard](http://127.0.0.1:8767/).
+
+For a new Rust game, [start with an editable Foreplay template](docs/FOREPLAY_GAME_STARTER.md).
+The guide lists the existing playable references and the remaining work for
+the all-in-one sandbox.
 
 ```bash
 # 1. Clone the repository

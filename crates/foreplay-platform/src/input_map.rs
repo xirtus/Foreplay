@@ -282,9 +282,7 @@ impl InputMap {
     /// Get list of triggers registered for an action.
     #[must_use]
     pub fn triggers_for(&self, action: &str) -> &[InputTrigger] {
-        self.actions
-            .get(action)
-            .map_or(&[], |cfg| &cfg.triggers)
+        self.actions.get(action).map_or(&[], |cfg| &cfg.triggers)
     }
 
     /// Get action deadzone threshold.
@@ -423,10 +421,7 @@ pub enum InputEvent {
         pressed: bool,
     },
     /// Mouse motion relative and absolute coordinates.
-    MouseMotion {
-        delta: [f32; 2],
-        position: [f32; 2],
-    },
+    MouseMotion { delta: [f32; 2], position: [f32; 2] },
     /// Gamepad button event.
     GamepadButton {
         pad: u32,
@@ -635,7 +630,10 @@ impl InputServer {
             }
             InputTrigger::GamepadButton { pad, button } => {
                 if let Some(p) = pad {
-                    self.gamepad_buttons.get(&(*p, *button)).copied().unwrap_or(0.0)
+                    self.gamepad_buttons
+                        .get(&(*p, *button))
+                        .copied()
+                        .unwrap_or(0.0)
                 } else {
                     let mut max_s = 0.0_f32;
                     for ((_, b), &s) in &self.gamepad_buttons {
@@ -680,9 +678,7 @@ impl InputServer {
     /// Returns `true` if the action is currently pressed.
     #[must_use]
     pub fn is_action_pressed(&self, action: &str) -> bool {
-        self.action_states
-            .get(action)
-            .is_some_and(|s| s.is_pressed)
+        self.action_states.get(action).is_some_and(|s| s.is_pressed)
     }
 
     /// Returns `true` only on the frame step the action was initially pressed.
@@ -773,7 +769,10 @@ mod tests {
         assert_eq!(map.action_get_deadzone("custom_jump"), 0.3);
 
         map.action_add_trigger("custom_jump", InputTrigger::key(KeyCode::Space));
-        map.action_add_trigger("custom_jump", InputTrigger::gamepad_button(None, GamepadButtonId::South));
+        map.action_add_trigger(
+            "custom_jump",
+            InputTrigger::gamepad_button(None, GamepadButtonId::South),
+        );
         assert_eq!(map.triggers_for("custom_jump").len(), 2);
 
         map.action_set_deadzone("custom_jump", 0.4);
@@ -826,7 +825,10 @@ mod tests {
         // Frame 2: Begin new frame
         server.begin_frame();
         assert!(server.is_action_pressed("ui_accept"));
-        assert!(!server.is_action_just_pressed("ui_accept"), "just_pressed must clear on new frame");
+        assert!(
+            !server.is_action_just_pressed("ui_accept"),
+            "just_pressed must clear on new frame"
+        );
         assert!(!server.is_action_just_released("ui_accept"));
 
         // Frame 3: Key up
@@ -846,7 +848,10 @@ mod tests {
         // Frame 4: Next frame
         server.begin_frame();
         assert!(!server.is_action_pressed("ui_accept"));
-        assert!(!server.is_action_just_released("ui_accept"), "just_released must clear on new frame");
+        assert!(
+            !server.is_action_just_released("ui_accept"),
+            "just_released must clear on new frame"
+        );
     }
 
     #[test]
@@ -925,7 +930,10 @@ mod tests {
         // 2D diagonal vector: x=1.0, y=-1.0 (ui_up is neg_y, ui_down is pos_y)
         let vec = server.get_vector("ui_left", "ui_right", "ui_down", "ui_up", 0.1);
         let len = (vec[0] * vec[0] + vec[1] * vec[1]).sqrt();
-        assert!((len - 1.0).abs() < 1e-4, "Diagonal vector must be normalized to unit circle length");
+        assert!(
+            (len - 1.0).abs() < 1e-4,
+            "Diagonal vector must be normalized to unit circle length"
+        );
         assert!((vec[0] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4);
         assert!((vec[1] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4);
     }
@@ -934,7 +942,10 @@ mod tests {
     fn test_input_server_modifier_keys() {
         let mut map = InputMap::new();
         map.add_action("save", 0.5);
-        map.action_add_trigger("save", InputTrigger::key_with_modifiers(KeyCode::KeyS, true, false, false, false));
+        map.action_add_trigger(
+            "save",
+            InputTrigger::key_with_modifiers(KeyCode::KeyS, true, false, false, false),
+        );
 
         let mut server = InputServer::new(map);
 
@@ -966,7 +977,10 @@ mod tests {
         let mut map = InputMap::new();
         map.add_action("fire", 0.5);
         map.action_add_trigger("fire", InputTrigger::mouse(MouseButtonId::Left));
-        map.action_add_trigger("fire", InputTrigger::gamepad_button(Some(0), GamepadButtonId::RightTrigger2));
+        map.action_add_trigger(
+            "fire",
+            InputTrigger::gamepad_button(Some(0), GamepadButtonId::RightTrigger2),
+        );
 
         let mut server = InputServer::new(map);
 

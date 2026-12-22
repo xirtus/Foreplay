@@ -1,0 +1,325 @@
+{
+ "schema": "foreplay.persona.ansur2-learned-prior/1",
+ "captured": "2026-12-21",
+ "read_only": true,
+ "raw_data_committed": false,
+ "model": {
+  "training_n": 40,
+  "training_source": "round-16 training split; same round-20 training latents as ansur-ii-train-prior-fits.json",
+  "input_features": [
+   "intercept",
+   "sex_male",
+   "stature_z",
+   "chest_z",
+   "waist_z",
+   "hip_z"
+  ],
+  "targets": "31 latent coefficients (identity20 + 11 skeleton scales)",
+  "weight_fit": "closed-form ridge, lambda chosen by 5-fold CV over training cohort (width/depth mean median error)",
+  "lambda_grid": [
+   0.1,
+   1.0,
+   10.0,
+   100.0
+  ],
+  "cv_width_depth_mean_median_cm": {
+   "0.1": 2.389,
+   "1.0": 2.472,
+   "10.0": 2.917,
+   "100.0": 4.314
+  },
+  "selected_lambda": 0.1,
+  "ridge_weights_shape": [
+   6,
+   31
+  ],
+  "target_mean": [
+   169.21,
+   98.505,
+   88.11,
+   100.678
+  ],
+  "target_sd": [
+   9.054,
+   8.662,
+   11.726,
+   6.172
+  ]
+ },
+ "global_empirical_prior": {
+  "mean": [
+   -0.692,
+   -0.222,
+   -0.145,
+   -0.075,
+   -0.061,
+   0.022,
+   0.041,
+   -0.0,
+   -0.017,
+   -0.025,
+   -0.007,
+   0.016,
+   0.004,
+   0.01,
+   0.018,
+   0.014,
+   -0.008,
+   0.029,
+   -0.012,
+   -0.01,
+   0.084,
+   0.118,
+   0.008,
+   -0.0,
+   0.0,
+   -0.015,
+   -0.215,
+   -0.281,
+   -0.059,
+   0.0,
+   0.0
+  ],
+  "sd": [
+   0.588,
+   0.529,
+   0.203,
+   0.139,
+   0.073,
+   0.058,
+   0.054,
+   0.042,
+   0.049,
+   0.036,
+   0.023,
+   0.044,
+   0.012,
+   0.022,
+   0.033,
+   0.027,
+   0.013,
+   0.06,
+   0.021,
+   0.021,
+   0.343,
+   0.184,
+   0.062,
+   0.0,
+   0.0,
+   0.178,
+   0.242,
+   0.328,
+   0.069,
+   0.0,
+   0.0
+  ],
+  "parameter_names": [
+   "identity_00",
+   "identity_01",
+   "identity_02",
+   "identity_03",
+   "identity_04",
+   "identity_05",
+   "identity_06",
+   "identity_07",
+   "identity_08",
+   "identity_09",
+   "identity_10",
+   "identity_11",
+   "identity_12",
+   "identity_13",
+   "identity_14",
+   "identity_15",
+   "identity_16",
+   "identity_17",
+   "identity_18",
+   "identity_19",
+   "scale_spine_length",
+   "scale_neck_length",
+   "scale_shoulder_width",
+   "scale_uparms",
+   "scale_lowarms",
+   "scale_hip_width",
+   "scale_uplegs",
+   "scale_lowlegs",
+   "scale_foot_length",
+   "scale_r_hands",
+   "scale_l_hands"
+  ],
+  "note": "diagonal empirical prior; latent fits saved only in /tmp; aggregate stats only here"
+ },
+ "direct_ridge_heldout": {
+  "heldout_n": 40,
+  "heldout_source": "round-19 n=40 expanded cohort",
+  "prediction_clipped_to_bounds_coordinates": 17,
+  "stature": {
+   "median_abs_error_cm": 0.015,
+   "p90_abs_error_cm": 1.504,
+   "median_relative_error_pct": 0.009,
+   "p90_relative_error_pct": 0.966
+  },
+  "width_depth_heldout": {
+   "chest_breadth_cm": {
+    "median_abs_error_cm": 6.361,
+    "p90_abs_error_cm": 12.136,
+    "median_relative_error_pct": 22.293,
+    "p90_relative_error_pct": 42.868
+   },
+   "chest_depth_cm": {
+    "median_abs_error_cm": 1.472,
+    "p90_abs_error_cm": 3.253,
+    "median_relative_error_pct": 6.077,
+    "p90_relative_error_pct": 12.603
+   },
+   "waist_breadth_cm": {
+    "median_abs_error_cm": 1.43,
+    "p90_abs_error_cm": 3.182,
+    "median_relative_error_pct": 4.566,
+    "p90_relative_error_pct": 11.691
+   },
+   "waist_depth_cm": {
+    "median_abs_error_cm": 2.26,
+    "p90_abs_error_cm": 3.63,
+    "median_relative_error_pct": 11.313,
+    "p90_relative_error_pct": 17.31
+   },
+   "hip_breadth_cm": {
+    "median_abs_error_cm": 2.444,
+    "p90_abs_error_cm": 5.056,
+    "median_relative_error_pct": 7.133,
+    "p90_relative_error_pct": 13.101
+   },
+   "buttock_depth_cm": {
+    "median_abs_error_cm": 1.09,
+    "p90_abs_error_cm": 3.486,
+    "median_relative_error_pct": 4.82,
+    "p90_relative_error_pct": 16.671
+   }
+  },
+  "new_heldout_circumferences": {
+   "wrist_cm": {
+    "median_abs_error_cm": 1.832,
+    "p90_abs_error_cm": 3.197,
+    "median_relative_error_pct": 11.206,
+    "p90_relative_error_pct": 21.341
+   },
+   "calf_cm": {
+    "median_abs_error_cm": 1.864,
+    "p90_abs_error_cm": 4.493,
+    "median_relative_error_pct": 4.682,
+    "p90_relative_error_pct": 12.75
+   },
+   "thigh_cm": {
+    "median_abs_error_cm": 2.017,
+    "p90_abs_error_cm": 6.817,
+    "median_relative_error_pct": 3.669,
+    "p90_relative_error_pct": 9.659
+   }
+  },
+  "aggregate": {
+   "width_depth_mean_median_cm": 2.509,
+   "width_depth_mean_p90_cm": 5.124,
+   "new_circ_mean_median_cm": 1.904,
+   "new_circ_mean_p90_cm": 4.836
+  },
+  "round19_per_subject_fit_baseline_for_comparison": {
+   "width_depth_mean_median_cm": 2.451,
+   "new_circ_mean_median_cm": 2.083,
+   "source": "ansur-ii-subject-fit-extended.json"
+  }
+ },
+ "direct_ridge_heldout_n20": {
+  "heldout_n": 20,
+  "heldout_source": "round-18 n=20 pilot cohort (disjoint from n=40 and from training)",
+  "prediction_clipped_to_bounds_coordinates": 6,
+  "stature": {
+   "median_abs_error_cm": 0.013,
+   "p90_abs_error_cm": 0.403,
+   "median_relative_error_pct": 0.008,
+   "p90_relative_error_pct": 0.255
+  },
+  "width_depth_heldout": {
+   "chest_breadth_cm": {
+    "median_abs_error_cm": 7.53,
+    "p90_abs_error_cm": 13.03,
+    "median_relative_error_pct": 26.009,
+    "p90_relative_error_pct": 48.083
+   },
+   "chest_depth_cm": {
+    "median_abs_error_cm": 1.545,
+    "p90_abs_error_cm": 2.863,
+    "median_relative_error_pct": 5.641,
+    "p90_relative_error_pct": 11.119
+   },
+   "waist_breadth_cm": {
+    "median_abs_error_cm": 1.011,
+    "p90_abs_error_cm": 2.206,
+    "median_relative_error_pct": 3.191,
+    "p90_relative_error_pct": 6.864
+   },
+   "waist_depth_cm": {
+    "median_abs_error_cm": 1.466,
+    "p90_abs_error_cm": 3.063,
+    "median_relative_error_pct": 6.898,
+    "p90_relative_error_pct": 15.842
+   },
+   "hip_breadth_cm": {
+    "median_abs_error_cm": 2.419,
+    "p90_abs_error_cm": 4.235,
+    "median_relative_error_pct": 7.033,
+    "p90_relative_error_pct": 11.451
+   },
+   "buttock_depth_cm": {
+    "median_abs_error_cm": 0.766,
+    "p90_abs_error_cm": 3.471,
+    "median_relative_error_pct": 3.133,
+    "p90_relative_error_pct": 15.122
+   }
+  },
+  "new_heldout_circumferences": {
+   "wrist_cm": {
+    "median_abs_error_cm": 1.482,
+    "p90_abs_error_cm": 3.074,
+    "median_relative_error_pct": 8.888,
+    "p90_relative_error_pct": 20.417
+   },
+   "calf_cm": {
+    "median_abs_error_cm": 0.98,
+    "p90_abs_error_cm": 2.767,
+    "median_relative_error_pct": 2.684,
+    "p90_relative_error_pct": 6.933
+   },
+   "thigh_cm": {
+    "median_abs_error_cm": 3.479,
+    "p90_abs_error_cm": 6.543,
+    "median_relative_error_pct": 5.586,
+    "p90_relative_error_pct": 9.532
+   }
+  },
+  "aggregate": {
+   "width_depth_mean_median_cm": 2.456,
+   "width_depth_mean_p90_cm": 4.811,
+   "new_circ_mean_median_cm": 1.98,
+   "new_circ_mean_p90_cm": 4.128
+  },
+  "round18_per_subject_fit_baseline_for_comparison": {
+   "width_depth_mean_median_before_cm": 4.652,
+   "width_depth_mean_median_after_cm": 2.491,
+   "width_depth_mean_p90_before_cm": 12.491,
+   "width_depth_mean_p90_after_cm": 4.123,
+   "source": "ansur-ii-subject-fit-pilot.json"
+  }
+ },
+ "limitations": [
+  "n_train=40 (20 male + 20 female) from round-16 training pool; small for 31-output ridge",
+  "ridge inputs are only sex + 4 measures; no shoulder/limb length inputs",
+  "latent targets are the baseline per-subject solutions (not unique; weak prior), so the regression learns one solution field",
+  "direct ridge predictions are clipped to MHR bounds; n=40 heldout was already used to evaluate round-19 per-subject fits",
+  "no prior-fit re-optimization is included in this receipt; direct ridge is an upper-bound-free simple mapping",
+  "no exact landmarks; chest breadth etc definition caveats remain"
+ ],
+ "artifacts": {
+  "train_latents_tmp": "/tmp/ansur2-r20-train-latents.npz",
+  "note": "not committed; per-subject latents live only in /tmp"
+ }
+}

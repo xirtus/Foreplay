@@ -1,0 +1,1020 @@
+{
+  "athena": {
+    "classes": {
+      "WidgetBlueprint": 2
+    },
+    "code": {
+      "Abstract": 6,
+      "BlueprintAssignable": 2,
+      "BlueprintCallable": 25,
+      "BlueprintImplementableEvent": 9,
+      "BlueprintNativeEvent": 4,
+      "BlueprintPure": 13,
+      "BlueprintReadOnly": 31,
+      "BlueprintReadWrite": 15,
+      "BlueprintType": 16,
+      "Blueprintable": 9,
+      "CallInEditor": 2,
+      "Category": 136,
+      "EditAnywhere": 17,
+      "EditDefaultsOnly": 37,
+      "Replicated": 1,
+      "UCLASS": 13,
+      "UENUM": 2,
+      "UFUNCTION": 54,
+      "UINTERFACE": 2,
+      "UPROPERTY": 122,
+      "USTRUCT": 10,
+      "authority": 3,
+      "delegates": 2,
+      "files": 38,
+      "lines": 5005,
+      "timers": 4
+    },
+    "database_sha256": "5617bfb99fd8bbe49fe6366dfddbceb6b275acada66fc577eb2e96f063c18b3b",
+    "dependencies": {},
+    "exports": {
+      "K2Node_*": 6,
+      "K2Node_Event": 6
+    },
+    "graph": {
+      "k2_exports": 6,
+      "k2_pin_tables": 6,
+      "packages_read": 2,
+      "pin_errors": 0,
+      "reciprocal_blueprint_links": 0,
+      "selected": 2
+    },
+    "pcg": {}
+  },
+  "crowdsim": {
+    "classes": {
+      "AnimBlueprint": 1,
+      "AnimSequence": 7,
+      "BlendSpace1D": 1,
+      "Blueprint": 13,
+      "Material": 4,
+      "MaterialInstanceConstant": 10,
+      "PhysicsAsset": 2,
+      "SkeletalMesh": 2,
+      "Skeleton": 1,
+      "StaticMesh": 3,
+      "WidgetBlueprint": 1,
+      "World": 2
+    },
+    "code": {
+      "BlueprintAssignable": 2,
+      "BlueprintCallable": 10,
+      "BlueprintImplementableEvent": 34,
+      "BlueprintPure": 1,
+      "BlueprintReadWrite": 78,
+      "BlueprintType": 3,
+      "CallInEditor": 1,
+      "Category": 143,
+      "EditAnywhere": 93,
+      "EditDefaultsOnly": 2,
+      "UCLASS": 18,
+      "UENUM": 1,
+      "UFUNCTION": 58,
+      "UINTERFACE": 2,
+      "UPROPERTY": 103,
+      "USTRUCT": 2,
+      "delegates": 1,
+      "files": 43,
+      "lines": 3258,
+      "navigation": 1,
+      "spline": 3,
+      "timers": 2
+    },
+    "database_sha256": "53f1cb0dd5fcd643844d2cf89aafb402f9a246b3ef0e98796fbde4ab393747ba",
+    "dependencies": {
+      "AnimBlueprint": {
+        "direct_classes": {
+          "AnimSequence": 3,
+          "BlendSpace1D": 1,
+          "Skeleton": 1
+        },
+        "direct_imports": 5,
+        "downstream": 8,
+        "downstream_classes": {
+          "AnimSequence": 6,
+          "BlendSpace1D": 1,
+          "Skeleton": 1
+        },
+        "max_reuse": 1,
+        "shared_targets": 0
+      },
+      "Blueprint": {
+        "direct_classes": {
+          "AnimBlueprint": 1,
+          "BlendSpace1D": 1,
+          "Blueprint": 8,
+          "SkeletalMesh": 1,
+          "WidgetBlueprint": 1
+        },
+        "direct_imports": 24,
+        "downstream": 17,
+        "downstream_classes": {
+          "AnimBlueprint": 1,
+          "AnimSequence": 6,
+          "BlendSpace1D": 1,
+          "Material": 1,
+          "PhysicsAsset": 1,
+          "SkeletalMesh": 1,
+          "Skeleton": 1,
+          "WidgetBlueprint": 1
+        },
+        "max_reuse": 3,
+        "shared_targets": 6
+      },
+      "Material": {
+        "direct_classes": {},
+        "direct_imports": 1,
+        "downstream": 1,
+        "downstream_classes": {},
+        "max_reuse": 1,
+        "shared_targets": 0
+      }
+    },
+    "exports": {
+      "AnimGraphNode_*": 15,
+      "AnimGraphNode_BlendSpacePlayer": 1,
+      "K2Node_*": 227,
+      "K2Node_CallFunction": 75,
+      "K2Node_Event": 27,
+      "K2Node_IfThenElse": 6,
+      "K2Node_Timeline": 1,
+      "MaterialExpression*": 13,
+      "MaterialExpressionMultiply": 1,
+      "MaterialExpressionScalarParameter": 3,
+      "SplineComponent": 7,
+      "SplineMeshComponent": 108
+    },
+    "graph": {
+      "k2_exports": 223,
+      "k2_pin_tables": 223,
+      "packages_read": 15,
+      "pin_errors": 0,
+      "reciprocal_blueprint_links": 201,
+      "selected": 15
+    },
+    "pcg": {}
+  },
+  "director": {
+    "classes": {
+      "AnimBlueprint": 1,
+      "AnimSequence": 6,
+      "BlendSpace1D": 1,
+      "Blueprint": 15,
+      "Material": 4,
+      "MaterialInstanceConstant": 7,
+      "PhysicsAsset": 1,
+      "SkeletalMesh": 1,
+      "Skeleton": 1,
+      "StaticMesh": 4,
+      "WidgetBlueprint": 1,
+      "World": 3
+    },
+    "code": {
+      "BlueprintAssignable": 4,
+      "BlueprintCallable": 4,
+      "BlueprintImplementableEvent": 6,
+      "BlueprintPure": 1,
+      "BlueprintReadOnly": 6,
+      "BlueprintReadWrite": 56,
+      "BlueprintType": 5,
+      "Blueprintable": 1,
+      "Category": 74,
+      "EditAnywhere": 51,
+      "EditDefaultsOnly": 4,
+      "UCLASS": 5,
+      "UENUM": 1,
+      "UFUNCTION": 11,
+      "UPROPERTY": 107,
+      "USTRUCT": 4,
+      "VisibleAnywhere": 1,
+      "authority": 2,
+      "delegates": 1,
+      "files": 13,
+      "instances": 4,
+      "lines": 2846,
+      "navigation": 3,
+      "spline": 2,
+      "timers": 2
+    },
+    "database_sha256": "dea5cc1e4dd6c6e58174bce97d339c989f516e75bc17524683ac91ffb86275f0",
+    "dependencies": {
+      "AnimBlueprint": {
+        "direct_classes": {
+          "AnimSequence": 3,
+          "BlendSpace1D": 1,
+          "Skeleton": 1
+        },
+        "direct_imports": 5,
+        "downstream": 8,
+        "downstream_classes": {
+          "AnimSequence": 6,
+          "BlendSpace1D": 1,
+          "Skeleton": 1
+        },
+        "max_reuse": 1,
+        "shared_targets": 0
+      },
+      "Blueprint": {
+        "direct_classes": {
+          "AnimBlueprint": 1,
+          "Blueprint": 7,
+          "Material": 2,
+          "MaterialInstanceConstant": 3,
+          "SkeletalMesh": 1,
+          "WidgetBlueprint": 1
+        },
+        "direct_imports": 48,
+        "downstream": 24,
+        "downstream_classes": {
+          "AnimBlueprint": 1,
+          "AnimSequence": 6,
+          "BlendSpace1D": 1,
+          "Material": 3,
+          "MaterialInstanceConstant": 3,
+          "PhysicsAsset": 1,
+          "SkeletalMesh": 1,
+          "Skeleton": 1,
+          "WidgetBlueprint": 1
+        },
+        "max_reuse": 7,
+        "shared_targets": 9
+      },
+      "Material": {
+        "direct_classes": {},
+        "direct_imports": 1,
+        "downstream": 1,
+        "downstream_classes": {},
+        "max_reuse": 1,
+        "shared_targets": 0
+      }
+    },
+    "exports": {
+      "AnimGraphNode_*": 14,
+      "AnimGraphNode_BlendSpacePlayer": 1,
+      "K2Node_*": 553,
+      "K2Node_CallFunction": 164,
+      "K2Node_Event": 45,
+      "K2Node_IfThenElse": 13,
+      "MaterialExpression*": 63,
+      "MaterialExpressionMaterialFunctionCall": 1,
+      "MaterialExpressionMultiply": 6,
+      "MaterialExpressionScalarParameter": 7,
+      "MaterialExpressionTextureSample": 2,
+      "SplineComponent": 19
+    },
+    "graph": {
+      "k2_exports": 553,
+      "k2_pin_tables": 553,
+      "packages_read": 17,
+      "pin_errors": 0,
+      "reciprocal_blueprint_links": 588,
+      "selected": 17
+    },
+    "pcg": {}
+  },
+  "electric-dreams-env": {
+    "classes": {
+      "Blueprint": 143,
+      "Material": 42,
+      "MaterialFunction": 68,
+      "MaterialInstanceConstant": 299,
+      "NiagaraScript": 8,
+      "NiagaraSystem": 3,
+      "PCGGraph": 18,
+      "PhysicsAsset": 1,
+      "SkeletalMesh": 1,
+      "Skeleton": 1,
+      "StaticMesh": 1112,
+      "StaticMeshActor": 15381,
+      "World": 163
+    },
+    "code": {
+      "BlueprintAssignable": 1,
+      "BlueprintCallable": 48,
+      "BlueprintImplementableEvent": 1,
+      "BlueprintNativeEvent": 3,
+      "BlueprintReadOnly": 5,
+      "BlueprintReadWrite": 103,
+      "BlueprintType": 17,
+      "Blueprintable": 3,
+      "Category": 173,
+      "EditAnywhere": 144,
+      "EditDefaultsOnly": 7,
+      "Transient": 7,
+      "UCLASS": 12,
+      "UENUM": 3,
+      "UFUNCTION": 50,
+      "UPROPERTY": 176,
+      "USTRUCT": 16,
+      "VisibleAnywhere": 2,
+      "delegates": 2,
+      "files": 42,
+      "interpolation": 2,
+      "lines": 6911,
+      "spatial_queries": 4
+    },
+    "database_sha256": "0484724ebc6b2c877f59e9244ac0b6b780ad6b3226157e23f18a90560f6cbc36",
+    "dependencies": {
+      "Blueprint": {
+        "direct_classes": {
+          "Blueprint": 33,
+          "Material": 2,
+          "MaterialInstanceConstant": 79,
+          "NiagaraSystem": 1,
+          "PCGGraph": 7,
+          "StaticMesh": 337
+        },
+        "direct_imports": 2440,
+        "downstream": 1093,
+        "downstream_classes": {
+          "Material": 17,
+          "MaterialFunction": 37,
+          "MaterialInstanceConstant": 143,
+          "NiagaraSystem": 1,
+          "PCGGraph": 14,
+          "StaticMesh": 342
+        },
+        "max_reuse": 42,
+        "shared_targets": 307
+      },
+      "Material": {
+        "direct_classes": {
+          "MaterialFunction": 36
+        },
+        "direct_imports": 206,
+        "downstream": 178,
+        "downstream_classes": {
+          "MaterialFunction": 68
+        },
+        "max_reuse": 7,
+        "shared_targets": 40
+      },
+      "MaterialFunction": {
+        "direct_classes": {
+          "MaterialFunction": 36
+        },
+        "direct_imports": 89,
+        "downstream": 30,
+        "downstream_classes": {},
+        "max_reuse": 7,
+        "shared_targets": 14
+      },
+      "NiagaraSystem": {
+        "direct_classes": {
+          "MaterialInstanceConstant": 2,
+          "NiagaraScript": 8,
+          "StaticMesh": 1
+        },
+        "direct_imports": 27,
+        "downstream": 48,
+        "downstream_classes": {
+          "Material": 2,
+          "MaterialFunction": 18,
+          "MaterialInstanceConstant": 2,
+          "NiagaraScript": 8,
+          "StaticMesh": 1
+        },
+        "max_reuse": 2,
+        "shared_targets": 4
+      },
+      "PCGGraph": {
+        "direct_classes": {
+          "Blueprint": 15,
+          "PCGGraph": 7
+        },
+        "direct_imports": 83,
+        "downstream": 154,
+        "downstream_classes": {
+          "Blueprint": 19,
+          "Material": 4,
+          "MaterialFunction": 5,
+          "MaterialInstanceConstant": 7,
+          "StaticMesh": 5
+        },
+        "max_reuse": 4,
+        "shared_targets": 8
+      }
+    },
+    "exports": {
+      "K2Node_*": 2691,
+      "K2Node_CallFunction": 619,
+      "K2Node_Event": 384,
+      "K2Node_IfThenElse": 105,
+      "K2Node_Timeline": 1,
+      "MaterialExpression*": 5298,
+      "MaterialExpressionMaterialFunctionCall": 322,
+      "MaterialExpressionMultiply": 508,
+      "MaterialExpressionScalarParameter": 544,
+      "MaterialExpressionTextureSample": 85,
+      "PCG*": 33405,
+      "PCGAttributeFilteringSettings": 135,
+      "PCGAttributeNoiseSettings": 104,
+      "PCGBlueprintSettings": 113,
+      "PCGCreateAttributeSetSettings": 129,
+      "PCGDensityFilterSettings": 114,
+      "PCGEdge": 2385,
+      "PCGManagedISMComponent": 10883,
+      "PCGMetadataMathsSettings": 151,
+      "PCGNode": 1939,
+      "PCGPin": 15369,
+      "PCGStaticMeshSpawnerSettings": 75,
+      "PCGSubgraphSettings": 41,
+      "PCGSurfaceSamplerSettings": 14,
+      "PCGTransformPointsSettings": 160,
+      "SplineComponent": 13
+    },
+    "graph": {
+      "PCGAttributeFilteringSettings -> PCGAttributeFilteringSettings": 34,
+      "PCGAttributeFilteringSettings -> PCGAttributeNoiseSettings": 31,
+      "PCGAttributeFilteringSettings -> PCGMetadataMathsSettings": 10,
+      "PCGAttributeFilteringSettings -> PCGStaticMeshSpawnerSettings": 9,
+      "PCGAttributeFilteringSettings -> PCGTransformPointsSettings": 45,
+      "PCGAttributeNoiseSettings -> PCGAttributeFilteringSettings": 25,
+      "PCGAttributeNoiseSettings -> PCGDensityFilterSettings": 61,
+      "PCGAttributeNoiseSettings -> PCGTransformPointsSettings": 5,
+      "PCGBlueprintSettings -> PCGAttributeFilteringSettings": 3,
+      "PCGBlueprintSettings -> PCGAttributeNoiseSettings": 3,
+      "PCGBlueprintSettings -> PCGBlueprintSettings": 6,
+      "PCGBlueprintSettings -> PCGDensityFilterSettings": 15,
+      "PCGBlueprintSettings -> PCGMetadataMathsSettings": 2,
+      "PCGBlueprintSettings -> PCGStaticMeshSpawnerSettings": 4,
+      "PCGBlueprintSettings -> PCGTransformPointsSettings": 4,
+      "PCGCreateAttributeSetSettings -> PCGAttributeFilteringSettings": 1,
+      "PCGCreateAttributeSetSettings -> PCGBlueprintSettings": 3,
+      "PCGCreateAttributeSetSettings -> PCGDensityFilterSettings": 4,
+      "PCGCreateAttributeSetSettings -> PCGMetadataMathsSettings": 89,
+      "PCGCreateAttributeSetSettings -> PCGTransformPointsSettings": 2,
+      "PCGDensityFilterSettings -> PCGAttributeFilteringSettings": 2,
+      "PCGDensityFilterSettings -> PCGAttributeNoiseSettings": 12,
+      "PCGDensityFilterSettings -> PCGBlueprintSettings": 7,
+      "PCGDensityFilterSettings -> PCGDensityFilterSettings": 1,
+      "PCGDensityFilterSettings -> PCGStaticMeshSpawnerSettings": 8,
+      "PCGDensityFilterSettings -> PCGTransformPointsSettings": 30,
+      "PCGMetadataMathsSettings -> PCGAttributeFilteringSettings": 5,
+      "PCGMetadataMathsSettings -> PCGAttributeNoiseSettings": 12,
+      "PCGMetadataMathsSettings -> PCGBlueprintSettings": 3,
+      "PCGMetadataMathsSettings -> PCGDensityFilterSettings": 10,
+      "PCGMetadataMathsSettings -> PCGMetadataMathsSettings": 82,
+      "PCGMetadataMathsSettings -> PCGStaticMeshSpawnerSettings": 2,
+      "PCGMetadataMathsSettings -> PCGTransformPointsSettings": 24,
+      "PCGSurfaceSamplerSettings -> PCGBlueprintSettings": 5,
+      "PCGTransformPointsSettings -> PCGAttributeFilteringSettings": 5,
+      "PCGTransformPointsSettings -> PCGAttributeNoiseSettings": 7,
+      "PCGTransformPointsSettings -> PCGBlueprintSettings": 1,
+      "PCGTransformPointsSettings -> PCGDensityFilterSettings": 4,
+      "PCGTransformPointsSettings -> PCGMetadataMathsSettings": 11,
+      "PCGTransformPointsSettings -> PCGStaticMeshSpawnerSettings": 32,
+      "PCGTransformPointsSettings -> PCGTransformPointsSettings": 13,
+      "k2_exports": 2302,
+      "k2_pin_tables": 2302,
+      "noise_density_transform": 21,
+      "noise_density_transform_spawn": 3,
+      "packages_read": 161,
+      "pin_errors": 0,
+      "reciprocal_blueprint_links": 2162,
+      "reciprocal_edges": 2385,
+      "selected": 161
+    },
+    "pcg": {
+      "PCGEdge": 2385,
+      "PCGGraph/PCGNode": 1939,
+      "PCGNode": 1939,
+      "PCGNode/PCGPin": 15079,
+      "PCGNode/settings": 1850,
+      "PCGPin": 15369,
+      "PCGPin/PCGEdge": 2385,
+      "graphs": 18,
+      "max_nodes": 404
+    }
+  },
+  "flock": {
+    "classes": {
+      "Blueprint": 3,
+      "Material": 4,
+      "MaterialInstanceConstant": 6,
+      "StaticMesh": 5,
+      "World": 8
+    },
+    "code": {
+      "BlueprintReadOnly": 1,
+      "BlueprintReadWrite": 45,
+      "BlueprintType": 4,
+      "Category": 46,
+      "EditAnywhere": 42,
+      "EditDefaultsOnly": 1,
+      "UCLASS": 1,
+      "UENUM": 1,
+      "UPROPERTY": 58,
+      "USTRUCT": 3,
+      "VisibleAnywhere": 2,
+      "files": 5,
+      "instances": 2,
+      "interpolation": 1,
+      "lines": 1459,
+      "timers": 1
+    },
+    "database_sha256": "06c41198c9c7db87405724c5aa2a9c24300c6fa4cda5ba0d1dcf3749716a1a5d",
+    "dependencies": {
+      "Blueprint": {
+        "direct_classes": {
+          "Material": 1,
+          "MaterialInstanceConstant": 1
+        },
+        "direct_imports": 3,
+        "downstream": 3,
+        "downstream_classes": {
+          "Material": 1,
+          "MaterialInstanceConstant": 1
+        },
+        "max_reuse": 1,
+        "shared_targets": 0
+      },
+      "Material": {
+        "direct_classes": {},
+        "direct_imports": 2,
+        "downstream": 2,
+        "downstream_classes": {},
+        "max_reuse": 1,
+        "shared_targets": 0
+      }
+    },
+    "exports": {
+      "K2Node_*": 53,
+      "K2Node_CallFunction": 17,
+      "K2Node_Event": 9,
+      "K2Node_IfThenElse": 1,
+      "MaterialExpression*": 44,
+      "MaterialExpressionMaterialFunctionCall": 1,
+      "MaterialExpressionMultiply": 2,
+      "MaterialExpressionScalarParameter": 12,
+      "MaterialExpressionTextureSample": 4
+    },
+    "graph": {
+      "k2_exports": 51,
+      "k2_pin_tables": 51,
+      "packages_read": 3,
+      "pin_errors": 0,
+      "reciprocal_blueprint_links": 51,
+      "selected": 3
+    },
+    "pcg": {}
+  },
+  "fluid-flux": {
+    "classes": {
+      "AnimBlueprint": 1,
+      "AnimSequence": 11,
+      "BlendSpace1D": 2,
+      "Blueprint": 96,
+      "Material": 115,
+      "MaterialFunction": 250,
+      "MaterialInstanceConstant": 73,
+      "NiagaraScript": 37,
+      "NiagaraSystem": 17,
+      "PhysicsAsset": 1,
+      "SkeletalMesh": 1,
+      "Skeleton": 1,
+      "StaticMesh": 38,
+      "WidgetBlueprint": 2,
+      "World": 12
+    },
+    "code": {},
+    "database_sha256": "49201d1afcc32648daaa8b3f8a4c95e3da603a1ba95dd98e94a7adda96d2f57a",
+    "dependencies": {
+      "AnimBlueprint": {
+        "direct_classes": {
+          "AnimSequence": 6,
+          "BlendSpace1D": 2,
+          "Blueprint": 3,
+          "Skeleton": 1
+        },
+        "direct_imports": 12,
+        "downstream": 92,
+        "downstream_classes": {
+          "AnimSequence": 10,
+          "BlendSpace1D": 2,
+          "Blueprint": 23,
+          "Material": 3,
+          "MaterialFunction": 16,
+          "MaterialInstanceConstant": 2,
+          "NiagaraScript": 11,
+          "NiagaraSystem": 2,
+          "PhysicsAsset": 1,
+          "SkeletalMesh": 1,
+          "Skeleton": 1
+        },
+        "max_reuse": 1,
+        "shared_targets": 0
+      },
+      "Blueprint": {
+        "direct_classes": {
+          "AnimBlueprint": 1,
+          "Blueprint": 58,
+          "Material": 52,
+          "MaterialInstanceConstant": 46,
+          "NiagaraSystem": 6,
+          "SkeletalMesh": 1,
+          "StaticMesh": 19,
+          "WidgetBlueprint": 1
+        },
+        "direct_imports": 497,
+        "downstream": 529,
+        "downstream_classes": {
+          "AnimBlueprint": 1,
+          "AnimSequence": 10,
+          "BlendSpace1D": 2,
+          "Material": 80,
+          "MaterialFunction": 206,
+          "MaterialInstanceConstant": 50,
+          "NiagaraScript": 23,
+          "NiagaraSystem": 6,
+          "PhysicsAsset": 1,
+          "SkeletalMesh": 1,
+          "Skeleton": 1,
+          "StaticMesh": 21,
+          "WidgetBlueprint": 2
+        },
+        "max_reuse": 17,
+        "shared_targets": 81
+      },
+      "Material": {
+        "direct_classes": {
+          "MaterialFunction": 227
+        },
+        "direct_imports": 1291,
+        "downstream": 287,
+        "downstream_classes": {
+          "MaterialFunction": 227
+        },
+        "max_reuse": 30,
+        "shared_targets": 172
+      },
+      "MaterialFunction": {
+        "direct_classes": {
+          "MaterialFunction": 143
+        },
+        "direct_imports": 345,
+        "downstream": 37,
+        "downstream_classes": {},
+        "max_reuse": 17,
+        "shared_targets": 60
+      },
+      "NiagaraSystem": {
+        "direct_classes": {
+          "Material": 13,
+          "MaterialInstanceConstant": 2,
+          "NiagaraScript": 22,
+          "StaticMesh": 8
+        },
+        "direct_imports": 98,
+        "downstream": 106,
+        "downstream_classes": {
+          "Material": 20,
+          "MaterialFunction": 14,
+          "MaterialInstanceConstant": 4,
+          "NiagaraScript": 36,
+          "StaticMesh": 8
+        },
+        "max_reuse": 15,
+        "shared_targets": 13
+      }
+    },
+    "exports": {
+      "AnimGraphNode_*": 39,
+      "AnimGraphNode_BlendSpacePlayer": 2,
+      "AnimGraphNode_LayeredBoneBlend": 1,
+      "AnimGraphNode_ModifyBone": 4,
+      "K2Node_*": 11878,
+      "K2Node_CallFunction": 3401,
+      "K2Node_Event": 180,
+      "K2Node_IfThenElse": 353,
+      "K2Node_Timeline": 1,
+      "MaterialExpression*": 11760,
+      "MaterialExpressionMaterialFunctionCall": 982,
+      "MaterialExpressionMultiply": 1560,
+      "MaterialExpressionScalarParameter": 653,
+      "MaterialExpressionTextureSample": 115,
+      "NiagaraDataInterfaceRenderTarget2D": 4,
+      "SplineComponent": 50,
+      "SplineMeshComponent": 191,
+      "TextureRenderTarget2D": 113
+    },
+    "graph": {
+      "k2_exports": 10850,
+      "k2_pin_tables": 10850,
+      "packages_read": 99,
+      "pin_errors": 0,
+      "reciprocal_blueprint_links": 11820,
+      "selected": 99
+    },
+    "pcg": {}
+  },
+  "maut": {
+    "classes": {},
+    "code": {
+      "BlueprintPure": 1,
+      "BlueprintReadOnly": 2,
+      "BlueprintReadWrite": 26,
+      "Category": 29,
+      "EditAnywhere": 26,
+      "ReplicatedUsing": 26,
+      "UCLASS": 2,
+      "UFUNCTION": 27,
+      "UPROPERTY": 28,
+      "authority": 2,
+      "files": 7,
+      "lines": 542
+    },
+    "database_sha256": "90ec3fcd7b9917e50400304d60374d6dc219da02e1e5602eaa259dc0680d3ccb",
+    "dependencies": {},
+    "exports": {},
+    "graph": {},
+    "pcg": {}
+  },
+  "npc-eyes": {
+    "classes": {
+      "AnimBlueprint": 1,
+      "AnimSequence": 12,
+      "BlendSpace": 2,
+      "Blueprint": 6,
+      "Material": 2,
+      "MaterialInstanceConstant": 3,
+      "PhysicsAsset": 1,
+      "SkeletalMesh": 1,
+      "Skeleton": 1,
+      "StaticMesh": 1,
+      "World": 1
+    },
+    "code": {
+      "BlueprintAssignable": 2,
+      "BlueprintCallable": 9,
+      "BlueprintPure": 1,
+      "BlueprintReadWrite": 21,
+      "BlueprintType": 3,
+      "Blueprintable": 2,
+      "Category": 31,
+      "EditAnywhere": 20,
+      "EditDefaultsOnly": 1,
+      "UCLASS": 2,
+      "UFUNCTION": 10,
+      "UPROPERTY": 26,
+      "USTRUCT": 3,
+      "authority": 1,
+      "delegates": 1,
+      "files": 7,
+      "lines": 1085,
+      "spatial_queries": 1,
+      "timers": 1
+    },
+    "database_sha256": "adf5909b06c9eaceb15fa395be900fdbcc1716e05e593415d8ff30446b01c06d",
+    "dependencies": {
+      "AnimBlueprint": {
+        "direct_classes": {
+          "AnimSequence": 4,
+          "BlendSpace": 2,
+          "Blueprint": 1,
+          "Skeleton": 1
+        },
+        "direct_imports": 8,
+        "downstream": 25,
+        "downstream_classes": {
+          "AnimSequence": 12,
+          "BlendSpace": 2,
+          "Blueprint": 2,
+          "Material": 1,
+          "MaterialInstanceConstant": 1,
+          "PhysicsAsset": 1,
+          "SkeletalMesh": 1,
+          "Skeleton": 1
+        },
+        "max_reuse": 1,
+        "shared_targets": 0
+      },
+      "Blueprint": {
+        "direct_classes": {
+          "AnimBlueprint": 1,
+          "Blueprint": 4,
+          "Material": 1,
+          "MaterialInstanceConstant": 1,
+          "SkeletalMesh": 1,
+          "StaticMesh": 1
+        },
+        "direct_imports": 20,
+        "downstream": 27,
+        "downstream_classes": {
+          "AnimBlueprint": 1,
+          "AnimSequence": 12,
+          "BlendSpace": 2,
+          "Material": 1,
+          "MaterialInstanceConstant": 1,
+          "PhysicsAsset": 1,
+          "SkeletalMesh": 1,
+          "Skeleton": 1,
+          "StaticMesh": 1
+        },
+        "max_reuse": 3,
+        "shared_targets": 5
+      },
+      "Material": {
+        "direct_classes": {},
+        "direct_imports": 0,
+        "downstream": 0,
+        "downstream_classes": {},
+        "max_reuse": 0,
+        "shared_targets": 0
+      }
+    },
+    "exports": {
+      "AnimGraphNode_*": 26,
+      "AnimGraphNode_BlendSpacePlayer": 2,
+      "K2Node_*": 234,
+      "K2Node_CallFunction": 84,
+      "K2Node_Event": 19,
+      "K2Node_IfThenElse": 3,
+      "MaterialExpression*": 62,
+      "MaterialExpressionMaterialFunctionCall": 1,
+      "MaterialExpressionMultiply": 6,
+      "MaterialExpressionScalarParameter": 6,
+      "MaterialExpressionTextureSample": 2
+    },
+    "graph": {
+      "k2_exports": 226,
+      "k2_pin_tables": 226,
+      "packages_read": 7,
+      "pin_errors": 0,
+      "reciprocal_blueprint_links": 259,
+      "selected": 7
+    },
+    "pcg": {}
+  },
+  "ocean-animals": {
+    "classes": {
+      "AnimBlueprint": 15,
+      "AnimSequence": 74,
+      "BlendSpace": 10,
+      "BlendSpace1D": 5,
+      "Blueprint": 18,
+      "Material": 32,
+      "MaterialInstanceConstant": 75,
+      "PhysicsAsset": 15,
+      "SkeletalMesh": 15,
+      "StaticMesh": 12,
+      "Unknown": 9
+    },
+    "code": {},
+    "database_sha256": "27733054aadeca330738e9288d9730a1443cc6e6b3120ca36fd6706c88b65a04",
+    "dependencies": {
+      "AnimBlueprint": {
+        "direct_classes": {
+          "AnimSequence": 12,
+          "BlendSpace": 10,
+          "BlendSpace1D": 5,
+          "Unknown": 7
+        },
+        "direct_imports": 44,
+        "downstream": 93,
+        "downstream_classes": {
+          "AnimSequence": 64,
+          "BlendSpace": 10,
+          "BlendSpace1D": 5,
+          "Unknown": 7
+        },
+        "max_reuse": 2,
+        "shared_targets": 3
+      },
+      "Blueprint": {
+        "direct_classes": {
+          "AnimBlueprint": 15,
+          "AnimSequence": 1,
+          "Material": 1,
+          "MaterialInstanceConstant": 16,
+          "SkeletalMesh": 15,
+          "StaticMesh": 1
+        },
+        "direct_imports": 61,
+        "downstream": 289,
+        "downstream_classes": {
+          "AnimBlueprint": 15,
+          "AnimSequence": 65,
+          "BlendSpace": 10,
+          "BlendSpace1D": 5,
+          "Material": 19,
+          "MaterialInstanceConstant": 23,
+          "PhysicsAsset": 15,
+          "SkeletalMesh": 15,
+          "StaticMesh": 1,
+          "Unknown": 8
+        },
+        "max_reuse": 2,
+        "shared_targets": 3
+      },
+      "Material": {
+        "direct_classes": {},
+        "direct_imports": 144,
+        "downstream": 108,
+        "downstream_classes": {},
+        "max_reuse": 8,
+        "shared_targets": 22
+      }
+    },
+    "exports": {
+      "AnimGraphNode_*": 88,
+      "AnimGraphNode_BlendSpacePlayer": 16,
+      "AnimGraphNode_LayeredBoneBlend": 13,
+      "AnimGraphNode_ModifyBone": 25,
+      "K2Node_*": 5722,
+      "K2Node_CallFunction": 1976,
+      "K2Node_Event": 53,
+      "K2Node_IfThenElse": 161,
+      "K2Node_Timeline": 18,
+      "MaterialExpression*": 1542,
+      "MaterialExpressionMaterialFunctionCall": 102,
+      "MaterialExpressionMultiply": 194,
+      "MaterialExpressionScalarParameter": 461,
+      "MaterialExpressionTextureSample": 25,
+      "SplineComponent": 16
+    },
+    "graph": {
+      "k2_exports": 5722,
+      "k2_pin_tables": 5722,
+      "packages_read": 33,
+      "pin_errors": 0,
+      "reciprocal_blueprint_links": 6005,
+      "selected": 33
+    },
+    "pcg": {}
+  },
+  "ocean-monster": {
+    "classes": {
+      "AnimSequence": 141,
+      "Material": 20,
+      "PhysicsAsset": 5,
+      "SkeletalMesh": 5,
+      "Skeleton": 5
+    },
+    "code": {},
+    "database_sha256": "be764f61e5f7d3bd7b6f7797146485aaebf574b484134ac9ebe134408a0fb345",
+    "dependencies": {
+      "Material": {
+        "direct_classes": {},
+        "direct_imports": 106,
+        "downstream": 47,
+        "downstream_classes": {},
+        "max_reuse": 8,
+        "shared_targets": 19
+      }
+    },
+    "exports": {
+      "MaterialExpression*": 136,
+      "MaterialExpressionMaterialFunctionCall": 3,
+      "MaterialExpressionMultiply": 15,
+      "MaterialExpressionTextureSample": 106
+    },
+    "graph": {},
+    "pcg": {}
+  },
+  "stamina": {
+    "classes": {
+      "WidgetBlueprint": 1
+    },
+    "code": {
+      "BlueprintAssignable": 3,
+      "BlueprintCallable": 6,
+      "BlueprintPure": 4,
+      "BlueprintReadWrite": 12,
+      "Category": 21,
+      "EditAnywhere": 12,
+      "Reliable": 2,
+      "ReplicatedUsing": 3,
+      "Server": 2,
+      "UCLASS": 1,
+      "UFUNCTION": 11,
+      "UPROPERTY": 20,
+      "authority": 2,
+      "delegates": 1,
+      "files": 5,
+      "lines": 565,
+      "timers": 1
+    },
+    "database_sha256": "8baaa327745147d73b71c27ae901a5f406edafbadaa337880dedcbd60c7249c8",
+    "dependencies": {},
+    "exports": {
+      "K2Node_*": 5,
+      "K2Node_CallFunction": 1
+    },
+    "graph": {
+      "k2_exports": 5,
+      "k2_pin_tables": 5,
+      "packages_read": 1,
+      "pin_errors": 0,
+      "reciprocal_blueprint_links": 5,
+      "selected": 1
+    },
+    "pcg": {}
+  }
+}

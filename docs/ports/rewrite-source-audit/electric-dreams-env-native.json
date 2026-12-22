@@ -1,0 +1,19 @@
+{
+  "architectures": {
+    "arm64": 4,
+    "x86_64": 4
+  },
+  "editor_module_names_on_selected_slices": 17,
+  "files": 4,
+  "observations_sha256": "12298484392ab62a5521c7f465390047ab7664ca9d73cb98fc2103a2972dc6ea",
+  "schema": "foreplay.ue_macos_contract/1",
+  "slices": 8,
+  "slices_sha256": "26bf8970b2cd0ca84fef1c13cb42bf63e9ba6ecf78bca916a91319db363b0a51",
+  "symbol_and_link_observations_across_slices": {
+    "global_defined": 556,
+    "global_undefined": 3011,
+    "linked_images_including_self": 188
+  },
+  "tree_sha256": "a4b08fa40e40a40e72f4127121b35e64fed11eea1aa53cb76a9aced95fb2bdc5",
+  "unique_sha256": 4
+}

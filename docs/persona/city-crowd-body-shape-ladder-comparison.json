@@ -1,0 +1,248 @@
+{
+  "max_abs_error_cm": 0.0,
+  "max_ratio_error": 0.0,
+  "measurement_basis": "BodyControlBase::new(Vec::new(), BodyMeasurements::default())",
+  "presets": [
+    {
+      "key": "male_under",
+      "max_abs_error_cm": 0.0,
+      "measured": {
+        "arm_length_cm": 60.75600051879883,
+        "chest_cm": 101.43000030517578,
+        "height_cm": 174.0800018310547,
+        "hips_cm": 97.0,
+        "inseam_cm": 81.0,
+        "shoulder_width_cm": 32.7599983215332,
+        "waist_cm": 86.88999938964844
+      },
+      "override_count": 9,
+      "overrides": {
+        "build.body_fat": 0.10000000149011612,
+        "build.bone_frame": 0.4000000059604645,
+        "measurements.lower_arm_length": 3.554248809814453,
+        "measurements.upper_arm_length": 0.11364936828613281,
+        "proportions.chest_girth": 9.653999328613281,
+        "proportions.height": -0.9199981689453125,
+        "proportions.hip_girth": 5.89599609375,
+        "proportions.shoulder_width": -10.096000671386719,
+        "proportions.waist_girth": 11.769996643066406
+      },
+      "ratios": {
+        "measured_chest_to_hip": 1.0456701517105103,
+        "measured_waist_to_hip": 0.89577317237854,
+        "reference_chest_to_hip": 1.0456701517105103,
+        "reference_waist_to_hip": 0.89577317237854
+      },
+      "target": {
+        "chest_perimeter_cm": 101.43000030517578,
+        "height_cm": 174.0800018310547,
+        "hip_perimeter_cm": 97.0,
+        "lower_arm_length_cm": 27.170000076293945,
+        "shoulder_joint_span_cm": 32.7599983215332,
+        "upper_arm_length_cm": 29.200000762939453,
+        "waist_perimeter_cm": 86.88999938964844
+      }
+    },
+    {
+      "key": "male_normal",
+      "max_abs_error_cm": 0.0,
+      "measured": {
+        "arm_length_cm": 61.0,
+        "chest_cm": 112.75,
+        "height_cm": 174.0800018310547,
+        "hips_cm": 102.94000244140625,
+        "inseam_cm": 81.0,
+        "shoulder_width_cm": 38.02000045776367,
+        "waist_cm": 92.55000305175781
+      },
+      "override_count": 7,
+      "overrides": {
+        "measurements.lower_arm_length": 3.634248733520508,
+        "measurements.upper_arm_length": -1.3163509368896484,
+        "proportions.chest_girth": 16.75,
+        "proportions.height": -0.9199981689453125,
+        "proportions.hip_girth": 6.94000244140625,
+        "proportions.shoulder_width": -5.979999542236328,
+        "proportions.waist_girth": 12.550003051757812
+      },
+      "ratios": {
+        "measured_chest_to_hip": 1.095298171043396,
+        "measured_waist_to_hip": 0.8990674018859863,
+        "reference_chest_to_hip": 1.095298171043396,
+        "reference_waist_to_hip": 0.8990674018859863
+      },
+      "target": {
+        "chest_perimeter_cm": 112.75,
+        "height_cm": 174.0800018310547,
+        "hip_perimeter_cm": 102.94000244140625,
+        "lower_arm_length_cm": 27.25,
+        "shoulder_joint_span_cm": 38.02000045776367,
+        "upper_arm_length_cm": 27.770000457763672,
+        "waist_perimeter_cm": 92.55000305175781
+      }
+    },
+    {
+      "key": "male_over",
+      "max_abs_error_cm": 0.0,
+      "measured": {
+        "arm_length_cm": 61.0,
+        "chest_cm": 120.8499984741211,
+        "height_cm": 174.69000244140625,
+        "hips_cm": 132.72000122070312,
+        "inseam_cm": 81.0,
+        "shoulder_width_cm": 40.02000045776367,
+        "waist_cm": 123.16000366210938
+      },
+      "override_count": 8,
+      "overrides": {
+        "build.body_fat": 0.7400000095367432,
+        "measurements.lower_arm_length": 4.014247894287109,
+        "measurements.upper_arm_length": -0.9463520050048828,
+        "proportions.chest_girth": 15.442001342773438,
+        "proportions.height": -0.30999755859375,
+        "proportions.hip_girth": 24.489593505859375,
+        "proportions.shoulder_width": -5.704795837402344,
+        "proportions.waist_girth": 29.832000732421875
+      },
+      "ratios": {
+        "measured_chest_to_hip": 0.910563588142395,
+        "measured_waist_to_hip": 0.9279686808586121,
+        "reference_chest_to_hip": 0.910563588142395,
+        "reference_waist_to_hip": 0.9279686808586121
+      },
+      "target": {
+        "chest_perimeter_cm": 120.8499984741211,
+        "height_cm": 174.69000244140625,
+        "hip_perimeter_cm": 132.72000122070312,
+        "lower_arm_length_cm": 27.6299991607666,
+        "shoulder_joint_span_cm": 40.02000045776367,
+        "upper_arm_length_cm": 28.139999389648438,
+        "waist_perimeter_cm": 123.16000366210938
+      }
+    },
+    {
+      "key": "female_under",
+      "max_abs_error_cm": 0.0,
+      "measured": {
+        "arm_length_cm": 60.75600051879883,
+        "chest_cm": 85.47000122070312,
+        "height_cm": 162.99000549316406,
+        "hips_cm": 87.16000366210938,
+        "inseam_cm": 81.0,
+        "shoulder_width_cm": 27.5,
+        "waist_cm": 69.33000183105469
+      },
+      "override_count": 10,
+      "overrides": {
+        "build.body_fat": 0.10000000149011612,
+        "build.bone_frame": 0.4000000059604645,
+        "build.sex_spectrum": 0.15000000596046448,
+        "measurements.lower_arm_length": 1.1442489624023438,
+        "measurements.upper_arm_length": -2.5763511657714844,
+        "proportions.chest_girth": -3.6179885864257812,
+        "proportions.height": -12.009994506835938,
+        "proportions.hip_girth": -7.976005554199219,
+        "proportions.shoulder_width": -13.815998077392578,
+        "proportions.waist_girth": -5.790000915527344
+      },
+      "ratios": {
+        "measured_chest_to_hip": 0.9806103706359863,
+        "measured_waist_to_hip": 0.7954337000846863,
+        "reference_chest_to_hip": 0.9806103706359863,
+        "reference_waist_to_hip": 0.7954337000846863
+      },
+      "target": {
+        "chest_perimeter_cm": 85.47000122070312,
+        "height_cm": 162.99000549316406,
+        "hip_perimeter_cm": 87.16000366210938,
+        "lower_arm_length_cm": 24.760000228881836,
+        "shoulder_joint_span_cm": 27.5,
+        "upper_arm_length_cm": 26.510000228881836,
+        "waist_perimeter_cm": 69.33000183105469
+      }
+    },
+    {
+      "key": "female_normal",
+      "max_abs_error_cm": 0.0,
+      "measured": {
+        "arm_length_cm": 61.0,
+        "chest_cm": 95.04000091552734,
+        "height_cm": 162.9499969482422,
+        "hips_cm": 95.44999694824219,
+        "inseam_cm": 81.0,
+        "shoulder_width_cm": 29.920000076293945,
+        "waist_cm": 76.80999755859375
+      },
+      "override_count": 8,
+      "overrides": {
+        "build.sex_spectrum": 0.15000000596046448,
+        "measurements.lower_arm_length": 0.7042484283447266,
+        "measurements.upper_arm_length": -3.8363513946533203,
+        "proportions.chest_girth": 1.7280120849609375,
+        "proportions.height": -12.050003051757812,
+        "proportions.hip_girth": -4.582008361816406,
+        "proportions.shoulder_width": -12.539999008178711,
+        "proportions.waist_girth": -3.19000244140625
+      },
+      "ratios": {
+        "measured_chest_to_hip": 0.9957045912742615,
+        "measured_waist_to_hip": 0.8047145009040833,
+        "reference_chest_to_hip": 0.9957045912742615,
+        "reference_waist_to_hip": 0.8047145009040833
+      },
+      "target": {
+        "chest_perimeter_cm": 95.04000091552734,
+        "height_cm": 162.9499969482422,
+        "hip_perimeter_cm": 95.44999694824219,
+        "lower_arm_length_cm": 24.31999969482422,
+        "shoulder_joint_span_cm": 29.920000076293945,
+        "upper_arm_length_cm": 25.25,
+        "waist_perimeter_cm": 76.80999755859375
+      }
+    },
+    {
+      "key": "female_over",
+      "max_abs_error_cm": 0.0,
+      "measured": {
+        "arm_length_cm": 61.0,
+        "chest_cm": 107.94999694824219,
+        "height_cm": 163.27000427246094,
+        "hips_cm": 123.30000305175781,
+        "inseam_cm": 81.0,
+        "shoulder_width_cm": 32.459999084472656,
+        "waist_cm": 103.12999725341797
+      },
+      "override_count": 9,
+      "overrides": {
+        "build.body_fat": 0.7400000095367432,
+        "build.sex_spectrum": 0.15000000596046448,
+        "measurements.lower_arm_length": 0.7542495727539062,
+        "measurements.upper_arm_length": -4.936351776123047,
+        "proportions.chest_girth": 5.2299957275390625,
+        "proportions.height": -11.729995727539062,
+        "proportions.hip_girth": 11.037590026855469,
+        "proportions.shoulder_width": -11.724800109863281,
+        "proportions.waist_girth": 9.801994323730469
+      },
+      "ratios": {
+        "measured_chest_to_hip": 0.8755068182945251,
+        "measured_waist_to_hip": 0.8364152312278748,
+        "reference_chest_to_hip": 0.8755068182945251,
+        "reference_waist_to_hip": 0.8364152312278748
+      },
+      "target": {
+        "chest_perimeter_cm": 107.94999694824219,
+        "height_cm": 163.27000427246094,
+        "hip_perimeter_cm": 123.30000305175781,
+        "lower_arm_length_cm": 24.3700008392334,
+        "shoulder_joint_span_cm": 32.459999084472656,
+        "upper_arm_length_cm": 24.149999618530273,
+        "waist_perimeter_cm": 103.12999725341797
+      }
+    }
+  ],
+  "reference": "docs/persona/city-crowd-body-shape-ladder.json",
+  "reference_note": "Local City Sample Crowds-derived silhouette proxies, reference-only; no mesh or texture is included.",
+  "schema": "city-crowd-body-shape-ladder-comparison/1",
+  "scope": "Measurement / circumference-proportion reproduction on the canonical base. This is not an independent mesh silhouette validation against a posed reference character. The base is empty here, so no vertex delta is measured; the unit test runs the same presets on the synthetic probe and asserts moved_vertices > 0."
+}

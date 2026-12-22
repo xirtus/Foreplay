@@ -1,0 +1,863 @@
+//! Play loop: the winit window ([`run_window`]) and the deterministic headless
+//! scripted runner ([`run_script`]). Both drive a [`Game`] on a fixed 120 Hz
+//! clock. Mirrors the LiveApp shape of `athenaion_open_world.rs`
+//! (foreplay-player): winit 0.30 `ApplicationHandler`, raw mouse motion with
+//! a locked cursor, fixed-step accumulator.
+
+use super::{Game, PlayInput};
+use crate::render::{PlayTarget, Renderer};
+use crate::scene::Scene;
+use bevy_math::Vec2;
+use serde::Deserialize;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+#[cfg(not(target_os = "hermit"))]
+use winit::application::ApplicationHandler;
+#[cfg(not(target_os = "hermit"))]
+use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
+#[cfg(not(target_os = "hermit"))]
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+#[cfg(not(target_os = "hermit"))]
+use winit::keyboard::{KeyCode, PhysicalKey};
+#[cfg(not(target_os = "hermit"))]
+use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
+
+/// Simulation rate (Hz) shared by the window and the scripted runner.
+pub const HZ: u32 = 120;
+pub const TICK: f64 = 1.0 / HZ as f64;
+/// The window never runs more than this many ticks per presented frame
+/// (a long hitch slows the game down instead of spiralling).
+const MAX_TICKS_PER_FRAME: u32 = 24;
+
+// ------------------------------------------------------------------ input map
+
+/// A key the game reads, independent of the windowing library (winit on the
+/// desktop, the SexOS program's own key codes under [`super::host`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Key {
+    W, A, S, D, Up, Down, Left, Right,
+    /// Left and right modifiers stay separate so releasing one keeps the other held.
+    Space, Shift, ShiftRight, Ctrl, CtrlRight, C, E, F, G, B, K, J, X, V, Q, R, Tab,
+    /// Number row 1..=9 (dialogue choices, weapon slots).
+    Digit(u8),
+}
+
+/// A mouse button the game reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mouse {
+    Left,
+    Right,
+}
+
+#[cfg(not(target_os = "hermit"))]
+impl Key {
+    /// The game key for a winit physical key (`None` = not bound).
+    pub fn from_winit(k: KeyCode) -> Option<Self> {
+        Some(match k {
+            KeyCode::KeyW => Key::W, KeyCode::KeyA => Key::A, KeyCode::KeyS => Key::S, KeyCode::KeyD => Key::D,
+            KeyCode::ArrowUp => Key::Up, KeyCode::ArrowDown => Key::Down, KeyCode::ArrowLeft => Key::Left, KeyCode::ArrowRight => Key::Right,
+            KeyCode::Space => Key::Space,
+            KeyCode::ShiftLeft => Key::Shift,
+            KeyCode::ShiftRight => Key::ShiftRight,
+            KeyCode::ControlLeft => Key::Ctrl,
+            KeyCode::ControlRight => Key::CtrlRight,
+            KeyCode::KeyC => Key::C, KeyCode::KeyE => Key::E, KeyCode::KeyF => Key::F, KeyCode::KeyG => Key::G,
+            KeyCode::KeyB => Key::B, KeyCode::KeyK => Key::K, KeyCode::KeyJ => Key::J, KeyCode::KeyX => Key::X,
+            KeyCode::KeyV => Key::V, KeyCode::KeyQ => Key::Q, KeyCode::KeyR => Key::R, KeyCode::Tab => Key::Tab,
+            KeyCode::Digit1 => Key::Digit(1), KeyCode::Digit2 => Key::Digit(2), KeyCode::Digit3 => Key::Digit(3),
+            KeyCode::Digit4 => Key::Digit(4), KeyCode::Digit5 => Key::Digit(5), KeyCode::Digit6 => Key::Digit(6),
+            KeyCode::Digit7 => Key::Digit(7), KeyCode::Digit8 => Key::Digit(8), KeyCode::Digit9 => Key::Digit(9),
+            _ => return None,
+        })
+    }
+}
+
+/// Raw device state between ticks: held keys plus presses latched since the
+/// last tick (a tap shorter than a tick still reaches the game once).
+#[derive(Debug, Default)]
+pub struct InputState {
+    held: HashSet<Key>,
+    latched: HashSet<Key>,
+    lmb: bool,
+    rmb: bool,
+    lmb_latch: bool,
+    rmb_latch: bool,
+    mouse: Vec2,
+    /// Radians per mouse count.
+    pub sensitivity: f32,
+}
+
+impl InputState {
+    pub fn new() -> Self {
+        Self { sensitivity: 0.0022, ..Default::default() }
+    }
+
+    pub fn key(&mut self, k: Key, down: bool) {
+        if down {
+            self.held.insert(k);
+            self.latched.insert(k);
+        } else {
+            self.held.remove(&k);
+        }
+    }
+
+    pub fn button(&mut self, b: Mouse, down: bool) {
+        match b {
+            Mouse::Left => {
+                self.lmb = down;
+                self.lmb_latch |= down;
+            }
+            Mouse::Right => {
+                self.rmb = down;
+                self.rmb_latch |= down;
+            }
+        }
+    }
+
+    pub fn mouse_motion(&mut self, dx: f64, dy: f64) {
+        self.mouse += Vec2::new(dx as f32, dy as f32);
+    }
+
+    /// Release everything (focus lost, cursor released).
+    pub fn clear(&mut self) {
+        self.held.clear();
+        self.latched.clear();
+        self.lmb = false;
+        self.rmb = false;
+        self.mouse = Vec2::ZERO;
+    }
+
+    /// The input for the next tick; consumes latched presses and mouse motion.
+    pub fn take_tick(&mut self) -> PlayInput {
+        let on = |k: Key| self.held.contains(&k) || self.latched.contains(&k);
+        let axis = |neg: bool, pos: bool| (pos as i32 - neg as i32) as f32;
+        let mv = Vec2::new(axis(on(Key::A) || on(Key::Left), on(Key::D) || on(Key::Right)), axis(on(Key::S) || on(Key::Down), on(Key::W) || on(Key::Up)));
+        let choice = (1..=9u8).find(|&d| on(Key::Digit(d))).unwrap_or(0);
+        let input = PlayInput {
+            mv: mv.clamp_length_max(1.0),
+            look: Vec2::new(self.mouse.x, -self.mouse.y) * self.sensitivity,
+            jump: on(Key::Space),
+            sprint: on(Key::Shift) || on(Key::ShiftRight),
+            crouch: on(Key::Ctrl) || on(Key::CtrlRight) || on(Key::C),
+            interact: on(Key::E),
+            vehicle: on(Key::F),
+            wingsuit: on(Key::G),
+            surf: on(Key::B),
+            skate: on(Key::K),
+            jetpack: on(Key::J),
+            dodge: on(Key::X),
+            toggle_view: on(Key::V),
+            fire: self.lmb || self.lmb_latch,
+            aim: self.rmb || self.rmb_latch,
+            melee: on(Key::Q),
+            reload: on(Key::R),
+            inventory: on(Key::Tab),
+            choice,
+        };
+        self.latched.clear();
+        self.lmb_latch = false;
+        self.rmb_latch = false;
+        self.mouse = Vec2::ZERO;
+        input
+    }
+}
+
+// ------------------------------------------------------------------ dynamic resolution
+
+/// Holds frame time near a budget by stepping the internal render scale in
+/// 5 % steps (so the renderer's per-size target cache sees few sizes).
+#[derive(Clone, Copy, Debug)]
+pub struct DynRes {
+    pub scale: f32,
+    pub min: f32,
+    pub max: f32,
+    /// Frame budget (ms).
+    pub budget_ms: f32,
+    ema_ms: f32,
+    cooldown: f32,
+}
+
+impl DynRes {
+    pub fn new(budget_ms: f32, min: f32, max: f32) -> Self {
+        Self { scale: max, min, max, budget_ms, ema_ms: budget_ms, cooldown: 0.5 }
+    }
+
+    /// Feed one frame's time (ms); returns the scale for the next frame.
+    pub fn update(&mut self, frame_ms: f32) -> f32 {
+        self.ema_ms += (frame_ms - self.ema_ms) * 0.12;
+        self.cooldown -= frame_ms / 1000.0;
+        if self.cooldown <= 0.0 {
+            let s = if self.ema_ms > self.budget_ms * 1.06 {
+                // big misses drop faster
+                self.scale - if self.ema_ms > self.budget_ms * 1.5 { 0.10 } else { 0.05 }
+            } else if self.ema_ms < self.budget_ms * 0.78 {
+                self.scale + 0.05
+            } else {
+                self.scale
+            };
+            let s = ((s * 20.0).round() / 20.0).clamp(self.min, self.max);
+            if s != self.scale {
+                self.scale = s;
+                self.cooldown = 0.6;
+            }
+        }
+        self.scale
+    }
+}
+
+// ------------------------------------------------------------------ window
+
+/// Window settings for [`run_window`].
+#[derive(Clone, Debug)]
+pub struct WindowConfig {
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
+    /// Dynamic resolution budget in ms (None = fixed `render_scale`).
+    pub budget_ms: Option<f32>,
+    /// Fixed internal scale, or the upper bound under dynamic resolution.
+    pub render_scale: f32,
+    /// Lowest dynamic scale.
+    pub min_scale: f32,
+}
+
+impl Default for WindowConfig {
+    fn default() -> Self {
+        Self { title: "Fernbank Island".into(), width: 1600, height: 900, budget_ms: Some(1000.0 / 60.0), render_scale: 1.0, min_scale: 0.5 }
+    }
+}
+
+#[cfg(not(target_os = "hermit"))]
+struct Gpu {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    /// Non-sRGB view format the grade writes (may differ from `config.format`).
+    view_format: wgpu::TextureFormat,
+    renderer: Renderer,
+}
+
+#[cfg(not(target_os = "hermit"))]
+struct LiveApp<G: Game> {
+    scene: Arc<Scene>,
+    game: G,
+    cfg: WindowConfig,
+    gpu: Option<Gpu>,
+    input: InputState,
+    grabbed: bool,
+    acc: f64,
+    t: f64,
+    last: Option<Instant>,
+    dynres: DynRes,
+    fps_ema: f32,
+    title_timer: f32,
+    error: Option<String>,
+}
+
+#[cfg(not(target_os = "hermit"))]
+impl<G: Game> LiveApp<G> {
+    fn grab(&mut self, on: bool) {
+        let Some(g) = &self.gpu else { return };
+        if on {
+            let ok = g.window.set_cursor_grab(CursorGrabMode::Locked).or_else(|_| g.window.set_cursor_grab(CursorGrabMode::Confined)).is_ok();
+            g.window.set_cursor_visible(!ok);
+            self.grabbed = ok;
+        } else {
+            let _ = g.window.set_cursor_grab(CursorGrabMode::None);
+            g.window.set_cursor_visible(true);
+            self.grabbed = false;
+            self.input.clear();
+        }
+    }
+
+    fn redraw(&mut self) {
+        let now = Instant::now();
+        let frame_dt = self.last.map(|l| now.duration_since(l).as_secs_f64()).unwrap_or(0.0).min(0.25);
+        self.last = Some(now);
+        self.acc += frame_dt;
+        let mut ticks = 0;
+        while self.acc >= TICK && ticks < MAX_TICKS_PER_FRAME {
+            let input = self.input.take_tick();
+            self.t += TICK;
+            self.game.step_120hz(&input, self.t as f32);
+            self.acc -= TICK;
+            ticks += 1;
+        }
+        if ticks == MAX_TICKS_PER_FRAME {
+            self.acc = self.acc.min(TICK);
+        }
+        let alpha = (self.acc / TICK) as f32;
+        let ms = frame_dt as f32 * 1000.0;
+        if ms > 0.0 {
+            self.fps_ema += (1000.0 / ms - self.fps_ema) * 0.1;
+        }
+        let scale = match self.cfg.budget_ms {
+            Some(_) if ms > 0.0 => self.dynres.update(ms),
+            Some(_) => self.dynres.scale,
+            None => self.cfg.render_scale,
+        };
+        self.game.frame_stats(self.fps_ema, ms, scale);
+        let frame = self.game.frame(alpha, self.t as f32);
+        let Some(g) = &mut self.gpu else { return };
+        let tex = match g.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                g.surface.configure(&g.renderer.device, &g.config);
+                return;
+            }
+            _ => return,
+        };
+        let view = tex.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(g.view_format), ..Default::default() });
+        let mut overlays = self.game.overlays();
+        g.renderer.render_play(&frame, &mut overlays, &PlayTarget { view: &view, format: g.view_format, width: g.config.width, height: g.config.height, render_scale: scale });
+        g.window.pre_present_notify();
+        g.renderer.queue.present(tex);
+        self.title_timer += frame_dt as f32;
+        if self.title_timer > 0.5 {
+            self.title_timer = 0.0;
+            g.window.set_title(&format!("{}  |  {:.0} fps  |  {:.0}% res", self.cfg.title, self.fps_ema, scale * 100.0));
+        }
+    }
+}
+
+#[cfg(not(target_os = "hermit"))]
+impl<G: Game> ApplicationHandler for LiveApp<G> {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.gpu.is_some() {
+            return;
+        }
+        let attrs = WindowAttributes::default().with_title(self.cfg.title.clone()).with_inner_size(winit::dpi::PhysicalSize::new(self.cfg.width, self.cfg.height));
+        let built = (|| -> Result<Gpu, String> {
+            let window = Arc::new(el.create_window(attrs).map_err(|e| format!("window: {e}"))?);
+            let instance = wgpu::Instance::default();
+            let surface = instance.create_surface(window.clone()).map_err(|e| format!("surface: {e}"))?;
+            let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: false,
+                ..Default::default()
+            }))
+            .map_err(|e| format!("adapter: {e:?}"))?;
+            eprintln!("[play] adapter: {:?}", adapter.get_info().name);
+            let (device, queue) = Renderer::request_device(&adapter)?;
+            let caps = surface.get_capabilities(&adapter);
+            let (format, view_format) = pick_surface_format(&caps.formats).ok_or("surface has no formats")?;
+            let size = window.inner_size();
+            // display-rate pacing: Mailbox when offered, else vsync
+            let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) { wgpu::PresentMode::Mailbox } else { wgpu::PresentMode::Fifo };
+            let config = wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format,
+                width: size.width.max(1),
+                height: size.height.max(1),
+                present_mode,
+                alpha_mode: caps.alpha_modes[0],
+                view_formats: if view_format != format { vec![view_format] } else { vec![] },
+                desired_maximum_frame_latency: 2,
+                color_space: wgpu::SurfaceColorSpace::Auto,
+            };
+            surface.configure(&device, &config);
+            let t = Instant::now();
+            let renderer = Renderer::with_device(device, queue, &self.scene);
+            eprintln!("[play] renderer ready {:?}", t.elapsed());
+            Ok(Gpu { window, surface, config, view_format, renderer })
+        })();
+        match built {
+            Ok(mut g) => {
+                g.renderer.live_ocean = true;
+                g.renderer.prepare_overlays(&mut self.game.overlays());
+                self.gpu = Some(g);
+                self.grab(true);
+                self.last = None;
+            }
+            Err(e) => {
+                self.error = Some(e);
+                el.exit();
+            }
+        }
+    }
+
+    fn device_event(&mut self, _el: &ActiveEventLoop, _id: DeviceId, event: DeviceEvent) {
+        if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
+            if self.grabbed {
+                self.input.mouse_motion(dx, dy);
+            }
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Resized(s) => {
+                if let Some(g) = &mut self.gpu {
+                    g.config.width = s.width.max(1);
+                    g.config.height = s.height.max(1);
+                    g.surface.configure(&g.renderer.device, &g.config);
+                }
+            }
+            WindowEvent::Focused(false) => self.grab(false),
+            WindowEvent::MouseInput { state, button, .. } => {
+                if !self.grabbed {
+                    if state == ElementState::Pressed && button == MouseButton::Left {
+                        self.grab(true);
+                    }
+                    return;
+                }
+                let b = match button {
+                    MouseButton::Left => Mouse::Left,
+                    MouseButton::Right => Mouse::Right,
+                    _ => return,
+                };
+                self.input.button(b, state == ElementState::Pressed);
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                let PhysicalKey::Code(code) = event.physical_key else { return };
+                let down = event.state == ElementState::Pressed;
+                if code == KeyCode::Escape {
+                    if down && !event.repeat {
+                        if self.grabbed {
+                            self.grab(false);
+                        } else {
+                            el.exit();
+                        }
+                    }
+                    return;
+                }
+                if !event.repeat {
+                    if let Some(k) = Key::from_winit(code) {
+                        self.input.key(k, down);
+                    }
+                }
+            }
+            WindowEvent::RedrawRequested => self.redraw(),
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+        if let Some(g) = &self.gpu {
+            g.window.request_redraw();
+        }
+    }
+}
+
+/// Surface format to configure and the non-sRGB view format the grade writes
+/// into (the grade encodes sRGB itself). Prefers 8-bit BGRA/RGBA.
+pub fn pick_surface_format(formats: &[wgpu::TextureFormat]) -> Option<(wgpu::TextureFormat, wgpu::TextureFormat)> {
+    use wgpu::TextureFormat as F;
+    for want in [F::Bgra8Unorm, F::Rgba8Unorm] {
+        if formats.contains(&want) {
+            return Some((want, want));
+        }
+        if formats.contains(&want.add_srgb_suffix()) {
+            return Some((want.add_srgb_suffix(), want));
+        }
+    }
+    let f = *formats.first()?;
+    Some((f, f.remove_srgb_suffix()))
+}
+
+#[cfg(not(target_os = "hermit"))]
+/// Open the play window and run `game` until the window closes or Esc is
+/// pressed twice (first Esc releases the cursor, a click re-captures it).
+pub fn run_window<G: Game + 'static>(scene: Arc<Scene>, game: G, cfg: WindowConfig) -> Result<(), String> {
+    let el = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
+    el.set_control_flow(ControlFlow::Poll);
+    let dynres = DynRes::new(cfg.budget_ms.unwrap_or(16.7), cfg.min_scale, cfg.render_scale);
+    let mut app = LiveApp { scene, game, cfg, gpu: None, input: InputState::new(), grabbed: false, acc: 0.0, t: 0.0, last: None, dynres, fps_ema: 60.0, title_timer: 0.0, error: None };
+    el.run_app(&mut app).map_err(|e| format!("event loop: {e}"))?;
+    match app.error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+// ------------------------------------------------------------------ scripted play
+
+/// A button in a script: `true` presses for [`DEFAULT_PRESS`] seconds, a
+/// number presses for that many seconds, `false` releases.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum Press {
+    Flag(bool),
+    Secs(f32),
+}
+
+/// How long `"jump": true` (and other momentary buttons) stays held.
+pub const DEFAULT_PRESS: f32 = 0.1;
+
+/// One timeline entry. Fields left out keep their previous value.
+/// Held state: `mv`, `look_rate`, `sprint`, `crouch`, `fire`, `aim`.
+/// Momentary: `jump`, `interact`, `vehicle`, `wingsuit`, `surf`, `skate`, `jetpack`, `dodge`, `view`,
+/// `melee`, `reload`, `inventory`, `choice` (pressed for `DEFAULT_PRESS` or
+/// the given seconds). `look` adds a one-tick delta (rad); `shot` saves a PNG
+/// once every tick up to `t` has run.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptEvent {
+    pub t: f32,
+    pub mv: Option<[f32; 2]>,
+    pub look: Option<[f32; 2]>,
+    pub look_rate: Option<[f32; 2]>,
+    pub sprint: Option<bool>,
+    pub crouch: Option<bool>,
+    pub fire: Option<bool>,
+    pub aim: Option<bool>,
+    pub jump: Option<Press>,
+    pub interact: Option<Press>,
+    pub vehicle: Option<Press>,
+    pub wingsuit: Option<Press>,
+    pub surf: Option<Press>,
+    pub skate: Option<Press>,
+    pub jetpack: Option<Press>,
+    pub dodge: Option<Press>,
+    #[serde(alias = "toggle_view")]
+    pub view: Option<Press>,
+    pub melee: Option<Press>,
+    pub reload: Option<Press>,
+    pub inventory: Option<Press>,
+    pub choice: Option<u8>,
+    pub shot: Option<String>,
+}
+
+/// A parsed, time-sorted timeline.
+#[derive(Clone, Debug)]
+pub struct PlayScript {
+    pub events: Vec<ScriptEvent>,
+}
+
+impl PlayScript {
+    pub fn parse(json: &str) -> Result<Self, String> {
+        let mut events: Vec<ScriptEvent> = serde_json::from_str(json).map_err(|e| format!("play script: {e}"))?;
+        if let Some(e) = events.iter().find(|e| !e.t.is_finite() || e.t < 0.0) {
+            return Err(format!("play script: bad time {}", e.t));
+        }
+        events.sort_by(|a, b| a.t.total_cmp(&b.t));
+        Ok(Self { events })
+    }
+
+    pub fn load(path: &Path) -> Result<Self, String> {
+        Self::parse(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?)
+    }
+
+    /// Ticks to run: through the last event.
+    pub fn ticks(&self) -> u64 {
+        self.events.last().map(|e| tick_at(e.t)).unwrap_or(0)
+    }
+}
+
+/// Index of the last tick that ends at or before `t` (tick n spans ((n-1)/120, n/120]).
+fn tick_at(t: f32) -> u64 {
+    ((t as f64) * HZ as f64 + 1e-3).floor() as u64
+}
+
+/// Turns a [`PlayScript`] into per-tick [`PlayInput`]s (pure, deterministic).
+#[derive(Debug)]
+pub struct ScriptPlayer {
+    events: Vec<ScriptEvent>,
+    next: usize,
+    held: PlayInput,
+    look_rate: Vec2,
+    /// Momentary buttons: release tick (exclusive) per button.
+    until: [u64; 13],
+}
+
+impl ScriptPlayer {
+    pub fn new(script: &PlayScript) -> Self {
+        Self { events: script.events.clone(), next: 0, held: PlayInput::default(), look_rate: Vec2::ZERO, until: [0; 13] }
+    }
+
+    /// Input for tick `n` (1-based; the tick that runs from (n-1)/120 to n/120).
+    /// Events with `t <= (n-1)/120` have taken effect. Returns the shots that
+    /// are due once this tick has run.
+    pub fn tick(&mut self, n: u64) -> (PlayInput, Vec<String>) {
+        let mut look = Vec2::ZERO;
+        while self.next < self.events.len() && tick_at(self.events[self.next].t) < n {
+            let e = self.events[self.next].clone();
+            self.next += 1;
+            let start = tick_at(e.t) + 1;
+            if let Some(m) = e.mv {
+                self.held.mv = Vec2::from(m).clamp_length_max(1.0);
+            }
+            if let Some(l) = e.look {
+                look += Vec2::from(l);
+            }
+            if let Some(r) = e.look_rate {
+                self.look_rate = Vec2::from(r);
+            }
+            if let Some(v) = e.sprint {
+                self.held.sprint = v;
+            }
+            if let Some(v) = e.crouch {
+                self.held.crouch = v;
+            }
+            if let Some(v) = e.fire {
+                self.held.fire = v;
+            }
+            if let Some(v) = e.aim {
+                self.held.aim = v;
+            }
+            let presses = [e.jump, e.interact, e.vehicle, e.wingsuit, e.surf, e.view, e.melee, e.reload, e.inventory, e.choice.map(|c| Press::Flag(c > 0)), e.skate, e.jetpack, e.dodge];
+            for (k, p) in presses.iter().enumerate() {
+                if let Some(p) = p {
+                    let secs = match *p {
+                        Press::Flag(true) => DEFAULT_PRESS,
+                        Press::Flag(false) => 0.0,
+                        Press::Secs(s) => s.max(0.0),
+                    };
+                    self.until[k] = start + ((secs as f64 * HZ as f64).round() as u64).max(if secs > 0.0 { 1 } else { 0 });
+                }
+            }
+            if let Some(c) = e.choice {
+                self.held.choice = c;
+            }
+        }
+        let on = |k: usize| n < self.until[k];
+        let mut input = self.held;
+        input.look = look + self.look_rate / HZ as f32;
+        input.jump = on(0);
+        input.interact = on(1);
+        input.vehicle = on(2);
+        input.wingsuit = on(3);
+        input.surf = on(4);
+        input.toggle_view = on(5);
+        input.melee = on(6);
+        input.reload = on(7);
+        input.inventory = on(8);
+        input.choice = if on(9) { self.held.choice } else { 0 };
+        input.skate = on(10);
+        input.jetpack = on(11);
+        input.dodge = on(12);
+        let shots = self.events.iter().filter(|e| e.shot.is_some() && tick_at(e.t) == n).filter_map(|e| e.shot.clone()).collect();
+        (input, shots)
+    }
+}
+
+/// One saved shot of a scripted run.
+#[derive(Clone, Debug)]
+pub struct ShotReport {
+    pub name: String,
+    pub path: PathBuf,
+    pub t: f32,
+    /// Wall time to build, render and read back the frame (ms).
+    pub frame_ms: f32,
+}
+
+/// Run `game` headless through `script` at 120 Hz and save a PNG at every
+/// `shot` (`dir/<name>.png`, `width` x `height`, internal `render_scale`).
+/// Deterministic: shots render with alpha 0 at whole ticks, and the ocean is
+/// re-warmed for each shot's time (`Renderer::live_ocean = false`).
+/// A shot at t = 0 renders the initial state.
+pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScript, dir: &Path, width: u32, height: u32, render_scale: f32) -> Result<Vec<ShotReport>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    renderer.live_ocean = false;
+    renderer.prepare_overlays(&mut game.overlays());
+    let mut player = ScriptPlayer::new(script);
+    let mut out = Vec::new();
+    let mut shoot = |renderer: &mut Renderer, game: &mut dyn Game, name: &str, t: f32| -> Result<(), String> {
+        let t0 = Instant::now();
+        let frame = game.frame(0.0, t);
+        let mut overlays = game.overlays();
+        let img = renderer.render_play_image(&frame, &mut overlays, width, height, render_scale);
+        let ms = t0.elapsed().as_secs_f32() * 1000.0;
+        let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+        let path = dir.join(format!("{safe}.png"));
+        img.save(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        eprintln!("[play] shot {} t={t:.3}s {:.0} ms", path.display(), ms);
+        out.push(ShotReport { name: name.to_string(), path, t, frame_ms: ms });
+        Ok(())
+    };
+    for e in script.events.iter().filter(|e| tick_at(e.t) == 0) {
+        if let Some(s) = &e.shot {
+            shoot(renderer, game, s, 0.0)?;
+        }
+    }
+    for n in 1..=script.ticks() {
+        let (input, shots) = player.tick(n);
+        let t = (n as f64 * TICK) as f32;
+        game.step_120hz(&input, t);
+        for s in shots {
+            shoot(renderer, game, &s, t)?;
+        }
+    }
+    Ok(out)
+}
+
+/// Frame-time benchmark of the live path: `frames` consecutive play frames
+/// (live ocean on, the game stepped 1/60 s with no input between frames),
+/// each rendered and read back so the GPU work is included. Returns
+/// (total ms, CPU encode+submit ms) per frame.
+pub fn bench(renderer: &mut Renderer, game: &mut dyn Game, t0: f32, frames: u32, width: u32, height: u32, render_scale: f32) -> Vec<(f32, f32)> {
+    renderer.live_ocean = true;
+    let mut t = t0;
+    let mut out = Vec::new();
+    for _ in 0..frames {
+        for _ in 0..2 {
+            t += TICK as f32;
+            game.step_120hz(&PlayInput::default(), t);
+        }
+        let s = Instant::now();
+        let frame = game.frame(0.0, t);
+        let mut overlays = game.overlays();
+        let _ = renderer.render_play_image(&frame, &mut overlays, width, height, render_scale);
+        out.push((s.elapsed().as_secs_f32() * 1000.0, renderer.last_play_stats.cpu_ms));
+    }
+    renderer.live_ocean = false;
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn script_parses_and_sorts() {
+        let s = PlayScript::parse(r#"[{"t":2.5,"jump":true},{"t":0.0,"mv":[0,1],"sprint":true},{"t":4,"shot":"end"}]"#).unwrap();
+        assert_eq!(s.events[0].t, 0.0);
+        assert_eq!(s.ticks(), 480);
+        assert!(PlayScript::parse(r#"[{"t":1,"bogus":1}]"#).is_err());
+        assert!(PlayScript::parse(r#"[{"t":-1}]"#).is_err());
+    }
+
+    #[test]
+    fn script_holds_and_pulses() {
+        let s = PlayScript::parse(r#"[{"t":0,"mv":[0,1],"sprint":true},{"t":1.0,"jump":true,"shot":"a"},{"t":1.5,"sprint":false,"view":0.5,"look":[0.2,0]},{"t":2,"shot":"b"}]"#).unwrap();
+        let mut p = ScriptPlayer::new(&s);
+        let mut jumps = Vec::new();
+        let mut shots = Vec::new();
+        let mut views = 0;
+        let mut look = 0.0;
+        for n in 1..=s.ticks() {
+            let (i, sh) = p.tick(n);
+            assert_eq!(i.mv, Vec2::new(0.0, 1.0));
+            assert_eq!(i.sprint, n <= 180, "tick {n}");
+            if i.jump {
+                jumps.push(n);
+            }
+            views += i.toggle_view as u32;
+            look += i.look.x;
+            for x in sh {
+                shots.push((x, n));
+            }
+        }
+        // jump at t = 1.0 holds ticks 121..=132 (0.1 s)
+        assert_eq!(jumps.first(), Some(&121));
+        assert_eq!(jumps.len(), 12);
+        assert_eq!(views, 60);
+        assert!((look - 0.2).abs() < 1e-6);
+        assert_eq!(shots, vec![("a".to_string(), 120), ("b".to_string(), 240)]);
+    }
+
+    #[test]
+    fn input_state_latches_taps() {
+        let mut s = InputState::new();
+        s.key(Key::Space, true);
+        s.key(Key::Space, false);
+        s.key(Key::W, true);
+        s.mouse_motion(10.0, -5.0);
+        let a = s.take_tick();
+        assert!(a.jump && a.mv.y == 1.0);
+        assert!(a.look.x > 0.0 && a.look.y > 0.0);
+        let b = s.take_tick();
+        assert!(!b.jump && b.mv.y == 1.0 && b.look == Vec2::ZERO);
+        // both Shifts held, one released: still sprinting
+        s.key(Key::Shift, true);
+        s.key(Key::ShiftRight, true);
+        s.key(Key::Shift, false);
+        assert!(s.take_tick().sprint);
+    }
+
+    #[test]
+    fn dynres_steps_down_and_up() {
+        let mut d = DynRes::new(16.7, 0.5, 1.0);
+        for _ in 0..200 {
+            d.update(40.0);
+        }
+        assert_eq!(d.scale, 0.5);
+        // 5 ms frames: one 5 % step per 0.6 s cooldown, 10 steps back up
+        for _ in 0..2000 {
+            d.update(5.0);
+        }
+        assert_eq!(d.scale, 1.0);
+    }
+
+    #[test]
+    fn surface_format_never_srgb_view() {
+        use wgpu::TextureFormat as F;
+        assert_eq!(pick_surface_format(&[F::Bgra8UnormSrgb]), Some((F::Bgra8UnormSrgb, F::Bgra8Unorm)));
+        assert_eq!(pick_surface_format(&[F::Rgba8Unorm, F::Bgra8UnormSrgb]), Some((F::Bgra8UnormSrgb, F::Bgra8Unorm)));
+        assert_eq!(pick_surface_format(&[F::Rgba8Unorm]), Some((F::Rgba8Unorm, F::Rgba8Unorm)));
+    }
+
+    /// GPU path end to end (heavy: builds the island and a renderer; run with
+    /// `cargo test -p foreplay-showcase -- --ignored gpu_play`): overlays are
+    /// prepared once and recorded per frame, dynamic draws stream when the
+    /// `Arc` is new every frame and cache when it persists, HUD draws.
+    #[test]
+    #[ignore]
+    fn gpu_play_frames_overlays_and_dynamic_draws() {
+        use crate::play::{DynDraw, OverlayPass, PlayFrame};
+        use bevy_math::{Mat4, Vec3};
+
+        #[derive(Default)]
+        struct Probe {
+            prepared: u32,
+            recorded: u32,
+        }
+        impl OverlayPass for Probe {
+            fn prepare(&mut self, _d: &wgpu::Device, _q: &wgpu::Queue, f: wgpu::TextureFormat) {
+                assert_eq!(f, crate::render::HDR);
+                self.prepared += 1;
+            }
+            fn record(&mut self, _d: &wgpu::Device, _q: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, hdr: &wgpu::TextureView, _depth: &wgpu::TextureView, vp: Mat4, _c: Vec3, _t: f32) {
+                assert!(vp.is_finite());
+                // an empty load/store pass proves the HDR view is a valid attachment here
+                let _ = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("probe"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: hdr, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })],
+                    ..Default::default()
+                });
+                self.recorded += 1;
+            }
+        }
+        struct G {
+            inner: crate::play::game::IslandGame,
+            probe: Probe,
+            fresh_every_frame: bool,
+        }
+        impl Game for G {
+            fn step_120hz(&mut self, i: &PlayInput, t: f32) {
+                self.inner.step_120hz(i, t)
+            }
+            fn frame(&mut self, a: f32, t: f32) -> PlayFrame {
+                let mut f = self.inner.frame(a, t);
+                if self.fresh_every_frame {
+                    // a "vehicle" whose mesh is rebuilt every frame
+                    let m = crate::play::game::capsule_body();
+                    f.draws.push(DynDraw { mesh: Arc::new(m), model: Mat4::from_translation(f.view.target) });
+                }
+                f
+            }
+            fn overlays(&mut self) -> Vec<&mut dyn OverlayPass> {
+                vec![&mut self.probe]
+            }
+        }
+        let scene = Arc::new(Scene::build());
+        let mut r = Renderer::new(&scene).expect("renderer");
+        let mut g = G { inner: crate::play::game::IslandGame::new(scene.clone(), "plaza"), probe: Probe::default(), fresh_every_frame: true };
+        let script = PlayScript::parse(r#"[{"t":0,"mv":[0,1],"shot":"a"},{"t":0.05,"shot":"b"},{"t":0.1,"shot":"c"}]"#).unwrap();
+        let dir = std::env::temp_dir().join("fb_gpu_play_test");
+        let shots = run_script(&mut r, &mut g, &script, &dir, 160, 90, 1.0).unwrap();
+        assert_eq!(shots.len(), 3);
+        assert_eq!(g.probe.prepared, 1);
+        assert_eq!(g.probe.recorded, 3);
+        // body Arc persists (cached from the 2nd frame); the fresh mesh always streams
+        let s = r.last_play_stats;
+        assert_eq!(s.draws, 2);
+        assert_eq!(s.streamed_vertices as usize, crate::play::game::capsule_body().vertices.len());
+        let img = image::open(&shots[2].path).unwrap().to_rgba8();
+        assert!(img.pixels().any(|p| p[0] > 200 && p[1] > 200 && p[2] > 200), "HUD text missing");
+    }
+}

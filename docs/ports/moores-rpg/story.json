@@ -1,0 +1,23 @@
+{
+  "counts": {
+    "fruit_per_map": 75,
+    "loose_per_map": 2,
+    "objectives": 7,
+    "quests": 2,
+    "speakers": 3,
+    "tiers": 2,
+    "trees_per_map": 5,
+    "variants": 2
+  },
+  "files": {
+    "story-mh.json": {
+      "bytes": 3681,
+      "sha256": "ab7bd531af64f0eb33fe1d841f43f2baadf48dc72f5257484463f49de18a2dd9"
+    },
+    "story.json": {
+      "bytes": 3681,
+      "sha256": "f37a9f5d0b1d01a182890ea03773e9ac053c7f328f6ee9d517db504c2ae4793d"
+    }
+  },
+  "schema": "foreplay.moore_story/1"
+}

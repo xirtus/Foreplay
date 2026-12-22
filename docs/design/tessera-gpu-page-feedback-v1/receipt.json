@@ -1,0 +1,151 @@
+{
+  "schema": "tessera-gpu-page-feedback-v1",
+  "date": "2026-12-22",
+  "board_item": "Wave J G3q tessera-gpu-page-feedback-v1",
+  "mode": "ENGINE R&D, Track X convergence (not Track H parity)",
+  "command": "cargo run --release -p foreplay-render --example tessera_gpu_page_feedback -- --out <dir> --stacks 48 --slices 64 --width 640 --height 360 --clusters-per-page 8 --initial-pages 2 --max-loads-per-frame 2 --slots 0 --warmup-frames 1 --max-frames 16",
+  "adapter": {"name": "Apple M5", "backend": "Metal", "device_type": "IntegratedGpu", "driver": "", "driver_info": "", "is_hardware_accelerated_report": true, "summary": "Apple M5 (Metal) - Driver:  [IntegratedGpu]"},
+  "mesh": {"kind": "deterministic procedural displaced UV-sphere (closed; same generator as G3e/G3i/G3k)", "stacks": 48, "slices": 64, "triangles": 6016, "vertices": 3185, "mesh_build_ms": 22.213, "lod_count": 4, "lod_cluster_counts": [47, 24, 22, 21], "lod_triangle_counts": [6016, 3036, 2762, 2660], "total_clusters": 114, "mesh_radius": 5.7649},
+  "dag": {"valid": true, "cluster_count": 114, "edge_count": 93, "root_count": 21, "leaf_count": 47, "nodes_by_lod": [47, 24, 22, 21], "roots_by_lod": [0, 0, 0, 21], "leaves_by_lod": [47, 0, 0, 0], "build_diagnostics": {"groups_attempted": 60, "groups_simplified": 5, "pair_fallback_groups": 18, "pair_fallbacks_simplified": 12, "pass_through_parents": 50, "parent_links": 93}},
+  "identity_pool": {"kind": "TesseraDagVisBufSelection::from_dag_selection_with_options over ALL DAG clusters; pool cluster index == DAG cluster index (asserted)", "headers": 114, "work_items": 114, "index_count": 43422, "bridge_ms": 1.939, "codec_profile": "HighPrecision16B", "global_grid_snap_exponent": -12, "compressed_bytes": 242592, "uncompressed_bytes": 749256},
+  "page_table": {"page_count": 15, "clusters_per_page": 8, "cluster_count": 114, "payload_bytes_total": 243552, "payload_bytes_max": 18092, "slot_budget_slots": 11, "working_set_slots": 11, "working_set_pages": [0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13], "file_bytes": 243552},
+  "gpu_cull": {"culler": "NaniteClusterHierarchyCullerGpu (cs_hierarchy_cull_clusters, top-down level-synchronous GPU traversal)", "selected_clusters": 40, "selected_triangles": 5120, "selected_by_lod": [31, 2, 0, 7], "nodes_visited": 90, "cull_overflow": 0, "cull_flags": 7, "selected_pages": [0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13], "topology_upload_only": true},
+  "gpu_page_miss_pass": {"kernel": "cs_page_miss_requests", "workgroup_size": 64, "workgroups": 2, "selected_capacity": 114, "page_count": 15, "max_requests": 15, "request_buffer_bytes": 60, "reads": ["hierarchy visible_draws (GpuVisibleClusterDraw[])", "hierarchy cull_state[0] (GPU selected count)", "cluster_to_page map", "residency bitset (uploaded from HostPageResidency::residency_bitset)"], "host_writes_per_dispatch": ["residency bitset", "uniform block", "zero request counter", "zero dedup seen bitset"], "host_writes_page_ids": false, "request_dedup": "atomicOr on seen bitset, atomicAdd on request counter", "request_order": "GPU atomic order (host sorts for hashing / service)"},
+  "initial_residency": {"kind": "host bootstrap only (before the first GPU frame)", "slot_budget": 11, "initial_pages_loaded_by_host": [5, 4], "initial_resident_pages": [4, 5], "used_vram_bytes": 36184, "budget_vram_bytes": 199012},
+  "all_resident_reference": {
+    "kind": "identity packed pool + GPU-cull-selected identity work items; no page round-trip",
+    "selected_clusters": 40, "work_item_count": 40, "covered_pixels": 65244, "total_pixels": 230400, "covered_fraction": 0.283177, "interior_holes": 0,
+    "digests": {"rgba8": "0x3831a5ce0dd0d78d", "depth_bits": "0x9166cd08b86778dd", "payloads": "0x5638b2e67fcc3cbe", "work_item_indices": "0x2bdf0eef4340532d"},
+    "dispatch": {"clear": [3600, 1, 1], "raster": [40, 1, 1], "finalize": [1, 1, 1], "shade": [80, 45, 1], "composite_vertices": 3, "composite_instances": 1},
+    "page_pixel_ownership": [0, 0, 0, 15679, 19683, 24619, 0, 0, 0, 0, 0, 0, 1304, 3959, 0], "render_build_ms": 499.388, "png": "reference_all_resident.png"
+  },
+  "gpu_feedback_frames": [
+    {
+      "frame": 0, "phase": "initial_load",
+      "resident_pages_before": [4, 5], "residency_bitset_words": [48],
+      "cull_selected": 40, "cull_selected_triangles": 5120, "cull_nodes_visited": 90, "cull_overflow": 0,
+      "gpu_request_count": 9, "gpu_request_overflow": 0, "gpu_request_invalid_clusters": 0, "gpu_request_selected_examined": 40,
+      "gpu_request_raw_list": [11, 12, 13, 6, 7, 0, 1, 2, 3], "gpu_request_sorted_pages": [0, 1, 2, 3, 6, 7, 11, 12, 13], "gpu_request_list_digest": "0x964df58115e1545e",
+      "gpu_miss_matches_host_derivation": true, "host_verification_misses": [0, 1, 2, 3, 6, 7, 11, 12, 13],
+      "work_items_rendered": 13, "covered_pixels": 44302, "missing_vs_reference": 20942, "extra_vs_reference": 0, "rgba_changed_vs_reference": 20942, "interior_holes": 0, "reference_interior_holes": 0, "matched_reference": false,
+      "digests": {"rgba8": "0x0fda1733a816d25f", "depth_bits": "0xd609337b59998260", "payloads": "0x80999ec209d82461", "work_item_indices": "0x3038c20598850976"}, "render_build_ms": 431.797,
+      "service_receipt": {"faults_received": 9, "unique_fault_pages": 9, "pages_requested": 9, "pages_loaded": 2, "pages_reloaded": 0, "pages_already_resident": 0, "pages_evicted": 0, "payload_bytes_read": 32336, "payload_bytes_evicted": 0, "hash_checks_passed": 2, "deferred_fault_pages": 7, "used_vram_bytes": 72368, "budget_vram_bytes": 199012, "resident_page_count": 4},
+      "resident_pages_after": [0, 1, 4, 5], "png": "frame_initial_subset.png"
+    },
+    {
+      "frame": 1, "phase": "initial_load",
+      "resident_pages_before": [0, 1, 4, 5], "residency_bitset_words": [51],
+      "cull_selected": 40, "cull_selected_triangles": 5120, "cull_nodes_visited": 90, "cull_overflow": 0,
+      "gpu_request_count": 7, "gpu_request_overflow": 0, "gpu_request_invalid_clusters": 0, "gpu_request_selected_examined": 40,
+      "gpu_request_raw_list": [2, 11, 12, 13, 6, 7, 3], "gpu_request_sorted_pages": [2, 3, 6, 7, 11, 12, 13], "gpu_request_list_digest": "0xc55ea11a538a2bbf",
+      "gpu_miss_matches_host_derivation": true, "host_verification_misses": [2, 3, 6, 7, 11, 12, 13],
+      "work_items_rendered": 20, "covered_pixels": 44302, "missing_vs_reference": 20942, "extra_vs_reference": 0, "rgba_changed_vs_reference": 20942, "interior_holes": 0, "reference_interior_holes": 0, "matched_reference": false,
+      "digests": {"rgba8": "0x0fda1733a816d25f", "depth_bits": "0xd609337b59998260", "payloads": "0xa13816bb5b97edd4", "work_item_indices": "0x57f26b0472248e40"}, "render_build_ms": 464.642,
+      "service_receipt": {"faults_received": 7, "unique_fault_pages": 7, "pages_requested": 0, "pages_loaded": 2, "pages_reloaded": 0, "pages_already_resident": 0, "pages_evicted": 0, "payload_bytes_read": 32336, "payload_bytes_evicted": 0, "hash_checks_passed": 2, "deferred_fault_pages": 5, "used_vram_bytes": 108552, "budget_vram_bytes": 199012, "resident_page_count": 6},
+      "resident_pages_after": [0, 1, 2, 3, 4, 5], "png": null
+    },
+    {
+      "frame": 2, "phase": "initial_load",
+      "resident_pages_before": [0, 1, 2, 3, 4, 5], "residency_bitset_words": [63],
+      "cull_selected": 40, "cull_selected_triangles": 5120, "cull_nodes_visited": 90, "cull_overflow": 0,
+      "gpu_request_count": 5, "gpu_request_overflow": 0, "gpu_request_invalid_clusters": 0, "gpu_request_selected_examined": 40,
+      "gpu_request_raw_list": [11, 12, 13, 6, 7], "gpu_request_sorted_pages": [6, 7, 11, 12, 13], "gpu_request_list_digest": "0x6f1550d40fe5401e",
+      "gpu_miss_matches_host_derivation": true, "host_verification_misses": [6, 7, 11, 12, 13],
+      "work_items_rendered": 31, "covered_pixels": 59982, "missing_vs_reference": 5262, "extra_vs_reference": 0, "rgba_changed_vs_reference": 5263, "interior_holes": 5, "reference_interior_holes": 0, "matched_reference": false,
+      "digests": {"rgba8": "0xd8db4c38425fbd73", "depth_bits": "0x24eb4d33ab2f08ed", "payloads": "0x54d9fd5bb6c168d5", "work_item_indices": "0xe4830c516192bbf4"}, "render_build_ms": 518.262,
+      "service_receipt": {"faults_received": 5, "unique_fault_pages": 5, "pages_requested": 0, "pages_loaded": 2, "pages_reloaded": 0, "pages_already_resident": 0, "pages_evicted": 0, "payload_bytes_read": 34784, "payload_bytes_evicted": 0, "hash_checks_passed": 2, "deferred_fault_pages": 3, "used_vram_bytes": 144736, "budget_vram_bytes": 199012, "resident_page_count": 8},
+      "resident_pages_after": [0, 1, 2, 3, 4, 5, 6, 7], "png": null
+    },
+    {
+      "frame": 3, "phase": "initial_load",
+      "resident_pages_before": [0, 1, 2, 3, 4, 5, 6, 7], "residency_bitset_words": [255],
+      "cull_selected": 40, "cull_selected_triangles": 5120, "cull_nodes_visited": 90, "cull_overflow": 0,
+      "gpu_request_count": 3, "gpu_request_overflow": 0, "gpu_request_invalid_clusters": 0, "gpu_request_selected_examined": 40,
+      "gpu_request_raw_list": [11, 12, 13], "gpu_request_sorted_pages": [11, 12, 13], "gpu_request_list_digest": "0x9fc0b97d2bd37c9f",
+      "gpu_miss_matches_host_derivation": true, "host_verification_misses": [11, 12, 13],
+      "work_items_rendered": 33, "covered_pixels": 59982, "missing_vs_reference": 5262, "extra_vs_reference": 0, "rgba_changed_vs_reference": 5263, "interior_holes": 5, "reference_interior_holes": 0, "matched_reference": false,
+      "digests": {"rgba8": "0xd8db4c38425fbd73", "depth_bits": "0x24eb4d33ab2f08ed", "payloads": "0x54d9fd5bb6c168d5", "work_item_indices": "0xe4830c516192bbf4"}, "render_build_ms": 608.682,
+      "service_receipt": {"faults_received": 3, "unique_fault_pages": 3, "pages_requested": 0, "pages_loaded": 2, "pages_reloaded": 0, "pages_already_resident": 0, "pages_evicted": 0, "payload_bytes_read": 35132, "payload_bytes_evicted": 0, "hash_checks_passed": 2, "deferred_fault_pages": 1, "used_vram_bytes": 180920, "budget_vram_bytes": 199012, "resident_page_count": 10},
+      "resident_pages_after": [0, 1, 2, 3, 4, 5, 6, 7, 11, 12], "png": null
+    },
+    {
+      "frame": 4, "phase": "initial_load",
+      "resident_pages_before": [0, 1, 2, 3, 4, 5, 6, 7, 11, 12], "residency_bitset_words": [6399],
+      "cull_selected": 40, "cull_selected_triangles": 5120, "cull_nodes_visited": 90, "cull_overflow": 0,
+      "gpu_request_count": 1, "gpu_request_overflow": 0, "gpu_request_invalid_clusters": 0, "gpu_request_selected_examined": 40,
+      "gpu_request_raw_list": [13], "gpu_request_sorted_pages": [13], "gpu_request_list_digest": "0x2d157a98a06f49a8",
+      "gpu_miss_matches_host_derivation": true, "host_verification_misses": [13],
+      "work_items_rendered": 38, "covered_pixels": 61285, "missing_vs_reference": 3959, "extra_vs_reference": 0, "rgba_changed_vs_reference": 3959, "interior_holes": 0, "reference_interior_holes": 0, "matched_reference": false,
+      "digests": {"rgba8": "0x190f10404899066b", "depth_bits": "0x2c71a2afe3753087", "payloads": "0xb382034546d1de83", "work_item_indices": "0xcdae3222ed02882f"}, "render_build_ms": 400.666,
+      "service_receipt": {"faults_received": 1, "unique_fault_pages": 1, "pages_requested": 0, "pages_loaded": 1, "pages_reloaded": 0, "pages_already_resident": 0, "pages_evicted": 0, "payload_bytes_read": 17904, "payload_bytes_evicted": 0, "hash_checks_passed": 1, "deferred_fault_pages": 0, "used_vram_bytes": 199012, "budget_vram_bytes": 199012, "resident_page_count": 11},
+      "resident_pages_after": [0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13], "png": null
+    },
+    {
+      "frame": 5, "phase": "initial_load",
+      "resident_pages_before": [0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13], "residency_bitset_words": [14591],
+      "cull_selected": 40, "cull_selected_triangles": 5120, "cull_nodes_visited": 90, "cull_overflow": 0,
+      "gpu_request_count": 0, "gpu_request_overflow": 0, "gpu_request_invalid_clusters": 0, "gpu_request_selected_examined": 40,
+      "gpu_request_raw_list": [], "gpu_request_sorted_pages": [], "gpu_request_list_digest": "0xcbf29ce484222325",
+      "gpu_miss_matches_host_derivation": true, "host_verification_misses": [],
+      "work_items_rendered": 40, "covered_pixels": 65244, "missing_vs_reference": 0, "extra_vs_reference": 0, "rgba_changed_vs_reference": 0, "interior_holes": 0, "reference_interior_holes": 0, "matched_reference": true,
+      "digests": {"rgba8": "0x3831a5ce0dd0d78d", "depth_bits": "0x9166cd08b86778dd", "payloads": "0x5638b2e67fcc3cbe", "work_item_indices": "0x2bdf0eef4340532d"}, "render_build_ms": 523.351,
+      "service_receipt": {"faults_received": 0, "unique_fault_pages": 0, "pages_requested": 0, "pages_loaded": 0, "pages_reloaded": 0, "pages_already_resident": 0, "pages_evicted": 0, "payload_bytes_read": 0, "payload_bytes_evicted": 0, "hash_checks_passed": 0, "deferred_fault_pages": 0, "used_vram_bytes": 199012, "budget_vram_bytes": 199012, "resident_page_count": 11},
+      "resident_pages_after": [0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13], "png": "frame_converged.png"
+    },
+    {
+      "frame": 6, "phase": "reload_after_evict",
+      "resident_pages_before": [0, 1, 2, 3, 4, 6, 7, 11, 12, 13], "residency_bitset_words": [14559],
+      "cull_selected": 40, "cull_selected_triangles": 5120, "cull_nodes_visited": 90, "cull_overflow": 0,
+      "gpu_request_count": 1, "gpu_request_overflow": 0, "gpu_request_invalid_clusters": 0, "gpu_request_selected_examined": 40,
+      "gpu_request_raw_list": [5], "gpu_request_sorted_pages": [5], "gpu_request_list_digest": "0x2d401a55eec16520",
+      "gpu_miss_matches_host_derivation": true, "host_verification_misses": [5],
+      "work_items_rendered": 34, "covered_pixels": 40625, "missing_vs_reference": 24619, "extra_vs_reference": 0, "rgba_changed_vs_reference": 24619, "interior_holes": 0, "reference_interior_holes": 0, "matched_reference": false,
+      "digests": {"rgba8": "0x75c79f0cc3941d2a", "depth_bits": "0x8728f3ba7e6bb0db", "payloads": "0x0445349d06cc8c27", "work_item_indices": "0x54e84efb4f155234"}, "render_build_ms": 465.541,
+      "service_receipt": {"faults_received": 1, "unique_fault_pages": 1, "pages_requested": 1, "pages_loaded": 1, "pages_reloaded": 1, "pages_already_resident": 0, "pages_evicted": 0, "payload_bytes_read": 17040, "payload_bytes_evicted": 0, "hash_checks_passed": 1, "deferred_fault_pages": 0, "used_vram_bytes": 199012, "budget_vram_bytes": 199012, "resident_page_count": 11},
+      "resident_pages_after": [0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13], "png": "frame_after_evict.png"
+    },
+    {
+      "frame": 7, "phase": "reload_after_evict",
+      "resident_pages_before": [0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13], "residency_bitset_words": [14591],
+      "cull_selected": 40, "cull_selected_triangles": 5120, "cull_nodes_visited": 90, "cull_overflow": 0,
+      "gpu_request_count": 0, "gpu_request_overflow": 0, "gpu_request_invalid_clusters": 0, "gpu_request_selected_examined": 40,
+      "gpu_request_raw_list": [], "gpu_request_sorted_pages": [], "gpu_request_list_digest": "0xcbf29ce484222325",
+      "gpu_miss_matches_host_derivation": true, "host_verification_misses": [],
+      "work_items_rendered": 40, "covered_pixels": 65244, "missing_vs_reference": 0, "extra_vs_reference": 0, "rgba_changed_vs_reference": 0, "interior_holes": 0, "reference_interior_holes": 0, "matched_reference": true,
+      "digests": {"rgba8": "0x3831a5ce0dd0d78d", "depth_bits": "0x9166cd08b86778dd", "payloads": "0x5638b2e67fcc3cbe", "work_item_indices": "0x2bdf0eef4340532d"}, "render_build_ms": 415.555,
+      "service_receipt": {"faults_received": 0, "unique_fault_pages": 0, "pages_requested": 0, "pages_loaded": 0, "pages_reloaded": 0, "pages_already_resident": 0, "pages_evicted": 0, "payload_bytes_read": 0, "payload_bytes_evicted": 0, "hash_checks_passed": 0, "deferred_fault_pages": 0, "used_vram_bytes": 199012, "budget_vram_bytes": 199012, "resident_page_count": 11},
+      "resident_pages_after": [0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13], "png": "frame_after_reload.png"
+    }
+  ],
+  "convergence": {"converged": true, "frame": 5, "frames_to_convergence": 6, "frames_considered": 8, "total_gpu_requested_pages": 25, "total_pages_loaded": 9, "total_payload_bytes_read": 152492, "total_pages_evicted": 0, "first_missing_page": 0, "initial_covered_pixels": 44302, "final_covered_pixels": 65244, "final_digest_equal_reference": true},
+  "reload_after_evict": {
+    "evicted_page": 5, "evicted_page_owned_reference_pixels": 24619, "evict_frame": 6,
+    "evict_frame_gpu_request_pages": [5], "evict_frame_covered_pixels": 40625, "evict_frame_missing_vs_reference": 24619, "evict_frame_interior_holes": 0,
+    "evict_frame_service_receipt": {"faults_received": 1, "unique_fault_pages": 1, "pages_requested": 1, "pages_loaded": 1, "pages_reloaded": 1, "pages_already_resident": 0, "pages_evicted": 0, "payload_bytes_read": 17040, "payload_bytes_evicted": 0, "hash_checks_passed": 1, "deferred_fault_pages": 0, "used_vram_bytes": 199012, "budget_vram_bytes": 199012, "resident_page_count": 11},
+    "reload_frame": 7, "reload_frame_gpu_request_count": 0, "reload_frame_covered_pixels": 65244, "reload_frame_matches_reference": true, "reload_frame_digests": {"rgba8": "0x3831a5ce0dd0d78d", "depth_bits": "0x9166cd08b86778dd", "payloads": "0x5638b2e67fcc3cbe", "work_item_indices": "0x2bdf0eef4340532d"}
+  },
+  "negative_controls": {"all_resident_bitset_gpu_requests": 0, "all_zero_bitset_gpu_requests": 11, "all_zero_bitset_matches_selected_pages": true, "all_zero_bitset_pages": [0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13]},
+  "final_residency": {"resident_pages": [0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13], "resident_page_count": 11, "used_vram_bytes": 199012, "budget_vram_bytes": 199012, "cumulative_payload_bytes_read": 202428, "cumulative_payload_bytes_evicted": 17040, "cumulative_pages_loaded": 12, "cumulative_pages_reloaded": 1, "cumulative_pages_evicted": 1, "cumulative_hash_checks_passed": 12, "final_upload_resident_pages": [5, 4, 0, 1, 2, 3, 6, 7, 11, 12, 13]},
+  "verification": {
+    "gpu_request_list_matches_host_derivation_every_frame": true,
+    "gpu_request_list_nonempty_on_initial_frames": true,
+    "initial_frame_has_visible_holes": true,
+    "initial_frame_matches_reference": false,
+    "converged_frame_bit_identical_to_reference": true,
+    "evict_frame_has_visible_holes_and_gpu_request": true,
+    "reload_frame_bit_identical_to_reference": true,
+    "request_buffer_written_by_gpu_only": true,
+    "host_writes_page_ids_to_request_buffer": false,
+    "all_resident_bitset_produces_zero_requests": true,
+    "all_zero_bitset_produces_exactly_selected_pages": true
+  },
+  "limitations": [
+    "GPU page-miss kernel is a new standalone compute pass (cs_page_miss_requests) in nanite_cluster_pages.rs; it reads the hierarchy culler's visible_draws/state buffers, but the hierarchy culler itself is unchanged and still culls every DAG node regardless of page residency (no residency-filtered LOD fallback inside the cull).",
+    "The host still controls the loop: it reads back the GPU request buffer (verification + necessary control), sorts the page ids, and calls the synchronous HostPageResidency::service_page_faults which reads page bytes from a local file. There is no async I/O worker or persistent wgpu slot ring; each frame builds a fresh HardwareCompressedVisBufRenderer over the rebuilt resident upload pool.",
+    "The request list order is GPU atomic order (not portable); receipts record both the raw list and a host-sorted deterministic list. Request priority is a host load policy (lower page id first), not a GPU visibility rank.",
+    "The GPU only sees a residency bitset uploaded from the host page table; eviction is a host action (an explicit evict_page after convergence, plus the LRU path inside HostPageResidency). There is no GPU-side allocator/defragmentation or GPU-driven eviction.",
+    "One static camera and one instance; the cull selection is computed once for the reference and is identical every frame (the GPU re-runs the cull each frame). No mixed-LOD sweep, no Hi-Z occlusion, no timing claim.",
+    "The slot budget defaults to the working set (pages owning the selected cut) so the loop can converge without thrash; a smaller --slots may evict and keep faulting. All timings in the receipt are host wall-clock around setup/readback, not steady-state GPU frame time.",
+    "Only one adapter/backend (this host's Metal device) is exercised; no production/editor/main-view integration, no cooked-package or network streaming, no claim about T-05 closure."
+  ]
+}

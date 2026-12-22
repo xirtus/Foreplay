@@ -4,8 +4,8 @@
 //! 3D point-cloud support mapping & GJK simplex intersection (`ConvexHullCollider3D`),
 //! and articulated 6-body skater bail ragdoll simulation with ground/trimesh restitution (`RagdollRig3D`).
 
-use bevy_math::{Mat4, Vec3};
 use crate::RayHit3D;
+use bevy_math::{Mat4, Vec3};
 
 /// Contact manifold emitted during 3D narrow-phase mesh/sphere collision.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -211,9 +211,21 @@ impl TriMeshCollider3D {
 
         let ray_dir = dir.normalize_or_zero();
         let inv_dir = Vec3::new(
-            if ray_dir.x.abs() > 1e-8 { 1.0 / ray_dir.x } else { 1e8 },
-            if ray_dir.y.abs() > 1e-8 { 1.0 / ray_dir.y } else { 1e8 },
-            if ray_dir.z.abs() > 1e-8 { 1.0 / ray_dir.z } else { 1e8 },
+            if ray_dir.x.abs() > 1e-8 {
+                1.0 / ray_dir.x
+            } else {
+                1e8
+            },
+            if ray_dir.y.abs() > 1e-8 {
+                1.0 / ray_dir.y
+            } else {
+                1e8
+            },
+            if ray_dir.z.abs() > 1e-8 {
+                1.0 / ray_dir.z
+            } else {
+                1e8
+            },
         );
 
         let mut stack = [0_usize; 64];
@@ -243,7 +255,8 @@ impl TriMeshCollider3D {
                     let v1 = self.vertices[tri[1] as usize];
                     let v2 = self.vertices[tri[2] as usize];
 
-                    if let Some((t, normal)) = ray_triangle_intersect_bvh(origin, ray_dir, v0, v1, v2)
+                    if let Some((t, normal)) =
+                        ray_triangle_intersect_bvh(origin, ray_dir, v0, v1, v2)
                         && t < closest_dist
                     {
                         closest_dist = t;
@@ -290,9 +303,12 @@ impl TriMeshCollider3D {
             let node = &self.nodes[node_idx];
 
             // AABB vs AABB overlap check
-            if node.aabb_max.x < sphere_min.x || node.aabb_min.x > sphere_max.x
-                || node.aabb_max.y < sphere_min.y || node.aabb_min.y > sphere_max.y
-                || node.aabb_max.z < sphere_min.z || node.aabb_min.z > sphere_max.z
+            if node.aabb_max.x < sphere_min.x
+                || node.aabb_min.x > sphere_max.x
+                || node.aabb_max.y < sphere_min.y
+                || node.aabb_min.y > sphere_max.y
+                || node.aabb_max.z < sphere_min.z
+                || node.aabb_min.z > sphere_max.z
             {
                 continue;
             }
@@ -318,11 +334,7 @@ impl TriMeshCollider3D {
                         if penetration > max_pen {
                             max_pen = penetration;
                             let fnorm = (b - a).cross(c - a).normalize_or_zero();
-                            let normal = if dist > 1e-5 {
-                                diff / dist
-                            } else {
-                                fnorm
-                            };
+                            let normal = if dist > 1e-5 { diff / dist } else { fnorm };
 
                             deepest_manifold = Some(ContactManifold3D {
                                 point: closest_pt,
@@ -466,13 +478,13 @@ impl ConvexHullCollider3D {
         let h = half_extents;
         let points = vec![
             Vec3::new(-h.x, -h.y, -h.z),
-            Vec3::new( h.x, -h.y, -h.z),
-            Vec3::new( h.x,  h.y, -h.z),
-            Vec3::new(-h.x,  h.y, -h.z),
-            Vec3::new(-h.x, -h.y,  h.z),
-            Vec3::new( h.x, -h.y,  h.z),
-            Vec3::new( h.x,  h.y,  h.z),
-            Vec3::new(-h.x,  h.y,  h.z),
+            Vec3::new(h.x, -h.y, -h.z),
+            Vec3::new(h.x, h.y, -h.z),
+            Vec3::new(-h.x, h.y, -h.z),
+            Vec3::new(-h.x, -h.y, h.z),
+            Vec3::new(h.x, -h.y, h.z),
+            Vec3::new(h.x, h.y, h.z),
+            Vec3::new(-h.x, h.y, h.z),
         ];
         Self { points }
     }
@@ -758,11 +770,31 @@ impl RagdollRig3D {
         ];
 
         let joints = vec![
-            RagdollJoint { bone_a: 0, bone_b: 1, rest_distance: 0.45 }, // Pelvis <-> Torso
-            RagdollJoint { bone_a: 1, bone_b: 2, rest_distance: 0.35 }, // Torso <-> Head
-            RagdollJoint { bone_a: 0, bone_b: 3, rest_distance: 0.58 }, // Pelvis <-> LeftLeg
-            RagdollJoint { bone_a: 0, bone_b: 4, rest_distance: 0.58 }, // Pelvis <-> RightLeg
-            RagdollJoint { bone_a: 1, bone_b: 5, rest_distance: 0.35 }, // Torso <-> Arms
+            RagdollJoint {
+                bone_a: 0,
+                bone_b: 1,
+                rest_distance: 0.45,
+            }, // Pelvis <-> Torso
+            RagdollJoint {
+                bone_a: 1,
+                bone_b: 2,
+                rest_distance: 0.35,
+            }, // Torso <-> Head
+            RagdollJoint {
+                bone_a: 0,
+                bone_b: 3,
+                rest_distance: 0.58,
+            }, // Pelvis <-> LeftLeg
+            RagdollJoint {
+                bone_a: 0,
+                bone_b: 4,
+                rest_distance: 0.58,
+            }, // Pelvis <-> RightLeg
+            RagdollJoint {
+                bone_a: 1,
+                bone_b: 5,
+                rest_distance: 0.35,
+            }, // Torso <-> Arms
         ];
 
         Self {
@@ -902,7 +934,12 @@ mod tests {
         let box_b = ConvexHullCollider3D::new_box(Vec3::splat(1.0));
 
         // Overlapping at origin
-        assert!(gjk_intersects(&box_a, Mat4::IDENTITY, &box_b, Mat4::IDENTITY));
+        assert!(gjk_intersects(
+            &box_a,
+            Mat4::IDENTITY,
+            &box_b,
+            Mat4::IDENTITY
+        ));
 
         // Separated along X axis
         let trans_sep = Mat4::from_translation(Vec3::new(5.0, 0.0, 0.0));
@@ -926,7 +963,12 @@ mod tests {
 
         // Ragdoll should settle on ground without blowing up or falling through Y=0
         for bone in &ragdoll.bones {
-            assert!(bone.position.y >= bone.radius - 0.05, "Bone {} fell through floor: pos={:?}", bone.id as usize, bone.position);
+            assert!(
+                bone.position.y >= bone.radius - 0.05,
+                "Bone {} fell through floor: pos={:?}",
+                bone.id as usize,
+                bone.position
+            );
             assert!(bone.position.is_finite());
             assert!(bone.velocity.is_finite());
         }

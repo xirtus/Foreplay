@@ -1,0 +1,15 @@
+RUN G0-mhpkg-absent-20261221T0808Z
+START 2026-12-21T08:07:36Z
+CMD sandbox-exec -p <deny port_mounts, mc_tina.mhpkg, Projects/persona> target/debug/deps/mhpkg_mc_tina_reference-5ac30a0ee52cf14e --nocapture
+
+running 1 test
+skipping MC Tina reference gate: local mc_tina.mhpkg is not present
+test mc_tina_reference_gate ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+real 0.01
+user 0.00
+sys 0.00
+EXIT 0
+END 2026-12-21T08:07:36Z

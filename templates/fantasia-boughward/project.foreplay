@@ -1,0 +1,49 @@
+[application]
+name = "Fantasia · The Boughward"
+main_scene = "res://boughward.fscn"
+
+[physics]
+physics_ticks_per_second = 120
+
+[display]
+window_width = 1280
+window_height = 800
+renderer = "Forward+"
+
+[input]
+move_forward = [
+  { type = "Key", keycode = "W" },
+]
+move_back = [
+  { type = "Key", keycode = "S" },
+]
+move_left = [
+  { type = "Key", keycode = "A" },
+]
+move_right = [
+  { type = "Key", keycode = "D" },
+]
+jump = [
+  { type = "Key", keycode = "Space" },
+]
+flight = [
+  { type = "Key", keycode = "F" },
+]
+boost = [
+  { type = "Key", keycode = "Shift" },
+]
+glide = [
+  { type = "Key", keycode = "Alt" },
+]
+descend = [
+  { type = "Key", keycode = "C" },
+]
+brake = [
+  { type = "Key", keycode = "Control" },
+]
+grab = [
+  { type = "Key", keycode = "T" },
+]
+recover = [
+  { type = "Key", keycode = "R" },
+]

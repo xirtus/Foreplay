@@ -175,38 +175,94 @@ impl MoanProjectStemLink {
             StemIntensityCurve {
                 stem_id: "stem_drums".into(),
                 points: vec![
-                    IntensityControlPoint { intensity: 0.0, gain: 0.0, cutoff_hz: 500.0 },
-                    IntensityControlPoint { intensity: 0.3, gain: 0.3, cutoff_hz: 4000.0 },
-                    IntensityControlPoint { intensity: 0.6, gain: 0.75, cutoff_hz: 12000.0 },
-                    IntensityControlPoint { intensity: 1.0, gain: 1.0, cutoff_hz: 20000.0 },
+                    IntensityControlPoint {
+                        intensity: 0.0,
+                        gain: 0.0,
+                        cutoff_hz: 500.0,
+                    },
+                    IntensityControlPoint {
+                        intensity: 0.3,
+                        gain: 0.3,
+                        cutoff_hz: 4000.0,
+                    },
+                    IntensityControlPoint {
+                        intensity: 0.6,
+                        gain: 0.75,
+                        cutoff_hz: 12000.0,
+                    },
+                    IntensityControlPoint {
+                        intensity: 1.0,
+                        gain: 1.0,
+                        cutoff_hz: 20000.0,
+                    },
                 ],
                 combo_gain_boost: 0.1,
             },
             StemIntensityCurve {
                 stem_id: "stem_bass".into(),
                 points: vec![
-                    IntensityControlPoint { intensity: 0.0, gain: 0.25, cutoff_hz: 800.0 },
-                    IntensityControlPoint { intensity: 0.5, gain: 0.7, cutoff_hz: 3000.0 },
-                    IntensityControlPoint { intensity: 1.0, gain: 1.0, cutoff_hz: 20000.0 },
+                    IntensityControlPoint {
+                        intensity: 0.0,
+                        gain: 0.25,
+                        cutoff_hz: 800.0,
+                    },
+                    IntensityControlPoint {
+                        intensity: 0.5,
+                        gain: 0.7,
+                        cutoff_hz: 3000.0,
+                    },
+                    IntensityControlPoint {
+                        intensity: 1.0,
+                        gain: 1.0,
+                        cutoff_hz: 20000.0,
+                    },
                 ],
                 combo_gain_boost: 0.15,
             },
             StemIntensityCurve {
                 stem_id: "stem_lead".into(),
                 points: vec![
-                    IntensityControlPoint { intensity: 0.0, gain: 0.0, cutoff_hz: 400.0 },
-                    IntensityControlPoint { intensity: 0.4, gain: 0.2, cutoff_hz: 4000.0 },
-                    IntensityControlPoint { intensity: 0.7, gain: 0.65, cutoff_hz: 10000.0 },
-                    IntensityControlPoint { intensity: 1.0, gain: 1.0, cutoff_hz: 20000.0 },
+                    IntensityControlPoint {
+                        intensity: 0.0,
+                        gain: 0.0,
+                        cutoff_hz: 400.0,
+                    },
+                    IntensityControlPoint {
+                        intensity: 0.4,
+                        gain: 0.2,
+                        cutoff_hz: 4000.0,
+                    },
+                    IntensityControlPoint {
+                        intensity: 0.7,
+                        gain: 0.65,
+                        cutoff_hz: 10000.0,
+                    },
+                    IntensityControlPoint {
+                        intensity: 1.0,
+                        gain: 1.0,
+                        cutoff_hz: 20000.0,
+                    },
                 ],
                 combo_gain_boost: 0.25,
             },
             StemIntensityCurve {
                 stem_id: "stem_foley".into(),
                 points: vec![
-                    IntensityControlPoint { intensity: 0.0, gain: 1.0, cutoff_hz: 18000.0 },
-                    IntensityControlPoint { intensity: 0.5, gain: 0.6, cutoff_hz: 12000.0 },
-                    IntensityControlPoint { intensity: 1.0, gain: 0.25, cutoff_hz: 8000.0 },
+                    IntensityControlPoint {
+                        intensity: 0.0,
+                        gain: 1.0,
+                        cutoff_hz: 18000.0,
+                    },
+                    IntensityControlPoint {
+                        intensity: 0.5,
+                        gain: 0.6,
+                        cutoff_hz: 12000.0,
+                    },
+                    IntensityControlPoint {
+                        intensity: 1.0,
+                        gain: 0.25,
+                        cutoff_hz: 8000.0,
+                    },
                 ],
                 combo_gain_boost: -0.1,
             },
@@ -254,7 +310,11 @@ impl MoanProjectStemLink {
 
             if let Some(curve) = self.intensity_curves.iter().find(|c| c.stem_id == stem.id) {
                 let (gain, cutoff) = evaluate_intensity_curve(&curve.points, clamped_intensity);
-                let combo_boost = if combo_active { curve.combo_gain_boost } else { 0.0 };
+                let combo_boost = if combo_active {
+                    curve.combo_gain_boost
+                } else {
+                    0.0
+                };
                 let final_gain = ((gain + combo_boost) * stem.base_gain).clamp(0.0, 2.0);
                 stem_gains.insert(stem.id.clone(), final_gain);
                 stem_cutoffs_hz.insert(stem.id.clone(), cutoff.clamp(20.0, 20000.0));
@@ -266,7 +326,9 @@ impl MoanProjectStemLink {
 
         // Modulate master DSP sends by gameplay intensity and combo
         let mut dsp_sends = self.dsp_bus.clone();
-        dsp_sends.drive = (dsp_sends.drive + clamped_intensity * 0.4 + if combo_active { 0.25 } else { 0.0 }).clamp(0.0, 1.0);
+        dsp_sends.drive =
+            (dsp_sends.drive + clamped_intensity * 0.4 + if combo_active { 0.25 } else { 0.0 })
+                .clamp(0.0, 1.0);
         dsp_sends.reverb = (dsp_sends.reverb + (1.0 - clamped_intensity) * 0.15).clamp(0.0, 1.0);
 
         MoanMixSnapshot {
@@ -623,14 +685,12 @@ impl SplicyCutsceneEdl {
                     key,
                     new_value: Some(val),
                     ..
-                } if *node_id == cutscene_root_id => {
-                    match (key.as_str(), val) {
-                        ("cutscene_name", IrValue::String(s)) => edl.name = s.clone(),
-                        ("duration_sec", IrValue::F64(f)) => edl.duration_sec = *f,
-                        ("frame_rate", IrValue::F64(f)) => edl.frame_rate = *f,
-                        _ => {}
-                    }
-                }
+                } if *node_id == cutscene_root_id => match (key.as_str(), val) {
+                    ("cutscene_name", IrValue::String(s)) => edl.name = s.clone(),
+                    ("duration_sec", IrValue::F64(f)) => edl.duration_sec = *f,
+                    ("frame_rate", IrValue::F64(f)) => edl.frame_rate = *f,
+                    _ => {}
+                },
                 EditorCommand::ConnectSignal { connection }
                     if connection.from_node == cutscene_root_id =>
                 {
@@ -706,7 +766,8 @@ fn interpolate_camera_keyframes(
                 k0.rotation_quat[2] * (1.0 - alpha) + q1[2] * alpha,
                 k0.rotation_quat[3] * (1.0 - alpha) + q1[3] * alpha,
             ];
-            let norm = (rot[0] * rot[0] + rot[1] * rot[1] + rot[2] * rot[2] + rot[3] * rot[3]).sqrt();
+            let norm =
+                (rot[0] * rot[0] + rot[1] * rot[1] + rot[2] * rot[2] + rot[3] * rot[3]).sqrt();
             if norm > 1e-6 {
                 rot[0] /= norm;
                 rot[1] /= norm;
@@ -721,5 +782,9 @@ fn interpolate_camera_keyframes(
         }
     }
 
-    (keyframes[0].position, keyframes[0].rotation_quat, keyframes[0].fov_degrees)
+    (
+        keyframes[0].position,
+        keyframes[0].rotation_quat,
+        keyframes[0].fov_degrees,
+    )
 }

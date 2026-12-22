@@ -1,0 +1,622 @@
+{
+  "schema": "foreplay.persona.g5-4-hair-lod-continuity/1",
+  "round": 41,
+  "status": "partial bounded fixed-pose hair-only LOD silhouette check; no G5-4 pass",
+  "fixture": {
+    "lod0": "port_mounts/persona-mc-tina-hair-round24/verify-default.png",
+    "lod1": "port_mounts/persona-mc-tina-hair-round24/lod-subdiv1.png",
+    "baseline": "port_mounts/persona-mc-tina-hair-round10/pinned-face-front-0k-baseline.png",
+    "width": 512,
+    "height": 512,
+    "pose": "neutral front single fixed pose"
+  },
+  "threshold": "per-channel RGB difference from groomless baseline > 2/255 (persona_hair_metrics)",
+  "metrics": {
+    "lod0_mask_px": 35362,
+    "lod1_mask_px": 35260,
+    "intersection_px": 34886,
+    "union_px": 35736,
+    "symmetric_difference_px": 850,
+    "iou": 0.9762144616073427,
+    "lod0_bbox": [
+      96,
+      49,
+      410,
+      431
+    ],
+    "lod1_bbox": [
+      96,
+      49,
+      409,
+      431
+    ],
+    "bbox_shift_px": [
+      0,
+      0,
+      -1,
+      0
+    ],
+    "area_ratio_lod1_over_lod0": 0.9971155477631356
+  },
+  "code": "crates/foreplay-editor/src/hair_lod_continuity.rs",
+  "test": "hair_lod_continuity::tests::mc_tina_hair_lod0_vs_lod1_fixed_pose_hair_silhouette_continuity",
+  "missing": [
+    "no multi-pose sweep",
+    "no cloth in captures / no combined hair+cloth assembled render",
+    "no hair/cloth-body intersection measurement or predeclared tolerance",
+    "front view only",
+    "no full-character silhouette continuity",
+    "no Player LOD continuity",
+    "no temporal/pose pop threshold"
+  ],
+  "g5_4": "still FAIL / not re-audited",
+  "round43_pose9": {
+    "schema": "foreplay.persona.g5-4-hair-lod-pose9/1",
+    "pose": "TurnRig head frame 9 (36-frame cycle; head yaw ~0.56 rad)",
+    "mode": "groom:9, --strand-budget 68005, --hair-look subdiv=2|1",
+    "files": {
+      "lod0": "port_mounts/persona-mc-tina-hair-round43/lod0-subdiv2-pose9.png",
+      "lod1": "port_mounts/persona-mc-tina-hair-round43/lod1-subdiv1-pose9.png",
+      "baseline": "port_mounts/persona-mc-tina-hair-round43/baseline-pose9.png"
+    },
+    "metrics": {
+      "lod0_mask_px": 22187,
+      "lod1_mask_px": 22134,
+      "intersection_px": 21941,
+      "union_px": 22380,
+      "symmetric_difference_px": 439,
+      "iou": 0.980384271671135,
+      "lod0_bbox": [
+        54,
+        43,
+        298,
+        347
+      ],
+      "lod1_bbox": [
+        54,
+        43,
+        298,
+        347
+      ],
+      "bbox_shift_px": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "area_ratio_lod1_over_lod0": 0.9976112137738316
+    },
+    "pose_change": {
+      "groomless_pose9_vs_neutral_px": 116686,
+      "neutral_hair_mask_px": 35362,
+      "pose9_hair_mask_px": 22187,
+      "pose_vs_neutral_hair_mask_iou": 0.14388789505068575,
+      "pose_vs_neutral_hair_mask_symdiff": 43071
+    },
+    "test": "hair_lod_continuity::tests::mc_tina_hair_lod0_vs_lod1_head_turn_frame9_silhouette_continuity",
+    "gaps": [
+      "single non-neutral head-turn pose only",
+      "no neck/shoulder/arm poses",
+      "hair only, no cloth",
+      "no intersections/tolerance",
+      "front view only",
+      "no Player LOD continuity",
+      "no temporal pop threshold"
+    ]
+  },
+  "round44_pose27": {
+    "pose": "TurnRig head frame 27 of 36 (yaw -0.56 rad ~ -32.1 deg, roll -0.06 rad)",
+    "files": {
+      "lod0": "port_mounts/persona-mc-tina-hair-round43/lod0-subdiv2-pose27.png",
+      "lod1": "port_mounts/persona-mc-tina-hair-round43/lod1-subdiv1-pose27.png",
+      "baseline": "port_mounts/persona-mc-tina-hair-round43/baseline-pose27.png"
+    },
+    "sha256": {
+      "lod0": "9db155ad05a6376b3f3b040a9b828381010342087f429ed4801c8955ae376841",
+      "lod1": "aff8ac336e7fb4a857c36ddbac75b40a0c68a669fb10a5c0b97f6cfbbf46911c",
+      "baseline": "a83388157a12b5a82ed7a23bbae42745e3a5d30c36595874cba7a9c13af390b8"
+    },
+    "metrics": {
+      "lod0_mask_px": 22642,
+      "lod1_mask_px": 22531,
+      "intersection_px": 22348,
+      "union_px": 22825,
+      "symmetric_difference_px": 477,
+      "iou": 0.9791018619934283,
+      "lod0_bbox": [
+        209,
+        43,
+        454,
+        345
+      ],
+      "lod1_bbox": [
+        209,
+        43,
+        453,
+        345
+      ],
+      "bbox_shift_px": [
+        0,
+        0,
+        -1,
+        0
+      ],
+      "area_ratio_lod1_over_lod0": 0.99509760621853
+    },
+    "pose_change": {
+      "groomless_pose27_vs_neutral_px": 116980,
+      "pose27_vs_pose9_baseline_px": 143209
+    },
+    "test": "hair_lod_continuity::tests::mc_tina_hair_lod0_vs_lod1_head_turn_frame27_silhouette_continuity",
+    "gaps": [
+      "only head-turn poses (3 total: neutral, pose9, pose27)",
+      "no neck/shoulder/arm poses in existing preview evaluator",
+      "no assembled hair+cloth path; hair only",
+      "no intersection or tolerance",
+      "front view only",
+      "no Player LOD continuity",
+      "no temporal pop threshold"
+    ]
+  },
+  "round44_pose_sweep_summary": {
+    "poses": [
+      "neutral",
+      "pose9",
+      "pose27",
+      "clip:neck",
+      "clip:forearm"
+    ],
+    "lod0_lod1_iou": [
+      0.9762144616073427,
+      0.980384271671135,
+      0.9791018619934283
+    ],
+    "pose9_symdiff": 439,
+    "pose27_symdiff": 477,
+    "neutral_symdiff": 850,
+    "cloth": "not feasible in bounded path",
+    "iou": [
+      0.9762144616073427,
+      0.980384271671135,
+      0.9791018619934283,
+      0.9778440671051961,
+      0.9762144616073427
+    ]
+  },
+  "round46_clip_poses": {
+    "build": "cargo build -p foreplay-editor --bin foreplay-editor EXIT 0 (Finished 6m58s), fresh binary",
+    "neck": {
+      "clip": "Persona neck check",
+      "time": 0.6,
+      "files": {
+        "lod0": "port_mounts/persona-mc-tina-hair-round46/neck-lod0-subdiv2.png",
+        "lod1": "port_mounts/persona-mc-tina-hair-round46/neck-lod1-subdiv1.png",
+        "baseline": "port_mounts/persona-mc-tina-hair-round46/neck-baseline.png"
+      },
+      "sha256": {
+        "lod0": "75427c880544defda8b99800a1449514a2857fceb682c44f2375956781e2d263",
+        "lod1": "76b4e13af14814ed7b1d674c95cf468bc3ba72445b39dc6fa8f0ecc332d4ed83",
+        "baseline": "58261eaa493e36d1ecbb86d55709b1436e929dff432b677928d291a00b957c68"
+      },
+      "mask_px": [
+        38812,
+        38763
+      ],
+      "intersection_px": 38353,
+      "union_px": 39222,
+      "symmetric_difference_px": 869,
+      "iou": 0.9778440671051961,
+      "bbox": [
+        [
+          122,
+          44,
+          445,
+          445
+        ],
+        [
+          122,
+          44,
+          445,
+          445
+        ]
+      ],
+      "bbox_shift": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "area_ratio": 0.9987375038647841,
+      "baseline_vs_neutral_px": 89576
+    },
+    "forearm": {
+      "clip": "Persona forearm check",
+      "time": 0.6,
+      "files": {
+        "lod0": "port_mounts/persona-mc-tina-hair-round46/forearm-lod0-subdiv2.png",
+        "lod1": "port_mounts/persona-mc-tina-hair-round46/forearm-lod1-subdiv1.png",
+        "baseline": "port_mounts/persona-mc-tina-hair-round46/forearm-baseline.png"
+      },
+      "sha256": {
+        "lod0": "5c505c6653180cb78d22c6460994a7cdfb15eae3b3cdd22e179705ff19121a7f",
+        "lod1": "a72e0c0d5d554616d01250f55ef7546d3a7bf2b5ef3df89323b26e29f9289c62",
+        "baseline": "b8759d6fc5242454f150777accc349ea63694933199f30b06864a6ff5618c8a0"
+      },
+      "mask_px": [
+        35362,
+        35260
+      ],
+      "intersection_px": 34886,
+      "union_px": 35736,
+      "symmetric_difference_px": 850,
+      "iou": 0.9762144616073427,
+      "bbox": [
+        [
+          96,
+          49,
+          410,
+          431
+        ],
+        [
+          96,
+          49,
+          409,
+          431
+        ]
+      ],
+      "bbox_shift": [
+        0,
+        0,
+        -1,
+        0
+      ],
+      "area_ratio": 0.9971155477631356,
+      "baseline_vs_neutral_px": 4980,
+      "lod0_vs_neutral_changed_px": 4953,
+      "note": "hair mask metrics equal neutral: forearm pose does not change hair silhouette"
+    },
+    "sweep_verified_poses": [
+      "neutral",
+      "pose9",
+      "pose27",
+      "clip:neck",
+      "clip:forearm"
+    ],
+    "gaps": [
+      "no shoulder pose",
+      "no combined hair+cloth / intersection / tolerance",
+      "front view only (no profile/three-quarter LOD capture this round)",
+      "no Player LOD continuity",
+      "no temporal pop threshold"
+    ]
+  },
+  "round47_views_clipneck": {
+    "pose": "clip:neck (Persona neck check at 0.6s)",
+    "views": {
+      "profile": {
+        "yaw_deg": 90,
+        "pitch_deg": 0,
+        "lod0_mask_px": 109426,
+        "lod1_mask_px": 109339,
+        "intersection_px": 109224,
+        "union_px": 109541,
+        "symmetric_difference_px": 317,
+        "iou": 0.9971061063893885,
+        "bbox": [
+          94,
+          69,
+          466,
+          511
+        ],
+        "bbox_shift": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "area_ratio": 0.9992049421526876,
+        "sha256": {
+          "lod0": "8ae00c2682ea52ccbaaefc7bb72d659f508ea8da2c66409ad63200a0a0c0815c",
+          "lod1": "9889233f5f5ffc7e303e3d0966e2070c588344dd38ac5ba5068958142a539f1d",
+          "baseline": "dc90948efab38225cb8f41cb7cfa37b0aef0ad4315b22fdcf1b85264672b3b20"
+        }
+      },
+      "studio": {
+        "yaw_deg": 18,
+        "pitch_deg": 4,
+        "lod0_mask_px": 87017,
+        "lod1_mask_px": 86966,
+        "intersection_px": 86835,
+        "union_px": 87148,
+        "symmetric_difference_px": 313,
+        "iou": 0.9964084086840777,
+        "bbox": [
+          95,
+          100,
+          474,
+          511
+        ],
+        "bbox_shift": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "area_ratio": 0.9994139076272452,
+        "sha256": {
+          "lod0": "21826ec133b719676f2c9ecb8e0285faf7e9c390705be99077f6aba9df21b84c",
+          "lod1": "cc107f74a8e2ac166cec875d0e070284e12b720454bde2a64b1c33c1a09a1cc3",
+          "baseline": "48cd01cbac1114833357826d49fb7ff608c5a531bdeef8ef619b509db579e1c5"
+        }
+      }
+    },
+    "cross_view_changed_px": {
+      "profile_lod0_vs_front_lod0": 123092,
+      "studio_lod0_vs_front_lod0": 109721
+    },
+    "glb_clips": [
+      {
+        "name": "Persona forearm check",
+        "channels": [
+          "lowerarm_l rotation"
+        ]
+      },
+      {
+        "name": "Persona neck check",
+        "channels": [
+          "neck_01 rotation"
+        ]
+      },
+      {
+        "name": "Persona wardrobe fit check",
+        "channels": [
+          "clavicle_l rotation",
+          "thigh_l rotation"
+        ],
+        "cli_token": "clip:wardrobe (round 48, time 0.5)"
+      }
+    ],
+    "shoulder_clip": "absent: no explicit shoulder/upperarm clip; wardrobe fit check animates clavicle_l+thigh_l but no CLI token/not rendered",
+    "notes": [
+      "no three_quarter CLI token; studio=18deg yaw/4deg pitch is the three-quarter view"
+    ]
+  },
+  "round48_clip_wardrobe": {
+    "clip": "Persona wardrobe fit check",
+    "time": 0.5,
+    "channels": [
+      "clavicle_l rotation",
+      "thigh_l rotation"
+    ],
+    "build": "cargo build -p foreplay-editor --bin foreplay-editor EXIT 0, Finished 5m03s",
+    "views": {
+      "front": {
+        "mask_px": [
+          35362,
+          35260
+        ],
+        "intersection_px": 34886,
+        "union_px": 35736,
+        "symmetric_difference_px": 850,
+        "iou": 0.9762144616073427,
+        "bbox": [
+          [
+            96,
+            49,
+            410,
+            431
+          ],
+          [
+            96,
+            49,
+            409,
+            431
+          ]
+        ],
+        "bbox_shift": [
+          0,
+          0,
+          -1,
+          0
+        ],
+        "area_ratio": 0.9971155477631356,
+        "sha256": {
+          "lod0": "5cac561b18c0bf9e7613141b0ca1b4dbba0193f40b10c308d16b1ef667b55c3e",
+          "lod1": "bbd263eceedf1eefba5b7aa95f2e9fc199af7fed63f76557ae38b3be0a1b2fa5",
+          "baseline": "594bc81590aef043494f421dec3e73eb64e0335cc51d89dc2ac44571e81dc80a"
+        }
+      },
+      "profile": {
+        "mask_px": [
+          103270,
+          103205
+        ],
+        "intersection_px": 103136,
+        "union_px": 103339,
+        "symmetric_difference_px": 203,
+        "iou": 0.9980355915965898,
+        "bbox": [
+          [
+            96,
+            80,
+            464,
+            511
+          ],
+          [
+            96,
+            80,
+            464,
+            511
+          ]
+        ],
+        "bbox_shift": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "area_ratio": 0.9993705819695943,
+        "sha256": {
+          "lod0": "4e7862b45ecd3eda7b1ccc26fdee0ceb9cc8d6f89df59f8920edcf1e3ee4d274",
+          "lod1": "a400847a83c3220c87f12ef714ef2d5915b882937dc871c1bcca58ba5600abc4",
+          "baseline": "2ed51d674e0146be938b4e6fc8ad62446fd5f631ff84d42404503b0339e8b5ed"
+        }
+      },
+      "studio": {
+        "mask_px": [
+          78553,
+          78501
+        ],
+        "intersection_px": 78305,
+        "union_px": 78749,
+        "symmetric_difference_px": 444,
+        "iou": 0.9943618331661355,
+        "bbox": [
+          [
+            75,
+            103,
+            453,
+            511
+          ],
+          [
+            75,
+            103,
+            453,
+            511
+          ]
+        ],
+        "bbox_shift": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "area_ratio": 0.9993380265553193,
+        "sha256": {
+          "lod0": "458161fadaf80cc48f9ec83640d1a9bae19a1b40f350fb033cb7483667524afa",
+          "lod1": "f4346e0a436745cb1537c11766672a0210f2fd084d695d1c7bacbbc690d6a230",
+          "baseline": "fc4a77d95ab6a18abc0601580f75006d9d5817fcf4c4bca4e8b3ef857e9800f9"
+        }
+      }
+    },
+    "front_pose_change": {
+      "lod0_vs_neutral_px": 8990,
+      "baseline_vs_neutral_px": 9014,
+      "hair_mask_metrics_equal_neutral": true
+    },
+    "gaps": [
+      "no combined hair+cloth/intersection/tolerance",
+      "no Player LOD continuity",
+      "no temporal pop threshold",
+      "shoulder-girdle pose does not change front hair silhouette"
+    ]
+  },
+  "round50_combined_assembled": {
+    "note": "all --persona-source Tina.persona.json captures included static top+shorts geometry (4-mesh assembled GLB); cloth is skinned source geometry, not simulated",
+    "front_states": {
+      "neutral": {
+        "lod0_mask_px": 35362,
+        "lod1_mask_px": 35260,
+        "intersection_px": 34886,
+        "union_px": 35736,
+        "symmetric_difference_px": 850,
+        "iou": 0.9762144616073427,
+        "bbox": [
+          [
+            96,
+            49,
+            410,
+            431
+          ],
+          [
+            96,
+            49,
+            409,
+            431
+          ]
+        ]
+      },
+      "blink": {
+        "lod0_mask_px": 35446,
+        "lod1_mask_px": 35345,
+        "intersection_px": 34958,
+        "union_px": 35833,
+        "symmetric_difference_px": 875,
+        "iou": 0.9755811681969134,
+        "bbox": [
+          [
+            96,
+            49,
+            410,
+            431
+          ],
+          [
+            96,
+            49,
+            409,
+            431
+          ]
+        ],
+        "sha": {
+          "lod1": "69f1c6ba3ac7ad60",
+          "baseline": "53fed28c287bf0b9"
+        }
+      },
+      "jaw": {
+        "lod0_mask_px": 35020,
+        "lod1_mask_px": 34882,
+        "intersection_px": 34499,
+        "union_px": 35403,
+        "symmetric_difference_px": 904,
+        "iou": 0.9744654407818546,
+        "bbox": [
+          [
+            95,
+            49,
+            408,
+            432
+          ],
+          [
+            95,
+            49,
+            408,
+            432
+          ]
+        ],
+        "sha": {
+          "lod1": "c9dd1124b7027df4",
+          "baseline": "4fae349a53e4cac2"
+        }
+      },
+      "turn": {
+        "lod0_mask_px": 22187,
+        "lod1_mask_px": 22134,
+        "intersection_px": 21941,
+        "union_px": 22380,
+        "symmetric_difference_px": 439,
+        "iou": 0.980384271671135,
+        "bbox": [
+          [
+            54,
+            43,
+            298,
+            347
+          ],
+          [
+            54,
+            43,
+            298,
+            347
+          ]
+        ]
+      }
+    },
+    "predeclared_threshold": "none",
+    "intersection_measurement": "not performed; hair-only root-removal attempt was byte-identical (preview still draws nodes) so invalid",
+    "missing": [
+      "hair/cloth intersection or tolerance",
+      "cloth simulation; cloth geometry is static/skinned only",
+      "G5-4 FAIL"
+    ]
+  }
+}

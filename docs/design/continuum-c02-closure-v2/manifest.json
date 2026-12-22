@@ -1,0 +1,253 @@
+{
+  "schema": "foreplay.continuum.c02-closure-manifest/v2",
+  "date": "2026-12-22",
+  "board_item": "Wave P G4t",
+  "generated_by": "Wave P G4t C-02 closure dossier v2 (read-only evaluation of existing receipts; no new GPU run)",
+  "base_commit": "8b6231f834ab00a6a4b08673510374f3daa7f31c",
+  "supersedes": "docs/design/continuum-c02-closure-v1/manifest.json",
+  "verdict": "NOT_CLOSED",
+  "verdict_counts": {
+    "PASS": 5,
+    "PARTIAL": 1,
+    "FAIL": 1,
+    "NOT_MEASURED": 0
+  },
+  "gate_table": "docs/design/continuum-c02-closure-v2/gates.json",
+  "gate_table_sha256": "8c991806db323ac827974ee6e2ff7f01dfe751a6cf2f3568127449cf6fc28420",
+  "files": [
+    {
+      "path": "docs/design/continuum-c02-closure-v2/README.md",
+      "bytes": 23951,
+      "sha256": "622dddd4029b94e3378d5525fb5df218069fc7a0dc44a188922adaef12f0ed5d"
+    },
+    {
+      "path": "docs/design/continuum-c02-closure-v2/gates.json",
+      "bytes": 41287,
+      "sha256": "8c991806db323ac827974ee6e2ff7f01dfe751a6cf2f3568127449cf6fc28420"
+    },
+    {
+      "path": "scripts/verify_continuum_c02_closure_v2.py",
+      "bytes": 29464,
+      "sha256": "160ac56ab2406a832fec5637a6dd1cc96e59605fbf6da58042442a0a7e10264c"
+    },
+    {
+      "path": "scripts/test_verify_continuum_c02_closure_v2.py",
+      "bytes": 3512,
+      "sha256": "2b103c03c6f5b4039b1d759e26d3b7204c0895431baf578d2e4543a09cd9451e"
+    }
+  ],
+  "evidence_files": [
+    {
+      "path": "docs/design/continuum-c02-closure-v1/gates.json",
+      "bytes": 23076,
+      "sha256": "46854dbd914ca570e4006009dabd2d8c790c8632b348b793f3049134b679a1b3"
+    },
+    {
+      "path": "docs/design/continuum-c02-closure-v1/README.md",
+      "bytes": 24165,
+      "sha256": "c5d9ca169c27b5d6b3e5092c7114b0fe5e9b4378ac2aa338a5acd6df6cfd913c"
+    },
+    {
+      "path": "docs/design/continuum-100k-runtime-v1/receipt.json",
+      "bytes": 83835,
+      "sha256": "9dd4c733c554579f40f2ca7d03bb3cac0e25db056aedbb1ff7f15d321f6db5ab"
+    },
+    {
+      "path": "docs/design/continuum-100k-runtime-v1/README.md",
+      "bytes": 18908,
+      "sha256": "c77cf7a3c3db11c8e57126be192a7357266b8941d41647f963f64337d887befd"
+    },
+    {
+      "path": "docs/design/continuum-100k-runtime-v1/manifest.json",
+      "bytes": 4569,
+      "sha256": "7d11113e48ffc5dd30f8a69aa75ab430beea00315e83b424a17933784ccc3987"
+    },
+    {
+      "path": "docs/design/continuum-gpu-timing-native-v1/receipt.json",
+      "bytes": 48135,
+      "sha256": "3cbd7f749cb2cdb46657bab1012d827abd06bf94f46ad9dac482d2a5093d36d3"
+    },
+    {
+      "path": "docs/design/continuum-gpu-timing-native-v1/README.md",
+      "bytes": 19029,
+      "sha256": "7b18d03175c044cc49c338f016e941fbcd40f09e9134d83ef719dbbaf7d1e8fb"
+    },
+    {
+      "path": "docs/design/continuum-c02-exact-timing-v1/receipt.json",
+      "bytes": 30434,
+      "sha256": "0fa250166d5eab7d7ebb010be34af7b39c6d347c816cfac0246464b04e359e17"
+    },
+    {
+      "path": "docs/design/continuum-c02-exact-timing-v1/README.md",
+      "bytes": 20285,
+      "sha256": "680936aa40f65a6ec480372490c353509e9bf760f5b06238c4c21783da18304b"
+    },
+    {
+      "path": "docs/design/continuum-c02-exact-timing-v1/manifest.json",
+      "bytes": 2707,
+      "sha256": "9481b47741d43ad2ca42001e77c97b65899fa9c40b3ef6fbfb945c1c5d85f4d5"
+    },
+    {
+      "path": "docs/design/continuum-c02-exact-timing-v1/series.json",
+      "bytes": 250547,
+      "sha256": "53977364b2ffdca1e76819230575d09b8ed5ce853bbed5ee43ae91aa83c6355f"
+    },
+    {
+      "path": "docs/design/continuum-c02-sim-optimization-v1/receipt.json",
+      "bytes": 30362,
+      "sha256": "692ba1b22687d764673bd52d0e69f46746a36e3371ce5b041b0f54f3f03557ec"
+    },
+    {
+      "path": "docs/design/continuum-c02-sim-optimization-v1/README.md",
+      "bytes": 15335,
+      "sha256": "9f9f7a2908f70ba8fc21c5ea62f2abfaf7df64d490b66c33408bf3f74cc51998"
+    },
+    {
+      "path": "docs/design/continuum-c02-sim-optimization-v1/manifest.json",
+      "bytes": 2661,
+      "sha256": "44b0d8e5ded79a7529d0c5fb3f83a170f6814bb2bd719f274e4673f644d7cb89"
+    },
+    {
+      "path": "docs/design/continuum-c02-sim-optimization-v1/series.json",
+      "bytes": 249834,
+      "sha256": "1caa51584bd9bf5601b6124e17afbb892985e2290919b6f1ed941ba5bd3a34d5"
+    },
+    {
+      "path": "docs/design/continuum-c02-sim-optimization-v1/subpass_before.json",
+      "bytes": 14628,
+      "sha256": "0edf337a01d7163e2100d54081c3c199338930af00323ae2074befddd5e48193"
+    },
+    {
+      "path": "docs/design/continuum-c02-sim-optimization-v1/subpass_after.json",
+      "bytes": 16114,
+      "sha256": "c51c2dbfed5d7ca9d6484a2db9d3853f7c784198707012d6716a44bf076a759f"
+    },
+    {
+      "path": "docs/design/continuum-c02-readback-free-v1/receipt.json",
+      "bytes": 56068,
+      "sha256": "80086d9c3e1340f66c20fd60360860d05ecfac9133791af01fa8d7304b97a8c0"
+    },
+    {
+      "path": "docs/design/continuum-c02-readback-free-v1/README.md",
+      "bytes": 18985,
+      "sha256": "ad09291c46bdb3f35e27464abe0a5e25cddcdc6c80029e4d3235a622c813026c"
+    },
+    {
+      "path": "docs/design/continuum-c02-readback-free-v1/manifest.json",
+      "bytes": 4522,
+      "sha256": "d90caf74ccd46dadc4d12cf614eec093c5e6d542edb744d34aa73d242a300271"
+    },
+    {
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/receipt.json",
+      "bytes": 145630,
+      "sha256": "b4e26ddca68b8bf7a6987413bda671d45922065570922d036d1708b46fa5adfa"
+    },
+    {
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/README.md",
+      "bytes": 22073,
+      "sha256": "407f1335f43b4574eec6680239d233c3d5774b03af4f6ff5e272ff5a9bd2cbc0"
+    },
+    {
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/manifest.json",
+      "bytes": 3686,
+      "sha256": "3a010f9ae896483a16af2df344aa38362c2d1daef7998e8f0162e02b367d2c07"
+    },
+    {
+      "path": "docs/design/continuum-scene-node-v1/receipt.json",
+      "bytes": 18867,
+      "sha256": "2bce2f00822c6d635067f16418638d7b52c409307f5008078621ea9b13f9ec7a"
+    },
+    {
+      "path": "docs/design/continuum-scene-node-v1/README.md",
+      "bytes": 15711,
+      "sha256": "66fafdfbaf2bbf6440bda83914464f5fcf195f1f9f1fdf64045ac68ff5d8be20"
+    },
+    {
+      "path": "docs/design/continuum-scene-node-v1/manifest.json",
+      "bytes": 2536,
+      "sha256": "e54d5566b35aafb8d365213c9afeab21bcb5dd8b5f3a1b9f24fe2c1c43de0b7a"
+    },
+    {
+      "path": "docs/design/continuum-scene-node-v1/continuum.ember_shell.scene_100k.fscn",
+      "bytes": 851,
+      "sha256": "f629d2aedf3baa01ca72567b92550bced48d0eb555fbd4b361646f985b8368a2"
+    },
+    {
+      "path": "docs/design/continuum-c02-release-60hz-v1/receipt.json",
+      "bytes": 26482,
+      "sha256": "1081f4586961e06c4f16b4f29efbc9532c5aaa6eaa4e3e98263c648a94afe57a"
+    },
+    {
+      "path": "docs/design/continuum-c02-release-60hz-v1/README.md",
+      "bytes": 19511,
+      "sha256": "3fbaaaf15faecbcf4fbce26a4d52f5b26a58f1b0e68efc7ee951431593392b6b"
+    },
+    {
+      "path": "docs/design/continuum-c02-release-60hz-v1/manifest.json",
+      "bytes": 2928,
+      "sha256": "4d1d6619862e5c5fdc7e2c60269493ac3388cf66d00e3a759368b06f12aa85a4"
+    },
+    {
+      "path": "docs/design/continuum-c02-release-60hz-v1/series.json",
+      "bytes": 781162,
+      "sha256": "daa247882cc2e150418fce5e988ccc34032a8cb7f3647c06937bc51c99806071"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt.json",
+      "bytes": 42220,
+      "sha256": "941befae9b76662b779c907986b31172b2ec747f28734467915221ee06c2ea6b"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/README.md",
+      "bytes": 16552,
+      "sha256": "8849871df1a1a1b8a1407610854734eb4d08872cd6030ba1edaaa90c7523f37f"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/manifest.json",
+      "bytes": 4027,
+      "sha256": "09369cf724535c727ec48abd3cd79e5c2711ca2730f173bab69c77c040362902"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-a.json",
+      "bytes": 33613,
+      "sha256": "5bb1eae0cdde495e60d3b1d3b05755e43f01a838976937630914c3ff191e5838"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-b.json",
+      "bytes": 41777,
+      "sha256": "fa46dab674b748a7cb0dde10726680646682cb3ea3d9711a5442a5efdeb6c9d3"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-c.json",
+      "bytes": 41854,
+      "sha256": "ac4a6a12150c6c27bc8f61b4279f07941833aa2bea101132a939306b92221d65"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/series.json",
+      "bytes": 3632160,
+      "sha256": "32140c24420cc2d8cb9ac30b7911bf53401f5a8478593ca0bcb034d73aa60399"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/series-repeat-a.json",
+      "bytes": 3631070,
+      "sha256": "e1572198e61784c95ac986a6bc2378f9814a7cd65adb5b816f8be562e945ce2b"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/series-repeat-b.json",
+      "bytes": 3634332,
+      "sha256": "8d9143b68a691d10c123a665ed24543f4335c7f9c4b38bd92b398bafe652e7d3"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/series-repeat-c.json",
+      "bytes": 3634073,
+      "sha256": "aa6d53cab1e650fc698d0e45c1dec013b3652ce5a753bf80ab8a1872fc1e6414"
+    }
+  ],
+  "verification": {
+    "command": "python3 scripts/verify_continuum_c02_closure_v2.py",
+    "tests": "cd scripts && python3 -m unittest test_verify_continuum_c02_closure_v2 -v",
+    "result": "gate-table verification OK; 5/5 tests pass",
+    "gpu_run_performed": false
+  },
+  "note": "No scorecard row, receipt, feature code, closure board entry or v1 file was modified by this dossier. C-02 is NOT CLOSED: 5 PASS / 1 PARTIAL / 1 FAIL; G2 (60 Hz) is the FAIL, G1 (scene path) is the PARTIAL; see gates.json and README.md."
+}

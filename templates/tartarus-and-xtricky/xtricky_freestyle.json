@@ -1,0 +1,67 @@
+{
+  "schema_version": "1.0.0",
+  "template_id": "xtricky-freestyle",
+  "source_audit": "docs/ports/j3games-flagships/01_feature_audit.md",
+  "simulation": {
+    "fixed_step_hz": 120.0,
+    "gravity_mps2": -9.81,
+    "season_mode": "Winter",
+    "rollback_enabled": true
+  },
+  "alpine_physics": {
+    "preload_jump_velocity_mps": [3.0, 5.0],
+    "landing_strain_absorption_rate": 2.8,
+    "bail_impact_threshold_mps": 14.5,
+    "inertialize_blend_secs": 0.14,
+    "surfaces": {
+      "Powder": { "friction": 0.14, "edge_bite": 0.72, "rut_depth_m": 0.18 },
+      "PackedSnow": { "friction": 0.07, "edge_bite": 0.92, "rut_depth_m": 0.05 },
+      "Ice": { "friction": 0.025, "edge_bite": 0.42, "rut_depth_m": 0.0 },
+      "SummerDirt": { "friction": 0.22, "edge_bite": 0.85, "rut_depth_m": 0.08 },
+      "Asphalt": { "friction": 0.12, "edge_bite": 0.96, "rut_depth_m": 0.0 }
+    }
+  },
+  "freestyle_combo_engine": {
+    "chain_grace_secs": 1.35,
+    "repeat_trick_decay_factor": 0.65,
+    "min_repeat_multiplier": 0.2,
+    "flow_meter_max": 100.0,
+    "flow_decay_per_sec": 6.5,
+    "clean_landing_kick_mps": 0.75,
+    "clean_landing_zero_drag_secs": 2.0,
+    "grind": {
+      "lock_cone_radius_m": 0.65,
+      "rail_types": ["SteelRail", "RockLedge", "IceBlade"],
+      "stances": ["FiftyFifty", "FrontsideBoardslide", "BacksideBoardslide", "Nosepress", "Tailpress"],
+      "balance_instability_hz": 1.85,
+      "pop_out_impulse_mps": 4.2
+    },
+    "manual": {
+      "instability_amplitude_rad": 0.18,
+      "pitch_damping": 4.6,
+      "max_pitch_rad": 0.42,
+      "types": ["NoseManual", "TailManual"]
+    },
+    "wallride": {
+      "min_entry_speed_mps": 8.5,
+      "gravity_scale": 0.28,
+      "max_duration_secs": 2.4
+    }
+  },
+  "paraglider_aerodynamics": {
+    "trim_airspeed_mps": 10.5,
+    "speedbar_airspeed_mps": 14.8,
+    "best_glide_ratio": 8.6,
+    "min_sink_mps": 1.15,
+    "brake_turn_rate_rad_s": 1.65,
+    "big_ears_sink_mps": 3.4,
+    "frontal_collapse_aoa_deg": -4.5,
+    "full_stall_brake_ratio": 0.92
+  },
+  "causal_surface_field": {
+    "persistent_tracks_enabled": true,
+    "paint_deposit_enabled": true,
+    "spray_sheet_threshold_mps": 7.0,
+    "jerlov_water_profile": "Coastal1C"
+  }
+}

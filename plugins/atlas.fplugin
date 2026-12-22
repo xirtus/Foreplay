@@ -1,0 +1,25 @@
+{
+  "id": "atlas",
+  "name": "Atlas (semantic task graph)",
+  "category": "tools",
+  "summary": "Semantic graph of the project for agents, feel-spec validation, diegetic MCP director.",
+  "status": "shipping",
+  "crate": "foreplay-atlas",
+  "paths": [
+    "crates/foreplay-atlas"
+  ],
+  "entry": [
+    "AtlasGraph",
+    "FeelSpecValidator"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "tools"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

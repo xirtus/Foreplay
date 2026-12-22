@@ -333,10 +333,7 @@ impl WasmWebGpuPackager {
     }
 
     /// Generates complete browser-runnable release bundle files for WebGPU / WebAudio WASM distribution.
-    pub fn generate_bundle(
-        config: &ExportConfig,
-        fpck_bytes: &[u8],
-    ) -> BTreeMap<String, Vec<u8>> {
+    pub fn generate_bundle(config: &ExportConfig, fpck_bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
         let mut files = BTreeMap::new();
 
         // 1. Valid .wasm module with embedded "foreplay_fpck" custom section
@@ -368,7 +365,10 @@ impl WasmWebGpuPackager {
 
         // 8. PWA Web Manifest (standard webmanifest & legacy json)
         let manifest_webmanifest = generate_webmanifest(config);
-        files.insert("manifest.webmanifest".into(), manifest_webmanifest.clone().into_bytes());
+        files.insert(
+            "manifest.webmanifest".into(),
+            manifest_webmanifest.clone().into_bytes(),
+        );
         files.insert("manifest.json".into(), manifest_webmanifest.into_bytes());
 
         // 9. Optional game icon
@@ -1056,12 +1056,28 @@ mod tests {
         let wasm = WasmWebGpuPackager::build_wasm_module(&empty_fpck);
         assert!(wasm.len() >= 8);
         assert_eq!(&wasm[0..4], &WASM_MAGIC);
-        assert_eq!(u32::from_le_bytes(wasm[4..8].try_into().unwrap()), WASM_VERSION);
+        assert_eq!(
+            u32::from_le_bytes(wasm[4..8].try_into().unwrap()),
+            WASM_VERSION
+        );
     }
 
     #[test]
     fn test_leb128_u32_roundtrip() {
-        let test_cases = [0u32, 1, 63, 64, 127, 128, 255, 300, 16384, 624485, u32::MAX - 1, u32::MAX];
+        let test_cases = [
+            0u32,
+            1,
+            63,
+            64,
+            127,
+            128,
+            255,
+            300,
+            16384,
+            624485,
+            u32::MAX - 1,
+            u32::MAX,
+        ];
         for &val in &test_cases {
             let mut buf = Vec::new();
             encode_u32_leb128(val, &mut buf);
@@ -1074,7 +1090,16 @@ mod tests {
 
     #[test]
     fn test_leb128_u64_roundtrip() {
-        let test_cases = [0u64, 1, 127, 128, 65535, 1_000_000_000, u64::MAX - 1, u64::MAX];
+        let test_cases = [
+            0u64,
+            1,
+            127,
+            128,
+            65535,
+            1_000_000_000,
+            u64::MAX - 1,
+            u64::MAX,
+        ];
         for &val in &test_cases {
             let mut buf = Vec::new();
             encode_u64_leb128(val, &mut buf);
@@ -1087,7 +1112,21 @@ mod tests {
 
     #[test]
     fn test_leb128_sleb128_i32_encoding() {
-        let test_cases = [0i32, 1, -1, 63, -64, 127, -128, 255, -256, 123456, -654321, i32::MAX, i32::MIN];
+        let test_cases = [
+            0i32,
+            1,
+            -1,
+            63,
+            -64,
+            127,
+            -128,
+            255,
+            -256,
+            123456,
+            -654321,
+            i32::MAX,
+            i32::MIN,
+        ];
         for &val in &test_cases {
             let mut buf = Vec::new();
             encode_i32_sleb128(val, &mut buf);
@@ -1121,9 +1160,18 @@ mod tests {
     #[test]
     fn test_wasm_custom_section_embed_and_extract_roundtrip() {
         let mut files = BTreeMap::new();
-        files.insert("project.foreplay".into(), b"[project]\nname=\"WebGpuTest\"\n".to_vec());
-        files.insert("scenes/main.fscn".into(), b"[scene]\nnode=Player\n".to_vec());
-        files.insert("shaders/ocean.wgsl".into(), b"@vertex fn vs_main() {}\n".to_vec());
+        files.insert(
+            "project.foreplay".into(),
+            b"[project]\nname=\"WebGpuTest\"\n".to_vec(),
+        );
+        files.insert(
+            "scenes/main.fscn".into(),
+            b"[scene]\nnode=Player\n".to_vec(),
+        );
+        files.insert(
+            "shaders/ocean.wgsl".into(),
+            b"@vertex fn vs_main() {}\n".to_vec(),
+        );
 
         let packed_fpck = FpckArchive::pack_bytes(&files).unwrap();
         let wasm = WasmWebGpuPackager::build_wasm_module(&packed_fpck);
@@ -1160,10 +1208,14 @@ mod tests {
         let mut wasm = WasmWebGpuPackager::build_wasm_module(&packed_fpck);
 
         // Find FPCKWASM magic and tamper
-        let magic_pos = wasm.windows(8).position(|w| w == b"FPCKWASM").expect("magic found");
+        let magic_pos = wasm
+            .windows(8)
+            .position(|w| w == b"FPCKWASM")
+            .expect("magic found");
         wasm[magic_pos] = b'X';
 
-        let err = extract_and_verify_wasm_fpck_section(&wasm).expect_err("magic corruption detected");
+        let err =
+            extract_and_verify_wasm_fpck_section(&wasm).expect_err("magic corruption detected");
         assert!(matches!(err, ExportError::EmbeddedPack(_)));
         assert!(format!("{err}").contains("invalid 'foreplay_fpck' magic"));
     }
@@ -1198,7 +1250,8 @@ mod tests {
         wasm.insert(10, 0xFF);
         wasm.insert(11, 0xFF);
 
-        let err = extract_and_verify_wasm_fpck_section(&wasm).expect_err("corrupt section detected");
+        let err =
+            extract_and_verify_wasm_fpck_section(&wasm).expect_err("corrupt section detected");
         assert!(matches!(err, ExportError::EmbeddedPack(_)));
     }
 
@@ -1211,7 +1264,8 @@ mod tests {
         let type_payload = [0x00]; // 0 types
         emit_section(1, &type_payload, &mut wasm);
 
-        let err = extract_and_verify_wasm_fpck_section(&wasm).expect_err("missing custom section detected");
+        let err = extract_and_verify_wasm_fpck_section(&wasm)
+            .expect_err("missing custom section detected");
         assert!(matches!(err, ExportError::EmbeddedPack(_)));
         assert!(format!("{err}").contains("missing 'foreplay_fpck' custom section"));
     }
@@ -1228,7 +1282,11 @@ mod tests {
 
     #[test]
     fn test_wasm_generate_bundle_files() {
-        let mut cfg = ExportConfig::new("Galaxy Skater", "com.foreplay.galaxy", "res://scenes/main.fscn");
+        let mut cfg = ExportConfig::new(
+            "Galaxy Skater",
+            "com.foreplay.galaxy",
+            "res://scenes/main.fscn",
+        );
         cfg.icon_png = Some(vec![137, 80, 78, 71]);
         let fpck_bytes = FpckArchive::pack_bytes(&cfg.files).unwrap();
 
@@ -1247,7 +1305,8 @@ mod tests {
 
         // Verify that the generated wasm in the bundle unpacks cleanly
         let wasm_file = bundle.get("foreplay_player_bg.wasm").unwrap();
-        let unpacked = extract_and_verify_wasm_fpck_section(wasm_file).expect("bundle wasm unpacks");
+        let unpacked =
+            extract_and_verify_wasm_fpck_section(wasm_file).expect("bundle wasm unpacks");
         assert_eq!(unpacked.len(), cfg.files.len());
     }
 }

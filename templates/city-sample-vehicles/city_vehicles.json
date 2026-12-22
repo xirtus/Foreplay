@@ -1,0 +1,129 @@
+{
+  "schema_version": "1.0.0",
+  "simulation": {
+    "fixed_step_hz": 60.0,
+    "rollback_enabled": true
+  },
+  "traffic_idm_defaults": {
+    "desired_speed_mps": 15.0,
+    "time_headway_s": 1.5,
+    "min_gap_m": 2.5,
+    "max_accel_mps2": 2.5,
+    "comfortable_decel_mps2": 3.0,
+    "max_emergency_decel_mps2": 9.0,
+    "accel_exponent": 4.0,
+    "vehicle_length_m": 4.6
+  },
+  "vehicle_archetypes": [
+    {
+      "id": "vehicle02_Car",
+      "category": "Sedan",
+      "mass_kg": 1350.0,
+      "wheel_radius_m": 0.34,
+      "transmission": {
+        "gear_ratios": [3.50, 2.20, 1.52, 1.15, 0.92, 0.76],
+        "reverse_ratio": -3.20,
+        "final_drive": 3.73,
+        "differential_efficiency": 0.90,
+        "idle_rpm": 850.0,
+        "redline_rpm": 7000.0,
+        "upshift_rpm": 6100.0,
+        "downshift_rpm": 2200.0,
+        "hysteresis_rpm": 350.0,
+        "shift_cooldown_s": 0.35,
+        "peak_torque_nm": 420.0,
+        "aero_drag_coeff": 0.42,
+        "downforce_coeff": 1.80,
+        "torque_curve": [
+          [0.00, 0.55],
+          [0.25, 0.80],
+          [0.55, 1.00],
+          [0.80, 0.94],
+          [1.00, 0.78]
+        ]
+      }
+    },
+    {
+      "id": "vehicle01_Van",
+      "category": "UtilityVan",
+      "mass_kg": 2250.0,
+      "wheel_radius_m": 0.38,
+      "transmission": {
+        "gear_ratios": [3.95, 2.45, 1.65, 1.20, 0.95],
+        "reverse_ratio": -3.50,
+        "final_drive": 4.10,
+        "differential_efficiency": 0.88,
+        "idle_rpm": 750.0,
+        "redline_rpm": 5600.0,
+        "upshift_rpm": 4900.0,
+        "downshift_rpm": 1750.0,
+        "hysteresis_rpm": 300.0,
+        "shift_cooldown_s": 0.45,
+        "peak_torque_nm": 540.0,
+        "aero_drag_coeff": 0.68,
+        "downforce_coeff": 0.90,
+        "torque_curve": [
+          [0.00, 0.65],
+          [0.30, 0.95],
+          [0.55, 1.00],
+          [0.85, 0.84],
+          [1.00, 0.68]
+        ]
+      }
+    },
+    {
+      "id": "vehicle10_Bus",
+      "category": "CityBus",
+      "mass_kg": 11500.0,
+      "wheel_radius_m": 0.52,
+      "transmission": {
+        "gear_ratios": [4.80, 3.10, 2.05, 1.45, 1.05, 0.82],
+        "reverse_ratio": -4.20,
+        "final_drive": 4.88,
+        "differential_efficiency": 0.86,
+        "idle_rpm": 650.0,
+        "redline_rpm": 3200.0,
+        "upshift_rpm": 2700.0,
+        "downshift_rpm": 1100.0,
+        "hysteresis_rpm": 220.0,
+        "shift_cooldown_s": 0.55,
+        "peak_torque_nm": 1650.0,
+        "aero_drag_coeff": 1.35,
+        "downforce_coeff": 0.60,
+        "torque_curve": [
+          [0.00, 0.72],
+          [0.35, 1.00],
+          [0.70, 0.92],
+          [1.00, 0.70]
+        ]
+      }
+    },
+    {
+      "id": "vehicle08_Truck",
+      "category": "SemiTractor",
+      "mass_kg": 8400.0,
+      "wheel_radius_m": 0.50,
+      "transmission": {
+        "gear_ratios": [5.20, 3.40, 2.25, 1.55, 1.12, 0.86],
+        "reverse_ratio": -4.50,
+        "final_drive": 4.56,
+        "differential_efficiency": 0.87,
+        "idle_rpm": 650.0,
+        "redline_rpm": 3400.0,
+        "upshift_rpm": 2850.0,
+        "downshift_rpm": 1150.0,
+        "hysteresis_rpm": 240.0,
+        "shift_cooldown_s": 0.50,
+        "peak_torque_nm": 1950.0,
+        "aero_drag_coeff": 1.25,
+        "downforce_coeff": 0.75,
+        "torque_curve": [
+          [0.00, 0.70],
+          [0.35, 1.00],
+          [0.65, 0.95],
+          [1.00, 0.72]
+        ]
+      }
+    }
+  ]
+}

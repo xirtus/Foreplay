@@ -1,0 +1,112 @@
+{
+  "adapter": "Apple M5 (Metal)",
+  "cold_pixels_match": true,
+  "cold_state": "exact",
+  "drive_end_station_m": 7.1585822105407715,
+  "drive_tick_cpu": {
+    "max_us": 260916,
+    "median_us": 2237,
+    "p95_us": 23618,
+    "samples": 1210
+  },
+  "first_fracture_drive_tick": 244,
+  "fixture_xz_m": [
+    26.13067054748535,
+    32.50959777832031
+  ],
+  "fps": 24,
+  "frame_count": 271,
+  "furthest_station_m": 7.299523830413818,
+  "initial": {
+    "active": 0,
+    "active_mass_kg": 0.0,
+    "attached_mass_kg": 41.70882374999999,
+    "attached_voxels": 1387,
+    "crumbs": 0,
+    "detached_voxels": 0,
+    "first_fracture_tick": null,
+    "initial_mass_kg": 41.70882374999999,
+    "initial_voxels": 1387,
+    "peak_active": 0,
+    "residual_kg": 0.0,
+    "settled": 0,
+    "settled_mass_kg": 0.0,
+    "slabs": 0,
+    "topology_rebuilds": 1
+  },
+  "initial_height_m": 4.850749492645264,
+  "ledge_camera": {
+    "eye_m": [
+      23.23702049255371,
+      5.569149494171143,
+      31.56525230407715
+    ],
+    "fov_deg": 53.0,
+    "target_m": [
+      26.13067054748535,
+      4.899149417877197,
+      32.50959777832031
+    ]
+  },
+  "ledge_mesh_upload_cpu": {
+    "max_us": 89193,
+    "median_us": 6668,
+    "p95_us": 89193,
+    "samples": 14
+  },
+  "max_draw_triangles": 5956,
+  "passed_ledge": false,
+  "protected_road_stations": 144,
+  "rake_camera": {
+    "eye_m": [
+      26.638399124145508,
+      5.0352983474731445,
+      31.943567276000977
+    ],
+    "fov_deg": 53.0,
+    "target_m": [
+      27.757591247558594,
+      4.755298137664795,
+      33.4154167175293
+    ]
+  },
+  "resolution_px": [
+    960,
+    600
+  ],
+  "road_support_delta_m": 0.0,
+  "settled": {
+    "active": 0,
+    "active_mass_kg": 0.0,
+    "attached_mass_kg": 8.7206625,
+    "attached_voxels": 290,
+    "crumbs": 5,
+    "detached_voxels": 1097,
+    "first_fracture_tick": 244,
+    "initial_mass_kg": 41.70882374999999,
+    "initial_voxels": 1387,
+    "peak_active": 20,
+    "residual_kg": 0.0,
+    "settled": 20,
+    "settled_mass_kg": 32.98816125,
+    "slabs": 15,
+    "topology_rebuilds": 2
+  },
+  "settled_height_m": 4.766149520874023,
+  "total_ticks": 1360,
+  "warm_frame_completion": {
+    "baseline": {
+      "max_us": 116010,
+      "median_us": 34975,
+      "p95_us": 116010,
+      "samples": 5
+    },
+    "batch_frames": 3,
+    "with_ledge": {
+      "max_us": 41144,
+      "median_us": 31207,
+      "p95_us": 41144,
+      "samples": 5
+    }
+  }
+}

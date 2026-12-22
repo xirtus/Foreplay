@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Persona tissue physics · Foreplay Project Review</title>
+  <link rel="stylesheet" href="../../scripts/review/static/tissue-viewer.css">
+  <script defer src="../../scripts/review/static/tissue-viewer.js"></script>
+  <script defer src="../../scripts/review/static/tissue-review-loader.js"></script>
+  <style>
+    :root { color-scheme: dark; --page:#101820; --panel:#162530; --line:#38505d;
+      --text:#edf3f6; --quiet:#adbfca; --accent:#a0e3c9; --warm:#ffad96; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--page); color:var(--text); font: 16px/1.6 system-ui,sans-serif; }
+    main { max-width:1180px; padding:clamp(22px,4vw,56px); margin:auto; }
+    header { border-bottom:1px solid var(--line); padding:0 0 26px; }
+    header p { max-width:65ch; }
+    nav { display:flex; flex-wrap:wrap; gap:8px 22px; margin-top:20px; }
+    a { color:var(--accent); text-underline-offset:3px; }
+    a:focus-visible { outline:2px solid var(--warm); outline-offset:4px; }
+    h1,h2,h3 { line-height:1.13; letter-spacing:-.028em; margin:0 0 12px; }
+    h1 { font-size:clamp(2.5rem,7vw,4.8rem); margin-top:18px; }
+    h2 { font-size:clamp(1.72rem,3vw,2.4rem); }
+    h3 { font-size:1.21rem; margin-top:18px; }
+    .product, figcaption, .note { color:var(--quiet); }
+    .product { font-size:.83rem; letter-spacing:.11em; text-transform:uppercase; }
+    p { margin:8px 0 16px; }
+    section { padding:34px 0 22px; border-bottom:1px solid var(--line); }
+    .measures { display:grid; grid-template-columns:repeat(auto-fit,minmax(208px,1fr)); gap:12px; margin:18px 0 4px; }
+    .measure { padding:15px 18px; background:var(--panel); border-left:3px solid var(--accent); }
+    .measure dt { color:var(--quiet); font-size:.9rem; }
+    .measure dd { font-size:1.43rem; font-weight:650; margin:0; font-variant-numeric:tabular-nums; }
+    .pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; }
+    figure { margin:10px 0 15px; }
+    img,video { display:block; width:100%; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
+    figcaption { font-size:.92rem; margin:9px 0; }
+    .scroll { overflow-x:auto; }
+    table { border-collapse:collapse; width:100%; min-width:510px; font-variant-numeric:tabular-nums; }
+    caption { text-align:left; margin-bottom:8px; color:var(--quiet); }
+    th,td { padding:9px 12px; text-align:left; border-bottom:1px solid var(--line); vertical-align:top; }
+    th { color:var(--accent); }
+    tbody tr:nth-child(odd) { background:var(--panel); }
+    footer { padding:24px 0 0; }
+    @media (max-width: 650px) { .pair { grid-template-columns:1fr; gap:4px; } }
+  </style>
+</head>
+<body>
+<main data-persona-standalone-review>
+  <header>
+    <p class="product">Foreplay Project Review · Persona</p>
+    <h1>Persona tissue physics</h1>
+    <p>Matched Foreplay replays, reciprocal garment contact on a skinned MHR Persona, and an independent finite-element compression reference.</p>
+    <nav aria-label="Review sections">
+      <a href="#interactive-replay">Interactive replay</a>
+      <a href="#jiggle-lab">Jiggle lab</a>
+      <a href="#garment-contact">Garment contact</a>
+      <a href="#outfit-stills">Outfit stills</a>
+      <a href="#dense-cages">Dense cages</a>
+      <a href="#remaining-gates">Remaining gates</a>
+    </nav>
+    <dl class="measures">
+      <div class="measure"><dt>Coarse rim error, p95</dt><dd>20.61 → 1.20 mm</dd></div>
+      <div class="measure"><dt>Fitted squat overlap, p99</dt><dd>4.96 → 0.00 mm</dd></div>
+      <div class="measure"><dt>1,296-tet implicit, one actor</dt><dd>1.36 ms CPU p95</dd></div>
+    </dl>
+  </header>
+
+  <section aria-labelledby="interactive-replay">
+    <h2 id="interactive-replay">Interactive replay</h2>
+    <p>Hide the garment to inspect the captured tissue surface. Drag to orbit, then play or scrub the shared timeline to compare the spring and reciprocal results at the same tick.</p>
+    <div data-persona-tissue-replay>
+      <ul>
+        <li><a href="tissue-review-media/squat-replay.json">Fitted shorts · Planted squat</a></li>
+        <li><a href="tissue-review-media/squeeze-replay.json">Fitted shorts · Squeeze and release</a></li>
+        <li><a href="tissue-review-media/wrap-replay.json">Loose wrap · Right reach</a></li>
+        <li><a href="tissue-review-media/wrap-squat-replay.json">Refitted wrap · Planted squat</a></li>
+      </ul>
+    </div>
+    <p>The toggle changes visibility during replay. Both panels keep the original solver state and display the actual regional triangles from Foreplay. <a href="http://127.0.0.1:8767/#library?item=59caa553ddec6e4a1aeafc21">Open in Project Review</a></p>
+  </section>
+
+  <section aria-labelledby="jiggle-lab">
+    <h2 id="jiggle-lab">Jiggle lab</h2>
+    <p><a href="tissue-jiggle-lab.html">Open the live Three.js jiggle lab</a> to tune the motion, damping, material and cage level by hand. It runs the production Persona spring and tetrahedral tissue kernels compiled to WebAssembly in this browser — a live tuning experiment, separate from the recorded native replays on this page.</p>
+    <p>The Body switch now also offers the real <strong>MC Tina breasts and glutes</strong>: the authored close-up cages (2 × 100-tet breast cages, 2 × 26-tet glute cages) on the actual Tina skin, plus the new spherical <strong>Pinch</strong> motion. <strong>Squeeze</strong> was fixed to retract the plate through the full 30 mm clearance to 20% block depth (it previously stopped 6 mm short). On Tina, <strong>Bounce and Sway are localized</strong> to the free cage surface: the body context and the pinned rim stay still, and only the breast / glute points move. The driver is now a localized external velocity impulse into the production tetrahedral solver (not a moved target field): at the default material a measured headless-Chromium run peaks at 14.2 mm breast and 9.9 mm glute cage displacement with zero rollbacks and the body anchor fixed at [0,0,0]. The whole breast / glute skin is now bound to that cage (geodesic 85 mm mask with a 13 mm medial gate, weighted surface deform): 132.1 cm² per breast and 141.1 cm² per glute move (10.2 mm / 5.5 mm skin peak; 456/488 and 201/236 body vertices ≥0.5 mm), not just the 104-triangle front cup. The mask reaches the upper pole: 60/60 breast verts above the cage top and the 31 verts above the old 1.2746 top all move ≥0.5 mm (upper mean 2.23 mm vs lower 3.50 mm).</p>
+    <figure>
+      <img src="tissue-review-media/jiggle-lab.png" alt="The Persona jiggle lab: a live 1,296-tet tetrahedral tissue block, bounce driver, solver and material sliders, and live solve/lag/volume readouts" width="1280" height="923">
+      <figcaption>The jiggle lab opening state: Block body, tetrahedral tier, Level 3 (1,296 tets, 1×4), implicit Neo-Hookean material, a 30 mm / 1.5 Hz bounce and the garment plane visible. The readout strip is measured from this headless Chromium capture, so its render fps reflects software WebGL rather than a GPU browser.</figcaption>
+    </figure>
+    <div class="pair">
+      <figure>
+        <img src="tissue-review-media/jiggle-lab-tina-breasts.png" alt="The jiggle lab on the real Tina body: the breast cages under the localized bounce drive, at peak displacement" width="1280" height="858">
+        <figcaption>Tina · breasts: the real Tina body skin at the peak of the localized 1.5 Hz bounce. The whole-organ binding moves the body skin over the 85 mm geodesic breast mask, now including the upper pole (132.1 cm² per side, 10.2 mm skin peak, mean 2.86 mm, 456/488 vertices ≥0.5 mm; 60/60 verts above the cage top move); the authored cage is the 2 × 100-tet one and the old 104-tri overlay is hidden.</figcaption>
+      </figure>
+      <figure>
+        <img src="tissue-review-media/jiggle-lab-tina-pinch.png" alt="A spherical pinch finger pressed into both Tina breasts" width="1280" height="907">
+        <figcaption>Tina · Pinch: a 20 mm-radius spherical finger pressed 12 mm into both breasts (paused near the peak). The pinch is a lab sphere collider, not an authored profile field; it still reads 0.0 mm penetration and zero rollbacks here. It is a small-point contact, not a whole-breast grasp.</figcaption>
+      </figure>
+    </div>
+    <p><a href="tissue-review-media/jiggle-lab-tina-glutes.png">Tina · glutes capture</a> · <a href="tissue-jiggle-lab.html">controls and provenance notes</a>. The Tina view simulates the close-up skin cages only; its static clothing toggle is rest-pose context, not the version 4 garment solver.</p>
+  </section>
+
+  <section aria-labelledby="garment-contact">
+    <h2 id="garment-contact">Garment contact</h2>
+    <div class="pair">
+      <figure>
+        <video controls playsinline preload="metadata" src="tissue-review-media/squat-contact.mp4"
+          poster="tissue-review-media/squat-contact.png" aria-label="Spring and reciprocal garment contact on an MHR squat"></video>
+        <figcaption>Planted squat with a matched 100 mm actor translation. The spring control reached 7.64 mm maximum sampled overlap. Reciprocal contact registered on 296 of 330 ticks with zero observed overlap at the sampled rendered vertices. <a href="tissue-review-media/squat-contact.png">Open the still</a></figcaption>
+      </figure>
+      <figure>
+        <video controls playsinline preload="metadata" src="tissue-review-media/fitted-squeeze.mp4"
+          poster="tissue-review-media/fitted-squeeze.png" aria-label="Spring and reciprocal fitted shorts squeeze and release"></video>
+        <figcaption>Separately authored squeeze and release. The p01 sampled gap was 2.77 mm with springs and 6.37 mm with reciprocal contact. Both modes stayed clear at the sampled points. <a href="tissue-review-media/fitted-squeeze.png">Open the still</a></figcaption>
+      </figure>
+    </div>
+    <p>These diagnostic clips plot the actual native draw vertices. Blue faces are garment triangles, green dots are skin samples, and orange dots show overlap above 0.1 mm. Each fitted test preserved the authored pins and material-seam aliases with zero cage rollbacks. The measurements cover one regional patch and discrete sampled poses.</p>
+  </section>
+
+  <section aria-labelledby="outfit-stills">
+    <h2 id="outfit-stills">Outfit stills</h2>
+    <div class="pair">
+      <figure><img src="tissue-review-media/fitted-studio-shorts.png" alt="Fitted studio shorts on the MHR Persona from the rear" width="520" height="448"><figcaption>Fitted studio shorts. The two native clips replay a patch from these source garment triangles.</figcaption></figure>
+      <figure><img src="tissue-review-media/loose-training-wrap.png" alt="Looser training wrap on the same MHR Persona from the same rear camera" width="520" height="448"><figcaption>Separately authored loose training wrap on the same body. A neutral-pose Blender still from the same camera.</figcaption></figure>
+    </div>
+    <div class="pair">
+      <figure>
+        <video controls playsinline preload="metadata" src="tissue-review-media/wrap-reach.mp4"
+          poster="tissue-review-media/wrap-reach.png" aria-label="Spring and reciprocal contact on the loose training wrap during Right reach"></video>
+        <figcaption>The original loose wrap on the held-out reach and squeeze. Minimum sampled gap increased from 5.62 mm with springs to 7.87 mm with reciprocal contact, with 89 active ticks. <a href="tissue-review-media/wrap-reach.png">Open the still</a></figcaption>
+      </figure>
+      <figure>
+        <video controls playsinline preload="metadata" src="tissue-review-media/wrap-squat.mp4"
+          poster="tissue-review-media/wrap-squat.png" aria-label="Spring and reciprocal contact on the refitted wrap during Planted squat"></video>
+        <figcaption>The refitted wrap during squat and squeeze. Minimum sampled gap increased from −0.62 mm with springs to +7.83 mm with reciprocal contact, with 185 active ticks and zero sampled overlap. <a href="tissue-review-media/wrap-squat.png">Open the still</a></figcaption>
+      </figure>
+    </div>
+    <p>The original wrap cleared the whole-body reach check. A refit weighted the waistband toward the lower spine and adjusted local clearance. It passed separate 121-pose Blender checks for the squat and the held-out reach with minimum gaps of 3.64 mm and 3.80 mm. Native squeeze checks measure the coupled rear patch.</p>
+    <div class="pair">
+      <figure><img src="tissue-review-media/wrap-before-fit.png" alt="Original training wrap at the peak squat, showing the failed fit"><figcaption>Original wrap at the same squat pose.</figcaption></figure>
+      <figure><img src="tissue-review-media/wrap-after-fit.png" alt="Refitted training wrap at the same peak squat"><figcaption>Refitted wrap at the matched squat pose. <a href="secondary-motion-training-wrap.md">Fit and contact reproduction</a></figcaption></figure>
+    </div>
+  </section>
+
+  <section aria-labelledby="dense-cages">
+    <h2 id="dense-cages">Dense cages</h2>
+    <p>The implicit material reduced the matched coarse 20% compression rim error to 1.20 mm p95. It measured 3.31% whole-cage volume drift, in line with the finite-bulk reference and above the separate 3% near-incompressible budget.</p>
+    <div class="scroll">
+      <table>
+        <caption>Optimized Foreplay CPU update plus draw assembly at 120 Hz on Apple M5</caption>
+        <thead><tr><th scope="col">Cage</th><th scope="col">Actors</th><th scope="col">All spring p95</th><th scope="col">Implicit or mixed p95</th></tr></thead>
+        <tbody>
+          <tr><td>384 tets</td><td>1</td><td>0.037 ms</td><td>0.397 ms</td></tr>
+          <tr><td>1,296 tets</td><td>1</td><td>0.064 ms</td><td>1.359 ms</td></tr>
+          <tr><td>1,296 tets</td><td>16</td><td>1.314 ms</td><td>21.282 ms</td></tr>
+          <tr><td>1,296 tets</td><td>64</td><td>8.787 ms</td><td>127.747 ms</td></tr>
+          <tr><td>1,296 tets</td><td>4 close-ups / 60 spring</td><td>9.881 ms, 64 spring baseline</td><td>10.764–11.244 ms, two runs</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>The implicit cages held the plate with zero p99 penetration and zero rollbacks in every measured native run. Springs penetrated 24 mm p99 on the same plate motion. The 64-actor mixed row keeps close-up geometry on four actors and uses springs for the rest. Times are CPU preview figures for this fixture. GPU, production art, scene scheduling and the target device fleet remain to be measured.</p>
+    <figure>
+      <img src="tissue-review-media/dense-compression.png" alt="Foreplay and independent FEM surface grids at the end of a 20 percent compression. The 2-substep result is closer to the reference." width="1545" height="720">
+      <figcaption>The same 81 landmarks on the 1,296-tet cage at the end of the compression dwell. The higher-quality 2×8 run improved full-dwell error from 5.429 to 2.661 mm p95 and the final frame from 3.485 to 0.499 mm. It took 4.530 ms combined p95 for one actor and 22.494 ms with four close-ups in a 64-actor scene. The two finest independent meshes still differ by 1.151 mm p95.</figcaption>
+    </figure>
+    <p><a href="tissue-review-media/measurements.json">Measurement receipts</a> · <a href="tissue-dense-benchmark.md">Reproduce the benchmark</a> · <a href="tissue-fem-reference.md">Independent material comparison</a></p>
+  </section>
+
+  <section aria-labelledby="remaining-gates">
+    <h2 id="remaining-gates">Remaining gates</h2>
+    <ol>
+      <li><strong>Dense shape.</strong> Test the full compression and release against converged reference landmarks and unforced energy decay.</li>
+      <li><strong>Garment breadth.</strong> Expand fit checks, friction and layer interactions across body shapes and outfit types.</li>
+      <li><strong>Scene budget.</strong> Measure dynamic tier transitions in rendered pixels, developer hardware and target devices.</li>
+      <li><strong>Authoring and replay.</strong> Validate automatic bindings, seam-normal transport and mid-contact checkpoints.</li>
+    </ol>
+    <p><a href="jiggle-moonshots.md">Twelve experiments and acceptance gates</a> · <a href="secondary-motion.md">Authoring and runtime settings</a></p>
+  </section>
+  <footer class="note">The native replays and independent reference run without Houdini.</footer>
+</main>
+</body>
+</html>

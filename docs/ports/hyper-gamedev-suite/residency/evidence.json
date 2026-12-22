@@ -1,0 +1,99 @@
+{
+  "database_sha256": "aebe46e7cdadfd2f193a85ea16abab7afe77eb130ce529f8108982a5c82d6b25",
+  "roles": {
+    "instances": {
+      "annotations": {
+        "UCLASS": 7,
+        "UENUM": 1,
+        "UFUNCTION": 6,
+        "UPROPERTY": 31,
+        "USTRUCT": 2
+      },
+      "files": {
+        "excluded_implementations": 4,
+        "headers": 12,
+        "implementations": 17,
+        "lines": 3499,
+        "other": 1,
+        "qualified_definitions": 21,
+        "total": 30
+      },
+      "method_markers": {
+        "batch": 2,
+        "bounds": 1,
+        "dry_run": 2,
+        "eligibility": 0,
+        "limits": 1,
+        "transform": 1
+      },
+      "within_method": {
+        "bounds+limits": 1,
+        "eligibility+limits": 0,
+        "transform+batch": 1
+      }
+    },
+    "loading": {
+      "annotations": {
+        "UCLASS": 27,
+        "UENUM": 6,
+        "UFUNCTION": 67,
+        "UINTERFACE": 2,
+        "UPROPERTY": 194,
+        "USTRUCT": 4
+      },
+      "files": {
+        "excluded_implementations": 31,
+        "headers": 43,
+        "implementations": 47,
+        "lines": 12839,
+        "other": 2,
+        "qualified_definitions": 199,
+        "total": 92
+      },
+      "method_markers": {
+        "deadline": 4,
+        "pause": 5,
+        "preparation": 1,
+        "progress": 10,
+        "transition": 11
+      },
+      "within_method": {
+        "deadline+progress": 2,
+        "pause+transition": 4,
+        "preparation+progress": 1
+      }
+    },
+    "pipelines": {
+      "annotations": {
+        "UCLASS": 21,
+        "UENUM": 5,
+        "UFUNCTION": 27,
+        "UPROPERTY": 166,
+        "USTRUCT": 9
+      },
+      "files": {
+        "excluded_implementations": 26,
+        "headers": 34,
+        "implementations": 44,
+        "lines": 12444,
+        "other": 2,
+        "qualified_definitions": 183,
+        "total": 80
+      },
+      "method_markers": {
+        "assets": 2,
+        "compute": 15,
+        "pause": 7,
+        "progress": 13,
+        "render": 17,
+        "streaming": 10
+      },
+      "within_method": {
+        "assets+streaming": 0,
+        "compute+progress": 5,
+        "render+pause": 7,
+        "render+progress": 10
+      }
+    }
+  }
+}

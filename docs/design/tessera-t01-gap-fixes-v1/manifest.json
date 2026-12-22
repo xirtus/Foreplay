@@ -1,0 +1,242 @@
+{
+ "schema": "foreplay.tessera_t01_gap_fixes.manifest.v1",
+ "date": "2026-12-22",
+ "board_item": "Wave N G3z",
+ "mode": "ENGINE R&D / Track X / Wave N G3z (Tessera T-01 gap-fix evidence)",
+ "state": "t01_gap_fixes_measured__t01_not_closed_window_captured_second_backend_open",
+ "authority": [
+  "README.md",
+  "receipt.json",
+  "receipt.sha256",
+  "gates.json",
+  "dispatch_correction.json",
+  "frame_timings.json",
+  "../tessera-t01-closure-audit-v1/README.md",
+  "../continuum-tessera-closure-board.md",
+  "../tessera-eframe-window-unlocked-v1/README.md"
+ ],
+ "gate": {
+  "all_checks_pass": true,
+  "app_view_receipt": true,
+  "desktop_window_screenshot": false,
+  "t01_closed": false,
+  "build_profile": "release",
+  "wave_m_verdict": "7 PASS / 3 PARTIAL / 3 NOT_MEASURED",
+  "g3z_verdict": "12 PASS / 0 PARTIAL / 1 NOT_MEASURED; T-01 NOT CLOSED (window addendum: T01-12 PASS)",
+  "window_addendum_verdict": "T01-12 PASS at recorded scope: gate-sphere same-device zero-copy present; GPU-driven 1M window screenshot via CPU presentation copy"
+ },
+ "measured": {
+  "adapter": "Apple M5",
+  "backend": "Metal",
+  "ui_size": [
+   1440,
+   900
+  ],
+  "viewport_before": [
+   480,
+   300
+  ],
+  "viewport_after_padded": [
+   512,
+   300
+  ],
+  "same_view_coverage_iou": 0.9999677710455073,
+  "same_view_both_pixels": 31027,
+  "dispatch_total_compute": 13,
+  "gpu_driven_presenting_p95_ms": 11.809709,
+  "legacy_unified_p95_ms": 92.75729100000001,
+  "deterministic_fixed_input_frames_equal": true,
+  "hero_triangles": 5708,
+  "hero_clusters": 345,
+  "hero_selected_clusters": 87,
+  "hero_covered_pixels": 9035,
+  "window_gate_sphere_zero_copy_frames": 3,
+  "window_gate_sphere_tessera_frames_rendered": 4,
+  "window_gate_sphere_cpu_presentation_readbacks": 1,
+  "window_gate_sphere_screenshot_px": [
+   2880,
+   1732
+  ],
+  "window_gpu_driven_1m_source_triangles": 1006560,
+  "window_gpu_driven_1m_source_vertices": 505421,
+  "window_gpu_driven_1m_frames_rendered": 3,
+  "window_gpu_driven_1m_zero_copy_frames": 0,
+  "window_gpu_driven_1m_zero_copy_verified": false
+ },
+ "evidence_files": [
+  {
+   "path": "docs/design/tessera-t01-gap-fixes-v1/README.md",
+   "bytes": 17598,
+   "sha256": "39389ef8245c7c0c026f1d5443ed172dfa593e8d40066d52dbaf1c448b257040"
+  },
+  {
+   "path": "docs/design/tessera-t01-gap-fixes-v1/after_gpu_driven_ui_view_1m.png",
+   "bytes": 31150,
+   "sha256": "37f731549edfa7d7d9751f81c842c37ebcf6b77121208241f1adbbb5c3f4bd4e"
+  },
+  {
+   "path": "docs/design/tessera-t01-gap-fixes-v1/after_gpu_driven_ui_view_1m_padded.png",
+   "bytes": 31457,
+   "sha256": "202b5e2024dd2809306f96ffa4d0b50aa07e0bf5f6ec158822a7d62a1a77a363"
+  },
+  {
+   "path": "docs/design/tessera-t01-gap-fixes-v1/before_legacy_ui_view_1m.png",
+   "bytes": 56108,
+   "sha256": "b55c814f959b1a79dde07a7bbb11bd3ade5d9341677f7502f567b9b760ff7379"
+  },
+  {
+   "path": "docs/design/tessera-t01-gap-fixes-v1/diff_1m.png",
+   "bytes": 57225,
+   "sha256": "97e234a96fd0e4b6ca174c76b1c3758948342ca0cc8ab0a8b86cdedcb9599881"
+  },
+  {
+   "path": "docs/design/tessera-t01-gap-fixes-v1/dispatch_correction.json",
+   "bytes": 2417,
+   "sha256": "6b822f74fcbf298024075f6e3d47cffa0511c8a77f82a54835290e8541922c27"
+  },
+  {
+   "path": "docs/design/tessera-t01-gap-fixes-v1/editor_ui_after_gpu_driven_1m.png",
+   "bytes": 585677,
+   "sha256": "938f53b23a9df464c05daf2cd2828102e035a62141b5e38ec528bdb24addc516"
+  },
+  {
+   "path": "docs/design/tessera-t01-gap-fixes-v1/editor_ui_before_legacy_1m.png",
+   "bytes": 426226,
+   "sha256": "289f6f007f4972b16f6caf88009987d793cb25127a810de5350d5b4713501e36"
+  },
+  {
+   "path": "docs/design/tessera-t01-gap-fixes-v1/editor_ui_hero_beech2.png",
+   "bytes": 941403,
+   "sha256": "720dafe50fc9278566fd5442aa1436ebe98ab1ad7cee37c975a13a6bac657a15"
+  },
+  {
+   "path": "docs/design/tessera-t01-gap-fixes-v1/frame_timings.json",
+   "bytes": 8213,
+   "sha256": "3ea46e6b9abf53af878b8ec682a24802ec98abf813b71c51d89100d85b17a8f8"
+  },
+  {
+   "path": "docs/design/tessera-t01-gap-fixes-v1/gates.json",
+   "bytes": 10167,
+   "sha256": "5eecc26e25cfc70fa4c2c2b2248577b619f3894f756d47bc86fb67d20383126f"
+  },
+  {
+   "path": "docs/design/tessera-t01-gap-fixes-v1/hero_beech2_gpu_driven.png",
+   "bytes": 67649,
+   "sha256": "9b44998033d11fbb63ca4da9220dff5555c2e30d478265c784f684f68b4dc463"
+  },
+  {
+   "path": "docs/design/tessera-t01-gap-fixes-v1/receipt.json",
+   "bytes": 22435,
+   "sha256": "25a77023c336c6d457ab2a0d9d92a85f0ee8ee50a9db9a1a0cb43c4578b89903"
+  },
+  {
+   "path": "docs/design/tessera-t01-gap-fixes-v1/receipt.sha256",
+   "bytes": 79,
+   "sha256": "e85f6d54146f3e2aa403538c4498f01a3e598e59729c4f61d340352e72d0eba0"
+  },
+  {
+   "path": "docs/design/tessera-t01-gap-fixes-v1/tessera_1m_scene.fscn",
+   "bytes": 298,
+   "sha256": "ee488fa3806409e36cca247db49cd9242f1db38635f282965a0f300ca56a3ea5"
+  },
+  {
+   "path": "docs/design/tessera-t01-gap-fixes-v1/tessera_beech2_scene.fscn",
+   "bytes": 212,
+   "sha256": "3420fcefee7a504f9ce20d35c5a0bdf8ab16064b333551c656347cae533f3106"
+  }
+ ],
+ "source_files": [
+  {
+   "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+   "bytes": 95743,
+   "sha256": "84517bf97e5f5bfcde8daba3b023b1cc5126be31c096cad74373bc5cb163bef1"
+  },
+  {
+   "path": "crates/foreplay-editor/src/tabs/viewport_3d.rs",
+   "bytes": 165985,
+   "sha256": "bd8b924d1841247328265f948040ef96d01acab782861126d14fed6557eade37"
+  },
+  {
+   "path": "crates/foreplay-editor/src/tessera_authored_glb.rs",
+   "bytes": 11017,
+   "sha256": "75a6d9566a2a566fe42ecf2707e86a9781c2100cf2e457bcc172f7076c648dfd"
+  },
+  {
+   "path": "crates/foreplay-editor/src/lib.rs",
+   "bytes": 109167,
+   "sha256": "1d6b8d25479958e408cdc3f7a7034447c5f2c12310af6a0089fbe0db24f9aa61"
+  },
+  {
+   "path": "crates/foreplay-editor/examples/tessera_gpu_driven_view_capture.rs",
+   "bytes": 55639,
+   "sha256": "7d0de2790154b3e9efb30c80697962ba034f605b14c2e32f6a6c9ced61288f9c"
+  },
+  {
+   "path": "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_capture.rs",
+   "bytes": 61868,
+   "sha256": "c0d6d0c11ad0bbf81269e41341b00fda71b0c0d7d453e314e5ad30330aef1047"
+  },
+  {
+   "path": "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_scene_capture.rs",
+   "bytes": 71855,
+   "sha256": "3e5e55dcf6a5a6e62c722bcdfc8b623f13b1b9f156d3b4b9d747e4f32535d24e"
+  },
+  {
+   "path": "crates/foreplay-editor/examples/tessera_t01_gap_fixes_capture.rs",
+   "bytes": 67786,
+   "sha256": "78d970b559f28047d902259c3fc97bf0780b18c69c3c739f089bb1dd2dfbf889"
+  },
+  {
+   "path": "scripts/verify_tessera_t01_gap_fixes.py",
+   "bytes": 27860,
+   "sha256": "33d9c66fd82141b702ae98749017d9ccf0aa365bdc12efa1c77ede9a0d06be07"
+  }
+ ],
+ "tests": [
+  {
+   "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-t01-gaps-target cargo build --release -p foreplay-editor --example tessera_t01_gap_fixes_capture",
+   "result": "exit 0 (12.66 s after prior dep build)"
+  },
+  {
+   "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-t01-gaps-target cargo test --release -p foreplay-editor --lib authored_glb -- --test-threads=1",
+   "result": "1 passed; 0 failed; 0 ignored; 272 filtered out (tessera_authored_glb::tests::authored_glb_node_round_trips_path_only_and_resolves_to_the_merged_mesh)"
+  },
+  {
+   "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-t01-gaps-target /tmp/foreplay-tessera-t01-gaps-target/release/examples/tessera_t01_gap_fixes_capture --out docs/design/tessera-t01-gap-fixes-v1 --timing-frames 48 --legacy-timing-frames 5 --warmup 16",
+   "result": "exit 0; all_checks_pass=true; receipt sha256 25a77023c336c6d457ab2a0d9d92a85f0ee8ee50a9db9a1a0cb43c4578b89903"
+  },
+  {
+   "command": "python3 scripts/verify_tessera_t01_gap_fixes.py",
+   "result": "exit 0; 12 PASS / 0 PARTIAL / 1 NOT_MEASURED (window addendum verified)"
+  },
+  {
+   "command": "python3 scripts/verify_tessera_t01_closure_audit.py",
+   "result": "FAILED: expected G3w manifest source hash drift: crates/foreplay-editor/src/tessera_gpu_driven_view.rs (source fixed after Wave M audit; frozen audit evidence unchanged)"
+  }
+ ],
+ "commands": [
+  "CARGO_TARGET_DIR=/tmp/foreplay-tessera-t01-gaps-target cargo build --release -p foreplay-editor --example tessera_t01_gap_fixes_capture",
+  "CARGO_TARGET_DIR=/tmp/foreplay-tessera-t01-gaps-target /tmp/foreplay-tessera-t01-gaps-target/release/examples/tessera_t01_gap_fixes_capture --out docs/design/tessera-t01-gap-fixes-v1 --timing-frames 48 --legacy-timing-frames 5 --warmup 16",
+  "python3 scripts/verify_tessera_t01_gap_fixes.py",
+  "python3 scripts/verify_tessera_t01_closure_audit.py"
+ ],
+ "known_limits": [
+  "Wave N receipts are headless offscreen egui UI only (desktop_window_screenshot=false); the separate window addendum receipts capture a real eframe window (gate-sphere zero-copy; GPU-driven 1M via CPU copy)",
+  "host wall timing only; no GPU timestamps",
+  "legacy timing uses the UnifiedSceneRenderer blocking-capture control entry at 512x300 with default ray tier",
+  "hero class is one static authored GLB merged into one DAG geometry (5,708 tris); not a 1M hero or multi-mesh hierarchy",
+  "no second backend evidence (T01-13 NOT_MEASURED)",
+  "GPU-driven window view still presents via a CPU presentation readback (not zero-copy)",
+  "old Wave M receipts/READMEs untouched; historical audit verifier now reports G3w source-hash drift"
+ ],
+ "window_addendum": {
+  "readme": "docs/design/tessera-eframe-window-unlocked-v1/README.md",
+  "receipt": "docs/design/tessera-eframe-window-unlocked-v1/receipt.json",
+  "receipt_sha256": "a2819ac4df029b61baad95b5e719a4603fa0d83e0bec7bfaf06bd03d81107e13",
+  "gpu_driven_1m_receipt": "docs/design/tessera-eframe-window-unlocked-v1/gpu-driven-1m/receipt.json",
+  "gpu_driven_1m_receipt_sha256": "3c5659a0e070b07263a3cba374f87acce013911fab26945b3b92a368f3c453c8",
+  "gate_sphere": "real unlocked eframe window, ViewMode3D::TesseraVisBuf, same-device Existing handoff, zero_copy_present_frames=3 at screenshot request (1 CPU presentation readback, 1 registration), 2880x1732 eframe screenshot sha256 fdc242da2d1ddbd12020188ba0970ceb65c8797addcbe8804f6ca3ff48cd79dd",
+  "gpu_driven_1m": "separate real eframe window, ViewMode3D::TesseraVisBufGpuDriven, persistent 1,006,560-triangle node (1 build, 3 frames, 3 CPU presentation readbacks), 2880x1732 screenshot sha256 b0653f18923159b62e799ba8d7eec762ed2e46f9991cabed7fe088d82699a57e; presented via CPU presentation copy (zero_copy_present_frames=0, zero_copy_verified=false)",
+  "scope": "T01-12 PASS at recorded scope; no interactive input; counters per UI pass, not timing; validation_render_scopes=0; both receipts t01_closed=false; T01-13 second backend still NOT_MEASURED"
+ }
+}

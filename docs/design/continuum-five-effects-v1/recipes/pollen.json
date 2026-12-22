@@ -1,0 +1,91 @@
+{
+  "format_version": 1,
+  "asset_id": "continuum.effect.pollen.v1",
+  "source_revision": "continuum-tessera-ir-recipes-v1",
+  "seed": 1337,
+  "units": {
+    "length": "m",
+    "time": "s"
+  },
+  "owner": "continuum",
+  "fallback": "cpu_reference",
+  "capabilities": [
+    "compute_shader",
+    "storage_buffer_read_write",
+    "resident_particles_v1",
+    "cpu_reference_simulation"
+  ],
+  "particle_count": 1024,
+  "dt_seconds": 0.016666668,
+  "trail_capacity": 4,
+  "ribbon": {
+    "sections": 2,
+    "size_m": 0.012
+  },
+  "emitter": {
+    "shape": "sphere_shell",
+    "center_m": [
+      0.0,
+      1.8,
+      0.0
+    ],
+    "shell_radius_m": 8.0,
+    "shell_jitter": 0.25,
+    "radial_speed_mps": [
+      0.02,
+      0.22
+    ],
+    "tangential_speed_mps": [
+      0.08,
+      0.45
+    ],
+    "lifetime_s": [
+      4.0,
+      9.0
+    ],
+    "radius_m": [
+      0.006,
+      0.018
+    ],
+    "color_linear": [
+      0.62,
+      0.46,
+      0.12
+    ],
+    "color_jitter": 0.28,
+    "emit_trail": false
+  },
+  "dynamics": {
+    "gravity_mps2": [
+      0.0,
+      -0.06,
+      0.0
+    ],
+    "drag_per_second": 0.75,
+    "curl_amplitude_mps2": 0.8,
+    "curl_frequency_rad_per_m": 0.22,
+    "floor_y_m": 0.0,
+    "bounce_restitution": 0.1,
+    "bounce_friction": 0.7,
+    "water_surface_y_m": -1000.0,
+    "water_flow_xz_mps": [
+      0.0,
+      0.0
+    ],
+    "water_splash_boost_mps": 0.55,
+    "sdf_sphere_center_m": [
+      0.0,
+      -1000.0,
+      0.0
+    ],
+    "sdf_sphere_radius_m": 0.0,
+    "vertices_per_particle": 6
+  },
+  "budget": {
+    "particle_cap": 1024,
+    "trail_capacity": 4,
+    "tier": "interactive",
+    "max_state_bytes": 131072,
+    "target_frame_time_ms": 16.666668
+  }
+}

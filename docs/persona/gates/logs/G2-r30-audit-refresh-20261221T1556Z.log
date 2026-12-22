@@ -1,0 +1,9 @@
+RUN G2-r30-audit-refresh-20261221T1556Z
+START 2026-12-21T15:55:51Z
+wrote docs/persona/super-persona-release-dependency-audit.json (73358 bytes)
+wrote docs/persona/super-persona-release-sbom.cdx.json (1040784 bytes)
+wrote docs/persona/super-persona-release-dependency-licenses.md (14029 bytes)
+WRITE_EXIT 0
+dependency audit/SBOM up to date (3 files)
+CHECK_EXIT 0
+END 2026-12-21T15:55:56Z

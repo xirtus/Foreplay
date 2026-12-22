@@ -1,0 +1,16 @@
+stage,observed_variant,attempt,result,completed,landing_tick,feet_z_m,comfort,confidence,recommended_variant,difficulty,reason
+disabled,20,1,Disabled,1,80,4.773334,,,20,500,Disabled
+clean-standard,20,1,Accepted,1,80,4.773334,0.915952,0.125000,20,500,InsufficientEvidence
+clean-standard,20,2,Accepted,1,80,4.773334,0.915952,0.250000,20,500,InsufficientEvidence
+clean-standard,20,3,Accepted,1,80,4.773334,0.915952,0.375000,20,500,InsufficientEvidence
+clean-standard,20,4,Accepted,1,80,4.773334,0.915952,0.500000,30,750,MoreChallenge
+unrecognized,99,500,UnknownVariant,1,80,4.773334,0.915952,0.500000,30,750,MoreChallenge
+manual-override,20,4,StaleAttempt,1,80,4.773334,0.915952,0.500000,10,250,PlayerChoice
+short-expert,30,5,Accepted,0,111,6.684995,0.000000,0.125000,30,750,InsufficientEvidence
+short-expert,30,6,Accepted,0,111,6.684995,0.000000,0.250000,30,750,InsufficientEvidence
+short-expert,30,7,Accepted,0,111,6.684995,0.000000,0.375000,30,750,InsufficientEvidence
+short-expert,30,8,Accepted,0,111,6.684995,0.000000,0.500000,20,500,LessChallenge
+clean-expert,30,9,Accepted,1,80,4.773334,0.882143,0.125000,30,750,InsufficientEvidence
+clean-expert,30,10,Accepted,1,80,4.773334,0.882143,0.250000,30,750,InsufficientEvidence
+clean-expert,30,11,Accepted,1,80,4.773334,0.882143,0.375000,30,750,InsufficientEvidence
+clean-expert,30,12,Accepted,1,80,4.773334,0.882143,0.500000,30,750,AuthoredLimit

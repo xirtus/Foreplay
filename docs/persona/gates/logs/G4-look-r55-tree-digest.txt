@@ -1,0 +1,4 @@
+commit a869d58ba40fd6eaa92f8bdc67e68e4e9d0598b9
+computed_at_utc 2026-12-22T08:10:01Z
+files 5391 total_bytes 941152291
+source_tree_content_sha256 562d1f7444d02a28a97092a646f1de2cb3dd3068abcb8f91cf602f84bdc44f16

@@ -1,0 +1,96 @@
+{
+  "width": 640,
+  "height": 360,
+  "frames": 40,
+  "lanes": [
+    64,
+    256
+  ],
+  "reports": [
+    "1057d7a739ffd960a55b0495ed8c6d0e49f982a7190232a64f46be523c9d7daf",
+    "3912a9ebad3a0667399ed805e41b18bac60186afff729bf523f2b7f2c6912653"
+  ],
+  "comparisons": {
+    "metal32": {
+      "maxChannelLsb": 1,
+      "changedChannels": 9,
+      "maxPcmDelta": 0.0,
+      "medianSubmitToMapNs": [
+        12452187,
+        5720479
+      ]
+    },
+    "metal16": {
+      "maxChannelLsb": 1,
+      "changedChannels": 2,
+      "maxPcmDelta": 0.0,
+      "medianSubmitToMapNs": [
+        6899250,
+        5436562
+      ]
+    },
+    "metalRef": {
+      "maxChannelLsb": 1,
+      "changedChannels": 5,
+      "maxPcmDelta": 0.0,
+      "medianSubmitToMapNs": [
+        6702750,
+        5491104
+      ]
+    },
+    "vulkan32": {
+      "maxChannelLsb": 1,
+      "changedChannels": 1,
+      "maxPcmDelta": 0.0,
+      "medianSubmitToMapNs": [
+        11373729,
+        5541083
+      ]
+    },
+    "vulkan16": {
+      "maxChannelLsb": 1,
+      "changedChannels": 1,
+      "maxPcmDelta": 0.0,
+      "medianSubmitToMapNs": [
+        6061146,
+        5234771
+      ]
+    },
+    "vulkanRef": {
+      "maxChannelLsb": 0,
+      "changedChannels": 0,
+      "maxPcmDelta": 0.0,
+      "medianSubmitToMapNs": [
+        6121666,
+        5464312
+      ]
+    },
+    "webgpu32": {
+      "maxChannelLsb": 1,
+      "changedChannels": 1,
+      "maxPcmDelta": 0.0,
+      "medianSubmitToMapNs": [
+        10100000,
+        4600000
+      ]
+    },
+    "webgpu16": {
+      "maxChannelLsb": 1,
+      "changedChannels": 2,
+      "maxPcmDelta": 0.0,
+      "medianSubmitToMapNs": [
+        5300000,
+        4450000
+      ]
+    },
+    "webgpuRef": {
+      "maxChannelLsb": 0,
+      "changedChannels": 0,
+      "maxPcmDelta": 0.0,
+      "medianSubmitToMapNs": [
+        5600000,
+        4800000
+      ]
+    }
+  }
+}

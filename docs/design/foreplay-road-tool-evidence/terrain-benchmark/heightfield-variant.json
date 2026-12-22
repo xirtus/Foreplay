@@ -1,0 +1,22 @@
+{
+  "schema": "foreplay.heightfield.obj/1",
+  "units": "metres",
+  "up_axis": "Y",
+  "width": 61,
+  "height": 48,
+  "origin_xz_m": [
+    42.0,
+    -54.0
+  ],
+  "bounds_max_xz_m": [
+    162.0,
+    40.0
+  ],
+  "cell_size_m": 2.0,
+  "height_range_m": [
+    3.8000455,
+    43.686337
+  ],
+  "vertex_count": 2928,
+  "triangle_count": 5640
+}

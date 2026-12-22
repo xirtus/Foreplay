@@ -1,0 +1,25 @@
+{
+  "bytes": 152405,
+  "counts": {
+    "BuildingPointCloud": {
+      "active": 411053,
+      "modified_batches": 1,
+      "reused": 960,
+      "rows": 411053,
+      "selection": 9943,
+      "tiles": 960,
+      "zero_scale": 0
+    },
+    "CitySubset": {
+      "active": 9804,
+      "modified_batches": 1,
+      "reused": 3165,
+      "rows": 9804,
+      "selection": 168,
+      "tiles": 234,
+      "zero_scale": 0
+    }
+  },
+  "schema": "foreplay.city-rule-acceptance/1",
+  "sha256": "fd01e4a007e038438df60ac8443893b32617c4584cfb02ab047bb5fe84229aaa"
+}

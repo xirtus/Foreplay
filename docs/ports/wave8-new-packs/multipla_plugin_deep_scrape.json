@@ -1,0 +1,339 @@
+{
+  "all_gameplay_tags": [],
+  "assets": [],
+  "configs": {
+    "all_gameplay_tags": [],
+    "file_count": 0,
+    "files": {}
+  },
+  "content_summary": {
+    "deep_scraped_assets": 0,
+    "parse_errors": 0,
+    "scraped_class_counts": {},
+    "skipped_heavy_prefix": 0,
+    "skipped_media_class": 0,
+    "total_megabytes": 0.0,
+    "total_uasset_files": 0,
+    "total_umap_files": 0,
+    "unique_gameplay_tags_total": 0
+  },
+  "cpp_source": {
+    "classes": [
+      {
+        "base": "UAttributeSet",
+        "file": "Source/MAUT/Public/MAUT_AttributeSet.h",
+        "functions": [
+          {
+            "signature": "void OnRep_CrawlingHealth()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_MaxCrawlingHealth()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_Shield()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_MaxShield()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_Health()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_MaxHealth()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_Resource()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_MaxResource()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_ClassAttribute()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_Vitality()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_AttackPower()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_IncreaseDamage()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_AttackSpeed()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_CriticalDamage()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_ArmorPenetration()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_Armor()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_Resilience()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_BlockDamage()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_MovementSpeed()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_CooldownReduction()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_MaximumHealth()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_MaximumResource()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_HealthRecovery()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_ResourceRecovery()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_Weight()",
+            "spec": ""
+          },
+          {
+            "signature": "void OnRep_CollectionRadius()",
+            "spec": ""
+          }
+        ],
+        "kind": "UCLASS",
+        "name": "UMAUT_AttributeSet",
+        "properties": [
+          {
+            "default": "",
+            "name": "CrawlingHealth",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_CrawlingHealth, Category = \"MAUT_Attributes | CrawlingHealth\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "MaxCrawlingHealth",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_MaxCrawlingHealth, Category = \"MAUT_Attributes | MaxCrawlingHe",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "Shield",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_Shield, Category = \"MAUT_Attributes | Shield\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "MaxShield",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_MaxShield, Category = \"MAUT_Attributes | Shield\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "Health",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_Health, Category = \"MAUT_Attributes | Health\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "MaxHealth",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_MaxHealth, Category = \"MAUT_Attributes | Health\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "Resource",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_Resource, Category = \"MAUT_Attributes | Resource\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "MaxResource",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_MaxResource, Category = \"MAUT_Attributes | Resource\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "ClassAttribute",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_ClassAttribute, Category = \"MAUT_Attributes | ClassAttribute\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "Vitality",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_Vitality, Category = \"MAUT_Attributes | Vitality\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "AttackPower",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_AttackPower, Category = \"MAUT_Attributes | AttackPower\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "IncreaseDamage",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_IncreaseDamage, Category = \"MAUT_Attributes | IncreaseDamage\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "AttackSpeed",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_AttackSpeed, Category = \"MAUT_Attributes | AttackSpeed\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "CriticalDamage",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_CriticalDamage, Category = \"MAUT_Attributes | CriticalDamage\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "ArmorPenetration",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_ArmorPenetration, Category = \"MAUT_Attributes | ArmorPenetrati",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "Armor",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_Armor, Category = \"MAUT_Attributes | Armor\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "Resilience",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_Resilience, Category = \"MAUT_Attributes | Resilience\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "BlockDamage",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_BlockDamage, Category = \"MAUT_Attributes | BlockDamage\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "MovementSpeed",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_MovementSpeed, Category = \"MAUT_Attributes | MovementSpeed\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "CooldownReduction",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_CooldownReduction, Category = \"MAUT_Attributes | CooldownReduc",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "MaximumHealth",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_MaximumHealth, Category = \"MAUT_Attributes | MaximumHealth\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "MaximumResource",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_MaximumResource, Category = \"MAUT_Attributes | MaximumResource",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "HealthRecovery",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_HealthRecovery, Category = \"MAUT_Attributes | HealthRecovery\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "ResourceRecovery",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_ResourceRecovery, Category = \"MAUT_Attributes | ResourceRecove",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "Weight",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_Weight, Category = \"MAUT_Attributes | Weight\"",
+            "type": "FGameplayAttributeData"
+          },
+          {
+            "default": "",
+            "name": "CollectionRadius",
+            "spec": "BlueprintReadWrite, EditAnywhere, ReplicatedUsing = OnRep_CollectionRadius, Category = \"MAUT_Attributes | CollectionRadi",
+            "type": "FGameplayAttributeData"
+          }
+        ],
+        "specifiers": ""
+      },
+      {
+        "base": "ACharacter, public IAbilitySystemInterface //Required this interface to use GAS on this character's class",
+        "file": "Source/MAUT/Public/MAUT_Character.h",
+        "functions": [
+          {
+            "signature": "UAbilitySystemComponent* GetAbilitySystemComponent() const override",
+            "spec": "BlueprintPure, Category = \"MAUT Character | MAUT Ability System Component\""
+          }
+        ],
+        "kind": "UCLASS",
+        "name": "AMAUT_Character",
+        "properties": [
+          {
+            "default": "",
+            "name": "MAUT_AbilitySystemComponent",
+            "spec": "BlueprintReadOnly, Category = \"MAUT Character | MAUT Ability System Component\"",
+            "type": "class UAbilitySystemComponent*"
+          },
+          {
+            "default": "",
+            "name": "MAUT_AttributeSet",
+            "spec": "BlueprintReadOnly, Category = \"MAUT Character | MAUT Attribute Set\"",
+            "type": "class UMAUT_AttributeSet*"
+          }
+        ],
+        "specifiers": ""
+      }
+    ],
+    "cpp_count": 3,
+    "enums": [],
+    "has_cpp": true,
+    "header_count": 3,
+    "structs": []
+  },
+  "project": {
+    "enabled_plugins": [
+      "GameplayAbilities"
+    ],
+    "engine_association": "5.8.0",
+    "modules": [
+      "MAUT"
+    ],
+    "name": "MAUT",
+    "uproject_file": "MAUT.uplugin"
+  },
+  "schema": "foreplay.ue_deep_scrape/0.1"
+}

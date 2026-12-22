@@ -1,0 +1,26 @@
+{
+  "version":1, "regrow":45, "weight":0.25,
+  "tiers":[{"minimum":4,"quantity":2}],
+  "sites":[
+    {"id":10,"binding":{"speaker":1}}, {"id":11,"binding":{"speaker":2}},
+    {"id":12,"binding":{"speaker":3}}, {"id":20,"binding":{"place":1}},
+    {"id":21,"binding":{"place":2}}, {"id":22,"binding":{"place":3}},
+    {"id":30,"binding":{"fruit":1}}, {"id":31,"binding":{"fruit":1}},
+    {"id":32,"binding":{"loose":true}}
+  ],
+  "routes":[
+    {
+      "id":50,"giver":1,"visit":1,"task":{"collect":{"required":3}},
+      "offer":{"step":1,"seconds":1,"choices":[{"id":1,"act":"accept"},{"id":2,"act":"leave"}]},
+      "turn_in":{"step":2,"seconds":1,"choices":[{"id":3,"act":"finish"}]},
+      "xp":15,"gold":4
+    },
+    {
+      "id":51,"giver":2,"visit":2,"task":{"escort":{"actor":3,"place":3}},
+      "offer":{"step":3,"seconds":2,"choices":[{"id":4,"act":"accept","marker":3,"followup":4,"delay":1}]},
+      "invite":{"step":5,"seconds":1,"choices":[{"id":5,"act":"invite"},{"id":6,"act":"leave"}]},
+      "turn_in":{"step":6,"seconds":1,"choices":[{"id":7,"act":"finish"}]},
+      "xp":30,"gold":8
+    }
+  ]
+}

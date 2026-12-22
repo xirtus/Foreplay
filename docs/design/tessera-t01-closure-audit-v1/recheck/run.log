@@ -1,0 +1,14 @@
+adapter: Apple M5 (Metal/IntegratedGpu)
+persistent scene: MeshInstance3D node via EditorCommand::InsertNode, polyamour_primitive=tessera_displaced_sphere params 700x720 r5.0, fscn 309 B; 6 normal UI frames with 5 ticks between them + 1 forced resync (wipe draw items + select node + tick), total ticks 6: draw_items=1, view_builds=1, ui_frames_rendered=7
+scene: 1006560 tris / 505421 verts, 1 draw item -> DAG 20971 clusters over 4 LOD [7923, 4647, 4276, 4125], identity pool 20971 headers (45884176 B compressed)
+selection: selected 3787 clusters / 480086 tris (by LOD [2197, 227, 77, 1286]), produced 3787 (raster args [3787, 1, 1]), 4 cull dispatch(es) 329 static workgroups + produce 328 workgroups; 10 total compute dispatches
+oracle: covered 31027/31027 px, depth diff 0, rgba8 diff 0, identity diff 0; identity hash 0xc89e5f44120e9c1d; composite == output: true
+legacy control: coverage IoU 0.999968, both 31027 / only-gpu 0 / only-legacy 1, depth p95 1.192e-7
+steady (16 frames, no readbacks): HAL delta sum 0, zero allocs: true; host encode+submit median 0.715 ms p95 3.498 ms
+timing: first 1M UI frame 5821.7 ms, remaining UI frames median 51.69 ms, total capture 6996.0 ms
+receipt: /tmp/tessera-t01-recheck/receipt.json (sha256 41f866541919101405f1469427ba5d057c15e78c057256e4a04d23b9a709e7d4)
+ui captures: /tmp/tessera-t01-recheck/editor_ui_gpu_driven_1m.png / /tmp/tessera-t01-recheck/gpu_driven_view_1m.png
+
+real	0m8.556s
+user	0m4.247s
+sys	0m0.327s

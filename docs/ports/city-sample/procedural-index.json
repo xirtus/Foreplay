@@ -1,0 +1,59 @@
+{
+  "labs_library": {
+    "definitions": 317,
+    "direct_local_connections": 21672,
+    "empty": 20527,
+    "graphs": 310,
+    "indirect": 1611,
+    "input_records": 44055,
+    "named_typed_parameters": 7203,
+    "nodes": 20060,
+    "parameter_blocks": 7356,
+    "unresolved": 245
+  },
+  "method": "Static INDX and CPIO metadata, local input references, Ogawa point and ID array sizes. No parameter values, coordinates, code bodies or geometry. Counts include sample subsets.",
+  "point_caches": {
+    "attribute_columns": 139,
+    "column_types": {
+      "float32_t": 53,
+      "int32_t": 37,
+      "string": 49
+    },
+    "files": 19,
+    "indexed_columns": 43,
+    "point_records": 1078370
+  },
+  "private_sha256": "036acbe9b8f042a5517998aaf510a6ede1074511cd41478de1fccb485a4109af",
+  "project_libraries": {
+    "definitions": 51,
+    "direct_local_connections": 11309,
+    "empty": 574,
+    "graphs": 51,
+    "indirect": 1232,
+    "input_records": 13181,
+    "named_typed_parameters": 494,
+    "nodes": 11653,
+    "parameter_blocks": 494,
+    "unresolved": 66
+  },
+  "sample_point_caches": {
+    "attribute_columns": 64,
+    "column_types": {
+      "float32_t": 21,
+      "int32_t": 16,
+      "string": 27
+    },
+    "files": 10,
+    "indexed_columns": 27,
+    "point_records": 114432
+  },
+  "scenes": {
+    "direct_local_connections": 34,
+    "empty": 1,
+    "graphs": 2,
+    "indirect": 7,
+    "input_records": 42,
+    "nodes": 48
+  },
+  "schema": "foreplay.city_procedural/1"
+}

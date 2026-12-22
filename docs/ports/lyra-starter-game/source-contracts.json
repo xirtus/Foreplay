@@ -1,0 +1,17 @@
+{
+  "counts": {
+    "cpp_files": 707,
+    "dlls": 32,
+    "export_entries": 515,
+    "modules_matching_packaged_pdb": 21,
+    "observed_import_symbols": 1480,
+    "pdbs": 21,
+    "pdbs_with_types": 1,
+    "portable_pdbs": 20
+  },
+  "declarations_by_plugin": {},
+  "schema": "foreplay.ue_source_contracts/1",
+  "sha256": "9fa36f213e987206efbfc58e82ef4c7f57c104d3ba053a0f78bdc011c05833e3",
+  "test_forms": {},
+  "tree_sha256": "4780daee701d2bacb0ea1905f69be7168888112313c3b43c7316ed9546770c9d"
+}

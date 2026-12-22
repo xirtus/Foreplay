@@ -3,9 +3,11 @@
 //! Mirrors Godot 4's History dock beside the Inspector:
 //! Displays an interactive timeline of all executed commands on the Undo/Redo stack.
 
-use egui::{RichText, ScrollArea, Ui};
 use crate::ForeplayEditorApp;
-use crate::theme::{COLOR_ACCENT_BLUE, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED, COLOR_TEXT_NORMAL, COLOR_WARN_YELLOW};
+use crate::theme::{
+    COLOR_ACCENT_BLUE, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED, COLOR_TEXT_NORMAL, COLOR_WARN_YELLOW,
+};
+use egui::{RichText, ScrollArea, Ui};
 
 pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {

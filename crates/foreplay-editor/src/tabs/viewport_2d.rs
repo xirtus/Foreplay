@@ -10,30 +10,50 @@
 //! - Selection highlights and interactive 2D translate handles dispatching `EditorCommand::SetProperty`.
 //! - HUD overlay with zoom and node statistics.
 
-use egui::{
-    Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2,
-};
-use foreplay_ir::{EditorCommand, IrValue};
 use crate::ForeplayEditorApp;
 use crate::theme::{
     COLOR_ACCENT_BLUE, COLOR_AXIS_X, COLOR_AXIS_Y, COLOR_BG_DARK, COLOR_BORDER,
     COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED, COLOR_TEXT_NORMAL, COLOR_WARN_YELLOW,
 };
+use egui::{Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use foreplay_ir::{EditorCommand, IrValue};
 
 pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     // Top Toolbar
     ui.horizontal(|ui| {
         // Grid Snap toggle
-        let grid_label = if app.snap_2d_grid { "🧲 Grid Snap (16px): ON" } else { "🧲 Grid Snap: OFF" };
-        let grid_color = if app.snap_2d_grid { COLOR_SUCCESS_GREEN } else { COLOR_TEXT_MUTED };
-        if ui.button(egui::RichText::new(grid_label).color(grid_color)).clicked() {
+        let grid_label = if app.snap_2d_grid {
+            "🧲 Grid Snap (16px): ON"
+        } else {
+            "🧲 Grid Snap: OFF"
+        };
+        let grid_color = if app.snap_2d_grid {
+            COLOR_SUCCESS_GREEN
+        } else {
+            COLOR_TEXT_MUTED
+        };
+        if ui
+            .button(egui::RichText::new(grid_label).color(grid_color))
+            .clicked()
+        {
             app.snap_2d_grid = !app.snap_2d_grid;
         }
 
         // Pixel Snap toggle
-        let pixel_label = if app.snap_2d_pixel { "🔲 Pixel Snap: ON" } else { "🔲 Pixel Snap: OFF" };
-        let pixel_color = if app.snap_2d_pixel { COLOR_SUCCESS_GREEN } else { COLOR_TEXT_MUTED };
-        if ui.button(egui::RichText::new(pixel_label).color(pixel_color)).clicked() {
+        let pixel_label = if app.snap_2d_pixel {
+            "🔲 Pixel Snap: ON"
+        } else {
+            "🔲 Pixel Snap: OFF"
+        };
+        let pixel_color = if app.snap_2d_pixel {
+            COLOR_SUCCESS_GREEN
+        } else {
+            COLOR_TEXT_MUTED
+        };
+        if ui
+            .button(egui::RichText::new(pixel_label).color(pixel_color))
+            .clicked()
+        {
             app.snap_2d_pixel = !app.snap_2d_pixel;
         }
 
@@ -42,7 +62,11 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         // Control UI Anchor Presets if selected node is a Control node
         let selected_control = app.selected_node.and_then(|id| {
             let n = app.session.tree.active_scene.nodes.get(&id)?;
-            if n.class_name.contains("Control") || n.class_name.contains("HUD") || n.class_name.contains("Label") || n.class_name.contains("Button") {
+            if n.class_name.contains("Control")
+                || n.class_name.contains("HUD")
+                || n.class_name.contains("Label")
+                || n.class_name.contains("Button")
+            {
                 Some((id, n.clone()))
             } else {
                 None
@@ -51,17 +75,57 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
         if let Some((selected_id, node)) = selected_control {
             ui.label("Anchors:");
-            if ui.button("Top-Left").on_hover_text("Position (0, 0), Size (200, 50)").clicked() {
-                apply_anchor_preset(app, selected_id, &node, Vec2::new(0.0, 0.0), Vec2::new(200.0, 50.0));
+            if ui
+                .button("Top-Left")
+                .on_hover_text("Position (0, 0), Size (200, 50)")
+                .clicked()
+            {
+                apply_anchor_preset(
+                    app,
+                    selected_id,
+                    &node,
+                    Vec2::new(0.0, 0.0),
+                    Vec2::new(200.0, 50.0),
+                );
             }
-            if ui.button("Center").on_hover_text("Position (540, 335), Size (200, 50)").clicked() {
-                apply_anchor_preset(app, selected_id, &node, Vec2::new(540.0, 335.0), Vec2::new(200.0, 50.0));
+            if ui
+                .button("Center")
+                .on_hover_text("Position (540, 335), Size (200, 50)")
+                .clicked()
+            {
+                apply_anchor_preset(
+                    app,
+                    selected_id,
+                    &node,
+                    Vec2::new(540.0, 335.0),
+                    Vec2::new(200.0, 50.0),
+                );
             }
-            if ui.button("Full Rect").on_hover_text("Position (0, 0), Size (1280, 720)").clicked() {
-                apply_anchor_preset(app, selected_id, &node, Vec2::new(0.0, 0.0), Vec2::new(1280.0, 720.0));
+            if ui
+                .button("Full Rect")
+                .on_hover_text("Position (0, 0), Size (1280, 720)")
+                .clicked()
+            {
+                apply_anchor_preset(
+                    app,
+                    selected_id,
+                    &node,
+                    Vec2::new(0.0, 0.0),
+                    Vec2::new(1280.0, 720.0),
+                );
             }
-            if ui.button("Top Wide").on_hover_text("Position (0, 0), Size (1280, 60)").clicked() {
-                apply_anchor_preset(app, selected_id, &node, Vec2::new(0.0, 0.0), Vec2::new(1280.0, 60.0));
+            if ui
+                .button("Top Wide")
+                .on_hover_text("Position (0, 0), Size (1280, 60)")
+                .clicked()
+            {
+                apply_anchor_preset(
+                    app,
+                    selected_id,
+                    &node,
+                    Vec2::new(0.0, 0.0),
+                    Vec2::new(1280.0, 60.0),
+                );
             }
             ui.separator();
         }
@@ -69,10 +133,21 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         ui.separator();
 
         let adapter_summary = app.adapter_summary();
-        let is_hw = app.render_device.as_ref().is_some_and(|d| d.is_hardware_accelerated());
+        let is_hw = app
+            .render_device
+            .as_ref()
+            .is_some_and(|d| d.is_hardware_accelerated());
         ui.colored_label(
-            if is_hw { COLOR_SUCCESS_GREEN } else { COLOR_WARN_YELLOW },
-            if is_hw { "⚡ wgpu 2D Pipeline" } else { "🖥 2D Fallback Pipeline" },
+            if is_hw {
+                COLOR_SUCCESS_GREEN
+            } else {
+                COLOR_WARN_YELLOW
+            },
+            if is_hw {
+                "⚡ wgpu 2D Pipeline"
+            } else {
+                "🖥 2D Fallback Pipeline"
+            },
         )
         .on_hover_text(format!("Graphics Adapter: {adapter_summary}"));
 
@@ -124,7 +199,12 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     let p_max = app.camera_2d.to_screen(Vec2::new(1280.0, 720.0), rect);
     let frame_rect = Rect::from_two_pos(p_min, p_max);
     let purple_color = Color32::from_rgb(180, 100, 240);
-    painter.rect_stroke(frame_rect, 0.0, Stroke::new(1.8, purple_color), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        frame_rect,
+        0.0,
+        Stroke::new(1.8, purple_color),
+        egui::StrokeKind::Inside,
+    );
     painter.text(
         frame_rect.left_top() + Vec2::new(8.0, 8.0),
         Align2::LEFT_TOP,
@@ -167,7 +247,10 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         let is_selected = app.selected_node == Some(node_id);
 
         let screen_center = app.camera_2d.to_screen(pos, rect);
-        let size = Vec2::new(scale.x * 48.0 * app.camera_2d.zoom, scale.y * 48.0 * app.camera_2d.zoom);
+        let size = Vec2::new(
+            scale.x * 48.0 * app.camera_2d.zoom,
+            scale.y * 48.0 * app.camera_2d.zoom,
+        );
         let node_rect = Rect::from_center_size(screen_center, size);
 
         let fill = if is_selected {
@@ -187,14 +270,19 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             Align2::CENTER_TOP,
             &node.name,
             FontId::proportional(11.0),
-            if is_selected { COLOR_WARN_YELLOW } else { COLOR_TEXT_NORMAL },
+            if is_selected {
+                COLOR_WARN_YELLOW
+            } else {
+                COLOR_TEXT_NORMAL
+            },
         );
 
         // Interactive translate dragging on selected 2D node
         if is_selected && response.dragged_by(PointerButton::Primary) {
             let delta = response.drag_delta();
             if delta.length_sq() > 0.0 {
-                let world_delta = Vec2::new(delta.x / app.camera_2d.zoom, delta.y / app.camera_2d.zoom);
+                let world_delta =
+                    Vec2::new(delta.x / app.camera_2d.zoom, delta.y / app.camera_2d.zoom);
                 let mut new_pos = pos + world_delta;
 
                 if app.snap_2d_grid {
@@ -218,8 +306,17 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
     // 5. HUD overlay
     let hud_rect = Rect::from_min_size(rect.min + Vec2::new(12.0, 12.0), Vec2::new(260.0, 72.0));
-    painter.rect_filled(hud_rect, 4.0, Color32::from_rgba_unmultiplied(26, 29, 36, 220));
-    painter.rect_stroke(hud_rect, 4.0, Stroke::new(1.0, COLOR_BORDER), egui::StrokeKind::Inside);
+    painter.rect_filled(
+        hud_rect,
+        4.0,
+        Color32::from_rgba_unmultiplied(26, 29, 36, 220),
+    );
+    painter.rect_stroke(
+        hud_rect,
+        4.0,
+        Stroke::new(1.0, COLOR_BORDER),
+        egui::StrokeKind::Inside,
+    );
     painter.text(
         hud_rect.min + Vec2::new(8.0, 8.0),
         Align2::LEFT_TOP,
@@ -227,11 +324,21 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         FontId::proportional(12.0),
         COLOR_ACCENT_BLUE,
     );
-    let snap_status = if app.snap_2d_grid { "Grid 16px" } else if app.snap_2d_pixel { "Pixel" } else { "Off" };
+    let snap_status = if app.snap_2d_grid {
+        "Grid 16px"
+    } else if app.snap_2d_pixel {
+        "Pixel"
+    } else {
+        "Off"
+    };
     painter.text(
         hud_rect.min + Vec2::new(8.0, 26.0),
         Align2::LEFT_TOP,
-        format!("Zoom: {:.1}x | Snap: {snap_status} | Nodes: {}", app.camera_2d.zoom, nodes.len()),
+        format!(
+            "Zoom: {:.1}x | Snap: {snap_status} | Nodes: {}",
+            app.camera_2d.zoom,
+            nodes.len()
+        ),
         FontId::proportional(11.0),
         COLOR_TEXT_MUTED,
     );

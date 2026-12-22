@@ -1,0 +1,139 @@
+{
+  "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+  "camera": {
+    "fov_y_degrees": 30.0,
+    "projection": "perspective",
+    "top_left_uv": [
+      0.0,
+      0.0
+    ],
+    "world_plane": "XY"
+  },
+  "date": "2026-12-21",
+  "directional_light_color": [
+    1.0,
+    0.95,
+    0.85
+  ],
+  "directional_light_energy": 3.4,
+  "directional_light_travel_direction_world": [
+    0.58,
+    -0.48,
+    -0.66
+  ],
+  "fixture": "docs/design/matsynth-trim-baseline-fixture",
+  "kind": "real_unified_renderer_textured_quad_capture",
+  "limitations": [
+    "One textured quad in the real unified renderer, not a full scene or mesh bake.",
+    "ImportedPbrTextures has no AO map: local AO is not part of this render.",
+    "No POM/parallax, mip/gutter chain, GI, shadow map, texture streaming or performance claim.",
+    "No comparison to external AAA references."
+  ],
+  "materials": {
+    "flat": "ImportedPbrTextures albedo only",
+    "full": "ImportedPbrTextures albedo + tangent normal + roughness (G)",
+    "uv_sampler": "per-region sampler from TrimSheetSpec wrap flags: U=wrap_u, V=wrap_v; linear/trilinear",
+    "with_mips": "same full material with per-region mip chains via ImportedImage::with_mip_levels"
+  },
+  "mip_source": null,
+  "regions": [
+    {
+      "artifacts": [
+        {
+          "bytes": 503458,
+          "file": "engine_flat_trim_mid_medieval_blocks_05.png",
+          "height": 512,
+          "role": "flat_albedo_only",
+          "sha256": "80bef12d0eb7a62d1287c885c3ebdfe616ea659aba2828b84ab2a35b28955fe8",
+          "width": 1024
+        },
+        {
+          "bytes": 654981,
+          "file": "engine_full_trim_mid_medieval_blocks_05.png",
+          "height": 512,
+          "role": "full_albedo_normal_roughness",
+          "sha256": "131e9126184d027bc2d73d1e2c0f55df386bb22a956ac8e8dcdfebbcea9d7d93",
+          "width": 1024
+        },
+        {
+          "bytes": 975555,
+          "file": "engine_comparison_trim_mid_medieval_blocks_05.png",
+          "height": 512,
+          "role": "comparison",
+          "sha256": "594cde256fc3617364591c71bc2156030cba94980e41c8bafc472815301bfd95",
+          "width": 2052
+        }
+      ],
+      "flat_albedo_only_mean_abs_rgb_u8": 6.400274912516276,
+      "flat_frame_total_ms": 2074.887375,
+      "flat_vs_full_changed_pixels": 450113,
+      "full_frame_total_ms": 222.975958,
+      "mips": null,
+      "physical_size_m": [
+        1.0,
+        0.5
+      ],
+      "region_id": "trim_mid_medieval_blocks_05",
+      "render_px": [
+        1024,
+        512
+      ],
+      "source_crop_px": [
+        768,
+        384
+      ],
+      "total_pixels": 524288,
+      "used_hardware_gpu": true
+    },
+    {
+      "artifacts": [
+        {
+          "bytes": 1475044,
+          "file": "engine_flat_trim_bottom_cobblestone_01.png",
+          "height": 1536,
+          "role": "flat_albedo_only",
+          "sha256": "8997af74e890aff09b97210c596c72297d28906c3d8ec9f1667152d403a8ca01",
+          "width": 1024
+        },
+        {
+          "bytes": 2301966,
+          "file": "engine_full_trim_bottom_cobblestone_01.png",
+          "height": 1536,
+          "role": "full_albedo_normal_roughness",
+          "sha256": "c5c34c7346d69365398832d995cadd2be9e0f47b182daf6e36d73cef160a65b4",
+          "width": 1024
+        },
+        {
+          "bytes": 3198345,
+          "file": "engine_comparison_trim_bottom_cobblestone_01.png",
+          "height": 1536,
+          "role": "comparison",
+          "sha256": "49f59a00538db06e830e605a6e6f1489589f84648fe6622d42a5f69adec0f866",
+          "width": 2052
+        }
+      ],
+      "flat_albedo_only_mean_abs_rgb_u8": 16.54927084181044,
+      "flat_frame_total_ms": 954.8573329999999,
+      "flat_vs_full_changed_pixels": 1391638,
+      "full_frame_total_ms": 733.4661249999999,
+      "mips": null,
+      "physical_size_m": [
+        0.6666667,
+        1.0
+      ],
+      "region_id": "trim_bottom_cobblestone_01",
+      "render_px": [
+        1024,
+        1536
+      ],
+      "source_crop_px": [
+        512,
+        768
+      ],
+      "total_pixels": 1572864,
+      "used_hardware_gpu": true
+    }
+  ],
+  "schema": "foreplay.matsynth_trim_engine_proof",
+  "schema_version": 1
+}

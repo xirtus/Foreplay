@@ -1,0 +1,6 @@
+RUN G2-r23-audit-check-20261221T1043Z
+START 2026-12-21T10:43:13Z
+CMD python3 -B scripts/audit_super_persona_dependency_licenses.py --check
+dependency audit/SBOM up to date (3 files)
+EXIT 0
+END 2026-12-21T10:43:13Z

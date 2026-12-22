@@ -1,0 +1,44 @@
+{
+  "access": {
+    "None": 11,
+    "ReadOnly": 184,
+    "ReadWrite": 173,
+    "unspecified_or_tag": 90
+  },
+  "counts": {
+    "call_sites": 17338,
+    "calls": 11769,
+    "code_files": 615,
+    "config_files": 25,
+    "events": 152,
+    "parameters": 92,
+    "requirements": 458,
+    "schedule": 178,
+    "scopes": 3619,
+    "typed_access": 845
+  },
+  "events": {
+    "AddDynamic": 9,
+    "AddUObject": 13,
+    "BindUObject": 4,
+    "Broadcast": 55,
+    "ForEachEntityChunk": 70,
+    "RegisterWithProcessor": 1
+  },
+  "private_gzip": {
+    "bytes": 162458,
+    "sha256": "eec9bab38dbf9e4dca4d191c280387ba68fc9dbce48d4518e17f4b35c1100ef0"
+  },
+  "query_owners": 55,
+  "required_types": 68,
+  "schedule": {
+    "ExecuteAfter": 77,
+    "ExecuteBefore": 1,
+    "ExecuteInGroup": 37,
+    "ProcessingPhase": 8,
+    "bAutoRegisterWithProcessingPhases": 42,
+    "bRequiresGameThreadExecution": 13
+  },
+  "schema": "foreplay.ue_behavior_graph/1",
+  "tree_sha256": "441a44f2b2aca30354ce1eee695755c313781d57ec9fc0de806ed723ffaf978c"
+}

@@ -2,9 +2,28 @@
 resolver = "2"
 members = [
     "crates/foreplay-ir",
+    "crates/foreplay-assets",
     "crates/foreplay-core",
+    "crates/foreplay-persona",
+    "crates/super-persona",
+    "crates/foreplay-abilities",
+    "crates/foreplay-ai",
+    "crates/foreplay-rpg",
+    "crates/foreplay-sim",
+    "crates/foreplay-fps",
+    "crates/foreplay-gameplay",
+    "crates/foreplay-flora",
     "crates/foreplay-platform",
     "crates/foreplay-render",
+    "crates/foreplay-anatomy",
+    "crates/foreplay-people",
+    "crates/foreplay-motion",
+    "crates/foreplay-terrain",
+    "crates/foreplay-lattice",
+    "crates/foreplay-snow",
+    "crates/foreplay-sand",
+    "crates/foreplay-raindrops",
+    "crates/foreplay-wetness",
     "crates/foreplay-physics",
     "crates/foreplay-audio",
     "crates/foreplay-net",
@@ -20,8 +39,13 @@ members = [
     "crates/foreplay-player",
     "crates/foreplay-editor",
     "crates/foreplay-verifier",
-    "crates/foreplay-raindrops",
+    "crates/foreplay-showcase",
+    "crates/foreplay-gameplay",
+    "crates/foreplay-kit",
+    "crates/foreplay-flora",
 ]
+# Games made with `fpkit new` live in games/<name> as their own workspaces.
+exclude = ["games"]
 
 [workspace.package]
 version = "1.1.0"
@@ -31,10 +55,16 @@ repository = "https://github.com/xirtus/Foreplay"
 homepage = "https://sexos.dev"
 
 [workspace.dependencies]
+foreplay-matsynth = { package = "matsynth", git = "https://github.com/xirtus/Matsynth", rev = "daf0bd23dbc0ae10b444f85f3fe440f231559944" }
 # Principle #1 (from 3JSE): Bevy is an upgradable modular substrate, NEVER a fork.
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std", "bevy_reflect"] }
 bevy_reflect = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_math = { version = "0.20.1", default-features = false, features = ["std", "alloc"] }
+
+# Our standalone engines (pin the same tag/rev everywhere; bump together, see issue #6)
+# neptune main 33c80a9 = v0.4.2 (ray-traced ocean) + Monahan whitecaps (PR 2); move to a tag once one exists
+neptune = { git = "https://github.com/xirtus/neptune", rev = "33c80a93", default-features = false }
+oxide-mst = { git = "https://github.com/xirtus/oxide", tag = "v0.1.0" }
 
 # Serialization & Errors
 serde = { version = "1.0", features = ["derive"] }
@@ -77,3 +107,11 @@ missing_debug_implementations = "warn"
 undocumented_unsafe_blocks = "deny"
 dbg_macro = "warn"
 todo = "warn"
+
+# Keep target/debug compact on this 27-crate workspace (avoids ~100GB+ DWARF bloat)
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+debug = 0

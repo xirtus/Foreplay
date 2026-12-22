@@ -1,0 +1,1387 @@
+{
+  "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+  "adapter_info": {
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "artifacts": [
+    {
+      "file": "capture-off.png",
+      "role": "off_before_attach (attached_disabled frame)"
+    },
+    {
+      "file": "capture-on.png",
+      "role": "on_final (last trim frame)"
+    },
+    {
+      "file": "capture-off-after.png",
+      "role": "off_after_disable"
+    },
+    {
+      "file": "capture-off-control-on-tick.png",
+      "role": "never_attached_control on the final on tick"
+    },
+    {
+      "file": "capture-on-minus-off.png",
+      "role": "sqrt-tonemapped abs(HDR(on) - HDR(control)) on the final on tick"
+    }
+  ],
+  "checks": [
+    {
+      "detail": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+      "name": "hardware_adapter",
+      "pass": true
+    },
+    {
+      "detail": "regions=12 levels=84 artifacts=336 bytes=32290254 files_checked=336 dimension_checks=336 selected_mip_levels=7",
+      "name": "loader_contract_and_hash_stats",
+      "pass": true
+    },
+    {
+      "detail": "disabled-frame stats: considered=Some(1) emitted=Some(0)",
+      "name": "attachment_starts_disabled_and_unselected",
+      "pass": true
+    },
+    {
+      "detail": "2 warm-up off frames compared",
+      "name": "off_before_frames_match_never_attached_control",
+      "pass": true
+    },
+    {
+      "detail": "attached/disabled hdr=abaff74193795b6c5274e98621ac1a5ec672ab05cfb337b1bb5f576adcf1ce48 rgba8=fc59b27597da21a54ad17ff438b647beacaf28c529ab7efbe06587e5675f1e19",
+      "name": "attached_disabled_frame_matches_control",
+      "pass": true
+    },
+    {
+      "detail": "on frames=3; frame stats frames_emitted=1..3; material_arc_ptr stable=true; draw_calls +1 / triangles +2 per on frame=true",
+      "name": "trim_frames_emit_one_cached_material_quad_each",
+      "pass": true
+    },
+    {
+      "detail": "strong count: attached_disabled=Some(1) on frames=[2, 2, 2] after off_after=Some(1)",
+      "name": "cached_arc_strong_count_steady_across_on_frames",
+      "pass": true
+    },
+    {
+      "detail": "loader calls main sequence=1; verification unchanged after 8 frames; cached Arc ptr unchanged",
+      "name": "loader_stats_unchanged_after_runtime_frames",
+      "pass": true
+    },
+    {
+      "detail": "3 on frames differ from same-tick control",
+      "name": "on_frames_change_pixels_vs_aligned_never_attached_control",
+      "pass": true
+    },
+    {
+      "detail": "2 frames after disabling compared; hdr equal=true",
+      "name": "off_after_disable_matches_control",
+      "pass": true
+    },
+    {
+      "detail": "after first trim frame: [Object {\"bind_group_reuses\": Number(15), \"bind_groups_created\": Number(0), \"buffer_bytes_allocated\": Number(0), \"buffer_reuses\": Number(47), \"buffers_created\": Number(0), \"texture_reuses\": Number(9), \"textures_created\": Number(0)}, Object {\"bind_group_reuses\": Number(15), \"bind_groups_created\": Number(0), \"buffer_bytes_allocated\": Number(0), \"buffer_reuses\": Number(47), \"buffers_created\": Number(0), \"texture_reuses\": Number(9), \"textures_created\": Number(0)}, Object {\"bind_group_reuses\": Number(15), \"bind_groups_created\": Number(0), \"buffer_bytes_allocated\": Number(0), \"buffer_reuses\": Number(47), \"buffers_created\": Number(0), \"texture_reuses\": Number(9), \"textures_created\": Number(0)}, Object {\"bind_group_reuses\": Number(15), \"bind_groups_created\": Number(0), \"buffer_bytes_allocated\": Number(0), \"buffer_reuses\": Number(47), \"buffers_created\": Number(0), \"texture_reuses\": Number(9), \"textures_created\": Number(0)}]; on frames 2..3: [Object {\"bind_group_reuses\": Number(15), \"bind_groups_created\": Number(0), \"buffer_bytes_allocated\": Number(0), \"buffer_reuses\": Number(47), \"buffers_created\": Number(0), \"texture_reuses\": Number(9), \"textures_created\": Number(0)}, Object {\"bind_group_reuses\": Number(15), \"bind_groups_created\": Number(0), \"buffer_bytes_allocated\": Number(0), \"buffer_reuses\": Number(47), \"buffers_created\": Number(0), \"texture_reuses\": Number(9), \"textures_created\": Number(0)}]",
+      "name": "steady_frames_zero_pooled_gpu_allocations",
+      "pass": true
+    },
+    {
+      "detail": "runtime B (fresh runtime, fresh loader call) matches all 8 frame HDR+RGBA8 hashes",
+      "name": "deterministic_replay_fresh_runtime_fresh_set",
+      "pass": true
+    }
+  ],
+  "checks_passed": 12,
+  "checks_total": 12,
+  "control_frames": [
+    {
+      "draw_calls": 1,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 0,
+        "bind_groups_created": 15,
+        "buffer_bytes_allocated": 59043024,
+        "buffer_reuses": 0,
+        "buffers_created": 47,
+        "texture_reuses": 0,
+        "textures_created": 9
+      },
+      "harness_wall_ms": 327.67308299999996,
+      "hdr_sha256": "7d83801f833d81b25f4bd07e6354059af182b51acc22650a3f8fff61cb970822",
+      "height": 256,
+      "label": "control_1",
+      "material_arc_ptr": null,
+      "material_arc_strong_count": null,
+      "mean_rgb_u8": 184.84762064615884,
+      "nonblack_pixels": 131072,
+      "phase": "never_attached_control",
+      "rgba8_sha256": "f0a3b97b4fde061889d55cfefced195aec9ccbaad4913a5359fad41ce3ddc32a",
+      "tick": 1,
+      "total_frame_ms": 316.035291,
+      "triangles": 12,
+      "trim_stats": null,
+      "used_hardware_gpu": true,
+      "width": 512
+    },
+    {
+      "draw_calls": 1,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 15,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 47,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "harness_wall_ms": 145.440083,
+      "hdr_sha256": "d1c8160560c8c54e5d07a23b0c6b246586c41e3cc4717579ff1752ccd99438ca",
+      "height": 256,
+      "label": "control_2",
+      "material_arc_ptr": null,
+      "material_arc_strong_count": null,
+      "mean_rgb_u8": 184.85303751627603,
+      "nonblack_pixels": 131072,
+      "phase": "never_attached_control",
+      "rgba8_sha256": "ed5f76bed44ee9821b5175286d80d87553e49f18f0f9c50a46baac396c2704e8",
+      "tick": 2,
+      "total_frame_ms": 129.19966699999998,
+      "triangles": 12,
+      "trim_stats": null,
+      "used_hardware_gpu": true,
+      "width": 512
+    },
+    {
+      "draw_calls": 1,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 15,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 47,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "harness_wall_ms": 128.53400000000002,
+      "hdr_sha256": "abaff74193795b6c5274e98621ac1a5ec672ab05cfb337b1bb5f576adcf1ce48",
+      "height": 256,
+      "label": "control_3",
+      "material_arc_ptr": null,
+      "material_arc_strong_count": null,
+      "mean_rgb_u8": 184.86939493815103,
+      "nonblack_pixels": 131072,
+      "phase": "never_attached_control",
+      "rgba8_sha256": "fc59b27597da21a54ad17ff438b647beacaf28c529ab7efbe06587e5675f1e19",
+      "tick": 3,
+      "total_frame_ms": 120.21620800000001,
+      "triangles": 12,
+      "trim_stats": null,
+      "used_hardware_gpu": true,
+      "width": 512
+    },
+    {
+      "draw_calls": 1,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 15,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 47,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "harness_wall_ms": 209.808833,
+      "hdr_sha256": "a78d973a68ca2d8811e2e9909b6658614399e2cceab993ef00f9b332a3562550",
+      "height": 256,
+      "label": "control_4",
+      "material_arc_ptr": null,
+      "material_arc_strong_count": null,
+      "mean_rgb_u8": 184.8446782430013,
+      "nonblack_pixels": 131072,
+      "phase": "never_attached_control",
+      "rgba8_sha256": "787617903468c2112528b2d00092c961426d9dd67efc903bb3014a0835bf952c",
+      "tick": 4,
+      "total_frame_ms": 198.466167,
+      "triangles": 12,
+      "trim_stats": null,
+      "used_hardware_gpu": true,
+      "width": 512
+    },
+    {
+      "draw_calls": 1,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 15,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 47,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "harness_wall_ms": 226.189875,
+      "hdr_sha256": "0e41afc07d4d78ba0830daada466c7889531f0161c1ce9c347946ac147a1d732",
+      "height": 256,
+      "label": "control_5",
+      "material_arc_ptr": null,
+      "material_arc_strong_count": null,
+      "mean_rgb_u8": 184.8639907836914,
+      "nonblack_pixels": 131072,
+      "phase": "never_attached_control",
+      "rgba8_sha256": "2cd40336b220b055fc6243c5d73b166655d6e3d99ef8fe19cf1b107ee7f19436",
+      "tick": 5,
+      "total_frame_ms": 211.438416,
+      "triangles": 12,
+      "trim_stats": null,
+      "used_hardware_gpu": true,
+      "width": 512
+    },
+    {
+      "draw_calls": 1,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 15,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 47,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "harness_wall_ms": 172.37520800000001,
+      "hdr_sha256": "ca4db095104439a66841fadda45a23aec0fb3356b365befe9139a189291a18be",
+      "height": 256,
+      "label": "control_6",
+      "material_arc_ptr": null,
+      "material_arc_strong_count": null,
+      "mean_rgb_u8": 184.869997660319,
+      "nonblack_pixels": 131072,
+      "phase": "never_attached_control",
+      "rgba8_sha256": "70897bf7322971e7616253fc727f6c8926fa01b71642a6e4deadc7f9783ea1eb",
+      "tick": 6,
+      "total_frame_ms": 161.204542,
+      "triangles": 12,
+      "trim_stats": null,
+      "used_hardware_gpu": true,
+      "width": 512
+    },
+    {
+      "draw_calls": 1,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 15,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 47,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "harness_wall_ms": 284.72929200000004,
+      "hdr_sha256": "3c9f6130f34a64082d7fbec8d1d1bb1bd6fee51ab3d076251cb419e22cc2db34",
+      "height": 256,
+      "label": "control_7",
+      "material_arc_ptr": null,
+      "material_arc_strong_count": null,
+      "mean_rgb_u8": 184.87509409586588,
+      "nonblack_pixels": 131072,
+      "phase": "never_attached_control",
+      "rgba8_sha256": "535675d5070112a6625440512e46cdd65e59a266d2ac2e41622936e9e0d37776",
+      "tick": 7,
+      "total_frame_ms": 270.73504199999996,
+      "triangles": 12,
+      "trim_stats": null,
+      "used_hardware_gpu": true,
+      "width": 512
+    },
+    {
+      "draw_calls": 1,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 15,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 47,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "harness_wall_ms": 178.503208,
+      "hdr_sha256": "cd98d5835866cea8df90f70d12947a193aff61d20dbc862d53ae0f5cdab882ac",
+      "height": 256,
+      "label": "control_8",
+      "material_arc_ptr": null,
+      "material_arc_strong_count": null,
+      "mean_rgb_u8": 184.86377970377603,
+      "nonblack_pixels": 131072,
+      "phase": "never_attached_control",
+      "rgba8_sha256": "c50490b1fe99aa9223a629b1130b4ec7c7ea72d7aaede025290de08193adb00e",
+      "tick": 8,
+      "total_frame_ms": 164.94025000000002,
+      "triangles": 12,
+      "trim_stats": null,
+      "used_hardware_gpu": true,
+      "width": 512
+    }
+  ],
+  "date": "2026-12-21",
+  "deterministic_replay": {
+    "all_frame_hdr_and_rgba8_hashes_equal": true,
+    "frames_compared": 8,
+    "fresh_runtime": true,
+    "fresh_set_loader_calls": 1,
+    "replay_expected_arc_ptr": 530668576272,
+    "replay_load_wall_ms": 12003.904084
+  },
+  "format_version": 1,
+  "frames": [
+    {
+      "draw_calls": 1,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 0,
+        "bind_groups_created": 15,
+        "buffer_bytes_allocated": 59043024,
+        "buffer_reuses": 0,
+        "buffers_created": 47,
+        "texture_reuses": 0,
+        "textures_created": 9
+      },
+      "harness_wall_ms": 2115.428458,
+      "hdr_sha256": "7d83801f833d81b25f4bd07e6354059af182b51acc22650a3f8fff61cb970822",
+      "height": 256,
+      "label": "off_warmup_1",
+      "material_arc_ptr": null,
+      "material_arc_strong_count": null,
+      "mean_rgb_u8": 184.84762064615884,
+      "nonblack_pixels": 131072,
+      "phase": "off_before_attach",
+      "rgba8_sha256": "f0a3b97b4fde061889d55cfefced195aec9ccbaad4913a5359fad41ce3ddc32a",
+      "tick": 1,
+      "total_frame_ms": 2103.9315420000003,
+      "triangles": 12,
+      "trim_stats": null,
+      "used_hardware_gpu": true,
+      "width": 512
+    },
+    {
+      "draw_calls": 1,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 15,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 47,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "harness_wall_ms": 178.942375,
+      "hdr_sha256": "d1c8160560c8c54e5d07a23b0c6b246586c41e3cc4717579ff1752ccd99438ca",
+      "height": 256,
+      "label": "off_warmup_2",
+      "material_arc_ptr": null,
+      "material_arc_strong_count": null,
+      "mean_rgb_u8": 184.85303751627603,
+      "nonblack_pixels": 131072,
+      "phase": "off_before_attach",
+      "rgba8_sha256": "ed5f76bed44ee9821b5175286d80d87553e49f18f0f9c50a46baac396c2704e8",
+      "tick": 2,
+      "total_frame_ms": 169.730833,
+      "triangles": 12,
+      "trim_stats": null,
+      "used_hardware_gpu": true,
+      "width": 512
+    },
+    {
+      "draw_calls": 1,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 15,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 47,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "harness_wall_ms": 216.41333300000002,
+      "hdr_sha256": "abaff74193795b6c5274e98621ac1a5ec672ab05cfb337b1bb5f576adcf1ce48",
+      "height": 256,
+      "label": "attached_disabled",
+      "material_arc_ptr": 4370657232,
+      "material_arc_strong_count": 1,
+      "mean_rgb_u8": 184.86939493815103,
+      "nonblack_pixels": 131072,
+      "phase": "attached_disabled",
+      "rgba8_sha256": "fc59b27597da21a54ad17ff438b647beacaf28c529ab7efbe06587e5675f1e19",
+      "tick": 3,
+      "total_frame_ms": 204.160209,
+      "triangles": 12,
+      "trim_stats": {
+        "frames_considered": 1,
+        "frames_emitted": 0,
+        "material_arc_binds": 0
+      },
+      "used_hardware_gpu": true,
+      "width": 512
+    },
+    {
+      "draw_calls": 2,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 14,
+        "bind_groups_created": 1,
+        "buffer_bytes_allocated": 4640,
+        "buffer_reuses": 44,
+        "buffers_created": 3,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "harness_wall_ms": 255.407167,
+      "hdr_sha256": "4c7966122430ace800c7a61a14c113503586e371d03829dc5da9224cf05ce742",
+      "height": 256,
+      "label": "on_1",
+      "material_arc_ptr": 4370657232,
+      "material_arc_strong_count": 2,
+      "mean_rgb_u8": 181.9997787475586,
+      "nonblack_pixels": 131072,
+      "phase": "trim_on",
+      "rgba8_sha256": "54f10815e1b0d9cd55c26720d418dde36cc9a054736f063c4760a07a00bc681b",
+      "tick": 4,
+      "total_frame_ms": 233.96249999999998,
+      "triangles": 14,
+      "trim_stats": {
+        "frames_considered": 2,
+        "frames_emitted": 1,
+        "material_arc_binds": 1
+      },
+      "used_hardware_gpu": true,
+      "width": 512
+    },
+    {
+      "draw_calls": 2,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 15,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 47,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "harness_wall_ms": 261.525084,
+      "hdr_sha256": "4b536cac1d136d2c3f8de95517b472bfe4f253cbf119beedcdaccf5d9021a7bf",
+      "height": 256,
+      "label": "on_2",
+      "material_arc_ptr": 4370657232,
+      "material_arc_strong_count": 2,
+      "mean_rgb_u8": 182.02459208170572,
+      "nonblack_pixels": 131072,
+      "phase": "trim_on",
+      "rgba8_sha256": "9f7bd24fea7119114c1af312ab02258154f64e3f0a91850b1f90c46c4fd55267",
+      "tick": 5,
+      "total_frame_ms": 189.807375,
+      "triangles": 14,
+      "trim_stats": {
+        "frames_considered": 3,
+        "frames_emitted": 2,
+        "material_arc_binds": 2
+      },
+      "used_hardware_gpu": true,
+      "width": 512
+    },
+    {
+      "draw_calls": 2,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 15,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 47,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "harness_wall_ms": 189.188917,
+      "hdr_sha256": "66bf54c8f89651a70e6234ac687d964190f4272310075630e1573143f035c79a",
+      "height": 256,
+      "label": "on_3",
+      "material_arc_ptr": 4370657232,
+      "material_arc_strong_count": 2,
+      "mean_rgb_u8": 182.0246098836263,
+      "nonblack_pixels": 131072,
+      "phase": "trim_on",
+      "rgba8_sha256": "484b7377822171a652d9de2f68d5948826ecab083fcfd0529832e16249145d17",
+      "tick": 6,
+      "total_frame_ms": 169.844208,
+      "triangles": 14,
+      "trim_stats": {
+        "frames_considered": 4,
+        "frames_emitted": 3,
+        "material_arc_binds": 3
+      },
+      "used_hardware_gpu": true,
+      "width": 512
+    },
+    {
+      "draw_calls": 1,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 15,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 47,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "harness_wall_ms": 134.219792,
+      "hdr_sha256": "3c9f6130f34a64082d7fbec8d1d1bb1bd6fee51ab3d076251cb419e22cc2db34",
+      "height": 256,
+      "label": "off_after_1",
+      "material_arc_ptr": 4370657232,
+      "material_arc_strong_count": 1,
+      "mean_rgb_u8": 184.87509409586588,
+      "nonblack_pixels": 131072,
+      "phase": "off_after_disable",
+      "rgba8_sha256": "535675d5070112a6625440512e46cdd65e59a266d2ac2e41622936e9e0d37776",
+      "tick": 7,
+      "total_frame_ms": 124.055709,
+      "triangles": 12,
+      "trim_stats": {
+        "frames_considered": 5,
+        "frames_emitted": 3,
+        "material_arc_binds": 3
+      },
+      "used_hardware_gpu": true,
+      "width": 512
+    },
+    {
+      "draw_calls": 1,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 15,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 47,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "harness_wall_ms": 234.154834,
+      "hdr_sha256": "cd98d5835866cea8df90f70d12947a193aff61d20dbc862d53ae0f5cdab882ac",
+      "height": 256,
+      "label": "off_after_2",
+      "material_arc_ptr": 4370657232,
+      "material_arc_strong_count": 1,
+      "mean_rgb_u8": 184.86377970377603,
+      "nonblack_pixels": 131072,
+      "phase": "off_after_disable",
+      "rgba8_sha256": "c50490b1fe99aa9223a629b1130b4ec7c7ea72d7aaede025290de08193adb00e",
+      "tick": 8,
+      "total_frame_ms": 217.025209,
+      "triangles": 12,
+      "trim_stats": {
+        "frames_considered": 6,
+        "frames_emitted": 3,
+        "material_arc_binds": 3
+      },
+      "used_hardware_gpu": true,
+      "width": 512
+    }
+  ],
+  "gpu_alloc_metrics": {
+    "after_all_frames": {
+      "bind_group_reuses": 104,
+      "bind_groups_created": 16,
+      "buffer_bytes_allocated": 59047664,
+      "buffer_reuses": 326,
+      "buffers_created": 50,
+      "texture_reuses": 63,
+      "textures_created": 9
+    },
+    "after_all_frames_delta_since_before": {
+      "bind_group_reuses": 104,
+      "bind_groups_created": 16,
+      "buffer_bytes_allocated": 59047664,
+      "buffer_reuses": 326,
+      "buffers_created": 50,
+      "texture_reuses": 63,
+      "textures_created": 9
+    },
+    "before": {
+      "bind_group_reuses": 0,
+      "bind_groups_created": 0,
+      "buffer_bytes_allocated": 0,
+      "buffer_reuses": 0,
+      "buffers_created": 0,
+      "texture_reuses": 0,
+      "textures_created": 0
+    },
+    "scope_note": "GpuAllocMetrics instruments the unified renderer's pooled textures/buffers/bind groups only. Imported material textures and bind groups are created through device.create_* in ImportedMaterialLayout::material and are not counted here. Cached-material reuse is evidenced by the stable Arc pointer and strong count across on frames plus the imported-material cache's pointer-keyed lookup."
+  },
+  "limitations": [
+    "Proof-level runtime integration only: the caller explicitly attaches a loaded set and selects a region via PlayerRuntime APIs. No scene/material asset reference, editor/asset-catalog entry, cook/pack step or automatic producer loads or selects it; the windowed main loop has no trim scene node.",
+    "The runtime draws one upright two-triangle quad per frame for one selected region, not a general mesh/material binder. It is opaque, unshadowed, no alpha, no anisotropy/mip bias/POM.",
+    "Eager, in-memory set: the loader verified 336 files / 32,290,254 bytes and decoded ~96 MiB RGBA8 up front, then was called once for the main sequence (plus once for the replay). No streaming/lazy load/eviction.",
+    "Reuse scope: during consecutive on frames the cached Arc is the same pointer and its strong count is steady (renderer imported-material cache holds it). Imported-material GPU uploads are not instrumented by GpuAllocMetrics. After disabling, the renderer imported-material cache is prepared only from the current frame's referenced materials, so a later re-enable may re-upload the bind group (no file re-read/hash/decode); re-enable was not measured here.",
+    "GpuAllocMetrics covers only the renderer's pooled textures/buffers/bind groups; it does not count imported-material device.create_* uploads. Steady-frame zero deltas therefore do not prove zero imported uploads. The stable Arc pointer + strong count + pointer-keyed ImportedMaterialCache::prepare support reuse within the consecutive on frames.",
+    "This capture uses PlayerRuntime default pipeline config (SSGI/SSR/SSS/fog/decals enabled, ray config default off) at 512x256 on the proof scene; not a full game scene, GI/shadow/quality or performance claim. Wall times are harness CPU wall clock around render_offscreen_unified_hdr including readback; no GPU timestamp claim.",
+    "Packed 12-region atlas gutter is still 0 px and untouched; only the contract's per-region isolated mip chains are consumed. No new mip generation.",
+    "No sampler LOD is instrumented: width_minification is an estimate from texture width / on-screen quad width. TAA is off by default here; SSGI/SSR history is why the twin control matters."
+  ],
+  "loader": {
+    "cached_arc_ptr_after_frames": 4370657232,
+    "cached_arc_ptr_expected": 4370657232,
+    "call": "TrimMipTailMaterialSet::load(&manifest, Some(&spec))",
+    "calls_in_main_sequence": 1,
+    "calls_including_replay": 2,
+    "final_runtime_stats": {
+      "frames_considered": 6,
+      "frames_emitted": 3,
+      "material_arc_binds": 3
+    },
+    "fixture_spec_path": "docs/design/matsynth-trim-baseline-fixture/trim_sheet_spec.json",
+    "fixture_spec_sha256": "77ec8fbd40e9240228b3eee8e20fd36c440103798237c7a2a0c233020123fc6c",
+    "load_wall_ms": 13325.689,
+    "manifest_bytes": 94431,
+    "manifest_path": "docs/design/matsynth-trim-mip-tail-contract-v1/mip_tail_manifest.json",
+    "manifest_sha256": "f5c169b5030337f25036ab73385a808340c5705a02b8188c16d011f68c21748e",
+    "manifest_summary": {
+      "format_version": 1,
+      "max_mip_level": 6,
+      "sampling": {
+        "cross_region_gutter_proof_required": false,
+        "scope": "region_isolated",
+        "separate_texture_per_region": true
+      },
+      "schema": "foreplay.matsynth_trim_mip_tail",
+      "source_asset_id": "trim.baseline.matsynth_12region"
+    },
+    "maps_per_region": 4,
+    "mip_levels_per_map": 7,
+    "module": "foreplay_player::trim_mip_tail_materials",
+    "per_frame_loader_or_hash_calls": 0,
+    "per_frame_loader_or_hash_calls_scope": "by construction: PlayerRuntime::unified_scene_input only calls TrimMipTailRuntimeAttachment::frame_draw (cached Arc clone + 4 vertices); no load/hash/decode function is reachable from that path. Measured confirmation: loader verification counters and Arc pointer unchanged after every frame; frames_considered/emitted counters show one Arc bind per emitted frame.",
+    "regions": [
+      {
+        "height": 384,
+        "level_dimensions": [
+          [
+            1536,
+            384
+          ],
+          [
+            768,
+            192
+          ],
+          [
+            384,
+            96
+          ],
+          [
+            192,
+            48
+          ],
+          [
+            96,
+            24
+          ],
+          [
+            48,
+            12
+          ],
+          [
+            24,
+            6
+          ]
+        ],
+        "material_arc_ptr": 4370657232,
+        "mip_levels": 7,
+        "region_id": "trim_top_red_plaster_weathered",
+        "width": 1536,
+        "wrap_u": true,
+        "wrap_v": false
+      },
+      {
+        "height": 384,
+        "level_dimensions": [
+          [
+            1536,
+            384
+          ],
+          [
+            768,
+            192
+          ],
+          [
+            384,
+            96
+          ],
+          [
+            192,
+            48
+          ],
+          [
+            96,
+            24
+          ],
+          [
+            48,
+            12
+          ],
+          [
+            24,
+            6
+          ]
+        ],
+        "material_arc_ptr": 530777165584,
+        "mip_levels": 7,
+        "region_id": "trim_top_white_stucco",
+        "width": 1536,
+        "wrap_u": true,
+        "wrap_v": false
+      },
+      {
+        "height": 384,
+        "level_dimensions": [
+          [
+            768,
+            384
+          ],
+          [
+            384,
+            192
+          ],
+          [
+            192,
+            96
+          ],
+          [
+            96,
+            48
+          ],
+          [
+            48,
+            24
+          ],
+          [
+            24,
+            12
+          ],
+          [
+            12,
+            6
+          ]
+        ],
+        "material_arc_ptr": 530777161744,
+        "mip_levels": 7,
+        "region_id": "trim_mid_medieval_blocks_05",
+        "width": 768,
+        "wrap_u": true,
+        "wrap_v": false
+      },
+      {
+        "height": 384,
+        "level_dimensions": [
+          [
+            768,
+            384
+          ],
+          [
+            384,
+            192
+          ],
+          [
+            192,
+            96
+          ],
+          [
+            96,
+            48
+          ],
+          [
+            48,
+            24
+          ],
+          [
+            24,
+            12
+          ],
+          [
+            12,
+            6
+          ]
+        ],
+        "material_arc_ptr": 530777162384,
+        "mip_levels": 7,
+        "region_id": "trim_mid_large_sandstone_blocks",
+        "width": 768,
+        "wrap_u": true,
+        "wrap_v": false
+      },
+      {
+        "height": 384,
+        "level_dimensions": [
+          [
+            768,
+            384
+          ],
+          [
+            384,
+            192
+          ],
+          [
+            192,
+            96
+          ],
+          [
+            96,
+            48
+          ],
+          [
+            48,
+            24
+          ],
+          [
+            24,
+            12
+          ],
+          [
+            12,
+            6
+          ]
+        ],
+        "material_arc_ptr": 530777166224,
+        "mip_levels": 7,
+        "region_id": "trim_mid_old_stone_wall",
+        "width": 768,
+        "wrap_u": true,
+        "wrap_v": false
+      },
+      {
+        "height": 384,
+        "level_dimensions": [
+          [
+            768,
+            384
+          ],
+          [
+            384,
+            192
+          ],
+          [
+            192,
+            96
+          ],
+          [
+            96,
+            48
+          ],
+          [
+            48,
+            24
+          ],
+          [
+            24,
+            12
+          ],
+          [
+            12,
+            6
+          ]
+        ],
+        "material_arc_ptr": 530777166864,
+        "mip_levels": 7,
+        "region_id": "trim_mid_sandstone_blocks_04",
+        "width": 768,
+        "wrap_u": true,
+        "wrap_v": false
+      },
+      {
+        "height": 768,
+        "level_dimensions": [
+          [
+            512,
+            768
+          ],
+          [
+            256,
+            384
+          ],
+          [
+            128,
+            192
+          ],
+          [
+            64,
+            96
+          ],
+          [
+            32,
+            48
+          ],
+          [
+            16,
+            24
+          ],
+          [
+            8,
+            12
+          ]
+        ],
+        "material_arc_ptr": 530777167504,
+        "mip_levels": 7,
+        "region_id": "trim_bottom_gravel_ground_01",
+        "width": 512,
+        "wrap_u": true,
+        "wrap_v": false
+      },
+      {
+        "height": 768,
+        "level_dimensions": [
+          [
+            512,
+            768
+          ],
+          [
+            256,
+            384
+          ],
+          [
+            128,
+            192
+          ],
+          [
+            64,
+            96
+          ],
+          [
+            32,
+            48
+          ],
+          [
+            16,
+            24
+          ],
+          [
+            8,
+            12
+          ]
+        ],
+        "material_arc_ptr": 530777168144,
+        "mip_levels": 7,
+        "region_id": "trim_bottom_cobblestone_01",
+        "width": 512,
+        "wrap_u": true,
+        "wrap_v": false
+      },
+      {
+        "height": 768,
+        "level_dimensions": [
+          [
+            512,
+            768
+          ],
+          [
+            256,
+            384
+          ],
+          [
+            128,
+            192
+          ],
+          [
+            64,
+            96
+          ],
+          [
+            32,
+            48
+          ],
+          [
+            16,
+            24
+          ],
+          [
+            8,
+            12
+          ]
+        ],
+        "material_arc_ptr": 530777168784,
+        "mip_levels": 7,
+        "region_id": "trim_bottom_rock_face",
+        "width": 512,
+        "wrap_u": true,
+        "wrap_v": false
+      },
+      {
+        "height": 768,
+        "level_dimensions": [
+          [
+            512,
+            768
+          ],
+          [
+            256,
+            384
+          ],
+          [
+            128,
+            192
+          ],
+          [
+            64,
+            96
+          ],
+          [
+            32,
+            48
+          ],
+          [
+            16,
+            24
+          ],
+          [
+            8,
+            12
+          ]
+        ],
+        "material_arc_ptr": 530777169424,
+        "mip_levels": 7,
+        "region_id": "trim_bottom_cliff_side",
+        "width": 512,
+        "wrap_u": true,
+        "wrap_v": false
+      },
+      {
+        "height": 768,
+        "level_dimensions": [
+          [
+            512,
+            768
+          ],
+          [
+            256,
+            384
+          ],
+          [
+            128,
+            192
+          ],
+          [
+            64,
+            96
+          ],
+          [
+            32,
+            48
+          ],
+          [
+            16,
+            24
+          ],
+          [
+            8,
+            12
+          ]
+        ],
+        "material_arc_ptr": 530777170064,
+        "mip_levels": 7,
+        "region_id": "trim_bottom_worn_cracked_plaster",
+        "width": 512,
+        "wrap_u": true,
+        "wrap_v": false
+      },
+      {
+        "height": 768,
+        "level_dimensions": [
+          [
+            512,
+            768
+          ],
+          [
+            256,
+            384
+          ],
+          [
+            128,
+            192
+          ],
+          [
+            64,
+            96
+          ],
+          [
+            32,
+            48
+          ],
+          [
+            16,
+            24
+          ],
+          [
+            8,
+            12
+          ]
+        ],
+        "material_arc_ptr": 530777170704,
+        "mip_levels": 7,
+        "region_id": "trim_bottom_quarry_wall",
+        "width": 512,
+        "wrap_u": true,
+        "wrap_v": false
+      }
+    ],
+    "regions_loaded": 12,
+    "replay_load_wall_ms": 12003.904084,
+    "selected_level_dimensions": [
+      [
+        1536,
+        384
+      ],
+      [
+        768,
+        192
+      ],
+      [
+        384,
+        96
+      ],
+      [
+        192,
+        48
+      ],
+      [
+        96,
+        24
+      ],
+      [
+        48,
+        12
+      ],
+      [
+        24,
+        6
+      ]
+    ],
+    "selected_mip_levels": 7,
+    "selected_region": "trim_top_red_plaster_weathered",
+    "selected_wrap": {
+      "u": true,
+      "v": false
+    },
+    "validation_report": {
+      "artifact_count": 336,
+      "atlas_gutter_required_px": 0,
+      "cross_region_gutter_proof_required": false,
+      "level_count": 84,
+      "max_mip_level": 6,
+      "region_count": 12,
+      "regions": [
+        {
+          "base_height": 384,
+          "base_width": 1536,
+          "final_height": 6,
+          "final_width": 24,
+          "level_count": 7,
+          "region_id": "trim_top_red_plaster_weathered"
+        },
+        {
+          "base_height": 384,
+          "base_width": 1536,
+          "final_height": 6,
+          "final_width": 24,
+          "level_count": 7,
+          "region_id": "trim_top_white_stucco"
+        },
+        {
+          "base_height": 384,
+          "base_width": 768,
+          "final_height": 6,
+          "final_width": 12,
+          "level_count": 7,
+          "region_id": "trim_mid_medieval_blocks_05"
+        },
+        {
+          "base_height": 384,
+          "base_width": 768,
+          "final_height": 6,
+          "final_width": 12,
+          "level_count": 7,
+          "region_id": "trim_mid_large_sandstone_blocks"
+        },
+        {
+          "base_height": 384,
+          "base_width": 768,
+          "final_height": 6,
+          "final_width": 12,
+          "level_count": 7,
+          "region_id": "trim_mid_old_stone_wall"
+        },
+        {
+          "base_height": 384,
+          "base_width": 768,
+          "final_height": 6,
+          "final_width": 12,
+          "level_count": 7,
+          "region_id": "trim_mid_sandstone_blocks_04"
+        },
+        {
+          "base_height": 768,
+          "base_width": 512,
+          "final_height": 12,
+          "final_width": 8,
+          "level_count": 7,
+          "region_id": "trim_bottom_gravel_ground_01"
+        },
+        {
+          "base_height": 768,
+          "base_width": 512,
+          "final_height": 12,
+          "final_width": 8,
+          "level_count": 7,
+          "region_id": "trim_bottom_cobblestone_01"
+        },
+        {
+          "base_height": 768,
+          "base_width": 512,
+          "final_height": 12,
+          "final_width": 8,
+          "level_count": 7,
+          "region_id": "trim_bottom_rock_face"
+        },
+        {
+          "base_height": 768,
+          "base_width": 512,
+          "final_height": 12,
+          "final_width": 8,
+          "level_count": 7,
+          "region_id": "trim_bottom_cliff_side"
+        },
+        {
+          "base_height": 768,
+          "base_width": 512,
+          "final_height": 12,
+          "final_width": 8,
+          "level_count": 7,
+          "region_id": "trim_bottom_worn_cracked_plaster"
+        },
+        {
+          "base_height": 768,
+          "base_width": 512,
+          "final_height": 12,
+          "final_width": 8,
+          "level_count": 7,
+          "region_id": "trim_bottom_quarry_wall"
+        }
+      ],
+      "sampling_scope": "region_isolated",
+      "source_asset_id": "trim.baseline.matsynth_12region",
+      "total_artifact_bytes": 32290254
+    },
+    "verification": {
+      "dimension_checks": 336,
+      "files_checked": 336,
+      "total_bytes": 32290254
+    },
+    "verification_unchanged_after_frames": true
+  },
+  "on_off_pixel_diffs": [
+    {
+      "control_frame": "control_4",
+      "diff": {
+        "changed_pixel_fraction": 0.7249679565429688,
+        "changed_pixels": 95023,
+        "max_abs_channel_delta": 0.1398002,
+        "mean_abs_channel_delta": 0.016104336444612954,
+        "off_peak_channel": 1.0,
+        "on_peak_channel": 1.0,
+        "total_pixels": 131072
+      },
+      "hdr_hashes_differ": true,
+      "on_frame": "on_1",
+      "rgba8_hashes_differ": true,
+      "tick": 4
+    },
+    {
+      "control_frame": "control_5",
+      "diff": {
+        "changed_pixel_fraction": 0.72821044921875,
+        "changed_pixels": 95448,
+        "max_abs_channel_delta": 0.13491954,
+        "mean_abs_channel_delta": 0.016114447149703892,
+        "off_peak_channel": 1.0,
+        "on_peak_channel": 1.0,
+        "total_pixels": 131072
+      },
+      "hdr_hashes_differ": true,
+      "on_frame": "on_2",
+      "rgba8_hashes_differ": true,
+      "tick": 5
+    },
+    {
+      "control_frame": "control_6",
+      "diff": {
+        "changed_pixel_fraction": 0.7279052734375,
+        "changed_pixels": 95408,
+        "max_abs_channel_delta": 0.13463202,
+        "mean_abs_channel_delta": 0.01609804663884873,
+        "off_peak_channel": 1.0,
+        "on_peak_channel": 1.0,
+        "total_pixels": 131072
+      },
+      "hdr_hashes_differ": true,
+      "on_frame": "on_3",
+      "rgba8_hashes_differ": true,
+      "tick": 6
+    }
+  ],
+  "placement": {
+    "center": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "height_m": 1.0,
+    "note": "placement preserves the selected spec region's physical rect aspect; width=4.0 m; UV origin top-left, CCW quad facing +Z",
+    "spec_physical_rect": {
+      "x": 2.0,
+      "y": 0.5
+    },
+    "width_m": 4.0,
+    "yaw_radians": 0.0
+  },
+  "runtime": {
+    "attach_api": "PlayerRuntime::attach_trim_mip_tail_materials(TrimMipTailMaterialSet, TrimMipTailQuadPlacement)",
+    "disabled_by_default": true,
+    "dt_seconds": 0.016666668,
+    "enable_api": "PlayerRuntime::set_trim_mip_tail_materials_enabled(bool) -> bool",
+    "entry": "PlayerRuntime::render_offscreen_unified_hdr(width, height)",
+    "frame_input_builder": "PlayerRuntime::unified_scene_input (private) — now appends TrimMipTailRuntimeAttachment::frame_draw()",
+    "getter_api": "PlayerRuntime::trim_mip_tail_materials() / trim_mip_tail_runtime_stats() / trim_mip_tail_region()",
+    "height": 256,
+    "off_after_frames": 2,
+    "on_frames": 3,
+    "select_api": "PlayerRuntime::select_trim_mip_tail_region(region_id) -> bool",
+    "unselected_by_default": true,
+    "warmup_off_frames": 2,
+    "width": 512
+  },
+  "scene": {
+    "camera": {
+      "fov_y_degrees": 30.0,
+      "position": [
+        0.0,
+        0.0,
+        5.2
+      ],
+      "projection": "perspective",
+      "target": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "name": "TrimMipTailRuntimeProof",
+    "nodes": [
+      "Backdrop MeshInstance3D (7.0 x 4.5 x 0.05 slab at z=-0.35, rgb 0.18/0.20/0.24, roughness 0.75, no shadows)",
+      "Key DirectionalLight3D (travel [0.58,-0.48,-0.66], rgb [1.0,0.95,0.85], energy 3.4, no shadow map)",
+      "ProofCamera Camera3D (position [0,0,5.2], target [0,0,0], fov 30)"
+    ],
+    "pipeline_config": "PlayerRuntime default (UnifiedPipelineConfig::default(), ray_config default off); the runtime's normal unified_scene_input path"
+  },
+  "schema": "foreplay.matsynth_trim_mip_tail_runtime_proof.receipt",
+  "status": "pass"
+}

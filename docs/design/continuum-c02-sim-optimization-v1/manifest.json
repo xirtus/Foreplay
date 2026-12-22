@@ -1,0 +1,71 @@
+{
+ "schema": "continuum.c02-sim-optimization-manifest/v1",
+ "generated_by": "Wave M G4o \u2014 C-02 particle-step optimization",
+ "measurement_worktree_base_commit": "1894eb508f4281a952b45a034baf8665b506d145",
+ "note": "README.md; receipt.json/series.json/native_timing_manifest.json = exact timing proof output from the synced main tree at 6e4aef31; premerge_worktree_receipt.json = the earlier identical pre-sync run in a clean detached worktree at 1894eb50; subpass_before/after.json = native per-CB sub-pass profiles from the worktree; wgpu_timestamp_subpass.json = inconsistent wgpu timestamp probe; target dir /tmp/foreplay-c02-sim-optimize-target.",
+ "evidence_files": [
+  {
+   "path": "README.md",
+   "bytes": 15335,
+   "sha256": "9f9f7a2908f70ba8fc21c5ea62f2abfaf7df64d490b66c33408bf3f74cc51998"
+  },
+  {
+   "path": "before_timing_1round_receipt.json",
+   "bytes": 26129,
+   "sha256": "009da0dd778e3b1d6b0ad66916d9d74444e17cbeaf6adcf649aa2e01e47fcc9c"
+  },
+  {
+   "path": "native_timing_manifest.json",
+   "bytes": 2708,
+   "sha256": "cc84e45cf0cdc402ca18c74d3f97b1a56884ee7f10329ee28822922557a36e52"
+  },
+  {
+   "path": "premerge_worktree_receipt.json",
+   "bytes": 30368,
+   "sha256": "b0cc1a634b632c217d2e4481ccb02328b59772daf457f8810a5e38a90d7b397e"
+  },
+  {
+   "path": "receipt.json",
+   "bytes": 30362,
+   "sha256": "692ba1b22687d764673bd52d0e69f46746a36e3371ce5b041b0f54f3f03557ec"
+  },
+  {
+   "path": "series.json",
+   "bytes": 249834,
+   "sha256": "1caa51584bd9bf5601b6124e17afbb892985e2290919b6f1ed941ba5bd3a34d5"
+  },
+  {
+   "path": "subpass_after.json",
+   "bytes": 16114,
+   "sha256": "c51c2dbfed5d7ca9d6484a2db9d3853f7c784198707012d6716a44bf076a759f"
+  },
+  {
+   "path": "subpass_before.json",
+   "bytes": 14628,
+   "sha256": "0edf337a01d7163e2100d54081c3c199338930af00323ae2074befddd5e48193"
+  },
+  {
+   "path": "wgpu_timestamp_subpass.json",
+   "bytes": 6742,
+   "sha256": "3198ae1b88a70ca596a09a1dc15713e1c93dfd16149e4fa85f7cfae649b738e0"
+  }
+ ],
+ "source_files_at_measurement": [
+  {
+   "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
+   "sha256": "94f8016bddfe039729c6b80d7d04818c97d400249aefd8a09deac846a51f3ac1"
+  },
+  {
+   "path": "crates/foreplay-render/src/unified_pipeline.rs",
+   "sha256": "0e09733dbf0703694d489951a574dd991dbda83cfe3d2cac4e88099f976e128d"
+  },
+  {
+   "path": "crates/foreplay-player/src/bin/continuum_c02_sim_subpass_proof.rs",
+   "sha256": "4d7579b051595dfd810bd561c34978498ab5f4e01f4a5865cfb22238daefabb8"
+  },
+  {
+   "path": "crates/foreplay-player/src/bin/continuum_c02_sim_native_subpass_proof.rs",
+   "sha256": "b057c82cc0edb5aeb547f3671f6fc650ef5a5e9ae868ce1d5584d7c8f7508847"
+  }
+ ]
+}

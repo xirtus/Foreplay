@@ -1,0 +1,18 @@
+G2 round-30 re-audit inventory
+snapshot: 607b762b8cf153761eedd637fadf36672927299b593d62e4f9be2dbd17355350 at 2026-12-21T15:55:59Z; 4057 paths/files, 0 missing, 722257928 bytes; HEAD d73c360 + uncommitted round-30 exposure (dirty tree)
+Core command count: 21
+- 19 prior: ... SetCharacterAuthoredGroom, ClearCharacterAuthoredGroom
+- + SetCharacterGarment, ClearCharacterGarment (round 28/29)
+Surface coverage (current tree):
+- harness super_persona_* tools: 26 (includes super_persona_set_character_garment, super_persona_clear_character_garment)
+- CLI program-* subcommands: 24 (includes program-set-character-garment, program-clear-character-garment)
+- Studio distinct SuperPersonaCommand refs: 21 (includes SetCharacterGarment, ClearCharacterGarment)
+Tests:
+- focused super-persona suite: 50 passed, 0 failed across 12 binaries (includes character_document_garment 2, g2_edit_probe 10, program_cli 8)
+- Studio --lib super_persona: 39 passed, 0 failed
+- harness --lib super_persona: 17 passed, 0 failed
+- cross-surface probe: 1 passed
+- full super-persona all-targets: not run this round
+- audit --write/--check pass after refresh (G2-r30-audit-refresh-20261221T1556Z.log)
+G2-2: animation command family still absent; rest have at least partial examples. Garment family is validated skinned GLB attachment set/clear only (no simulator/renderer wiring).
+G2-3: still partial — TopologyMismatch/JobNotApproved helper-only; RightsViolation export gate (no export command); DeterminismMismatch command-level via SetCharacterAuthoredGroom; UnresolvedRefs ReplaceLook; UnsupportedCapability attach source scope.

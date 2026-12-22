@@ -1,0 +1,5 @@
+RUN G4-look-r39-tests-20261221T2253Z
+START 2026-12-21T22:56:12Z
+=== foreplay-persona runtime_look ===
+
+NOTE: this run attempt was cancelled because a shared cargo build lock was held by another foreplay-editor preview test. No round39 test result was produced from this log.

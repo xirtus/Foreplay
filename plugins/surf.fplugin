@@ -1,0 +1,37 @@
+{
+  "id": "surf",
+  "name": "Surfing",
+  "category": "gameplay",
+  "summary": "Paddle out, pop up and ride breaking waves on a surfboard; wave sets with a real break, pumping for speed, wipeouts on the leash.",
+  "status": "shipping",
+  "crate": "foreplay-gameplay",
+  "paths": [
+    "crates/foreplay-gameplay/src/surf.rs",
+    "crates/foreplay-gameplay/src/waves.rs"
+  ],
+  "entry": [
+    "SurfBoard",
+    "SurfInput",
+    "SurfSet",
+    "SeaState"
+  ],
+  "used_by": [
+    "crates/foreplay-showcase/src/play/game.rs"
+  ],
+  "controls": {
+    "B": "paddle out / pop up / step off",
+    "Space (surf)": "pump"
+  },
+  "depends": [
+    "swimming"
+  ],
+  "tags": [
+    "sandbox",
+    "water",
+    "board-sports"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

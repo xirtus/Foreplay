@@ -2,14 +2,17 @@
 //!
 //! Provides package browsing and `res://` / `port://` virtual filesystem inspection.
 
-use egui::{RichText, ScrollArea, Ui};
 use crate::ForeplayEditorApp;
 use crate::theme::{COLOR_ACCENT_BLUE, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED};
+use egui::{RichText, ScrollArea, Ui};
 
 pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.label(RichText::new("Asset Library & BYO-ROM Archive VFS").strong());
-        ui.colored_label(COLOR_TEXT_MUTED, "| Virtual File System Mounts (res:// & port://)");
+        ui.colored_label(
+            COLOR_TEXT_MUTED,
+            "| Virtual File System Mounts (res:// & port://)",
+        );
     });
 
     ui.separator();
@@ -52,7 +55,10 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                     ui.colored_label(COLOR_TEXT_MUTED, format!("({size})"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("Import / Mount").clicked() {
-                            app.log(crate::tabs::console::LogLevel::Info, format!("Mounted archive '{path}' into VFS."));
+                            app.log(
+                                crate::tabs::console::LogLevel::Info,
+                                format!("Mounted archive '{path}' into VFS."),
+                            );
                         }
                     });
                 });
@@ -77,8 +83,16 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 let mounts = [
                     ("res://models/skater.glb", "Graphics / Mesh", "Mounted"),
                     ("res://textures/skater_icon.png", "2D Texture", "Mounted"),
-                    ("port://skate2/plaza.geo", "PortHost Level Geometry", "Mounted (Read-Only)"),
-                    ("port://skate2/physics.col", "PortHost Collision Hull", "Mounted (Read-Only)"),
+                    (
+                        "port://skate2/plaza.geo",
+                        "PortHost Level Geometry",
+                        "Mounted (Read-Only)",
+                    ),
+                    (
+                        "port://skate2/physics.col",
+                        "PortHost Collision Hull",
+                        "Mounted (Read-Only)",
+                    ),
                     ("port://skate2/audio/sfx.bank", "FMOD / Sound Bank", "Ready"),
                 ];
 

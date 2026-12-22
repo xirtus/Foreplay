@@ -1,0 +1,9 @@
+RUN G6-render-export-r47-export-package-test-20261222T0512Z
+START 2026-12-22T05:08:08Z
+
+running 2 tests
+..
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+EXIT 0
+END 2026-12-22T05:08:34Z

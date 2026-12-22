@@ -1,0 +1,50 @@
+{
+  "counts": {
+    "building_explicit_lines": 55,
+    "building_rows": 32,
+    "cdos": 284,
+    "consumption_outputs": 10,
+    "empty_or_zero_yield": 4,
+    "equipment_links": 87,
+    "ingredient_lines": 216,
+    "items": 243,
+    "known_at_start": 91,
+    "loot_explicit_lines": 12,
+    "loot_rows": 8,
+    "missing_output_item": 1,
+    "numeric_cdo_overrides": 108,
+    "positive_resolved_recipes": 111,
+    "recipes": 116,
+    "repair_lines": 121,
+    "stackable": 153,
+    "station_refs": 119,
+    "trade_prices": 482,
+    "untagged_cdos": 0,
+    "vendor_explicit_lines": 21,
+    "vendor_rows": 15,
+    "xp_awards": 112
+  },
+  "defaults_and_resolution": {
+    "inherited_output_quantity": 4,
+    "inherited_seconds": 114,
+    "inherited_stack_limit": 151,
+    "inherited_stackable": 153,
+    "inherited_weight": 3,
+    "output_disambiguated_by_row": 1,
+    "unresolved_row_handles": 0
+  },
+  "domain_packages": {
+    "buildingsystem": 24,
+    "crafting": 31,
+    "equipment_manager": 273,
+    "farmingsystem": 14,
+    "inventory": 238,
+    "loadoutmanager": 3,
+    "vendor": 22
+  },
+  "private_sha256": "06fb254b923e7dd2e020b5a0ec64908ffa77f4051de07cd4d330acb9ced32e55",
+  "property_sha256": "51ffec591f50f4a27cb5975e63e329435f6d5918b8767ff8efdbde83334d7599",
+  "schema": "foreplay.hyper_items/1",
+  "scope": "Static row joins and numeric settings. Parent struct defaults precede nested defaults. CDO scope includes inventory-related scalar matches elsewhere. No item display data, models, graph execution, raw source or equipment behavior.",
+  "tables_sha256": "fc0570d5fcb3deb8fd42f69bb0dfff58642eda4546d92797b9c95cacaeced254"
+}

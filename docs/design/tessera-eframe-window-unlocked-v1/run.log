@@ -1,0 +1,23 @@
+Launching Foreplay Sandbox (macos/aarch64)...
+Tessera zero-copy present: stock eframe host shares the editor wgpu device
+[tessera-window] logic #1 elapsed_ms=50 ui_passes=0 finished=false close_sent=false requested=false
+[tessera-window] after_ui pass=1 elapsed_ms=840 zero_copy=0 readbacks=1 native=true finished=false close_sent=false requested=false viewport_visible=None occluded=None window_visible=false
+eframe surface acquire non-success status: Occluded (egui-wgpu default handling uses its SurfaceErrorAction)
+[tessera-window] logic #2 elapsed_ms=950 ui_passes=1 finished=false close_sent=false requested=false
+[tessera-window] after_ui pass=2 elapsed_ms=986 zero_copy=1 readbacks=1 native=true finished=false close_sent=false requested=false viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #3 elapsed_ms=1883 ui_passes=2 finished=false close_sent=false requested=false
+[tessera-window] after_ui pass=3 elapsed_ms=1889 zero_copy=2 readbacks=1 native=true finished=false close_sent=false requested=false viewport_visible=Some(true) occluded=Some(false) window_visible=true
+[tessera-window] logic #4 elapsed_ms=1902 ui_passes=3 finished=false close_sent=false requested=false
+[tessera-window] after_ui pass=4 elapsed_ms=1910 zero_copy=3 readbacks=1 native=true finished=false close_sent=false requested=false viewport_visible=Some(true) occluded=Some(false) window_visible=true
+Tessera eframe window capture: requested window screenshot at ui_pass=4 mode=TesseraVisBuf zero_copy_present_frames=3 gpu_driven_frames_rendered=0 presentation_readbacks=1 view=512x300
+[tessera-window] logic #5 elapsed_ms=1919 ui_passes=4 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=5 elapsed_ms=1927 zero_copy=4 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=Some(true) occluded=Some(false) window_visible=true
+[tessera-window] logic #6 elapsed_ms=2915 ui_passes=5 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=6 elapsed_ms=3152 zero_copy=5 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=Some(true) occluded=Some(false) window_visible=true
+[tessera-window] logic #7 elapsed_ms=3365 ui_passes=6 finished=false close_sent=false requested=true
+Tessera eframe window capture: 2880x1732 PNG (2658650 bytes, 4988160 lit pixels) at /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/tessera-eframe-window-unlocked-v1/eframe_window_screenshot.png, zero_copy_present_frames=3, presentation_readbacks=1, registrations=1
+Tessera eframe window capture: receipt /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/tessera-eframe-window-unlocked-v1/receipt.json
+[tessera-window] after_ui pass=7 elapsed_ms=6641 zero_copy=6 readbacks=1 native=true finished=true close_sent=true requested=true viewport_visible=Some(true) occluded=Some(false) window_visible=true
+[tessera-window] logic #8 elapsed_ms=6701 ui_passes=7 finished=true close_sent=true requested=true
+Tessera eframe window capture: 2880x1732 PNG (2658650 bytes, 4988160 lit pixels) at /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/tessera-eframe-window-unlocked-v1/eframe_window_screenshot.png, zero_copy_present_frames=3, presentation_readbacks=1, registrations=1
+EXIT=0

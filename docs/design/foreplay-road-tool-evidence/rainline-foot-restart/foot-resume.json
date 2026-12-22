@@ -1,0 +1,11 @@
+{
+  "process_id": 17918,
+  "prior_process_id": 14895,
+  "saved_player_position_error_m": 0.0,
+  "restored_foot_cells": 56269,
+  "matching_projection_texels": {
+    "mud": 65536,
+    "sand": 65536,
+    "snow": 65536
+  }
+}

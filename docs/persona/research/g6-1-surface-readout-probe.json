@@ -1,0 +1,418 @@
+{
+  "schema": "foreplay.persona.g6-1-surface-readout/1",
+  "round": 52,
+  "glb": "port_mounts/persona-g6-1-matrix-round49/Character.glb",
+  "materials": [
+    {
+      "index": 0,
+      "name": "head_lod0_mesh",
+      "base_color_texture": {
+        "texture_index": 0,
+        "image_index": 0,
+        "dims": [
+          4096,
+          4096
+        ]
+      },
+      "base_color_factor": null,
+      "normal_texture": null,
+      "metallic_roughness_texture": null,
+      "occlusion_texture": null,
+      "emissive_texture": null,
+      "metallic_factor": 0,
+      "roughness_factor": 0.65,
+      "alpha_mode": "OPAQUE",
+      "double_sided": false,
+      "extensions": [],
+      "extras": null
+    },
+    {
+      "index": 1,
+      "name": "body_lod0_mesh",
+      "base_color_texture": {
+        "texture_index": 1,
+        "image_index": 1,
+        "dims": [
+          4096,
+          4096
+        ]
+      },
+      "base_color_factor": null,
+      "normal_texture": null,
+      "metallic_roughness_texture": null,
+      "occlusion_texture": null,
+      "emissive_texture": null,
+      "metallic_factor": 0,
+      "roughness_factor": 0.65,
+      "alpha_mode": "OPAQUE",
+      "double_sided": false,
+      "extensions": [],
+      "extras": null
+    },
+    {
+      "index": 2,
+      "name": "eyeLeft_lod0_mesh",
+      "base_color_texture": {
+        "texture_index": 2,
+        "image_index": 2,
+        "dims": [
+          2048,
+          2048
+        ]
+      },
+      "base_color_factor": null,
+      "normal_texture": null,
+      "metallic_roughness_texture": null,
+      "occlusion_texture": null,
+      "emissive_texture": null,
+      "metallic_factor": 0,
+      "roughness_factor": 0.22,
+      "alpha_mode": "OPAQUE",
+      "double_sided": false,
+      "extensions": [],
+      "extras": {
+        "personaEye": true
+      }
+    },
+    {
+      "index": 3,
+      "name": "eyeRight_lod0_mesh",
+      "base_color_texture": {
+        "texture_index": 3,
+        "image_index": 3,
+        "dims": [
+          2048,
+          2048
+        ]
+      },
+      "base_color_factor": null,
+      "normal_texture": null,
+      "metallic_roughness_texture": null,
+      "occlusion_texture": null,
+      "emissive_texture": null,
+      "metallic_factor": 0,
+      "roughness_factor": 0.22,
+      "alpha_mode": "OPAQUE",
+      "double_sided": false,
+      "extensions": [],
+      "extras": {
+        "personaEye": true
+      }
+    },
+    {
+      "index": 4,
+      "name": "eyeEdge_lod0_mesh",
+      "base_color_texture": {
+        "texture_index": 5,
+        "image_index": 5,
+        "dims": [
+          512,
+          512
+        ]
+      },
+      "base_color_factor": null,
+      "normal_texture": {
+        "texture_index": 6,
+        "image_index": 6,
+        "dims": [
+          512,
+          512
+        ]
+      },
+      "metallic_roughness_texture": {
+        "texture_index": 4,
+        "image_index": 4,
+        "dims": [
+          1,
+          1
+        ]
+      },
+      "occlusion_texture": null,
+      "emissive_texture": null,
+      "metallic_factor": 1.0,
+      "roughness_factor": 0.22,
+      "alpha_mode": "BLEND",
+      "double_sided": false,
+      "extensions": [],
+      "extras": {
+        "personaOpticalLayer": "eyeEdge_lod0_mesh"
+      }
+    },
+    {
+      "index": 5,
+      "name": "eyeshell_lod0_mesh",
+      "base_color_texture": {
+        "texture_index": 7,
+        "image_index": 7,
+        "dims": [
+          512,
+          512
+        ]
+      },
+      "base_color_factor": null,
+      "normal_texture": null,
+      "metallic_roughness_texture": {
+        "texture_index": 4,
+        "image_index": 4,
+        "dims": [
+          1,
+          1
+        ]
+      },
+      "occlusion_texture": null,
+      "emissive_texture": null,
+      "metallic_factor": 0.0,
+      "roughness_factor": 0.9,
+      "alpha_mode": "BLEND",
+      "double_sided": false,
+      "extensions": [],
+      "extras": {
+        "personaOpticalLayer": "eyeshell_lod0_mesh"
+      }
+    },
+    {
+      "index": 6,
+      "name": "Tina \u2022 vivi tt101",
+      "base_color_texture": null,
+      "base_color_factor": [
+        0.03442100062966347,
+        0.029388999566435814,
+        0.05729199945926666,
+        1.0
+      ],
+      "normal_texture": {
+        "texture_index": 8,
+        "image_index": 8,
+        "dims": [
+          2048,
+          2048
+        ]
+      },
+      "metallic_roughness_texture": null,
+      "occlusion_texture": null,
+      "emissive_texture": null,
+      "metallic_factor": 0,
+      "roughness_factor": 1,
+      "alpha_mode": "OPAQUE",
+      "double_sided": true,
+      "extensions": [],
+      "extras": null
+    },
+    {
+      "index": 7,
+      "name": "Tina \u2022 ARCJ Shorts Black Denim",
+      "base_color_texture": {
+        "texture_index": 9,
+        "image_index": 9,
+        "dims": [
+          4096,
+          4096
+        ]
+      },
+      "base_color_factor": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "normal_texture": {
+        "texture_index": 10,
+        "image_index": 10,
+        "dims": [
+          4096,
+          4096
+        ]
+      },
+      "metallic_roughness_texture": {
+        "texture_index": 11,
+        "image_index": 11,
+        "dims": [
+          4096,
+          4096
+        ]
+      },
+      "occlusion_texture": null,
+      "emissive_texture": null,
+      "metallic_factor": 0,
+      "roughness_factor": 1,
+      "alpha_mode": "OPAQUE",
+      "double_sided": true,
+      "extensions": [],
+      "extras": null
+    }
+  ],
+  "head_primitives": [
+    {
+      "head_primitive": 0,
+      "source_mesh": "head_lod0_mesh",
+      "material_index": 0
+    },
+    {
+      "head_primitive": 1,
+      "source_mesh": "teeth_lod0_mesh",
+      "material_index": null
+    },
+    {
+      "head_primitive": 2,
+      "source_mesh": "eyeLeft_lod0_mesh",
+      "material_index": 2
+    },
+    {
+      "head_primitive": 3,
+      "source_mesh": "eyeRight_lod0_mesh",
+      "material_index": 3
+    },
+    {
+      "head_primitive": 4,
+      "source_mesh": "cartilage_lod0_mesh",
+      "material_index": null
+    },
+    {
+      "head_primitive": 5,
+      "source_mesh": "eyeEdge_lod0_mesh",
+      "material_index": 4
+    },
+    {
+      "head_primitive": 6,
+      "source_mesh": "eyeshell_lod0_mesh",
+      "material_index": 5
+    }
+  ],
+  "surfaces": [
+    {
+      "surface": "head/skin",
+      "material": "head_lod0_mesh (#0)",
+      "status": "PARTIAL",
+      "channels": "baseColor texture 0 (4096\u00b2) ONLY; metallicFactor 0; roughnessFactor 0.65 const; no normal / MR / AO / emissive"
+    },
+    {
+      "surface": "eyes",
+      "material": "eyeLeft #2 / eyeRight #3 / eyeEdge #4 / eyeshell #5",
+      "status": "PARTIAL",
+      "channels": "eyeLeft/Right: baseColor 2/3 (2048\u00b2) only, metal 0, rough .22, personaEye; eyeEdge: baseColor 5 (512\u00b2), MR 4 (1\u00d71), normal 6 (512\u00b2), metal 1.0 rough .22 BLEND; eyeshell: baseColor 7 (512\u00b2), MR 4, rough .9 metal 0 BLEND. no AO/emissive anywhere"
+    },
+    {
+      "surface": "teeth",
+      "material": "NONE (teeth_lod0_mesh primitive 1)",
+      "status": "UNRESOLVED FALLBACK",
+      "channels": "no material index \u2192 default/fallback preview material; no authored channel/texture readout"
+    },
+    {
+      "surface": "cartilage",
+      "material": "NONE (cartilage_lod0_mesh primitive 4)",
+      "status": "UNRESOLVED FALLBACK",
+      "channels": "no material index \u2192 default/fallback preview material"
+    },
+    {
+      "surface": "body",
+      "material": "body_lod0_mesh (#1)",
+      "status": "PARTIAL",
+      "channels": "baseColor 1 (4096\u00b2) ONLY; metal 0; rough .65 const; no normal / MR / AO / emissive"
+    },
+    {
+      "surface": "top",
+      "material": "Tina \u2022 vivi tt101 (#6)",
+      "status": "PARTIAL",
+      "channels": "baseColorFactor only (no baseColor texture); normal 8 (2048\u00b2); no MR texture; rough 1 metal 0; doubleSided; no AO/emissive"
+    },
+    {
+      "surface": "shorts",
+      "material": "Tina \u2022 ARCJ Shorts Black Denim (#7)",
+      "status": "PARTIAL",
+      "channels": "baseColor 9 (4096\u00b2), MR 11 (4096\u00b2), normal 10 (4096\u00b2); rough 1 metal 0; doubleSided; no AO/emissive"
+    },
+    {
+      "surface": "groom",
+      "material": "authored groom (not a PBR material)",
+      "status": "SEPARATE PIPELINE",
+      "channels": "68,005 curves, subdiv2; authored hair look (melanin .93, redness .60, roughness long .55/az .75, dual 2.25). Not an audited texture channel set."
+    }
+  ],
+  "texture_audit_summary": {
+    "materials": 8,
+    "textures": 12,
+    "images": 12,
+    "images_embedded": 12,
+    "images_with_uri": 0,
+    "extensions_used": null,
+    "base_color_texture_materials": 6,
+    "normal_texture_materials": 3,
+    "metallic_roughness_texture_materials": 3,
+    "occlusion_texture_materials": 0,
+    "emissive_texture_materials": 0,
+    "primitives_without_material": 2,
+    "image_dims": {
+      "0": [
+        4096,
+        4096
+      ],
+      "1": [
+        4096,
+        4096
+      ],
+      "2": [
+        2048,
+        2048
+      ],
+      "3": [
+        2048,
+        2048
+      ],
+      "4": [
+        1,
+        1
+      ],
+      "5": [
+        512,
+        512
+      ],
+      "6": [
+        512,
+        512
+      ],
+      "7": [
+        512,
+        512
+      ],
+      "8": [
+        2048,
+        2048
+      ],
+      "9": [
+        4096,
+        4096
+      ],
+      "10": [
+        4096,
+        4096
+      ],
+      "11": [
+        4096,
+        4096
+      ]
+    }
+  },
+  "unresolved": [
+    "teeth_lod0_mesh: material=None \u2192 fallback preview material; no channel/texture readout",
+    "cartilage_lod0_mesh: material=None \u2192 fallback preview material",
+    "head_lod0_mesh: no normalTexture / metallicRoughnessTexture / occlusion / emissive; baseColor only + constants",
+    "body_lod0_mesh: same, baseColor only + constants",
+    "eyeLeft/eyeRight: baseColor only + constant roughness .22",
+    "eyeshell: no normalTexture; eyeEdge has normal",
+    "top: no baseColorTexture (baseColorFactor only), no MR texture",
+    "shorts: no occlusion/emissive",
+    "no occlusion or emissive texture on any of the 8 materials; no extensionsUsed",
+    "groom: separate authored pipeline, no PBR channel audit",
+    "G4-4 FAIL \u2192 skin/eye/teeth channels incomplete; G5 cloth no simulation receipt",
+    "no GPU/rendered-channel readback; audit is declaration-level (glTF JSON) only",
+    "three-quarter only Studio 18\u00b0/4\u00b0 (no 45\u00b0 token)"
+  ],
+  "g6_1_can_pass_now": false,
+  "remaining": [
+    "real material for teeth and cartilage (currently fallback)",
+    "fill per-channel texture gaps on head/body/eyes/top etc (or record accepted limitation only if G6 accepts explicit unresolved \u2014 currently disqualifies final)",
+    "channel-level texture completeness audit backed by actual final materials",
+    "G4-4 evidence for skin/eye/teeth authored channels; G5 simulation for cloth"
+  ],
+  "verdict": "G6-1 still FAIL: truthful readout now present with explicit partial/unresolved; complete resolved channel readout absent."
+}

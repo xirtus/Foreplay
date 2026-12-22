@@ -1,0 +1,6 @@
+command=cargo run --offline --locked -p foreplay-player --example road_state_capture -- docs/design/foreplay-road-tool-evidence/road-state docs/design/foreplay-road-tool-evidence/gravel-bend.fscn
+checkpoint=synthetic bounded rain and 65000J slip work per visited cell; no claim of mapping the mounted Timber Camp 601 trace into this standalone fixture
+rainfall_m3=24.240000000000, infiltrated_and_evaporated_m3=1.131200000000, road_stored_m3=22.866489264625, queued_m3=0.238310735418, neptune_received_m3=0.003999999957
+dry-before: 1280x720, samples=4, adapter=Apple M5 (Metal) - Driver:  [IntegratedGpu], backend=Metal/wgpu30-Unified, hardware=true, draws=3, triangles=1027178, covered_depth_pixels=647343
+wet-worn-after: 1280x720, samples=4, adapter=Apple M5 (Metal) - Driver:  [IntegratedGpu], backend=Metal/wgpu30-Unified, hardware=true, draws=3, triangles=1027178, covered_depth_pixels=647343
+worn_cells=12, probe=(-3.750, 14.750), native_support_before_m=0.329784, native_support_after_m=0.259804, restored_neptune_depth_m=0.006000000, pixels_changed_by_16_or_more=33781
