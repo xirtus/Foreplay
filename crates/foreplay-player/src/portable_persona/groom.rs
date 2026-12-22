@@ -302,9 +302,11 @@ impl PortableGroom {
             }
         }
         self.look.tint_strands(&mut strands);
+        // The radius clamp scales too, or widened LOD strands would be cut
+        // back to the Hero maximum radius.
         let mut draw = UnifiedAuthoredGroomDraw::from_world_strands_with_look(
             &strands,
-            radial_scale,
+            radial_scale * coverage_scale,
             self.look,
         );
         if self.self_shadow {

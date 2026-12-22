@@ -1,7 +1,7 @@
 //! Head close-ups of a published Persona through the real Player renderer,
 //! for side-by-side hair comparisons (no gate, pictures for people).
 //!
-//! Renders the shipping 1280x720 / FOV 60 view with the camera at head height
+//! Renders the shipping 1280x720 / FOV 60 view with the camera at head height (0.72 m above the placement origin, which sits at hip height)
 //! at each distance, then crops a square around the head and scales it up
 //! (nearest) so far tiers stay visible. Writes `<out>/<label>_d<d>.png`.
 //!
@@ -19,7 +19,9 @@ use foreplay_player::runtime::{PlayerRuntime, create_ir_node};
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
 const FOV_Y_DEG: f32 = 60.0;
-const HEAD_HEIGHT_M: f32 = 1.55;
+fn head_height_m() -> f32 {
+    std::env::var("FOREPLAY_HAIR_VIEWS_HEAD_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(0.72)
+}
 const DISTANCES: [f32; 4] = [1.0, 6.0, 18.0, 45.0];
 const TILE: u32 = 512;
 
@@ -47,7 +49,7 @@ fn main() {
         .placement_origin(&scene.nodes[&persona])
         .to_array();
     let mut runtime = PlayerRuntime::new(scene.clone());
-    eprintln!("adapter: {}", runtime.render_device.adapter_summary());
+    eprintln!("adapter: {} origin {origin:?}", runtime.render_device.adapter_summary());
     runtime.set_portable_personas(loaded);
     if let Some(spec) = args.get(4) {
         let v: Vec<usize> = spec.split(',').map(|x| x.trim().parse().unwrap()).collect();
@@ -57,7 +59,7 @@ fn main() {
             .expect("ladder");
     }
 
-    let head = [origin[0], origin[1] + HEAD_HEIGHT_M, origin[2]];
+    let head = [origin[0], origin[1] + head_height_m(), origin[2]];
     for distance in DISTANCES {
         let position = [head[0], head[1], head[2] + distance];
         let node = runtime.scene_tree.active_scene.nodes.get_mut(&camera).unwrap();
@@ -73,6 +75,9 @@ fn main() {
         let px_per_m = HEIGHT as f32 / (2.0 * distance * (FOV_Y_DEG.to_radians() / 2.0).tan());
         let side = ((0.6 * px_per_m) as u32).clamp(24, HEIGHT);
         let image = image::RgbaImage::from_raw(WIDTH, HEIGHT, frame.rgba8).unwrap();
+        if std::env::var("FOREPLAY_HAIR_VIEWS_FULL").is_ok() {
+            image.save(out.join(format!("{label}_d{distance:.0}_full.png"))).unwrap();
+        }
         let x0 = WIDTH / 2 - side / 2;
         let y0 = HEIGHT / 2 - side / 2;
         let crop = image::imageops::crop_imm(&image, x0, y0, side, side).to_image();
