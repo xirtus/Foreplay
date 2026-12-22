@@ -40,6 +40,12 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
   (where they move, which way); smile is capped at 0.6 of MHR's shape, which reads as a grimace at 1.
 - **Motion**: idle/walk curves written from gait references (hand-tuned, not capture); run is Genny's
   protocol run cycle.
+- **Pelvic anatomy**: a sex-specific adult external layer from `Person::pelvic` (woman: mons
+  pubis, labia majora/minora, clitoral hood and glans, vestibule; man: penis, glans, urethral
+  meatus, scrotum). It is procedural Rust — no asset data — sized from height and body fat,
+  ray-attached to the person's own pelvic skin and skinned with the body (no separate rig).
+  On by default; `Person::real_genitalia = false` skips it for far crowds (like `real_hands`).
+  Resting external forms only; see [pelvic-anatomy.md](pelvic-anatomy.md).
 
 ## Costs (this container, one CPU core, release)
 - Build a person: ~120 ms (shape + Genny skeleton fit + rig). Do it at load time.
@@ -54,12 +60,20 @@ real toes instead of shoes. Both ride on the body, so they fit every shape and p
 Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook_hands_feet`, then
 `scripts/people/cook_hands_feet.py`, which writes `crates/foreplay-people/data/hands_feet.fphf`.
 
+The pelvic layer adds ~3.0k vertices / 5.8k triangles for a woman and ~0.9k / 1.8k for a man
+per rendered person (`Person::pelvic`); `real_genitalia = false` removes exactly that block.
+`cargo run --release -p foreplay-people --example pelvic_study -- OUT_DIR` renders an owned CPU
+proof sheet (front / three-quarter / side for both, plus vulva close-ups and a layer-off base).
+
 ## Known gaps
 - Eyeballs, lashes and brows come from Persona (`people_face`); the game crowd draw path does not use
   them yet. No teeth or tongue.
 - No real hair, clothes, or textures yet: `skin_albedo` is a flat tone stand-in for Matsynth skin.
 - Fingers follow one Genny carpal bone, so hands stay open in every pose.
 - Face muscles are a linear control layer on learned shapes; a physical face-muscle simulation is next.
+- Pelvic anatomy is a resting external layer: no canal, hair, texture, state controls or secondary
+  motion yet. Painted clothing passes its colour through (the default pelvis is painted `Bottom`), and
+  there is no garment occlusion; see [pelvic-anatomy.md](pelvic-anatomy.md).
 
 ## In games
 - `fpkit new` projects get plugin `persona-people` (tag `sandbox`); the island showcase then turns its
