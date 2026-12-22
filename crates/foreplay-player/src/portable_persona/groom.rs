@@ -83,6 +83,8 @@ fn player_groom_defaults(
 pub(super) struct PortableGroom {
     source: AuthoredGroom,
     pub(super) scalp: Scalp,
+    /// Strand indices (full-curve order) on the groom's edge, for hairline fuzz.
+    hairline_edges: Vec<(usize, Vec3)>,
     cached: Mutex<Option<PreparedGroom>>,
     /// Effective authored-groom curve budget for the current LOD tier
     /// (68,005 for Tina at HeroLod0 by default; 8,000 under the legacy env
@@ -124,9 +126,12 @@ impl PortableGroom {
         head: &HardwareDrawItem3D,
     ) -> Result<Self, String> {
         let positions = source_positions(head, scalp);
-        source
-            .strands_at_pose(&positions, 1)
+        let rest = source
+            .strands_at_pose(&positions, AUTHORED_GROOM_ALL_CURVES)
             .map_err(|error| error.to_string())?;
+        let hairline_edges = super::hairline_fuzz::edge_strands(
+            &rest.iter().map(|strand| strand.root_pos).collect::<Vec<_>>(),
+        );
         let (strand_budget, look) = player_groom_defaults(
             player_authored_groom_legacy(),
             player_authored_groom_round12(),
@@ -142,6 +147,7 @@ impl PortableGroom {
         Ok(Self {
             source,
             scalp,
+            hairline_edges,
             cached: Mutex::new(None),
             strand_budget,
             full_strand_budget: strand_budget,
@@ -290,6 +296,16 @@ impl PortableGroom {
                 );
                 *logged = Some(self.strand_budget);
             }
+        }
+        // Hairline fuzz on the Hero tier, where strand i is curve i.
+        if self.strand_budget >= self.source.curve_count() && super::hairline_fuzz::enabled() {
+            let parents: Vec<_> = self
+                .hairline_edges
+                .iter()
+                .filter_map(|&(index, away)| strands.get(index).map(|strand| (strand, away)))
+                .collect();
+            let fuzz = super::hairline_fuzz::grow(&parents, 0x4a1f_11e5);
+            strands.extend(fuzz);
         }
         let world = |point: Vec3| {
             transform.transform_point3((point - self.scalp.center) / self.scalp.height)
