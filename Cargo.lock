@@ -2356,12 +2356,14 @@ version = "1.1.0"
 dependencies = [
  "bytemuck",
  "foreplay-lattice",
+ "foreplay-tessera-scatter",
  "foreplay-wetness",
  "image",
  "libm",
  "naga",
  "pollster",
  "wgpu",
+ "winit",
 ]
 
 [[package]]

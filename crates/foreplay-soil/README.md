@@ -70,3 +70,17 @@ cargo run --release -p foreplay-soil --features render --bin forestfloor -- --sh
 a handful: dry litter comes off leaf by leaf, wet litter in mats, rotten leaves tear and crumble.
 `cut` slices the bed open. Mass is booked leaf by leaf. The stickiness and tear strengths are
 plausible settings, not measurements. The lifted mat is posed, not simulated.
+
+## Live
+
+`live::LiveFloor` draws the same pieces frame by frame on your own device, through
+`foreplay-tessera-scatter`: `LiveFloor::new(&dev, &floor, &shapes)`, then
+`draw(&dev, &queue, &shot)` gives a toned RGBA8 texture. `set_pieces` swaps the pieces after
+something was pulled apart; the ground mesh stays. The sun's shadow map is redrawn when something
+moves, one of 16 sky directions is renewed each frame, and frames are blended.
+
+    cargo run --release -p foreplay-soil --features app --bin forestlive
+
+opens a window: click to look, W A S D to walk, Q and E lower and higher, hold the left button to
+lift a handful of mulch, Space moves the sun. `--frames N --shots DIR` runs without a window and
+prints times. Speed on a real graphics card is not measured yet.

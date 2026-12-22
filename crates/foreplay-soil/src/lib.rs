@@ -23,6 +23,8 @@
 
 pub mod field;
 pub mod horizon;
+#[cfg(feature = "render")]
+pub mod live;
 pub mod mulch;
 #[cfg(feature = "render")]
 pub mod pieces;
@@ -40,7 +42,17 @@ pub use shapes::Shapes;
 /// WGSL: the dry look of the forest floor (`soil_look`, `soil_forest_floor`, `soil_relief`).
 pub const SOIL_LOOK_WGSL: &str = include_str!("../shaders/soil_look.wgsl");
 
+/// WGSL: what each piece looks like, dry (`piece_look`); no bindings.
+pub const PIECE_LOOK_WGSL: &str = include_str!("../shaders/piece_look.wgsl");
+
+/// WGSL: sun, sky, wetness and tone for a G-buffer of pieces (`light`).
+pub const PIECE_LIGHT_WGSL: &str = include_str!("../shaders/piece_light.wgsl");
+
+/// WGSL: lights a G-buffer of pieces frame by frame ([`live`](crate::live) with `render`).
+pub const LIVE_WGSL: &str = include_str!("../shaders/live.wgsl");
+
 /// WGSL: draws the floor piece by piece (moss leaves, litter, clods, stones, twigs, roots).
+/// Goes after `WET_LOOK_WGSL`, [`PIECE_LOOK_WGSL`] and [`PIECE_LIGHT_WGSL`].
 pub const PIECES_WGSL: &str = include_str!("../shaders/pieces.wgsl");
 
 #[cfg(test)]

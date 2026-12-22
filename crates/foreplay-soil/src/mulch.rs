@@ -271,6 +271,17 @@ impl Mulch {
         self.sheets.iter().filter(|s| !s.gone).map(|s| s.kg).sum()
     }
 
+    /// Height of the uppermost leaf lying about (x, z), if any is left there.
+    pub fn top(&self, x: f32, z: f32) -> Option<f32> {
+        self.sheets
+            .iter()
+            .filter(|s| !s.gone)
+            .map(|s| (s.piece.at(), s.ax))
+            .filter(|(at, r)| (at[0] - x).powi(2) + (at[2] - z).powi(2) < r * r)
+            .map(|(at, _)| at[1])
+            .reduce(f32::max)
+    }
+
     /// Take hold of the topmost leaves within `r` of (x, z), about `grip` leaves deep, and lift.
     pub fn pull(&mut self, x: f32, z: f32, r: f32, grip: usize) -> Handful {
         let mut hand = Handful::default();
