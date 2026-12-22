@@ -65,7 +65,7 @@ impl IrisRecipe {
             crypts: if light { 20 } else { 12 },
             furrows: if light { 4 } else { 6 },
             freckles: if light { 2 } else { 1 },
-            root_ring: if light { 0.6 } else { 0.35 },
+            root_ring: if light { 1.0 } else { 0.6 },
             relief: 1.0,
             seed,
         }
@@ -343,7 +343,7 @@ impl IrisMaps {
             p.eumelanin *= mel[k];
             let f = (0.35 + fibre[k]).min(1.5);
             // Between trabeculae the stroma is thin and reads darker.
-            let base = stroma_albedo(p, f) * (0.42 + 0.45 * f.min(1.2));
+            let base = stroma_albedo(p, f) * (0.38 + 0.26 * f.min(1.2));
             albedo[k] = base.lerp(POSTERIOR_EPITHELIUM, posterior[k].clamp(0.0, 1.0));
         }
         Self { n_theta, n_rho, height, albedo, cavity, shade }

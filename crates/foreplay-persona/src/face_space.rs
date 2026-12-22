@@ -1385,7 +1385,7 @@ fn build_globe(open: &EyeOpening, positions: &[Vec3], look_at: Vec3) -> EyeGlobe
         radius,
         gaze,
         iris_radius: 0.0059 * (radius / 0.0119),
-        pupil_radius: 0.0017,
+        pupil_radius: 0.0021,
         positions: pos,
         indices: idx,
         upper_margin: open.upper.iter().map(|&i| positions[i as usize]).collect(),
