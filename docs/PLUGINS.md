@@ -140,7 +140,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Iguazu GPU particles (formerly Continuum)** `iguazu` | experimental (12855 lines) | GPU particle effects authored as JSON recipes (embers, sparks, smoke, ribbons) and placed in a scene as an IguazuEffect3D node; 100k+ particles simulated and drawn on the GPU without readback. Called Continuum until 2026-12-22. | `crates/foreplay-ir/src/iguazu.rs`<br>`crates/foreplay-player/src/iguazu.rs`<br>`crates/foreplay-render/src/iguazu.rs`<br>`crates/foreplay-ir/src/continuum_recipe.rs`<br>`crates/foreplay-player/src/continuum_producer.rs`<br>`crates/foreplay-player/src/continuum_scene.rs`<br>`crates/foreplay-render/src/gpu_particles_advanced.rs`<br>`crates/foreplay-iguazu` | `is_iguazu_effect_class`, `ContinuumRecipe`, `ContinuumParticleProducer`, `IguazuSystem` |
+| **Iguazu GPU particles (formerly Continuum)** `iguazu` | experimental (12918 lines) | GPU particle effects authored as JSON recipes (embers, sparks, smoke, ribbons) and placed in a scene as an IguazuEffect3D node; 100k+ particles simulated and drawn on the GPU without readback. Called Continuum until 2026-12-22. | `crates/foreplay-ir/src/iguazu.rs`<br>`crates/foreplay-player/src/iguazu.rs`<br>`crates/foreplay-render/src/iguazu.rs`<br>`crates/foreplay-ir/src/continuum_recipe.rs`<br>`crates/foreplay-player/src/continuum_producer.rs`<br>`crates/foreplay-player/src/continuum_scene.rs`<br>`crates/foreplay-render/src/gpu_particles_advanced.rs`<br>`crates/foreplay-iguazu` | `is_iguazu_effect_class`, `ContinuumRecipe`, `ContinuumParticleProducer`, `IguazuSystem` |
 
 ## water
 
