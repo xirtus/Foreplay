@@ -17,6 +17,8 @@ const NONE: u32 = u32::MAX;
 /// Buildings are built for this many times their own weight at least.
 const SAFETY: f32 = 2.2;
 const G: f32 = 9.81;
+/// No piece of a building flies faster than this, m/s.
+const FASTEST: f32 = 30.0;
 /// Share of a contact's push in one step that a joint feels at once.
 const BLUNT: f32 = 0.35;
 
@@ -99,6 +101,9 @@ pub struct Wreck {
     ground: Ground,
     world: r3d::PhysicsWorld,
     limbs: Vec<(Limb, r3d::RigidBodyHandle)>,
+    /// How far every carrying part gave under the building's own weight. It was built like that,
+    /// so nothing is seen to move by this much.
+    settled_by: Vec<Pair6>,
     gravity_load: Vec<Pair6>,
     contact: Vec<Vec3>,
     touched: Vec<u32>,
@@ -124,7 +129,7 @@ fn carries(p: &Part) -> bool {
 
 /// Too light or soft to stop anything.
 fn flimsy(p: &Part) -> bool {
-    matches!(p.kind, PartKind::Wire | PartKind::Wrap | PartKind::Insulation | PartKind::Hanger)
+    matches!(p.kind, PartKind::Wire | PartKind::Wrap | PartKind::Insulation | PartKind::Hanger | PartKind::Facing)
 }
 
 /// Small bits hit the ground, the building and big pieces, but not each other.
@@ -213,6 +218,7 @@ impl Wreck {
             ground,
             world: r3d::PhysicsWorld::new(),
             limbs: Vec::new(),
+            settled_by: Vec::new(),
             gravity_load: Vec::new(),
             contact: vec![Vec3::ZERO; n],
             touched: Vec::new(),
@@ -386,6 +392,7 @@ impl Wreck {
             }
         }
         self.solver.v.fill(Pair6::default());
+        self.settled_by = self.solver.u.clone();
         self.standing = (nodes, springs);
         self.gravity_load = load;
     }
@@ -820,6 +827,7 @@ impl Wreck {
             if self.gone[i as usize] {
                 continue;
             }
+            self.shed(i, f.length());
             self.pass_on(i, f, &mut load);
         }
         self.structure(&load, shake);
@@ -859,6 +867,12 @@ impl Wreck {
                 rb.set_linvel(Vec3::ZERO, true);
                 continue;
             }
+            if rb.linvel().length_squared() > FASTEST * FASTEST {
+                // squeezed out from between two big things, like a wet bar of soap
+                let v = rb.linvel().clamp_length_max(FASTEST * 0.6);
+                self.world.bodies[b.handle].set_linvel(v, true);
+            }
+            let rb = &self.world.bodies[b.handle];
             let calm = rb.linvel().length_squared() < 0.04 && rb.angvel().length_squared() < 0.09;
             let (q, t) = (rb.position().rotation, rb.position().translation);
             for &i in &b.parts {
@@ -877,6 +891,22 @@ impl Wreck {
         }
         self.tally.pieces_ms = clock.elapsed().as_secs_f32() * 1000.0;
         self.tally.standing_parts = self.body_of.iter().zip(&self.gone).filter(|(b, g)| **b == 0 && !**g).count();
+    }
+
+    /// Bricks, slates and panes jump off a part that takes a blow, the badly bedded ones first.
+    fn shed(&mut self, i: u32, blow: f32) {
+        let off: Vec<u32> = self.guests[i as usize]
+            .iter()
+            .copied()
+            .filter(|&g| {
+                self.rest[g as usize].kind == PartKind::Facing && blow * 0.12 > self.joints[self.host_joint[g as usize] as usize].shear
+            })
+            .collect();
+        for g in off {
+            if !self.gone[g as usize] {
+                self.tear(g);
+            }
+        }
     }
 
     /// Follows a push from the part it hits to the structure, breaking fasteners on the way.
@@ -982,7 +1012,9 @@ impl Wreck {
             if n == NONE {
                 continue;
             }
-            let u = self.solver.u[n as usize];
+            let mut u = self.solver.u[n as usize];
+            u.t -= self.settled_by[n as usize].t;
+            u.r -= self.settled_by[n as usize].r;
             let at = self.rest[i].center + u.t + u.r.cross(self.rest[i].center - self.rest[root as usize].center);
             if at.distance_squared(self.parts[i].center) > 1.0e-6 {
                 self.parts[i].center = at;
