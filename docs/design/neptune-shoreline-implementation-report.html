@@ -359,7 +359,6 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
       <h3>Tiny-wave / soak parity, sediment, bubbles.</h3>
       <ul class="tight">
         <li>15 cm band is default-off; live breaker/contact does not sample it.</li>
-        <li>Residue mesh is visible now (03) but subtle in 07; not full Swash lace.</li>
         <li>Sediment optics regressed and were reverted; bubbles absent.</li>
         <li>Top-down rock wetting, moving rock and live waterfall are not wired; rill is a cut only, not a flowing water rill.</li>
       </ul>
@@ -754,8 +753,8 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
     <ul>
       <li><span class="fn">Contact</span><a href="../../crates/foreplay-terrain/src/shore_contact.rs">foreplay-terrain/src/shore_contact.rs</a><span class="desc"> film, pore, bounded head, patch, foam residue, snapshot/checkpoint; S0 gate constants.</span></li>
       <li><span class="fn">Band</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_band.rs">fernbank_island/shore_band.rs</a><span class="desc"> 0.15 m, 160 × 80 band; explicit default-off switch; no analytic forcing; parent/band ledger.</span></li>
-      <li id="src-bed"><span class="fn">Bed</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_bed.rs">fernbank_island/shore_bed.rs</a><span class="desc"> 0.10 m 480 × 320 bed: stamps, erosion, avalanche, rock moat, ledger.</span></li>
-      <li><span class="fn">Study</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/rocky_shore.rs">fernbank_island/rocky_shore.rs</a> · <a href="../../crates/foreplay-player/src/bin/fernbank_island/rocky_shore_sim.rs">rocky_shore_sim.rs</a><span class="desc"> field wiring, receipts, lens splash proof, checkpoint, capture entry points.</span></li>
+      <li id="src-bed"><span class="fn">Bed</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_bed.rs">fernbank_island/shore_bed.rs</a><span class="desc"> 0.10 m 480 × 320 bed: stamps, erosion, avalanche, rock moat, ledger, and SandToolKind Dig / Pour / Flatten / Wall / Rill. Rill is a geometry cut only.</span></li>
+      <li><span class="fn">Study</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/rocky_shore.rs">fernbank_island/rocky_shore.rs</a> · <a href="../../crates/foreplay-player/src/bin/fernbank_island/rocky_shore_sim.rs">rocky_shore_sim.rs</a><span class="desc"> field wiring, receipts, lens splash proof, checkpoint, capture entry points, and Study keys Z dig / X pour / V smooth / B wall / N rill (bucket starts 0.0015 m³).</span></li>
       <li><span class="fn">Eelgrass</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_eelgrass.rs">fernbank_island/shore_eelgrass.rs</a><span class="desc"> live eelgrass placement/integration.</span></li>
       <li><span class="fn">Lens</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_lens.rs">shore_lens.rs</a> · <a href="../../crates/foreplay-player/src/bin/fernbank_island/shore_lens.wgsl">shore_lens.wgsl</a> · <a href="../../crates/foreplay-player/src/bin/fernbank_island/renderer.rs">renderer.rs</a><span class="desc"> wet-lens state, pass, Study hook and deterministic drain.</span></li>
       <li id="src-sand-material"><span class="fn">Sand</span><a href="../../crates/foreplay-player/src/bin/fernbank_island/shaders.wgsl">fernbank_island/shaders.wgsl</a><span class="desc"> film and pore material response; legacy static height band gated out.</span></li>
@@ -770,11 +769,11 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
   <div class="srcgroup" id="src-proof">
     <h3>Receipts, logs and images</h3>
     <ul>
-      <li><span class="fn">Receipt</span><a href="neptune-shoreline-implementation-proof/capture-receipt.json">capture-receipt.json</a><span class="desc"> post-integration capture; Apple M5/Metal; 1600 × 900; tick 840 / 1220 bed and contact states.</span></li>
-      <li><span class="fn">Verify</span><a href="neptune-shoreline-implementation-proof/verify.log">verify.log</a> · <a href="neptune-shoreline-implementation-proof/verify-post-lens.log">verify-post-lens.log</a><span class="desc"> current post-residue integrated PASS, with the earlier post-lens PASS kept for history.</span></li>
-      <li><span class="fn">Logs</span><a href="neptune-shoreline-implementation-proof/shore-tests.log">shore</a> · <a href="neptune-shoreline-implementation-proof/terrain-shore-tests.log">terrain shore</a> · <a href="neptune-shoreline-implementation-proof/neptune-builder-terrain-tests.log">builder terrain</a> · <a href="neptune-shoreline-implementation-proof/neptune-builder-editor-tests.log">builder editor</a> · <a href="neptune-shoreline-implementation-proof/lens-tests.log">lens</a> · <a href="neptune-shoreline-implementation-proof/lens-gpu-smoke.log">lens GPU smoke</a> · <a href="neptune-shoreline-implementation-proof/snow-tests.log">snow</a></li>
+      <li><span class="fn">Receipt</span><a href="neptune-shoreline-implementation-proof/capture-receipt.json">capture-receipt.json</a><span class="desc"> post-integration capture; Apple M5/Metal; 1600 × 900; tick 840 / 1220 bed and contact states, plus the 8-operation sand-tool fixture.</span></li>
+      <li><span class="fn">Verify</span><a href="neptune-shoreline-implementation-proof/verify.log">verify.log</a> · <a href="neptune-shoreline-implementation-proof/verify-post-lens.log">verify-post-lens.log</a><span class="desc"> current post-sand-tools integrated PASS; earlier post-lens log kept for history.</span></li>
+      <li><span class="fn">Logs</span><a href="neptune-shoreline-implementation-proof/shore-tests.log">shore</a> · <a href="neptune-shoreline-implementation-proof/shore-bed-tools-tests.log">shore_bed tools</a> · <a href="neptune-shoreline-implementation-proof/terrain-shore-tests.log">terrain shore</a> · <a href="neptune-shoreline-implementation-proof/neptune-builder-terrain-tests.log">builder terrain</a> · <a href="neptune-shoreline-implementation-proof/neptune-builder-editor-tests.log">builder editor</a> · <a href="neptune-shoreline-implementation-proof/lens-tests.log">lens</a> · <a href="neptune-shoreline-implementation-proof/lens-gpu-smoke.log">lens GPU smoke</a> · <a href="neptune-shoreline-implementation-proof/snow-tests.log">snow</a></li>
       <li><span class="fn">Index</span><a href="neptune-shoreline-implementation-proof/evidence-index.md">evidence-index.md</a><span class="desc"> file roles, provenance and the explicit non-claims.</span></li>
-      <li><span class="fn">Images</span><a href="neptune-shoreline-implementation-proof/">implementation-proof folder</a><span class="desc"> nine current images, the before/after sheets, reference check and footprint diff.</span></li>
+      <li><span class="fn">Images</span><a href="neptune-shoreline-implementation-proof/">implementation-proof folder</a><span class="desc"> current images, before/after sheets, reference check and footprint diff.</span></li>
     </ul>
   </div>
 
@@ -785,7 +784,7 @@ pre { margin: .6rem 0 .9rem; padding: .9rem 1rem; overflow-x: auto; border: 1px 
 
   <div class="callout callout--warn">
     <span class="label">Evidence boundary</span>
-    <p>This is a report-only deliverable. It does not modify the original research review, runtime code, or tests. It does not claim a new benchmark; it reads the supplied logs, receipt and captures. The biggest unresolved visible issues are fine shallow swash, sediment optics and bubbles; residue visibility is now landed, with the remaining gap being full Swash-grade foam detail and 07 subtlety.</p>
+    <p>This is a report-only deliverable. It does not modify the original research review, runtime code, or tests. It does not claim a new benchmark; it reads the supplied logs, receipt and captures. Sand tools are live now; a rill is only a geometry cut, not flowing water. The biggest unresolved visual issues are fine shallow swash, sediment optics and bubbles; residue is visible but still partial, with 07 subtlety and full Swash-grade foam detail remaining open.</p>
   </div>
 </section>
 </main>

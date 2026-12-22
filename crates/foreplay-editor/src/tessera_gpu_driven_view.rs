@@ -373,6 +373,34 @@ pub fn gpu_driven_scene_digest(draw_items: &[HardwareDrawItem3D], width: u32, he
     h.finish().max(1)
 }
 
+/// Shade config shared by the view frame and by verification oracles: the editor's fixed
+/// exposure + the first directional `ClusteredLight3D` as the sun (same convention as the
+/// existing `TesseraVisBuf` view).
+pub fn gpu_driven_shade_config(
+    camera_pos: Vec3,
+    time_sec: f32,
+    lights: &[ClusteredLight3D],
+) -> CompressedVisBufShadeConfig {
+    let mut cfg = CompressedVisBufShadeConfig {
+        camera_pos,
+        time_sec,
+        exposure: TESSERA_VISBUF_EXPOSURE,
+        ..Default::default()
+    };
+    if let Some(light) = lights
+        .iter()
+        .find(|l| matches!(l.light_type, HardwareLightType::Directional))
+    {
+        let toward_sun = -Vec3::from_array(light.direction);
+        if toward_sun.length_squared() > 1e-12 {
+            cfg.sun_dir = toward_sun.normalize();
+        }
+        cfg.sun_color = Vec3::from_array(light.color);
+        cfg.sun_intensity = light.energy.max(0.0);
+    }
+    cfg
+}
+
 /// Persistent editor-view owner: the GPU hierarchy culler + the GPU-driven compressed VisBuf
 /// renderer + the editor's `ZeroCopyViewportBridge` target texture.
 pub struct TesseraGpuDrivenViewState {
@@ -563,24 +591,7 @@ impl TesseraGpuDrivenViewState {
         time_sec: f32,
         lights: &[ClusteredLight3D],
     ) -> CompressedVisBufShadeConfig {
-        let mut cfg = CompressedVisBufShadeConfig {
-            camera_pos,
-            time_sec,
-            exposure: TESSERA_VISBUF_EXPOSURE,
-            ..Default::default()
-        };
-        if let Some(light) = lights
-            .iter()
-            .find(|l| matches!(l.light_type, HardwareLightType::Directional))
-        {
-            let toward_sun = -Vec3::from_array(light.direction);
-            if toward_sun.length_squared() > 1e-12 {
-                cfg.sun_dir = toward_sun.normalize();
-            }
-            cfg.sun_color = Vec3::from_array(light.color);
-            cfg.sun_intensity = light.energy.max(0.0);
-        }
-        cfg
+        gpu_driven_shade_config(camera_pos, time_sec, lights)
     }
 
     /// Record + submit one GPU-driven frame (cull → produce → indirect raster → shade →

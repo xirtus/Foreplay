@@ -1418,6 +1418,171 @@ fn cs_compressed_hw_queue_fallback(
 }
 "#;
 
+/// G3p hardware `RenderPass` consumer for `hw_cluster_queue` (mode-2 near / oversized clusters).
+///
+/// This string is appended to [`COMPRESSED_SW_RASTER_WGSL`] at pipeline-build time, so the vertex
+/// shader below reuses that module's exact compressed header / vertex-word / index-byte decode,
+/// wind deformation, OMM predicate and VisBuffer payload packing. It declares:
+///
+/// * `vs_compressed_hw_cluster` — vertex pulling with `@builtin(vertex_index)` / `@builtin(instance_index)`:
+///   instance `slot` is one `routing_buf.hw_cluster_queue[slot]` entry, vertex index is
+///   `tri_local * 3 + corner` (the GPU `DrawIndirectArgs.vertex_count` is `max_cluster_tris * 3`).
+///   The clip-space z is flipped to reverse-Z (`w - z`) so hardware depth compare `Greater`
+///   matches the SW rasterizer's `1 - ndc.z` convention.
+/// * `fs_compressed_hw_cluster` — writes `R32Uint` `depth_bits`, `payload`, `work_item` attachments
+///   (the same values the SW compute rasterizer would have stored) and applies software OMM.
+/// * `cs_compressed_hw_render_pass_merge` — per-pixel merge of the hardware depth/payload/work-item
+///   attachments into the shared `screen_depth_atomic` / `screen_payload_atomic` /
+///   `screen_work_item_atomic` storage buffers (larger reverse-Z wins; a tie keeps the SW value),
+///   and fills the hardware-queue counters.
+pub const COMPRESSED_HW_RENDER_PASS_WGSL: &str = r#"
+
+struct HwRenderVertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) @interpolate(flat) payload: u32,
+    @location(1) @interpolate(flat) work_item: u32,
+    @location(2) @interpolate(linear) bary: vec3<f32>,
+    @location(3) @interpolate(flat) omm: vec3<u32>,
+};
+
+struct HwRenderFragmentOutput {
+    @location(0) depth_bits: u32,
+    @location(1) payload: u32,
+    @location(2) work_item: u32,
+};
+
+// Hardware coverage attachments: depth bits, VisBuffer payload, work-item index.
+@group(1) @binding(0) var hw_render_depth_tex: texture_2d<u32>;
+@group(1) @binding(1) var hw_render_payload_tex: texture_2d<u32>;
+@group(1) @binding(2) var hw_render_work_item_tex: texture_2d<u32>;
+
+@vertex
+fn vs_compressed_hw_cluster(
+    @builtin(vertex_index) vertex_index: u32,
+    @builtin(instance_index) slot: u32,
+) -> HwRenderVertexOutput {
+    var out: HwRenderVertexOutput;
+    // Degenerate (zero-area) default for tails / software-OMM pre-rejected clusters.
+    out.position = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    out.payload = 0u;
+    out.work_item = 0u;
+    out.bary = vec3<f32>(0.0);
+    out.omm = vec3<u32>(0u);
+
+    // DrawIndirectArgs.instance_count is min(hw_clusters_count, capacity): one instance = one
+    // queued cluster slot. DrawIndirectArgs.vertex_count is max_cluster_tris * 3.
+    let work_item_idx = routing_buf.hw_cluster_queue[slot];
+    let item = work_items[work_item_idx];
+    let header = cluster_headers[item.cluster_id];
+    let tri_local = vertex_index / 3u;
+    let corner = vertex_index % 3u;
+    let hdr_tris = (header.stream_info.z >> 16u) & 0xFFFFu;
+    let tri_count = min(hdr_tris, uniforms.counts_flags.z);
+    let omm_enabled = (item.const_attr_mask & CONST_SOFTWARE_OMM_BIT) != 0u;
+    let omm_empty = omm_enabled && item._pad0 == 0u && item._pad1 == 0u;
+    if (tri_local >= tri_count || omm_empty) {
+        return out;
+    }
+
+    if (corner == 0u) {
+        atomicAdd(&hw_queue_counters[2], 1u);
+    }
+
+    let tri_idx = unpack_cluster_triangle_indices(header, tri_local);
+    var corner_idx = tri_idx.x;
+    if (corner == 1u) {
+        corner_idx = tri_idx.y;
+    } else if (corner == 2u) {
+        corner_idx = tri_idx.z;
+    }
+
+    let local_pos = eval_deform_pos(
+        unpack_cluster_position(header, corner_idx),
+        item.cluster_flags,
+    );
+    let world = (instances[item.instance_id].model * vec4<f32>(local_pos, 1.0)).xyz;
+    let clip = uniforms.view_proj * vec4<f32>(world, 1.0);
+
+    // Reverse-Z: clip.z' = w - z gives ndc.z' = 1 - ndc.z, identical to the SW rasterizer's
+    // `1 - ndc.z` write. The clip volume is unchanged (z' in [0, w] <=> z in [0, w]), so hardware
+    // near/far clipping does the same homogeneous clipping the compute fallback did by hand.
+    out.position = vec4<f32>(clip.x, clip.y, clip.w - clip.z, clip.w);
+    out.payload = pack_visbuf_payload_wgsl(
+        item.instance_id,
+        (work_item_idx << 1u) | (tri_local >> 6u),
+        tri_local & 63u,
+    );
+    out.work_item = work_item_idx;
+    out.bary = vec3<f32>(
+        select(0.0, 1.0, corner == 0u),
+        select(0.0, 1.0, corner == 1u),
+        select(0.0, 1.0, corner == 2u),
+    );
+    out.omm = vec3<u32>(select(0u, 1u, omm_enabled), item._pad0, item._pad1);
+    return out;
+}
+
+@fragment
+fn fs_compressed_hw_cluster(in: HwRenderVertexOutput) -> HwRenderFragmentOutput {
+    var out: HwRenderFragmentOutput;
+    if (in.omm.x != 0u) {
+        if (eval_software_omm(vec2<u32>(in.omm.y, in.omm.z), in.bary) == 0u) {
+            discard;
+        }
+    }
+    // @builtin(position).z is the hardware-interpolated depth in [0, 1] for this wgpu viewport
+    // (ndc.z' = 1 - ndc.z), which is the exact u32 the SW rasterizer stores via bitcast.
+    let depth = in.position.z;
+    if (depth <= 0.0 || depth > 1.0) {
+        discard;
+    }
+    out.depth_bits = bitcast<u32>(depth);
+    out.payload = in.payload;
+    out.work_item = in.work_item;
+    return out;
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_compressed_hw_render_pass_merge(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w_u = u32(uniforms.viewport_params.x);
+    let h_u = u32(uniforms.viewport_params.y);
+    let total = w_u * h_u;
+    let idx = gid.x;
+    if (idx >= total) {
+        return;
+    }
+    if (idx == 0u) {
+        let hw_active = min(
+            atomicLoad(&routing_buf.hw_clusters_count),
+            uniforms.counts_flags.y,
+        );
+        atomicStore(&hw_queue_counters[0], hw_active);
+        atomicStore(&hw_queue_counters[1], atomicLoad(&routing_buf.hw_triangles_count));
+    }
+    let coord = vec2<i32>(i32(idx % w_u), i32(idx / w_u));
+    let hw_depth = textureLoad(hw_render_depth_tex, coord, 0);
+    if (hw_depth == 0u) {
+        return;
+    }
+    let sw_depth = atomicLoad(&screen_depth_atomic[idx]);
+    if (hw_depth > sw_depth) {
+        atomicStore(&screen_depth_atomic[idx], hw_depth);
+        atomicStore(
+            &screen_payload_atomic[idx],
+            textureLoad(hw_render_payload_tex, coord, 0),
+        );
+        atomicStore(
+            &screen_work_item_atomic[idx],
+            textureLoad(hw_render_work_item_tex, coord, 0),
+        );
+        atomicAdd(&hw_queue_counters[3], 1u);
+        if (sw_depth != 0u) {
+            atomicAdd(&hw_queue_counters[4], 1u);
+        }
+    }
+}
+"#;
+
 /// Portable WGSL compute module for `cs_hierarchy_selection_to_visbuf_work_items`: the GPU
 /// hierarchy culler's selected cut → compressed VisBuf work items + indirect raster dispatch
 /// args, with no CPU readback in the path.
@@ -2210,9 +2375,9 @@ impl HardwareCompressedVisBufPipeline {
             source: wgpu::ShaderSource::Wgsl(COMPRESSED_VISBUF_SHADE_WGSL.into()),
         });
 
-        let uniform_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+        let uniform_entry = |binding: u32, visibility: wgpu::ShaderStages| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
+            visibility,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
                 has_dynamic_offset: false,
@@ -2220,9 +2385,9 @@ impl HardwareCompressedVisBufPipeline {
             },
             count: None,
         };
-        let storage_ro = |binding: u32| wgpu::BindGroupLayoutEntry {
+        let storage_ro = |binding: u32, visibility: wgpu::ShaderStages| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
+            visibility,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Storage { read_only: true },
                 has_dynamic_offset: false,
@@ -2230,9 +2395,9 @@ impl HardwareCompressedVisBufPipeline {
             },
             count: None,
         };
-        let storage_rw = |binding: u32| wgpu::BindGroupLayoutEntry {
+        let storage_rw = |binding: u32, visibility: wgpu::ShaderStages| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
+            visibility,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Storage { read_only: false },
                 has_dynamic_offset: false,
@@ -2241,38 +2406,45 @@ impl HardwareCompressedVisBufPipeline {
             count: None,
         };
 
+        // The G3p vertex-pulling RenderPass shares the *same* bind group as the compute
+        // rasterizer, so every entry's visibility must include VERTEX (and FRAGMENT for the
+        // shared `cs_compressed_hw_render_pass_merge` compute pipeline). wgpu requires exact
+        // visibility equality between a bind group's layout and the pipeline's layout.
+        let all_stages = wgpu::ShaderStages::COMPUTE
+            | wgpu::ShaderStages::VERTEX
+            | wgpu::ShaderStages::FRAGMENT;
         let raster_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("nanite_compressed_raster_bgl"),
             entries: &[
-                uniform_entry(0),
-                storage_ro(1),
-                storage_ro(2),
-                storage_ro(3),
-                storage_ro(4),
-                storage_ro(5),
-                storage_rw(6),
-                storage_rw(7),
-                storage_rw(8),
-                storage_rw(9),
-                storage_rw(10),
-                storage_rw(11),
+                uniform_entry(0, all_stages),
+                storage_ro(1, all_stages),
+                storage_ro(2, all_stages),
+                storage_ro(3, all_stages),
+                storage_ro(4, all_stages),
+                storage_ro(5, all_stages),
+                storage_rw(6, all_stages),
+                storage_rw(7, all_stages),
+                storage_rw(8, all_stages),
+                storage_rw(9, all_stages),
+                storage_rw(10, all_stages),
+                storage_rw(11, all_stages),
             ],
         });
 
         let shade_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("nanite_compressed_shade_bgl"),
             entries: &[
-                uniform_entry(0),
-                uniform_entry(1),
-                storage_ro(2),
-                storage_ro(3),
-                storage_ro(4),
-                storage_ro(5),
-                storage_ro(6),
-                storage_ro(7),
-                storage_ro(8),
-                storage_rw(9),
-                storage_ro(10),
+                uniform_entry(0, wgpu::ShaderStages::COMPUTE),
+                uniform_entry(1, wgpu::ShaderStages::COMPUTE),
+                storage_ro(2, wgpu::ShaderStages::COMPUTE),
+                storage_ro(3, wgpu::ShaderStages::COMPUTE),
+                storage_ro(4, wgpu::ShaderStages::COMPUTE),
+                storage_ro(5, wgpu::ShaderStages::COMPUTE),
+                storage_ro(6, wgpu::ShaderStages::COMPUTE),
+                storage_ro(7, wgpu::ShaderStages::COMPUTE),
+                storage_ro(8, wgpu::ShaderStages::COMPUTE),
+                storage_rw(9, wgpu::ShaderStages::COMPUTE),
+                storage_ro(10, wgpu::ShaderStages::COMPUTE),
             ],
         });
 
@@ -2339,7 +2511,8 @@ impl HardwareCompressedVisBufPipeline {
 
     /// Execute `cs_clear` → `cs_compressed_sw_raster` → `cs_finalize_hw_args` →
     /// `cs_compressed_visbuf_shade` on a live `wgpu::Device` with **zero uncompressed vertex
-    /// buffer allocated in VRAM**.
+    /// buffer allocated in VRAM**. The mode-2 hardware queue is consumed by the G3j compute
+    /// fallback; use [`Self::execute_with_hw_consumer`] to select the G3p hardware `RenderPass`.
     #[allow(clippy::too_many_arguments)]
     pub fn execute(
         &self,
@@ -2354,6 +2527,74 @@ impl HardwareCompressedVisBufPipeline {
         work_items: &[GpuCompressedClusterWorkItem],
         instances: &[GpuVisBufInstance],
         city_lights: &[GpuCityLight],
+    ) -> Result<CompressedVisBufFrameOutput, RenderHardwareError> {
+        self.execute_inner(
+            device,
+            queue,
+            width,
+            height,
+            view_proj,
+            raster_config,
+            shade_config,
+            pool,
+            work_items,
+            instances,
+            city_lights,
+            HwQueueConsumerMode::ComputeFallback,
+        )
+    }
+
+    /// [`Self::execute`] with an explicit mode-2 hardware-queue consumer. `RenderPass` issues one
+    /// graphics `RenderPass` (`draw_indirect` from the GPU-built `hw_indirect_args`, vertex
+    /// pulling from the compressed storage buffers) plus the merge compute pass; the compute
+    /// fallback is not dispatched.
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_with_hw_consumer(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+        view_proj: Mat4,
+        raster_config: &SwRasterConfig,
+        shade_config: &CompressedVisBufShadeConfig,
+        pool: &PackedClusterPool,
+        work_items: &[GpuCompressedClusterWorkItem],
+        instances: &[GpuVisBufInstance],
+        city_lights: &[GpuCityLight],
+        hw_consumer: HwQueueConsumerMode,
+    ) -> Result<CompressedVisBufFrameOutput, RenderHardwareError> {
+        self.execute_inner(
+            device,
+            queue,
+            width,
+            height,
+            view_proj,
+            raster_config,
+            shade_config,
+            pool,
+            work_items,
+            instances,
+            city_lights,
+            hw_consumer,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn execute_inner(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+        view_proj: Mat4,
+        raster_config: &SwRasterConfig,
+        shade_config: &CompressedVisBufShadeConfig,
+        pool: &PackedClusterPool,
+        work_items: &[GpuCompressedClusterWorkItem],
+        instances: &[GpuVisBufInstance],
+        city_lights: &[GpuCityLight],
+        hw_consumer: HwQueueConsumerMode,
     ) -> Result<CompressedVisBufFrameOutput, RenderHardwareError> {
         if width == 0 || height == 0 {
             return Err(RenderHardwareError::InvalidDimensions(width, height));
@@ -2635,6 +2876,16 @@ impl HardwareCompressedVisBufPipeline {
             ],
         });
 
+        let hw_render_pass = match hw_consumer {
+            HwQueueConsumerMode::ComputeFallback => None,
+            HwQueueConsumerMode::RenderPass => Some(HwRenderPassState::new(
+                device,
+                width,
+                height,
+                &self.raster_bgl,
+            )),
+        };
+
         let staging_rgba8 = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("nanite_compressed_staging_rgba8"),
             size: pixel_bytes,
@@ -2716,17 +2967,24 @@ impl HardwareCompressedVisBufPipeline {
             pass.dispatch_workgroups(1, 1, 1);
         }
 
-        // Pass 3b: Consume the GPU-built mode-2 queue. The dispatch grid is read from the
-        // `hw_dispatch_args` buffer `cs_finalize_hw_args` just wrote (zero when nothing queued).
-        encoder.copy_buffer_to_buffer(&hw_dispatch_args_buf, 0, &hw_dispatch_indirect_buf, 0, 16);
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("nanite_compressed_hw_queue_fallback_pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.hw_queue_fallback_pipeline);
-            pass.set_bind_group(0, &raster_bg, &[]);
-            pass.dispatch_workgroups_indirect(&hw_dispatch_indirect_buf, 0);
+        // Pass 3b: Consume the GPU-built mode-2 queue.
+        if let Some(hw_render_pass) = &hw_render_pass {
+            // G3p: graphics RenderPass with draw_indirect + a vertex-pulling vertex shader,
+            // then a compute merge of the attachments into the shared VisBuffer buffers.
+            hw_render_pass.encode(&mut encoder, &raster_bg, &routing_buf);
+        } else {
+            // G3j compute fallback: the dispatch grid is read from the `hw_dispatch_args` buffer
+            // `cs_finalize_hw_args` just wrote (zero when nothing queued).
+            encoder.copy_buffer_to_buffer(&hw_dispatch_args_buf, 0, &hw_dispatch_indirect_buf, 0, 16);
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("nanite_compressed_hw_queue_fallback_pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.hw_queue_fallback_pipeline);
+                pass.set_bind_group(0, &raster_bg, &[]);
+                pass.dispatch_workgroups_indirect(&hw_dispatch_indirect_buf, 0);
+            }
         }
 
         // Pass 4: Compressed-in-VRAM Deferred PBR + Sky + MegaLights + ACES Tonemap resolve.
@@ -2803,6 +3061,7 @@ impl HardwareCompressedVisBufPipeline {
             hw_indirect_args: header.hw_indirect_args,
             hw_queue_counters,
             hw_fallback_dispatch,
+            hw_consumer,
             vram_stats,
             used_hardware_gpu: true,
         })
@@ -2841,6 +3100,285 @@ impl HardwareCompressedVisBufPipeline {
             instances,
             city_lights,
         )
+    }
+}
+
+/// Owned steady-state GPU resources for the G3p hardware `RenderPass` consumer of the mode-2
+/// `hw_cluster_queue`: one graphics render pipeline (vertex pulling from compressed storage),
+/// one merge compute pipeline, three `R32Uint` coverage attachments (`depth_bits`, `payload`,
+/// `work_item`), a `Depth32Float` depth attachment and the 16-byte `draw_indirect` args buffer.
+///
+/// Everything here is built once when [`HardwareCompressedVisBufRenderer::enable_hw_render_pass`]
+/// (or the one-shot [`HardwareCompressedVisBufPipeline::execute_with_hw_consumer`]) runs; the
+/// per-frame `render`/`encode_frame` path only records the render pass, the merge dispatch and
+/// the 16-byte copy of the GPU-built `hw_indirect_args` into the indirect buffer.
+#[derive(Debug)]
+struct HwRenderPassState {
+    render_pipeline: wgpu::RenderPipeline,
+    merge_pipeline: wgpu::ComputePipeline,
+    merge_texture_bg: wgpu::BindGroup,
+    _depth_texture: wgpu::Texture,
+    depth_view: wgpu::TextureView,
+    _color_textures: [wgpu::Texture; 3],
+    color_views: [wgpu::TextureView; 3],
+    draw_indirect_buf: wgpu::Buffer,
+    merge_workgroups: u32,
+}
+
+impl HwRenderPassState {
+    fn new(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        raster_bgl: &wgpu::BindGroupLayout,
+    ) -> Self {
+        // Reuse the whole SW raster WGSL module (bindings, compressed decode helpers, deform,
+        // OMM, payload packing) and append the vertex-pulling / merge entry points.
+        let hw_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("nanite_compressed_hw_render_pass_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(
+                format!("{COMPRESSED_SW_RASTER_WGSL}\n{COMPRESSED_HW_RENDER_PASS_WGSL}").into(),
+            ),
+        });
+
+        let render_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nanite_compressed_hw_render_pass_pl"),
+            bind_group_layouts: &[Some(raster_bgl)],
+            immediate_size: 0,
+        });
+        let color_target = || {
+            Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::R32Uint,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })
+        };
+        let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("nanite_compressed_hw_render_pass_pipeline"),
+            layout: Some(&render_pl),
+            vertex: wgpu::VertexState {
+                module: &hw_shader,
+                entry_point: Some("vs_compressed_hw_cluster"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &hw_shader,
+                entry_point: Some("fs_compressed_hw_cluster"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[color_target(), color_target(), color_target()],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                // The SW rasterizer keeps positive-y edge area triangles (CCW in NDC with
+                // wgpu's front-face convention) and skips the rest; hardware culls the same
+                // back faces.
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                // Reverse-Z: the vertex shader writes 1 - ndc.z, so larger = nearer.
+                depth_compare: wgpu::CompareFunction::Greater,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let extent = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let depth_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("nanite_compressed_hw_render_depth"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let make_color = |label: &str| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R32Uint,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        };
+        let color_textures = [
+            make_color("nanite_compressed_hw_render_depth_bits"),
+            make_color("nanite_compressed_hw_render_payload"),
+            make_color("nanite_compressed_hw_render_work_item"),
+        ];
+        let color_views: [wgpu::TextureView; 3] = std::array::from_fn(|i| {
+            color_textures[i].create_view(&wgpu::TextureViewDescriptor::default())
+        });
+
+        let merge_texture_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nanite_compressed_hw_render_merge_texture_bgl"),
+            entries: &[0u32, 1, 2].map(|binding| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Uint,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }),
+        });
+        let merge_texture_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_compressed_hw_render_merge_texture_bg"),
+            layout: &merge_texture_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&color_views[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&color_views[1]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&color_views[2]),
+                },
+            ],
+        });
+        let merge_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nanite_compressed_hw_render_merge_pl"),
+            bind_group_layouts: &[Some(raster_bgl), Some(&merge_texture_bgl)],
+            immediate_size: 0,
+        });
+        let merge_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("nanite_compressed_hw_render_pass_merge"),
+            layout: Some(&merge_pl),
+            module: &hw_shader,
+            entry_point: Some("cs_compressed_hw_render_pass_merge"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        let draw_indirect_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_hw_render_pass_draw_indirect"),
+            contents: bytemuck::cast_slice(&[0u32; 4]),
+            usage: wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+        });
+
+        Self {
+            render_pipeline,
+            merge_pipeline,
+            merge_texture_bg,
+            _depth_texture: depth_texture,
+            depth_view,
+            _color_textures: color_textures,
+            color_views,
+            draw_indirect_buf,
+            merge_workgroups: (width * height).div_ceil(SW_RASTER_WORKGROUP_SIZE),
+        }
+    }
+
+    /// Record the hardware `RenderPass` (indirect vertex-pulling draw) followed by the merge
+    /// compute pass that folds the attachments into the shared depth / payload / work-item
+    /// storage buffers. `routing_buf` starts with `GpuSwRoutingHeader::hw_indirect_args`
+    /// (`vertex_count`, `instance_count`, `first_vertex`, `first_instance`) built by
+    /// `cs_finalize_hw_args`; the 16 bytes are copied to a separate INDIRECT-only buffer because
+    /// one buffer cannot be both an indirect argument source and a storage binding in one pass.
+    fn encode(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        raster_bg: &wgpu::BindGroup,
+        routing_buf: &wgpu::Buffer,
+    ) {
+        encoder.copy_buffer_to_buffer(routing_buf, 0, &self.draw_indirect_buf, 0, 16);
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("nanite_compressed_hw_render_pass"),
+                color_attachments: &[
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &self.color_views[0],
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: 0.0,
+                                g: 0.0,
+                                b: 0.0,
+                                a: 0.0,
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &self.color_views[1],
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: 0.0,
+                                g: 0.0,
+                                b: 0.0,
+                                a: 0.0,
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &self.color_views[2],
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: 0.0,
+                                g: 0.0,
+                                b: 0.0,
+                                a: 0.0,
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                ],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.render_pipeline);
+            pass.set_bind_group(0, raster_bg, &[]);
+            pass.draw_indirect(&self.draw_indirect_buf, 0);
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("nanite_compressed_hw_render_pass_merge_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.merge_pipeline);
+            pass.set_bind_group(0, raster_bg, &[]);
+            pass.set_bind_group(1, &self.merge_texture_bg, &[]);
+            pass.dispatch_workgroups(self.merge_workgroups, 1, 1);
+        }
     }
 }
 
@@ -3025,6 +3563,9 @@ pub struct HardwareCompressedVisBufRenderer {
     composite_format: wgpu::TextureFormat,
     /// `Some` for [`Self::new_gpu_driven`]: per-frame produce pass + indirect raster dispatch.
     gpu_driven: Option<GpuDrivenVisBufState>,
+    /// `Some` after [`Self::enable_hw_render_pass`]: the G3p graphics `RenderPass` consumer for
+    /// mode-2 `hw_cluster_queue` clusters. `None` keeps the G3j compute fallback.
+    hw_render_pass: Option<HwRenderPassState>,
 }
 
 impl HardwareCompressedVisBufRenderer {
@@ -3683,6 +4224,7 @@ impl HardwareCompressedVisBufRenderer {
             composite_bind_group,
             composite_format,
             gpu_driven,
+            hw_render_pass: None,
         })
     }
 
@@ -3755,7 +4297,9 @@ impl HardwareCompressedVisBufRenderer {
                 [self.dispatch_x, self.dispatch_y, 1]
             },
             finalize_workgroups: [1, 1, 1],
-            hw_fallback_indirect: true,
+            hw_fallback_indirect: self.hw_render_pass.is_none(),
+            hw_render_pass_indirect: self.hw_render_pass.is_some(),
+            hw_render_pass_draw_indirect_calls: if self.hw_render_pass.is_some() { 1 } else { 0 },
             raster_indirect: self.gpu_driven.is_some(),
             shade_workgroups: [
                 self.width.div_ceil(SHADE_WORKGROUP_DIM),
@@ -3764,6 +4308,45 @@ impl HardwareCompressedVisBufRenderer {
             ],
             composite_vertices: 3,
             composite_instances: 1,
+        }
+    }
+
+    /// Select the G3p hardware `RenderPass` consumer for mode-2 `hw_cluster_queue` clusters
+    /// (replacing the G3j compute fallback) and build its steady-state GPU resources once:
+    /// the vertex-pulling render pipeline, the merge compute pipeline, the `R32Uint` coverage
+    /// attachments, the `Depth32Float` depth attachment and the 16-byte `draw_indirect` buffer.
+    ///
+    /// Call this **before** steady-state rendering: it allocates GPU resources. After it,
+    /// [`Self::render`] / [`Self::render_and_composite`] / [`Self::encode_gpu_driven_frame`]
+    /// issue one `draw_indirect` draw (GPU-built args) plus the merge dispatch and perform no
+    /// per-frame allocation. The G3j compute fallback remains reachable via
+    /// [`Self::disable_hw_render_pass`] (or by never calling this), which is how the proof
+    /// compares the two consumers.
+    pub fn enable_hw_render_pass(&mut self, device: &wgpu::Device) {
+        if self.hw_render_pass.is_none() {
+            self.hw_render_pass = Some(HwRenderPassState::new(
+                device,
+                self.width,
+                self.height,
+                &self.pipeline.raster_bgl,
+            ));
+        }
+    }
+
+    /// Switch back to the G3j compute fallback consumer (its pipeline and buffers are always
+    /// present). The render-pass resources stay allocated and can be re-enabled without
+    /// recreating them.
+    pub fn disable_hw_render_pass(&mut self) {
+        self.hw_render_pass = None;
+    }
+
+    /// Currently selected mode-2 hardware-queue consumer.
+    #[must_use]
+    pub fn hw_queue_consumer(&self) -> HwQueueConsumerMode {
+        if self.hw_render_pass.is_some() {
+            HwQueueConsumerMode::RenderPass
+        } else {
+            HwQueueConsumerMode::ComputeFallback
         }
     }
 
@@ -3790,6 +4373,15 @@ impl HardwareCompressedVisBufRenderer {
             0,
             bytemuck::cast_slice(&[0u32; 8]),
         );
+        if self.hw_render_pass.is_some() {
+            // The compute-fallback dispatch grid is not used in RenderPass mode; keep the
+            // readback value zero rather than a stale previous-frame grid.
+            queue.write_buffer(
+                &self.hw_dispatch_indirect_buf,
+                0,
+                bytemuck::cast_slice(&[0u32; 4]),
+            );
+        }
         let raster_uniforms = build_raster_uniforms(
             self.width,
             self.height,

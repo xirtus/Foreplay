@@ -54,3 +54,16 @@ thiserror = { workspace = true }
 
 [lints]
 workspace = true
+
+# Native Metal command-buffer timestamp proof (`continuum_gpu_timing_native_proof`).
+# Proof-only: these are not depended on by the renderer or runtime paths.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "MTLCommandBuffer",
+    "MTLCommandQueue",
+    "objc2-core-foundation",
+] }
