@@ -2,6 +2,7 @@
 //! modifier stack, `.blend`/glTF/OBJ/STL/PLY I/O, `polyops 1` scripting, and SAH BVH AgX path tracer.
 
 pub mod arbor_geometry;
+pub mod cage_bake;
 pub mod constraint_graph;
 pub mod curve_animate;
 pub mod fhda_interface;
@@ -49,6 +50,7 @@ pub mod uv_layout;
 pub mod uv_seams;
 pub mod vdb_mesh;
 pub mod vellum_authoring;
+pub mod wrangle_geo;
 pub mod wrangle_vm;
 
 pub use arbor_geometry::*;
