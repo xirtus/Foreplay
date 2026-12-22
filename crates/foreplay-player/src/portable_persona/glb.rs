@@ -761,6 +761,22 @@ pub(super) fn stage_with_quality(
                 .or_else(|| node.name.clone());
             let authored_scalp =
                 groom_attached && source_mesh_name.as_deref() == Some("head_lod0_mesh");
+            // The eye edge (tear line) is exported metallic 1.0; it is wet
+            // skin, not metal.
+            let eye_edge = source_mesh_name
+                .as_deref()
+                .is_some_and(|name| name.starts_with("eyeEdge"));
+            // Head parts exported with no material fall back to glTF's
+            // default (white, metallic 1.0), which mirrors the sky: the eye
+            // corner cartilage then shows as broken white-blue slivers and
+            // the teeth as chrome. Give them their real surfaces.
+            let unmaterialled: Option<([f32; 4], f32)> = (material.index().is_none())
+                .then(|| match source_mesh_name.as_deref() {
+                    Some(name) if name.starts_with("cartilage") => Some(([0.55, 0.30, 0.28, 1.0], 0.35)),
+                    Some(name) if name.starts_with("teeth") => Some(([0.80, 0.75, 0.66, 1.0], 0.30)),
+                    _ => None,
+                })
+                .flatten();
             let cloth = source_mesh_name.as_deref().is_some_and(|name| {
                 name.starts_with("ChaosClothAsset_") || name.starts_with("Tina ")
             });
@@ -776,9 +792,15 @@ pub(super) fn stage_with_quality(
                         vertices,
                         indices,
                         model_matrix: Mat4::IDENTITY,
-                        albedo_color: pbr.base_color_factor(),
-                        roughness: pbr.roughness_factor(),
-                        metallic: pbr.metallic_factor(),
+                        albedo_color: unmaterialled
+                            .map_or(pbr.base_color_factor(), |(albedo, _)| albedo),
+                        roughness: unmaterialled
+                            .map_or(pbr.roughness_factor(), |(_, roughness)| roughness),
+                        metallic: if eye_edge || unmaterialled.is_some() {
+                            0.0
+                        } else {
+                            pbr.metallic_factor()
+                        },
                         emission: material.emissive_factor(),
                         skin_palette_index: None,
                         cast_shadows: material.alpha_mode() != gltf::material::AlphaMode::Blend,
