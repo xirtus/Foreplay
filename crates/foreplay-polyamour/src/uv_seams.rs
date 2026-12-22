@@ -49,7 +49,10 @@ pub struct StableEdgeId {
 
 impl StableEdgeId {
     pub fn new(p: u64, q: u64) -> Self {
-        Self { a: p.min(q), b: p.max(q) }
+        Self {
+            a: p.min(q),
+            b: p.max(q),
+        }
     }
 }
 
@@ -69,7 +72,12 @@ impl UvSeamMesh {
     pub fn with_index_ids(positions: Vec<[f32; 3]>, triangles: Vec<[u32; 3]>) -> Self {
         let point_ids = (0..positions.len() as u64).collect();
         let face_ids = (0..triangles.len() as u64).collect();
-        Self { positions, triangles, point_ids, face_ids }
+        Self {
+            positions,
+            triangles,
+            point_ids,
+            face_ids,
+        }
     }
 }
 
@@ -109,7 +117,12 @@ pub struct UvFlattenOptions {
 
 impl Default for UvFlattenOptions {
     fn default() -> Self {
-        Self { sd_limit: 4.2, rays_per_edge: 8, max_split_depth: 4, fast_mode: true }
+        Self {
+            sd_limit: 4.2,
+            rays_per_edge: 8,
+            max_split_depth: 4,
+            fast_mode: true,
+        }
     }
 }
 
@@ -177,12 +190,22 @@ impl UvChart {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChartEvent {
-    Created { id: u32 },
+    Created {
+        id: u32,
+    },
     /// `from` lost faces to the new chart `into`.
-    Split { from: u32, into: u32 },
+    Split {
+        from: u32,
+        into: u32,
+    },
     /// `from` no longer exists; its faces now belong to `into`.
-    Merged { from: u32, into: u32 },
-    Removed { id: u32 },
+    Merged {
+        from: u32,
+        into: u32,
+    },
+    Removed {
+        id: u32,
+    },
 }
 
 /// The persistent chart set, input to the next recook.
@@ -219,7 +242,11 @@ pub struct UvFlattenResult {
 impl UvFlattenResult {
     /// Gate helper: largest angle-distortion p95 over all charts.
     pub fn worst_angle_p95(&self) -> f32 {
-        self.charts.charts.iter().map(|c| c.distortion.angle_p95).fold(1.0, f32::max)
+        self.charts
+            .charts
+            .iter()
+            .map(|c| c.distortion.angle_p95)
+            .fold(1.0, f32::max)
     }
 }
 
@@ -266,10 +293,17 @@ pub fn flatten_seam_graph(
             edge_faces.entry(e).or_default().push(f);
         }
     }
-    let stale_seams: Vec<StableEdgeId> =
-        graph.seams.iter().filter(|e| !edge_faces.contains_key(e)).copied().collect();
-    let non_manifold_edges: Vec<StableEdgeId> =
-        edge_faces.iter().filter(|(_, fs)| fs.len() > 2).map(|(e, _)| *e).collect();
+    let stale_seams: Vec<StableEdgeId> = graph
+        .seams
+        .iter()
+        .filter(|e| !edge_faces.contains_key(e))
+        .copied()
+        .collect();
+    let non_manifold_edges: Vec<StableEdgeId> = edge_faces
+        .iter()
+        .filter(|(_, fs)| fs.len() > 2)
+        .map(|(e, _)| *e)
+        .collect();
 
     // Components across non-seam manifold edges.
     let mut uf = UnionFind::new(tri_count);
@@ -303,14 +337,25 @@ pub fn flatten_seam_graph(
     }
 
     // Pins resolved to charts.
-    let point_index: BTreeMap<u64, usize> =
-        mesh.point_ids.iter().enumerate().map(|(i, &p)| (p, i)).collect();
-    let face_index: BTreeMap<u64, usize> =
-        mesh.face_ids.iter().enumerate().map(|(i, &p)| (p, i)).collect();
+    let point_index: BTreeMap<u64, usize> = mesh
+        .point_ids
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| (p, i))
+        .collect();
+    let face_index: BTreeMap<u64, usize> = mesh
+        .face_ids
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| (p, i))
+        .collect();
     let mut point_charts: BTreeMap<usize, BTreeSet<u32>> = BTreeMap::new();
     for (f, tri) in mesh.triangles.iter().enumerate() {
         for &v in tri {
-            point_charts.entry(v as usize).or_default().insert(face_chart[f]);
+            point_charts
+                .entry(v as usize)
+                .or_default()
+                .insert(face_chart[f]);
         }
     }
     let mut chart_pins: BTreeMap<u32, Vec<(usize, [f32; 2])>> = BTreeMap::new();
@@ -320,11 +365,15 @@ pub fn flatten_seam_graph(
             .ok_or(UvSeamError::UnknownPinPoint { point: pin.point })?;
         let chart = match pin.face {
             Some(face) => {
-                let f = *face_index
-                    .get(&face)
-                    .ok_or(UvSeamError::PinFaceMismatch { point: pin.point, face })?;
+                let f = *face_index.get(&face).ok_or(UvSeamError::PinFaceMismatch {
+                    point: pin.point,
+                    face,
+                })?;
                 if !mesh.triangles[f].contains(&(v as u32)) {
-                    return Err(UvSeamError::PinFaceMismatch { point: pin.point, face });
+                    return Err(UvSeamError::PinFaceMismatch {
+                        point: pin.point,
+                        face,
+                    });
                 }
                 face_chart[f]
             }
@@ -349,7 +398,8 @@ pub fn flatten_seam_graph(
     for (ci, fs) in components.iter().enumerate() {
         let id = ids[ci];
         let pins = chart_pins.get(&id).map(Vec::as_slice).unwrap_or(&[]);
-        let internal_seams: Vec<StableEdgeId> = chart_internal_seams(mesh, fs, graph, &edge_faces, &face_chart);
+        let internal_seams: Vec<StableEdgeId> =
+            chart_internal_seams(mesh, fs, graph, &edge_faces, &face_chart);
         let digest = chart_digest(mesh, fs, &internal_seams, pins, &point_index, opt_digest);
         if let Some(prev) = previous.and_then(|p| p.chart(id))
             && prev.content_digest == digest
@@ -360,7 +410,16 @@ pub fn flatten_seam_graph(
             charts.push(c);
             continue;
         }
-        let chart = solve_chart(mesh, id, fs, &internal_seams, pins, &point_index, options, digest)?;
+        let chart = solve_chart(
+            mesh,
+            id,
+            fs,
+            &internal_seams,
+            pins,
+            &point_index,
+            options,
+            digest,
+        )?;
         solved.push(id);
         charts.push(chart);
     }
@@ -417,7 +476,10 @@ fn validate_mesh(mesh: &UvSeamMesh) -> Result<(), UvSeamError> {
     for (t, tri) in mesh.triangles.iter().enumerate() {
         for &v in tri {
             if v as usize >= mesh.positions.len() {
-                return Err(UvSeamError::IndexOutOfBounds { triangle: t, vertex: v });
+                return Err(UvSeamError::IndexOutOfBounds {
+                    triangle: t,
+                    vertex: v,
+                });
             }
         }
     }
@@ -452,7 +514,11 @@ fn assign_ids(
     }
     let mut pairs: Vec<((usize, u32), usize)> = overlap.iter().map(|(k, v)| (*k, *v)).collect();
     // Largest overlap first; ties by previous id, then component order.
-    pairs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.1.cmp(&b.0.1)).then(a.0.0.cmp(&b.0.0)));
+    pairs.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then(a.0.1.cmp(&b.0.1))
+            .then(a.0.0.cmp(&b.0.0))
+    });
     let mut taken_prev = BTreeSet::new();
     for ((ci, pid), _) in &pairs {
         if ids[*ci] == u32::MAX && !taken_prev.contains(pid) {
@@ -468,7 +534,10 @@ fn assign_ids(
         next_id += 1;
         *slot = id;
         // Largest previous source of this component's faces, if any.
-        let source = pairs.iter().find(|((c, _), _)| *c == ci).map(|((_, pid), _)| *pid);
+        let source = pairs
+            .iter()
+            .find(|((c, _), _)| *c == ci)
+            .map(|((_, pid), _)| *pid);
         events.push(match source {
             Some(from) => ChartEvent::Split { from, into: id },
             None => ChartEvent::Created { id },
@@ -479,7 +548,10 @@ fn assign_ids(
             if taken_prev.contains(&c.id) {
                 continue;
             }
-            let into = pairs.iter().find(|((_, pid), _)| *pid == c.id).map(|((ci, _), _)| ids[*ci]);
+            let into = pairs
+                .iter()
+                .find(|((_, pid), _)| *pid == c.id)
+                .map(|((ci, _), _)| ids[*ci]);
             events.push(match into {
                 Some(into) => ChartEvent::Merged { from: c.id, into },
                 None => ChartEvent::Removed { id: c.id },
@@ -506,7 +578,10 @@ fn chart_internal_seams(
                 mesh.point_ids[tri[(c + 1) % 3] as usize],
             );
             let fs = &edge_faces[&e];
-            if graph.seams.contains(&e) && fs.len() == 2 && fs.iter().all(|&g| face_chart[g] == chart) {
+            if graph.seams.contains(&e)
+                && fs.len() == 2
+                && fs.iter().all(|&g| face_chart[g] == chart)
+            {
                 out.insert(e);
             }
         }
@@ -612,11 +687,16 @@ fn solve_chart(
         fast_mode: options.fast_mode,
         weld_positions: false,
     };
-    let (out, _) = unwrap_and_pack(&input, &config).map_err(|detail| UvSeamError::Solver { chart: id, detail })?;
+    let (out, _) = unwrap_and_pack(&input, &config)
+        .map_err(|detail| UvSeamError::Solver { chart: id, detail })?;
     if out.face_uvs.len() != tris.len() {
         return Err(UvSeamError::Solver {
             chart: id,
-            detail: format!("foil returned {} faces for {}", out.face_uvs.len(), tris.len()),
+            detail: format!(
+                "foil returned {} faces for {}",
+                out.face_uvs.len(),
+                tris.len()
+            ),
         });
     }
     // Islands in foil's output (faces sharing a UV index).
@@ -646,10 +726,18 @@ fn solve_chart(
     let mut world = 0.0;
     let mut uv_area = 0.0;
     for (k, t) in tris.iter().enumerate() {
-        world += world_area(input.positions[t[0]], input.positions[t[1]], input.positions[t[2]]);
+        world += world_area(
+            input.positions[t[0]],
+            input.positions[t[1]],
+            input.positions[t[2]],
+        );
         uv_area += signed_area(uv[3 * k], uv[3 * k + 1], uv[3 * k + 2]).abs();
     }
-    let scale = if uv_area > 0.0 { (world / uv_area).sqrt() } else { 1.0 };
+    let scale = if uv_area > 0.0 {
+        (world / uv_area).sqrt()
+    } else {
+        1.0
+    };
     for p in &mut uv {
         p[0] *= scale;
         p[1] *= scale;
@@ -678,7 +766,12 @@ fn solve_chart(
             dst.push([f64::from(target[0]), f64::from(target[1])]);
         }
         let (rot, tr) = rigid_fit(&src, &dst);
-        let apply = |p: [f64; 2]| [rot.0 * p[0] - rot.1 * p[1] + tr[0], rot.1 * p[0] + rot.0 * p[1] + tr[1]];
+        let apply = |p: [f64; 2]| {
+            [
+                rot.0 * p[0] - rot.1 * p[1] + tr[0],
+                rot.1 * p[0] + rot.0 * p[1] + tr[1],
+            ]
+        };
         for p in &mut uv {
             *p = apply(*p);
         }
@@ -704,8 +797,12 @@ fn solve_chart(
 /// Least-squares rigid 2D fit; returns `((cos, sin), translation)`.
 fn rigid_fit(src: &[[f64; 2]], dst: &[[f64; 2]]) -> ((f64, f64), [f64; 2]) {
     let n = src.len() as f64;
-    let cs = src.iter().fold([0.0; 2], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
-    let cd = dst.iter().fold([0.0; 2], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
+    let cs = src
+        .iter()
+        .fold([0.0; 2], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
+    let cd = dst
+        .iter()
+        .fold([0.0; 2], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
     let (mut dot, mut cross) = (0.0, 0.0);
     for (s, d) in src.iter().zip(dst) {
         let (sx, sy) = (s[0] - cs[0], s[1] - cs[1]);
@@ -713,13 +810,24 @@ fn rigid_fit(src: &[[f64; 2]], dst: &[[f64; 2]]) -> ((f64, f64), [f64; 2]) {
         dot += sx * dx + sy * dy;
         cross += sx * dy - sy * dx;
     }
-    let theta = if src.len() < 2 || (dot == 0.0 && cross == 0.0) { 0.0 } else { cross.atan2(dot) };
+    let theta = if src.len() < 2 || (dot == 0.0 && cross == 0.0) {
+        0.0
+    } else {
+        cross.atan2(dot)
+    };
     let (s, c) = theta.sin_cos();
-    let tr = [cd[0] - (c * cs[0] - s * cs[1]), cd[1] - (s * cs[0] + c * cs[1])];
+    let tr = [
+        cd[0] - (c * cs[0] - s * cs[1]),
+        cd[1] - (s * cs[0] + c * cs[1]),
+    ];
     ((c, s), tr)
 }
 
-fn measure_distortion(positions: &[[f64; 3]], tris: &[[usize; 3]], uv: &[[f32; 2]]) -> ChartDistortion {
+fn measure_distortion(
+    positions: &[[f64; 3]],
+    tris: &[[usize; 3]],
+    uv: &[[f32; 2]],
+) -> ChartDistortion {
     let mut angle = Vec::with_capacity(tris.len());
     let mut ratios = Vec::with_capacity(tris.len());
     let mut signs = (0u32, 0u32);
@@ -732,7 +840,11 @@ fn measure_distortion(positions: &[[f64; 3]], tris: &[[usize; 3]], uv: &[[f32; 2
         let l1 = norm(e1);
         let n = cross3(e1, e2);
         let area2 = norm(n);
-        let u = uv.get(3 * k..3 * k + 3).map(|s| s.iter().map(|p| [f64::from(p[0]), f64::from(p[1])]).collect::<Vec<_>>());
+        let u = uv.get(3 * k..3 * k + 3).map(|s| {
+            s.iter()
+                .map(|p| [f64::from(p[0]), f64::from(p[1])])
+                .collect::<Vec<_>>()
+        });
         let Some(u) = u else { continue };
         let sa = signed_area(u[0], u[1], u[2]);
         if sa > 0.0 {
@@ -755,21 +867,38 @@ fn measure_distortion(positions: &[[f64; 3]], tris: &[[usize; 3]], uv: &[[f32; 2
         let q2 = [u[2][0] - u[0][0], u[2][1] - u[0][1]];
         // J * [p1 p2] = [q1 q2]  =>  J = Q * P^-1
         let det_p = p1[0] * p2[1] - p2[0] * p1[1];
-        let inv = [[p2[1] / det_p, -p2[0] / det_p], [-p1[1] / det_p, p1[0] / det_p]];
+        let inv = [
+            [p2[1] / det_p, -p2[0] / det_p],
+            [-p1[1] / det_p, p1[0] / det_p],
+        ];
         let j = [
-            [q1[0] * inv[0][0] + q2[0] * inv[1][0], q1[0] * inv[0][1] + q2[0] * inv[1][1]],
-            [q1[1] * inv[0][0] + q2[1] * inv[1][0], q1[1] * inv[0][1] + q2[1] * inv[1][1]],
+            [
+                q1[0] * inv[0][0] + q2[0] * inv[1][0],
+                q1[0] * inv[0][1] + q2[0] * inv[1][1],
+            ],
+            [
+                q1[1] * inv[0][0] + q2[1] * inv[1][0],
+                q1[1] * inv[0][1] + q2[1] * inv[1][1],
+            ],
         ];
         let (s1, s2) = singular_values_2x2(j);
         angle.push(if s2 > 0.0 { s1 / s2 } else { f64::INFINITY });
         ratios.push(s1 * s2);
     }
-    let mean_ratio = if world_total > 0.0 { uv_total / world_total } else { 1.0 };
+    let mean_ratio = if world_total > 0.0 {
+        uv_total / world_total
+    } else {
+        1.0
+    };
     let mut area: Vec<f64> = ratios
         .iter()
         .map(|r| {
             let r = r / mean_ratio;
-            if r > 0.0 { r.max(1.0 / r) } else { f64::INFINITY }
+            if r > 0.0 {
+                r.max(1.0 / r)
+            } else {
+                f64::INFINITY
+            }
         })
         .collect();
     angle.sort_by(f64::total_cmp);
@@ -815,7 +944,11 @@ fn norm(a: [f64; 3]) -> f64 {
     dot(a, a).sqrt()
 }
 fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 fn world_area(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
     0.5 * norm(cross3(sub(b, a), sub(c, a)))
@@ -882,7 +1015,10 @@ pub(crate) mod tests {
     /// Seam along the vertical grid line `x = col`.
     pub(crate) fn vertical_seam(g: &mut UvSeamGraph, n: u32, col: u32) {
         for y in 0..n {
-            g.add_seam(u64::from(y * (n + 1) + col), u64::from((y + 1) * (n + 1) + col));
+            g.add_seam(
+                u64::from(y * (n + 1) + col),
+                u64::from((y + 1) * (n + 1) + col),
+            );
         }
     }
 
@@ -898,16 +1034,32 @@ pub(crate) mod tests {
         let r = flatten_seam_graph(&mesh, &g, None, &opts()).unwrap();
         assert_eq!(r.charts.charts.len(), 2);
         assert_eq!(r.events.len(), 2);
-        assert!(r.events.iter().all(|e| matches!(e, ChartEvent::Created { .. })));
+        assert!(
+            r.events
+                .iter()
+                .all(|e| matches!(e, ChartEvent::Created { .. }))
+        );
         for c in &r.charts.charts {
             assert_eq!(c.solver_islands, 1);
             assert!(c.distortion.signed_area_consistent);
-            assert!(c.distortion.angle_p95 < 1.05, "flat chart is near-conformal: {:?}", c.distortion);
+            assert!(
+                c.distortion.angle_p95 < 1.05,
+                "flat chart is near-conformal: {:?}",
+                c.distortion
+            );
             assert!((c.distortion.uv_area_m2 - c.distortion.world_area_m2).abs() < 1e-3);
         }
         // Chart areas: 1 column (0.5 m x 2 m) and 3 columns.
-        let areas: Vec<f32> = r.charts.charts.iter().map(|c| c.distortion.world_area_m2).collect();
-        assert!(areas.iter().any(|a| (a - 1.0).abs() < 1e-4) && areas.iter().any(|a| (a - 3.0).abs() < 1e-4));
+        let areas: Vec<f32> = r
+            .charts
+            .charts
+            .iter()
+            .map(|c| c.distortion.world_area_m2)
+            .collect();
+        assert!(
+            areas.iter().any(|a| (a - 1.0).abs() < 1e-4)
+                && areas.iter().any(|a| (a - 3.0).abs() < 1e-4)
+        );
         // Same input, previous set: everything reused, identical output.
         let again = flatten_seam_graph(&mesh, &g, Some(&r.charts), &opts()).unwrap();
         assert!(again.solved.is_empty());
@@ -933,10 +1085,23 @@ pub(crate) mod tests {
         assert_eq!(second.face_chart, first.face_chart, "ids persist");
         assert_eq!(second.reused, vec![left]);
         assert_eq!(second.solved, vec![right]);
-        assert_eq!(second.charts.chart(left), first.charts.chart(left).map(|c| UvChart { provenance: ChartProvenance::Reused, ..c.clone() }).as_ref());
+        assert_eq!(
+            second.charts.chart(left),
+            first
+                .charts
+                .chart(left)
+                .map(|c| UvChart {
+                    provenance: ChartProvenance::Reused,
+                    ..c.clone()
+                })
+                .as_ref()
+        );
         for f in 0..mesh.triangles.len() {
             if first.face_chart[f] == left {
-                assert_eq!(second.corner_uvs_m[3 * f..3 * f + 3], first.corner_uvs_m[3 * f..3 * f + 3]);
+                assert_eq!(
+                    second.corner_uvs_m[3 * f..3 * f + 3],
+                    first.corner_uvs_m[3 * f..3 * f + 3]
+                );
             }
         }
         let bumped = second.charts.chart(right).unwrap();
@@ -957,7 +1122,10 @@ pub(crate) mod tests {
         assert_eq!(split.charts.charts.len(), 3);
         assert_eq!(split.face_chart[2], right, "two-column part keeps the id");
         let new_id = split.face_chart[2 * 3];
-        assert!(split.events.contains(&ChartEvent::Split { from: right, into: new_id }));
+        assert!(split.events.contains(&ChartEvent::Split {
+            from: right,
+            into: new_id
+        }));
         assert_eq!(split.reused, vec![first.face_chart[0]]);
         // Remove the first seam: left merges into the middle part.
         let mut g3 = UvSeamGraph::default();
@@ -965,7 +1133,14 @@ pub(crate) mod tests {
         let merged = flatten_seam_graph(&mesh, &g3, Some(&split.charts), &opts()).unwrap();
         assert_eq!(merged.charts.charts.len(), 2);
         let left = first.face_chart[0];
-        assert!(merged.events.contains(&ChartEvent::Merged { from: left, into: right }), "{:?}", merged.events);
+        assert!(
+            merged.events.contains(&ChartEvent::Merged {
+                from: left,
+                into: right
+            }),
+            "{:?}",
+            merged.events
+        );
         assert_eq!(merged.reused, vec![new_id]);
         // A seam on a deleted edge is reported stale, not an error.
         let mut g4 = g3.clone();
@@ -980,21 +1155,46 @@ pub(crate) mod tests {
         let mut g = UvSeamGraph::default();
         vertical_seam(&mut g, 4, 1);
         // Point (1,0) lies on the seam: ambiguous without a face.
-        g.pins.push(UvPin { point: 1, uv_m: [5.0, 5.0], face: None });
-        assert!(matches!(flatten_seam_graph(&mesh, &g, None, &opts()), Err(UvSeamError::AmbiguousPin { .. })));
+        g.pins.push(UvPin {
+            point: 1,
+            uv_m: [5.0, 5.0],
+            face: None,
+        });
+        assert!(matches!(
+            flatten_seam_graph(&mesh, &g, None, &opts()),
+            Err(UvSeamError::AmbiguousPin { .. })
+        ));
         g.pins[0].face = Some(2); // quad (1,0), right chart
-        g.pins.push(UvPin { point: 4, uv_m: [5.0, 6.5], face: None }); // (4,0), 1.5 m away
+        g.pins.push(UvPin {
+            point: 4,
+            uv_m: [5.0, 6.5],
+            face: None,
+        }); // (4,0), 1.5 m away
         let r = flatten_seam_graph(&mesh, &g, None, &opts()).unwrap();
         let right = r.face_chart[2];
         let c = r.charts.chart(right).unwrap();
-        assert!(c.pin_residual_m < 1e-3, "rigid fit of an isometric chart is exact: {}", c.pin_residual_m);
+        assert!(
+            c.pin_residual_m < 1e-3,
+            "rigid fit of an isometric chart is exact: {}",
+            c.pin_residual_m
+        );
         // The pinned corner of face 2 (point 1 is its first corner).
         let uv = r.corner_uvs_m[3 * 2];
-        assert!((uv[0] - 5.0).abs() < 1e-3 && (uv[1] - 5.0).abs() < 1e-3, "{uv:?}");
+        assert!(
+            (uv[0] - 5.0).abs() < 1e-3 && (uv[1] - 5.0).abs() < 1e-3,
+            "{uv:?}"
+        );
         // Unknown pin point.
         let mut bad = g.clone();
-        bad.pins.push(UvPin { point: 999, uv_m: [0.0; 2], face: None });
-        assert_eq!(flatten_seam_graph(&mesh, &bad, None, &opts()), Err(UvSeamError::UnknownPinPoint { point: 999 }));
+        bad.pins.push(UvPin {
+            point: 999,
+            uv_m: [0.0; 2],
+            face: None,
+        });
+        assert_eq!(
+            flatten_seam_graph(&mesh, &bad, None, &opts()),
+            Err(UvSeamError::UnknownPinPoint { point: 999 })
+        );
     }
 
     #[test]

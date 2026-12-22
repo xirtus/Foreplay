@@ -116,8 +116,14 @@ pub struct UvLayout {
 pub enum UvLayoutError {
     #[error("invalid pack spec: {0}")]
     InvalidSpec(String),
-    #[error("chart {chart} needs {needed_px:?} px at the requested density but a page is {page_px} px")]
-    ChartTooLarge { chart: u32, needed_px: [u32; 2], page_px: u32 },
+    #[error(
+        "chart {chart} needs {needed_px:?} px at the requested density but a page is {page_px} px"
+    )]
+    ChartTooLarge {
+        chart: u32,
+        needed_px: [u32; 2],
+        page_px: u32,
+    },
     #[error("chart {chart} does not fit any of the {pages} page(s) in the tile grid")]
     OutOfPages { chart: u32, pages: u32 },
 }
@@ -129,7 +135,10 @@ struct Page {
 
 impl Page {
     fn new(cells: u32) -> Self {
-        Self { cells, occ: vec![false; (cells as usize) * (cells as usize)] }
+        Self {
+            cells,
+            occ: vec![false; (cells as usize) * (cells as usize)],
+        }
     }
     fn free(&self, x: u32, y: u32, w: u32, h: u32) -> bool {
         if x + w > self.cells || y + h > self.cells {
@@ -137,7 +146,9 @@ impl Page {
         }
         (y..y + h).all(|yy| {
             let row = (yy * self.cells) as usize;
-            self.occ[row + x as usize..row + (x + w) as usize].iter().all(|o| !o)
+            self.occ[row + x as usize..row + (x + w) as usize]
+                .iter()
+                .all(|o| !o)
         })
     }
     fn fill(&mut self, x: u32, y: u32, w: u32, h: u32) {
@@ -236,11 +247,21 @@ pub fn layout_charts(
         let min_side = size[0].min(size[1]);
         let max_side = size[0].max(size[1]);
         let fits_upright = size[0] <= spec.resolution && size[1] <= spec.resolution;
-        let fits_rotated = spec.allow_rotate && max_side <= spec.resolution && min_side <= spec.resolution;
+        let fits_rotated =
+            spec.allow_rotate && max_side <= spec.resolution && min_side <= spec.resolution;
         if !fits_upright && !fits_rotated {
-            return Err(UvLayoutError::ChartTooLarge { chart: c.id, needed_px: size, page_px: spec.resolution });
+            return Err(UvLayoutError::ChartTooLarge {
+                chart: c.id,
+                needed_px: size,
+                page_px: spec.resolution,
+            });
         }
-        items.push(Item { chart: c.id, lo, content, size });
+        items.push(Item {
+            chart: c.id,
+            lo,
+            content,
+            size,
+        });
     }
 
     let to_cells = |px: u32| px.div_ceil(cell);
@@ -252,14 +273,23 @@ pub fn layout_charts(
     if let Some(prev) = previous
         && prev.spec == *spec
     {
-        let prev_by_chart: BTreeMap<u32, &ChartPlacement> = prev.placements.iter().map(|p| (p.chart, p)).collect();
+        let prev_by_chart: BTreeMap<u32, &ChartPlacement> =
+            prev.placements.iter().map(|p| (p.chart, p)).collect();
         for it in &items {
-            let Some(p) = prev_by_chart.get(&it.chart) else { continue };
-            let expect = if p.rotated { [it.size[1], it.size[0]] } else { it.size };
+            let Some(p) = prev_by_chart.get(&it.chart) else {
+                continue;
+            };
+            let expect = if p.rotated {
+                [it.size[1], it.size[0]]
+            } else {
+                it.size
+            };
             if p.size_px != expect {
                 continue;
             }
-            let Some(page) = (0..page_count).find(|&i| page_udim(spec, i) == p.udim) else { continue };
+            let Some(page) = (0..page_count).find(|&i| page_udim(spec, i) == p.udim) else {
+                continue;
+            };
             let (x, y) = (p.origin_px[0] / cell, p.origin_px[1] / cell);
             let (w, h) = (to_cells(p.size_px[0]), to_cells(p.size_px[1]));
             if pages[page].free(x, y, w, h) {
@@ -271,8 +301,16 @@ pub fn layout_charts(
     }
 
     // Fresh placements: tallest first, then widest, then id.
-    let mut order: Vec<&Item> = items.iter().filter(|it| !placements.contains_key(&it.chart)).collect();
-    order.sort_by(|a, b| b.size[1].cmp(&a.size[1]).then(b.size[0].cmp(&a.size[0])).then(a.chart.cmp(&b.chart)));
+    let mut order: Vec<&Item> = items
+        .iter()
+        .filter(|it| !placements.contains_key(&it.chart))
+        .collect();
+    order.sort_by(|a, b| {
+        b.size[1]
+            .cmp(&a.size[1])
+            .then(b.size[0].cmp(&a.size[0]))
+            .then(a.chart.cmp(&b.chart))
+    });
     for it in order {
         let mut done = None;
         'pages: for (pi, page) in pages.iter().enumerate() {
@@ -291,12 +329,21 @@ pub fn layout_charts(
             }
         }
         let Some((pi, x, y, size, rotated)) = done else {
-            return Err(UvLayoutError::OutOfPages { chart: it.chart, pages: page_count as u32 });
+            return Err(UvLayoutError::OutOfPages {
+                chart: it.chart,
+                pages: page_count as u32,
+            });
         };
         pages[pi].fill(x, y, to_cells(size[0]), to_cells(size[1]));
         placements.insert(
             it.chart,
-            ChartPlacement { chart: it.chart, udim: page_udim(spec, pi), origin_px: [x * cell, y * cell], size_px: size, rotated },
+            ChartPlacement {
+                chart: it.chart,
+                udim: page_udim(spec, pi),
+                origin_px: [x * cell, y * cell],
+                size_px: size,
+                rotated,
+            },
         );
         placed.push(it.chart);
     }
@@ -315,14 +362,23 @@ pub fn layout_charts(
             let uv = flat.corner_uvs_m[3 * f + k];
             let lx = f64::from(uv[0] - it.lo[0]) * d;
             let ly = f64::from(uv[1] - it.lo[1]) * d;
-            let (lx, ly) = if p.rotated { (f64::from(it.content[1]) - ly, lx) } else { (lx, ly) };
-            px[k] = [f64::from(p.origin_px[0] + m) + lx, f64::from(p.origin_px[1] + m) + ly];
+            let (lx, ly) = if p.rotated {
+                (f64::from(it.content[1]) - ly, lx)
+            } else {
+                (lx, ly)
+            };
+            px[k] = [
+                f64::from(p.origin_px[0] + m) + lx,
+                f64::from(p.origin_px[1] + m) + ly,
+            ];
             corner_uvs[3 * f + k] = [
                 (f64::from(tc) + px[k][0] / res) as f32,
                 (f64::from(tr) + px[k][1] / res) as f32,
             ];
         }
-        let a = 0.5 * ((px[1][0] - px[0][0]) * (px[2][1] - px[0][1]) - (px[2][0] - px[0][0]) * (px[1][1] - px[0][1]));
+        let a = 0.5
+            * ((px[1][0] - px[0][0]) * (px[2][1] - px[0][1])
+                - (px[2][0] - px[0][0]) * (px[1][1] - px[0][1]));
         *uv_area.entry(chart).or_default() += a.abs();
     }
 
@@ -336,7 +392,11 @@ pub fn layout_charts(
             chart: c.id,
             udim: p.udim,
             requested_px_per_m: d,
-            achieved_px_per_m: if world > 0.0 { (area / world).sqrt() } else { 0.0 },
+            achieved_px_per_m: if world > 0.0 {
+                (area / world).sqrt()
+            } else {
+                0.0
+            },
             world_area_m2: world,
             uv_area_px2: area,
         });
@@ -346,7 +406,11 @@ pub fn layout_charts(
     }
     let pages_out = page_stats
         .into_iter()
-        .map(|(udim, (charts, area))| PageReceipt { udim, charts, coverage: area / (res * res) })
+        .map(|(udim, (charts, area))| PageReceipt {
+            udim,
+            charts,
+            coverage: area / (res * res),
+        })
         .collect();
 
     kept.sort_unstable();
@@ -392,9 +456,19 @@ mod tests {
         let flat = flatten_seam_graph(&mesh, &g, None, &UvFlattenOptions::default()).unwrap();
         // 0.5 + 1.0 + 0.5 m wide, 2 m tall at 120 px/m with 4 px margins:
         // 68 + 128 + 68 = 264 px > 256, so two UDIM pages.
-        let spec = UvPackSpec { resolution: 256, margin_px: 4, target_density_px_per_m: 120.0, tile_grid: [2, 1], first_udim: 1001, allow_rotate: false };
+        let spec = UvPackSpec {
+            resolution: 256,
+            margin_px: 4,
+            target_density_px_per_m: 120.0,
+            tile_grid: [2, 1],
+            first_udim: 1001,
+            allow_rotate: false,
+        };
         let lay = layout_charts(&flat, &spec, None).unwrap();
-        assert_eq!(lay.pages.iter().map(|p| p.udim).collect::<Vec<_>>(), vec![1001, 1002]);
+        assert_eq!(
+            lay.pages.iter().map(|p| p.udim).collect::<Vec<_>>(),
+            vec![1001, 1002]
+        );
         for (i, a) in lay.placements.iter().enumerate() {
             for b in &lay.placements[i + 1..] {
                 assert!(!overlaps(a, b), "{a:?} {b:?}");
@@ -402,13 +476,25 @@ mod tests {
             assert!(a.origin_px[0] + a.size_px[0] <= 256 && a.origin_px[1] + a.size_px[1] <= 256);
         }
         for r in &lay.densities {
-            assert!((r.achieved_px_per_m / r.requested_px_per_m - 1.0).abs() < 1e-3, "{r:?}");
+            assert!(
+                (r.achieved_px_per_m / r.requested_px_per_m - 1.0).abs() < 1e-3,
+                "{r:?}"
+            );
         }
         // UVs of the chart on page 1002 live in u in [1, 2].
-        let on_second = lay.placements.iter().find(|p| p.udim == 1002).unwrap().chart;
+        let on_second = lay
+            .placements
+            .iter()
+            .find(|p| p.udim == 1002)
+            .unwrap()
+            .chart;
         for (f, &c) in flat.face_chart.iter().enumerate() {
             let u = lay.corner_uvs[3 * f][0];
-            if c == on_second { assert!((1.0..=2.0).contains(&u)) } else { assert!((0.0..=1.0).contains(&u)) }
+            if c == on_second {
+                assert!((1.0..=2.0).contains(&u))
+            } else {
+                assert!((0.0..=1.0).contains(&u))
+            }
         }
         assert_eq!(lay.gutter_px, 8);
         assert_eq!(lay.mip_safe_levels, 3);
@@ -420,12 +506,35 @@ mod tests {
     fn uv_layout_rejects_density_that_cannot_fit() {
         let (mesh, g) = three_charts();
         let flat = flatten_seam_graph(&mesh, &g, None, &UvFlattenOptions::default()).unwrap();
-        let spec = UvPackSpec { resolution: 256, margin_px: 4, target_density_px_per_m: 200.0, tile_grid: [4, 1], ..UvPackSpec::default() };
-        assert!(matches!(layout_charts(&flat, &spec, None), Err(UvLayoutError::ChartTooLarge { .. })));
-        let one_page = UvPackSpec { resolution: 256, target_density_px_per_m: 120.0, allow_rotate: false, ..UvPackSpec::default() };
-        assert!(matches!(layout_charts(&flat, &one_page, None), Err(UvLayoutError::OutOfPages { .. })));
-        let bad = UvPackSpec { tile_grid: [11, 1], ..UvPackSpec::default() };
-        assert!(matches!(layout_charts(&flat, &bad, None), Err(UvLayoutError::InvalidSpec(_))));
+        let spec = UvPackSpec {
+            resolution: 256,
+            margin_px: 4,
+            target_density_px_per_m: 200.0,
+            tile_grid: [4, 1],
+            ..UvPackSpec::default()
+        };
+        assert!(matches!(
+            layout_charts(&flat, &spec, None),
+            Err(UvLayoutError::ChartTooLarge { .. })
+        ));
+        let one_page = UvPackSpec {
+            resolution: 256,
+            target_density_px_per_m: 120.0,
+            allow_rotate: false,
+            ..UvPackSpec::default()
+        };
+        assert!(matches!(
+            layout_charts(&flat, &one_page, None),
+            Err(UvLayoutError::OutOfPages { .. })
+        ));
+        let bad = UvPackSpec {
+            tile_grid: [11, 1],
+            ..UvPackSpec::default()
+        };
+        assert!(matches!(
+            layout_charts(&flat, &bad, None),
+            Err(UvLayoutError::InvalidSpec(_))
+        ));
     }
 
     #[test]
@@ -433,7 +542,12 @@ mod tests {
         let (mesh, g) = three_charts();
         let opts = UvFlattenOptions::default();
         let flat = flatten_seam_graph(&mesh, &g, None, &opts).unwrap();
-        let spec = UvPackSpec { resolution: 512, margin_px: 4, target_density_px_per_m: 100.0, ..UvPackSpec::default() };
+        let spec = UvPackSpec {
+            resolution: 512,
+            margin_px: 4,
+            target_density_px_per_m: 100.0,
+            ..UvPackSpec::default()
+        };
         let lay = layout_charts(&flat, &spec, None).unwrap();
         // Lift a point of the right-most chart (x = 4, y = 2): it grows.
         let mut edited = mesh.clone();
@@ -446,7 +560,11 @@ mod tests {
         assert!(!lay2.kept.contains(&touched));
         for (f, &c) in flat.face_chart.iter().enumerate() {
             if c != touched {
-                assert_eq!(lay2.corner_uvs[3 * f..3 * f + 3], lay.corner_uvs[3 * f..3 * f + 3], "face {f}");
+                assert_eq!(
+                    lay2.corner_uvs[3 * f..3 * f + 3],
+                    lay.corner_uvs[3 * f..3 * f + 3],
+                    "face {f}"
+                );
             }
         }
     }

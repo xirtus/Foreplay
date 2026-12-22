@@ -305,12 +305,24 @@ impl ParamValue {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Condition {
-    Eq { param: String, value: ParamValue },
-    Ne { param: String, value: ParamValue },
+    Eq {
+        param: String,
+        value: ParamValue,
+    },
+    Ne {
+        param: String,
+        value: ParamValue,
+    },
     /// Numeric `>` (float, int or bool as 0/1).
-    Gt { param: String, value: f64 },
+    Gt {
+        param: String,
+        value: f64,
+    },
     /// Numeric `<`.
-    Lt { param: String, value: f64 },
+    Lt {
+        param: String,
+        value: f64,
+    },
     All(Vec<Condition>),
     Any(Vec<Condition>),
     Not(Box<Condition>),
@@ -430,7 +442,10 @@ pub enum MigrationOp {
     Retype { key: String, to: ParamKindTag },
     /// The default changed. Recipes that relied on the old implicit default
     /// get `old_default` written explicitly, so they keep cooking the same.
-    ChangeDefault { key: String, old_default: ParamValue },
+    ChangeDefault {
+        key: String,
+        old_default: ParamValue,
+    },
     /// The parameter was removed; stored values are dropped with a note.
     Remove { key: String },
 }
@@ -505,7 +520,11 @@ impl std::fmt::Display for InterfaceDiagnostic {
     }
 }
 
-fn diag(path: impl Into<String>, code: DiagCode, message: impl Into<String>) -> InterfaceDiagnostic {
+fn diag(
+    path: impl Into<String>,
+    code: DiagCode,
+    message: impl Into<String>,
+) -> InterfaceDiagnostic {
     InterfaceDiagnostic {
         path: path.into(),
         code,
@@ -596,19 +615,24 @@ impl FhdaInterface {
 
     pub fn to_json(&self) -> Result<String, FhdaInterfaceError> {
         self.check()?;
-        serde_json::to_string_pretty(self).map_err(|e| FhdaInterfaceError::Serialization(e.to_string()))
+        serde_json::to_string_pretty(self)
+            .map_err(|e| FhdaInterfaceError::Serialization(e.to_string()))
     }
 
     pub fn from_json(json: &str) -> Result<Self, FhdaInterfaceError> {
-        let iface: Self =
-            serde_json::from_str(json).map_err(|e| FhdaInterfaceError::Serialization(e.to_string()))?;
+        let iface: Self = serde_json::from_str(json)
+            .map_err(|e| FhdaInterfaceError::Serialization(e.to_string()))?;
         iface.check()?;
         Ok(iface)
     }
 
     fn check(&self) -> Result<(), FhdaInterfaceError> {
         let d = self.validate();
-        if d.is_empty() { Ok(()) } else { Err(FhdaInterfaceError::Invalid(d)) }
+        if d.is_empty() {
+            Ok(())
+        } else {
+            Err(FhdaInterfaceError::Invalid(d))
+        }
     }
 
     /// Validates the interface itself. Empty result = valid.
@@ -633,7 +657,11 @@ impl FhdaInterface {
             for (i, port) in list.iter().enumerate() {
                 let path = format!("{label}[{i}]");
                 if port.name.trim().is_empty() {
-                    out.push(diag(format!("{path}.name"), DiagCode::EmptyName, "port name is empty"));
+                    out.push(diag(
+                        format!("{path}.name"),
+                        DiagCode::EmptyName,
+                        "port name is empty",
+                    ));
                 } else if !seen.insert(port.name.as_str()) {
                     out.push(diag(
                         format!("{path}.name"),
@@ -646,7 +674,11 @@ impl FhdaInterface {
         let mut folders = BTreeSet::new();
         for (i, f) in self.folders.iter().enumerate() {
             if f.id.trim().is_empty() {
-                out.push(diag(format!("folders[{i}].id"), DiagCode::EmptyName, "folder id is empty"));
+                out.push(diag(
+                    format!("folders[{i}].id"),
+                    DiagCode::EmptyName,
+                    "folder id is empty",
+                ));
             } else if !folders.insert(f.id.as_str()) {
                 out.push(diag(
                     format!("folders[{i}].id"),
@@ -658,7 +690,11 @@ impl FhdaInterface {
         let mut keys = BTreeSet::new();
         for p in &self.params {
             if p.key.trim().is_empty() {
-                out.push(diag("params[]", DiagCode::EmptyName, "parameter key is empty"));
+                out.push(diag(
+                    "params[]",
+                    DiagCode::EmptyName,
+                    "parameter key is empty",
+                ));
             } else if !keys.insert(p.key.as_str()) {
                 out.push(diag(
                     format!("params.{}", p.key),
@@ -679,16 +715,26 @@ impl FhdaInterface {
                 ));
             }
             match &p.kind {
-                ParamKind::Float { hard, soft, step, .. } => {
+                ParamKind::Float {
+                    hard, soft, step, ..
+                } => {
                     for (r, n) in [(hard, "hard"), (soft, "soft")] {
                         if let Some(r) = r
                             && !r.is_valid()
                         {
-                            out.push(diag(format!("{path}.kind.{n}"), DiagCode::BadRange, "range must be finite with min <= max"));
+                            out.push(diag(
+                                format!("{path}.kind.{n}"),
+                                DiagCode::BadRange,
+                                "range must be finite with min <= max",
+                            ));
                         }
                     }
                     if !step.is_finite() || *step < 0.0 {
-                        out.push(diag(format!("{path}.kind.step"), DiagCode::BadRange, "step must be finite and >= 0"));
+                        out.push(diag(
+                            format!("{path}.kind.step"),
+                            DiagCode::BadRange,
+                            "step must be finite and >= 0",
+                        ));
                     }
                 }
                 ParamKind::Int { hard, soft, .. } => {
@@ -696,16 +742,28 @@ impl FhdaInterface {
                         if let Some(r) = r
                             && !r.is_valid()
                         {
-                            out.push(diag(format!("{path}.kind.{n}"), DiagCode::BadRange, "range must be finite with min <= max"));
+                            out.push(diag(
+                                format!("{path}.kind.{n}"),
+                                DiagCode::BadRange,
+                                "range must be finite with min <= max",
+                            ));
                         }
                     }
                 }
                 ParamKind::Vec3 { hard: Some(r), .. } if !r.is_valid() => {
-                    out.push(diag(format!("{path}.kind.hard"), DiagCode::BadRange, "range must be finite with min <= max"));
+                    out.push(diag(
+                        format!("{path}.kind.hard"),
+                        DiagCode::BadRange,
+                        "range must be finite with min <= max",
+                    ));
                 }
                 ParamKind::Enum { items } => {
                     if items.is_empty() {
-                        out.push(diag(format!("{path}.kind.items"), DiagCode::EmptyMenu, "enum menu has no items"));
+                        out.push(diag(
+                            format!("{path}.kind.items"),
+                            DiagCode::EmptyMenu,
+                            "enum menu has no items",
+                        ));
                     }
                     let mut tokens = BTreeSet::new();
                     for (i, item) in items.iter().enumerate() {
@@ -727,13 +785,20 @@ impl FhdaInterface {
                     ..d
                 });
             }
-            for (cond, n) in [(&p.visible_when, "visible_when"), (&p.enabled_when, "enabled_when")] {
+            for (cond, n) in [
+                (&p.visible_when, "visible_when"),
+                (&p.enabled_when, "enabled_when"),
+            ] {
                 if let Some(cond) = cond {
                     let mut refs = Vec::new();
                     cond.referenced_params(&mut refs);
                     for r in refs {
                         if r == p.key {
-                            out.push(diag(format!("{path}.{n}"), DiagCode::BadCondition, "condition references its own parameter"));
+                            out.push(diag(
+                                format!("{path}.{n}"),
+                                DiagCode::BadCondition,
+                                "condition references its own parameter",
+                            ));
                         } else if !keys.contains(r) {
                             out.push(diag(
                                 format!("{path}.{n}"),
@@ -749,7 +814,11 @@ impl FhdaInterface {
         for preset in &self.presets {
             let path = format!("presets.{}", preset.name);
             if preset.name.trim().is_empty() || !preset_names.insert(preset.name.as_str()) {
-                out.push(diag(&path, DiagCode::DuplicateName, format!("empty or duplicate preset '{}'", preset.name)));
+                out.push(diag(
+                    &path,
+                    DiagCode::DuplicateName,
+                    format!("empty or duplicate preset '{}'", preset.name),
+                ));
             }
             out.extend(self.check_values(&format!("{path}.values"), &preset.values));
         }
@@ -774,7 +843,10 @@ impl FhdaInterface {
                 out.push(diag(
                     &path,
                     DiagCode::BadMigration,
-                    format!("migration chain gap: expected a step from {expected}, found {}", step.from_version),
+                    format!(
+                        "migration chain gap: expected a step from {expected}, found {}",
+                        step.from_version
+                    ),
                 ));
             }
             expected_from = Some(step.to_version);
@@ -785,13 +857,21 @@ impl FhdaInterface {
             out.push(diag(
                 "migrations",
                 DiagCode::BadMigration,
-                format!("migration chain ends at {last}, interface is at {}", self.interface_version),
+                format!(
+                    "migration chain ends at {last}, interface is at {}",
+                    self.interface_version
+                ),
             ));
         }
         out
     }
 
-    fn check_value(&self, path: &str, spec: &ParamSpec, value: &ParamValue) -> Vec<InterfaceDiagnostic> {
+    fn check_value(
+        &self,
+        path: &str,
+        spec: &ParamSpec,
+        value: &ParamValue,
+    ) -> Vec<InterfaceDiagnostic> {
         let mut out = Vec::new();
         let wrong = |out: &mut Vec<InterfaceDiagnostic>| {
             out.push(diag(
@@ -800,7 +880,10 @@ impl FhdaInterface {
                 format!("expected {:?}, got {:?}", spec.kind.tag(), value.tag()),
             ));
         };
-        let range_check = |out: &mut Vec<InterfaceDiagnostic>, v: f64, hard: &Option<NumRange>, unit: &ParamUnit| {
+        let range_check = |out: &mut Vec<InterfaceDiagnostic>,
+                           v: f64,
+                           hard: &Option<NumRange>,
+                           unit: &ParamUnit| {
             if !v.is_finite() {
                 out.push(diag(path, DiagCode::NotFinite, "value is not finite"));
             } else if let Some(r) = hard
@@ -814,9 +897,14 @@ impl FhdaInterface {
             }
         };
         match (&spec.kind, value) {
-            (ParamKind::Float { hard, unit, .. }, ParamValue::Float(v)) => range_check(&mut out, *v, hard, unit),
-            (ParamKind::Int { hard, unit, .. }, ParamValue::Int(v)) => range_check(&mut out, *v as f64, hard, unit),
-            (ParamKind::Bool, ParamValue::Bool(_)) | (ParamKind::String { .. }, ParamValue::String(_)) => {}
+            (ParamKind::Float { hard, unit, .. }, ParamValue::Float(v)) => {
+                range_check(&mut out, *v, hard, unit)
+            }
+            (ParamKind::Int { hard, unit, .. }, ParamValue::Int(v)) => {
+                range_check(&mut out, *v as f64, hard, unit)
+            }
+            (ParamKind::Bool, ParamValue::Bool(_))
+            | (ParamKind::String { .. }, ParamValue::String(_)) => {}
             (ParamKind::Vec3 { hard, unit }, ParamValue::Vec3(v)) => {
                 for c in v {
                     range_check(&mut out, *c, hard, unit);
@@ -824,7 +912,12 @@ impl FhdaInterface {
             }
             (ParamKind::Color, ParamValue::Color(c)) => {
                 for v in c {
-                    range_check(&mut out, *v, &Some(NumRange::new(0.0, 1.0)), &ParamUnit::None);
+                    range_check(
+                        &mut out,
+                        *v,
+                        &Some(NumRange::new(0.0, 1.0)),
+                        &ParamUnit::None,
+                    );
                 }
             }
             (ParamKind::Enum { items }, ParamValue::Enum(token)) => {
@@ -834,7 +927,11 @@ impl FhdaInterface {
                         DiagCode::UnknownEnumToken,
                         format!(
                             "'{token}' is not one of: {}",
-                            items.iter().map(|i| i.token.as_str()).collect::<Vec<_>>().join(", ")
+                            items
+                                .iter()
+                                .map(|i| i.token.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
                         ),
                     ));
                 }
@@ -871,7 +968,11 @@ impl FhdaInterface {
         out
     }
 
-    fn check_values(&self, path: &str, values: &BTreeMap<String, ParamValue>) -> Vec<InterfaceDiagnostic> {
+    fn check_values(
+        &self,
+        path: &str,
+        values: &BTreeMap<String, ParamValue>,
+    ) -> Vec<InterfaceDiagnostic> {
         let mut out = Vec::new();
         for (key, value) in values {
             let vpath = format!("{path}.{key}");
@@ -899,8 +1000,11 @@ impl FhdaInterface {
         if !diags.is_empty() {
             return Err(diags);
         }
-        let mut values: BTreeMap<String, ParamValue> =
-            self.params.iter().map(|p| (p.key.clone(), p.default.clone())).collect();
+        let mut values: BTreeMap<String, ParamValue> = self
+            .params
+            .iter()
+            .map(|p| (p.key.clone(), p.default.clone()))
+            .collect();
         if let Some(name) = preset {
             match self.presets.iter().find(|p| p.name == name) {
                 Some(p) => values.extend(p.values.clone()),
@@ -956,12 +1060,17 @@ impl FhdaInterface {
                 )]);
             };
             for (i, op) in step.ops.iter().enumerate() {
-                let path = format!("migrations.v{}->v{}.ops[{i}]", step.from_version, step.to_version);
+                let path = format!(
+                    "migrations.v{}->v{}.ops[{i}]",
+                    step.from_version, step.to_version
+                );
                 match op {
                     MigrationOp::Rename { from, to } => {
                         if let Some(v) = values.remove(from) {
                             values.insert(to.clone(), v);
-                            report.notes.push(format!("v{version}: renamed '{from}' -> '{to}'"));
+                            report
+                                .notes
+                                .push(format!("v{version}: renamed '{from}' -> '{to}'"));
                         }
                     }
                     MigrationOp::Retype { key, to } => {
@@ -983,7 +1092,10 @@ impl FhdaInterface {
                                     return Err(vec![diag(
                                         path,
                                         DiagCode::BadMigration,
-                                        format!("cannot convert '{key}' from {:?} to {to:?}", v.tag()),
+                                        format!(
+                                            "cannot convert '{key}' from {:?} to {to:?}",
+                                            v.tag()
+                                        ),
                                     )]);
                                 }
                             }
@@ -999,7 +1111,9 @@ impl FhdaInterface {
                     }
                     MigrationOp::Remove { key } => {
                         if values.remove(key).is_some() {
-                            report.notes.push(format!("v{version}: dropped removed parameter '{key}'"));
+                            report
+                                .notes
+                                .push(format!("v{version}: dropped removed parameter '{key}'"));
                         }
                     }
                 }
@@ -1039,7 +1153,11 @@ impl FhdaInterface {
                         out.push(diag(
                             path,
                             DiagCode::BindingTypeMismatch,
-                            format!("{:?} cannot drive asset parameter of type {:?}", p.kind.tag(), ap.kind),
+                            format!(
+                                "{:?} cannot drive asset parameter of type {:?}",
+                                p.kind.tag(),
+                                ap.kind
+                            ),
                         ));
                     }
                 }
@@ -1058,14 +1176,22 @@ impl FhdaInterface {
             out.push(diag(
                 "inputs",
                 DiagCode::PortMismatch,
-                format!("interface declares {} input(s), asset has {}", self.inputs.len(), asset.inputs.len()),
+                format!(
+                    "interface declares {} input(s), asset has {}",
+                    self.inputs.len(),
+                    asset.inputs.len()
+                ),
             ));
         }
         out
     }
 
     /// Checks one geometry against an input port's expectation.
-    pub fn check_input_geometry(&self, port_index: usize, geo: &GeoDetail) -> Vec<InterfaceDiagnostic> {
+    pub fn check_input_geometry(
+        &self,
+        port_index: usize,
+        geo: &GeoDetail,
+    ) -> Vec<InterfaceDiagnostic> {
         let Some(port) = self.inputs.get(port_index) else {
             return vec![diag(
                 format!("inputs[{port_index}]"),
@@ -1124,12 +1250,18 @@ impl FhdaInterface {
     pub fn asset_overrides(&self, resolved: &ResolvedParams) -> BTreeMap<String, FhdaParamValue> {
         let mut out = BTreeMap::new();
         for p in &self.params {
-            let (Some(b), Some(v)) = (&p.binds, resolved.values.get(&p.key)) else { continue };
+            let (Some(b), Some(v)) = (&p.binds, resolved.values.get(&p.key)) else {
+                continue;
+            };
             let fv = match (&p.kind, v) {
                 (_, ParamValue::Float(x)) => FhdaParamValue::Float(*x as f32),
-                (_, ParamValue::Int(x)) => FhdaParamValue::Int((*x).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32),
+                (_, ParamValue::Int(x)) => {
+                    FhdaParamValue::Int((*x).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+                }
                 (_, ParamValue::Bool(x)) => FhdaParamValue::Bool(*x),
-                (_, ParamValue::String(s)) | (_, ParamValue::Enum(s)) => FhdaParamValue::String(s.clone()),
+                (_, ParamValue::String(s)) | (_, ParamValue::Enum(s)) => {
+                    FhdaParamValue::String(s.clone())
+                }
                 (_, ParamValue::Vec3(x)) | (_, ParamValue::Color(x)) => {
                     FhdaParamValue::Vec3(x.map(|c| c as f32))
                 }
@@ -1148,8 +1280,11 @@ impl FhdaInterface {
     /// `values`, the `visible` / `enabled` flags reflect those values;
     /// otherwise they reflect defaults.
     pub fn ui_form(&self, values: Option<&ResolvedParams>) -> UiForm {
-        let defaults: BTreeMap<String, ParamValue> =
-            self.params.iter().map(|p| (p.key.clone(), p.default.clone())).collect();
+        let defaults: BTreeMap<String, ParamValue> = self
+            .params
+            .iter()
+            .map(|p| (p.key.clone(), p.default.clone()))
+            .collect();
         let current = values.map(|r| &r.values).unwrap_or(&defaults);
         let widget_for = |p: &ParamSpec| UiWidget {
             key: p.key.clone(),
@@ -1157,7 +1292,10 @@ impl FhdaInterface {
             tooltip: p.help.clone(),
             unit: param_unit(&p.kind).suffix().to_owned(),
             control: control_for(&p.kind),
-            value: current.get(&p.key).cloned().unwrap_or_else(|| p.default.clone()),
+            value: current
+                .get(&p.key)
+                .cloned()
+                .unwrap_or_else(|| p.default.clone()),
             default: p.default.clone(),
             visible: p.visible_when.as_ref().is_none_or(|c| c.eval(current)),
             enabled: p.enabled_when.as_ref().is_none_or(|c| c.eval(current)),
@@ -1168,7 +1306,12 @@ impl FhdaInterface {
             id: String::new(),
             label: String::new(),
             collapsed: false,
-            widgets: self.params.iter().filter(|p| p.folder.is_none()).map(widget_for).collect(),
+            widgets: self
+                .params
+                .iter()
+                .filter(|p| p.folder.is_none())
+                .map(widget_for)
+                .collect(),
         }];
         for f in &self.folders {
             sections.push(UiSection {
@@ -1187,9 +1330,21 @@ impl FhdaInterface {
         UiForm {
             title: self.asset.clone(),
             interface_version: self.interface_version,
-            inputs: self.inputs.iter().map(|p| (p.name.clone(), p.label.clone())).collect(),
-            outputs: self.outputs.iter().map(|p| (p.name.clone(), p.label.clone())).collect(),
-            presets: self.presets.iter().map(|p| (p.name.clone(), p.label.clone())).collect(),
+            inputs: self
+                .inputs
+                .iter()
+                .map(|p| (p.name.clone(), p.label.clone()))
+                .collect(),
+            outputs: self
+                .outputs
+                .iter()
+                .map(|p| (p.name.clone(), p.label.clone()))
+                .collect(),
+            presets: self
+                .presets
+                .iter()
+                .map(|p| (p.name.clone(), p.label.clone()))
+                .collect(),
             sections,
             values_digest: values.map(ResolvedParams::digest),
         }
@@ -1201,7 +1356,10 @@ impl FhdaInterface {
 
     /// Markdown reference page generated from the schema.
     pub fn to_markdown(&self) -> String {
-        let mut md = format!("# {} (interface v{})\n\n", self.asset, self.interface_version);
+        let mut md = format!(
+            "# {} (interface v{})\n\n",
+            self.asset, self.interface_version
+        );
         if !self.summary.is_empty() {
             md.push_str(&self.summary);
             md.push_str("\n\n");
@@ -1225,9 +1383,17 @@ impl FhdaInterface {
         }
         md.push_str("## Parameters\n\n");
         let mut groups: Vec<(Option<&str>, &str)> = vec![(None, "General")];
-        groups.extend(self.folders.iter().map(|f| (Some(f.id.as_str()), f.label.as_str())));
+        groups.extend(
+            self.folders
+                .iter()
+                .map(|f| (Some(f.id.as_str()), f.label.as_str())),
+        );
         for (id, label) in groups {
-            let ps: Vec<&ParamSpec> = self.params.iter().filter(|p| p.folder.as_deref() == id).collect();
+            let ps: Vec<&ParamSpec> = self
+                .params
+                .iter()
+                .filter(|p| p.folder.as_deref() == id)
+                .collect();
             if ps.is_empty() {
                 continue;
             }
@@ -1284,10 +1450,15 @@ impl FhdaInterface {
                     &s.ops
                         .iter()
                         .map(|op| match op {
-                            MigrationOp::Rename { from, to } => format!("renamed `{from}` to `{to}`"),
+                            MigrationOp::Rename { from, to } => {
+                                format!("renamed `{from}` to `{to}`")
+                            }
                             MigrationOp::Retype { key, to } => format!("`{key}` is now {to:?}"),
                             MigrationOp::ChangeDefault { key, old_default } => {
-                                format!("default of `{key}` changed (was {})", value_text(old_default))
+                                format!(
+                                    "default of `{key}` changed (was {})",
+                                    value_text(old_default)
+                                )
                             }
                             MigrationOp::Remove { key } => format!("removed `{key}`"),
                         })
@@ -1303,7 +1474,11 @@ impl FhdaInterface {
 
 /// Converts a stored value to another type for [`MigrationOp::Retype`].
 /// Returns `None` when no lossless-enough conversion exists.
-pub fn convert_value(v: &ParamValue, to: ParamKindTag, enum_items: Option<&[MenuItem]>) -> Option<ParamValue> {
+pub fn convert_value(
+    v: &ParamValue,
+    to: ParamKindTag,
+    enum_items: Option<&[MenuItem]>,
+) -> Option<ParamValue> {
     use ParamKindTag as T;
     use ParamValue as V;
     Some(match (v, to) {
@@ -1320,7 +1495,11 @@ pub fn convert_value(v: &ParamValue, to: ParamKindTag, enum_items: Option<&[Menu
         (V::Enum(s), T::String) => V::String(s.clone()),
         // A legacy integer menu index becomes the token at that position.
         (V::Int(i), T::Enum) => V::Enum(enum_items?.get(usize::try_from(*i).ok()?)?.token.clone()),
-        (V::Float(f), T::Ramp) => V::Ramp(vec![RampKey { pos: 0.0, value: vec![*f], interp: RampInterp::Linear }]),
+        (V::Float(f), T::Ramp) => V::Ramp(vec![RampKey {
+            pos: 0.0,
+            value: vec![*f],
+            interp: RampInterp::Linear,
+        }]),
         _ => return None,
     })
 }
@@ -1331,12 +1510,22 @@ fn binding_compatible(tag: ParamKindTag, asset: FhdaParamType) -> bool {
         (ParamKindTag::Float, FhdaParamType::Float)
             | (ParamKindTag::Int, FhdaParamType::Int)
             | (ParamKindTag::Bool, FhdaParamType::Bool)
-            | (ParamKindTag::String | ParamKindTag::Enum, FhdaParamType::String)
-            | (ParamKindTag::Vec3 | ParamKindTag::Color, FhdaParamType::Vec3)
+            | (
+                ParamKindTag::String | ParamKindTag::Enum,
+                FhdaParamType::String
+            )
+            | (
+                ParamKindTag::Vec3 | ParamKindTag::Color,
+                FhdaParamType::Vec3
+            )
     )
 }
 
-fn check_geometry(path: &str, e: &GeometryExpectation, geo: &GeoDetail) -> Vec<InterfaceDiagnostic> {
+fn check_geometry(
+    path: &str,
+    e: &GeometryExpectation,
+    geo: &GeoDetail,
+) -> Vec<InterfaceDiagnostic> {
     let mut out = Vec::new();
     let kind_ok = match e.kind {
         GeometryKind::Any => true,
@@ -1345,20 +1534,30 @@ fn check_geometry(path: &str, e: &GeometryExpectation, geo: &GeoDetail) -> Vec<I
         GeometryKind::Volume => !geo.vdb_volumes.is_empty(),
     };
     if !kind_ok {
-        out.push(diag(path, DiagCode::GeometryMismatch, format!("expected {:?} geometry", e.kind)));
+        out.push(diag(
+            path,
+            DiagCode::GeometryMismatch,
+            format!("expected {:?} geometry", e.kind),
+        ));
     }
     if geo.point_count < e.min_points {
         out.push(diag(
             path,
             DiagCode::GeometryMismatch,
-            format!("needs at least {} point(s), got {}", e.min_points, geo.point_count),
+            format!(
+                "needs at least {} point(s), got {}",
+                e.min_points, geo.point_count
+            ),
         ));
     }
     if geo.prim_count < e.min_prims {
         out.push(diag(
             path,
             DiagCode::GeometryMismatch,
-            format!("needs at least {} primitive(s), got {}", e.min_prims, geo.prim_count),
+            format!(
+                "needs at least {} primitive(s), got {}",
+                e.min_prims, geo.prim_count
+            ),
         ));
     }
     for req in &e.required_attrs {
@@ -1375,7 +1574,11 @@ fn check_geometry(path: &str, e: &GeometryExpectation, geo: &GeoDetail) -> Vec<I
                     out.push(diag(
                         format!("{path}.attrs.{}", req.name),
                         DiagCode::GeometryMismatch,
-                        format!("attribute '{}' is {:?}, expected {ty:?}", req.name, col.kind()),
+                        format!(
+                            "attribute '{}' is {:?}, expected {ty:?}",
+                            req.name,
+                            col.kind()
+                        ),
                     ));
                 }
             }
@@ -1400,7 +1603,9 @@ fn describe_expectation(e: &GeometryExpectation) -> String {
 
 fn param_unit(kind: &ParamKind) -> ParamUnit {
     match kind {
-        ParamKind::Float { unit, .. } | ParamKind::Int { unit, .. } | ParamKind::Vec3 { unit, .. } => unit.clone(),
+        ParamKind::Float { unit, .. }
+        | ParamKind::Int { unit, .. }
+        | ParamKind::Vec3 { unit, .. } => unit.clone(),
         _ => ParamUnit::None,
     }
 }
@@ -1408,7 +1613,11 @@ fn param_unit(kind: &ParamKind) -> ParamUnit {
 fn type_text(kind: &ParamKind) -> String {
     let unit = param_unit(kind);
     let base = format!("{:?}", kind.tag()).to_lowercase();
-    if unit.suffix().is_empty() { base } else { format!("{base} ({})", unit.suffix()) }
+    if unit.suffix().is_empty() {
+        base
+    } else {
+        format!("{base} ({})", unit.suffix())
+    }
 }
 
 fn range_text(kind: &ParamKind) -> String {
@@ -1442,7 +1651,9 @@ fn value_text(v: &ParamValue) -> String {
 
 fn control_for(kind: &ParamKind) -> UiControl {
     match kind {
-        ParamKind::Float { hard, soft, step, .. } => {
+        ParamKind::Float {
+            hard, soft, step, ..
+        } => {
             let slider = soft.or(*hard).unwrap_or(NumRange::new(0.0, 1.0));
             UiControl::Slider {
                 min: slider.min,
@@ -1465,11 +1676,16 @@ fn control_for(kind: &ParamKind) -> UiControl {
             }
         }
         ParamKind::Bool => UiControl::Toggle,
-        ParamKind::String { multiline } => UiControl::Text { multiline: *multiline },
+        ParamKind::String { multiline } => UiControl::Text {
+            multiline: *multiline,
+        },
         ParamKind::Vec3 { .. } => UiControl::Vector3,
         ParamKind::Color => UiControl::ColorPicker,
         ParamKind::Enum { items } => UiControl::Dropdown {
-            items: items.iter().map(|i| (i.token.clone(), i.label.clone())).collect(),
+            items: items
+                .iter()
+                .map(|i| (i.token.clone(), i.label.clone()))
+                .collect(),
         },
         ParamKind::Ramp { ramp } => UiControl::RampEditor { ramp: *ramp },
     }
@@ -1489,12 +1705,18 @@ pub enum UiControl {
         lock_max: Option<f64>,
     },
     Toggle,
-    Text { multiline: bool },
+    Text {
+        multiline: bool,
+    },
     Vector3,
     ColorPicker,
     /// `(token, label)` pairs.
-    Dropdown { items: Vec<(String, String)> },
-    RampEditor { ramp: RampKind },
+    Dropdown {
+        items: Vec<(String, String)>,
+    },
+    RampEditor {
+        ramp: RampKind,
+    },
 }
 
 /// One rendered parameter row.
@@ -1579,7 +1801,11 @@ mod tests {
         dag.connect(input, 0, xf, 0).unwrap();
         dag.set_display_node(xf).unwrap();
         let mut asset = FhdaAsset::new("Lift", dag);
-        asset.inputs.push(FhdaInputPort { name: "geo".into(), label: "Geometry".into(), required: true });
+        asset.inputs.push(FhdaInputPort {
+            name: "geo".into(),
+            label: "Geometry".into(),
+            required: true,
+        });
         asset.params.push(FhdaParamDef {
             key: "offset".into(),
             label: "Offset".into(),
@@ -1605,7 +1831,11 @@ mod tests {
             label: "Geometry".into(),
             help: "Points to lift.".into(),
             required: true,
-            expects: GeometryExpectation { kind: GeometryKind::Points, min_points: 1, ..Default::default() },
+            expects: GeometryExpectation {
+                kind: GeometryKind::Points,
+                min_points: 1,
+                ..Default::default()
+            },
         });
         i.outputs.push(PortSpec {
             name: "out".into(),
@@ -1614,9 +1844,21 @@ mod tests {
             required: false,
             expects: GeometryExpectation::default(),
         });
-        i.folders.push(FolderSpec { id: "shape".into(), label: "Shape".into(), collapsed: false });
-        i.folders.push(FolderSpec { id: "surface".into(), label: "Surface".into(), collapsed: true });
-        let mut radius = spec("radius", float(ParamUnit::Metres, Some((0.05, 20.0)), Some((0.1, 4.0))), ParamValue::Float(1.0));
+        i.folders.push(FolderSpec {
+            id: "shape".into(),
+            label: "Shape".into(),
+            collapsed: false,
+        });
+        i.folders.push(FolderSpec {
+            id: "surface".into(),
+            label: "Surface".into(),
+            collapsed: true,
+        });
+        let mut radius = spec(
+            "radius",
+            float(ParamUnit::Metres, Some((0.05, 20.0)), Some((0.1, 4.0))),
+            ParamValue::Float(1.0),
+        );
         radius.folder = Some("shape".into());
         radius.help = "Boulder radius.".into();
         i.params.push(radius);
@@ -1624,45 +1866,91 @@ mod tests {
             "mode",
             ParamKind::Enum {
                 items: vec![
-                    MenuItem { token: "round".into(), label: "Rounded".into(), help: String::new() },
-                    MenuItem { token: "bedded".into(), label: "Bedded".into(), help: String::new() },
+                    MenuItem {
+                        token: "round".into(),
+                        label: "Rounded".into(),
+                        help: String::new(),
+                    },
+                    MenuItem {
+                        token: "bedded".into(),
+                        label: "Bedded".into(),
+                        help: String::new(),
+                    },
                 ],
             },
             ParamValue::Enum("round".into()),
         );
         mode.folder = Some("shape".into());
         i.params.push(mode);
-        let mut dip = spec("bedding_dip", float(ParamUnit::Degrees, Some((0.0, 90.0)), None), ParamValue::Float(20.0));
+        let mut dip = spec(
+            "bedding_dip",
+            float(ParamUnit::Degrees, Some((0.0, 90.0)), None),
+            ParamValue::Float(20.0),
+        );
         dip.folder = Some("shape".into());
-        dip.visible_when = Some(Condition::Eq { param: "mode".into(), value: ParamValue::Enum("bedded".into()) });
+        dip.visible_when = Some(Condition::Eq {
+            param: "mode".into(),
+            value: ParamValue::Enum("bedded".into()),
+        });
         i.params.push(dip);
-        let mut rough = spec("roughness", float(ParamUnit::None, Some((0.0, 1.0)), None), ParamValue::Float(0.35));
+        let mut rough = spec(
+            "roughness",
+            float(ParamUnit::None, Some((0.0, 1.0)), None),
+            ParamValue::Float(0.35),
+        );
         rough.folder = Some("surface".into());
         i.params.push(rough);
         let mut moss = spec("moss", ParamKind::Bool, ParamValue::Bool(false));
         moss.folder = Some("surface".into());
         i.params.push(moss);
-        let mut moss_tint = spec("moss_tint", ParamKind::Color, ParamValue::Color([0.2, 0.4, 0.1]));
+        let mut moss_tint = spec(
+            "moss_tint",
+            ParamKind::Color,
+            ParamValue::Color([0.2, 0.4, 0.1]),
+        );
         moss_tint.folder = Some("surface".into());
-        moss_tint.enabled_when = Some(Condition::Eq { param: "moss".into(), value: ParamValue::Bool(true) });
+        moss_tint.enabled_when = Some(Condition::Eq {
+            param: "moss".into(),
+            value: ParamValue::Bool(true),
+        });
         i.params.push(moss_tint);
         let mut profile = spec(
             "profile",
-            ParamKind::Ramp { ramp: RampKind::Float },
+            ParamKind::Ramp {
+                ramp: RampKind::Float,
+            },
             ParamValue::Ramp(vec![
-                RampKey { pos: 0.0, value: vec![0.0], interp: RampInterp::Smooth },
-                RampKey { pos: 1.0, value: vec![1.0], interp: RampInterp::Linear },
+                RampKey {
+                    pos: 0.0,
+                    value: vec![0.0],
+                    interp: RampInterp::Smooth,
+                },
+                RampKey {
+                    pos: 1.0,
+                    value: vec![1.0],
+                    interp: RampInterp::Linear,
+                },
             ]),
         );
         profile.folder = Some("surface".into());
         i.params.push(profile);
-        let mut offset = spec("offset", ParamKind::Vec3 { unit: ParamUnit::Metres, hard: Some(NumRange::new(-100.0, 100.0)) }, ParamValue::Vec3([0.0, 1.0, 0.0]));
+        let mut offset = spec(
+            "offset",
+            ParamKind::Vec3 {
+                unit: ParamUnit::Metres,
+                hard: Some(NumRange::new(-100.0, 100.0)),
+            },
+            ParamValue::Vec3([0.0, 1.0, 0.0]),
+        );
         offset.binds = Some("offset".into());
         i.params.push(offset);
         i.presets.push(Preset {
             name: "pebble".into(),
             label: "Pebble".into(),
-            values: BTreeMap::from([("radius".into(), ParamValue::Float(0.1)), ("roughness".into(), ParamValue::Float(0.1))]),
+            values: BTreeMap::from([
+                ("radius".into(), ParamValue::Float(0.1)),
+                ("roughness".into(), ParamValue::Float(0.1)),
+            ]),
         });
         i.presets.push(Preset {
             name: "ledge".into(),
@@ -1676,14 +1964,28 @@ mod tests {
         i.migrations.push(MigrationStep {
             from_version: 1,
             to_version: 2,
-            ops: vec![MigrationOp::Rename { from: "size".into(), to: "radius".into() }, MigrationOp::Remove { key: "legacy_seed".into() }],
+            ops: vec![
+                MigrationOp::Rename {
+                    from: "size".into(),
+                    to: "radius".into(),
+                },
+                MigrationOp::Remove {
+                    key: "legacy_seed".into(),
+                },
+            ],
         });
         i.migrations.push(MigrationStep {
             from_version: 2,
             to_version: 3,
             ops: vec![
-                MigrationOp::Retype { key: "mode".into(), to: ParamKindTag::Enum },
-                MigrationOp::ChangeDefault { key: "roughness".into(), old_default: ParamValue::Float(0.5) },
+                MigrationOp::Retype {
+                    key: "mode".into(),
+                    to: ParamKindTag::Enum,
+                },
+                MigrationOp::ChangeDefault {
+                    key: "roughness".into(),
+                    old_default: ParamValue::Float(0.5),
+                },
             ],
         });
         i
@@ -1704,15 +2006,32 @@ mod tests {
         let mut i = rock_interface();
         i.params[0].folder = Some("nope".into());
         i.params[1].default = ParamValue::Enum("cube".into());
-        i.params[2].visible_when = Some(Condition::Eq { param: "ghost".into(), value: ParamValue::Bool(true) });
-        i.presets[0].values.insert("radius".into(), ParamValue::Float(99.0));
+        i.params[2].visible_when = Some(Condition::Eq {
+            param: "ghost".into(),
+            value: ParamValue::Bool(true),
+        });
+        i.presets[0]
+            .values
+            .insert("radius".into(), ParamValue::Float(99.0));
         i.migrations.remove(1);
         let d = i.validate();
         let has = |path: &str, code| d.iter().any(|x| x.path == path && x.code == code);
-        assert!(has("params.radius.folder", DiagCode::UnknownFolder), "{d:#?}");
-        assert!(has("params.mode.default", DiagCode::DefaultInvalid), "{d:#?}");
-        assert!(has("params.bedding_dip.visible_when", DiagCode::BadCondition), "{d:#?}");
-        assert!(has("presets.pebble.values.radius", DiagCode::OutOfRange), "{d:#?}");
+        assert!(
+            has("params.radius.folder", DiagCode::UnknownFolder),
+            "{d:#?}"
+        );
+        assert!(
+            has("params.mode.default", DiagCode::DefaultInvalid),
+            "{d:#?}"
+        );
+        assert!(
+            has("params.bedding_dip.visible_when", DiagCode::BadCondition),
+            "{d:#?}"
+        );
+        assert!(
+            has("presets.pebble.values.radius", DiagCode::OutOfRange),
+            "{d:#?}"
+        );
         assert!(d.iter().any(|x| x.code == DiagCode::BadMigration), "{d:#?}");
         assert!(FhdaInterface::from_json(&serde_json::to_string(&i).unwrap()).is_err());
     }
@@ -1733,7 +2052,12 @@ mod tests {
         assert!(has("values.moss", DiagCode::WrongType));
         assert!(has("values.spikes", DiagCode::UnknownParam));
         // Soft range is only a slider hint.
-        let ok = i.resolve(None, &BTreeMap::from([("radius".into(), ParamValue::Float(10.0))])).unwrap();
+        let ok = i
+            .resolve(
+                None,
+                &BTreeMap::from([("radius".into(), ParamValue::Float(10.0))]),
+            )
+            .unwrap();
         assert_eq!(ok.values["radius"], ParamValue::Float(10.0));
     }
 
@@ -1757,16 +2081,38 @@ mod tests {
         assert_eq!(ledge.digest(), manual.digest());
         let form = i.ui_form(Some(&ledge));
         assert_eq!(form.values_digest, Some(ledge.digest()));
-        let dip = form.sections.iter().flat_map(|s| &s.widgets).find(|w| w.key == "bedding_dip").unwrap();
+        let dip = form
+            .sections
+            .iter()
+            .flat_map(|s| &s.widgets)
+            .find(|w| w.key == "bedding_dip")
+            .unwrap();
         assert!(dip.visible, "bedded mode shows dip");
-        let tint = form.sections.iter().flat_map(|s| &s.widgets).find(|w| w.key == "moss_tint").unwrap();
+        let tint = form
+            .sections
+            .iter()
+            .flat_map(|s| &s.widgets)
+            .find(|w| w.key == "moss_tint")
+            .unwrap();
         assert!(!tint.enabled);
         let defaults_form = i.ui_form(None);
-        let dip = defaults_form.sections.iter().flat_map(|s| &s.widgets).find(|w| w.key == "bedding_dip").unwrap();
+        let dip = defaults_form
+            .sections
+            .iter()
+            .flat_map(|s| &s.widgets)
+            .find(|w| w.key == "bedding_dip")
+            .unwrap();
         assert!(!dip.visible, "round mode hides dip");
-        let radius = defaults_form.sections.iter().flat_map(|s| &s.widgets).find(|w| w.key == "radius").unwrap();
+        let radius = defaults_form
+            .sections
+            .iter()
+            .flat_map(|s| &s.widgets)
+            .find(|w| w.key == "radius")
+            .unwrap();
         assert_eq!(radius.unit, "m");
-        assert!(matches!(radius.control, UiControl::Slider { min, lock_max: Some(m), .. } if min == 0.1 && m == 20.0));
+        assert!(
+            matches!(radius.control, UiControl::Slider { min, lock_max: Some(m), .. } if min == 0.1 && m == 20.0)
+        );
         // The form is plain data and round-trips.
         let json = serde_json::to_string(&form).unwrap();
         assert_eq!(serde_json::from_str::<UiForm>(&json).unwrap(), form);
@@ -1779,23 +2125,40 @@ mod tests {
         // relied on the old implicit roughness default 0.5.
         let v1 = StoredValues {
             interface_version: 1,
-            values: BTreeMap::from([("size".into(), ParamValue::Float(2.5)), ("legacy_seed".into(), ParamValue::Int(7)), ("mode".into(), ParamValue::Int(1))]),
+            values: BTreeMap::from([
+                ("size".into(), ParamValue::Float(2.5)),
+                ("legacy_seed".into(), ParamValue::Int(7)),
+                ("mode".into(), ParamValue::Int(1)),
+            ]),
         };
         let (migrated, report) = i.migrate(&v1).unwrap();
         assert_eq!(migrated.interface_version, 3);
         assert_eq!(migrated.values["radius"], ParamValue::Float(2.5));
         assert_eq!(migrated.values["mode"], ParamValue::Enum("bedded".into()));
-        assert_eq!(migrated.values["roughness"], ParamValue::Float(0.5), "old default pinned");
+        assert_eq!(
+            migrated.values["roughness"],
+            ParamValue::Float(0.5),
+            "old default pinned"
+        );
         assert!(!migrated.values.contains_key("legacy_seed"));
         assert_eq!(report.notes.len(), 4, "{:?}", report.notes);
         let resolved = i.resolve(None, &migrated.values).unwrap();
         assert_eq!(resolved.values["roughness"], ParamValue::Float(0.5));
         // A v3 recipe without roughness takes the new default.
-        let v3 = StoredValues { interface_version: 3, values: BTreeMap::new() };
+        let v3 = StoredValues {
+            interface_version: 3,
+            values: BTreeMap::new(),
+        };
         assert!(i.migrate(&v3).unwrap().0.values.is_empty());
         // Newer than the interface: named diagnostic.
-        let v9 = StoredValues { interface_version: 9, values: BTreeMap::new() };
-        assert_eq!(i.migrate(&v9).unwrap_err()[0].code, DiagCode::NewerThanInterface);
+        let v9 = StoredValues {
+            interface_version: 9,
+            values: BTreeMap::new(),
+        };
+        assert_eq!(
+            i.migrate(&v9).unwrap_err()[0].code,
+            DiagCode::NewerThanInterface
+        );
         // Serde round trip of stored values.
         let json = serde_json::to_string(&v1).unwrap();
         assert_eq!(serde_json::from_str::<StoredValues>(&json).unwrap(), v1);
@@ -1816,25 +2179,53 @@ mod tests {
     fn fhda_interface_binds_and_cooks_asset() {
         let asset = lift_asset();
         let i = rock_interface();
-        assert!(i.check_bindings(&asset).is_empty(), "{:?}", i.check_bindings(&asset));
+        assert!(
+            i.check_bindings(&asset).is_empty(),
+            "{:?}",
+            i.check_bindings(&asset)
+        );
         let mut broken = i.clone();
-        broken.params.iter_mut().find(|p| p.key == "offset").unwrap().binds = Some("nope".into());
+        broken
+            .params
+            .iter_mut()
+            .find(|p| p.key == "offset")
+            .unwrap()
+            .binds = Some("nope".into());
         let d = broken.check_bindings(&asset);
         assert!(d.iter().any(|x| x.code == DiagCode::UnknownBinding));
-        assert!(d.iter().any(|x| x.code == DiagCode::UnboundAssetParam && x.path == "asset.params.offset"));
+        assert!(
+            d.iter()
+                .any(|x| x.code == DiagCode::UnboundAssetParam && x.path == "asset.params.offset")
+        );
 
         let mut geo = GeoDetail::default();
         geo.add_point(bevy_math::Vec3::ZERO);
         let geo = Arc::new(geo);
-        let resolved = i.resolve(None, &BTreeMap::from([("offset".into(), ParamValue::Vec3([0.0, 0.0, 2.0]))])).unwrap();
+        let resolved = i
+            .resolve(
+                None,
+                &BTreeMap::from([("offset".into(), ParamValue::Vec3([0.0, 0.0, 2.0]))]),
+            )
+            .unwrap();
         let mut cache = SopCache::new();
         let (out, _) = i.cook(&asset, &[geo], &resolved, &mut cache).unwrap();
         let p = out.point_position(0);
         assert_eq!([p.x, p.y, p.z], [0.0, 0.0, 2.0]);
         // Empty geometry violates the port expectation and never cooks.
-        let err = i.cook(&asset, &[Arc::new(GeoDetail::default())], &resolved, &mut cache).unwrap_err();
-        assert!(matches!(err, FhdaInterfaceError::Invalid(d) if d[0].code == DiagCode::GeometryMismatch));
+        let err = i
+            .cook(
+                &asset,
+                &[Arc::new(GeoDetail::default())],
+                &resolved,
+                &mut cache,
+            )
+            .unwrap_err();
+        assert!(
+            matches!(err, FhdaInterfaceError::Invalid(d) if d[0].code == DiagCode::GeometryMismatch)
+        );
         let err = i.cook(&asset, &[], &resolved, &mut cache).unwrap_err();
-        assert!(matches!(err, FhdaInterfaceError::Invalid(d) if d[0].code == DiagCode::MissingInput));
+        assert!(
+            matches!(err, FhdaInterfaceError::Invalid(d) if d[0].code == DiagCode::MissingInput)
+        );
     }
 }
