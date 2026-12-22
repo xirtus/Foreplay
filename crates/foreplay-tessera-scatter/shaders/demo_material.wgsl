@@ -66,20 +66,12 @@ fn scatter_material(s: ScatterSurface) -> vec4f {
             c = c * (1.0 - ribs) * (1.0 - 0.55 * spots) + mid * vec3f(0.10, 0.06, 0.02);
             return vec4f(c * (0.8 + 0.4 * vnoise(s.local_pos * 90.0)), 0.75);
         }
-        case 3u: {                                             // granite with lichen and moss stain
-            let p = s.local_pos;
-            let big = fbm3(p * 5.0);
-            let grain = vnoise(p * 150.0);
-            var c = mix(vec3f(0.105, 0.100, 0.092), vec3f(0.235, 0.225, 0.205), big);
-            c = c * (0.62 + 0.76 * grain);
-            c = mix(c, vec3f(0.040, 0.038, 0.035), smoothstep(0.73, 0.80, vnoise(p * 210.0 + 9.0)));
-            let l = fbm3(p * 9.0 + 20.0);
-            let ring = smoothstep(0.55, 0.60, l) * (0.55 + 0.45 * vnoise(p * 60.0));
-            c = mix(c, vec3f(0.34, 0.37, 0.27), ring * 0.75);
-            c = mix(c, vec3f(0.50, 0.30, 0.035), smoothstep(0.64, 0.67, fbm3(p * 13.0 + 40.0)) * 0.8);
-            let green = smoothstep(0.42, 0.60, fbm3(w * 3.2 + 1.0)) * 0.55;
-            c = mix(c, vec3f(0.040, 0.062, 0.014), green * smoothstep(0.7, 0.2, grain * big * 2.0));
-            return vec4f(c * s.aux, 0.9 * s.aux);
+        case 3u: {                                             // RockForge granite, long in the damp wood
+            let cam = frame.cam_pos_proj_scale;
+            let k = rock_look(RockAt(w, s.normal, vec3f(0.0, 1.0, 0.0), s.local_pos.y * s.scale, s.uv.x, s.uv.y, s.aux, 0u,
+                s.seed & 1023u, distance(w, cam.xyz) / cam.w, 0.55, 0.40, vec3f(0.050, 0.032, 0.018)));
+            scatter_normal = k.normal;
+            return vec4f(k.albedo * mix(0.45, 0.85, s.aux), 0.95 * s.aux * s.aux);
         }
         case 4u: {                                             // pebbles
             let c = mix(vec3f(0.19, 0.175, 0.155), vec3f(0.27, 0.20, 0.145), r) * (0.55 + 0.7 * h1(s.seed + 7u));

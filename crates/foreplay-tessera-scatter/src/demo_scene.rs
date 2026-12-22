@@ -7,6 +7,8 @@
 
 use std::f32::consts::{PI, TAU};
 
+use foreplay_quarry::{Lithology, StoneSpec, quarry};
+
 use crate::{ScatterInstance, ScatterLod, ScatterPrototype, ScatterVertex};
 
 /// Deterministic xorshift so the scene is identical on every machine.
@@ -266,98 +268,32 @@ pub fn oak_leaf() -> ScatterPrototype {
 
 // ---- rocks ----
 
-fn icosphere(sub_div: u32) -> (Vec<V3>, Vec<u32>) {
-    let t = (1.0 + 5f32.sqrt()) / 2.0;
-    let mut p: Vec<V3> = [
-        [-1.0, t, 0.0], [1.0, t, 0.0], [-1.0, -t, 0.0], [1.0, -t, 0.0], [0.0, -1.0, t], [0.0, 1.0, t],
-        [0.0, -1.0, -t], [0.0, 1.0, -t], [t, 0.0, -1.0], [t, 0.0, 1.0], [-t, 0.0, -1.0], [-t, 0.0, 1.0],
-    ]
-    .map(norm)
-    .to_vec();
-    let mut f: Vec<u32> = vec![
-        0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4,
-        2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1,
-    ];
-    for _ in 0..sub_div {
-        let mut mid = std::collections::HashMap::new();
-        let mut g = Vec::with_capacity(f.len() * 4);
-        for t in f.chunks_exact(3) {
-            let mut e = |a: u32, b: u32| {
-                *mid.entry((a.min(b), a.max(b))).or_insert_with(|| {
-                    p.push(norm(add(p[a as usize], p[b as usize])));
-                    p.len() as u32 - 1
-                })
-            };
-            let (x, y, z) = (e(t[0], t[1]), e(t[1], t[2]), e(t[2], t[0]));
-            g.extend_from_slice(&[t[0], x, z, t[1], y, x, t[2], z, y, x, y, z]);
-        }
-        f = g;
-    }
-    (p, f)
+/// A RockForge rock as a prototype. A level is left when the next would show triangles larger
+/// than a few pixels.
+fn stone(spec: &StoneSpec, material: u32) -> ScatterPrototype {
+    let rock = quarry(spec).expect("the demo's rock specs are in range");
+    let next = rock.lods.iter().skip(1).map(|l| l.indices.len() as f32 / 3.0).map(|t| 2.6 * t.sqrt()).chain([3.0]);
+    let lods = rock.lods.iter().zip(next).map(|(l, min_px)| ScatterLod {
+        vertices: l.vertices.iter().map(|v| ScatterVertex { pos: v.pos, normal: v.normal, uv: v.uv, aux: v.aux }).collect(),
+        indices: l.indices.clone(),
+        min_px,
+    });
+    proto(lods.collect(), material, false)
 }
 
-/// A boulder about 1 m across: a ball split along flat fracture planes, then weathered.
-fn rock_lod(seed: u64, stretch: V3, div: u32, min_px: f32) -> ScatterLod {
-    let mut r = Rng::new(seed);
-    let planes: Vec<(V3, f32)> = (0..17)
-        .map(|_| {
-            let (u, a) = (r.range(-1.0, 1.0), r.range(0.0, TAU));
-            let s = (1.0f32 - u * u).sqrt();
-            ([s * a.cos(), u, s * a.sin()], r.range(0.60, 0.90))
-        })
-        .collect();
-    let off = [seed as f32 * 3.7, seed as f32 * 1.3, 0.0];
-    let (dirs, idx) = icosphere(div);
-    let mut m = Mesh::default();
-    for d in dirs {
-        // smooth minimum over the fracture planes rounds the edges a little
-        let k = 40.0;
-        let mut acc = (-k * 1.0f32).exp();
-        for (n, o) in &planes {
-            let c = dot(d, *n);
-            if c > 0.05 {
-                acc += (-k * (o / c).min(3.0)).exp();
-            }
-        }
-        let mut rad = -acc.ln() / k;
-        let q = add(mul(d, rad), off);
-        rad += 0.055 * (fbm(mul(q, 2.3), 3) - 0.45);
-        // strata: weathered layers a few centimetres thick, tilted with the rock
-        let layer = q[1] * 5.0 + 2.6 * noise(mul(q, 1.3)) + 0.9 * q[0];
-        let shelf = 1.0 - (2.0 * layer.rem_euclid(1.0) - 1.0).abs();
-        rad += 0.020 * smooth(0.35, 0.60, shelf) * smooth(0.40, 0.65, noise(add(mul(q, 1.9), [5.0, 0.0, 0.0])));
-        rad += 0.034 * (fbm(mul(q, 7.0), 4) - 0.45);
-        // cracks: thin valleys where a slow noise crosses its middle
-        let crack = (noise(mul(q, 2.1)) + 0.12 * noise(mul(q, 9.0)) - 0.56).abs();
-        rad -= 0.012 * (1.0 - smooth(0.0, 0.014, crack));
-        rad += 0.010 * (noise(mul(q, 34.0)) - 0.5);
-        let p = [d[0] * rad * stretch[0] * 0.5, d[1] * rad * stretch[1] * 0.5, d[2] * rad * stretch[2] * 0.5];
-        m.vert(p, d, [0.0, 0.0], 1.0 - 0.45 * (1.0 - smooth(0.0, 0.016, crack)));
-    }
-    m.i = idx;
-    m.smooth_normals(0);
-    m.lod(min_px)
-}
-
-/// Boulder number `k`; LOD 0 has 81,920 triangles.
+/// Boulder number `k`, a metre long, split from its bed and weathered. Its origin is on the ground.
 #[must_use]
 pub fn boulder(k: u64) -> ScatterPrototype {
-    let s = [[1.25, 0.95, 1.0], [1.0, 1.15, 0.9], [1.5, 0.72, 1.1]][k as usize % 3];
-    let l = |div, px| rock_lod(k + 5, s, div, px);
-    proto(vec![l(6, 420.0), l(5, 160.0), l(4, 60.0), l(3, 18.0), l(2, 4.0)], 3, false)
+    let size = [[1.0, 0.72, 0.80], [0.86, 0.95, 0.74], [1.0, 0.52, 0.76]][k as usize % 3];
+    let spec = StoneSpec { cells: 176, wear: 0.34, ..StoneSpec::new(Lithology::Granite, size.into(), 11 + k) };
+    stone(&spec, 3)
 }
 
-/// A pebble: a small, calmer boulder about 3 cm across.
+/// A pebble about 3 cm across.
 #[must_use]
 pub fn pebble() -> ScatterPrototype {
-    let l = |div, px| {
-        let mut lod = rock_lod(31, [1.2, 0.7, 1.0], div, px);
-        for v in &mut lod.vertices {
-            v.pos = mul(v.pos, 0.03);
-        }
-        lod
-    };
-    proto(vec![l(4, 90.0), l(3, 30.0), l(2, 10.0), l(1, 3.0)], 4, false)
+    let spec = StoneSpec { cells: 48, wear: 0.95, buried: 0.25, ..StoneSpec::new(Lithology::Granite, [0.034, 0.020, 0.027].into(), 31) };
+    stone(&spec, 4)
 }
 
 // ---- plants ----
@@ -657,14 +593,16 @@ pub mod id {
 /// All prototypes, in [`id`] order.
 #[must_use]
 pub fn prototypes() -> Vec<ScatterPrototype> {
+    // the rocks take seconds each, so they are cooked side by side
+    let [b0, b1, b2] = std::thread::scope(|s| [0, 1, 2].map(|k| s.spawn(move || boulder(k))).map(|h| h.join().expect("a rock")));
     vec![
         ground(15.0, 340),
         moss_tuft(),
         leaf(),
         oak_leaf(),
-        boulder(0),
-        boulder(1),
-        boulder(2),
+        b0,
+        b1,
+        b2,
         pebble(),
         fern(3),
         fern(8),
@@ -775,17 +713,17 @@ pub struct Forest {
     pub footprint: Footprint,
 }
 
-/// Rocks set by hand for the picture: prototype offset, x, z, scale, yaw, sink (share of height).
-const ROCKS: [(u32, f32, f32, f32, f32, f32); 9] = [
-    (0, -0.62, -0.75, 0.95, 0.4, 0.16),
-    (1, 0.55, -1.25, 0.85, 2.0, 0.14),
-    (2, 0.30, -0.12, 0.34, 1.1, 0.10),
-    (1, -0.28, 0.06, 0.17, 4.2, 0.10),
-    (2, -1.75, -0.2, 0.55, 5.2, 0.14),
-    (0, 1.65, -0.45, 0.60, 3.3, 0.16),
-    (0, 2.6, -2.9, 1.5, 0.9, 0.18),
-    (2, -2.8, -3.0, 1.7, 2.6, 0.18),
-    (1, 0.2, -4.6, 1.6, 5.5, 0.16),
+/// Rocks set by hand for the picture: prototype offset, x, z, scale, yaw.
+const ROCKS: [(u32, f32, f32, f32, f32); 9] = [
+    (0, -0.62, -0.75, 0.95, 0.4),
+    (1, 0.55, -1.25, 0.85, 2.0),
+    (2, 0.30, -0.12, 0.34, 1.1),
+    (1, -0.28, 0.06, 0.17, 4.2),
+    (2, -1.75, -0.2, 0.55, 5.2),
+    (0, 1.65, -0.45, 0.60, 3.3),
+    (0, 2.6, -2.9, 1.5, 0.9),
+    (2, -2.8, -3.0, 1.7, 2.6),
+    (1, 0.2, -4.6, 1.6, 5.5),
 ];
 
 const TREES: [(f32, f32, f32); 13] = [
@@ -801,9 +739,8 @@ pub fn forest(protos: &[ScatterPrototype], n: usize, seed: u64) -> Forest {
         out.push(ScatterInstance { m, proto, seed: r.next_u32(), a, sat });
     };
     let mut solids = Vec::new();
-    for (k, x, z, s, yaw, sink) in ROCKS {
-        let lift = 0.5 * s * (0.42 - sink);
-        inst(&mut solids, &mut r, id::BOULDER + k, place([0.0, 1.0, 0.0], yaw, s, [x, terrain(x, z) + lift, z]), 0.0, 0.0);
+    for (k, x, z, s, yaw) in ROCKS {
+        inst(&mut solids, &mut r, id::BOULDER + k, place([0.0, 1.0, 0.0], yaw, s, [x, terrain(x, z), z]), 0.0, 0.0);
     }
     for (x, z, s) in TREES {
         let up = norm([r.range(-0.05, 0.05), 1.0, r.range(-0.05, 0.05)]);
@@ -847,8 +784,12 @@ pub fn forest(protos: &[ScatterPrototype], n: usize, seed: u64) -> Forest {
             let nrm = norm(nn);
             let mid = mul(add(add(a, c), d), 1.0 / 3.0);
             let patch = fbm(add(mul(mid, 3.2), [b as f32 * 7.0, 0.0, 0.0]), 3);
-            let want = smooth(0.10, 0.65, nrm[1]) * smooth(0.36, 0.46, patch + 0.12 * nrm[1]);
-            if want <= 0.0 || mid[1] < terrain(mid[0], mid[2]) - 0.005 {
+            // the slope of the whole shoulder decides, not of every little pit
+            let heart = apply(&rock.m, [0.0, 0.25, 0.0]);
+            let broad = norm(add(nrm, mul(norm(sub(mid, heart)), 1.6)))[1];
+            let want = smooth(0.25, 0.70, broad) * smooth(0.36, 0.46, patch + 0.12 * broad) * smooth(-0.1, 0.2, nrm[1]);
+            // moss grows as a mat with an edge, not as single tufts
+            if want <= 0.30 || mid[1] < terrain(mid[0], mid[2]) - 0.005 {
                 continue;
             }
             let mut expect = area * 6500.0 * want * if b < 6 { 1.0 } else { 0.35 };
