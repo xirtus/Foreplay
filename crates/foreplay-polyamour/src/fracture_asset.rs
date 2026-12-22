@@ -543,7 +543,7 @@ impl FractureSet {
             if vol < 0.0 {
                 vol = -vol;
                 first = -first;
-                cov = cov * -1.0;
+                cov *= -1.0;
             }
             if vol <= 1e-12 {
                 continue;
@@ -922,5 +922,37 @@ mod tests {
         let log = run(0.5 * mu * v);
         assert_eq!(log.len(), 1);
         assert_eq!(log[0].0, 0);
+    }
+}
+
+#[cfg(test)]
+mod sop_tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::sop_dag::{SopCache, SopDag, SopOp};
+    use crate::wrangle_vm::WrangleEvalContext;
+
+    #[test]
+    fn rbd_material_fracture_sop_cooks_and_matches_asset() {
+        let src = Arc::new(box_geo(Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.5, 2.0, 0.5)));
+        let recipe = FractureRecipe::new(77, FractureMaterial::wood(Vec3::Y), 4);
+        let mut dag = SopDag::new();
+        let input = dag.add_node("in", SopOp::InputPort { port_index: 0 });
+        let frac = dag.add_node(
+            "rbd_fracture",
+            SopOp::RbdMaterialFracture {
+                recipe: Box::new(recipe.clone()),
+            },
+        );
+        dag.connect(input, 0, frac, 0).unwrap();
+        dag.set_display_node(frac).unwrap();
+        let mut cache = SopCache::new();
+        let geo = dag
+            .cook(&mut cache, &[src.clone()], &WrangleEvalContext::default())
+            .unwrap();
+        let direct = FractureSet::build(&src, &recipe).far_baked();
+        assert_eq!(geo.prim_count, direct.prim_count);
+        assert!(geo.prim_attrs.contains_key("fracture_piece_id"));
     }
 }

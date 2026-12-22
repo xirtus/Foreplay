@@ -1825,6 +1825,7 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::AttrTransfer { .. } => "AttrTransfer",
         SopOp::PolyReduceAttr { .. } => "PolyReduceAttr",
         SopOp::AutoUv { .. } => "AutoUv",
+        SopOp::RbdMaterialFracture { .. } => "RbdMaterialFracture",
     }
 }
 

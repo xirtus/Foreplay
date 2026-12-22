@@ -2,6 +2,9 @@
 //! modifier stack, `.blend`/glTF/OBJ/STL/PLY I/O, `polyops 1` scripting, and SAH BVH AgX path tracer.
 
 pub mod arbor_geometry;
+pub mod constraint_graph;
+pub mod fracture_asset;
+pub mod vellum_authoring;
 pub mod geo_detail;
 pub mod io;
 pub mod kinefx;

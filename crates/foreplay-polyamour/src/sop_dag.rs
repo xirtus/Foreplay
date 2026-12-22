@@ -271,6 +271,12 @@ pub enum SopOp {
     },
     /// 16. Box-projected UV island segmentation & non-overlapping `[0, 1]^2` atlas packing.
     AutoUv { scale: f32, padding: f32 },
+    /// RBD material fracture asset ([`crate::fracture_asset::FractureSet`]): material-shaped
+    /// Voronoi shatter with stable piece ids, interior material/UVs and mass ledger.
+    /// Outputs the far (baked) level; `fracture_piece_id` indexes the sorted piece list.
+    RbdMaterialFracture {
+        recipe: Box<crate::fracture_asset::FractureRecipe>,
+    },
 }
 
 /// Node record inside [`SopDag`].
@@ -1055,6 +1061,13 @@ fn eval_sop_op(
                 .clone();
             eval_auto_uv(&mut geo, *scale, *padding);
             Ok(geo)
+        }
+        SopOp::RbdMaterialFracture { recipe } => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            Ok(crate::fracture_asset::FractureSet::build(src, recipe).far_baked())
         }
     }
 }
