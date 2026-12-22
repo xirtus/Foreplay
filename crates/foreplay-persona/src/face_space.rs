@@ -335,6 +335,16 @@ struct BrowRoot {
     rand: f32,
 }
 
+/// A triangle that joins the upper and lower lip, with its size at rest (cm).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SeamTriangle {
+    corners: [u32; 3],
+    /// Sideways from the middle of the mouth.
+    x: f32,
+    height: f32,
+    longest: f32,
+}
+
 /// The face rig: what was found once on the mean mesh.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FaceRig {
@@ -345,8 +355,8 @@ pub struct FaceRig {
     /// Source mesh triangles with the eye-closing triangles removed (the
     /// lip seam is kept; see [`FaceRig::visible_faces`]).
     pub skin_faces: Vec<[u32; 3]>,
-    /// The welded lip seam: triangles and their longest rest edge (cm).
-    seam: Vec<([u32; 3], f32)>,
+    /// The welded lip seam.
+    seam: Vec<SeamTriangle>,
     /// Two skull vertices (temples) for the posed scale, and their rest
     /// distance in cm.
     scale_ref: [u32; 2],
@@ -724,7 +734,9 @@ impl BrowBand {
 /// The MHR lips are welded shut: one row of triangles joins the upper and
 /// lower lip at the stomion, and it stretches into a pink membrane when the
 /// mouth opens. Finds it by opening the mouth on the mean and keeping the
-/// triangles near the lip line that stretch more than 5x.
+/// triangles near the lip line that stretch more than 5x. By the corners,
+/// where the lips part less, it keeps the triangles deep in the slit that
+/// join skin facing down (upper lip) to skin facing up (lower lip).
 fn mouth_seam(space: &PersonaShapeSpace, rest_cm: &[Vec3]) -> Vec<[u32; 3]> {
     let Some(block) = space.block(ShapeBlockKind::Expression) else {
         return Vec::new();
@@ -744,6 +756,7 @@ fn mouth_seam(space: &PersonaShapeSpace, rest_cm: &[Vec3]) -> Vec<[u32; 3]> {
     }
     let mut open = space.mean.clone();
     block.apply(&mut open, &w);
+    let normals = vertex_normals(rest_cm, &space.faces);
     space
         .faces
         .iter()
@@ -753,6 +766,20 @@ fn mouth_seam(space: &PersonaShapeSpace, rest_cm: &[Vec3]) -> Vec<[u32; 3]> {
                 (rest_cm[t[0] as usize] + rest_cm[t[1] as usize] + rest_cm[t[2] as usize]) / 3.0;
             if c.x.abs() > 3.5 || c.y < 154.8 || c.y > 156.6 || c.z < 11.5 {
                 return false;
+            }
+            if (1.0..2.4).contains(&c.x.abs()) {
+                let sides = t.map(|i| {
+                    let p = rest_cm[i as usize];
+                    let u = (p.x / 2.45).clamp(-1.0, 1.0);
+                    let high = p.y - (155.77 - 0.29 * u * u);
+                    (high.abs() < 0.13 && p.z > 12.4)
+                        .then(|| high / 0.3 - normals[i as usize].y > 0.0)
+                });
+                if let [Some(a), Some(b), Some(c)] = sides
+                    && (a != b || b != c)
+                {
+                    return true;
+                }
             }
             (0..3).any(|k| {
                 let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
@@ -778,14 +805,20 @@ impl FaceRig {
         let right = find_opening(&rest_cm, &space.faces, -1.0).ok_or(FaceRigError::NoEyes)?;
         let hidden: std::collections::HashSet<[u32; 3]> =
             left.faces.iter().chain(&right.faces).copied().collect();
-        let longest = |t: &[u32; 3]| {
-            (0..3)
-                .map(|k| (rest_cm[t[k] as usize] - rest_cm[t[(k + 1) % 3] as usize]).length())
-                .fold(0.0_f32, f32::max)
-        };
         let seam = mouth_seam(space, &rest_cm)
             .into_iter()
-            .map(|t| (t, longest(&t)))
+            .map(|corners| {
+                let p = corners.map(|i| rest_cm[i as usize]);
+                let y = p.map(|p| p.y);
+                SeamTriangle {
+                    corners,
+                    x: (p[0].x + p[1].x + p[2].x) / 3.0,
+                    height: y[0].max(y[1]).max(y[2]) - y[0].min(y[1]).min(y[2]),
+                    longest: (0..3)
+                        .map(|k| (p[k] - p[(k + 1) % 3]).length())
+                        .fold(0.0_f32, f32::max),
+                }
+            })
             .collect();
         let nearest = |q: Vec3| {
             (0..rest_cm.len())
@@ -899,28 +932,42 @@ impl FaceRig {
         pos
     }
 
-    /// Skin triangles for evaluated `positions`: the lip seam opens only
-    /// where the lips have actually parted (its triangles stretched past
-    /// 2.5x), so closed lip corners stay closed.
+    /// Skin triangles for evaluated `positions`. The welded lip seam opens
+    /// where the lips have parted: from the middle out to the last place on
+    /// each side where its triangles have grown much taller or stretched past
+    /// 2.5x. Everything between opens with it, so the edge is clean, and
+    /// closed lip corners stay closed.
     #[must_use]
     pub fn visible_faces(&self, positions: &[Vec3]) -> Vec<[u32; 3]> {
+        /// Taller than at rest by this (cm): parted, not just full lips.
+        const PARTED: f32 = 0.2;
         let [a, b] = self.scale_ref.map(|i| i as usize);
         let Some((pa, pb)) = positions.get(a).zip(positions.get(b)) else {
             return self.skin_faces.clone();
         };
         // Metres per rest cm, from the two temples.
         let s = (*pa - *pb).length() / self.scale_span;
+        // Up on the posed head, square to the line between the temples.
+        let across = (*pa - *pb).normalize_or(Vec3::X);
+        let up = (Vec3::Y - across * across.y).normalize_or(Vec3::Y);
+        let parted = |t: &SeamTriangle| {
+            let p = t.corners.map(|i| positions[i as usize]);
+            let y = p.map(|p| p.dot(up));
+            let height = y[0].max(y[1]).max(y[2]) - y[0].min(y[1]).min(y[2]);
+            height > (t.height + PARTED) * s
+                || (0..3).any(|k| (p[k] - p[(k + 1) % 3]).length() > 2.5 * t.longest * s)
+        };
+        // How far each side is open (rest cm from the middle).
+        let mut reach = [-1.0_f32; 2];
+        for t in self.seam.iter().filter(|t| parted(t)) {
+            let side = &mut reach[usize::from(t.x < 0.0)];
+            *side = side.max(t.x.abs());
+        }
         let open: std::collections::HashSet<[u32; 3]> = self
             .seam
             .iter()
-            .filter(|(t, rest)| {
-                (0..3).any(|k| {
-                    let d =
-                        (positions[t[k] as usize] - positions[t[(k + 1) % 3] as usize]).length();
-                    d > 2.5 * rest * s
-                })
-            })
-            .map(|(t, _)| *t)
+            .filter(|t| t.x.abs() <= reach[usize::from(t.x < 0.0)])
+            .map(|t| t.corners)
             .collect();
         self.skin_faces
             .iter()
