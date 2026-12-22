@@ -541,7 +541,7 @@ const PLOUGH: &[Beat] = &[
     beat(
         2.6,
         "Lumps split again when they land hard.",
-        Cam::Cat(1.0, 3.4, 1.5, 1.2),
+        Cam::Cat(0.6, -4.2, 2.6, 1.6),
         drive,
     ),
     beat(
