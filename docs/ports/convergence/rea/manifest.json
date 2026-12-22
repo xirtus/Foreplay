@@ -1,14 +1,14 @@
 {
   "schema": "foreplay.rea-evidence-ledger.manifest",
   "schema_version": "1.0.0",
-  "ledger_id": "continuum-tessera-rea-evidence-ledger-seed",
-  "title": "Continuum / Tessera / MatSynth - REA evidence ledger seed",
+  "ledger_id": "continuum-tessera-rea-evidence-ledger",
+  "title": "Continuum / Tessera / MatSynth - REA evidence ledger (Wave C refresh)",
   "created": "2026-12-21",
-  "scope": "Seed of repo-grounded audit claims for closure board G5/G6 covering Tessera, Continuum, verification, MatSynth and foil. Not a complete UE source-boundary disposition and not runtime evidence.",
-  "authority": "Ledger-local citations only: REA-E/REA-U/REA-S/REA-G ids are not REA-exported ev_/unk_ evidence. The validator checks byte-level citations and cross-references, not semantic truth or runtime execution.",
+  "scope": "Wave C refresh of repo-grounded audit claims for closure board G5/G6 covering Tessera, Continuum, verification, MatSynth and foil. Adds Wave-C receipt claims and proof-scoped gates; not a complete UE source-boundary disposition and not a production/runtime claim.",
+  "authority": "Ledger-local citations only: REA-E/REA-U/REA-S/REA-G ids are not REA-exported ev_/unk_ evidence. The validator checks byte-level citations and cross-references, not semantic truth or runtime execution. Three verified claims are proof-scoped and close no row.",
   "pin": {
-    "repository_base_commit": "5dee9fca99c3edb34e6b692c438db353167a61a0",
-    "repository_base_commit_short": "5dee9fc",
+    "repository_base_commit": "b59fcc900039b12caa7a2dae947595eb6e1ad4ca",
+    "repository_base_commit_short": "b59fcc9",
     "worktree_clean_at_snapshot": true,
     "dirty_source_paths": [],
     "ue_reference": {
@@ -21,18 +21,18 @@
   "files": {
     "sources": {
       "path": "sources.json",
-      "sha256": "5bb825b253c35878680adc5ae6fe3d173f81c440c41133747614f9013da6aa8f",
-      "record_count": 69
+      "sha256": "6defa426fed77bf44e29a72ac4fe5da7591453d988f792b3eb3166f840612d26",
+      "record_count": 118
     },
     "claims": {
       "path": "claims.json",
-      "sha256": "4e8c369cd30e516da56a9aec67c9c044c1e8c8521e50fb2ac8b46daf31cb1f6b",
-      "record_count": 37
+      "sha256": "41d49917d83e492b4670e05f26398f85609ad971fb291085129ad49a8b608a02",
+      "record_count": 49
     },
     "unknowns": {
       "path": "unknowns.json",
-      "sha256": "b92d3dde734ec1b841f335cf3e170ebfaa6effb368a26ffb255977dccb17efec",
-      "record_count": 11
+      "sha256": "a059ce5123e498672f0d42be901dd27addda8576f9d73fecf553d2b966baae40",
+      "record_count": 15
     },
     "owners": {
       "path": "owners.json",
@@ -41,8 +41,8 @@
     },
     "gates": {
       "path": "gates.json",
-      "sha256": "8c1363b42eadae74db815a86dc9c30c14fef0047f5b7c75fb1d304aeb727a13c",
-      "record_count": 4
+      "sha256": "3f1a013d327371c018bd4cba0a5590809c195b58e45ec2b02ee32015b4a67c57",
+      "record_count": 9
     },
     "schema": {
       "path": "schema.json",
@@ -51,11 +51,11 @@
   },
   "coverage": {
     "family_min_claims": {
-      "ledger": 5,
-      "tessera": 8,
-      "continuum": 7,
+      "ledger": 6,
+      "tessera": 11,
+      "continuum": 10,
       "verification": 5,
-      "matsynth": 8,
+      "matsynth": 13,
       "foil": 4
     },
     "required_row_refs": [
@@ -64,6 +64,10 @@
       "C-11",
       "C-12",
       "C-18",
+      "G1",
+      "G2",
+      "G3",
+      "G4",
       "G5",
       "G6",
       "G7",

@@ -43,6 +43,9 @@ super-persona = { path = "../super-persona", features = ["provider-http"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 super-persona = { path = "../super-persona", features = ["provider-http-test-support"] }
+# Wave D G3b tessera_main_view_capture example: wgpu validation error scopes + file digests.
+pollster = { workspace = true }
+sha2 = "0.10"
 
 [lints]
 workspace = true

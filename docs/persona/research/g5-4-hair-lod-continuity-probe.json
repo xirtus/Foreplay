@@ -1,0 +1,53 @@
+{
+  "schema": "foreplay.persona.g5-4-hair-lod-continuity/1",
+  "round": 41,
+  "status": "partial bounded fixed-pose hair-only LOD silhouette check; no G5-4 pass",
+  "fixture": {
+    "lod0": "port_mounts/persona-mc-tina-hair-round24/verify-default.png",
+    "lod1": "port_mounts/persona-mc-tina-hair-round24/lod-subdiv1.png",
+    "baseline": "port_mounts/persona-mc-tina-hair-round10/pinned-face-front-0k-baseline.png",
+    "width": 512,
+    "height": 512,
+    "pose": "neutral front single fixed pose"
+  },
+  "threshold": "per-channel RGB difference from groomless baseline > 2/255 (persona_hair_metrics)",
+  "metrics": {
+    "lod0_mask_px": 35362,
+    "lod1_mask_px": 35260,
+    "intersection_px": 34886,
+    "union_px": 35736,
+    "symmetric_difference_px": 850,
+    "iou": 0.9762144616073427,
+    "lod0_bbox": [
+      96,
+      49,
+      410,
+      431
+    ],
+    "lod1_bbox": [
+      96,
+      49,
+      409,
+      431
+    ],
+    "bbox_shift_px": [
+      0,
+      0,
+      -1,
+      0
+    ],
+    "area_ratio_lod1_over_lod0": 0.9971155477631356
+  },
+  "code": "crates/foreplay-editor/src/hair_lod_continuity.rs",
+  "test": "hair_lod_continuity::tests::mc_tina_hair_lod0_vs_lod1_fixed_pose_hair_silhouette_continuity",
+  "missing": [
+    "no multi-pose sweep",
+    "no cloth in captures / no combined hair+cloth assembled render",
+    "no hair/cloth-body intersection measurement or predeclared tolerance",
+    "front view only",
+    "no full-character silhouette continuity",
+    "no Player LOD continuity",
+    "no temporal/pose pop threshold"
+  ],
+  "g5_4": "still FAIL / not re-audited"
+}

@@ -5,7 +5,7 @@
     {
       "unknown_id": "REA-U-0001",
       "question": "Which files belong to the full UE 5.9.0 CL 61469031 Nanite/Niagara source boundary, and what are their hashes? The report counts 61 Nanite shaders, 40 Nanite renderer files, 4,140 Niagara files, 551 NiagaraFluids files and 53/63 caching/Nanite files, but this seed does not enumerate or hash them.",
-      "status": "open",
+      "status": "blocked",
       "severity": "high",
       "required_authority": "observed",
       "next_probe": "Enumerate an authorized local UE 5.9.0 tree at CL 61469031; write path, line count, sha256 and disposition for every file in a committed manifest; do not commit UE source.",
@@ -13,15 +13,16 @@
       "claim_ids": [
         "REA-E-0003"
       ],
-      "resolution": null
+      "resolution": null,
+      "note": "Blocked on access to an authorized local UE 5.9.0 CL 61469031 tree; none is present in this repository, so the boundary still cannot be enumerated or hashed."
     },
     {
       "unknown_id": "REA-U-0002",
-      "question": "No observed Tessera main-view runtime receipt exists: adapter/backend identity, actual API dispatch counts, GPU validation state, readback bytes and frame hashes for a real mesh through GPU cull, raster, resolve, present and a legacy control are unmeasured.",
+      "question": "T-01/T-A closure is still unproven after the Wave C headless proof: no app main-view/present receipt exists (the editor closure is still empty and the player plan is only stored), hw_clusters_count=0 and hw_queue_consumed_by_any_pass=false show mode-2 HW-routed triangles are not rasterized, the 2048 work-item cap blocks a >=1M-triangle gate, and there is no DAG, streaming, skinning, GPU culling or material binding. Adapter, dispatch, coverage, depth and readback for the headless proof are measured in REA-E-0040.",
       "status": "open",
       "severity": "high",
       "required_authority": "observed",
-      "next_probe": "Run the chosen main-view Tessera slice on a named hardware adapter; attach command, adapter identity, dispatch counts, validation state and frame receipt.",
+      "next_probe": "Wire render_and_composite into one real editor/player view and capture the presented frame with adapter/dispatch/readback; then lift/justify the cap, add the HW fallback pass and DAG/streaming, and state the T-A tolerance gate.",
       "owner_id": "REA-O-TESSERA",
       "claim_ids": [
         "REA-E-0005",
@@ -30,14 +31,17 @@
         "REA-E-0010",
         "REA-E-0011",
         "REA-E-0012",
-        "REA-E-0024"
+        "REA-E-0024",
+        "REA-E-0039",
+        "REA-E-0041"
       ],
-      "resolution": null
+      "resolution": null,
+      "note": "Reclassified in place after Wave C: the headless receipt is observed, but the main-view/present and the other closure blockers remain open."
     },
     {
       "unknown_id": "REA-U-0003",
       "question": "No observed persistent Continuum runtime plus renderer receipt exists: 100k/60 Hz GPU sim timing, steady-state zero readback, zero per-frame allocations and visible-pixel delta are unmeasured, and the unified particle input has no production producer.",
-      "status": "open",
+      "status": "resolved",
       "severity": "high",
       "required_authority": "observed",
       "next_probe": "Run the C-A slice; measure buffer writes, pipeline creation, map_and_wait and multi-step parity, and capture effect-off/on in the real unified view.",
@@ -51,7 +55,8 @@
         "REA-E-0018",
         "REA-E-0019"
       ],
-      "resolution": null
+      "resolution": "The Wave C continuum_persistent_runtime_proof receipt (Apple M5 Metal, 16/16 checks, REA-E-0043) observes the stateful runner and the unified renderer consumer: 12 deterministic steps, zero post-seed state uploads/resets and 12,475/25,600 off->on changed pixels. 100k/60Hz timing, the production producer and compaction remain unmeasured; tracked by REA-U-0012 (and REA-E-0044).",
+      "note": "Resolved and narrowed after Wave C; replaced by REA-U-0012 for the still-open C-02 production blockers."
     },
     {
       "unknown_id": "REA-U-0004",
@@ -85,7 +90,7 @@
     {
       "unknown_id": "REA-U-0006",
       "question": "After the recorded height-lineage fix, corrected Gaussian relief is recorded as disagreeing with the HoloPrism reference (SSIM 0.8188, PSNR 17.36 dB), and height-regenerated normals are recorded as failing the 6 degree p95 gate with T2/T3/T4 absent.",
-      "status": "open",
+      "status": "resolved",
       "severity": "high",
       "required_authority": "observed",
       "next_probe": "Run a corrected/final-filter dense-truth comparison and record the open limitation; do not claim relief or height parity.",
@@ -95,7 +100,8 @@
         "REA-E-0026",
         "REA-E-0032"
       ],
-      "resolution": null
+      "resolution": "Wave C answers the two narrow premises: the shared local-slope fix improves 24-lobe full SSIM from 0.818789 to 0.975739 (still not parity; REA-E-0047/0048) and dense-truth v2 shows the height-regenerated normal p95 verdict is truth-operator dependent (6.770 deg uv-uniform FAIL, 4.662 deg area-weighted PASS) with T3 still NOT_MEASURED (REA-E-0049). Remaining narrower questions are tracked by REA-U-0013 (relief residual) and REA-U-0014 (T3 dense truth).",
+      "note": "Resolved and split after Wave C into REA-U-0013 (relief residual, medium) and REA-U-0014 (T3 dense truth, high)."
     },
     {
       "unknown_id": "REA-U-0007",
@@ -114,7 +120,7 @@
     {
       "unknown_id": "REA-U-0008",
       "question": "The 3072x1536 packed trim atlas has 0 px gutter for 12/12 regions and is unsafe for cross-region bilinear mip sampling; no consumer has validated a per-region mip-tail or repacked gutter with a real capture.",
-      "status": "open",
+      "status": "resolved",
       "severity": "high",
       "required_authority": "observed",
       "next_probe": "Repack with required padding or wire per-region mip tails into the real sampler and capture; verify no cross-chart bleed.",
@@ -122,7 +128,8 @@
       "claim_ids": [
         "REA-E-0031"
       ],
-      "resolution": null
+      "resolution": "The proof-level part is answered: the validated 12-region TrimMipTailManifest was consumed by the unified renderer on Apple M5 Metal for all 12 regions (336 files verified, 36 frames, off->on 354,088/423,936 px; REA-E-0045). The packed atlas still has 0 px gutter and no production sampler/cook route consumes the chains; that narrower question is REA-U-0015 (and REA-E-0046).",
+      "note": "Resolved at proof level after Wave C; replaced by REA-U-0015 for the production-route/gutter question."
     },
     {
       "unknown_id": "REA-U-0009",
@@ -133,7 +140,8 @@
       "next_probe": "Add one claim row per declared family row with owner, citation and unknown before claiming coverage.",
       "owner_id": "REA-O-LEDGER",
       "claim_ids": [
-        "REA-E-0001"
+        "REA-E-0001",
+        "REA-E-0038"
       ],
       "resolution": null
     },
@@ -153,14 +161,71 @@
     {
       "unknown_id": "REA-U-0011",
       "question": "The convergence-gates workflow is a repository file only: it was not executed by GitHub Actions in this session, and branch protection cannot be proven from repository contents.",
-      "status": "open",
+      "status": "blocked",
       "severity": "medium",
       "required_authority": "observed",
       "next_probe": "Push a branch, observe the rea-evidence-ledger check, then add it to branch protection required checks.",
       "owner_id": "REA-O-LEDGER",
       "claim_ids": [
         "REA-E-0001",
-        "REA-E-0004"
+        "REA-E-0004",
+        "REA-E-0038"
+      ],
+      "resolution": null,
+      "note": "Still blocked on an external push/GitHub Actions run and an administrator setting branch protection; repository contents cannot prove either. The local validator/self-test/wrapper run is not CI."
+    },
+    {
+      "unknown_id": "REA-U-0012",
+      "question": "C-02 production closure remains open after the Wave C proof: at pin b59fcc9 runtime.rs never sets input.particles (new() defaults None), 100k/60Hz/p95 GPU timing is NOT_MEASURED (160-particle spike, no GPU timestamps), alive compaction/indirect draw, persistent spawn/burst and persistent sub-emitters are not implemented, and the proof-local recipe is not a foreplay-ir ContinuumRecipe.",
+      "status": "open",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Produce one authored effect via the production runtime builder, measure 100k/60Hz with GPU timestamps, implement alive compaction/indirect draw and spawn/sub-emitter support, and land a versioned foreplay-ir recipe.",
+      "owner_id": "REA-O-CONTINUUM",
+      "claim_ids": [
+        "REA-E-0042",
+        "REA-E-0044"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0013",
+      "question": "After the Wave C shared local-slope fix, Gaussian-vs-HoloPrism relief is still not parity: 24-lobe full SSIM 0.975739, crop 0.946128, PSNR 36.33/32.67 dB, with residual from the fit height/slope field, representation-dependent env_amp and the shadow-march lip_s; only one 320x240 WetBasalt tile, camera and light were measured.",
+      "status": "open",
+      "severity": "medium",
+      "required_authority": "observed",
+      "next_probe": "Sweep a shared env_amp convention and a better height/slope fit on a hero-trim or general-material capture with the same protocol; no parity claim without numbers.",
+      "owner_id": "REA-O-MATSYNTH",
+      "claim_ids": [
+        "REA-E-0047",
+        "REA-E-0048"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0014",
+      "question": "Dense-truth v2 is T1 prefilter self-consistency on one owned region only: the completion-report 6.5 T3 gate (displaced mesh or ray-traced implicit depth, >=4x supersampling), AO error, silhouette and POM self-shadow remain NOT_MEASURED, and the gate text does not choose between the uv-uniform and surface-area-weighted normal truth operators.",
+      "status": "open",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Choose and name the normal truth operator in the gate text, then run a T3 displaced-mesh/ray-traced reference with a pinned camera and report AO/silhouette gates.",
+      "owner_id": "REA-O-MATSYNTH",
+      "claim_ids": [
+        "REA-E-0049"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0015",
+      "question": "The per-region mip-tail consumer is proof-level only: one 192 px quad per region, region-isolated chains; the packed 3072x1536 atlas still has 0 px gutter for 12/12 regions, no production sampler/cook route consumes the manifest chains, and there is no quality/performance/mesh-bake capture.",
+      "status": "open",
+      "severity": "medium",
+      "required_authority": "observed",
+      "next_probe": "Wire the validated manifest into one production sampler/cook route (or repack with the required gutter) and capture it; do not generate ad hoc mip levels.",
+      "owner_id": "REA-O-MATSYNTH",
+      "claim_ids": [
+        "REA-E-0045",
+        "REA-E-0046"
       ],
       "resolution": null
     }

@@ -2693,6 +2693,53 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "full-body followers board layout: 2x2 at {FULL_BODY_W}x{FULL_BODY_H}: top-left neutral clay GUIDE-only reference; top-right neutral clay with all 68,005 followers; bottom-left textured GUIDE-only reference; bottom-right textured with all 68,005 followers (same scene bounds/camera)"
     );
+    println!("--- G5-1: all three source grooms at full follower counts, full-body assembly ---");
+    {
+        let g5_manifest = fs::read_to_string(&strand_manifest_path)?;
+        let g5_meta = fs::read(&strand_meta_path)?;
+        let g5_vertex_bytes = fs::read(&strand_vertices_path)?;
+        let mut g5_tiles = Vec::new();
+        for slug in ["updo-dutch-braid", "high-ponytail", "messy"] {
+            let (name, groom_strands, count, guides, vertices, guide_vertices) =
+                load_groom_full_strands(&workspace, slug, &g5_manifest, &g5_meta, &g5_vertex_bytes)?;
+            let g5_start = std::time::Instant::now();
+            let g5_rgba = render_full_body_scene(
+                &gpu,
+                Some(&body_surface),
+                Some(&face_surface),
+                Some(&shorts),
+                Some(&top),
+                Some(&groom_strands),
+                (scene_min, scene_max),
+                false,
+                FULL_BODY_W,
+                FULL_BODY_H,
+            )
+            .map_err(io::Error::other)?;
+            let g5_tile = tile_sized(&format!("G5 full-body {name}"), g5_rgba, FULL_BODY_W, FULL_BODY_H)?;
+            let g5_path = output.join(format!("g5-full-{slug}-fullbody.png"));
+            g5_tile.save(&g5_path)?;
+            println!(
+                "wrote {} ({} bytes) · {name} · {count} strands / {guides} guides / {guide_vertices} guide vertices / {vertices} vertices · {:.2} s",
+                g5_path.display(),
+                fs::metadata(&g5_path)?.len(),
+                g5_start.elapsed().as_secs_f64()
+            );
+            g5_tiles.push(g5_tile);
+            drop(groom_strands);
+        }
+        let mut g5_board = image::RgbaImage::new(FULL_BODY_W * 3, FULL_BODY_H);
+        for (i, tile) in g5_tiles.iter().enumerate() {
+            image::imageops::replace(&mut g5_board, tile, (i as i64) * i64::from(FULL_BODY_W), 0);
+        }
+        let g5_board_path = output.join("g5-full-three-groom-fullbody-board.png");
+        g5_board.save(&g5_board_path)?;
+        println!(
+            "wrote {} ({} bytes) · left→right UpdoDutchBraid | HighPonytail | MessyWavy, same full-body camera and lights",
+            g5_board_path.display(),
+            fs::metadata(&g5_board_path)?.len()
+        );
+    }
     println!("--- UE FThumbnailPreviewScene default-light matched Persona comparison ---");
     // UE light rays travel along FRotationMatrix(Pitch,Yaw,Roll).GetUnitAxis(X).
     // Persona x/y/z = UE x/z/y (the matched camera axis frame), and the shader
@@ -4433,6 +4480,121 @@ fn read_f32_bin(
 /// the per-strand mean of the source linear vertex colours. Roots are NOT
 /// vertically shifted (the binding asset attaches them at their source rest
 /// positions).
+/// Round-41 G5-1: build ALL source strands (guide + follower) for one groom
+/// from the authenticated C++ probe dump (vertex positions, strand meta with
+/// vertex_count/guide_flag/group_index, Round-8 widths/colours). The
+/// per-groom seat is the same as `load_groom_guides`: Updo/HighPonytail use
+/// source positions, MessyWavy adds MESSY_WAVY_SEAT_M (clay diagnostic).
+fn load_groom_full_strands(
+    workspace: &Path,
+    slug: &str,
+    manifest: &str,
+    meta: &[u8],
+    vertex_bytes: &[u8],
+) -> Result<(String, Vec<HairStrand>, usize, usize, usize, usize), Box<dyn std::error::Error>> {
+    let grooms_section = manifest
+        .split("\"grooms\"")
+        .nth(1)
+        .ok_or("groom manifest has no grooms array")?;
+    let groom_parts: Vec<&str> = grooms_section.split("\"groom\":").skip(1).collect();
+    for groom in groom_parts {
+        let name = json_string_after(groom).unwrap_or_default();
+        let matches = name.contains("UpdoDutchBraid") && slug == "updo-dutch-braid"
+            || name.contains("HighPonytail") && slug == "high-ponytail"
+            || name.contains("MessyWavy") && slug == "messy";
+        if !matches {
+            continue;
+        }
+        let start = json_usize_after(groom, &["strand_start_index"]).ok_or("strand_start_index missing")?;
+        let count = json_usize_after(groom, &["strand_count"]).ok_or("strand_count missing")?;
+        let vertex_start = json_usize_after(groom, &["vertex_start_index"]).ok_or("vertex_start_index missing")?;
+        let vertex_count_expected = json_usize_after(groom, &["vertex_count"]).ok_or("vertex_count missing")?;
+        let guide_expected = json_usize_after(groom, &["guide_strands"]).ok_or("guide_strands missing")?;
+        let guide_vertices_expected = json_usize_after(groom, &["guide_vertices"]).ok_or("guide_vertices missing")?;
+        if start.checked_add(count).is_none_or(|e| e > meta.len() / 12)
+            || vertex_start.checked_add(vertex_count_expected).is_none_or(|e| e > vertex_bytes.len() / 12)
+        {
+            return Err(io::Error::other(format!("groom {name} range out of bounds")).into());
+        }
+        let widths_path = workspace.join(format!(
+            "port_mounts/persona-mc-tina-groom-attrs-{slug}-vertex-width-f32.bin"
+        ));
+        let colors_path = workspace.join(format!(
+            "port_mounts/persona-mc-tina-groom-attrs-{slug}-vertex-color-f32.bin"
+        ));
+        let widths = read_f32_bin(&widths_path, vertex_count_expected, "vertex width")?;
+        let colors = read_f32_bin(&colors_path, vertex_count_expected * 3, "vertex color")?;
+        let mut strands = Vec::with_capacity(count);
+        let mut local = 0usize; // index into width/colour arrays for this groom
+        let mut guides = 0usize;
+        let mut guide_vertices = 0usize;
+        let mut vertices = 0usize;
+        for record_index in start..start + count {
+            let record_offset = record_index * 12;
+            let vertex_count = usize::try_from(i32::from_le_bytes(
+                meta[record_offset..record_offset + 4].try_into().expect("meta vertex count"),
+            ))
+            .map_err(|_| io::Error::other("negative vertex count"))?;
+            let guide_flag = i32::from_le_bytes(
+                meta[record_offset + 4..record_offset + 8].try_into().expect("meta guide flag"),
+            );
+            if vertex_count < 2 {
+                return Err(io::Error::other(format!(
+                    "groom {name} record {record_index} has {vertex_count} vertices"
+                ))
+                .into());
+            }
+            let mut points = Vec::with_capacity(vertex_count);
+            for offset in 0..vertex_count {
+                let global = vertex_start + local + offset;
+                let po = global * 12;
+                let ue = [
+                    f32::from_le_bytes(vertex_bytes[po..po + 4].try_into().expect("vertex x")),
+                    f32::from_le_bytes(vertex_bytes[po + 4..po + 8].try_into().expect("vertex y")),
+                    f32::from_le_bytes(vertex_bytes[po + 8..po + 12].try_into().expect("vertex z")),
+                ];
+                let mut point = convert_ue_guide_position(ue);
+                if name.contains("MessyWavy") {
+                    point += MESSY_WAVY_SEAT_M;
+                }
+                if !point.is_finite() {
+                    return Err(io::Error::other("non-finite full-groom position").into());
+                }
+                points.push(point);
+            }
+            let width_slice = widths.get(local..local + vertex_count).ok_or("width slice")?;
+            let tint = mean_strand_linear_rgb(&colors, local, vertex_count);
+            let root_normal = (points[1] - points[0]).normalize_or(Vec3::Y);
+            strands.push(HairStrand {
+                root_pos: points[0],
+                root_normal,
+                control_points: points[1..].to_vec(),
+                widths: width_slice.iter().map(|&w| source_hair_radius_m(w, guide_flag == 1)).collect(),
+                tint,
+            });
+            local += vertex_count;
+            vertices += vertex_count;
+            if guide_flag == 1 {
+                guides += 1;
+                guide_vertices += vertex_count;
+            }
+        }
+        if local != vertex_count_expected || vertices != vertex_count_expected
+            || strands.len() != count || guides != guide_expected
+            || guide_vertices != guide_vertices_expected
+        {
+            return Err(io::Error::other(format!(
+                "groom {name} full count mismatch: {} strands / {} guides / {} vertices vs {count}/{guide_expected}/{vertex_count_expected} (guide vertices {guide_vertices} vs {guide_vertices_expected})",
+                strands.len(), guides, vertices
+            ))
+            .into());
+        }
+        println!("G5 full-count groom: {name} · {count} strands ({} guides, {} guide vertices) · {vertices} vertices · slug {slug}", guides, guide_vertices);
+        return Ok((name, strands, count, guides, vertices, guide_vertices));
+    }
+    Err(io::Error::other(format!("groom slug {slug} not found")).into())
+}
+
 fn load_groom_guides(
     workspace: &Path,
 ) -> Result<(Vec<HairStrand>, Vec<GroomSummary>), Box<dyn std::error::Error>> {

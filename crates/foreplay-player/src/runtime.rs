@@ -103,6 +103,10 @@ pub struct PlayerRuntime {
     pub gdext_host: GdExtensionHost,
     pub live_polyamour_meshes: BTreeMap<NodeId, LivePolyamourNodeState>,
     pub ray_config: UnifiedRayConfig,
+    /// Persistent owner of the authored Continuum particle effect. When attached and enabled,
+    /// `unified_scene_input` sets `UnifiedRenderFrameInput.particles = Some(seed_state)` every
+    /// frame; the cached unified runner seeds once and then steps its GPU-resident buffers.
+    continuum_particles: Option<crate::continuum_producer::ContinuumParticleProducer>,
     roads: road_surface::RoadScene,
     rocks: rock_scene::RockScene,
     flora: flora_scene::FloraScene,
@@ -313,6 +317,7 @@ impl PlayerRuntime {
             debug_server: None,
             live_polyamour_meshes: BTreeMap::new(),
             ray_config: UnifiedRayConfig::default(),
+            continuum_particles: None,
             roads,
             rocks,
             flora: flora_scene::FloraScene::default(),
@@ -783,6 +788,57 @@ impl PlayerRuntime {
         &self.ray_config
     }
 
+    /// Attach the persistent owner of the authored Continuum particle effect.
+    ///
+    /// This is the production producer behind `unified_scene_input`'s
+    /// `UnifiedRenderFrameInput.particles`. Attach it once; the producer stays owned by the
+    /// runtime across frames and is toggled with
+    /// [`Self::set_continuum_particle_effect_enabled`]. The producer is disabled by default, so
+    /// attaching does not change a frame until it is enabled.
+    pub fn attach_continuum_particle_effect(
+        &mut self,
+        producer: crate::continuum_producer::ContinuumParticleProducer,
+    ) {
+        self.continuum_particles = Some(producer);
+    }
+
+    /// Detach and return the persistent Continuum particle producer (`None` if not attached).
+    pub fn detach_continuum_particle_effect(
+        &mut self,
+    ) -> Option<crate::continuum_producer::ContinuumParticleProducer> {
+        self.continuum_particles.take()
+    }
+
+    /// Borrow the attached Continuum particle producer (the runtime's persistent effect owner).
+    #[must_use]
+    pub fn continuum_particle_effect(
+        &self,
+    ) -> Option<&crate::continuum_producer::ContinuumParticleProducer> {
+        self.continuum_particles.as_ref()
+    }
+
+    /// Mutably borrow the attached Continuum particle producer.
+    pub fn continuum_particle_effect_mut(
+        &mut self,
+    ) -> Option<&mut crate::continuum_producer::ContinuumParticleProducer> {
+        self.continuum_particles.as_mut()
+    }
+
+    /// Enable or disable the attached Continuum particle effect.
+    ///
+    /// Returns `false` when no producer is attached. Disabling is a pause: the cached runner
+    /// keeps its seeded GPU buffers and counters, so re-enabling continues from the same
+    /// resident state without re-uploading the particle array.
+    pub fn set_continuum_particle_effect_enabled(&mut self, enabled: bool) -> bool {
+        match self.continuum_particles.as_mut() {
+            Some(producer) => {
+                producer.set_enabled(enabled);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Diagnostics from loading committed terrain, road and cave support.
     #[must_use]
     pub fn authored_terrain_diagnostics(&self) -> &[String] {
@@ -1034,6 +1090,7 @@ impl PlayerRuntime {
             ));
         }
 
+        let camera_position = cam.position;
         let mut input = UnifiedRenderFrameInput::new(w, h, cam);
         input.draw_items = draw_items;
         input.draw_item_extras = draw_extras;
@@ -1044,6 +1101,15 @@ impl PlayerRuntime {
         input.config.rays = self.ray_config.clone();
         input.config.frame_index = self.tick_count as u32;
         input.config.time_seconds = (self.tick_count as f32) / 60.0;
+
+        // Production Continuum producer: the runtime owns the authored effect for its whole
+        // lifetime and asks it for this frame's input here. When enabled this sets
+        // `particles: Some(seed with resident_state = true)`, so the cached unified renderer
+        // seeds the cached `AdvancedParticlesGpuRunner` once and then steps its GPU-resident
+        // state in place (only the small uniform block is uploaded per later frame).
+        if let Some(producer) = self.continuum_particles.as_mut() {
+            input.particles = producer.frame_input(camera_position, self.tick_count as u32);
+        }
 
         Ok(input)
     }

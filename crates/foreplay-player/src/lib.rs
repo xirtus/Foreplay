@@ -3,6 +3,7 @@
 pub mod arbor_showcase;
 pub mod asset_profile;
 pub mod character_motion;
+pub mod continuum_producer;
 pub mod debug_ipc;
 pub mod embedded_pack;
 pub mod fernbank_brand;
@@ -28,6 +29,7 @@ pub mod runtime;
 pub mod sandbox_wiring;
 pub mod showcase;
 pub mod sim_bridge;
+pub mod trim_mip_tail_materials;
 pub mod unified_godot_runtime;
 pub mod zero_parse_boot;
 pub mod zero_parse_pack;
@@ -54,6 +56,10 @@ pub use polyamour_runtime::{
     pack_node_id, parse_parametric_modifiers, unpack_node_id,
 };
 pub use runtime::{PlayerRuntime, PlayerTickSummary};
+pub use trim_mip_tail_materials::{
+    TrimMipTailFileVerification, TrimMipTailMaterial, TrimMipTailMaterialError,
+    TrimMipTailMaterialSet, verify_manifest_artifacts,
+};
 pub use unified_godot_runtime::{
     CsgLevelBakeReceipt, PckOverlaySummary, UnifiedCharacterSlot, UnifiedEngineRuntime,
     UnifiedGdShaderSlot, UnifiedReplicatedBinding, UnifiedRuntimeConfig, UnifiedRuntimeError,

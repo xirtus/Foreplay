@@ -12,12 +12,14 @@ pub mod modals;
 pub mod persona_live_protocol;
 pub mod persona_studio;
 pub mod dna_v28_preview;
+pub mod hair_lod_continuity;
 pub mod super_persona_preview;
 pub mod super_persona_session;
 pub mod scene_doc;
 pub mod toolkit_inspectors;
 pub mod widgets;
 pub mod worldcraft;
+pub mod tessera_view;
 
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -2356,4 +2358,3 @@ void fragment() {
         assert!(edl.duration_sec > 0.0);
     }
 }
-

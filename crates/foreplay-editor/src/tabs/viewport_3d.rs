@@ -38,6 +38,9 @@ const CHARACTER_STUDIO_KEY_ENERGY: f32 = 2.1;
 pub enum ViewMode3D {
     LitNormal,
     LitPbrAgx,
+    /// Wave D G3b: the editor scene drawn by the persistent, GPU-resident
+    /// `HardwareCompressedVisBufRenderer` (compressed clusters → SW visbuf → shade → composite).
+    TesseraVisBuf,
     Unshaded,
     Wireframe,
     Overdraw,
@@ -148,6 +151,18 @@ pub struct Viewport3dResidentState {
     pub rt_backend_used: Option<RayBackendKind>,
     pub total_frame_ms: f64,
     pub used_hardware_gpu: bool,
+    /// Wave D G3b: persistent editor Tessera VisBuf renderer for the current scene/size
+    /// (rebuilt only when the draw-item digest or the viewport size changes).
+    pub tessera_view: Option<crate::tessera_view::TesseraVisBufViewState>,
+    /// egui texture showing the Tessera visbuf composite frame.
+    pub tessera_view_tex: Option<egui::TextureHandle>,
+    /// Number of times the persistent Tessera renderer was (re)built for this resident state.
+    pub tessera_view_builds: u32,
+    /// Last Tessera view construction/render error (shown in the viewport when set).
+    pub tessera_view_error: Option<String>,
+    /// Camera the last Tessera VisBuf frame was rendered with (used by the slice capture to
+    /// run the legacy control at the identical camera/aspect).
+    pub tessera_last_camera: Option<foreplay_render::PerspectiveCamera3D>,
 }
 
 impl std::fmt::Debug for Viewport3dResidentState {
@@ -206,6 +221,11 @@ impl Viewport3dResidentState {
             rt_backend_used: None,
             total_frame_ms: 0.0,
             used_hardware_gpu: render_device.is_some_and(|d| d.is_hardware_accelerated()),
+            tessera_view: None,
+            tessera_view_tex: None,
+            tessera_view_builds: 0,
+            tessera_view_error: None,
+            tessera_last_camera: None,
         }
     }
 
@@ -472,6 +492,144 @@ impl Viewport3dResidentState {
         self.frame_index = self.frame_index.wrapping_add(1);
         &self.rgba_scratch
     }
+
+    /// Wave D G3b: render one `ViewMode3D::TesseraVisBuf` frame from the already-synced
+    /// `frame_input.draw_items` (the same draw items the legacy unified path consumes).
+    ///
+    /// The persistent `HardwareCompressedVisBufRenderer` + `ZeroCopyViewportBridge` target is
+    /// built exactly once per scene digest / viewport size, then reused: steady-state frames
+    /// only call `render_and_composite` (uniform writes + compute passes + GPU copy + composite)
+    /// and the separate presentation readback that feeds the editor's egui `TextureHandle`.
+    /// Returns `false` and sets [`Self::tessera_view_error`] when the scene cannot be drawn.
+    pub fn render_tessera_visbuf_frame(
+        &mut self,
+        app: &ForeplayEditorApp,
+        cam: &foreplay_render::PerspectiveCamera3D,
+        width: u32,
+        height: u32,
+    ) -> bool {
+        let Some(device) = app.render_device.as_ref() else {
+            self.tessera_view_error = Some("no wgpu render device".into());
+            return false;
+        };
+        if device.device().is_none() || device.queue().is_none() {
+            self.tessera_view_error = Some("no live wgpu device/queue".into());
+            return false;
+        }
+
+        let digest =
+            crate::tessera_view::scene_digest(&self.frame_input.draw_items, width, height);
+        let rebuild = self.tessera_view.as_ref().map_or(true, |view| {
+            view.width != width || view.height != height || view.scene_digest != digest
+        });
+        if rebuild {
+            match crate::tessera_view::TesseraVisBufScene::from_draw_items(
+                &self.frame_input.draw_items,
+            ) {
+                Ok(scene) => match crate::tessera_view::TesseraVisBufViewState::new(
+                    device, &scene, width, height, digest,
+                ) {
+                    Ok(view) => {
+                        self.tessera_view = Some(view);
+                        self.tessera_view_builds = self.tessera_view_builds.saturating_add(1);
+                        self.tessera_view_error = None;
+                    }
+                    Err(error) => {
+                        self.tessera_view = None;
+                        self.tessera_view_error = Some(error);
+                        return false;
+                    }
+                },
+                Err(error) => {
+                    self.tessera_view = None;
+                    self.tessera_view_error = Some(error);
+                    return false;
+                }
+            }
+        }
+
+        let lights = self.frame_input.lights.clone();
+        self.tessera_last_camera = Some(cam.clone());
+        let view_proj = cam.view_projection_matrix();
+        let time_sec = (app.session.tree.tick_count as f32) / 60.0;
+        let Some(view) = self.tessera_view.as_mut() else {
+            return false;
+        };
+        match view.render_frame(device, view_proj, cam.position, time_sec, &lights) {
+            Ok(()) => true,
+            Err(error) => {
+                self.tessera_view_error = Some(error);
+                false
+            }
+        }
+    }
+
+    /// Wave D G3b legacy control: one frame of the editor viewport's existing uncompressed
+    /// `UnifiedSceneRenderer` path at the caller's camera / dimensions (the same inputs
+    /// `draw_pbr_agx_viewport` → `render_viewport_frame` uses), returned with its NDC depth so
+    /// the Tessera view receipt can compare coverage/depth from the identical camera.
+    ///
+    /// This is not the normal view-mode draw path; it is the control measurement used by the
+    /// slice capture binary.
+    pub fn render_legacy_control_frame(
+        &mut self,
+        app: &ForeplayEditorApp,
+        cam: &foreplay_render::PerspectiveCamera3D,
+        width: u32,
+        height: u32,
+    ) -> Option<ViewportLegacyControlFrame> {
+        let w = width.max(16);
+        let h = height.max(16);
+        let expected_len = (w as usize) * (h as usize) * 4;
+
+        self.sync_scene_into_reusable_input(app);
+        self.frame_input.width = w;
+        self.frame_input.height = h;
+        self.frame_input.camera = cam.clone();
+        self.frame_input.config.frame_index = self.frame_index;
+        self.frame_input.config.time_seconds = (app.session.tree.tick_count as f32) / 60.0;
+        self.frame_input.config.rays = self.rays_tier.to_unified_ray_config(self.ray_backend);
+        let studio = app.worldcraft.character_studio_lighting;
+        self.frame_input.config.scene.clear_color = if studio {
+            CHARACTER_STUDIO_CLEAR
+        } else {
+            self.workspace_clear_color
+        };
+        let screen_space_lighting = !studio && !self.frame_input.config.rays.any_enabled();
+        self.frame_input.config.enable_ssgi = screen_space_lighting;
+        self.frame_input.config.enable_ssr = screen_space_lighting;
+        self.frame_input.config.readback_mode = UnifiedReadbackMode::BlockingCapture;
+
+        let output = self
+            .renderer
+            .render_frame(app.render_device.as_ref(), &self.frame_input)
+            .ok()?;
+        if output.rgba8.len() != expected_len {
+            return None;
+        }
+        self.rgba_scratch.clear();
+        self.rgba_scratch.extend_from_slice(&output.rgba8);
+        self.last_render_size = [w, h];
+        self.frame_index = self.frame_index.wrapping_add(1);
+        Some(ViewportLegacyControlFrame {
+            width: w,
+            height: h,
+            rgba8: output.rgba8,
+            depth_ndc: output.depth_ndc,
+            used_hardware_gpu: output.used_hardware_gpu,
+        })
+    }
+}
+
+/// One frame from the editor viewport's existing uncompressed `UnifiedSceneRenderer` path
+/// (Wave D G3b legacy control), at the same camera and pixel dimensions as the Tessera view.
+#[derive(Clone, Debug)]
+pub struct ViewportLegacyControlFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba8: Vec<u8>,
+    pub depth_ndc: Vec<f32>,
+    pub used_hardware_gpu: bool,
 }
 
 fn viewport_resident_handle(
@@ -497,6 +655,19 @@ fn with_resident_viewport_state<R>(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     f(&mut guard)
+}
+
+/// Public accessor for the resident editor 3D viewport state.
+///
+/// Used by the Wave D G3b `tessera_main_view_capture` example to read the live view-mode
+/// output (Tessera VisBuf frame + telemetry) and the legacy control frame from the same
+/// `egui::Context` the editor viewport rendered into.
+pub fn with_viewport_resident_state<R>(
+    ctx: &egui::Context,
+    render_device: Option<&foreplay_render::WgpuRenderDevice>,
+    f: impl FnOnce(&mut Viewport3dResidentState) -> R,
+) -> R {
+    with_resident_viewport_state(ctx, render_device, f)
 }
 
 /// Use the interactive raster preview for the dedicated Flora authoring workspace.
@@ -717,6 +888,7 @@ fn rays_house_controls(app: &ForeplayEditorApp, ui: &mut Ui) {
 const VIEW_MODES: &[(ViewMode3D, &str)] = &[
     (ViewMode3D::LitNormal, "Lit Normal"),
     (ViewMode3D::LitPbrAgx, "Lit PBR AgX Filmic"),
+    (ViewMode3D::TesseraVisBuf, "Tessera VisBuf (GPU compressed)"),
     (ViewMode3D::Unshaded, "Unshaded"),
     (ViewMode3D::Wireframe, "Wireframe"),
     (ViewMode3D::Overdraw, "Overdraw (Software-OMM)"),
@@ -846,9 +1018,16 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     if app.view_mode_3d == ViewMode3D::LitPbrAgx {
         draw_pbr_agx_viewport(app, &painter, rect);
     }
+    // 0b. Wave D G3b: alternative view mode drawn by the persistent GPU Tessera visbuf renderer.
+    if app.view_mode_3d == ViewMode3D::TesseraVisBuf {
+        draw_tessera_visbuf_viewport(app, &painter, rect);
+    }
 
     // 1. Draw 3D Ground Grid (Y = 0)
-    if app.view_mode_3d != ViewMode3D::Overdraw && app.view_mode_3d != ViewMode3D::LitPbrAgx {
+    if !matches!(
+        app.view_mode_3d,
+        ViewMode3D::Overdraw | ViewMode3D::LitPbrAgx | ViewMode3D::TesseraVisBuf
+    ) {
         draw_ground_grid(&painter, &app.camera_3d, rect);
     }
 
@@ -894,7 +1073,16 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         response
             .hover_pos()
             .and_then(|mouse| {
-                pick_scene_node(app, rect, mouse, clicked && app.view_mode_3d == ViewMode3D::LitPbrAgx)
+                pick_scene_node(
+                    app,
+                    rect,
+                    mouse,
+                    clicked
+                        && matches!(
+                            app.view_mode_3d,
+                            ViewMode3D::LitPbrAgx | ViewMode3D::TesseraVisBuf
+                        ),
+                )
             })
     } else {
         None
@@ -953,7 +1141,7 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             || (selected && app.worldcraft.quad_viewport)
             || (!selected && (app.worldcraft.all_object_labels || hovered == Some(id))))
         .then_some(node.name.as_str());
-        if app.view_mode_3d == ViewMode3D::LitPbrAgx
+        if matches!(app.view_mode_3d, ViewMode3D::LitPbrAgx | ViewMode3D::TesseraVisBuf)
             && (!selected || app.play_in_editor_running
                 || crate::worldcraft::persona_sandbox::is_person(node))
         {
@@ -1714,6 +1902,8 @@ fn draw_rays_house_status_bar(painter: &egui::Painter, rect: Rect, app: &Forepla
     let vram_mib = (vram_bytes as f64) / (1024.0 * 1024.0);
     let mode_tag = if app.view_mode_3d == ViewMode3D::LitPbrAgx {
         if hw_gpu { "Unified-GPU" } else { "Unified-SW" }
+    } else if app.view_mode_3d == ViewMode3D::TesseraVisBuf {
+        "Tessera-VisBuf"
     } else {
         "Standby"
     };
@@ -2150,6 +2340,83 @@ fn draw_pbr_agx_viewport(app: &mut ForeplayEditorApp, painter: &egui::Painter, r
     );
 }
 
+/// Wave D G3b: editor 3D viewport `ViewMode3D::TesseraVisBuf` view mode.
+///
+/// Draws the same scene `draw_items` the legacy `UnifiedSceneRenderer` receives through the
+/// persistent `HardwareCompressedVisBufRenderer` (built once per scene/size), composited into a
+/// `ZeroCopyViewportBridge` `Rgba8Unorm` target. The composed pixels are then uploaded to an
+/// egui `TextureHandle` — the editor's existing presentation route (a CPU presentation copy,
+/// labelled in the receipt; not the GPU zero-copy present).
+fn draw_tessera_visbuf_viewport(app: &mut ForeplayEditorApp, painter: &egui::Painter, rect: Rect) {
+    let forward = app.camera_3d.forward();
+    let rot = bevy_math::Quat::from_rotation_arc(Vec3::NEG_Z, forward);
+    let cam = foreplay_render::PerspectiveCamera3D {
+        position: app.camera_3d.eye(),
+        rotation: rot,
+        fov_y_radians: app.camera_3d.fov_y,
+        aspect_ratio: (rect.width() / rect.height().max(1.0)).clamp(0.1, 10.0),
+        near: 0.1,
+        far: 1000.0,
+    };
+
+    let ctx = painter.ctx().clone();
+    let (raw_w, raw_h) = pbr_viewport_size(app, rect, ctx.pixels_per_point());
+    // HardwareCompressedVisBufRenderer requires width * 4 % 256 == 0 (width multiple of 64).
+    let width = raw_w.max(64).div_ceil(64) * 64;
+    let height = raw_h.max(1);
+
+    let tex_id = with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
+        state.sync_scene_into_reusable_input(app);
+        if !state.render_tessera_visbuf_frame(app, &cam, width, height) {
+            return None;
+        }
+        let view = state.tessera_view.as_ref()?;
+        let color_img = egui::ColorImage::from_rgba_unmultiplied(
+            [view.width as usize, view.height as usize],
+            &view.last_frame_rgba,
+        );
+        let tex = match &mut state.tessera_view_tex {
+            Some(existing) if existing.size() == [view.width as usize, view.height as usize] => {
+                existing.set(color_img, egui::TextureOptions::LINEAR);
+                existing
+            }
+            slot => {
+                let handle = ctx.load_texture(
+                    "viewport_tessera_visbuf",
+                    color_img,
+                    egui::TextureOptions::LINEAR,
+                );
+                *slot = Some(handle);
+                slot.as_ref()
+                    .expect("tessera viewport texture handle initialized")
+            }
+        };
+        Some(tex.id())
+    });
+
+    if let Some(tex_id) = tex_id {
+        painter.image(
+            tex_id,
+            rect,
+            Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        let error = with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
+            state.tessera_view_error.clone()
+        });
+        if let Some(error) = error {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                format!("Tessera VisBuf unavailable: {error}"),
+                FontId::proportional(12.0),
+                Color32::from_rgb(255, 128, 128),
+            );
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FoliageLodTier {
     Lod0HermiteLoopBlinn,
@@ -2576,5 +2843,122 @@ mod tests {
         let sw_rgba = sw_state.render_viewport_frame(&app, cam, 160, 100);
         assert_eq!(sw_rgba.len(), 160 * 100 * 4);
         assert!(!sw_state.used_hardware_gpu);
+    }
+
+    #[test]
+    fn tessera_visbuf_view_mode_renders_persistent_editor_view_frame() {
+        let mut app = ForeplayEditorApp::new("TesseraVisBufViewportTest");
+        if !app
+            .render_device
+            .as_ref()
+            .is_some_and(|d| d.is_hardware_accelerated())
+        {
+            eprintln!(
+                "skipping: no hardware wgpu adapter for the Tessera VisBuf view-mode test"
+            );
+            return;
+        }
+        app.set_workspace(crate::EditorWorkspace::Workspace3D);
+        let make_id = |app: &ForeplayEditorApp, offset: u32| foreplay_ir::NodeId {
+            index: app
+                .session
+                .tree
+                .active_scene
+                .nodes
+                .keys()
+                .map(|id| id.index)
+                .max()
+                .unwrap_or(0)
+                + offset,
+            generation: std::num::NonZeroU32::MIN,
+        };
+        let sphere_id = make_id(&app, 1);
+        let mut sphere_node = foreplay_ir::IrNode {
+            id: sphere_id,
+            name: "TesseraViewModeSphere".into(),
+            class_name: "MeshInstance3D".into(),
+            parent: None,
+            instance_scene: None,
+            properties: std::collections::BTreeMap::new(),
+            groups: Vec::new(),
+        };
+        sphere_node.properties.insert(
+            "polyamour_primitive".into(),
+            IrValue::String("Sphere".into()),
+        );
+        app.execute_command(EditorCommand::InsertNode { node: sphere_node });
+        app.camera_3d = crate::camera::Camera3D {
+            yaw: -0.62,
+            pitch: 0.30,
+            distance: 3.5,
+            target: Vec3::new(0.0, 0.0, 0.0),
+            fov_y: 52.0_f32.to_radians(),
+        };
+        app.view_mode_3d = ViewMode3D::TesseraVisBuf;
+
+        // One egui Context for all frames: the resident viewport state and the persistent
+        // HardwareCompressedVisBufRenderer must survive across frames.
+        let ctx = egui::Context::default();
+        let rect =
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        for step in 0..4u32 {
+            let input = egui::RawInput {
+                screen_rect: Some(rect),
+                time: Some(f64::from(step) / 60.0),
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |ui| app.render_ui(ui));
+        }
+
+        let (builds, view_facts, error) =
+            with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
+                (
+                    state.tessera_view_builds,
+                    state.tessera_view.as_ref().map(|view| {
+                        (
+                            view.frames_rendered,
+                            view.presentation_readbacks,
+                            view.width,
+                            view.height,
+                            view.last_frame_rgba.len(),
+                            view.dispatch_counts(),
+                            view.counts,
+                        )
+                    }),
+                    state.tessera_view_error.clone(),
+                )
+            });
+        assert_eq!(
+            builds, 1,
+            "the persistent Tessera renderer must be built once across egui frames (error: {error:?})"
+        );
+        let (frames, presentation, width, height, len, dispatch, counts) =
+            view_facts.expect("the editor viewport must render a Tessera VisBuf frame");
+        assert!(frames >= 4, "expected a frame per editor frame, got {frames}");
+        assert_eq!(presentation, frames);
+        assert_eq!(len, (width * height * 4) as usize);
+        assert_eq!(width % 64, 0, "visbuf output width must stay 64-pixel aligned");
+        assert!(counts.triangles > 100, "sphere scene triangles: {}", counts.triangles);
+        assert_eq!(dispatch.raster_workgroups[0], counts.clusters as u32);
+        assert_eq!((dispatch.composite_vertices, dispatch.composite_instances), (3, 1));
+        let has_tex = with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
+            state.tessera_view_tex.is_some()
+        });
+        assert!(has_tex, "the view-mode frame must be uploaded to an egui texture");
+
+        // The very same CPU scene drives the legacy UnifiedSceneRenderer at the same camera
+        // and size (coverage sanity only; full receipt lives in the capture example).
+        let legacy = {
+            let device = app.render_device.as_ref().expect("hw device");
+            with_resident_viewport_state(&ctx, Some(device), |state| {
+                state.rays_tier = RaysHouseTier::OffForwardPlus;
+                state.tessera_last_camera.clone().and_then(|camera| {
+                    state.render_legacy_control_frame(&app, &camera, width, height)
+                })
+            })
+        };
+        let legacy = legacy.expect("legacy unified control frame");
+        assert!(legacy.used_hardware_gpu);
+        assert_eq!(legacy.rgba8.len(), (width * height * 4) as usize);
     }
 }

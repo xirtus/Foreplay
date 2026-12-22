@@ -67,10 +67,15 @@ def main(argv: list[str] | None = None) -> int:
     for gate in gates:
         status = gate.get("status", "unknown")
         gate_counts[status] = gate_counts.get(status, 0) + 1
-    gpu_gate_executed = any(
-        gate.get("kind") in {"runtime", "perf", "visual"} and gate.get("status") == "pass"
+    # A pass runtime/perf/visual gate in the ledger is recorded proof evidence from
+    # an earlier local run. It is not something this wrapper (or the CI job) executes.
+    gpu_gate_pass_records = sum(
+        1
         for gate in gates
+        if gate.get("kind") in {"runtime", "perf", "visual"} and gate.get("status") == "pass"
     )
+    claims = json.loads((ledger_dir / "claims.json").read_text(encoding="utf-8"))["records"]
+    verified_claims = sum(1 for claim in claims if claim.get("status") == "verified")
     record_counts = {
         role: files[role].get("record_count")
         for role in ("sources", "claims", "unknowns", "owners", "gates")
@@ -89,8 +94,10 @@ def main(argv: list[str] | None = None) -> int:
         "ledger_files_sha256": ledger_digests,
         "record_counts": record_counts,
         "gate_status_counts": dict(sorted(gate_counts.items())),
-        "gpu_checks_executed": gpu_gate_executed,
-        "caveat": "Static ledger/citation validation only; no GPU, Cargo, runtime, performance or visual test ran.",
+        "gpu_checks_executed": False,
+        "gpu_gate_pass_records": gpu_gate_pass_records,
+        "verified_claims": verified_claims,
+        "caveat": "Static ledger/citation validation only; this wrapper never runs Cargo, GPU, runtime, performance or visual tests. Recorded pass runtime gates are ledger evidence, not checks executed by this wrapper or CI.",
     }
     text = json.dumps(receipt, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     if args.output is not None:

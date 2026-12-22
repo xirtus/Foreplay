@@ -1,0 +1,70 @@
+# G5-4 — bounded hair LOD silhouette continuity (round 41)
+
+**Status:** partial, bounded fixed-pose LOD check added. **No G5-4 pass; no G5
+candidate.** G5-4 still has no combined hair+cloth multi-pose stability,
+intersection or full-character LOD continuity proof.
+
+## What was measured (existing pinned captures, no new render)
+
+Existing Studio captures from round 24 (`hero_strand_subdivisions` 2 = LOD0
+default vs 1 = LOD1 compact), same 512² front camera, same neutral fixed pose,
+shared groomless baseline:
+
+- LOD0 default: `port_mounts/persona-mc-tina-hair-round24/verify-default.png`
+- LOD1 compact: `port_mounts/persona-mc-tina-hair-round24/lod-subdiv1.png`
+- baseline (groomless): `port_mounts/persona-mc-tina-hair-round10/pinned-face-front-0k-baseline.png`
+
+Hair mask = per-channel RGB difference from the baseline > 2/255 (the
+`persona_hair_metrics` threshold). Code:
+`crates/foreplay-editor/src/hair_lod_continuity.rs`.
+
+| metric | LOD0 (subdiv 2) | LOD1 (subdiv 1) |
+| --- | ---: | ---: |
+| hair mask pixels | 35,362 | 35,260 |
+| mask bounding box (incl.) | [96,49,410,431] | [96,49,409,431] |
+| intersection | 34,886 | |
+| union | 35,736 | |
+| symmetric difference | 850 | |
+| **IoU** | **0.976214** | |
+| area ratio LOD1/LOD0 | 0.997116 (−0.29 %) | |
+| bbox shift (LOD1−LOD0) | [0, 0, −1, 0] px | |
+
+This confirms the earlier LOD1 near-lossless front-view finding with an explicit
+hair-silhouette overlap: 850 px differ out of 35,736 union px. It is **not**
+a multi-pose or identity-level acceptance.
+
+## Test
+
+`crates/foreplay-editor/src/hair_lod_continuity.rs` →
+`hair_lod_continuity::tests::mc_tina_hair_lod0_vs_lod1_fixed_pose_hair_silhouette_continuity`
+is fixture-gated on the git-ignored pinned PNGs (skips with a message when
+absent). It asserts the exact mask counts 35,362 / 35,260, symmetric difference
+850, bounding boxes and IoU > 0.97. A tiny synthetic test locks the threshold
+(>2), IoU and bbox arithmetic. Build/test run status: the targeted cargo test was
+started and compiled for >20 min under shared cargo-lock contention; it had not
+returned a test result at the round-41 wrap (metrics above were independently
+computed from the same PNGs with an ffmpeg raw-RGBA probe).
+
+## Missing tests enumerated (G5-4 still open)
+
+1. **Pose sweep:** only one fixed neutral front pose. No head-turn, neck,
+   shoulder, arm or combined body pose. No hair/cloth pose stability at LOD0/LOD1
+   (isolated v1 root anchor moved 7.092 mm in neck pose and returned, unchanged).
+2. **Combined hair + cloth + body:** these captures contain hair only (and the
+   groomless baseline). No assembled-character capture, no cloth state.
+3. **Hair/cloth-body intersections:** no intersection measurement, no
+   predeclared tolerance; the existing synthetic cloth shoulder failure
+   (45/121 etc.) is untouched. `garment_contact`/`garment_sim` tests are
+   synthetic-unit only.
+4. **Silhouette across views/poses:** front only; no three-quarter/profile; no
+   per-view LOD continuity. Hair mask only, not the full character silhouette.
+5. **LOD coverage:** only Studio LOD0 default (subdiv2) vs Studio LOD1 compact
+   (subdiv1); no Player LOD continuity (Player already uses 1 subdivision), no
+   other tiers.
+6. **Temporal/pose stability:** no animated pose sequence, no popping
+   threshold on silhouette change over pose transitions; this probe only
+   compares two static masks.
+7. **G5-4 acceptance:** thresholds are not predeclared as an acceptance
+   tolerance; this is exploratory measurement (IoU 0.976, 1 px bbox shift).
+
+No G5 claim; G5-4 remains FAIL pending a real combined pose/LOD sweep.

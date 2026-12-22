@@ -1,0 +1,656 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Wave D G3b — the editor 3D viewport's **Tessera VisBuf** view mode.
+//!
+//! This is the editor-side glue between the real 3D viewport scene
+//! ([`crate::tabs::viewport_3d::Viewport3dResidentState::frame_input`], whose
+//! `draw_items` are the same `HardwareDrawItem3D` list the uncompressed
+//! `UnifiedSceneRenderer` consumes) and the persistent, GPU-resident
+//! `HardwareCompressedVisBufRenderer` built in Wave C.
+//!
+//! It is driven from `viewport_3d::draw_tessera_visbuf_viewport` when the user selects
+//! [`crate::tabs::viewport_3d::ViewMode3D::TesseraVisBuf`] in the editor view-mode combo:
+//!
+//! * the scene's `HardwareDrawItem3D`s are chunked into attribute-bearing
+//!   `PackedClusterPool` clusters (≤128 tris / ≤256 verts each) and one
+//!   `GpuVisBufInstance` per draw item;
+//! * **one** `HardwareCompressedVisBufRenderer` + `ZeroCopyViewportBridge` target is built for a
+//!   given scene digest/viewport size and kept in [`crate::tabs::viewport_3d::Viewport3dResidentState`]
+//!   across frames (rebuilt only when the scene/geometry or the viewport size changes);
+//! * the steady-state frame is `render_and_composite` into the bridge's `Rgba8Unorm` view —
+//!   the same draw path as Wave C (uniform writes, four compute passes, GPU copy to the output
+//!   texture, fullscreen composite), with **no staging buffer and no map_async** in the draw path;
+//! * the editor's egui `TextureHandle` display path still needs the composed pixels on the CPU.
+//!   That is an explicit, separately-counted *presentation* copy
+//!   ([`TesseraVisBufViewState::presentation_readbacks`]) made after the draw submission, exactly
+//!   like the editor's existing `UnifiedSceneRenderer::render_frame` → `ctx.load_texture` route.
+//!   It is **not** a zero-copy present: eframe's egui-wgpu renderer owns a different wgpu device
+//!   than the editor's `WgpuRenderDevice`, so a `ZeroCopyViewportBridge` texture cannot be
+//!   registered with it (see the slice README for the exact blocker).
+//!
+//! `HardwareCompressedVisBufRenderer::read_back_frame` is **verification-only** and is exposed as
+//! [`TesseraVisBufViewState::verification_snapshot`] for the receipt binary; it is never called
+//! from the view-mode draw path.
+
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+
+use bevy_math::{Mat4, Vec3};
+use eframe::wgpu;
+use foreplay_render::gpu_visbuf_3dgs_sr::{GpuVisBufInstance, GpuVisBufVertex};
+use foreplay_render::nanite_cluster_codec::{
+    ClusterEncodeOptions, ClusterVertexProfile, MAX_CODEC_CLUSTER_TRIS, MAX_CODEC_CLUSTER_VERTS,
+    PackedClusterPool,
+};
+use foreplay_render::nanite_compressed_visbuf::{
+    CompressedVisBufFrameOutput, CompressedVisBufShadeConfig, GpuCompressedClusterWorkItem,
+    HardwareCompressedVisBufDispatchCounts, HardwareCompressedVisBufRenderer, MAT_DEFAULT,
+    MAX_COMPRESSED_WORK_ITEMS,
+};
+use foreplay_render::nanite_sw_raster::SwRasterConfig;
+use foreplay_render::{
+    ClusteredLight3D, HardwareDrawItem3D, HardwareLightType, WgpuRenderDevice,
+    ZeroCopyViewportBridge,
+};
+
+/// Wave C's proof clamped the SW rasterizer at 120 px screen extent; that is the maximum the
+/// fixed-point rasterizer accepts safely, so the editor view uses the same value.
+pub const TESSERA_VISBUF_MAX_SW_RASTER_EXTENT_PX: f32 = 120.0;
+
+/// Fixed exposure used by the editor view (the Wave C proof used 1.35).
+pub const TESSERA_VISBUF_EXPOSURE: f32 = 1.35;
+
+/// What the editor's `HardwareDrawItem3D` list became after cluster chunking.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TesseraVisBufSceneCounts {
+    /// Input `HardwareDrawItem3D`s (non-empty ones become one instance each).
+    pub draw_items: usize,
+    /// `GpuVisBufInstance`s uploaded for the visbuf renderer.
+    pub instances: usize,
+    /// Compressed clusters = compressed `PackedClusterPool` headers = work items.
+    pub clusters: usize,
+    /// Triangles chunked into clusters.
+    pub triangles: usize,
+    /// Vertices across all clusters (same vertex is duplicated at cluster boundaries).
+    pub cluster_vertices: usize,
+    /// Input vertices before chunking.
+    pub source_vertices: usize,
+}
+
+/// Compressed-visibility scene built from the editor viewport's draw items.
+pub struct TesseraVisBufScene {
+    pub pool: PackedClusterPool,
+    pub work_items: Vec<GpuCompressedClusterWorkItem>,
+    pub instances: Vec<GpuVisBufInstance>,
+    pub counts: TesseraVisBufSceneCounts,
+}
+
+impl TesseraVisBufScene {
+    /// Chunk every draw item into `PackedClusterPool` clusters bound to a per-item instance.
+    ///
+    /// This mirrors the Wave C proof chunker (`ClusterVertexProfile::Full12B`, constant
+    /// `MAT_DEFAULT` override, ≤128 triangles and ≤256 unique vertices per cluster, one instance
+    /// per draw item carrying that item's `model_matrix`/albedo/roughness/metallic/emission).
+    /// It fails closed when there is nothing to draw or when the 2,048-work-item cap would be
+    /// exceeded — it never silently drops geometry.
+    pub fn from_draw_items(items: &[HardwareDrawItem3D]) -> Result<Self, String> {
+        let mut pool = PackedClusterPool::new();
+        let mut work_items: Vec<GpuCompressedClusterWorkItem> = Vec::new();
+        let mut instances: Vec<GpuVisBufInstance> = Vec::new();
+        let mut counts = TesseraVisBufSceneCounts::default();
+
+        for item in items {
+            if item.vertices.is_empty() || item.indices.len() < 3 {
+                continue;
+            }
+            let instance_id = instances.len() as u32;
+            instances.push(GpuVisBufInstance {
+                model: item.model_matrix.to_cols_array_2d(),
+                albedo_roughness: [
+                    item.albedo_color[0],
+                    item.albedo_color[1],
+                    item.albedo_color[2],
+                    item.roughness.max(0.0),
+                ],
+                emissive_metallic: [
+                    item.emission[0],
+                    item.emission[1],
+                    item.emission[2],
+                    item.metallic,
+                ],
+                material_params: [0, MAT_DEFAULT, 0, 0],
+            });
+            counts.draw_items += 1;
+            counts.source_vertices += item.vertices.len();
+
+            let mut local_map: HashMap<u32, u8> = HashMap::new();
+            let mut local_verts: Vec<GpuVisBufVertex> = Vec::new();
+            let mut local_tris: Vec<[u8; 3]> = Vec::new();
+
+            // closure cannot capture `pool`/`work_items`/`counts` mutably while the loop also
+            // borrows them, so the flush is a small inline fn.
+            fn flush(
+                pool: &mut PackedClusterPool,
+                work_items: &mut Vec<GpuCompressedClusterWorkItem>,
+                counts: &mut TesseraVisBufSceneCounts,
+                instance_id: u32,
+                local_map: &mut HashMap<u32, u8>,
+                local_verts: &mut Vec<GpuVisBufVertex>,
+                local_tris: &mut Vec<[u8; 3]>,
+            ) -> Result<(), String> {
+                if local_tris.is_empty() {
+                    return Ok(());
+                }
+                let cluster = pool
+                    .push_cluster(
+                        local_verts,
+                        local_tris,
+                        ClusterEncodeOptions {
+                            profile: ClusterVertexProfile::Full12B,
+                            global_grid_snap: None,
+                        },
+                    )
+                    .map_err(|e| format!("push_cluster failed: {e:?}"))?;
+                work_items.push(
+                    GpuCompressedClusterWorkItem::new(instance_id, cluster as u32)
+                        .with_const_material(MAT_DEFAULT),
+                );
+                counts.clusters += 1;
+                counts.cluster_vertices += local_verts.len();
+                local_map.clear();
+                local_verts.clear();
+                local_tris.clear();
+                Ok(())
+            }
+
+            for tri in item.indices.chunks_exact(3) {
+                if tri.iter().any(|&i| (i as usize) >= item.vertices.len()) {
+                    // ignore malformed index triples instead of reading out of bounds
+                    continue;
+                }
+                let mut new_unique = 0usize;
+                for &vi in tri {
+                    if !local_map.contains_key(&vi) {
+                        new_unique += 1;
+                    }
+                }
+                if !local_tris.is_empty()
+                    && (local_tris.len() >= MAX_CODEC_CLUSTER_TRIS
+                        || local_verts.len() + new_unique > MAX_CODEC_CLUSTER_VERTS)
+                {
+                    flush(
+                        &mut pool,
+                        &mut work_items,
+                        &mut counts,
+                        instance_id,
+                        &mut local_map,
+                        &mut local_verts,
+                        &mut local_tris,
+                    )?;
+                }
+                let mut local_tri = [0u8; 3];
+                for (slot, &vi) in tri.iter().enumerate() {
+                    let local_index = if let Some(&existing) = local_map.get(&vi) {
+                        existing
+                    } else {
+                        let idx = local_verts.len();
+                        if idx >= MAX_CODEC_CLUSTER_VERTS {
+                            return Err(format!(
+                                "cluster vertex overflow while chunking draw item ({idx} vertices)"
+                            ));
+                        }
+                        let v = &item.vertices[vi as usize];
+                        local_verts.push(GpuVisBufVertex::new(v.position, v.normal, v.uv));
+                        local_map.insert(vi, idx as u8);
+                        idx as u8
+                    };
+                    local_tri[slot] = local_index;
+                }
+                local_tris.push(local_tri);
+                counts.triangles += 1;
+            }
+            flush(
+                &mut pool,
+                &mut work_items,
+                &mut counts,
+                instance_id,
+                &mut local_map,
+                &mut local_verts,
+                &mut local_tris,
+            )?;
+        }
+
+        counts.instances = instances.len();
+        if work_items.is_empty() {
+            return Err("Tessera VisBuf view: the viewport scene has no drawable geometry".into());
+        }
+        if work_items.len() > MAX_COMPRESSED_WORK_ITEMS {
+            return Err(format!(
+                "Tessera VisBuf view: {} compressed work items exceed MAX_COMPRESSED_WORK_ITEMS ({MAX_COMPRESSED_WORK_ITEMS})",
+                work_items.len()
+            ));
+        }
+        Ok(Self {
+            pool,
+            work_items,
+            instances,
+            counts,
+        })
+    }
+}
+
+/// Digest of the editor viewport draw-item list + viewport size, used to decide when the
+/// persistent `HardwareCompressedVisBufRenderer` must be rebuilt.
+///
+/// This hashes only CPU-side scene data that is already resident in
+/// `UnifiedRenderFrameInput::draw_items`; it is not a GPU readback.
+pub fn scene_digest(draw_items: &[HardwareDrawItem3D], width: u32, height: u32) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    width.hash(&mut h);
+    height.hash(&mut h);
+    draw_items.len().hash(&mut h);
+    for item in draw_items {
+        item.vertices.len().hash(&mut h);
+        item.indices.len().hash(&mut h);
+        for v in &item.vertices {
+            for c in v.position {
+                c.to_bits().hash(&mut h);
+            }
+            for c in v.normal {
+                c.to_bits().hash(&mut h);
+            }
+            for c in v.uv {
+                c.to_bits().hash(&mut h);
+            }
+        }
+        for i in &item.indices {
+            i.hash(&mut h);
+        }
+        for c in item.model_matrix.to_cols_array() {
+            c.to_bits().hash(&mut h);
+        }
+        for c in item.albedo_color {
+            c.to_bits().hash(&mut h);
+        }
+        item.roughness.to_bits().hash(&mut h);
+        item.metallic.to_bits().hash(&mut h);
+        for c in item.emission {
+            c.to_bits().hash(&mut h);
+        }
+    }
+    h.finish().max(1)
+}
+
+/// Persistent editor-view owner: one `HardwareCompressedVisBufRenderer` + the editor's
+/// `ZeroCopyViewportBridge` target texture for the current scene/size.
+pub struct TesseraVisBufViewState {
+    pub width: u32,
+    pub height: u32,
+    /// [`scene_digest`] of the scene/size this renderer was built for.
+    pub scene_digest: u64,
+    pub counts: TesseraVisBufSceneCounts,
+    renderer: HardwareCompressedVisBufRenderer,
+    bridge: ZeroCopyViewportBridge,
+    /// Frames submitted through [`Self::render_frame`] since construction.
+    pub frames_rendered: u64,
+    /// Copy of the composed bridge texture made after the draw submission so the editor's egui
+    /// `TextureHandle` can show it (the existing editor presentation route; NOT the draw path).
+    pub presentation_readbacks: u64,
+    /// Last frame's composed RGBA8 (row 0 = top), i.e. what the editor view texture shows.
+    pub last_frame_rgba: Vec<u8>,
+    pub last_dispatch: HardwareCompressedVisBufDispatchCounts,
+    pub last_submit_ms: f64,
+    /// Adapter name the renderer was built with (`None` when no adapter info is available).
+    pub adapter_name: String,
+}
+
+impl TesseraVisBufViewState {
+    /// Build the persistent renderer for `scene` at `width` × `height` (width must be a multiple
+    /// of 64: the visbuf GPU texture copy is 256-byte row aligned).
+    pub fn new(
+        device: &WgpuRenderDevice,
+        scene: &TesseraVisBufScene,
+        width: u32,
+        height: u32,
+        scene_digest: u64,
+    ) -> Result<Self, String> {
+        let (Some(wgpu_device), Some(_queue)) = (device.device(), device.queue()) else {
+            return Err("Tessera VisBuf view: no live wgpu device/queue".into());
+        };
+        let renderer = HardwareCompressedVisBufRenderer::new(
+            wgpu_device,
+            width,
+            height,
+            &scene.pool,
+            &scene.work_items,
+            &scene.instances,
+        )
+        .map_err(|e| format!("HardwareCompressedVisBufRenderer::new failed: {e:?}"))?;
+        // The editor's existing GPU viewport texture type; the same view the Wave C slice said
+        // should be passed to `render_and_composite`.
+        let mut bridge = ZeroCopyViewportBridge::new();
+        bridge.ensure_target(wgpu_device, width, height);
+        let adapter_name = device
+            .adapter()
+            .map(|a| a.get_info().name)
+            .unwrap_or_else(|| "unknown adapter".into());
+        let last_dispatch = renderer.dispatch_counts();
+        Ok(Self {
+            width,
+            height,
+            scene_digest,
+            counts: scene.counts,
+            renderer,
+            bridge,
+            frames_rendered: 0,
+            presentation_readbacks: 0,
+            last_frame_rgba: Vec::new(),
+            last_dispatch,
+            last_submit_ms: 0.0,
+            adapter_name,
+        })
+    }
+
+    /// The GPU-resident composed view texture (editor `ZeroCopyViewportBridge` target).
+    #[must_use]
+    pub fn composite_texture(&self) -> Option<&wgpu::Texture> {
+        self.bridge.texture()
+    }
+
+    /// Actual dispatch/draw counts of the last `render_frame` (from the renderer's fixed scene
+    /// and viewport size).
+    #[must_use]
+    pub fn dispatch_counts(&self) -> HardwareCompressedVisBufDispatchCounts {
+        self.renderer.dispatch_counts()
+    }
+
+    /// Compressed-vs-uncompressed geometry accounting of the scene uploaded at construction.
+    #[must_use]
+    pub fn vram_stats(&self) -> &foreplay_render::nanite_compressed_visbuf::CompressedVisBufVramStats {
+        self.renderer.vram_stats()
+    }
+
+    fn shade_config(
+        camera_pos: Vec3,
+        time_sec: f32,
+        lights: &[ClusteredLight3D],
+    ) -> CompressedVisBufShadeConfig {
+        let mut cfg = CompressedVisBufShadeConfig {
+            camera_pos,
+            time_sec,
+            exposure: TESSERA_VISBUF_EXPOSURE,
+            ..Default::default()
+        };
+        if let Some(light) = lights
+            .iter()
+            .find(|l| matches!(l.light_type, HardwareLightType::Directional))
+        {
+            // `ClusteredLight3D::direction` is the direction the light travels; the visbuf shade
+            // config wants the direction *toward* the sun.
+            let toward_sun = -Vec3::from_array(light.direction);
+            if toward_sun.length_squared() > 1e-12 {
+                cfg.sun_dir = toward_sun.normalize();
+            }
+            cfg.sun_color = Vec3::from_array(light.color);
+            cfg.sun_intensity = light.energy.max(0.0);
+        }
+        cfg
+    }
+
+    /// One steady-state editor view frame: `render_and_composite` into the bridge target, then
+    /// the explicitly separate presentation copy for the egui `TextureHandle`.
+    pub fn render_frame(
+        &mut self,
+        device: &WgpuRenderDevice,
+        view_proj: Mat4,
+        camera_pos: Vec3,
+        time_sec: f32,
+        lights: &[ClusteredLight3D],
+    ) -> Result<(), String> {
+        let (Some(wgpu_device), Some(queue)) = (device.device(), device.queue()) else {
+            return Err("Tessera VisBuf view: no live wgpu device/queue".into());
+        };
+        let target_view = self
+            .bridge
+            .texture_view()
+            .ok_or("Tessera VisBuf view: bridge target not allocated")?;
+        let raster_config = SwRasterConfig {
+            max_sw_raster_extent_px: TESSERA_VISBUF_MAX_SW_RASTER_EXTENT_PX,
+            ..SwRasterConfig::default()
+        };
+        let shade_config = Self::shade_config(camera_pos, time_sec, lights);
+        let started = std::time::Instant::now();
+        self.renderer.render_and_composite(
+            wgpu_device,
+            queue,
+            target_view,
+            view_proj,
+            &raster_config,
+            &shade_config,
+            &[],
+        );
+        self.last_submit_ms = started.elapsed().as_secs_f64() * 1000.0;
+
+        // ---- presentation copy (NOT the draw path) --------------------------------
+        // egui's TextureHandle needs bytes on the CPU; this is the editor's existing display
+        // route for every viewport mode. It runs after `render_and_composite` submitted, and
+        // is counted separately from the draw path (which has no staging/map_async at all).
+        let texture = self
+            .bridge
+            .texture()
+            .ok_or("Tessera VisBuf view: bridge target texture missing")?;
+        let rgba = read_texture_rgba8(wgpu_device, queue, texture, self.width, self.height)?;
+        self.last_frame_rgba = rgba;
+        self.presentation_readbacks += 1;
+        self.frames_rendered += 1;
+        self.last_dispatch = self.renderer.dispatch_counts();
+        Ok(())
+    }
+
+    /// **Verification-only** CPU snapshot (depth/payload/routing counters) of the last draw.
+    /// Never called from the view-mode draw path; used only by the receipt binary.
+    pub fn verification_snapshot(
+        &self,
+        device: &WgpuRenderDevice,
+    ) -> Result<CompressedVisBufFrameOutput, String> {
+        let (Some(wgpu_device), Some(queue)) = (device.device(), device.queue()) else {
+            return Err("Tessera VisBuf view: no live wgpu device/queue".into());
+        };
+        self.renderer
+            .read_back_frame(wgpu_device, queue)
+            .map_err(|e| format!("HardwareCompressedVisBufRenderer::read_back_frame failed: {e:?}"))
+    }
+}
+
+/// Read the composed `Rgba8Unorm` target back for the editor's egui texture upload.
+///
+/// `width * 4` is a multiple of `COPY_BYTES_PER_ROW_ALIGNMENT` because the view enforces a
+/// multiple-of-64 width, so no row padding is needed.
+fn read_texture_rgba8(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
+    let bytes_per_row = width * 4;
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("tessera_editor_view_presentation_staging"),
+        size: u64::from(bytes_per_row) * u64::from(height),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("tessera_editor_view_presentation_readback"),
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &staging,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bytes_per_row),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(Some(encoder.finish()));
+    let slice = staging.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|e| format!("Tessera VisBuf presentation copy poll failed: {e:?}"))?;
+    rx.recv()
+        .map_err(|e| format!("Tessera VisBuf presentation copy map channel closed: {e}"))?
+        .map_err(|e| format!("Tessera VisBuf presentation copy map failed: {e:?}"))?;
+    let data = slice
+        .get_mapped_range()
+        .map_err(|e| format!("Tessera VisBuf presentation copy mapped range failed: {e:?}"))?
+        .to_vec();
+    staging.unmap();
+    Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foreplay_render::PerspectiveCamera3D;
+
+    fn cube_item(translation: Vec3) -> HardwareDrawItem3D {
+        HardwareDrawItem3D::new_cube(
+            1.6,
+            Mat4::from_translation(translation),
+            [0.62, 0.52, 0.40, 1.0],
+            0.72,
+            0.0,
+        )
+    }
+
+    fn hardware_device_or_skip() -> Option<WgpuRenderDevice> {
+        let device = WgpuRenderDevice::new_or_fallback();
+        let info = device.adapter()?.get_info();
+        if info.device_type == wgpu::DeviceType::Cpu {
+            eprintln!("skipping: only a CPU wgpu adapter is available");
+            return None;
+        }
+        Some(device)
+    }
+
+    #[test]
+    fn draws_items_are_chunked_into_bounded_clusters_bound_to_instances() {
+        let items = vec![cube_item(Vec3::ZERO), cube_item(Vec3::new(3.0, 0.0, 0.0))];
+        let scene = TesseraVisBufScene::from_draw_items(&items).expect("scene builds");
+        assert_eq!(scene.counts.draw_items, 2);
+        assert_eq!(scene.counts.instances, 2);
+        assert_eq!(scene.instances.len(), 2);
+        assert_eq!(scene.counts.source_vertices, items[0].vertices.len() * 2);
+        assert_eq!(scene.counts.triangles, items[0].indices.len() / 3 * 2);
+        assert!(scene.counts.clusters >= 1);
+        assert_eq!(scene.counts.clusters, scene.work_items.len());
+        assert_eq!(scene.pool.headers.len(), scene.counts.clusters);
+        assert_eq!(
+            scene.instances[1].model,
+            Mat4::from_translation(Vec3::new(3.0, 0.0, 0.0)).to_cols_array_2d()
+        );
+        // Every work item references a valid instance and a valid pool cluster.
+        for item in &scene.work_items {
+            assert!(item.cluster_id < scene.pool.headers.len() as u32);
+            assert!(item.instance_id < scene.instances.len() as u32);
+        }
+        assert!(
+            scene
+                .pool
+                .headers
+                .iter()
+                .all(|h| h.triangle_count() as usize <= MAX_CODEC_CLUSTER_TRIS)
+        );
+    }
+
+    #[test]
+    fn empty_or_off_cap_scenes_fail_closed_instead_of_dropping_geometry() {
+        let empty_draw_items: Vec<HardwareDrawItem3D> = Vec::new();
+        assert!(TesseraVisBufScene::from_draw_items(&empty_draw_items).is_err());
+
+        let mut zero_index_item = cube_item(Vec3::ZERO);
+        zero_index_item.indices.clear();
+        assert!(TesseraVisBufScene::from_draw_items(&[zero_index_item]).is_err());
+
+        // 2048 work items × one cube (12 tris) exceeds the cap only in aggregate; build enough
+        // separate items that the work-item count (not the triangle count) trips the cap.
+        let mut many = Vec::new();
+        for i in 0..(MAX_COMPRESSED_WORK_ITEMS + 8) {
+            let mut item = cube_item(Vec3::new(i as f32, 0.0, 0.0));
+            // keep only one triangle per item so each becomes exactly one cluster
+            item.indices.truncate(3);
+            many.push(item);
+        }
+        let err = TesseraVisBufScene::from_draw_items(&many)
+            .err()
+            .expect("over-cap scene must be rejected");
+        assert!(err.contains("MAX_COMPRESSED_WORK_ITEMS"), "{err}");
+    }
+
+    #[test]
+    fn view_state_is_persistent_and_dispatches_the_compressed_visbuf_path() {
+        let Some(device) = hardware_device_or_skip() else {
+            return;
+        };
+        let item = cube_item(Vec3::ZERO);
+        let scene = TesseraVisBufScene::from_draw_items(std::slice::from_ref(&item)).unwrap();
+        let digest = scene_digest(std::slice::from_ref(&item), 256, 192);
+        let mut state = TesseraVisBufViewState::new(&device, &scene, 256, 192, digest).unwrap();
+
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 0.6, 4.0), 55.0, 256.0 / 192.0);
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        let vp = cam.view_projection_matrix();
+        for frame in 0..3 {
+            state
+                .render_frame(&device, vp, cam.position, frame as f32 / 60.0, &[])
+                .expect("steady-state render frame");
+            assert_eq!(state.frames_rendered, frame + 1);
+            assert_eq!(state.presentation_readbacks, frame + 1);
+            assert_eq!(state.last_frame_rgba.len(), 256 * 192 * 4);
+        }
+
+        // The same persistent renderer served all three frames (no rebuild in this object).
+        let d = state.dispatch_counts();
+        assert_eq!(d.raster_workgroups, [scene.counts.clusters as u32, 1, 1]);
+        assert_eq!(d.finalize_workgroups, [1, 1, 1]);
+        assert_eq!(d.clear_workgroups, [(256 * 192usize).div_ceil(64) as u32, 1, 1]);
+        assert_eq!(d.shade_workgroups, [256u32.div_ceil(8), 192u32.div_ceil(8), 1]);
+        assert_eq!((d.composite_vertices, d.composite_instances), (3, 1));
+
+        // `render()` has no staging/map_async; only the presentation copy does. The composed
+        // frame must carry non-background pixels (a black frame would mean nothing was drawn).
+        let nonzero_pixels = state
+            .last_frame_rgba
+            .chunks_exact(4)
+            .filter(|px| px[0] != 0 || px[1] != 0 || px[2] != 0)
+            .count();
+        assert!(nonzero_pixels > 0, "Tessera visbuf view frame was empty");
+
+        // Verification-only snapshot of the same last frame (not part of the draw path).
+        let snapshot = state.verification_snapshot(&device).unwrap();
+        assert!(snapshot.covered_pixel_count() > 0);
+        assert_eq!(
+            snapshot.routing_counters.sw_triangles_count as usize,
+            scene.counts.triangles
+        );
+        assert_eq!(
+            snapshot.routing_counters.sw_clusters_count as usize,
+            scene.counts.clusters
+        );
+    }
+}

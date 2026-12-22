@@ -66,7 +66,9 @@ class LedgerValidatorTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertGreaterEqual(summary["claims"], 20)
         self.assertLessEqual(summary["claims"], 50)
-        self.assertEqual(summary["status_counts"].get("verified", 0), 0)
+        # Wave C refresh: proof-scoped verified claims exist (REA-E-0040/0043/0045)
+        # and each must satisfy the validator's hardware-gate rules above.
+        self.assertGreaterEqual(summary["status_counts"].get("verified", 0), 1)
         self.assertGreater(summary["unknowns_open"], 0)
 
     def test_missing_source_path_fails(self) -> None:

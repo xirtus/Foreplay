@@ -1890,8 +1890,10 @@ dependencies = [
  "foreplay-threejs",
  "gltf",
  "image",
+ "pollster",
  "serde",
  "serde_json",
+ "sha2",
  "super-persona",
 ]
 

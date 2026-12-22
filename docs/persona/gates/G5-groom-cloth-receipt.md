@@ -71,3 +71,12 @@ record silhouette continuity across LOD transitions.
 No heavy cloth/groom fixtures or renders were re-run; evidence is from existing
 checked-in UE C++ probe findings, docs, receipts and code reads (heavy probes
 are ignored/fixture-gated). No G5 candidate; no G6.
+
+**Round 41 note (uncommitted, not re-audited):** bounded hair-only silhouette
+check added in `crates/foreplay-editor/src/hair_lod_continuity.rs` using the
+existing pinned round-24 LOD0/LOD1 512² front captures: hair masks 35,362 vs
+35,260; intersection 34,886; union 35,736; symmetric difference 850; IoU
+0.976214; bbox [96,49,410,431] → [96,49,409,431]. Still **G5-4 FAIL**: only
+one fixed front pose, hair only (no cloth), no intersection/tolerance, no
+multi-pose or Player LOD continuity. See
+[research/g5-4-hair-lod-continuity.md](../research/g5-4-hair-lod-continuity.md).

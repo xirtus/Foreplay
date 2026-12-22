@@ -1584,7 +1584,12 @@ mod tests {
             d += draws0[2].0[i] - (sk.source_positions[i] - *offset);
         }
         d /= sk.source_positions.len() as f32;
-        let capture_rest: Vec<Vec3> = sk.source_positions.iter().map(|p| *p + d).collect();
+        let capture_rest: Vec<Vec3> = if let Some(path) = std::env::var_os("G13_REST_CAPTURE_FRAME")
+        {
+            read_player_draws(std::path::Path::new(&path))[2].0.clone()
+        } else {
+            sk.source_positions.iter().map(|p| *p + d).collect()
+        };
         let mut topology = ClothSimTopology::load_tina_top_from_manifest(
             &tina_manifest_path(),
             &tina_data_path(),
@@ -1597,12 +1602,30 @@ mod tests {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(default)
         };
+        let seam_before = topology
+            .seam_residuals
+            .iter()
+            .map(|r| r.length())
+            .fold(0.0_f32, f32::max);
         let seam_scale = env_f32("G13_SEAM_SCALE", 1.0);
         if seam_scale != 1.0 {
             for residual in &mut topology.seam_residuals {
                 *residual *= seam_scale;
             }
             eprintln!("seam residual scale {seam_scale}");
+        }
+        if std::env::var_os("G13_SEAM_DIAG").is_some() {
+            let after = topology
+                .seam_residuals
+                .iter()
+                .map(|r| r.length())
+                .fold(0.0_f32, f32::max);
+            eprintln!(
+                "SEAM max residual before {:.3} mm after {:.3} mm (scale {})",
+                seam_before * 1000.0,
+                after * 1000.0,
+                seam_scale
+            );
         }
         let mut config = ClothSimConfig::default();
         config.substeps = env_f32("G13_SUBSTEPS", config.substeps as f32) as u32;

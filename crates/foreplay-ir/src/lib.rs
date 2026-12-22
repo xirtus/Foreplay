@@ -5,6 +5,7 @@
 //! borrow-safe data model.
 
 pub mod catalog;
+pub mod continuum_recipe;
 pub mod curves_noise;
 pub mod flora_patch;
 pub mod flora_recipe;
@@ -15,6 +16,7 @@ pub mod road;
 pub mod rock_recipe;
 pub mod rock_finish;
 pub mod shore_recipe;
+pub mod tessera_recipe;
 pub mod terrain_recipe;
 pub mod trim_mip_tail;
 pub mod trim_sheet;
@@ -37,6 +39,22 @@ pub use curves_noise::{
 };
 pub use fscn::FscnParseError;
 pub use project::{InputBinding, InputMapIr, ProjectSettingsIr};
+pub use continuum_recipe::{
+    AUTHORED_EFFECT_SCHEMA, CONTINUUM_CANONICAL_SOURCE_REVISION, CONTINUUM_PROOF_SOURCE_REVISION,
+    CONTINUUM_RECIPE_FORMAT_VERSION, CONTINUUM_RECIPE_KIND, CONTINUUM_RECIPE_SCHEMA,
+    ContinuumBudget, ContinuumBudgetTier, ContinuumCapability, ContinuumEmitterConfigValues,
+    ContinuumEmitterRecipe, ContinuumEmitterShape, ContinuumFallback, ContinuumForces,
+    ContinuumLengthUnit, ContinuumRecipe, ContinuumRecipeError, ContinuumRibbonRecipe,
+    ContinuumTimeUnit, ContinuumUnits,
+};
+pub use tessera_recipe::{
+    TESSERA_CANONICAL_SOURCE_REVISION, TESSERA_GEOMETRY_RECIPE_FORMAT_VERSION,
+    TESSERA_GEOMETRY_RECIPE_KIND, TESSERA_GEOMETRY_RECIPE_SCHEMA, TesseraCapability,
+    TesseraClusterBuildConfig, TesseraEncodeConfig, TesseraFallback, TesseraGeometryBudget,
+    TesseraGeometryRecipe, TesseraLengthUnit, TesseraLodConfig, TesseraRecipeError,
+    TesseraScreenUnit, TesseraSourceGeometry, TesseraUnits, TesseraVertexProfile,
+    TesseraVramBudget,
+};
 pub use trim_sheet::{
     MAX_TRIM_SHEET_REGIONS, TRIM_SHEET_DENSITY_TOLERANCE, TRIM_SHEET_FORMAT_VERSION,
     TexelDensity, TexelDensityContract, TexelDensityException, TexelDensitySummary,

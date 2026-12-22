@@ -1,0 +1,403 @@
+warning: unused import: `compute_linear_hdr_metrics`
+  --> crates/foreplay-render/src/rays_house/denoiser.rs:36:45
+   |
+36 |     ReferencePathTracer, ReferencePtConfig, compute_linear_hdr_metrics,
+   |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `frame_count` is never used
+   --> crates/foreplay-player/src/portable_persona/cloth_playback.rs:105:12
+    |
+ 35 | impl ClothPlayback {
+    | ------------------ method in this implementation
+...
+105 |     pub fn frame_count(&self) -> usize {
+    |            ^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
+  --> crates/foreplay-player/src/character_motion.rs:42:1
+   |
+42 | / pub struct MotionRig {
+43 | |     pub names: Vec<String>,
+44 | |     pub parents: Vec<i32>,
+45 | |     pub inv_binds: Vec<Mat4>,
+46 | | }
+   | |_^
+   |
+   = note: requested on the command line with `-W missing-debug-implementations`
+
+warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
+   --> crates/foreplay-player/src/character_motion.rs:221:1
+    |
+221 | / pub struct CharacterHyperMotion {
+222 | |     idle: Clip,
+223 | |     walk: Clip,
+224 | | }
+    | |_^
+
+warning: multiple associated items are never used
+   --> crates/foreplay-player/src/bin/fernbank_island/rocky_shore_sim.rs:247:19
+    |
+134 | impl ShoreSim {
+    | ------------- associated items in this implementation
+...
+247 |     pub(super) fn new_with_micro_swash(rocks: &[RockWaterMesh<'_>]) -> Result<Self, String> {
+    |                   ^^^^^^^^^^^^^^^^^^^^
+...
+258 |     pub(super) fn enable_micro_swash(&mut self) -> Result<(), String> {
+    |                   ^^^^^^^^^^^^^^^^^^
+...
+273 |     pub(super) fn band_enabled(&self) -> bool {
+    |                   ^^^^^^^^^^^^
+...
+278 |     pub(super) fn band_receipt(&self) -> Option<BandReceipt> {
+    |                   ^^^^^^^^^^^^
+...
+283 |     pub(super) fn band_ledger(&self) -> Option<BandLedger> {
+    |                   ^^^^^^^^^^^
+...
+288 |     pub(super) fn band_rect_xz(&self) -> Option<[f32; 4]> {
+    |                   ^^^^^^^^^^^^
+...
+294 |     pub(super) fn micro_band(&self) -> Option<&ShoreBand> {
+    |                   ^^^^^^^^^^
+...
+300 |     pub(super) fn band_sample_at(&self, x: f32, z: f32) -> Option<BandSample> {
+    |                   ^^^^^^^^^^^^^^
+...
+307 |     pub(super) fn band_surface_at(&self, x: f32, z: f32) -> Option<f32> {
+    |                   ^^^^^^^^^^^^^^^
+...
+312 |     pub(super) fn band_water_depth_at(&self, x: f32, z: f32) -> Option<f32> {
+    |                   ^^^^^^^^^^^^^^^^^^^
+...
+317 |     pub(super) fn band_breaking_at(&self, x: f32, z: f32) -> Option<f32> {
+    |                   ^^^^^^^^^^^^^^^^
+...
+322 |     pub(super) fn band_front_at(&self, x: f32, z: f32) -> Option<f32> {
+    |                   ^^^^^^^^^^^^^
+...
+327 |     pub(super) fn band_flow_at(&self, x: f32, z: f32) -> Option<[f32; 2]> {
+    |                   ^^^^^^^^^^^^
+...
+334 |     pub(super) fn rendered_breaking(&self, x: f32, z: f32) -> f32 {
+    |                   ^^^^^^^^^^^^^^^^^
+...
+340 |     pub(super) fn total_volume_m3(&self) -> f64 {
+    |                   ^^^^^^^^^^^^^^^
+...
+350 |     pub(super) fn total_volume_error_m3(&self) -> f64 {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+...
+389 |     pub(super) fn film_at(&self, x: f32, z: f32) -> f32 {
+    |                   ^^^^^^^
+...
+394 |     pub(super) fn pore_at(&self, x: f32, z: f32) -> f32 {
+    |                   ^^^^^^^
+...
+410 |     pub(super) fn strand_foam_at(&self, column: usize, row: usize) -> f32 {
+    |                   ^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `SURF_COVE_BAND_RECT_XZ` is never used
+  --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:53:11
+   |
+53 | pub const SURF_COVE_BAND_RECT_XZ: [f32; 4] = [-12.0, -9.6, 12.0, 2.4];
+   |           ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SURF_COVE_BAND_CELL_M` is never used
+  --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:55:11
+   |
+55 | pub const SURF_COVE_BAND_CELL_M: f32 = 0.15;
+   |           ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `MIN_BAND_CELL_M` is never used
+  --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:57:11
+   |
+57 | pub const MIN_BAND_CELL_M: f32 = 0.10;
+   |           ^^^^^^^^^^^^^^^
+
+warning: constant `MAX_BAND_CELL_M` is never used
+  --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:59:11
+   |
+59 | pub const MAX_BAND_CELL_M: f32 = 0.20;
+   |           ^^^^^^^^^^^^^^^
+
+warning: constant `MAX_BAND_CELLS` is never used
+  --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:61:11
+   |
+61 | pub const MAX_BAND_CELLS: usize = 250_000;
+   |           ^^^^^^^^^^^^^^
+
+warning: struct `ShoreBandSnapshot` is never constructed
+   --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:136:12
+    |
+136 | pub struct ShoreBandSnapshot {
+    |            ^^^^^^^^^^^^^^^^^
+
+warning: fields `band` and `parent` are never read
+   --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:208:5
+    |
+207 | struct BoundaryLink {
+    |        ------------ fields in this struct
+208 |     band: u32,
+    |     ^^^^
+209 |     parent: u32,
+    |     ^^^^^^
+    |
+    = note: `BoundaryLink` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: field `boundary_links` is never read
+   --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:216:5
+    |
+213 | struct BandTopology {
+    |        ------------ field in this struct
+...
+216 |     boundary_links: Vec<BoundaryLink>,
+    |     ^^^^^^^^^^^^^^
+    |
+    = note: `BandTopology` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: multiple associated items are never used
+    --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:251:12
+     |
+ 242 | impl ShoreBand {
+     | -------------- associated items in this implementation
+...
+ 251 |     pub fn new(
+     |            ^^^
+...
+ 263 |     pub fn new_with_bed(
+     |            ^^^^^^^^^^^^
+...
+ 272 |     fn build(
+     |        ^^^^^
+...
+ 863 |     pub fn surface_height_at(&self, x: f32, z: f32) -> Option<f32> {
+     |            ^^^^^^^^^^^^^^^^^
+...
+ 869 |     pub fn water_depth_at(&self, x: f32, z: f32) -> Option<f32> {
+     |            ^^^^^^^^^^^^^^
+...
+ 875 |     pub fn breaking_at(&self, x: f32, z: f32) -> Option<f32> {
+     |            ^^^^^^^^^^^
+...
+ 881 |     pub fn front_at(&self, x: f32, z: f32) -> Option<f32> {
+     |            ^^^^^^^^
+...
+ 887 |     pub fn flow_at(&self, x: f32, z: f32) -> Option<[f32; 2]> {
+     |            ^^^^^^^
+...
+ 892 |     pub fn rect_xz(&self) -> [f32; 4] {
+     |            ^^^^^^^
+...
+ 896 |     pub fn cell_size(&self) -> f32 {
+     |            ^^^^^^^^^
+...
+ 900 |     pub fn width(&self) -> usize {
+     |            ^^^^^
+...
+ 904 |     pub fn height(&self) -> usize {
+     |            ^^^^^^
+...
+ 908 |     pub fn tick(&self) -> u32 {
+     |            ^^^^
+...
+ 917 |     pub fn ledger(&self) -> BandLedger {
+     |            ^^^^^^
+...
+ 921 |     pub fn last_receipt(&self) -> BandReceipt {
+     |            ^^^^^^^^^^^^
+...
+ 925 |     pub fn grid(&self) -> &ShallowWaterGrid {
+     |            ^^^^
+...
+ 931 |     pub fn breaking_field(&self) -> &[f32] {
+     |            ^^^^^^^^^^^^^^
+...
+ 936 |     pub fn front_field(&self) -> &[f32] {
+     |            ^^^^^^^^^^^
+...
+ 942 |     pub fn state_hash(&self) -> u64 {
+     |            ^^^^^^^^^^
+...
+ 978 |     pub fn snapshot(&self) -> ShoreBandSnapshot {
+     |            ^^^^^^^^
+...
+1001 |     pub fn restore(snapshot: ShoreBandSnapshot) -> Result<Self, String> {
+     |            ^^^^^^^
+
+warning: function `validate_geometry` is never used
+    --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:1103:4
+     |
+1103 | fn validate_geometry(
+     |    ^^^^^^^^^^^^^^^^^
+
+warning: function `build_topology` is never used
+    --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:1172:4
+     |
+1172 | fn build_topology(
+     |    ^^^^^^^^^^^^^^
+
+warning: function `copy_parent_obstacles` is never used
+    --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:1294:4
+     |
+1294 | fn copy_parent_obstacles(grid: &mut ShallowWaterGrid, parent: &ShallowWaterGrid) {
+     |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `Hasher` is never constructed
+    --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:1335:8
+     |
+1335 | struct Hasher(u64);
+     |        ^^^^^^
+
+warning: multiple associated items are never used
+    --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:1338:8
+     |
+1337 | impl Hasher {
+     | ----------- associated items in this implementation
+1338 |     fn new() -> Self {
+     |        ^^^
+...
+1341 |     fn u64(&mut self, value: u64) {
+     |        ^^^
+...
+1347 |     fn u32(&mut self, value: u32) {
+     |        ^^^
+...
+1350 |     fn usize(&mut self, value: usize) {
+     |        ^^^^^
+...
+1353 |     fn bool(&mut self, value: bool) {
+     |        ^^^^
+...
+1356 |     fn f32(&mut self, value: f32) {
+     |        ^^^
+...
+1359 |     fn f64(&mut self, value: f64) {
+     |        ^^^
+...
+1362 |     fn finish(self) -> u64 {
+     |        ^^^^^^
+
+warning: function `hash_geometry` is never used
+    --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:1367:4
+     |
+1367 | fn hash_geometry(hasher: &mut Hasher, rect_xz: [f32; 4], cell_size: f32) {
+     |    ^^^^^^^^^^^^^
+
+warning: function `hash_grid` is never used
+    --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:1374:4
+     |
+1374 | fn hash_grid(hasher: &mut Hasher, grid: &ShallowWaterGrid) {
+     |    ^^^^^^^^^
+
+warning: function `hash_ledger` is never used
+    --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:1421:4
+     |
+1421 | fn hash_ledger(hasher: &mut Hasher, ledger: &BandLedger) {
+     |    ^^^^^^^^^^^
+
+warning: multiple methods are never used
+    --> crates/foreplay-player/src/bin/fernbank_island/shore_bed.rs:257:19
+     |
+ 179 | impl ShoreBed {
+     | ------------- methods in this implementation
+...
+ 257 |     pub(super) fn origin(&self) -> Vec2 {
+     |                   ^^^^^^
+...
+ 266 |     pub(super) fn delta(&self) -> &[f32] {
+     |                   ^^^^^
+...
+ 269 |     pub(super) fn packing(&self) -> &[f32] {
+     |                   ^^^^^^^
+...
+ 299 |     pub(super) fn rock_scour_eroded_m3(&self) -> f64 {
+     |                   ^^^^^^^^^^^^^^^^^^^^
+...
+ 303 |     pub(super) fn is_solid(&self) -> &[bool] {
+     |                   ^^^^^^^^
+...
+ 338 |     pub(super) fn sample_surface(&self, x: f32, z: f32) -> f32 {
+     |                   ^^^^^^^^^^^^^^
+...
+ 342 |     fn sample_base(&self, x: f32, z: f32) -> f32 {
+     |        ^^^^^^^^^^^
+...
+ 584 |     pub(super) fn is_bound(&self) -> bool {
+     |                   ^^^^^^^^
+...
+1188 |     pub(super) fn sync_grid_bed(&self, grid: &mut ShallowWaterGrid) {
+     |                   ^^^^^^^^^^^^^
+
+warning: methods `emitted` and `reset` are never used
+  --> crates/foreplay-player/src/bin/fernbank_island/shore_tracks.rs:93:19
+   |
+47 | impl TrackTrail {
+   | --------------- methods in this implementation
+...
+93 |     pub(super) fn emitted(&self) -> u32 {
+   |                   ^^^^^^^
+...
+97 |     pub(super) fn reset(&mut self) {
+   |                   ^^^^^
+
+warning: constant `WATERFALL_PULSE_SOURCE_BASE` is never used
+  --> crates/foreplay-player/src/bin/fernbank_island/waterfall.rs:15:18
+   |
+15 | pub(super) const WATERFALL_PULSE_SOURCE_BASE: u64 = 0x5746_5055_4C53_4500;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `WATERFALL_PULSE_MAX_DISCHARGE_M3S` is never used
+  --> crates/foreplay-player/src/bin/fernbank_island/waterfall.rs:17:18
+   |
+17 | pub(super) const WATERFALL_PULSE_MAX_DISCHARGE_M3S: f32 = 60.0;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `WATERFALL_PULSE_FILM_VOLUME_SHARE` is never used
+  --> crates/foreplay-player/src/bin/fernbank_island/waterfall.rs:19:18
+   |
+19 | pub(super) const WATERFALL_PULSE_FILM_VOLUME_SHARE: f32 = 0.5;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `WATERFALL_PULSE_FOAM_KG_PER_M3` is never used
+  --> crates/foreplay-player/src/bin/fernbank_island/waterfall.rs:21:18
+   |
+21 | pub(super) const WATERFALL_PULSE_FOAM_KG_PER_M3: f32 = 1.5;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ShorePulseGrid` is never constructed
+   --> crates/foreplay-player/src/bin/fernbank_island/waterfall.rs:131:19
+    |
+131 | pub(super) struct ShorePulseGrid {
+    |                   ^^^^^^^^^^^^^^
+
+warning: associated items `new`, `from_config`, `cell_for_world`, and `cell_area_m2` are never used
+   --> crates/foreplay-player/src/bin/fernbank_island/waterfall.rs:141:19
+    |
+138 | impl ShorePulseGrid {
+    | ------------------- associated items in this implementation
+...
+141 |     pub(super) fn new(
+    |                   ^^^
+...
+169 |     pub(super) fn from_config(config: &ShoreContactConfig) -> Option<Self> {
+    |                   ^^^^^^^^^^^
+...
+180 |     pub(super) fn cell_for_world(&self, x: f32, z: f32) -> Option<u32> {
+    |                   ^^^^^^^^^^^^^^
+...
+198 |     fn cell_area_m2(&self) -> f32 {
+    |        ^^^^^^^^^^^^
+
+warning: function `wetting_pulses` is never used
+   --> crates/foreplay-player/src/bin/fernbank_island/waterfall.rs:233:15
+    |
+233 | pub(super) fn wetting_pulses(
+    |               ^^^^^^^^^^^^^^
+
