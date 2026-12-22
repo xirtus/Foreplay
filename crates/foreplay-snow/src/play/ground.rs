@@ -45,7 +45,7 @@ impl<'a> SnowGround<'a> {
         let drag = 0.6
             * smooth(0.03, 0.16, f.depth(x, z))
             * (0.35 + 1.5 * self.sink(x, z))
-            * (1.0 + 0.6 * self.snow.props().wet);
+            * (1.0 + 0.6 * f.props_at(x, z).wet);
         let slope = Vec2::new(
             self.stand(x + 0.3, z) - self.stand(x - 0.3, z),
             self.stand(x, z + 0.3) - self.stand(x, z - 0.3),
