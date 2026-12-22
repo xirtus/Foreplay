@@ -126,3 +126,55 @@ foreplay-editor --lib hair_lod_continuity` was started (background
 compiling on the shared cargo lock — **not recorded as passing**. The numbers
 were independently computed from the same PNGs via an ffmpeg raw-RGBA probe
 (and match the round-24 neutral probe).
+
+---
+
+## Round 44 — second head-turn pose (frame 27, opposite yaw) + cloth gap
+
+Same existing bounded CLI path, same 512² front camera; files under
+`port_mounts/persona-mc-tina-hair-round43/`:
+
+- `lod0-subdiv2-pose27.png` sha `9db155ad…`
+- `lod1-subdiv1-pose27.png` sha `aff8ac33…`
+- `baseline-pose27.png` sha `a8338815…`
+- pose = TurnRig head frame 27 of 36 (sin(3π/2) → yaw −0.56 rad ≈ −32.1°,
+  roll −0.06 rad) — the opposite head turn from frame 9.
+- all three commands exit 0, `--strand-budget 68005`, `--hair-look subdiv=2|1`,
+  mode `groom:27`.
+
+| metric | LOD0 (subdiv 2) | LOD1 (subdiv 1) |
+| --- | ---: | ---: |
+| hair mask pixels | 22,642 | 22,531 |
+| bbox | [209,43,454,345] | [209,43,453,345] |
+| intersection | 22,348 | |
+| union | 22,825 | |
+| symmetric difference | 477 | |
+| **IoU** | **0.979102** | |
+| area ratio LOD1/LOD0 | 0.995098 (−0.49 %) | |
+| bbox shift | [0,0,−1,0] | |
+
+Pose27 groomless baseline vs neutral baseline = 116,980 changed RGB px;
+pose27 vs pose9 baseline = 143,209 changed px (distinct non-neutral pose).
+Test added: `hair_lod_continuity::tests::mc_tina_hair_lod0_vs_lod1_head_turn_frame27_silhouette_continuity`.
+
+**Pose sweep after round 44: three fixed poses (neutral, pose9 +yaw, pose27
+−yaw), two LODs each.** Still **no neck/shoulder/arm pose**: the only pose
+support in this source-intake preview is `TurnRig` (rotates the Head subtree);
+the authored GLB has "Persona forearm check" (lowerarm_l 35°) and "Persona
+neck check" (neck_01 15°) clips, but the preview path does not evaluate GLB
+clips — `groom:FRAME` only turns the head. Adding those would be new
+evaluator work, not a bounded capture.
+
+**Combined hair+cloth assembled:** not feasible from existing bounded paths.
+This source-intake preview states "Groom and outfit assembly requires separate
+bindings" and contains hair only; there is no assembled hair+cloth preview
+fixture/path in the repo. No hair/cloth-body intersection measurement or
+predeclared tolerance exists; synthetic cloth shoulder failure remains
+untouched. Still no three-quarter/profile LOD continuity, no Player LOD1
+continuity, no temporal pop threshold, no acceptance thresholds. G5-4 remains
+FAIL / not re-audited.
+
+**Test status:** `cargo test -p foreplay-editor --lib hair_lod_continuity`
+retried after the pose27 test was added but still blocked on the shared cargo
+lock at wrap (`Blocking waiting for file lock on build directory`); not
+recorded as passing. Metrics computed from the PNGs via ffmpeg raw-RGBA.

@@ -492,6 +492,52 @@ impl Default for ClusterBuildConfig {
     }
 }
 
+/// Build-time diagnostics for the parent/child DAG produced by [`ClusterDagBuilder`].
+///
+/// The builder makes the hierarchy **complete**: every cluster below the top LOD level has
+/// exactly one parent. When a group cannot be simplified by QEM (or is a spatial singleton), a
+/// per-child *pass-through parent* — the same triangles at the next LOD level with a slightly
+/// larger, strictly monotonic error — is emitted instead, so no interior node is left as a
+/// `ROOT_PARENT_ERROR` root that the LOD cut can never remove.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClusterDagBuildDiagnostics {
+    /// Multi-cluster groups that were offered to QEM simplification (including pair retries).
+    pub groups_attempted: u64,
+    /// Groups whose QEM simplification produced a parent cluster.
+    pub groups_simplified: u64,
+    /// Groups that failed as a whole and were retried as pairs.
+    pub pair_fallback_groups: u64,
+    /// Pairs that were successfully simplified after a group fallback.
+    pub pair_fallbacks_simplified: u64,
+    /// Parents emitted as an unchanged copy of one child (singleton / failed simplification).
+    pub pass_through_parents: u64,
+    /// Child -> parent links written (every non-root cluster has exactly one).
+    pub parent_links: u64,
+}
+
+/// Structural summary of a [`ClusteredMesh`] DAG.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClusterDagStats {
+    /// Total cluster nodes across all levels.
+    pub cluster_count: u32,
+    /// Child -> parent links (one per non-root cluster).
+    pub edge_count: u32,
+    /// Clusters with `parent_cluster == None` (the valid hierarchy roots).
+    pub root_count: u32,
+    /// Clusters with no children (the valid hierarchy leaves; must all be LOD0).
+    pub leaf_count: u32,
+    /// Nodes per LOD level.
+    pub nodes_by_lod: Vec<u32>,
+    /// Root nodes per LOD level (`parent_cluster == None`).
+    pub roots_by_lod: Vec<u32>,
+    /// Leaf nodes per LOD level.
+    pub leaves_by_lod: Vec<u32>,
+    /// Child -> parent links that leave a given LOD level.
+    pub parent_edges_by_lod: Vec<u32>,
+    /// Maximum number of children of any one parent.
+    pub max_children_per_parent: u32,
+}
+
 /// Clustered multi-LOD mesh ready for zero-copy upload to [`NaniteClusterCullerGpu`].
 #[derive(Clone, Debug, Default)]
 pub struct ClusteredMesh {
@@ -543,6 +589,180 @@ impl ClusteredMesh {
     #[must_use]
     pub fn to_gpu_clusters(&self) -> &[GpuClusterBounds] {
         &self.gpu_clusters
+    }
+
+    /// Collect per-level structural DAG statistics.
+    ///
+    /// `roots_by_lod` is the histogram of clusters with `parent_cluster == None`. A complete
+    /// hierarchy (see [`Self::validate_cluster_dag`]) has roots only at the top LOD level.
+    #[must_use]
+    pub fn cluster_dag_stats(&self) -> ClusterDagStats {
+        let levels = self.lod_count.max(1) as usize;
+        let mut nodes_by_lod = vec![0u32; levels];
+        let mut roots_by_lod = vec![0u32; levels];
+        let mut parent_edges_by_lod = vec![0u32; levels];
+        let mut child_counts = vec![0u32; self.clusters.len()];
+        let mut edge_count = 0u32;
+
+        for (i, c) in self.clusters.iter().enumerate() {
+            let l = (c.lod_level as usize).min(levels - 1);
+            nodes_by_lod[l] += 1;
+            match c.parent_cluster {
+                None => roots_by_lod[l] += 1,
+                Some(p) => {
+                    edge_count += 1;
+                    parent_edges_by_lod[l] += 1;
+                    if let Some(slot) = child_counts.get_mut(p as usize) {
+                        *slot += 1;
+                    }
+                    let _ = i;
+                }
+            }
+        }
+        let mut leaves_by_lod = vec![0u32; levels];
+        let mut leaf_count = 0u32;
+        for (i, c) in self.clusters.iter().enumerate() {
+            if child_counts[i] == 0 {
+                leaf_count += 1;
+                let l = (c.lod_level as usize).min(levels - 1);
+                leaves_by_lod[l] += 1;
+            }
+        }
+        let max_children_per_parent = child_counts.iter().copied().max().unwrap_or(0);
+        ClusterDagStats {
+            cluster_count: self.clusters.len() as u32,
+            edge_count,
+            root_count: roots_by_lod.iter().sum(),
+            leaf_count,
+            nodes_by_lod,
+            roots_by_lod,
+            leaves_by_lod,
+            parent_edges_by_lod,
+            max_children_per_parent,
+        }
+    }
+
+    /// Validate the structural parent/child invariants of this cluster DAG.
+    ///
+    /// Checks, for every node: the parent index is in range; the parent is exactly one LOD level
+    /// above its child; `child.parent_error == parent.self_error`; the parent's sphere encloses
+    /// the child's sphere (so projected parent error cannot be smaller); projected error is
+    /// monotone non-decreasing upward; only top-level nodes are roots and their `parent_error`
+    /// is [`ROOT_PARENT_ERROR`]; every non-root has a parent (no `ROOT_PARENT_ERROR` interior
+    /// nodes); leaves are exactly the LOD0 clusters; and the parent chain terminates.
+    ///
+    /// Returns the structural [`ClusterDagStats`] on success, or a description of the first
+    /// violation.
+    pub fn validate_cluster_dag(&self) -> Result<ClusterDagStats, String> {
+        let stats = self.cluster_dag_stats();
+        let n = self.clusters.len();
+        if n == 0 {
+            return Err("cluster DAG is empty".into());
+        }
+        if self.lod_count == 0 || self.lod_count as usize != self.lod_cluster_counts.len() {
+            return Err(format!(
+                "lod_count {} does not match lod_cluster_counts len {}",
+                self.lod_count,
+                self.lod_cluster_counts.len()
+            ));
+        }
+        let top = (self.lod_count - 1) as u32;
+        let mut child_counts = vec![0u32; n];
+        for (i, c) in self.clusters.iter().enumerate() {
+            if c.lod_level > top {
+                return Err(format!(
+                    "cluster {i} lod_level {} is above top level {top}",
+                    c.lod_level
+                ));
+            }
+            match c.parent_cluster {
+                None => {
+                    if c.lod_level != top {
+                        return Err(format!(
+                            "interior root: cluster {i} at LOD{} has no parent (top LOD is {top}); \
+                             its parent_error is ROOT_PARENT_ERROR so LOD culling can never remove it",
+                            c.lod_level
+                        ));
+                    }
+                    if c.parent_error.to_bits() != ROOT_PARENT_ERROR.to_bits() {
+                        return Err(format!(
+                            "top-level root {i} has parent_error {} != ROOT_PARENT_ERROR",
+                            c.parent_error
+                        ));
+                    }
+                }
+                Some(p) => {
+                    let p = p as usize;
+                    if p >= n {
+                        return Err(format!("cluster {i} parent {p} out of range ({n})"));
+                    }
+                    let parent = &self.clusters[p];
+                    child_counts[p] += 1;
+                    if parent.lod_level != c.lod_level + 1 {
+                        return Err(format!(
+                            "cluster {i} LOD{} has parent {p} at LOD{} (must be exactly one above)",
+                            c.lod_level, parent.lod_level
+                        ));
+                    }
+                    if c.parent_error.to_bits() != parent.self_error.to_bits() {
+                        return Err(format!(
+                            "cluster {i} parent_error {} != parent {p} self_error {}",
+                            c.parent_error, parent.self_error
+                        ));
+                    }
+                    if c.parent_error.to_bits() == ROOT_PARENT_ERROR.to_bits() {
+                        return Err(format!(
+                            "non-root cluster {i} carries ROOT_PARENT_ERROR"
+                        ));
+                    }
+                    if !(c.self_error <= parent.self_error) {
+                        return Err(format!(
+                            "cluster {i} self_error {} > parent {p} self_error {}",
+                            c.self_error, parent.self_error
+                        ));
+                    }
+                    let cc = Vec3::from_array(c.bounds_center);
+                    let pc = Vec3::from_array(c.parent_center);
+                    let dist = cc.distance(pc);
+                    if dist + c.bounds_radius > c.parent_radius + 1e-3 {
+                        return Err(format!(
+                            "child {i} sphere (center dist {dist} + r {}) is not enclosed by \
+                             parent {p} sphere radius {}",
+                            c.bounds_radius, c.parent_radius
+                        ));
+                    }
+                    if (pc - Vec3::from_array(parent.bounds_center)).length() > 1e-3
+                        || (c.parent_radius - parent.bounds_radius).abs() > 1e-3
+                    {
+                        return Err(format!(
+                            "child {i} parent sphere does not equal parent {p} bounds sphere"
+                        ));
+                    }
+                }
+            }
+            // Parent chain must terminate at a root.
+            let mut cur = Some(i);
+            let mut hops = 0usize;
+            while let Some(cid) = cur {
+                cur = self.clusters[cid].parent_cluster.map(|p| p as usize);
+                hops += 1;
+                if hops > self.lod_count as usize + 1 {
+                    return Err(format!("parent chain starting at cluster {i} does not terminate"));
+                }
+            }
+        }
+        for (i, c) in self.clusters.iter().enumerate() {
+            if child_counts[i] == 0 && c.lod_level != 0 {
+                return Err(format!(
+                    "cluster {i} at LOD{} has no children (leaves must be LOD0)",
+                    c.lod_level
+                ));
+            }
+            if c.lod_level == 0 && child_counts[i] != 0 {
+                return Err(format!("LOD0 cluster {i} has children"));
+            }
+        }
+        Ok(stats)
     }
 
     /// Upload global vertex and reordered index buffers to `device`.
@@ -649,6 +869,19 @@ impl ClusterDagBuilder {
         uvs: &[[f32; 2]],
         indices: &[u32],
     ) -> Result<ClusteredMesh, NaniteClusterError> {
+        Self::try_build_with_diagnostics(config, positions, normals, uvs, indices)
+            .map(|(mesh, _)| mesh)
+    }
+
+    /// Validating builder that also returns [`ClusterDagBuildDiagnostics`] (how many groups were
+    /// QEM-simplified, how many pass-through parents were needed, ...).
+    pub fn try_build_with_diagnostics(
+        config: &ClusterBuildConfig,
+        positions: &[[f32; 3]],
+        normals: &[[f32; 3]],
+        uvs: &[[f32; 2]],
+        indices: &[u32],
+    ) -> Result<(ClusteredMesh, ClusterDagBuildDiagnostics), NaniteClusterError> {
         if positions.is_empty() || indices.len() < 3 {
             return Err(NaniteClusterError::InvalidInput(
                 "mesh must contain at least 1 vertex and 1 triangle".into(),
@@ -768,6 +1001,7 @@ impl ClusterDagBuilder {
         let mut pos_ref_stamp = vec![0u32; topo.num_pos_ids];
         let mut pos_ref_counts = vec![0u32; topo.num_pos_ids];
         let mut ref_stamp = 1u32;
+        let mut diagnostics = ClusterDagBuildDiagnostics::default();
 
         for lod_level in 1..max_levels {
             if current_level_indices.len() < 2 {
@@ -800,34 +1034,37 @@ impl ClusterDagBuilder {
             let mut next_level_tris: u32 = 0;
 
             for group in groups {
-                if group.len() < 2 {
-                    continue;
-                }
-                if try_build_parent_cluster(
-                    &group,
-                    &pos_vec,
-                    &topo,
-                    &pos_ref_counts,
-                    max_tris,
-                    max_verts,
-                    mesh_radius,
-                    lod_level as u32,
-                    &mut all_indices,
-                    &mut clusters,
-                    &mut cluster_tris_store,
-                    &mut next_level_tris,
-                    &mut next_level_indices,
-                )
-                .is_some()
-                {
-                    continue;
+                if group.len() >= 2 {
+                    diagnostics.groups_attempted += 1;
+                    if try_build_parent_cluster(
+                        &group,
+                        &pos_vec,
+                        &topo,
+                        &pos_ref_counts,
+                        max_tris,
+                        max_verts,
+                        mesh_radius,
+                        lod_level as u32,
+                        &mut all_indices,
+                        &mut clusters,
+                        &mut cluster_tris_store,
+                        &mut next_level_tris,
+                        &mut next_level_indices,
+                    )
+                    .is_some()
+                    {
+                        diagnostics.groups_simplified += 1;
+                        continue;
+                    }
                 }
 
                 // If a 3..=4-cluster group hit boundary lock saturation, fall back to pairs of 2.
                 if group.len() > 2 {
+                    diagnostics.pair_fallback_groups += 1;
                     for pair in group.chunks(2) {
                         if pair.len() == 2 {
-                            let _ = try_build_parent_cluster(
+                            diagnostics.groups_attempted += 1;
+                            if try_build_parent_cluster(
                                 pair,
                                 &pos_vec,
                                 &topo,
@@ -841,8 +1078,46 @@ impl ClusterDagBuilder {
                                 &mut cluster_tris_store,
                                 &mut next_level_tris,
                                 &mut next_level_indices,
-                            );
+                            )
+                            .is_some()
+                            {
+                                diagnostics.pair_fallbacks_simplified += 1;
+                                continue;
+                            }
                         }
+                        // A failed pair (or a leftover singleton) keeps the hierarchy complete
+                        // with one unchanged pass-through parent per child.
+                        for &cid in pair {
+                            pass_through_parent(
+                                cid,
+                                &pos_vec,
+                                lod_level as u32,
+                                mesh_radius,
+                                &mut all_indices,
+                                &mut clusters,
+                                &mut cluster_tris_store,
+                                &mut next_level_tris,
+                                &mut next_level_indices,
+                            );
+                            diagnostics.pass_through_parents += 1;
+                        }
+                    }
+                } else {
+                    // A spatial singleton (or a failed pairing) becomes an unchanged copy at the
+                    // next LOD level so that its error stays monotonic and it is cullable.
+                    for &cid in &group {
+                        pass_through_parent(
+                            cid,
+                            &pos_vec,
+                            lod_level as u32,
+                            mesh_radius,
+                            &mut all_indices,
+                            &mut clusters,
+                            &mut cluster_tris_store,
+                            &mut next_level_tris,
+                            &mut next_level_indices,
+                        );
+                        diagnostics.pass_through_parents += 1;
                     }
                 }
             }
@@ -850,26 +1125,38 @@ impl ClusterDagBuilder {
             if next_level_indices.is_empty() {
                 break;
             }
+            // Every cluster that entered this level must have exactly one parent now.
+            debug_assert!(current_level_indices
+                .iter()
+                .all(|&cid| clusters[cid].parent_cluster.is_some()));
             lod_cluster_counts.push(next_level_indices.len() as u32);
             lod_triangle_counts.push(next_level_tris);
             current_level_indices = next_level_indices;
         }
 
+        diagnostics.parent_links = clusters
+            .iter()
+            .filter(|c| c.parent_cluster.is_some())
+            .count() as u64;
+
         let gpu_clusters: Vec<GpuClusterBounds> =
             clusters.iter().map(ClusterMeta::to_gpu).collect();
         let lod_count = lod_cluster_counts.len() as u32;
 
-        Ok(ClusteredMesh {
-            vertices,
-            indices: all_indices,
-            clusters,
-            gpu_clusters,
-            lod_count,
-            lod_cluster_counts,
-            lod_triangle_counts,
-            mesh_center: mesh_center_v.to_array(),
-            mesh_radius,
-        })
+        Ok((
+            ClusteredMesh {
+                vertices,
+                indices: all_indices,
+                clusters,
+                gpu_clusters,
+                lod_count,
+                lod_cluster_counts,
+                lod_triangle_counts,
+                mesh_center: mesh_center_v.to_array(),
+                mesh_radius,
+            },
+            diagnostics,
+        ))
     }
 }
 
@@ -1693,6 +1980,18 @@ fn simplify_cluster_group_qem(
     }
 
     if live_tris == 0 || live_tris > max_tris {
+        if std::env::var_os("TESSERA_DAG_DEBUG").is_some() {
+            eprintln!(
+                "QEM_FAIL post-loop group={} nt={} nv={} live_tris={} live_verts={} locked={} heap={}",
+                group.len(),
+                nt,
+                nv,
+                live_tris,
+                live_verts,
+                locked.iter().filter(|b| **b).count(),
+                heap.len()
+            );
+        }
         return None;
     }
 
@@ -1723,6 +2022,16 @@ fn simplify_cluster_group_qem(
     }
 
     if out_tris.is_empty() || out_tris.len() > max_tris || unique_count as usize > max_verts {
+        if std::env::var_os("TESSERA_DAG_DEBUG").is_some() {
+            eprintln!(
+                "QEM_FAIL out group={} out_tris={} unique={} max_tris={} max_verts={}",
+                group.len(),
+                out_tris.len(),
+                unique_count,
+                max_tris,
+                max_verts
+            );
+        }
         return None;
     }
 
@@ -1773,6 +2082,17 @@ fn try_build_parent_cluster(
         cluster_tris_store,
     );
 
+    link_parent_cluster(p_idx, group, clusters);
+
+    *next_level_tris += tri_count;
+    next_level_indices.push(p_idx);
+    Some(p_idx)
+}
+
+/// Link `group` as children of `p_idx`: enforce child-sphere enclosure inside the parent sphere so
+/// `dist_parent <= dist_child` everywhere (making projected parent error monotone) and set each
+/// child's `parent_error` to the parent's `self_error`.
+fn link_parent_cluster(p_idx: usize, group: &[usize], clusters: &mut [ClusterMeta]) {
     // Enforce child-sphere enclosure inside parent sphere so `dist_parent <= dist_child` everywhere,
     // making `parent_err_px >= child_self_err_px` strictly monotonic in all 3D viewpoints.
     let p_center = Vec3::from_array(clusters[p_idx].bounds_center);
@@ -1786,16 +2106,53 @@ fn try_build_parent_cluster(
     clusters[p_idx].parent_center = p_center.to_array();
     clusters[p_idx].parent_radius = p_radius;
 
+    let parent_err = clusters[p_idx].self_error;
     for &cid in group {
         clusters[cid].parent_center = p_center.to_array();
         clusters[cid].parent_radius = p_radius;
         clusters[cid].parent_error = parent_err;
         clusters[cid].parent_cluster = Some(p_idx as u32);
     }
+}
 
+/// Emit a *pass-through* parent: the same triangles as `child`, at the next LOD level, with a
+/// strictly larger self error. Used for spatial singletons and for groups whose QEM
+/// simplification failed. Keeping the geometry identical makes the extra error purely nominal
+/// (the declared error is conservative: the drawn triangles are unchanged), while the monotonic
+/// error/root link guarantees the top-down LOD cut stays watertight and every interior cluster
+/// becomes cullable.
+fn pass_through_parent(
+    child: usize,
+    positions: &[Vec3],
+    lod_level: u32,
+    mesh_radius: f32,
+    all_indices: &mut Vec<u32>,
+    clusters: &mut Vec<ClusterMeta>,
+    cluster_tris_store: &mut Vec<Vec<[u32; 3]>>,
+    next_level_tris: &mut u32,
+    next_level_indices: &mut Vec<usize>,
+) -> usize {
+    let tris = cluster_tris_store[child].clone();
+    let unique_verts = clusters[child].unique_vertex_count;
+    let child_err = clusters[child].self_error;
+    let step = (1e-4 * mesh_radius.max(1.0)).max(child_err * 1e-4);
+    let parent_err = child_err + step;
+    let tri_count = tris.len() as u32;
+
+    let p_idx = push_cluster(
+        &tris,
+        positions,
+        lod_level,
+        parent_err,
+        unique_verts,
+        all_indices,
+        clusters,
+        cluster_tris_store,
+    );
+    link_parent_cluster(p_idx, &[child], clusters);
     *next_level_tris += tri_count;
     next_level_indices.push(p_idx);
-    Some(p_idx)
+    p_idx
 }
 
 // ============================================================================
@@ -3790,6 +4147,45 @@ mod tests {
                     p.distance(center),
                     c.bounds_radius
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn cluster_dag_has_roots_only_at_the_top_level_and_every_other_node_has_a_parent() {
+        let (pos, nrm, uv, idx) = make_rock_mesh_20k(5.0);
+        let (mesh, diag) = ClusterDagBuilder::try_build_with_diagnostics(
+            &ClusterBuildConfig::default(),
+            &pos,
+            &nrm,
+            &uv,
+            &idx,
+        )
+        .expect("build rock DAG");
+        let stats = mesh
+            .validate_cluster_dag()
+            .expect("complete, monotone hierarchy");
+        println!("dag stats: {stats:?} tris: {:?} diag: {diag:?}", mesh.lod_triangle_counts);
+
+        let top = mesh.lod_count as usize - 1;
+        assert_eq!(
+            stats.roots_by_lod[..top].iter().sum::<u32>(),
+            0,
+            "no interior root may carry ROOT_PARENT_ERROR"
+        );
+        assert_eq!(stats.roots_by_lod[top], mesh.lod_cluster_counts[top]);
+        assert_eq!(stats.leaves_by_lod[1..].iter().sum::<u32>(), 0);
+        assert_eq!(stats.edge_count + stats.root_count, stats.cluster_count);
+        assert_eq!(stats.nodes_by_lod, mesh.lod_cluster_counts);
+        assert_eq!(stats.parent_edges_by_lod[..top], mesh.lod_cluster_counts[..top]);
+        assert!(stats.max_children_per_parent >= 2);
+        assert!(stats.max_children_per_parent <= 8);
+        // Every interior root would have parent_error == ROOT_PARENT_ERROR; that is impossible now.
+        for c in &mesh.clusters {
+            if c.parent_cluster.is_none() {
+                assert_eq!(c.lod_level as usize, top);
+            } else {
+                assert_ne!(c.parent_error, ROOT_PARENT_ERROR);
             }
         }
     }

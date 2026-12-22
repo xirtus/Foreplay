@@ -1711,6 +1711,48 @@ impl WgpuRenderDevice {
         renderer
     }
 
+    /// Adopt an existing `wgpu` setup instead of creating a new adapter/device.
+    ///
+    /// Additive companion to [`Self::new_or_fallback`] for a host that already owns the
+    /// `Instance` / `Adapter` / `Device` / `Queue` — for example an
+    /// `eframe` / `egui_wgpu::RenderState`, or the editor's own `WgpuRenderDevice` handed to the
+    /// stock eframe host through `WgpuSetup::Existing` (see
+    /// `foreplay_editor::tessera_eframe_host`). No new device is requested and no second queue is
+    /// created: every pipeline/target created afterwards lives on the supplied device.
+    ///
+    /// The supplied adapter's `get_info()` / `features()` plus the live device's
+    /// `features()` / `limits()` populate [`HardwareCapabilities`], then
+    /// [`Self::init_hardware_pipelines`] builds the clustered PBR / shadow / tonemap / compute
+    /// pipelines on that device. The caller owns the preconditions: the device must have been
+    /// requested with the features and limits those pipelines need (the editor's
+    /// `WgpuRenderDevice::new_or_fallback` device is the canonical setup; a device created with
+    /// only `wgpu::Limits::default()` may reject pipeline creation at validation time).
+    #[must_use]
+    pub fn from_existing(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+    ) -> Self {
+        let adapter_info = adapter.get_info();
+        let hardware_capabilities = HardwareCapabilities::from_device(
+            &adapter_info,
+            adapter.features(),
+            device.features(),
+            device.limits(),
+        );
+        let mut renderer = Self::empty_with(
+            instance,
+            Some(adapter),
+            Some(device),
+            Some(queue),
+            Some(adapter_info),
+            hardware_capabilities,
+        );
+        renderer.init_hardware_pipelines();
+        renderer
+    }
+
     /// Probed silicon capabilities, hardware tier, and raised storage/workgroup limits.
     #[must_use]
     pub fn hardware_capabilities(&self) -> &HardwareCapabilities {

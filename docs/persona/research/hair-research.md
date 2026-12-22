@@ -936,3 +936,5 @@ math/algorithm in original Rust. Papers/course slides are references.
 > fields. See [tina-hair-round41-g5-groom.md](../tina-hair-round41-g5-groom.md).
 
 > **Round 43 G5-2 config (partial):** `CharacterGroomReceipt.render_config` persists strand LOD subdivisions (1..=4, default 2) + explicit authored-default cards_enabled=false / physics_enabled=false; legacy defaults, serde round-trip & program reopen test added (3 passed). Studio reads persisted LOD when no CLI override. Cards/physics remain placeholders (no source data) → G5-2 still FAIL. See [tina-hair-round43-g5-2-config.md](../tina-hair-round43-g5-2-config.md).
+
+> **Round 44 G5-2 hole metric:** fixed-camera mask vs no-hair baseline + projected root regions: mask 0.57–1.25 % of 640×960, root-pixel 3×3 hit only 15.0 / 20.9 / 25.0 % (Updo/High/MessyWavy), crown crop shows bare top/right scalp → NOT hole-free, still FAIL. Round-43 Studio persisted-LOD wiring could not be build-verified (unrelated concurrent compile errors: GPU_PARTICLES_BURST_WGSL, work_item_indices). See [tina-hair-round44-g5-2-hole-metric.md](../tina-hair-round44-g5-2-hole-metric.md).

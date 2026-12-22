@@ -768,7 +768,10 @@ impl TrimMipTailRuntimeAttachment {
     }
 
     /// Enable or disable emitting the trim quad. Disabling is reversible and
-    /// keeps the set and selection alive; nothing is reloaded on re-enable.
+    /// keeps the set and selection alive, so re-enabling does not reload, hash
+    /// or decode files. The renderer's imported-material cache only retains
+    /// materials referenced by the most recent frame, so a disabled gap can
+    /// cause its GPU bind group to be recreated on re-enable.
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }

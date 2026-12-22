@@ -260,4 +260,57 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn mc_tina_hair_lod0_vs_lod1_head_turn_frame27_silhouette_continuity() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dir = root.join("port_mounts/persona-mc-tina-hair-round43");
+        let baseline_path = dir.join("baseline-pose27.png");
+        let lod0_path = dir.join("lod0-subdiv2-pose27.png");
+        let lod1_path = dir.join("lod1-subdiv1-pose27.png");
+        if !baseline_path.is_file() || !lod0_path.is_file() || !lod1_path.is_file() {
+            eprintln!("skipping head-turn frame27 hair LOD continuity: round43 PNGs are absent");
+            return;
+        }
+        let (baseline, bw, bh) = load_rgba(&baseline_path).unwrap();
+        let (lod0, w0, h0) = load_rgba(&lod0_path).unwrap();
+        let (lod1, w1, h1) = load_rgba(&lod1_path).unwrap();
+        assert_eq!((bw, bh), (512, 512));
+        assert_eq!((w0, h0), (512, 512));
+        assert_eq!((w1, h1), (512, 512));
+        let report = compare_hair_lod_silhouettes(&lod0, &lod1, &baseline, 512, 512)
+            .expect("pinned frame27 captures must yield a non-empty hair mask");
+        assert_eq!(report.lod0_mask_px, 22_642);
+        assert_eq!(report.lod1_mask_px, 22_531);
+        assert_eq!(report.intersection_px, 22_348);
+        assert_eq!(report.union_px, 22_825);
+        assert_eq!(report.symmetric_difference_px, 477);
+        assert_eq!(report.lod0_bbox, [209, 43, 454, 345]);
+        assert_eq!(report.lod1_bbox, [209, 43, 453, 345]);
+        assert_eq!(report.bbox_shift_px, [0, 0, -1, 0]);
+        assert!(report.iou > 0.97, "frame27 hair silhouette IoU {}", report.iou);
+        if let Some((neutral, nw, nh)) = load_rgba(
+            &root.join("port_mounts/persona-mc-tina-hair-round10/pinned-face-front-0k-baseline.png"),
+        ) {
+            assert_eq!((nw, nh), (512, 512));
+            let changed = neutral
+                .chunks_exact(4)
+                .zip(baseline.chunks_exact(4))
+                .filter(|(left, right)| left[..3] != right[..3])
+                .count();
+            assert_eq!(changed, 116_980);
+        }
+        eprintln!(
+            "G5_4_HAIR_LOD_POSE27 mask {}->{} inter {} union {} symdiff {} iou {:.6} bbox {:?} shift {:?}",
+            report.lod0_mask_px,
+            report.lod1_mask_px,
+            report.intersection_px,
+            report.union_px,
+            report.symmetric_difference_px,
+            report.iou,
+            report.lod0_bbox,
+            report.bbox_shift_px
+        );
+    }
+
 }

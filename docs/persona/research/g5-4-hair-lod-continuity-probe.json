@@ -103,5 +103,75 @@
       "no Player LOD continuity",
       "no temporal pop threshold"
     ]
+  },
+  "round44_pose27": {
+    "pose": "TurnRig head frame 27 of 36 (yaw -0.56 rad ~ -32.1 deg, roll -0.06 rad)",
+    "files": {
+      "lod0": "port_mounts/persona-mc-tina-hair-round43/lod0-subdiv2-pose27.png",
+      "lod1": "port_mounts/persona-mc-tina-hair-round43/lod1-subdiv1-pose27.png",
+      "baseline": "port_mounts/persona-mc-tina-hair-round43/baseline-pose27.png"
+    },
+    "sha256": {
+      "lod0": "9db155ad05a6376b3f3b040a9b828381010342087f429ed4801c8955ae376841",
+      "lod1": "aff8ac336e7fb4a857c36ddbac75b40a0c68a669fb10a5c0b97f6cfbbf46911c",
+      "baseline": "a83388157a12b5a82ed7a23bbae42745e3a5d30c36595874cba7a9c13af390b8"
+    },
+    "metrics": {
+      "lod0_mask_px": 22642,
+      "lod1_mask_px": 22531,
+      "intersection_px": 22348,
+      "union_px": 22825,
+      "symmetric_difference_px": 477,
+      "iou": 0.9791018619934283,
+      "lod0_bbox": [
+        209,
+        43,
+        454,
+        345
+      ],
+      "lod1_bbox": [
+        209,
+        43,
+        453,
+        345
+      ],
+      "bbox_shift_px": [
+        0,
+        0,
+        -1,
+        0
+      ],
+      "area_ratio_lod1_over_lod0": 0.99509760621853
+    },
+    "pose_change": {
+      "groomless_pose27_vs_neutral_px": 116980,
+      "pose27_vs_pose9_baseline_px": 143209
+    },
+    "test": "hair_lod_continuity::tests::mc_tina_hair_lod0_vs_lod1_head_turn_frame27_silhouette_continuity",
+    "gaps": [
+      "only head-turn poses (3 total: neutral, pose9, pose27)",
+      "no neck/shoulder/arm poses in existing preview evaluator",
+      "no assembled hair+cloth path; hair only",
+      "no intersection or tolerance",
+      "front view only",
+      "no Player LOD continuity",
+      "no temporal pop threshold"
+    ]
+  },
+  "round44_pose_sweep_summary": {
+    "poses": [
+      "neutral",
+      "pose9",
+      "pose27"
+    ],
+    "lod0_lod1_iou": [
+      0.9762144616073427,
+      0.980384271671135,
+      0.9791018619934283
+    ],
+    "pose9_symdiff": 439,
+    "pose27_symdiff": 477,
+    "neutral_symdiff": 850,
+    "cloth": "not feasible in bounded path"
   }
 }

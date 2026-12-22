@@ -9,6 +9,12 @@
 //! 4. Instanced Wind-Sway & Hero-Parting Grass (`vs_grass` / `fs_grass`) — 1 single instanced draw.
 //! 5. Translucent Water, Waterfall, Barrel Wave & Glass Tunnel (`vs_translucent` / `fs_translucent`).
 //! 6. Optional Fernbank `egui` HUD overlay (windowed mode only).
+//! 7. Optional Surf Cove wet-lens post pass (`shore_lens.wgsl`, `vs_lens` / `fs_lens`):
+//!    only encoded when `lens_wetness` > 0. The world is rendered into an
+//!    intermediate color texture and post-processed into the original target
+//!    (offscreen capture texture, or the window surface before the HUD).
+//!    At the default wetness of 0.0 the intermediate texture and the pass are
+//!    skipped, so existing captures are byte-identical.
 
 #![forbid(unsafe_code)]
 
@@ -26,6 +32,15 @@ use crate::types::{
     CameraFrame, DynamicInstance, HudSnapshot, ISLAND_RADIUS_M, IslandVertex, PlayMode,
     TUNNEL_RING_RADIUS_M, TranslucentVertex, WeatherPreset,
 };
+
+// The lens film state lives in its own file next to this one. A `#[path]`
+// declaration keeps the module owned by the renderer without touching the
+// shared crate-root module list; Study can use
+// `renderer::shore_lens::{LensFilm, LensState}` if it wants the drain model.
+#[path = "shore_lens.rs"]
+pub(crate) mod shore_lens;
+
+use self::shore_lens::LensState;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_MAP_SIZE: u32 = 2048;
@@ -46,6 +61,16 @@ struct FrameUniforms {
     flags: [f32; 4],       // x = underwater, y = inside_tunnel, z = inside_bunker, w = aspect
     hero_pos: [f32; 4],    // xyz = hero/camera focus, w = shadow_texel_size
     hearth_light: [f32; 4],
+}
+
+/// Uniforms for the Surf Cove wet-lens post pass: `[time_s, wetness, aspect, seed]`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct LensUniforms {
+    time_s: f32,
+    wetness: f32,
+    aspect: f32,
+    seed: f32,
 }
 
 #[repr(C)]
@@ -82,6 +107,16 @@ struct ShoreOptics {
     inputs: wgpu::BindGroup,
 }
 
+/// Intermediate world-color target sampled by the lens post pass. Only created
+/// while `LensState::is_active()`; released on resize and recreated lazily.
+struct LensSource {
+    width: u32,
+    height: u32,
+    _color: wgpu::Texture,
+    view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+}
+
 /// Complete `wgpu` renderer for Fernbank Island (headless PNG capture + windowed interactive play).
 pub struct IslandRenderer {
     device: wgpu::Device,
@@ -109,6 +144,13 @@ pub struct IslandRenderer {
     shore_copy_pipeline: wgpu::RenderPipeline,
     shore_input_layout: wgpu::BindGroupLayout,
     shore_optics: Option<ShoreOptics>,
+
+    // Surf Cove wet-lens post pass (dry by default: pass and intermediate skipped)
+    lens_pipeline: wgpu::RenderPipeline,
+    lens_layout: wgpu::BindGroupLayout,
+    lens_uniform_buf: wgpu::Buffer,
+    lens_state: LensState,
+    lens_source: Option<LensSource>,
 
     // Frame uniforms & 2048×2048 directional shadow map
     frame_buf: wgpu::Buffer,
@@ -162,6 +204,28 @@ impl fmt::Debug for IslandRenderer {
 impl IslandRenderer {
     pub(super) fn adapter_info(&self) -> &wgpu::AdapterInfo {
         &self.adapter_info
+    }
+
+    /// Sets the Surf Cove camera-lens wetness, clamped to `0.0..=1.0`
+    /// (non-finite values mean dry). The default is `0.0`: the lens
+    /// intermediate and post pass are then skipped and the frame is
+    /// bit-identical to the dry render. Call this from Study after a surf
+    /// splash / backwash; see [`shore_lens::LensFilm`] for an optional drain.
+    pub fn set_lens_wetness(&mut self, wetness: f32) {
+        self.lens_state.set_wetness(wetness);
+    }
+
+    /// Current Surf Cove lens wetness as last set through
+    /// [`Self::set_lens_wetness`] (always in `0.0..=1.0`).
+    pub fn lens_wetness(&self) -> f32 {
+        self.lens_state.wetness()
+    }
+
+    /// Deterministic phase offset for the procedural film / droplet fields;
+    /// useful when a Study capture wants a different (reproducible) pattern.
+    /// Default `0.0`. Does not activate the pass by itself.
+    pub fn set_lens_seed(&mut self, seed: f32) {
+        self.lens_state.set_seed(seed);
     }
 
     /// Creates an offscreen headless GPU renderer for `--capture <DIR>` PNG rendering.
@@ -801,6 +865,79 @@ impl IslandRenderer {
             cache: None,
         });
 
+        // Surf Cove wet-lens post pass: full-screen triangle, one sampled
+        // scene texture (texel loads, so no sampler/filterable requirement) and
+        // a 16-byte uniform [time_s, wetness, aspect, seed]. The pipeline is
+        // cheap to build, but is only *encoded* when lens wetness > 0.
+        let lens_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fernbank_shore_lens_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(
+                            std::mem::size_of::<LensUniforms>() as u64,
+                        ),
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let lens_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("fernbank_shore_lens_uniforms"),
+            size: std::mem::size_of::<LensUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let lens_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("fernbank_shore_lens_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shore_lens.wgsl").into()),
+        });
+        let lens_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("fernbank_shore_lens_pipeline_layout"),
+                bind_group_layouts: &[Some(&lens_layout)],
+                immediate_size: 0,
+            });
+        let lens_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("fernbank_shore_lens_post_pipeline"),
+            layout: Some(&lens_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &lens_shader,
+                entry_point: Some("vs_lens"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &lens_shader,
+                entry_point: Some("fs_lens"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let (depth_tex, depth_view) = create_depth_target(&device, width, height);
         let grass_tuft = build_grass_tuft_mesh(&device);
 
@@ -841,6 +978,11 @@ impl IslandRenderer {
             shore_copy_pipeline,
             shore_input_layout,
             shore_optics: None,
+            lens_pipeline,
+            lens_layout,
+            lens_uniform_buf,
+            lens_state: LensState::dry(),
+            lens_source: None,
             frame_buf,
             frame_bind_group,
             _shadow_tex: shadow_tex,
@@ -1073,6 +1215,8 @@ impl IslandRenderer {
         let (depth_tex, depth_view) = create_depth_target(&self.device, width, height);
         self._depth_tex = depth_tex;
         self.depth_view = depth_view;
+        // The lens intermediate is sized to the old extent; recreate it lazily.
+        self.lens_source = None;
         if self.shore_optics.is_some() {
             self.create_shore_inputs();
         }
@@ -1121,7 +1265,18 @@ impl IslandRenderer {
                 label: Some("fernbank_window_encoder"),
             });
 
-        self.encode_world_pass(&mut encoder, &target_view);
+        if self.lens_state.is_active() {
+            self.ensure_lens_source();
+            // World → intermediate, wet-lens post pass → surface, HUD after.
+            let source = self
+                .lens_source
+                .as_ref()
+                .expect("lens source is created before use");
+            self.encode_world_pass(&mut encoder, &source.view);
+            self.encode_lens_pass(&mut encoder, &source.bind_group, &target_view);
+        } else {
+            self.encode_world_pass(&mut encoder, &target_view);
+        }
 
         let mut extra_cmds = Vec::new();
         let mut textures_to_free = Vec::new();
@@ -1228,6 +1383,10 @@ impl IslandRenderer {
         let offscreen_view = offscreen.create_view(&wgpu::TextureViewDescriptor::default());
 
         self.prepare_frame_buffers(camera, weather, time_s, instances);
+        let lens_active = self.lens_state.is_active();
+        if lens_active {
+            self.ensure_lens_source();
+        }
 
         let unpadded_bytes_per_row = width * 4;
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -1246,7 +1405,20 @@ impl IslandRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("fernbank_capture_encoder"),
             });
-        self.encode_world_pass(&mut encoder, &offscreen_view);
+        if lens_active {
+            // World → intermediate color, then the wet-lens post pass → the
+            // original offscreen texture that is copied to the PNG readback.
+            // At wetness 0 both the intermediate and the pass are skipped, so
+            // the capture path stays identical to the dry renderer.
+            let source = self
+                .lens_source
+                .as_ref()
+                .expect("lens source is created before use");
+            self.encode_world_pass(&mut encoder, &source.view);
+            self.encode_lens_pass(&mut encoder, &source.bind_group, &offscreen_view);
+        } else {
+            self.encode_world_pass(&mut encoder, &offscreen_view);
+        }
         encoder.copy_texture_to_buffer(
             offscreen.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -1397,6 +1569,16 @@ impl IslandRenderer {
         self.queue
             .write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&uniforms));
 
+        // [time_s, wetness, aspect, seed] for the optional wet-lens post pass.
+        let lens_uniforms = LensUniforms {
+            time_s,
+            wetness: self.lens_state.wetness(),
+            aspect,
+            seed: self.lens_state.seed(),
+        };
+        self.queue
+            .write_buffer(&self.lens_uniform_buf, 0, bytemuck::bytes_of(&lens_uniforms));
+
         // Group dynamic instances by prop slot so each slot renders in a single instanced draw
         self.instance_staging.clear();
         self.instance_batches.clear();
@@ -1443,6 +1625,79 @@ impl IslandRenderer {
                 );
             }
         }
+    }
+
+    /// Creates (or re-creates after a resize) the intermediate world-color
+    /// target sampled by the wet-lens post pass. Only called while the lens is
+    /// active, so the dry path never allocates it.
+    fn ensure_lens_source(&mut self) {
+        if let Some(source) = &self.lens_source {
+            if source.width == self.width && source.height == self.height {
+                return;
+            }
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("fernbank_lens_scene_color"),
+            size: wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.color_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fernbank_lens_bind_group"),
+            layout: &self.lens_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.lens_uniform_buf.as_entire_binding(),
+                },
+            ],
+        });
+        self.lens_source = Some(LensSource {
+            width: self.width,
+            height: self.height,
+            _color: texture,
+            view,
+            bind_group,
+        });
+    }
+
+    /// Full-screen wet-lens post pass: samples the intermediate world color
+    /// and writes the finished wet-glass frame into `color_view`.
+    fn encode_lens_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        source_bind_group: &wgpu::BindGroup,
+        color_view: &wgpu::TextureView,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("fernbank_shore_lens_pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.lens_pipeline);
+        pass.set_bind_group(0, source_bind_group, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     fn encode_shadow_pass(&self, encoder: &mut wgpu::CommandEncoder) {
@@ -2142,5 +2397,213 @@ fn build_grass_tuft_mesh(device: &wgpu::Device) -> GpuMesh {
         vertex_buf,
         index_buf,
         index_count: indices.len() as u32,
+    }
+}
+
+#[cfg(test)]
+mod lens_post_tests {
+    use super::*;
+    use crate::types::{CameraFrame, WeatherPreset};
+    use bevy_math::Vec3;
+
+    fn smoke_camera() -> CameraFrame {
+        CameraFrame {
+            eye: Vec3::new(0.0, 30.0, 80.0),
+            target: Vec3::new(0.0, 5.0, 0.0),
+            up: Vec3::Y,
+            fov_deg: 55.0,
+            near: 0.3,
+            far: 1500.0,
+            underwater: false,
+            inside_tunnel: false,
+            inside_bunker: false,
+        }
+    }
+
+    fn temp_capture(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "fernbank_lens_{}_{}.png",
+            std::process::id(),
+            tag
+        ))
+    }
+
+    /// Pure state check: the renderer's lens state is dry by default, the
+    /// setter clamps, and `is_active` is the branch that gates the whole pass.
+    /// (The matching clamp/round-trip tests live in `shore_lens.rs`.)
+    #[test]
+    fn lens_state_defaults_to_dry_and_gates_the_pass() {
+        let mut state = LensState::dry();
+        assert_eq!(state.wetness(), 0.0);
+        assert!(!state.is_active());
+        state.set_wetness(0.35);
+        assert_eq!(state.wetness(), 0.35);
+        assert!(state.is_active());
+        state.set_wetness(2.0);
+        assert_eq!(state.wetness(), 1.0);
+        state.set_wetness(-0.5);
+        assert_eq!(state.wetness(), 0.0);
+        assert!(!state.is_active());
+    }
+
+    /// End-to-end GPU smoke test (ignored by default so GPU-less CI can still
+    /// run the pure tests). It proves: default lens is off and the default /
+    /// explicit-zero captures are byte-identical; the setter clamps; wetness
+    /// > 0 actually runs the intermediate + post pass and changes the frame
+    /// only subtly; and a resize while wet rebuilds the intermediate target.
+    ///
+    /// Run with:
+    ///   cargo test --offline --locked -p foreplay-player --bin fernbank_island \
+    ///     lens_post_tests -- --ignored --nocapture
+    #[test]
+    #[ignore = "needs a wgpu adapter (GPU)"]
+    fn lens_capture_gpu_smoke() {
+        let (w, h) = (160u32, 90u32);
+        let mut renderer = match IslandRenderer::new_headless(w, h) {
+            Ok(r) => r,
+            Err(err) => {
+                eprintln!("skipping lens GPU smoke: no headless adapter ({err})");
+                return;
+            }
+        };
+        let camera = smoke_camera();
+        let time_s = 1.25;
+
+        // Default: dry, and no intermediate target has been allocated.
+        assert_eq!(renderer.lens_wetness(), 0.0);
+        assert!(!renderer.lens_state.is_active());
+        assert!(renderer.lens_source.is_none());
+
+        let dry = temp_capture("dry");
+        renderer
+            .render_to_png(&dry, &camera, WeatherPreset::CoastalSun, time_s, &[])
+            .expect("dry capture");
+        // The dry path must not have created the wet-only intermediate.
+        assert!(renderer.lens_source.is_none(), "wetness 0 must skip the lens intermediate");
+
+        // Setter round-trip through the wet range, then back to 0: the capture
+        // must be byte-identical to the untouched default capture.
+        renderer.set_lens_wetness(0.63);
+        assert!((renderer.lens_wetness() - 0.63).abs() < 1e-6);
+        renderer.set_lens_wetness(0.0);
+        assert_eq!(renderer.lens_wetness(), 0.0);
+        let dry_again = temp_capture("dry_again");
+        renderer
+            .render_to_png(&dry_again, &camera, WeatherPreset::CoastalSun, time_s, &[])
+            .expect("dry capture after reset");
+        assert_eq!(
+            std::fs::read(&dry).expect("read dry png"),
+            std::fs::read(&dry_again).expect("read dry png"),
+            "wetness = 0 must leave the capture byte-identical to the default path"
+        );
+
+        // Clamp on the real renderer API.
+        renderer.set_lens_wetness(9.0);
+        assert_eq!(renderer.lens_wetness(), 1.0);
+        renderer.set_lens_wetness(-1.0);
+        assert_eq!(renderer.lens_wetness(), 0.0);
+
+        // First wet capture: allocates the intermediate, runs the post pass.
+        renderer.set_lens_wetness(0.85);
+        let wet = temp_capture("wet");
+        renderer
+            .render_to_png(&wet, &camera, WeatherPreset::CoastalSun, time_s, &[])
+            .expect("wet capture");
+        assert_eq!(
+            renderer.lens_source.as_ref().map(|s| (s.width, s.height)),
+            Some((w, h)),
+            "wet capture should allocate a lens intermediate at the renderer extent"
+        );
+
+        let dry_img = image::open(&dry).expect("open dry png").to_rgba8();
+        let wet_img = image::open(&wet).expect("open wet png").to_rgba8();
+        assert_eq!(dry_img.dimensions(), wet_img.dimensions());
+        assert_eq!(dry_img.dimensions(), (w, h));
+
+        let total = (w as f64) * (h as f64) * 4.0;
+        let mut sum = 0.0f64;
+        let mut max_delta = 0u8;
+        let mut changed_pixels = 0usize;
+        for (p, q) in dry_img
+            .as_raw()
+            .chunks_exact(4)
+            .zip(wet_img.as_raw().chunks_exact(4))
+        {
+            let mut changed = false;
+            for c in 0..4 {
+                let d = p[c].abs_diff(q[c]);
+                sum += f64::from(d);
+                max_delta = max_delta.max(d);
+                if d != 0 {
+                    changed = true;
+                }
+            }
+            if changed {
+                changed_pixels += 1;
+            }
+        }
+        let mean = sum / total;
+        eprintln!(
+            "lens GPU smoke: mean|delta|={mean:.3}/255 max_delta={max_delta} changed_pixels={changed_pixels}/{}",
+            w * h
+        );
+        eprintln!("  dry: {}", dry.display());
+        eprintln!("  wet: {}", wet.display());
+
+        assert!(changed_pixels > 0, "wetness 0.85 must alter the frame");
+        assert!(
+            mean < 12.0,
+            "lens wetness 0.85 must stay subtle; mean |delta| = {mean:.3}/255"
+        );
+        assert!(
+            max_delta > 4,
+            "lens effect must be visibly present somewhere (max delta {max_delta})"
+        );
+        // Not a uniform screen overlay: the per-pixel delta must vary a lot.
+        // (At least some pixels must be untouched by the local lens effects.)
+        assert!(
+            changed_pixels < (w * h) as usize,
+            "lens effect should be spatially local, not cover every pixel"
+        );
+
+        // Resize while wet: the old intermediate is released and rebuilt at
+        // the new extent, and the post pass still renders.
+        renderer.resize(96, 54);
+        assert!(renderer.lens_source.is_none(), "resize must release the old lens intermediate");
+        let wet_resized = temp_capture("wet_resized");
+        renderer
+            .render_to_png(
+                &wet_resized,
+                &camera,
+                WeatherPreset::CoastalSun,
+                time_s,
+                &[],
+            )
+            .expect("wet capture after resize");
+        assert_eq!(
+            renderer.lens_source.as_ref().map(|s| (s.width, s.height)),
+            Some((96, 54)),
+            "the lens intermediate must be rebuilt at the resized extent"
+        );
+        let resized_img = image::open(&wet_resized).expect("open resized png").to_rgba8();
+        assert_eq!(resized_img.dimensions(), (96, 54));
+
+        // Back to dry after being wet: the pass is skipped again, and the
+        // renderer still works without touching the retained intermediate.
+        renderer.set_lens_wetness(0.0);
+        let dry_after_wet = temp_capture("dry_after_wet");
+        renderer
+            .render_to_png(
+                &dry_after_wet,
+                &camera,
+                WeatherPreset::CoastalSun,
+                time_s,
+                &[],
+            )
+            .expect("dry capture after wet");
+        let dims = image::open(&dry_after_wet)
+            .expect("open dry-after-wet png")
+            .dimensions();
+        assert_eq!(dims, (96, 54));
     }
 }

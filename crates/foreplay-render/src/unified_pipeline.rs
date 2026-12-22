@@ -59,6 +59,7 @@ use crate::clustered_lighting::{
 use crate::gpu_particles_advanced::{
     AdvancedParticleSimInput, AdvancedParticleSimOutput, AdvancedParticlesGpuRunner,
     ParticleCompactionMetrics, ParticleCompactionReadback, ParticleResidencyMetrics,
+    ParticleSpawnMetrics,
 };
 use crate::gpu_scratch::{
     CachedTexture2D, ComputeBinding, FNV1A_64_OFFSET, GpuAllocMetrics, GpuBufferPool, Texture2DKey,
@@ -3105,6 +3106,17 @@ impl UnifiedSceneRenderer {
             .particles_runner
             .as_ref()
             .map(AdvancedParticlesGpuRunner::compaction_metrics)
+    }
+
+    /// Cumulative spawn/burst-channel counters of the cached particle runner (`None` until a
+    /// frame carried `UnifiedRenderFrameInput::particles`). Appends and GPU bursts are counted
+    /// separately from whole-array `particle_state_uploads`.
+    #[must_use]
+    pub fn particle_spawn_metrics(&self) -> Option<ParticleSpawnMetrics> {
+        self.gpu
+            .particles_runner
+            .as_ref()
+            .map(AdvancedParticlesGpuRunner::spawn_metrics)
     }
 
     /// Verification-only readback of the GPU alive compaction (indirect argument blocks +

@@ -25,6 +25,26 @@ const OVERTOP_STAGE: f32 = 0.55;
 const MIN_WET: f32 = 0.018;
 pub(super) const DT: f32 = 1.0 / 60.0;
 
+// Suspended-sediment optical scalar. Same Manning boundary-shear relation and
+// grain threshold as ShoreBed's bedload (mpm sand, 0.3 mm) so the turbidity is
+// sourced by the same energetic flow that moves the bed, never a constant.
+// It is a bounded diagnostic/optical state only: it never feeds the solver.
+const SEDIMENT_GRAVITY: f32 = 9.81;
+const SEDIMENT_WATER_DENSITY: f32 = 1000.0;
+const SEDIMENT_GRAIN_DENSITY: f32 = 2650.0;
+const SEDIMENT_MANNING_N: f32 = 0.025;
+const SEDIMENT_GRAIN_M: f32 = 0.0003;
+const SEDIMENT_SHIELDS_CRITICAL: f32 = 0.047;
+const SEDIMENT_TAU_CRITICAL_PA: f32 = SEDIMENT_SHIELDS_CRITICAL
+    * (SEDIMENT_GRAIN_DENSITY - SEDIMENT_WATER_DENSITY)
+    * SEDIMENT_GRAVITY
+    * SEDIMENT_GRAIN_M;
+const SEDIMENT_SOURCE_PER_S: f32 = 0.35;
+const SEDIMENT_DECAY_PER_S: f32 = 0.22;
+const SEDIMENT_MAX: f32 = 0.65;
+const SEDIMENT_MIN_DEPTH_M: f32 = 0.02;
+const SEDIMENT_MAX_EXCESS: f32 = 4.0;
+
 /// Metre-space beach bathymetry, shared by render and the Neptune reach.
 pub(super) fn bed_height(x: f32, z: f32) -> f32 {
     let shore_shift = 0.38 * (x * 0.21).sin() + 0.18 * (x * 0.63).sin();
@@ -119,6 +139,10 @@ pub(super) struct ShoreSim {
     /// Diagnostics refreshed every tick.
     pub stranded_foam_cells: usize,
     pub peak_stranded_foam: f32,
+    /// Bounded suspended-sediment optical density (`0..=SEDIMENT_MAX`) from
+    /// Manning boundary shear, decaying over a few seconds when flow stops.
+    sediment: Vec<f32>,
+    pub peak_sediment: f32,
     /// Verification switch: false freezes the contact field to prove that the
     /// sand field never feeds back into water depth, flux or volume.
     pub contact_feedback: bool,
@@ -235,6 +259,8 @@ impl ShoreSim {
             foam_residue,
             stranded_foam_cells: 0,
             peak_stranded_foam: 0.0,
+            sediment: vec![0.0; WIDTH * HEIGHT],
+            peak_sediment: 0.0,
             contact_feedback: true,
             micro_band: None,
             micro_receipt: None,
@@ -371,6 +397,7 @@ impl ShoreSim {
         if self.contact_feedback {
             self.update_contact_memory();
         }
+        self.update_sediment();
         self.update_surface_memory();
         self.update_contacts();
     }
@@ -410,6 +437,70 @@ impl ShoreSim {
 
     pub(super) fn strand_foam_at(&self, column: usize, row: usize) -> f32 {
         self.foam_residue.density()[row * WIDTH + column]
+    }
+
+    /// Bilinear stranded foam residue for the renderer: `(density, normalised
+    /// age)`. The renderer uses the age to make older residue thinner and more
+    /// broken; it is sampled from the same `ShoreFoamField` that ages in sim.
+    pub(super) fn stranded_foam_visual_at(&self, x: f32, z: f32) -> (f32, f32) {
+        let column = (x - ORIGIN.x) / CELL - 0.5;
+        let row = (z - ORIGIN.y) / CELL - 0.5;
+        let density = self.foam_residue.sample_cell(column, row);
+        let age = sample_grid(self.foam_residue.age_s(), column, row)
+            / self.foam_residue.config().max_age_s.max(1.0);
+        (density, age.clamp(0.0, 1.0))
+    }
+
+    /// Bilinear suspended-sediment optical density at a world xz.
+    pub(super) fn sediment_at(&self, x: f32, z: f32) -> f32 {
+        let column = (x - ORIGIN.x) / CELL - 0.5;
+        let row = (z - ORIGIN.y) / CELL - 0.5;
+        sample_grid(&self.sediment, column, row)
+    }
+
+    pub(super) fn sediment(&self) -> &[f32] {
+        &self.sediment
+    }
+
+    /// Bounded optical sediment response for one cell and one fixed tick.
+    pub(super) fn update_sediment(&mut self) {
+        let grid = &self.grid;
+        let sediment = &mut self.sediment;
+        let mut peak = self.peak_sediment;
+        for index in 0..WIDTH * HEIGHT {
+            let column = index % WIDTH;
+            let row = index / WIDTH;
+            let raw_depth = grid.water_depth[index];
+            let depth = if raw_depth.is_finite() {
+                raw_depth.max(0.0)
+            } else {
+                0.0
+            };
+            let speed = if depth > SEDIMENT_MIN_DEPTH_M && !grid.is_cell_solid(column, row) {
+                let qx_before = if column > 0 {
+                    grid.flux_x[index - 1]
+                } else {
+                    0.0
+                };
+                let qz_before = if row > 0 {
+                    grid.flux_z[index - WIDTH]
+                } else {
+                    0.0
+                };
+                let velocity_x = 0.5 * (grid.flux_x[index] + qx_before) / depth.max(0.07);
+                let velocity_z = 0.5 * (grid.flux_z[index] + qz_before) / depth.max(0.07);
+                if velocity_x.is_finite() && velocity_z.is_finite() {
+                    (velocity_x * velocity_x + velocity_z * velocity_z).sqrt()
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            sediment[index] = sediment_next(sediment[index], depth, speed, DT);
+            peak = peak.max(sediment[index]);
+        }
+        self.peak_sediment = peak;
     }
 
     /// Whole contact + foam-residue state for save slots and restore tests.
@@ -519,25 +610,11 @@ impl ShoreSim {
     /// never writes back into the water solver.
     fn update_contact_memory(&mut self) {
         let grid = &self.grid;
-        let band = self.micro_band.as_ref();
         let contact = &mut self.contact;
         contact
             .step(DT, |index| {
                 let column = index % WIDTH;
                 let row = index / WIDTH;
-                if let Some(band) = band {
-                    let point = grid.cell_world_center(column, row);
-                    let sample = band.sample_world(point.x, point.y);
-                    if sample.valid {
-                        let speed =
-                            (sample.flow[0] * sample.flow[0] + sample.flow[1] * sample.flow[1]).sqrt();
-                        return WetForcing {
-                            depth_m: sample.depth.max(0.0),
-                            speed_mps: if speed.is_finite() { speed } else { 0.0 },
-                            blocked: grid.is_cell_solid(column, row),
-                        };
-                    }
-                }
                 let raw_depth = grid.water_depth[index];
                 let depth = if raw_depth.is_finite() {
                     raw_depth.max(0.0)
@@ -634,7 +711,6 @@ impl ShoreSim {
 
     fn update_contacts(&mut self) {
         let grid = &mut self.grid;
-        let band = self.micro_band.as_ref();
         let film_keep = (-DT / 1.55).exp();
         let pore_keep = (-DT / 7.5).exp();
         for contact in &mut self.rock_contacts {
@@ -648,18 +724,11 @@ impl ShoreSim {
                 face.current_stage = -0.25;
                 let ContactFace { column, row, .. } = *face;
                 let index = row * WIDTH + column;
-                let solid = grid.is_cell_solid(column, row);
-                let band_sample = band.and_then(|band| {
-                    let point = grid.cell_world_center(column, row);
-                    let sample = band.sample_world(point.x, point.y);
-                    sample.valid.then_some(sample)
-                });
-                let depth = band_sample.map_or(grid.water_depth[index], |sample| sample.depth);
-                if depth < MIN_WET || solid {
+                let depth = grid.water_depth[index];
+                if depth < MIN_WET || grid.is_cell_solid(column, row) {
                     continue;
                 }
-                let stage = band_sample
-                    .map_or_else(|| grid.surface_elevation(column, row), |sample| sample.surface_height);
+                let stage = grid.surface_elevation(column, row);
                 face.current_stage = stage;
                 wet_stage = wet_stage.max(stage);
                 if stage >= face.film.top - 0.045 {
@@ -675,15 +744,11 @@ impl ShoreSim {
                 } else {
                     0.0
                 };
-                let velocity = if let Some(sample) = band_sample {
-                    Vec3::new(sample.flow[0], 0.0, sample.flow[1])
-                } else {
-                    Vec3::new(
-                        0.5 * (grid.flux_x[index] + left),
-                        0.0,
-                        grid.flux_z[index - WIDTH],
-                    ) / depth.max(0.08)
-                };
+                let velocity = Vec3::new(
+                    0.5 * (grid.flux_x[index] + left),
+                    0.0,
+                    grid.flux_z[index - WIDTH],
+                ) / depth.max(0.08);
                 let entering = -velocity.dot(face.normal);
                 let entering = entering.max(0.0);
                 let energy = (0.14 + stage).clamp(0.0, 0.75) * depth.sqrt() * entering;
@@ -739,6 +804,30 @@ fn volume_m3(grid: &ShallowWaterGrid) -> f64 {
         .map(|&depth| f64::from(depth))
         .sum::<f64>()
         * f64::from(grid.cell_size).powi(2)
+}
+
+/// One fixed tick of the bounded suspended-sediment scalar. Source is the
+/// Manning boundary shear above the same critical shear ShoreBed uses for
+/// sand; still/shallow water contributes nothing and the state decays in a
+/// few seconds after the flow stops. Never feeds back into the water solver.
+pub(super) fn sediment_next(current: f32, depth: f32, speed: f32, dt: f32) -> f32 {
+    let keep = (-dt * SEDIMENT_DECAY_PER_S).exp();
+    if !current.is_finite() || !depth.is_finite() || !speed.is_finite() {
+        return 0.0;
+    }
+    let mut value = current.max(0.0) * keep;
+    if depth >= SEDIMENT_MIN_DEPTH_M && speed > 0.0 {
+        let u_star_sq =
+            SEDIMENT_GRAVITY * SEDIMENT_MANNING_N * SEDIMENT_MANNING_N * speed * speed / depth.cbrt();
+        let tau = SEDIMENT_WATER_DENSITY * u_star_sq;
+        let excess = ((tau - SEDIMENT_TAU_CRITICAL_PA) / SEDIMENT_TAU_CRITICAL_PA)
+            .clamp(0.0, SEDIMENT_MAX_EXCESS)
+            / SEDIMENT_MAX_EXCESS;
+        if excess > 0.0 {
+            value += SEDIMENT_SOURCE_PER_S * excess.powf(1.5) * dt;
+        }
+    }
+    value.clamp(0.0, SEDIMENT_MAX)
 }
 
 fn sample_grid(field: &[f32], column: f32, row: f32) -> f32 {
@@ -855,5 +944,59 @@ mod tests {
         }
         assert!(film.sample(0.29, 0.22) < 0.02);
         assert!(pores.sample(0.29, 0.37) > 0.20);
+    }
+
+    #[test]
+    fn suspended_sediment_is_flow_sourced_bounded_and_decays() {
+        // Still water stays exactly at zero: no constant/background turbidity.
+        let mut still = 0.0_f32;
+        for _ in 0..600 {
+            still = sediment_next(still, 0.25, 0.0, DT);
+        }
+        assert_eq!(still, 0.0);
+        // Sub-critical flow also does not inject sediment.
+        let mut quiet = 0.0_f32;
+        for _ in 0..600 {
+            quiet = sediment_next(quiet, 0.25, 0.2, DT);
+        }
+        assert_eq!(quiet, 0.0);
+
+        // Higher shear (speed) produces a higher suspended-sediment scalar.
+        let mut slow = 0.0_f32;
+        let mut fast = 0.0_f32;
+        for _ in 0..300 {
+            slow = sediment_next(slow, 0.12, 0.65, DT);
+            fast = sediment_next(fast, 0.12, 1.1, DT);
+        }
+        assert!(slow > 0.0, "slow flow never suspended sediment");
+        assert!(fast > slow, "{fast} versus {slow}");
+
+        // Persistent forcing stays bounded; the same shear in shallower water
+        // (higher bed stress) is not weaker.
+        let mut storm = 0.0_f32;
+        let mut deep = 0.0_f32;
+        for _ in 0..20_000 {
+            storm = sediment_next(storm, 0.03, 4.0, DT);
+            deep = sediment_next(deep, 0.8, 0.8, DT);
+        }
+        assert!(storm > 0.0 && storm <= SEDIMENT_MAX + 1e-6);
+        assert!(deep <= SEDIMENT_MAX + 1e-6);
+        let mut shallow = 0.0_f32;
+        let mut deep_flow = 0.0_f32;
+        for _ in 0..600 {
+            shallow = sediment_next(shallow, 0.05, 0.8, DT);
+            deep_flow = sediment_next(deep_flow, 0.8, 0.8, DT);
+        }
+        assert!(shallow > deep_flow, "{shallow} versus {deep_flow}");
+
+        // After the flow stops the optical state decays over a few seconds.
+        let mut settling = fast;
+        for _ in 0..(30 * 60) {
+            settling = sediment_next(settling, 0.12, 0.0, DT);
+        }
+        assert!(settling < fast * 0.01, "{settling} versus {fast}");
+        // Invalid inputs cannot poison the scalar.
+        assert_eq!(sediment_next(f32::NAN, 0.1, 1.0, DT), 0.0);
+        assert_eq!(sediment_next(0.3, f32::INFINITY, 1.0, DT), 0.0);
     }
 }

@@ -14,6 +14,7 @@ pub mod scene_doc;
 pub mod super_persona_preview;
 pub mod super_persona_session;
 pub mod tabs;
+pub mod tessera_eframe_host;
 pub mod tessera_view;
 pub mod theme;
 pub mod toolkit_inspectors;
@@ -139,6 +140,10 @@ pub struct ForeplayEditorApp {
     // Hardware GPU Viewport Renderer & Zero-Copy Viewport Bridge
     pub render_device: Option<foreplay_render::WgpuRenderDevice>,
     pub zero_copy_viewport: Option<foreplay_render::ZeroCopyViewportBridge>,
+    /// Wave F G3g: stock-host `egui_wgpu` render state installed through
+    /// [`ForeplayEditorApp::install_tessera_egui_wgpu_host`] when its device is the editor's
+    /// wgpu device. `None` (headless hosts) keeps the CPU Tessera presentation copy.
+    pub tessera_egui_wgpu_host: Option<eframe::egui_wgpu::RenderState>,
     pub toolkit_panel: toolkit_inspectors::UniversalToolkitPanel,
     pub persona_studio_panel: persona_studio::PersonaStudioPanel,
     pub(crate) persona_sandbox: worldcraft::persona_sandbox::PersonaSandbox,
@@ -273,6 +278,7 @@ func _physics_process(delta: float) -> void:
             atlas_scrub_tick: None,
             render_device: Some(foreplay_render::WgpuRenderDevice::new_or_fallback()),
             zero_copy_viewport: Some(foreplay_render::ZeroCopyViewportBridge::new()),
+            tessera_egui_wgpu_host: None,
             toolkit_panel: toolkit_inspectors::UniversalToolkitPanel::new(),
             persona_studio_panel: persona_studio::PersonaStudioPanel::new(name_str.clone()),
             persona_sandbox: Default::default(),

@@ -1,21 +1,21 @@
 {
   "gate": "G5 \u2014 Groom / garment / cloth / material",
-  "round": 43,
-  "attempted_at_utc": "2026-12-22T02:45:50Z",
-  "recorded_at_utc": "2026-12-22T02:50:00Z",
+  "round": 44,
+  "attempted_at_utc": "2026-12-22T03:31:42Z",
+  "recorded_at_utc": "2026-12-22T03:35:00Z",
   "result": "fail",
   "signed": false,
   "candidate_signed_receipt_issued": false,
-  "summary": "Round43 G5 re-audit after round42 completion: **G5-1 now PASS; G5-2/G5-3/G5-4 FAIL \u2192 1 PASS / 3 FAIL.** G5-1: count auth all pass (281,867 strands/3,380 guides/11,475,378 vertices/99,181 guide vertices, per-group matching) and all three full-follower grooms rendered in full-body clay assembly with subdiv=1 (Updo112,791; High101,071; MessyWavy68,005) \u2014 board 1920x960, plus individual PNGs. G5-2 still FAIL: packet has width/tint/geometry persist but no cards/LOD/physics and no formal hole metric. G5-3 second-shape WIP only; no cloth settlement (timeout per commit); synthetic shoulder33/121 fail. G5-4 hair-only front IoU0.976214 only. No G5 candidate; no G6.",
+  "summary": "Round44 G5 re-audit after round43 follow-up: still FAIL \u2014 1 PASS / 3 FAIL. G5-1 PASS retained. G5-2 moved: persisted GroomRenderConfig (strand_lod_subdivisions 1..4, cards_enabled=false, physics_enabled=false placeholders; test3 pass) survives reopen, but no actual card geometry/atlas or physics state exists and no hole metric. G5-3 moved: second-shape static G1 gate passes 121/121 (worst +0.544269mm; area .876207-1.199507; dot .979515;0 flips;0/0 pairs;677.4s) but seam 1.516mm>1.0mm threshold and gravity-on partial 114/121 (14 fail from750, worst .196mm,13 flips,1800s timeout). G5-4 moved: pose9 head-turn LOD IoU .980384 (masks22187/22134,diff439) but still hair-only one pose, no combined cloth/intersection tolerance/multi-pose/Player LOD. No G5 candidate; no G6.",
   "snapshot": {
-    "head": "93d6a32db1ba98b9c142509373fcbfcdacf4fa2d",
-    "content_sha256": "32609f0d5e48afed161c61870e674e2d1ef5d0ddf462f43d7dfaf5020eba12f6",
-    "computed_at_utc": "2026-12-22T02:46:56Z",
-    "files": 4995,
-    "total_bytes": 878686235,
+    "head": "8b0c1cfa355089cd6e1a319bb4a0afa8354bab91",
+    "content_sha256": "5f46545cb786556590aeb02235ef387c5b994f458cd660f6954f2acd1d78c495",
+    "computed_at_utc": "2026-12-22T03:34:56Z",
+    "files": 5050,
+    "total_bytes": 893961461,
     "method": "git archive HEAD; docs/persona/gates excluded",
-    "digest_log": "docs/persona/gates/logs/G5-groom-cloth-r43-tree-digest.txt",
-    "worktree_note": "HEAD 93d6a32d includes round42 G5 commit 62cf79d4; 4 unrelated dirty files excluded."
+    "digest_log": "docs/persona/gates/logs/G5-groom-cloth-r44-tree-digest.txt",
+    "worktree_note": "HEAD 8b0c1cfa includes 349ca9c9 round43 G5 work; 8 unrelated dirty files excluded."
   },
   "bullets": [
     {
@@ -27,29 +27,29 @@
     {
       "id": "G5-2",
       "status": "fail",
-      "evidence": "Round41/42: one MessyWavy .pgbind/.pgdraw packet persists/reopens via CharacterDocument (serde + save/open + undo tests) storing width, per-strand tint, geometry; round42 full-follower boards show coverage, no formal hole metric. Still FAIL: packet has no cards, no strand LOD and no physics fields; round24 subdiv tier is transient Studio option; StrandToCardBaker is separate library; no reopen evidence for cards/LOD/physics and no formal no-hole/bald-strip metric.",
-      "smallest_gap": "Add one persisted card/LOD/physics field set to the authored groom packet + reopen test, plus fixed-camera hole metric."
+      "evidence": "Round43: persisted GroomRenderConfig on CharacterGroomReceipt: strand_lod_subdivisions (1..4; default2), cards_enabled=false, physics_enabled=false (#[serde(default)] legacy). Studio reads persisted strand_lod_subdivisions when CLI override absent; round43 test round43_groom_render_config_persists_and_survives_reopen passes plus existing 3 grooms tests. Authored colour tint/width/curve geometry already persisted. Still FAIL: cards_enabled/physics_enabled are explicit authored-default placeholders with no effect; no actual card geometry/atlas, no actual groom simulation state, no source-recovered card/physics data; no-hole fixed-camera validation still open.",
+      "smallest_gap": "Persist a real card geometry/atlas path and actual groom physics state (not placeholders), reopen-test them, and record a fixed-camera hole metric."
     },
     {
       "id": "G5-3",
       "status": "fail",
-      "evidence": "Round42 second-shape attachments/shift WIP only; no cloth settlement on shape2 (static gate timed out per commit message). Body muscle_mass=1.0 moved32,334 verts max0.0285648m; baseline/G1 top shifts0.0139591/0.0142473m; thresholds predeclared but not met by any two-shape simulation. Cloth arrays verified 60,196v/106,891tris, Casual all4 LODs simPatterns=0; one-shape121/121 only; synthetic shoulder33/121 fail.",
-      "smallest_gap": "Run/settle accepted garment on prepared shape2 under predeclared thresholds and record the receipt."
+      "evidence": "Round43 second-shape: static G1 gate PASS 121/121 \u2014 worst signed +0.544269 mm, area ratio .876207-1.199507, min normal dot .979515, 0 flips, 0/0 overlap pairs, top changed121/121, non-top same363/363, 677.4s. FAIL seam: max residual 2.757mm before and 1.516mm after .55 scale vs predeclared 1.0mm threshold. Gravity-on: 1800s timeout after 114/121 frames (0..942) \u2014 14 fail from label750 (worst .196mm<.20, area .820-1.199, stretch1.0761,13 flips,0/0 pairs); last7 labels unmeasured. Synthetic shoulder still33/121 fail. Cloth counts verified; CA_Casual_M_Outfit simPatterns0.",
+      "smallest_gap": "Fix second-shape seam residual to <=1.0mm and complete gravity-on to 121/121 with zero flips within threshold so accepted thresholds are met on two shapes."
     },
     {
       "id": "G5-4",
       "status": "fail",
-      "evidence": "G5-4 unchanged partial: hair-only fixed neutral front Studio LOD0(subdiv2) vs LOD1(subdiv1) masks35,362/35,260; intersection34,886/union35,736; diff850; IoU0.976214; bbox shift [0,0,-1,0]. Still no combined hair+cloth pose stability, intersection tolerance, multi-pose/profile or silhouette-identity LOD continuity; test compilation had not returned.",
-      "smallest_gap": "Run a fixed pose/LOD sweep on the assembled character with predeclared intersection tolerance and silhouette continuity."
+      "evidence": "Round43 pose9 LOD: head-turn frame9 (36-cycle, ~.56rad yaw) hair-only; groomless pose9 differs neutral baseline 116,686 px; masks LOD0 22,187 LOD1 22,134; intersection21,941 union22,380 diff439; IoU .980384; area ratio .997611; bbox shift [0,0,0,0]. All 68,005 curves; LOD0/1 6,094,372/3,047,186 segments; all three renders existed. Still FAIL: only one non-neutral head-turn pose, hair-only no cloth/assembled, no hair/cloth-body intersection or tolerance, no three-quarter/profile, no Player LOD, no temporal pop threshold. Neutral front IoU .976214 earlier. Test compiled pending at wrap.",
+      "smallest_gap": "Run combined hair+cloth+body articulated pose sweep with predeclared intersection tolerance, multi-view/Player LOD continuity and temporal pop threshold."
     }
   ],
   "pass_count": 1,
   "partial_count": 0,
   "fail_count": 3,
   "gaps": [
-    "G5-2: no persisted cards/LOD/physics; no formal hole/bald-strip metric.",
-    "G5-3: no two-shape cloth settlement (shape2 WIP; static gate timed out); synthetic shoulder still fails.",
-    "G5-4: only hair-only front hair-mask IoU0.976214; no combined pose/intersection/LOD continuity."
+    "G5-2: GroomRenderConfig persists LOD/placeholder flags; no actual card geometry/atlas or physics state, no hole metric.",
+    "G5-3: second-shape static121/121 + seam1.516>1.0 FAIL; gravity-on partial114/121,14 fail,13 flips,timeout; synthetic shoulder33/121 fail.",
+    "G5-4: pose9 LOD IoU.980384 but hair-only one non-neutral pose; no combined cloth/intersection tolerance/multi-pose/Player LOD."
   ],
   "evidence_sources": [
     "docs/persona/mhpkg-groom-cpp-findings.md",
@@ -62,7 +62,7 @@
     "docs/persona/super-persona-status.md"
   ],
   "verification_limits": [
-    "No heavy fixtures/renders re-run; evidence read from round42 commit output/log and round41 evidence. 4 unrelated dirty files excluded. G5-1 accepted from rendered boards + authenticated counts; no formal hole metric claimed."
+    "No heavy fixtures/renders rerun; evidence from round43 commits/docs/results files (port_mounts/persona-tina-g5-3-second-shape/RESULTS.md, g5-4-hair-lod-continuity.md, tina-hair-round43-g5-2-config.md) and checked code/test records. 8 unrelated dirty files excluded."
   ],
-  "prior_receipt": "docs/persona/gates/G5-groom-cloth-receipt-round42.md"
+  "prior_receipt": "docs/persona/gates/G5-groom-cloth-receipt-round43.md"
 }

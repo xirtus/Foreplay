@@ -17,7 +17,10 @@
 //!
 //! 2. **Compressed-In-VRAM Deferred PBR + Atmospheric Sky + MegaLights + ACES Tonemap Resolve
 //!    (`cs_compressed_visbuf_shade`):**
-//!    - Reads the 32-bit reverse-Z + packed payload `(instance_id[14] | meshlet_id[12] | prim_id[6])`.
+//!    - Reads the 32-bit reverse-Z + packed payload `(instance_id[14] | meshlet_id[12] | prim_id[6])`
+//!      and the separate depth-resolved 32-bit **work-item index** buffer added by the G3f
+//!      work-item-cap slice (the payload's 12-bit slot only holds the low bits of the tri slot
+//!      once a work list has more than 2,048 entries).
 //!    - Unpacks the winning triangle's 3 vertices directly from `PackedClusterPool` (quantized
 //!      positions, octahedral normals, tiled UVs), computes analytic perspective-correct
 //!      barycentrics, and shades:
@@ -66,9 +69,28 @@ pub const CONST_SOFTWARE_OMM_BIT: u32 = 1 << 2;
 /// Maximum dynamic point / street lights evaluated in the MegaLights resolve loop.
 pub const MAX_CITY_LIGHTS: usize = 64;
 
-/// Maximum compressed cluster work items addressable by 12-bit `meshlet_id` when supporting
-/// up to `128` triangles per cluster (`2048 * 2 = 4096`).
-pub const MAX_COMPRESSED_WORK_ITEMS: usize = 2048;
+/// Legacy 12-bit payload field capacity: `meshlet_id` holds `(work_item_idx << 1) | tri_half`,
+/// so the packed payload alone can name 2,048 work items (`2048 * 2 = 4096` tri slots).
+///
+/// This is a **payload-field width**, not a renderer limit. Since the G3f work-item-cap slice
+/// the authoritative work-item index lives in a separate depth-resolved `u32` buffer
+/// ([`CompressedVisBufFrameOutput::work_item_indices`]); the payload keeps its old bit layout
+/// (its low bit still selects the 64-triangle half) and matches the item index only below this
+/// boundary.
+pub const LEGACY_COMPRESSED_WORK_ITEMS_PER_PAYLOAD: usize = 2048;
+
+/// Legacy alias of [`LEGACY_COMPRESSED_WORK_ITEMS_PER_PAYLOAD`], kept for source compatibility.
+///
+/// It is **no longer a limit enforced by the compressed VisBuf renderer**: caller-sized work lists
+/// above 2,048 entries are supported (up to [`MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE`]) through a
+/// dynamic work-item buffer and a depth-resolved per-pixel work-item index buffer.
+pub const MAX_COMPRESSED_WORK_ITEMS: usize = LEGACY_COMPRESSED_WORK_ITEMS_PER_PAYLOAD;
+
+/// Absolute capacity of one raster dispatch: `65535 × 65535` workgroups (one work item per
+/// workgroup, `max(dispatch_x)` is 65,535 per dispatch and Y tiles the remainder). Work lists
+/// above this are rejected, never truncated.
+pub const MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE: usize =
+    (MAX_DISPATCH_DIM_X as usize) * (MAX_DISPATCH_DIM_X as usize);
 
 /// Built-in default PBR material (uses `GpuVisBufInstance` albedo/roughness/emissive/metallic).
 pub const MAT_DEFAULT: u32 = 0;
@@ -304,6 +326,13 @@ pub struct CompressedVisBufFrameOutput {
     pub depth_bits: Vec<u32>,
     /// Packed 32-bit VisBuffer payloads (`instance_id[14] | meshlet_id[12] | prim_id[6]`).
     pub payloads: Vec<u32>,
+    /// Depth-resolved 32-bit **work-item index** per pixel (`u32::MAX` = background).
+    ///
+    /// This is the authoritative work-item index for work lists of any size. The payload's
+    /// 12-bit `meshlet_id` field only retains the low bits of `(work_item_idx << 1) | tri_half`
+    /// (its low bit is still the 64-triangle half), so for a work item index `>= 2,048` decode
+    /// the item from this buffer instead of from the payload.
+    pub work_item_indices: Vec<u32>,
     /// Atomic SW/HW routing & rasterization telemetry counters.
     pub routing_counters: GpuSwHwRoutingCounters,
     /// Sorted list of work-item indices routed to the hardware rasterizer queue.
@@ -459,6 +488,7 @@ struct TriSetup {
 @group(0) @binding(6) var<storage, read_write> screen_depth_atomic: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read_write> screen_payload_atomic: array<atomic<u32>>;
 @group(0) @binding(8) var<storage, read_write> routing_buf: GpuCompressedRoutingBuffer;
+@group(0) @binding(9) var<storage, read_write> screen_work_item_atomic: array<atomic<u32>>;
 
 var<workgroup> wg_hw_cluster_flag: atomic<u32>;
 
@@ -747,6 +777,7 @@ fn cs_clear(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (idx < total) {
         atomicStore(&screen_depth_atomic[idx], 0u);
         atomicStore(&screen_payload_atomic[idx], VISBUF_CLEAR_PAYLOAD);
+        atomicStore(&screen_work_item_atomic[idx], 0xFFFFFFFFu);
     }
 }
 
@@ -870,6 +901,7 @@ fn cs_compressed_sw_raster(
                                     if (phase == 0u) {
                                         if (prev == 0u) {
                                             atomicStore(&screen_payload_atomic[pixel_idx], st.payload);
+                                            atomicStore(&screen_work_item_atomic[pixel_idx], work_item_idx);
                                             atomicAdd(&routing_buf.sw_pixels_written, 1u);
                                         } else if (prev < depth_u32) {
                                             written_min = min(written_min, vec2<i32>(x, y));
@@ -879,6 +911,7 @@ fn cs_compressed_sw_raster(
                                         }
                                     } else if (prev == depth_u32) {
                                         atomicStore(&screen_payload_atomic[pixel_idx], st.payload);
+                                        atomicStore(&screen_work_item_atomic[pixel_idx], work_item_idx);
                                     }
                                 }
                             }
@@ -1009,6 +1042,7 @@ struct SurfaceParams {
 @group(0) @binding(7) var<storage, read> screen_depth_ro: array<u32>;
 @group(0) @binding(8) var<storage, read> screen_payload_ro: array<u32>;
 @group(0) @binding(9) var<storage, read_write> output_rgba8: array<u32>;
+@group(0) @binding(10) var<storage, read> screen_work_item_ro: array<u32>;
 
 fn decode_octahedral_coords(f: vec2<f32>) -> vec3<f32> {
     var n = vec3<f32>(f.x, f.y, 1.0 - abs(f.x) - abs(f.y));
@@ -1352,7 +1386,9 @@ fn cs_compressed_visbuf_shade(@builtin(global_invocation_id) gid: vec3<u32>) {
     let instance_id = (payload >> 18u) & 0x3FFFu;
     let meshlet_slot = (payload >> 6u) & 0x0FFFu;
     let prim_id = payload & 0x3Fu;
-    let work_item_idx = meshlet_slot >> 1u;
+    // The 12-bit payload slot only holds the low bits of `(work_item_idx << 1) | tri_half`;
+    // the exact work-item index comes from the separate depth-resolved u32 buffer.
+    let work_item_idx = screen_work_item_ro[pixel_idx];
     let tri_idx = ((meshlet_slot & 1u) << 6u) | prim_id;
 
     let item = work_items[work_item_idx];
@@ -1624,6 +1660,7 @@ impl HardwareCompressedVisBufPipeline {
                 storage_rw(6),
                 storage_rw(7),
                 storage_rw(8),
+                storage_rw(9),
             ],
         });
 
@@ -1640,6 +1677,7 @@ impl HardwareCompressedVisBufPipeline {
                 storage_ro(7),
                 storage_ro(8),
                 storage_rw(9),
+                storage_ro(10),
             ],
         });
 
@@ -1719,10 +1757,10 @@ impl HardwareCompressedVisBufPipeline {
         if width == 0 || height == 0 {
             return Err(RenderHardwareError::InvalidDimensions(width, height));
         }
-        if work_items.len() > MAX_COMPRESSED_WORK_ITEMS {
+        if work_items.len() > MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE {
             return Err(RenderHardwareError::Execution(format!(
-                "work_items len {} exceeds MAX_COMPRESSED_WORK_ITEMS ({MAX_COMPRESSED_WORK_ITEMS})",
-                work_items.len()
+                "work_items len {} exceeds the workgroup dispatch capacity ({MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE})",
+                work_items.len(),
             )));
         }
 
@@ -1833,6 +1871,12 @@ impl HardwareCompressedVisBufPipeline {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
+        let work_item_idx_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_work_item_index"),
+            size: pixel_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
         let rgba8_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("nanite_compressed_rgba8_output"),
             size: pixel_bytes,
@@ -1892,6 +1936,10 @@ impl HardwareCompressedVisBufPipeline {
                     binding: 8,
                     resource: routing_buf.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: work_item_idx_buf.as_entire_binding(),
+                },
             ],
         });
 
@@ -1939,6 +1987,10 @@ impl HardwareCompressedVisBufPipeline {
                     binding: 9,
                     resource: rgba8_buf.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: work_item_idx_buf.as_entire_binding(),
+                },
             ],
         });
 
@@ -1956,6 +2008,12 @@ impl HardwareCompressedVisBufPipeline {
         });
         let staging_payload = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("nanite_compressed_staging_payload"),
+            size: pixel_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let staging_work_item_idx = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_staging_work_item_index"),
             size: pixel_bytes,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -2023,6 +2081,13 @@ impl HardwareCompressedVisBufPipeline {
         encoder.copy_buffer_to_buffer(&rgba8_buf, 0, &staging_rgba8, 0, pixel_bytes);
         encoder.copy_buffer_to_buffer(&depth_buf, 0, &staging_depth, 0, pixel_bytes);
         encoder.copy_buffer_to_buffer(&payload_buf, 0, &staging_payload, 0, pixel_bytes);
+        encoder.copy_buffer_to_buffer(
+            &work_item_idx_buf,
+            0,
+            &staging_work_item_idx,
+            0,
+            pixel_bytes,
+        );
         encoder.copy_buffer_to_buffer(&routing_buf, 0, &staging_routing, 0, routing_total_bytes);
 
         queue.submit(Some(encoder.finish()));
@@ -2030,11 +2095,13 @@ impl HardwareCompressedVisBufPipeline {
         let rgba8_raw = read_staging_bytes(device, &staging_rgba8)?;
         let depth_raw = read_staging_bytes(device, &staging_depth)?;
         let payload_raw = read_staging_bytes(device, &staging_payload)?;
+        let work_item_idx_raw = read_staging_bytes(device, &staging_work_item_idx)?;
         let routing_raw = read_staging_bytes(device, &staging_routing)?;
 
         let rgba8: Vec<u32> = bytemuck::cast_slice(&rgba8_raw).to_vec();
         let depth_bits: Vec<u32> = bytemuck::cast_slice(&depth_raw).to_vec();
         let payloads: Vec<u32> = bytemuck::cast_slice(&payload_raw).to_vec();
+        let work_item_indices: Vec<u32> = bytemuck::cast_slice(&work_item_idx_raw).to_vec();
         let header: GpuSwRoutingHeader =
             *bytemuck::from_bytes(&routing_raw[..routing_header_bytes]);
         let hw_all: &[u32] = bytemuck::cast_slice(&routing_raw[routing_header_bytes..]);
@@ -2056,6 +2123,7 @@ impl HardwareCompressedVisBufPipeline {
             rgba8,
             depth_bits,
             payloads,
+            work_item_indices,
             routing_counters: header.counters,
             hw_cluster_queue,
             hw_indirect_args: header.hw_indirect_args,
@@ -2225,6 +2293,7 @@ pub struct HardwareCompressedVisBufRenderer {
     depth_buf: wgpu::Buffer,
     payload_buf: wgpu::Buffer,
     rgba8_buf: wgpu::Buffer,
+    work_item_idx_buf: wgpu::Buffer,
     routing_buf: wgpu::Buffer,
     routing_bytes: u64,
     raster_bg: wgpu::BindGroup,
@@ -2278,10 +2347,10 @@ impl HardwareCompressedVisBufRenderer {
         if width == 0 || height == 0 {
             return Err(RenderHardwareError::InvalidDimensions(width, height));
         }
-        if work_items.len() > MAX_COMPRESSED_WORK_ITEMS {
+        if work_items.len() > MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE {
             return Err(RenderHardwareError::Execution(format!(
-                "work_items len {} exceeds MAX_COMPRESSED_WORK_ITEMS ({MAX_COMPRESSED_WORK_ITEMS})",
-                work_items.len()
+                "work_items len {} exceeds the workgroup dispatch capacity ({MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE})",
+                work_items.len(),
             )));
         }
         if (width as u64 * 4) % u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) != 0 {
@@ -2391,6 +2460,7 @@ impl HardwareCompressedVisBufRenderer {
         let depth_buf = make_storage_target("nanite_compressed_gpu_depth_atomic");
         let payload_buf = make_storage_target("nanite_compressed_gpu_payload_atomic");
         let rgba8_buf = make_storage_target("nanite_compressed_gpu_rgba8_output");
+        let work_item_idx_buf = make_storage_target("nanite_compressed_gpu_work_item_index");
 
         let routing_bytes =
             (size_of::<GpuSwRoutingHeader>() + (hw_capacity as usize) * size_of::<u32>()) as u64;
@@ -2443,6 +2513,10 @@ impl HardwareCompressedVisBufRenderer {
                 wgpu::BindGroupEntry {
                     binding: 8,
                     resource: routing_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: work_item_idx_buf.as_entire_binding(),
                 },
             ],
         });
@@ -2508,6 +2582,10 @@ impl HardwareCompressedVisBufRenderer {
                 wgpu::BindGroupEntry {
                     binding: 9,
                     resource: rgba8_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: work_item_idx_buf.as_entire_binding(),
                 },
             ],
         });
@@ -2623,6 +2701,7 @@ impl HardwareCompressedVisBufRenderer {
             depth_buf,
             payload_buf,
             rgba8_buf,
+            work_item_idx_buf,
             routing_buf,
             routing_bytes,
             raster_bg,
@@ -2933,6 +3012,12 @@ impl HardwareCompressedVisBufRenderer {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let staging_work_item_idx = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_gpu_staging_work_item_index"),
+            size: pixel_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let staging_routing = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("nanite_compressed_gpu_staging_routing"),
             size: self.routing_bytes,
@@ -2969,6 +3054,13 @@ impl HardwareCompressedVisBufRenderer {
         encoder.copy_buffer_to_buffer(&self.depth_buf, 0, &staging_depth, 0, pixel_bytes);
         encoder.copy_buffer_to_buffer(&self.payload_buf, 0, &staging_payload, 0, pixel_bytes);
         encoder.copy_buffer_to_buffer(
+            &self.work_item_idx_buf,
+            0,
+            &staging_work_item_idx,
+            0,
+            pixel_bytes,
+        );
+        encoder.copy_buffer_to_buffer(
             &self.routing_buf,
             0,
             &staging_routing,
@@ -2980,11 +3072,13 @@ impl HardwareCompressedVisBufRenderer {
         let rgba8_raw = read_staging_bytes(device, &staging_rgba8)?;
         let depth_raw = read_staging_bytes(device, &staging_depth)?;
         let payload_raw = read_staging_bytes(device, &staging_payload)?;
+        let work_item_idx_raw = read_staging_bytes(device, &staging_work_item_idx)?;
         let routing_raw = read_staging_bytes(device, &staging_routing)?;
 
         let rgba8: Vec<u32> = bytemuck::cast_slice(&rgba8_raw).to_vec();
         let depth_bits: Vec<u32> = bytemuck::cast_slice(&depth_raw).to_vec();
         let payloads: Vec<u32> = bytemuck::cast_slice(&payload_raw).to_vec();
+        let work_item_indices: Vec<u32> = bytemuck::cast_slice(&work_item_idx_raw).to_vec();
         let routing_header_bytes = size_of::<GpuSwRoutingHeader>();
         let header: GpuSwRoutingHeader =
             *bytemuck::from_bytes(&routing_raw[..routing_header_bytes]);
@@ -2999,6 +3093,7 @@ impl HardwareCompressedVisBufRenderer {
             rgba8,
             depth_bits,
             payloads,
+            work_item_indices,
             routing_counters: header.counters,
             hw_cluster_queue,
             hw_indirect_args: header.hw_indirect_args,
@@ -3719,6 +3814,175 @@ mod tests {
             "[GPU-resident visbuf texture] {width}x{height} covered={} px dispatch={:?}",
             first.covered_pixel_count(),
             counts
+        );
+    }
+
+    /// G3f work-item-cap slice: a 64 × 48 = 3,072-item cut is above the legacy 2,048 legacy
+    /// payload width and must still dispatch (`[3072, 1, 1]`) and render through both the
+    /// persistent renderer and the one-shot `execute()` path, with the depth-resolved
+    /// `work_item_indices` buffer naming the right grid cell for every covered pixel.
+    #[test]
+    fn compressed_visbuf_work_items_above_legacy_2048_cap_render_and_resolve() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            eprintln!("skipping >2048 work-item test: no hardware wgpu adapter available");
+            return;
+        };
+
+        const COLS: usize = 64;
+        const ROWS: usize = 48;
+        const ITEMS: usize = COLS * ROWS; // 3,072
+        assert!(ITEMS > MAX_COMPRESSED_WORK_ITEMS);
+        const WIDTH: u32 = 512;
+        const HEIGHT: u32 = 288;
+        const HALF_H: f32 = 9.0;
+        let aspect = WIDTH as f32 / HEIGHT as f32;
+        let half_w = HALF_H * aspect;
+        let fov_deg = 50.0_f32;
+        let camera_z = HALF_H / (fov_deg.to_radians() * 0.5).tan();
+        let cell_w = 2.0 * half_w / COLS as f32;
+        let cell_h = 2.0 * HALF_H / ROWS as f32;
+
+        let mut pool = PackedClusterPool::new();
+        for row in 0..ROWS {
+            let y_top = HALF_H - row as f32 * cell_h;
+            let y_bot = y_top - cell_h;
+            for col in 0..COLS {
+                let x_left = -half_w + col as f32 * cell_w;
+                let x_right = x_left + cell_w;
+                let verts = [
+                    GpuVisBufVertex::new([x_left, y_bot, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0]),
+                    GpuVisBufVertex::new([x_right, y_bot, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0]),
+                    GpuVisBufVertex::new([x_right, y_top, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0]),
+                    GpuVisBufVertex::new([x_left, y_top, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0]),
+                ];
+                pool.push_cluster(
+                    &verts,
+                    &[[0u8, 1, 2], [0, 2, 3]],
+                    ClusterEncodeOptions {
+                        profile: ClusterVertexProfile::Full12B,
+                        global_grid_snap: None,
+                    },
+                )
+                .expect("tiny grid quad must pack cleanly");
+            }
+        }
+        let instances = vec![GpuVisBufInstance {
+            model: Mat4::IDENTITY.to_cols_array_2d(),
+            albedo_roughness: [0.42, 0.36, 0.30, 0.78],
+            emissive_metallic: [0.0; 4],
+            material_params: [0, MAT_DEFAULT, 0, 0],
+        }];
+        let work_items: Vec<GpuCompressedClusterWorkItem> = (0..ITEMS)
+            .map(|i| GpuCompressedClusterWorkItem::new(0, i as u32))
+            .collect();
+
+        let mut cam = crate::PerspectiveCamera3D::new(Vec3::new(0.0, 0.0, camera_z), fov_deg, aspect);
+        cam.near = 0.1;
+        cam.far = 100.0;
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        let view_proj = cam.view_projection_matrix();
+        let raster_cfg = SwRasterConfig {
+            max_sw_raster_extent_px: 80.0,
+            ..SwRasterConfig::default()
+        };
+        let shade_cfg = CompressedVisBufShadeConfig {
+            camera_pos: Vec3::new(0.0, 0.0, camera_z),
+            ..CompressedVisBufShadeConfig::default()
+        };
+
+        let renderer = HardwareCompressedVisBufRenderer::new(
+            device,
+            WIDTH,
+            HEIGHT,
+            &pool,
+            &work_items,
+            &instances,
+        )
+        .expect(">2048-item renderer must build (cap is gone)");
+        assert_eq!(renderer.work_item_count() as usize, ITEMS);
+        assert_eq!(renderer.dispatch_counts().raster_workgroups, [ITEMS as u32, 1, 1]);
+
+        renderer.render(device, queue, view_proj, &raster_cfg, &shade_cfg, &[]);
+        let snap = renderer
+            .read_back_frame(device, queue)
+            .expect("verification readback of >2048 frame");
+        let covered = snap.covered_pixel_count();
+        let total = (WIDTH * HEIGHT) as usize;
+        assert!(
+            covered * 4 > total * 3,
+            "expected the grid to cover most of the viewport, got {covered}/{total}"
+        );
+        let mut ge_2048 = 0usize;
+        let mut invalid = 0usize;
+        let mut mismatches = 0usize;
+        for i in 0..total {
+            if snap.depth_bits[i] == 0 {
+                assert_eq!(snap.work_item_indices[i], u32::MAX);
+                continue;
+            }
+            let wi = snap.work_item_indices[i] as usize;
+            if wi >= ITEMS {
+                invalid += 1;
+                continue;
+            }
+            if wi >= MAX_COMPRESSED_WORK_ITEMS {
+                ge_2048 += 1;
+            }
+            let x = i % WIDTH as usize;
+            let y = i / WIDTH as usize;
+            let col = ((2 * x + 1) * COLS) / (2 * WIDTH as usize);
+            let row = ((2 * y + 1) * ROWS) / (2 * HEIGHT as usize);
+            if wi != row * COLS + col {
+                mismatches += 1;
+            }
+            // The legacy payload field still aliases by 2,048 items; the separate index buffer
+            // is the authoritative (global) work-item index.
+            let (instance_id, meshlet_slot, _prim) =
+                crate::gpu_visbuf_3dgs_sr::unpack_visbuf_payload(snap.payloads[i]);
+            assert_eq!(instance_id, 0);
+            assert_eq!((meshlet_slot >> 1) as usize, wi & 0x7FF);
+        }
+        assert_eq!(invalid, 0, "every covered pixel must resolve to an in-range work item");
+        assert_eq!(mismatches, 0, "work_item_indices must name the pixel's own grid cell");
+        assert!(
+            ge_2048 > 0,
+            "expected covered pixels owned by work items >= 2048"
+        );
+        assert_eq!(snap.routing_counters.sw_clusters_count as usize, ITEMS);
+        assert_eq!(snap.routing_counters.hw_clusters_count, 0);
+        assert_eq!(snap.routing_counters.sw_triangles_count as usize, ITEMS * 2);
+
+        // Persistent renderer is deterministic including the new index buffer.
+        renderer.render(device, queue, view_proj, &raster_cfg, &shade_cfg, &[]);
+        let snap_b = renderer.read_back_frame(device, queue).expect("second snapshot");
+        assert_eq!(snap_b.rgba8, snap.rgba8);
+        assert_eq!(snap_b.depth_bits, snap.depth_bits);
+        assert_eq!(snap_b.payloads, snap.payloads);
+        assert_eq!(snap_b.work_item_indices, snap.work_item_indices);
+
+        // One-shot pipeline path supports the same caller-sized list and agrees bit-for-bit.
+        let exec = HardwareCompressedVisBufPipeline::new(device)
+            .execute(
+                device,
+                queue,
+                WIDTH,
+                HEIGHT,
+                view_proj,
+                &raster_cfg,
+                &shade_cfg,
+                &pool,
+                &work_items,
+                &instances,
+                &[],
+            )
+            .expect("execute() must accept a >2048-item work list");
+        assert_eq!(exec.rgba8, snap.rgba8);
+        assert_eq!(exec.depth_bits, snap.depth_bits);
+        assert_eq!(exec.payloads, snap.payloads);
+        assert_eq!(exec.work_item_indices, snap.work_item_indices);
+        println!(
+            "[>2048 visbuf work items] {ITEMS} items, {covered}/{total} covered, {ge_2048} px from work items >= 2048"
         );
     }
 }

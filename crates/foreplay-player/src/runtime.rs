@@ -927,7 +927,9 @@ impl PlayerRuntime {
     ///
     /// Returns `false` when no set is attached, or when enabling without a selected region.
     /// Disabling keeps the set and selection alive: re-enabling reuses the same cached
-    /// `Arc`s, so nothing is reloaded, hashed, decoded or uploaded anew.
+    /// `Arc`s without reloading, hashing or decoding files. The renderer's imported-material
+    /// cache retains only materials referenced by the most recent frame, so a disabled gap
+    /// can make it recreate the GPU bind group on re-enable.
     pub fn set_trim_mip_tail_materials_enabled(&mut self, enabled: bool) -> bool {
         match self.trim_mip_tail_materials.as_mut() {
             Some(attachment) => {
@@ -1248,15 +1250,17 @@ impl PlayerRuntime {
         // meaning) so the appended quad's material lands at its own draw index.
         if let Some(trim) = self.trim_mip_tail_materials.as_mut() {
             if let Some(draw) = trim.frame_draw() {
-                if draw_extras.len() < draw_items.len() {
-                    draw_extras.resize(draw_items.len(), UnifiedDrawExtras::default());
+                if input.draw_item_extras.len() < input.draw_items.len() {
+                    input
+                        .draw_item_extras
+                        .resize(input.draw_items.len(), UnifiedDrawExtras::default());
                 }
-                if imported_pbr_textures.len() < draw_items.len() {
-                    imported_pbr_textures.resize(draw_items.len(), None);
+                if input.imported_pbr_textures.len() < input.draw_items.len() {
+                    input.imported_pbr_textures.resize(input.draw_items.len(), None);
                 }
-                draw_items.push(draw.draw_item);
-                draw_extras.push(UnifiedDrawExtras::default());
-                imported_pbr_textures.push(Some(draw.material));
+                input.draw_items.push(draw.draw_item);
+                input.draw_item_extras.push(UnifiedDrawExtras::default());
+                input.imported_pbr_textures.push(Some(draw.material));
             }
         }
 

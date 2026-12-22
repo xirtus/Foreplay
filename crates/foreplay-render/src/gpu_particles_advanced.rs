@@ -1905,14 +1905,22 @@ pub struct AdvancedParticlesGpuRunner {
     compact_count_pipe: wgpu::ComputePipeline,
     compact_scan_pipe: wgpu::ComputePipeline,
     compact_scatter_pipe: wgpu::ComputePipeline,
+    burst_bgl: wgpu::BindGroupLayout,
+    burst_pipe: wgpu::ComputePipeline,
     pool: GpuBufferPool,
     trail_ring_scratch: Vec<[f32; 4]>,
     empty_events_scratch: Vec<GpuSpawnEvent>,
+    seed_particles_scratch: Vec<AdvancedGpuParticle>,
     has_dispatched: bool,
     residency: ParticleResidencyMetrics,
     compaction: ParticleCompactionMetrics,
+    spawn: ParticleSpawnMetrics,
     /// `(particle_count, trail_capacity, ribbon_sections)` of the seeded resident state.
     resident_layout: Option<(usize, u32, u32)>,
+    /// Active resident slot range `[0, resident_active)` (the seed count, grown by appends).
+    resident_active: u32,
+    /// Resident slot capacity reserved at the seed for incremental spawns.
+    resident_capacity: u32,
     /// Layout of the most recent dispatch (not only resident seeds), for compaction readback.
     last_particle_count: usize,
     last_sections: u32,
@@ -1991,6 +1999,23 @@ impl AdvancedParticlesGpuRunner {
         let compact_scan_pipe = compact_pipes.pop().expect("compact scan");
         let compact_count_pipe = compact_pipes.pop().expect("compact count");
 
+        // GPU burst expansion: one small uniform descriptor -> `count` resident particle slots.
+        let burst_bgl = create_compute_bgl(
+            device,
+            "gpu_particles_burst_bgl",
+            &[B::Uniform, B::StorageRw, B::StorageRw],
+        );
+        let burst_pipe = create_compute_pipelines(
+            device,
+            "gpu_particles_burst_wgsl",
+            GPU_PARTICLES_BURST_WGSL,
+            &burst_bgl,
+            &["cs_expand_particle_burst"],
+            cache,
+        )
+        .pop()
+        .expect("burst");
+
         Self {
             bgl,
             trail_bgl,
@@ -2001,13 +2026,19 @@ impl AdvancedParticlesGpuRunner {
             compact_count_pipe,
             compact_scan_pipe,
             compact_scatter_pipe,
+            burst_bgl,
+            burst_pipe,
             pool: GpuBufferPool::new(),
             trail_ring_scratch: Vec::new(),
             empty_events_scratch: Vec::new(),
+            seed_particles_scratch: Vec::new(),
             has_dispatched: false,
             residency: ParticleResidencyMetrics::default(),
             compaction: ParticleCompactionMetrics::default(),
+            spawn: ParticleSpawnMetrics::default(),
             resident_layout: None,
+            resident_active: 0,
+            resident_capacity: 0,
             last_particle_count: 0,
             last_sections: 1,
             timers: None,
@@ -2028,6 +2059,32 @@ impl AdvancedParticlesGpuRunner {
     #[must_use]
     pub const fn compaction_metrics(&self) -> ParticleCompactionMetrics {
         self.compaction
+    }
+
+    /// Cumulative spawn/burst-channel instrumentation (direct slot appends + GPU burst
+    /// descriptors/dispatches + rejections).
+    #[must_use]
+    pub const fn spawn_metrics(&self) -> ParticleSpawnMetrics {
+        self.spawn
+    }
+
+    /// Active resident slot count (`[0, active)` is the range stepped and compacted). Starts at
+    /// the seed's `particles.len()` and grows on each successful spawn/burst call.
+    #[must_use]
+    pub const fn resident_active_count(&self) -> u32 {
+        self.resident_active
+    }
+
+    /// Slot capacity reserved by the resident seed (`max(seed len, resident_capacity)`).
+    #[must_use]
+    pub const fn resident_capacity(&self) -> u32 {
+        self.resident_capacity
+    }
+
+    /// Spare resident slots still available to the spawn/burst channel.
+    #[must_use]
+    pub const fn resident_remaining_capacity(&self) -> u32 {
+        self.resident_capacity.saturating_sub(self.resident_active)
     }
 
     /// Direct read-only access to the GPU-resident particle storage buffer (`pt_p`).
@@ -2126,6 +2183,16 @@ impl AdvancedParticlesGpuRunner {
     /// the particle state, trail ring and counters stay on the GPU and are never re-written from
     /// the CPU. A changed layout (or a fresh runner) seeds again.
     ///
+    /// **Spawn/burst channel:** reserve spare slots with
+    /// [`AdvancedParticleSimInput::resident_capacity`] at the seed, then either call
+    /// [`Self::append_resident_particles`] / [`Self::burst_resident`] explicitly or carry a
+    /// one-shot batch in [`AdvancedParticleSimInput::resident_spawns`] /
+    /// [`AdvancedParticleSimInput::resident_bursts`]. On a non-seed call those batches are
+    /// appended **before** this step, so the step and the alive compaction (and therefore the
+    /// indirect args) include the new slots in the same frame. Spawn input on the seeding call
+    /// is rejected: seed first, then submit spawns. The layout key is the reserved slot
+    /// capacity, so growing the active range does not re-seed or re-upload the particle array.
+    ///
     /// The persistent path currently supports `sub_emitter == None` only: per-step sub-emitter
     /// event consumption needs per-step counter semantics that this slice does not implement
     /// (`run` / `run_with_readback` remain the sub-emitter parity oracle).
@@ -2193,11 +2260,31 @@ impl AdvancedParticlesGpuRunner {
         }
         let cap = input.trail_capacity.clamp(2, 32);
         let sections = input.ribbon_mesh.sections.clamp(1, cap - 1);
-        let layout = (input.particles.len(), cap, sections);
+        // The layout key is the *reserved slot capacity*: growing the active range with the
+        // spawn/burst channel must not look like a new layout (which would re-seed and upload
+        // the whole particle array).
+        let capacity = input.particles.len().max(input.resident_capacity as usize);
+        let layout = (capacity, cap, sections);
         let seed = self.resident_layout != Some(layout);
+        let has_spawns = !input.resident_spawns.is_empty() || !input.resident_bursts.is_empty();
+        if seed && has_spawns {
+            return Err(RenderHardwareError::Execution(
+                "step_resident: resident_spawns/resident_bursts cannot be combined with the seeding call; seed the resident state first, then submit spawns on a later call".into(),
+            ));
+        }
         if seed {
             self.resident_layout = Some(layout);
             self.residency.resident_seeds += 1;
+        } else if has_spawns {
+            // One-shot incremental spawn inputs carried on the per-step input (the unified
+            // renderer's frame path): append/burst BEFORE this step so the step and the alive
+            // compaction below see the new slots in the same frame.
+            if !input.resident_spawns.is_empty() {
+                self.append_resident_particles(device, queue, &input.resident_spawns)?;
+            }
+            for burst in &input.resident_bursts {
+                self.burst_resident(device, queue, burst)?;
+            }
         }
         self.dispatch_inner_timed(device, queue, input, readback, Some(seed), timed)
     }
@@ -2244,17 +2331,35 @@ impl AdvancedParticlesGpuRunner {
         if timing_active && self.timers.is_none() {
             self.timers = Some(ParticleGpuTimers::new(device));
         }
-        let u = input.to_uniforms();
+        // Resident slot bookkeeping. On the seed the active range is the authored particle
+        // count and the capacity is `max(particles.len(), resident_capacity)` (spare tail
+        // slots); on later resident calls the runner's own active count is authoritative, so
+        // appended spawn slots require no re-seed and no full-array upload.
+        if resident == Some(true) {
+            self.resident_active = input.particles.len() as u32;
+            self.resident_capacity =
+                input.particles.len().max(input.resident_capacity as usize) as u32;
+        }
+        let (active_count, capacity_count) = match resident {
+            Some(_) => (
+                self.resident_active as usize,
+                self.resident_capacity as usize,
+            ),
+            None => (input.particles.len(), input.particles.len()),
+        };
+        let mut u = input.to_uniforms();
+        if resident.is_some() {
+            // The resident path has no sub-emitter (rejected by `step_resident`), so both the
+            // step range and the parent limit are the active slot count.
+            u.counts[0] = active_count as u32;
+            u.counts[1] = active_count as u32;
+        }
         let (gpu_att, vec_data, gpu_col, scalar_data) =
             pack_attractors_and_colliders(&input.attractors, &input.colliders);
 
-        let p_count = input.particles.len().max(1);
-        let dummy_p = [AdvancedGpuParticle::dead()];
-        let particles_slice: &[AdvancedGpuParticle] = if input.particles.is_empty() {
-            &dummy_p
-        } else {
-            &input.particles
-        };
+        // Storage / dispatch range: the whole reserved slot capacity (>= active count). For the
+        // stateless oracle and every pre-spawn resident input capacity == particles.len().
+        let p_count = capacity_count.max(1);
 
         let cap = u.trail_and_sub[0];
         let ring_len = p_count * (cap as usize);
@@ -2272,10 +2377,11 @@ impl AdvancedParticlesGpuRunner {
         let ribbon_vert_count = p_count * (sections as usize) * 6;
         let ribbon_bytes = (ribbon_vert_count * std::mem::size_of::<TrailVertex>()).max(16) as u64;
 
-        let p_bytes = input.particles.len() * std::mem::size_of::<AdvancedGpuParticle>();
-        let tr_bytes = input.particles.len() * (cap as usize) * std::mem::size_of::<[f32; 4]>();
+        // Readback / copy size: the active slot range only.
+        let p_bytes = active_count * std::mem::size_of::<AdvancedGpuParticle>();
+        let tr_bytes = active_count * (cap as usize) * std::mem::size_of::<[f32; 4]>();
         let rb_bytes =
-            input.particles.len() * (sections as usize) * 6 * std::mem::size_of::<TrailVertex>();
+            active_count * (sections as usize) * 6 * std::mem::size_of::<TrailVertex>();
         let cnt_bytes = std::mem::size_of::<SimCounters>();
 
         let rw_src = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
@@ -2286,10 +2392,22 @@ impl AdvancedParticlesGpuRunner {
             .write_pod(device, queue, "pt_u", &u, wgpu::BufferUsages::UNIFORM);
         self.residency.uniform_uploads += 1;
         if upload_state {
-            self.pool
-                .write_slice(device, queue, "pt_p", particles_slice, rw_src);
+            // Seed/stateless upload: the authored particles plus a dead-filled tail up to the
+            // reserved slot capacity (a dead slot can never enter the compacted alive list).
+            self.seed_particles_scratch.clear();
+            self.seed_particles_scratch.extend_from_slice(&input.particles);
+            self.seed_particles_scratch
+                .resize(p_count, AdvancedGpuParticle::dead());
+            self.pool.write_slice(
+                device,
+                queue,
+                "pt_p",
+                &self.seed_particles_scratch,
+                rw_src,
+            );
             self.residency.particle_state_uploads += 1;
-            self.residency.particle_state_bytes_uploaded += p_bytes as u64;
+            self.residency.particle_state_bytes_uploaded +=
+                (p_count * std::mem::size_of::<AdvancedGpuParticle>()) as u64;
             self.pool
                 .write_slice(device, queue, "pt_tr", &self.trail_ring_scratch, rw_src);
             self.residency.trail_ring_uploads += 1;
@@ -2623,15 +2741,15 @@ impl AdvancedParticlesGpuRunner {
         let mut trail_ring = Vec::new();
         let mut ribbon_vertices = Vec::new();
         if p_bytes > 0 {
-            copy_mapped_pod_into(rb_p, input.particles.len(), &mut particles)?;
+            copy_mapped_pod_into(rb_p, active_count, &mut particles)?;
             copy_mapped_pod_into(
                 rb_tr,
-                input.particles.len() * (cap as usize),
+                active_count * (cap as usize),
                 &mut trail_ring,
             )?;
             copy_mapped_pod_into(
                 rb_rib,
-                input.particles.len() * (sections as usize) * 6,
+                active_count * (sections as usize) * 6,
                 &mut ribbon_vertices,
             )?;
         }
@@ -2654,6 +2772,214 @@ impl AdvancedParticlesGpuRunner {
             },
             timings,
         ))
+    }
+
+    /// Append host-authored particle records to the resident slot tail **incrementally**.
+    ///
+    /// This is the direct half of the spawn channel: it writes only the new 64-byte particle
+    /// records at `slot_offset..slot_offset+count` (`queue.write_buffer` at a byte offset, never
+    /// a whole-array upload) plus the initial trail-ring rows for exactly those slots. The alive
+    /// list and both indirect argument blocks are refreshed by the next [`Self::step_resident`]
+    /// (compaction runs after the step in stable slot order, so the new slots appear in the
+    /// same frame). Capacity must have been reserved at the seed via
+    /// [`AdvancedParticleSimInput::resident_capacity`].
+    pub fn append_resident_particles(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        particles: &[AdvancedGpuParticle],
+    ) -> Result<ParticleSpawnReceipt, RenderHardwareError> {
+        let _ = device; // partial `queue.write_buffer` uploads need no new device resources
+        let Some(layout) = self.resident_layout else {
+            self.spawn.spawn_rejections += 1;
+            return Err(RenderHardwareError::Execution(
+                "append_resident_particles: no resident state has been seeded; call step_resident first".into(),
+            ));
+        };
+        if !self.has_dispatched {
+            self.spawn.spawn_rejections += 1;
+            return Err(RenderHardwareError::Execution(
+                "append_resident_particles: no particle dispatch has been recorded yet".into(),
+            ));
+        }
+        let count = particles.len();
+        let offset = self.resident_active;
+        if count == 0 || offset as u64 + count as u64 > self.resident_capacity as u64 {
+            self.spawn.spawn_rejections += 1;
+            return Err(RenderHardwareError::Execution(format!(
+                "append_resident_particles: requested {count} slot(s) at offset {offset}, but only {} of {} reserved slot(s) remain",
+                self.resident_remaining_capacity(),
+                self.resident_capacity
+            )));
+        }
+        if particles.iter().any(|p| {
+            p.pos_age
+                .iter()
+                .chain(p.vel_life.iter())
+                .chain(p.color_size.iter())
+                .any(|v| !v.is_finite())
+        }) {
+            self.spawn.spawn_rejections += 1;
+            return Err(RenderHardwareError::Execution(
+                "append_resident_particles: non-finite particle record".into(),
+            ));
+        }
+        let cap = layout.1;
+        let particle_bytes = count * std::mem::size_of::<AdvancedGpuParticle>();
+        queue.write_buffer(
+            self.pool.buffer("pt_p"),
+            offset as u64 * std::mem::size_of::<AdvancedGpuParticle>() as u64,
+            bytemuck::cast_slice(particles),
+        );
+        // Initial trail-ring rows for the new slots only (matches AdvancedParticleSimInput::new).
+        let mut trail = Vec::with_capacity(count * cap as usize);
+        for p in particles {
+            for _ in 0..cap {
+                trail.push([p.pos_age[0], p.pos_age[1], p.pos_age[2], 0.0_f32]);
+            }
+        }
+        let trail_bytes = trail.len() * std::mem::size_of::<[f32; 4]>();
+        queue.write_buffer(
+            self.pool.buffer("pt_tr"),
+            offset as u64 * cap as u64 * std::mem::size_of::<[f32; 4]>() as u64,
+            bytemuck::cast_slice(&trail),
+        );
+        self.resident_active = offset + count as u32;
+        self.spawn.spawn_requests += 1;
+        self.spawn.spawn_slots_appended += count as u64;
+        self.spawn.append_state_uploads += 1;
+        self.spawn.append_state_bytes_uploaded += particle_bytes as u64;
+        self.spawn.append_trail_uploads += 1;
+        self.spawn.append_trail_bytes_uploaded += trail_bytes as u64;
+        Ok(ParticleSpawnReceipt {
+            slot_offset: offset,
+            slot_count: count as u32,
+            active_count: self.resident_active,
+            capacity: self.resident_capacity,
+            particle_state_bytes_uploaded: particle_bytes as u64,
+            trail_ring_bytes_uploaded: trail_bytes as u64,
+            burst_descriptor_bytes_uploaded: 0,
+            gpu_burst: false,
+        })
+    }
+
+    /// Expand a deterministic burst descriptor into the resident tail on the GPU.
+    ///
+    /// Uploads only one 80-byte `ParticleBurstUniforms` block (`pt_burst_u`) and dispatches
+    /// `cs_expand_particle_burst`, which writes the `count` new particle records and their
+    /// trail-ring rows directly on the device (no `pt_p` upload at all). Slots
+    /// `[active..active+count)` are filled from `burst.seed`; the next [`Self::step_resident`]
+    /// steps them and refreshes the alive list / indirect args.
+    pub fn burst_resident(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        burst: &ParticleBurst,
+    ) -> Result<ParticleSpawnReceipt, RenderHardwareError> {
+        let Some(layout) = self.resident_layout else {
+            self.spawn.spawn_rejections += 1;
+            return Err(RenderHardwareError::Execution(
+                "burst_resident: no resident state has been seeded; call step_resident first".into(),
+            ));
+        };
+        if !self.has_dispatched {
+            self.spawn.spawn_rejections += 1;
+            return Err(RenderHardwareError::Execution(
+                "burst_resident: no particle dispatch has been recorded yet".into(),
+            ));
+        }
+        let count = burst.count;
+        let offset = self.resident_active;
+        if count == 0 || offset as u64 + count as u64 > self.resident_capacity as u64 {
+            self.spawn.spawn_rejections += 1;
+            return Err(RenderHardwareError::Execution(format!(
+                "burst_resident: requested {count} slot(s) at offset {offset}, but only {} of {} reserved slot(s) remain",
+                self.resident_remaining_capacity(),
+                self.resident_capacity
+            )));
+        }
+        let finite = [
+            burst.origin.x,
+            burst.origin.y,
+            burst.origin.z,
+            burst.velocity.x,
+            burst.velocity.y,
+            burst.velocity.z,
+            burst.color[0],
+            burst.color[1],
+            burst.color[2],
+            burst.radius,
+            burst.lifetime,
+            burst.position_spread,
+            burst.speed_spread,
+            burst.lifetime_jitter,
+        ]
+        .iter()
+        .all(|v| v.is_finite());
+        if !finite || burst.lifetime <= 0.0 {
+            self.spawn.spawn_rejections += 1;
+            return Err(RenderHardwareError::Execution(
+                "burst_resident: non-finite burst parameter or non-positive lifetime".into(),
+            ));
+        }
+        let cap = layout.1;
+        let descriptor = ParticleBurstUniforms {
+            origin_lifetime: [
+                burst.origin.x,
+                burst.origin.y,
+                burst.origin.z,
+                burst.lifetime,
+            ],
+            velocity_spread: [
+                burst.velocity.x,
+                burst.velocity.y,
+                burst.velocity.z,
+                burst.speed_spread,
+            ],
+            color_radius: [burst.color[0], burst.color[1], burst.color[2], burst.radius],
+            params: [offset, count, burst.seed, u32::from(burst.emit_trail)],
+            params2: [burst.position_spread, burst.lifetime_jitter, cap as f32, 0.0],
+        };
+        self.pool.write_pod(
+            device,
+            queue,
+            "pt_burst_u",
+            &descriptor,
+            wgpu::BufferUsages::UNIFORM,
+        );
+        let _ = self.pool.ensure_buffer_bind_group(
+            device,
+            "pt_burst_bg",
+            &self.burst_bgl,
+            &["pt_burst_u", "pt_p", "pt_tr"],
+        );
+        let mut enc = ComputeEncoderHelper::new(device, "gpu_particles_burst_enc");
+        encode_particle_pass(
+            enc.encoder_mut(),
+            "cs_expand_particle_burst_pass",
+            &self.burst_pipe,
+            self.pool.bind_group("pt_burst_bg"),
+            [count.div_ceil(64), 1, 1],
+            None,
+        );
+        enc.submit(queue);
+        self.resident_active = offset + count;
+        let descriptor_bytes = std::mem::size_of::<ParticleBurstUniforms>() as u64;
+        self.spawn.spawn_requests += 1;
+        self.spawn.spawn_slots_appended += count as u64;
+        self.spawn.burst_descriptor_uploads += 1;
+        self.spawn.burst_descriptor_bytes_uploaded += descriptor_bytes;
+        self.spawn.burst_dispatches += 1;
+        Ok(ParticleSpawnReceipt {
+            slot_offset: offset,
+            slot_count: count,
+            active_count: self.resident_active,
+            capacity: self.resident_capacity,
+            particle_state_bytes_uploaded: 0,
+            trail_ring_bytes_uploaded: 0,
+            burst_descriptor_bytes_uploaded: descriptor_bytes,
+            gpu_burst: true,
+        })
     }
 
     /// Verification-only readback of the GPU compaction output: the two indirect-argument blocks
@@ -2942,6 +3268,82 @@ fn cs_compact_scatter(
     if (f.y == 1u) {
         let slot = block_counts[block * 2u + 1u] + rank_trail;
         trail_indices[slot] = pi;
+    }
+}
+"#;
+
+/// WGSL compute kernel for [`AdvancedParticlesGpuRunner::burst_resident`]: expand one 80-byte
+/// burst descriptor into `count` consecutive resident particle slots (and their initial
+/// trail-ring rows) on the GPU. Deterministic: slot `k` is derived from `seed + k * 977` with
+/// the same integer hash the sub-emitter oracle uses.
+pub const GPU_PARTICLES_BURST_WGSL: &str = r#"
+struct ParticleBurstUniforms {
+    origin_lifetime: vec4<f32>,
+    velocity_spread: vec4<f32>,
+    color_radius: vec4<f32>,
+    params: vec4<u32>,
+    params2: vec4<f32>,
+};
+
+struct AdvancedGpuParticle {
+    pos_age: vec4<f32>,
+    vel_life: vec4<f32>,
+    color_size: vec4<f32>,
+    state_meta: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> b: ParticleBurstUniforms;
+@group(0) @binding(1) var<storage, read_write> particles: array<AdvancedGpuParticle>;
+@group(0) @binding(2) var<storage, read_write> trail_ring: array<vec4<f32>>;
+
+const FLAG_ALIVE: u32 = 1u;
+const FLAG_EMIT_TRAIL: u32 = 8u;
+
+fn burst_hash(seed_in: u32) -> f32 {
+    var seed = seed_in * 747796405u + 2891336453u;
+    seed = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u;
+    seed = seed ^ (seed >> 22u);
+    return f32(seed >> 8u) / 16777216.0;
+}
+
+fn burst_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let l2 = dot(v, v);
+    if l2 > 1e-10 {
+        return v * inverseSqrt(l2);
+    }
+    return fallback;
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_expand_particle_burst(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let k = gid.x;
+    if k >= b.params.y {
+        return;
+    }
+    let slot = b.params.x + k;
+    if slot >= arrayLength(&particles) {
+        return;
+    }
+    let s = b.params.z + k * 977u;
+    let rx = burst_hash(s) * 2.0 - 1.0;
+    let ry = abs(burst_hash(s + 17u));
+    let rz = burst_hash(s + 53u) * 2.0 - 1.0;
+    let dir = burst_normalize(vec3<f32>(rx, ry, rz), vec3<f32>(0.0, 1.0, 0.0));
+    let radial = burst_hash(s + 211u) * 2.0 - 1.0;
+    let jitter = burst_hash(s + 131u) * 2.0 - 1.0;
+    let pos = b.origin_lifetime.xyz + dir * (b.params2.x * radial);
+    let vel = b.velocity_spread.xyz + dir * b.velocity_spread.w;
+    let lifetime = max(b.origin_lifetime.w * (1.0 + b.params2.y * jitter), 1e-3);
+    let flags = FLAG_ALIVE | select(0u, FLAG_EMIT_TRAIL, b.params.w != 0u);
+    particles[slot] = AdvancedGpuParticle(
+        vec4<f32>(pos, 0.0),
+        vec4<f32>(vel, lifetime),
+        vec4<f32>(b.color_radius.xyz, b.color_radius.w),
+        vec4<u32>(flags, s, 0u, 0u),
+    );
+    let cap = max(u32(b.params2.z), 2u);
+    for (var c = 0u; c < cap; c = c + 1u) {
+        trail_ring[slot * cap + c] = vec4<f32>(pos, 0.0);
     }
 }
 "#;
@@ -4147,6 +4549,266 @@ mod tests {
         assert_eq!(lr.trail_indices, r.trail_indices);
         assert!(lr.args_consistent());
         assert_eq!(legacy.residency_metrics().particle_state_uploads, 1);
+    }
+
+    #[test]
+    fn gpu_runner_spawn_burst_channel_updates_alive_list_without_full_upload() {
+        fn fnv_particles(particles: &[AdvancedGpuParticle]) -> u64 {
+            let mut h = 0xcbf2_9ce4_8422_2325u64;
+            for b in bytemuck::cast_slice::<AdvancedGpuParticle, u8>(particles) {
+                h ^= u64::from(*b);
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            h
+        }
+
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            return;
+        };
+
+        let mut particles = Vec::new();
+        for i in 0..8u32 {
+            particles.push(AdvancedGpuParticle::new(
+                Vec3::new(-0.7 + i as f32 * 0.2, 0.3, 0.0),
+                Vec3::new(0.0, 0.05, 0.0),
+                5.0,
+                [0.8, 0.4, 0.2],
+                0.1,
+                100 + i,
+                false,
+            ));
+        }
+        let mut sim = AdvancedParticleSimInput::new(particles, 4);
+        sim.dt = 1.0 / 60.0;
+        sim.gravity = Vec3::ZERO;
+        sim.damping = 0.0;
+        sim.resident_state = true;
+        sim.resident_capacity = 32; // 8 initial + 24 spare slots reserved at the seed
+
+        let mut runner = AdvancedParticlesGpuRunner::new(device, None);
+        let seed_out = runner
+            .step_resident_with_readback(device, queue, &sim)
+            .expect("seed");
+        assert_eq!(seed_out.particles.len(), 8);
+        let rb0 = runner
+            .read_compaction_state(device, queue)
+            .expect("seed compaction readback");
+        assert_eq!(rb0.alive_count(), 8);
+        assert_eq!(rb0.billboard_args, [48, 1, 0, 0]);
+        assert_eq!(rb0.particle_slots, 32);
+        assert!(rb0.args_consistent());
+        assert_eq!(runner.resident_active_count(), 8);
+        assert_eq!(runner.resident_capacity(), 32);
+        assert_eq!(runner.resident_remaining_capacity(), 24);
+        let seed_res = runner.residency_metrics();
+        assert_eq!(seed_res.particle_state_uploads, 1);
+        assert_eq!(seed_res.particle_state_bytes_uploaded, 32 * 64);
+
+        // --- direct incremental append: 5 slots at [8..13) ---
+        let mut spawns = Vec::new();
+        for k in 0..5u32 {
+            spawns.push(AdvancedGpuParticle::new(
+                Vec3::new(0.2 + k as f32 * 0.05, 0.6, -0.3),
+                Vec3::new(0.4, 0.25, 0.0),
+                2.0,
+                [1.0, 0.3, 0.1],
+                0.08,
+                500 + k,
+                false,
+            ));
+        }
+        let receipt = runner
+            .append_resident_particles(device, queue, &spawns)
+            .expect("append resident particles");
+        assert_eq!(receipt.slot_offset, 8);
+        assert_eq!(receipt.slot_count, 5);
+        assert_eq!(receipt.active_count, 13);
+        assert_eq!(receipt.capacity, 32);
+        assert_eq!(receipt.particle_state_bytes_uploaded, 5 * 64);
+        assert!(!receipt.gpu_burst);
+        assert_eq!(
+            runner.residency_metrics().particle_state_uploads,
+            1,
+            "partial append must not re-upload the seeded array"
+        );
+        assert_eq!(
+            runner.residency_metrics().particle_state_bytes_uploaded,
+            seed_res.particle_state_bytes_uploaded
+        );
+        assert_eq!(runner.spawn_metrics().spawn_requests, 1);
+        assert_eq!(runner.spawn_metrics().append_state_uploads, 1);
+        assert_eq!(runner.spawn_metrics().append_state_bytes_uploaded, 5 * 64);
+        assert_eq!(runner.spawn_metrics().spawn_slots_appended, 5);
+        // Before the next step the previous compaction result is still in place.
+        assert_eq!(
+            runner
+                .read_compaction_state(device, queue)
+                .expect("rb before append step")
+                .alive_count(),
+            8
+        );
+
+        let out1 = runner
+            .step_resident_with_readback(device, queue, &sim)
+            .expect("step after append");
+        assert_eq!(out1.particles.len(), 13);
+        let rb1 = runner
+            .read_compaction_state(device, queue)
+            .expect("append compaction readback");
+        assert_eq!(rb1.alive_count(), 13, "appended slots join the alive list");
+        assert_eq!(rb1.billboard_args, [78, 1, 0, 0]);
+        assert!(rb1.args_consistent());
+        assert_eq!(rb1.alive_indices, (0..13u32).collect::<Vec<_>>());
+        assert_eq!(runner.residency_metrics().resident_seeds, 1, "no re-seed");
+        assert_eq!(runner.residency_metrics().particle_state_uploads, 1);
+        for k in 0..5u32 {
+            let p = out1.particles[8 + k as usize];
+            assert!(p.is_alive(), "appended slot {} alive", 8 + k);
+            assert!(
+                (p.pos_age[3] - 1.0 / 60.0).abs() < 1e-5,
+                "appended particle was stepped once in the same frame (age {})",
+                p.pos_age[3]
+            );
+            let expected_x = spawns[k as usize].pos_age[0]
+                + spawns[k as usize].vel_life[0] * (1.0 / 60.0);
+            assert!(
+                (p.pos_age[0] - expected_x).abs() < 1e-3,
+                "appended particle moved by velocity * dt: {} vs {}",
+                p.pos_age[0],
+                expected_x
+            );
+            assert_eq!(p.state_meta[1], 500 + k);
+        }
+
+        // --- GPU burst expansion: 4 slots at [13..17), no particle-state upload at all ---
+        let burst = ParticleBurst::new(
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 2.0, 0.0),
+            4.0,
+            4,
+            4242,
+        )
+        .with_color([0.2, 0.9, 0.4], 0.12)
+        .with_spread(0.25, 1.5, 0.25)
+        .with_emit_trail(true);
+        let receipt2 = runner
+            .burst_resident(device, queue, &burst)
+            .expect("GPU burst");
+        assert_eq!(receipt2.slot_offset, 13);
+        assert_eq!(receipt2.slot_count, 4);
+        assert_eq!(receipt2.active_count, 17);
+        assert!(receipt2.gpu_burst);
+        assert_eq!(receipt2.particle_state_bytes_uploaded, 0);
+        assert_eq!(receipt2.burst_descriptor_bytes_uploaded, 80);
+        assert_eq!(runner.residency_metrics().particle_state_uploads, 1);
+        assert_eq!(runner.spawn_metrics().burst_dispatches, 1);
+        assert_eq!(runner.spawn_metrics().burst_descriptor_bytes_uploaded, 80);
+        assert_eq!(runner.spawn_metrics().spawn_slots_appended, 9);
+
+        let out2 = runner
+            .step_resident_with_readback(device, queue, &sim)
+            .expect("step after burst");
+        assert_eq!(out2.particles.len(), 17);
+        let rb2 = runner
+            .read_compaction_state(device, queue)
+            .expect("burst compaction readback");
+        assert_eq!(rb2.alive_count(), 17, "burst slots join the alive list");
+        assert_eq!(rb2.billboard_args, [102, 1, 0, 0]);
+        assert!(rb2.args_consistent());
+        assert_eq!(rb2.alive_indices, (0..17u32).collect::<Vec<_>>());
+        assert!(rb2.trail_indices.windows(2).all(|w| w[0] < w[1]));
+        for k in 0..4u32 {
+            let p = out2.particles[13 + k as usize];
+            assert!(p.is_alive(), "burst slot {} alive", 13 + k);
+            assert_eq!(p.state_meta[1], 4242 + k * 977, "deterministic per-slot seed");
+            assert!((p.color_size[0] - 0.2).abs() < 1e-6);
+            assert_eq!(
+                p.state_meta[0] & PARTICLE_FLAG_EMIT_TRAIL,
+                PARTICLE_FLAG_EMIT_TRAIL
+            );
+            assert!(rb2.trail_indices.contains(&(13 + k)));
+        }
+        assert_ne!(
+            out2.particles[13].pos_age, out2.particles[14].pos_age,
+            "burst spread is deterministic but non-trivial"
+        );
+
+        // --- capacity overflow is rejected and leaves the resident state untouched ---
+        let too_many = vec![AdvancedGpuParticle::dead(); 16];
+        assert!(runner.append_resident_particles(device, queue, &too_many).is_err());
+        assert_eq!(runner.resident_active_count(), 17);
+        assert_eq!(runner.spawn_metrics().spawn_rejections, 1);
+        assert_eq!(runner.residency_metrics().particle_state_uploads, 1);
+
+        // --- input-embedded one-shot spawn/burst (unified frame path): deterministic ---
+        let mut runner_b = AdvancedParticlesGpuRunner::new(device, None);
+        let mut bad_seed = sim.clone();
+        bad_seed.resident_spawns = spawns.clone();
+        assert!(
+            runner_b.step_resident(device, queue, &bad_seed).is_err(),
+            "spawn input on the seeding call is rejected"
+        );
+        let _ = runner_b
+            .step_resident_with_readback(device, queue, &sim)
+            .expect("seed b");
+        let mut spawn_frame = sim.clone();
+        spawn_frame.resident_spawns = spawns.clone();
+        spawn_frame.resident_bursts = vec![burst];
+        let out_b1 = runner_b
+            .step_resident_with_readback(device, queue, &spawn_frame)
+            .expect("embedded spawn+burst frame");
+        assert_eq!(out_b1.particles.len(), 17);
+        let rb_b1 = runner_b
+            .read_compaction_state(device, queue)
+            .expect("rb b1");
+        assert_eq!(rb_b1.alive_count(), 17);
+        assert_eq!(rb_b1.billboard_args, [102, 1, 0, 0]);
+        assert_eq!(runner_b.spawn_metrics().spawn_slots_appended, 9);
+        assert_eq!(runner_b.spawn_metrics().append_state_uploads, 1);
+        assert_eq!(runner_b.spawn_metrics().burst_dispatches, 1);
+        assert_eq!(runner_b.residency_metrics().particle_state_uploads, 1);
+        let mut digests_b = vec![fnv_particles(&out_b1.particles)];
+        let mut alive_b = vec![rb_b1.alive_count()];
+        for _ in 0..3 {
+            let out = runner_b
+                .step_resident_with_readback(device, queue, &sim)
+                .expect("step b");
+            let rb = runner_b
+                .read_compaction_state(device, queue)
+                .expect("rb b");
+            assert!(rb.args_consistent());
+            digests_b.push(fnv_particles(&out.particles));
+            alive_b.push(rb.alive_count());
+        }
+
+        // A second fresh runner following the same sequence produces identical digests.
+        let mut runner_c = AdvancedParticlesGpuRunner::new(device, None);
+        let _ = runner_c
+            .step_resident_with_readback(device, queue, &sim)
+            .expect("seed c");
+        let out_c1 = runner_c
+            .step_resident_with_readback(device, queue, &spawn_frame)
+            .expect("embedded spawn+burst frame c");
+        let mut digests_c = vec![fnv_particles(&out_c1.particles)];
+        let mut alive_c = vec![runner_c
+            .read_compaction_state(device, queue)
+            .expect("rb c1")
+            .alive_count()];
+        for _ in 0..3 {
+            let out = runner_c
+                .step_resident_with_readback(device, queue, &sim)
+                .expect("step c");
+            let rb = runner_c
+                .read_compaction_state(device, queue)
+                .expect("rb c");
+            digests_c.push(fnv_particles(&out.particles));
+            alive_c.push(rb.alive_count());
+        }
+        assert_eq!(digests_b, digests_c, "two fresh runs: identical particle digests");
+        assert_eq!(alive_b, alive_c, "two fresh runs: identical alive series");
+        assert_eq!(runner_c.residency_metrics().particle_state_uploads, 1);
+        assert_eq!(runner_c.residency_metrics().resident_seeds, 1);
     }
 }
 

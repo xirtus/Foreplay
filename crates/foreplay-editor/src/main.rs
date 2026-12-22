@@ -593,7 +593,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             env::consts::OS,
             env::consts::ARCH
         );
-        let native_options = eframe::NativeOptions {
+        let mut native_options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_app_id(if flora_workspace {
                     "dev.sexos.foreplay.flora"
@@ -606,12 +606,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .with_title(window_title),
             ..Default::default()
         };
+        // Wave F G3g: hand the editor's own wgpu instance/adapter/device/queue to eframe through
+        // its public `WgpuSetup::Existing` (no second device). The stock host's egui-wgpu
+        // renderer then shares the wgpu device that owns the Tessera VisBuf bridge texture, so
+        // the viewport can present it zero-copy (`install_tessera_egui_wgpu_host` below).
+        // Without this eframe creates a second device and Tessera only has the CPU copy route.
+        if let Some(wgpu_config) = app.render_device.as_ref().and_then(
+            foreplay_editor::tessera_eframe_host::existing_device_wgpu_configuration,
+        ) {
+            native_options.wgpu_options = wgpu_config;
+        }
 
         eframe::run_native(
             window_title,
             native_options,
             Box::new(move |cc| {
                 foreplay_editor::worldcraft::install_icons(&cc.egui_ctx);
+                // The eframe render state now uses the editor's device when the handoff above
+                // succeeded; install it so draw_tessera_visbuf_viewport registers the bridge
+                // texture view and skips the CPU presentation copy. On a device mismatch the
+                // install fails and the labelled CPU presentation path remains active.
+                if let Some(render_state) = cc.wgpu_render_state.as_ref() {
+                    match app.install_tessera_egui_wgpu_host(render_state) {
+                        Ok(()) => eprintln!(
+                            "Tessera zero-copy present: stock eframe host shares the editor wgpu device"
+                        ),
+                        Err(error) => eprintln!(
+                            "Tessera zero-copy present unavailable ({error}); CPU presentation copy stays active"
+                        ),
+                    }
+                }
                 if fresh_sandbox || flora_workspace {
                     foreplay_editor::tabs::viewport_3d::configure_flora_workspace_preview(
                         &cc.egui_ctx,

@@ -1,76 +1,78 @@
-# G5 — Groom / garment / cloth / material — round 43 re-audit receipt
+# G5 — Groom / garment / cloth / material — round 44 re-audit receipt
 
 - **Spec:** [super-persona.md §5 G5](../super-persona.md#g5--groom--garment--cloth--material).
-- **Attempted:** 2026-12-22T02:45:50Z; recorded 02:50:00Z.
-- **Result:** **G5 still FAIL — 1 PASS / 3 FAIL.** **G5-1 now PASS**; G5-2,
-  G5-3, G5-4 FAIL. No candidate; no G6.
-- **Snapshot:** HEAD `93d6a32db1ba98b9c142509373fcbfcdacf4fa2d` (includes
-  round-42 G5 commit `62cf79d4`), clean-tree digest
-  `32609f0d5e48afed161c61870e674e2d1ef5d0ddf462f43d7dfaf5020eba12f6`
-  at 02:46:56Z (4,995 files / 878,686,235 B). Four unrelated dirty files
-  excluded. Prior: [round 42](G5-groom-cloth-receipt-round42.md).
+- **Attempted:** 2026-12-22T03:31:42Z; recorded 03:35:00Z.
+- **Result:** **G5 still FAIL — 1 PASS / 3 FAIL.** G5-1 PASS; G5-2, G5-3,
+  G5-4 FAIL. No candidate; no G6.
+- **Snapshot:** HEAD `8b0c1cfa355089cd6e1a319bb4a0afa8354bab91` (includes
+  round-43 G5 work `349ca9c9` and follow-up), clean-tree digest
+  `5f46545cb786556590aeb02235ef387c5b994f458cd660f6954f2acd1d78c495`
+  at 03:34:56Z (5,050 files / 893,961,461 B). Eight unrelated dirty files
+  excluded. Prior: [round 43](G5-groom-cloth-receipt-round43.md).
 
-## G5-1 — PASS (count auth + all-three full-follower assembled renders)
+## G5-1 — PASS (retained)
 
-`verify_g5_groom_full_counts.py` authenticates every per-strand record from
-the C++ dump: vertex-count sum, guide flag, group index, manifest bytes/hash.
-All checks pass:
+Count authentication and all-three full-follower assembled renders remain as
+accepted in round 43: 281,867 strands / 3,380 guides / 11,475,378 vertices,
+per-group auth, full-body clay boards for Updo 112,791, High 101,071,
+MessyWavy 68,005.
 
-| groom | strands | guides | vertices | guide vertices |
-| --- | ---: | ---: | ---: | ---: |
-| UpdoDutchBraid | 112,791 | 1,087 | 5,702,644 | 54,911 |
-| HighPonytail | 101,071 | 1,578 | 2,657,543 | 34,991 |
-| MessyWavy | 68,005 | 715 | 3,115,191 | 9,279 |
-| **total** | **281,867** | **3,380** | **11,475,378** | **99,181** |
+## G5-2 — FAIL (persisted GroomRenderConfig, but only placeholder cards/physics)
 
-All three **full-follower** grooms now render in full-body clay assembly
-(`load_groom_full_strands`, subdiv=1; subdiv=2 hit the 1 GiB Updo buffer):
-Updo 112,791; High 101,071; MessyWavy 68,005. Board
-`g5-full-three-groom-fullbody-board.png` 1920×960, 715,282 B, sha
-`0c9afc1e…`; individual PNGs 232,032 / 241,289 / 244,869 B with sha
-`e25d0e7b…` / `076e9505…` / `f62aa138…`; `clay-r42b.log` lines 239–246,
-example exit 0. Full follower counts, not guide subset. The prior guide-only
-right-scalp sparse look is filled (visual; no formal hole metric claimed).
+New persisted `GroomRenderConfig` on `CharacterGroomReceipt`:
+`strand_lod_subdivisions` (1..4, default 2), `cards_enabled=false`,
+`physics_enabled=false` `#[serde(default)]`. Studio reads persisted
+subdivisions if no CLI override. `round43_groom_render_config_persists_and_survives_reopen`
+passes plus existing grooms tests. Still FAIL: cards/physics are explicit
+authored-default placeholders with **no effect**; no actual card
+geometry/atlas, no actual groom simulation state, no source-recovered
+card/physics data; no fixed-camera hole validation. (Widths, tint, geometry
+already persisted.)
 
-## G5-2 — FAIL (no cards/LOD/physics persistence or hole metric)
+**Smallest gap:** persist a real card geometry/atlas path and actual physics
+state, reopen-test, and record a fixed-camera hole metric.
 
-One MessyWavy `.pgbind`/`.pgdraw` packet persists/reopens through
-CharacterDocument (serde + save/open + undo tests) storing width, per-strand
-tint and geometry. Still no cards, no strand LOD, no physics fields in the
-packet; round-24 subdiv is a transient Studio option; StrandToCardBaker is
-separate. No reopen evidence for those fields and no formal no-hole/bald-strip
-metric.
+## G5-3 — FAIL (second-shape static 121/121, seam + gravity fail)
 
-**Smallest gap:** add one persisted cards/LOD/physics field set + reopen test,
-plus a fixed-camera hole metric.
+Round-43 second shape (`build.muscle_mass=1.0`, thresholds predeclared):
 
-## G5-3 — FAIL (no two-body-shape cloth settlement)
+- **Static G1 gate PASS 121/121** — worst signed **+0.544269 mm**, area ratio
+  **0.876207–1.199507**, min dot **0.979515**, 0 flips, 0/0 overlap pairs, top
+  changed 121/121, non-top same 363/363, 677.4 s.
+- **Seam FAIL:** max residual 2.757 mm before / **1.516 mm** after the 0.55
+  scale vs predeclared **1.0 mm** threshold.
+- **Gravity-on FAIL/partial:** 1800 s timeout after **114/121** frames —
+  **14 frames fail** from label 750 (worst **0.196 mm < 0.20**, area
+  0.820–1.199, stretch 1.0761, **13 flips**, 0/0 pairs); last 7 labels
+  unmeasured, no final receipt.
 
-Round-42 second-shape attachments/shift WIP only; **no cloth settlement was
-run on shape2** (static gate timed out per commit message). Muscle-mass 1.0
-moved 32,334 body verts, max 0.0285648 m; baseline/G1 top shifts
-0.0139591/0.0142473 m. Thresholds were predeclared but no two-shape result
-satisfies them. Cloth arrays remain verified (60,196 vertices / 106,891
-triangles; `CA_Casual_M_Outfit` all 4 LODs simPatterns=0); one-shape 121/121
-passes, synthetic shoulder clip still 33/121 fail.
+Synthetic shoulder still 33/121 fail; cloth arrays verified (60,196 v /
+106,891 tris; Casual all 4 LODs simPatterns=0). See
+`port_mounts/persona-tina-g5-3-second-shape/RESULTS.md`.
 
-**Smallest gap:** run/settle the accepted garment on prepared shape2 under the
-predeclared thresholds and record the receipt.
+**Smallest gap:** fix seam residual ≤1.0 mm and complete gravity-on to 121/121
+with zero flips under thresholds on shape2.
 
-## G5-4 — FAIL (hair-only front IoU evidence only)
+## G5-4 — FAIL (new pose9 head-turn LOD IoU; still hair-only one pose)
 
-Hair-only fixed neutral front Studio LOD0 (subdiv2) vs LOD1 (subdiv1):
-masks 35,362 / 35,260; intersection 34,886 / union 35,736; diff 850;
-IoU **0.976214**; bbox shift [0,0,−1,0]. Still no combined hair+cloth pose
-stability, intersection tolerance, multi-pose/profile, or silhouette-identity
-LOD continuity; earlier test compile had not returned.
+Round-43 pose9 (head-turn frame 9, ~0.56 rad yaw, 36-frame cycle), hair only:
+groomless pose9 differs from neutral baseline 116,686 px; LOD0 masks 22,187 /
+LOD1 22,134; intersection 21,941 / union 22,380; diff 439; IoU **0.980384**;
+area ratio 0.997611; bbox shift [0,0,0,0]; all 68,005 curves (LOD0/1 segments
+6,094,372 / 3,047,186). Neutral front IoU was 0.976214.
 
-**Smallest gap:** run a fixed pose/LOD sweep on the assembled character with
-predeclared intersection tolerance and silhouette continuity.
+Still FAIL: only one non-neutral head-turn pose, hair-only (no cloth/assembled),
+no hair/cloth-body intersection or tolerance, no three-quarter/profile, no
+Player LOD continuity, no temporal pop threshold. Test compilation had not
+returned at wrap.
+
+**Smallest gap:** combined hair+cloth+body articulated pose sweep with
+predeclared intersection tolerance, multi-view/Player LOD continuity and
+temporal pop threshold.
 
 ## Limits
 
-No heavy fixtures/renders re-run; evidence read from round-42 commit output/log
-and round-41 evidence. G5-1 accepted from authenticated counts and rendered
-full-follower boards; no formal hole metric claimed for G5-2. Digest:
-[G5-groom-cloth-r43-tree-digest.txt](logs/G5-groom-cloth-r43-tree-digest.txt).
+No heavy fixtures/renders re-run; evidence is from the round-43 commits,
+`port_mounts/persona-tina-g5-3-second-shape/RESULTS.md`, and the checked-in
+round-43 LOD/groom config reports. Digest:
+[G5-groom-cloth-r44-tree-digest.txt](logs/G5-groom-cloth-r44-tree-digest.txt).

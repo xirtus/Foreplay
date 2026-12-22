@@ -15,6 +15,10 @@ use foreplay_ir::shore_recipe::{
     ShoreInspection, ShoreRecipe,
 };
 use foreplay_ir::{EditorCommand, IrNode, IrScene, IrValue, NodeId};
+use foreplay_terrain::shore_recipe_runtime::{
+    ShoreInspectionSample, ShoreRecipeReceipt, ShoreRuntimeRecipe, apply_recipe_to_runtime,
+    shore_inspection_from_runtime,
+};
 
 use crate::ForeplayEditorApp;
 use crate::theme::{
@@ -65,6 +69,21 @@ pub fn sample_inspection_snapshot() -> ShoreInspectionSnapshot {
     }
 }
 
+/// Convert runtime samples (via the `foreplay-terrain` inspection producer)
+/// into the read-only snapshot this panel draws. The caller-supplied `source`
+/// label is preserved verbatim; this never applies the offline fixture label.
+pub fn inspection_from_runtime(
+    source: impl Into<String>,
+    sample: &ShoreInspectionSample,
+) -> Result<ShoreInspectionSnapshot, String> {
+    let report =
+        shore_inspection_from_runtime(source, sample).map_err(|error| error.to_string())?;
+    Ok(ShoreInspectionSnapshot::new(
+        report.source,
+        report.inspection,
+    ))
+}
+
 /// Result message shown beneath the authoring controls.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuilderStatus {
@@ -103,6 +122,9 @@ pub struct NeptuneBuilderState {
     pub loaded_value: Option<IrValue>,
     /// Optional snapshot supplied by a field reader; `None` uses the labelled sample.
     pub inspection: Option<ShoreInspectionSnapshot>,
+    /// Receipt of the last explicit `apply_recipe_to_runtime` preview. Cleared
+    /// whenever the draft is reloaded or committed so it cannot go stale.
+    pub runtime_preview: Option<ShoreRecipeReceipt>,
     pub status: Option<BuilderStatus>,
 }
 
@@ -113,6 +135,7 @@ impl Default for NeptuneBuilderState {
             loaded_node: None,
             loaded_value: None,
             inspection: None,
+            runtime_preview: None,
             status: None,
         }
     }
@@ -128,6 +151,7 @@ impl NeptuneBuilderState {
                 self.draft = Some(ShoreRecipe::default());
                 self.loaded_node = None;
                 self.loaded_value = None;
+                self.runtime_preview = None;
             }
             Some(node) => {
                 let value = node.properties.get(SHORE_RECIPE_PROPERTY).cloned();
@@ -138,6 +162,7 @@ impl NeptuneBuilderState {
                 self.draft = Some(recipe);
                 self.loaded_node = Some(node.id);
                 self.loaded_value = value;
+                self.runtime_preview = None;
             }
         }
         Ok(())
@@ -155,6 +180,17 @@ impl NeptuneBuilderState {
         self.inspection
             .clone()
             .unwrap_or_else(sample_inspection_snapshot)
+    }
+
+    /// Install a snapshot built from real runtime samples. This is the seam a
+    /// Surf Cove / harness reader calls; `source` is kept exactly as supplied.
+    pub fn set_inspection_from_runtime(
+        &mut self,
+        source: impl Into<String>,
+        sample: &ShoreInspectionSample,
+    ) -> Result<(), String> {
+        self.inspection = Some(inspection_from_runtime(source, sample)?);
+        Ok(())
     }
 
     /// Validates and plans the next commit against `node` without mutating anything.
@@ -203,6 +239,7 @@ impl NeptuneBuilderState {
             self.loaded_value = new_value.clone();
         }
         self.draft = Some(plan.recipe.clone());
+        self.runtime_preview = None;
     }
 }
 
@@ -311,6 +348,7 @@ fn show_with_state(app: &mut ForeplayEditorApp, ui: &mut Ui, state: &mut Neptune
                     state.draft = None;
                     state.loaded_node = app.selected_node;
                     state.loaded_value = None;
+                    state.runtime_preview = None;
                     state.status = Some(BuilderStatus::error(format!(
                         "Cannot load shore recipe: {error}"
                     )));
@@ -382,6 +420,7 @@ fn show_with_state(app: &mut ForeplayEditorApp, ui: &mut Ui, state: &mut Neptune
                 Err(error) => {
                     state.draft = None;
                     state.loaded_value = None;
+                    state.runtime_preview = None;
                     state.status = Some(BuilderStatus::error(format!(
                         "Cannot load shore recipe: {error}"
                     )));
@@ -390,9 +429,22 @@ fn show_with_state(app: &mut ForeplayEditorApp, ui: &mut Ui, state: &mut Neptune
         }
 
         ui.separator();
-        let mut commit_clicked = false;
         if let Some(draft) = state.draft.as_mut() {
             authoring_controls(ui, draft);
+        } else {
+            ui.colored_label(
+                COLOR_ERROR_RED,
+                "No shore recipe draft is loaded. Select a node, then use “Reset / load from node”.",
+            );
+        }
+        // Runtime bridge preview: the same draft mapped through the real
+        // foreplay-terrain consumer. It never writes the scene or a live field.
+        let runtime_draft = state.draft.clone();
+        if let Some(recipe) = runtime_draft.as_ref() {
+            runtime_bridge_preview(ui, recipe, &mut state.runtime_preview);
+        }
+        let mut commit_clicked = false;
+        if state.draft.is_some() {
             ui.add_space(4.0);
             commit_clicked = ui
                 .button("Commit recipe")
@@ -400,11 +452,6 @@ fn show_with_state(app: &mut ForeplayEditorApp, ui: &mut Ui, state: &mut Neptune
                     "Validate the drafting recipe, then apply an invertible EditorCommand::SetProperty to the selected node",
                 )
                 .clicked();
-        } else {
-            ui.colored_label(
-                COLOR_ERROR_RED,
-                "No shore recipe draft is loaded. Select a node, then use “Reset / load from node”.",
-            );
         }
         if commit_clicked {
             match commit_to_app(app, state) {
@@ -480,10 +527,13 @@ fn show_inspection_section(ui: &mut Ui, snapshot: &ShoreInspectionSnapshot) {
                 ui.end_row();
             });
         ui.label(
-            RichText::new(
-                "No live field link is wired in this editor. These values are a sample fixture; \
-                 a Surf Cove / harness reader can supply a labelled snapshot without changing this UI.",
-            )
+            RichText::new(if snapshot.source == SAMPLE_INSPECTION_SOURCE {
+                "Offline sample fixture — not loaded from a runtime field. This editor has no live \
+                 Surf Cove link; a reader can replace it via inspection_from_runtime(source, sample)."
+            } else {
+                "Caller-supplied runtime snapshot — the source label above is preserved verbatim. \
+                 The panel does not verify liveness; the caller owns the label's accuracy."
+            })
             .small()
             .color(COLOR_TEXT_MUTED),
         );
@@ -497,6 +547,122 @@ fn snapshot_value(ui: &mut Ui, label: &str, value: f32, unit: &str) {
     } else {
         ui.label(format!("{value:.3} {unit}"));
     }
+}
+
+/// Shows the real `foreplay-terrain` mapping of the current draft. This is a
+/// pure, zero-bed preview: it never touches the node property, the scene or a
+/// live field. The explicit button runs `apply_recipe_to_runtime` on a zero bed
+/// and stores only its receipt.
+fn runtime_bridge_preview(
+    ui: &mut Ui,
+    draft: &ShoreRecipe,
+    preview: &mut Option<ShoreRecipeReceipt>,
+) {
+    ui.collapsing(
+        "Runtime bridge — foreplay-terrain mapping (preview only)",
+        |ui| match ShoreRuntimeRecipe::from_recipe(draft) {
+            Err(error) => {
+                ui.colored_label(
+                    COLOR_ERROR_RED,
+                    format!("Runtime mapping refused: {error}"),
+                );
+            }
+            Ok(runtime) => {
+                let contact = &runtime.contact;
+                let foam = &runtime.foam;
+                ui.label(format!(
+                    "Mapped ShoreContactConfig: {} × {} cells at {:.3} m, origin ({:.2}, {:.2}) m · \
+                     bounds/resolution match recipe: {}",
+                    contact.width,
+                    contact.height,
+                    contact.cell_size_m,
+                    contact.origin_m[0],
+                    contact.origin_m[1],
+                    if runtime.matches_contact_config(contact) {
+                        "yes"
+                    } else {
+                        "no"
+                    }
+                ));
+                ui.label(format!(
+                    "Contact: coverage {:.4} m · film fill {:.2}/s · drain {:.3}/s · \
+                     pore fill {:.2}/s · drain {:.4}/s · packed floor {:.3}",
+                    contact.coverage_depth_m,
+                    contact.film_fill_per_s,
+                    contact.film_drain_per_s,
+                    contact.pore_fill_per_s,
+                    contact.pore_drain_per_s,
+                    contact.packed_pore_floor
+                ));
+                ui.label(format!(
+                    "Foam: strand {:.3} · max density {:.2} · decay {:.4} + {:.4}×density /s · \
+                     resuspend {:.2}/s · max age {:.1} s",
+                    foam.strand_fraction,
+                    foam.max_density,
+                    foam.dry_decay_base_per_s,
+                    foam.dry_decay_thickness_per_s,
+                    foam.wet_resuspend_per_s,
+                    foam.max_age_s
+                ));
+                ui.label(format!(
+                    "Enabled lanes: film {} · pores {} · foam {} · packing {} · erosion {}",
+                    runtime.tuning.enabled.film,
+                    runtime.tuning.enabled.pores,
+                    runtime.tuning.enabled.foam,
+                    runtime.tuning.enabled.packing,
+                    runtime.tuning.enabled.erosion
+                ));
+
+                // A preview from an older draft must not be presented as current.
+                if preview
+                    .as_ref()
+                    .is_some_and(|receipt| receipt.recipe_hash != runtime.recipe_hash)
+                {
+                    *preview = None;
+                }
+                if ui
+                    .button("Apply recipe to runtime preview (zero bed)")
+                    .on_hover_text(
+                        "Instantiate a preview ShoreContactField + ShoreFoamField on a zero bed and show the deterministic receipt; no scene write",
+                    )
+                    .clicked()
+                {
+                    let bed = vec![0.0; draft.cell_count() as usize];
+                    match apply_recipe_to_runtime(draft, &bed) {
+                        Ok(application) => {
+                            *preview = Some(application.receipt);
+                        }
+                        Err(error) => {
+                            *preview = None;
+                            ui.colored_label(
+                                COLOR_ERROR_RED,
+                                format!("Runtime apply refused: {error}"),
+                            );
+                        }
+                    }
+                }
+                if let Some(receipt) = preview.as_ref() {
+                    ui.label(format!(
+                        "Applied receipt: recipe r{} · runtime {} · contact state {} · \
+                         foam state {} · combined state {}",
+                        receipt.recipe_revision,
+                        receipt.runtime_hash,
+                        receipt.contact_state_hash,
+                        receipt.foam_state_hash,
+                        receipt.state_hash
+                    ));
+                }
+                ui.label(
+                    RichText::new(
+                        "Derived only from the current draft through foreplay-terrain's real \
+                         ShoreContactConfig/ShoreFoamConfig mapping; no live field or node write.",
+                    )
+                    .small()
+                    .color(COLOR_TEXT_MUTED),
+                );
+            }
+        },
+    );
 }
 
 fn authoring_controls(ui: &mut Ui, draft: &mut ShoreRecipe) {
@@ -1002,5 +1168,98 @@ mod tests {
         out.textures_delta.clear();
         assert_eq!(app.neptune_builder.loaded_node, Some(id));
         assert!(app.neptune_builder.draft.is_some());
+    }
+
+    #[test]
+    fn inspection_from_runtime_preserves_caller_source_and_samples() {
+        let sample = ShoreInspectionSample {
+            domain_id: "surf-cove".into(),
+            tick: 4321,
+            revision: 9,
+            depth_m: 0.62,
+            water_table_m: -0.18,
+            flow_speed_mps: 1.35,
+            breaking: 0.68,
+            film: 0.74,
+            pore: 0.31,
+            foam_density: 0.46,
+            foam_age_s: 5.5,
+            packing: 0.58,
+        };
+        let snapshot =
+            inspection_from_runtime("test Surf Cove adapter (caller-supplied label)", &sample)
+                .unwrap();
+        assert_eq!(
+            snapshot.source,
+            "test Surf Cove adapter (caller-supplied label)"
+        );
+        assert_eq!(snapshot.inspection.domain_id, "surf-cove");
+        assert_eq!(snapshot.inspection.revision, 9);
+        assert_eq!(snapshot.inspection.depth_m, 0.62);
+        assert_eq!(snapshot.inspection.foam_density, 0.46);
+        assert_eq!(snapshot.inspection.packing, 0.58);
+
+        // The state seam installs the same snapshot and keeps the source.
+        let mut state = NeptuneBuilderState::default();
+        state
+            .set_inspection_from_runtime("another caller label", &sample)
+            .unwrap();
+        assert_eq!(
+            state.inspection.as_ref().unwrap().source,
+            "another caller label"
+        );
+        assert_ne!(
+            state.inspection_snapshot().source,
+            SAMPLE_INSPECTION_SOURCE.to_owned()
+        );
+
+        // Empty source and an out-of-range sample are refused, not relabelled.
+        assert!(inspection_from_runtime("  ", &sample).is_err());
+        let mut bad = sample;
+        bad.breaking = 2.0;
+        assert!(inspection_from_runtime("test", &bad).is_err());
+    }
+
+    #[test]
+    fn loaded_node_recipe_roundtrips_into_the_terrain_runtime_consumer() {
+        let (mut app, id) = app_with_node();
+        let mut state = NeptuneBuilderState::default();
+        state
+            .load_from_node(Some(&app.session.tree.active_scene.nodes[&id]))
+            .unwrap();
+        state.draft.as_mut().unwrap().wet.wetting_bias = 0.8;
+        state.draft.as_mut().unwrap().foam.aging_s = 3.0;
+
+        // A recipe read back from the node after commit is the exact input the
+        // terrain runtime consumes.
+        let plan = commit_to_app(&mut app, &mut state).unwrap();
+        let node = app.session.tree.active_scene.nodes[&id].clone();
+        let loaded = ShoreRecipe::from_node(&node).unwrap().unwrap();
+        assert_eq!(loaded, plan.recipe);
+
+        let bed = vec![0.0; loaded.cell_count() as usize];
+        let application =
+            foreplay_terrain::shore_recipe_runtime::apply_recipe_to_runtime(&loaded, &bed).unwrap();
+        assert_eq!(application.receipt.recipe_revision, loaded.revision);
+        assert_eq!(
+            application.receipt.recipe_hash,
+            loaded.stable_hash_hex().unwrap()
+        );
+        assert_eq!(application.contact.width(), 120);
+        assert_eq!(application.contact.height(), 80);
+        assert_eq!(application.contact.config().cell_size_m, 0.4);
+        assert_eq!(application.contact.config().origin_m, [-24.0, -16.0]);
+        assert!(
+            application.contact.config().film_fill_per_s
+                > foreplay_terrain::shore_contact::ShoreContactConfig::default().film_fill_per_s
+        );
+        // A preview receipt is invalidated by the accepted commit.
+        assert!(state.runtime_preview.is_none());
+        assert_eq!(
+            foreplay_terrain::shore_recipe_runtime::apply_recipe_to_runtime(&loaded, &bed)
+                .unwrap()
+                .receipt,
+            application.receipt
+        );
     }
 }
