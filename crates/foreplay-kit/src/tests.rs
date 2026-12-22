@@ -111,3 +111,19 @@ fn names_and_paths() {
     assert_eq!(scaffold::relative(Path::new("/a/games/x"), Path::new("/a")), PathBuf::from("../.."));
     assert_eq!(scaffold::relative(Path::new("/a/b"), Path::new("/a/c/d")), PathBuf::from("../c/d"));
 }
+
+#[test]
+fn a_renamed_plugin_answers_to_its_old_id() {
+    let c = Catalog {
+        plugins: vec![
+            Plugin { id: "iguazu".into(), formerly: vec!["continuum".into()], status: Status::External, ..Default::default() },
+            Plugin { id: "rain".into(), depends: vec!["continuum".into()], status: Status::External, ..Default::default() },
+        ],
+        ..Default::default()
+    };
+    assert_eq!(c.plugin("continuum").map(|p| p.id.as_str()), Some("iguazu"));
+    let on = |s: &[&str]| c.resolve(&s.iter().map(|x| (*x).to_string()).collect::<Vec<_>>()).unwrap().0;
+    assert_eq!(on(&["continuum"]), ["iguazu"]);
+    assert_eq!(on(&["iguazu", "continuum", "rain"]), ["iguazu", "rain"]);
+    assert_eq!(on(&["rain", "!continuum"]), ["rain"]);
+}

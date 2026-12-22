@@ -1,0 +1,1 @@
+BOOT_IMAGE=(o)/boot/vmlinuz-x86_64 rdinit=/x17init x17vk.iso=x17-nouveau-r535-hdmi-v4-AUTO-6.13.8.iso x17.vk.auto=1 nouveau.modeset=1 nouveau.config=NvGspRm=1 log_buf_len=16M loglevel=7 console=ttyS0 console=tty0 panic=10 nmi_watchdog=panic softlockup_panic=1

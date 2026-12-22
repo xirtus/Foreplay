@@ -17,8 +17,21 @@
 //!   preserving `Cooked` cache hits on untouched branches and sibling wedge items.
 //! - **Cycle Detection & Bounded Worker Execution:** Kahn/DFS cycle rejection
 //!   and `std::thread::scope` parallel execution capped to `max_workers`.
+//! - **Failure per item:** a failed item blocks only its dependants, with retries, time limits,
+//!   accept-with-warning and cancel (see [`TopScheduler::cook`] and [`TopNodePolicy`]).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+mod cache;
+mod run;
+#[cfg(test)]
+mod run_tests;
+
+pub use cache::TopDiskCache;
+pub use run::{
+    TopCancel, TopCookOptions, TopCookReport, TopFailure, TopFailureKind, TopNodePolicy,
+    TopOnFailure, TopTaskContext, TopTaskHandler,
+};
+
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
@@ -26,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 // Bump when built-in evaluation semantics or checkpoint wire format changes.
-const CHECKPOINT_MAGIC: &[u8; 8] = b"FPTOPCP1";
+const CHECKPOINT_MAGIC: &[u8; 8] = b"FPTOPCP2";
 const CHECKPOINT_HEADER_BYTES: usize = 44;
 const CHECKPOINT_ITEM_BYTES: usize = 68;
 const MAX_CHECKPOINT_ITEMS: usize = 65_536;
@@ -410,6 +423,8 @@ pub enum WorkItemState {
     Cooking,
     Cooked,
     Failed(String),
+    /// Did not run because something upstream failed (the text names the item).
+    Blocked(String),
 }
 
 /// Cooked data payload produced by a [`WorkItem`].
@@ -450,6 +465,9 @@ pub struct WorkItem {
     pub payload: Option<TopWorkPayload>,
     /// Dynamic child outputs produced when a single work item fans out at runtime.
     pub dynamic_outputs: Vec<TopWorkOutput>,
+    /// Attempts used by the last cook of this item (0 = has not run).
+    #[serde(default)]
+    pub attempts: u32,
 }
 
 /// Node inside a [`TopScheduler`] PDG dependency graph.
@@ -463,6 +481,9 @@ pub struct TopNode {
     pub node_hash: MerkleHash,
     pub work_items: Vec<WorkItemId>,
     pub custom_handler: Option<TopCookHandler>,
+    /// Handler with a [`TopTaskContext`]; wins over `custom_handler`.
+    pub task_handler: Option<TopTaskHandler>,
+    pub policy: TopNodePolicy,
 }
 
 impl fmt::Debug for TopNode {
@@ -475,7 +496,11 @@ impl fmt::Debug for TopNode {
             .field("dirty", &self.dirty)
             .field("node_hash", &self.node_hash)
             .field("work_items", &self.work_items)
-            .field("has_custom_handler", &self.custom_handler.is_some())
+            .field(
+                "has_custom_handler",
+                &(self.custom_handler.is_some() || self.task_handler.is_some()),
+            )
+            .field("policy", &self.policy)
             .finish()
     }
 }
@@ -501,7 +526,6 @@ pub struct TopCookStats {
 pub struct TopScheduler {
     nodes: Vec<TopNode>,
     work_items: BTreeMap<WorkItemId, WorkItem>,
-    next_work_item_id: u64,
     restored_builtins: BTreeMap<(TopNodeId, MerkleHash), MerkleHash>,
 }
 
@@ -512,7 +536,6 @@ impl TopScheduler {
         Self {
             nodes: Vec::new(),
             work_items: BTreeMap::new(),
-            next_work_item_id: 1,
             restored_builtins: BTreeMap::new(),
         }
     }
@@ -615,6 +638,7 @@ impl TopScheduler {
             let index = id.0 as usize;
             let node = &self.nodes[index];
             eligible[index] = node.custom_handler.is_none()
+                && node.task_handler.is_none()
                 && node.inputs.iter().all(|parent| eligible[parent.0 as usize]);
         }
         Ok(eligible)
@@ -636,6 +660,8 @@ impl TopScheduler {
             node_hash,
             work_items: Vec::new(),
             custom_handler: None,
+            task_handler: None,
+            policy: TopNodePolicy::default(),
         });
         id
     }
@@ -785,7 +811,7 @@ impl TopScheduler {
                 h.write_u32(inp.0);
                 h.write_hash(self.nodes[inp.0 as usize].node_hash);
             }
-            if self.nodes[idx].custom_handler.is_some() {
+            if self.nodes[idx].custom_handler.is_some() || self.nodes[idx].task_handler.is_some() {
                 h.write_u8(0xAA);
             }
             let new_hash = h.finish();
@@ -796,217 +822,47 @@ impl TopScheduler {
         }
     }
 
-    /// Cooks all dirty nodes and work items across up to `max_workers` OS worker threads,
-    /// reusing any cached [`WorkItem`] whose 256-bit `input_hash` matches a previous cook.
-    pub fn cook_all(&mut self, max_workers: usize) -> Result<TopCookStats, TopError> {
-        let order = self.topological_order()?;
-        let worker_cap = max_workers.clamp(1, 32);
-        let mut stats = TopCookStats {
-            max_workers_used: worker_cap,
-            ..Default::default()
+    /// Adds the views of one finished item: one per dynamic output, or the item itself. An item
+    /// that failed or was blocked gives one view marked `failed`, so siblings keep their place.
+    fn expand_item(&self, wid: WorkItemId, out: &mut Vec<ExpandedUpstreamItem>) {
+        let Some(item) = self.work_items.get(&wid) else {
+            return;
         };
-
-        for node_id in order {
-            let idx = node_id.0 as usize;
-            let upstream_dirty = self.nodes[idx]
-                .inputs
-                .iter()
-                .any(|&u| self.nodes[u.0 as usize].dirty);
-
-            // Check if node is already completely clean and cached
-            if !self.nodes[idx].dirty && !upstream_dirty && !self.nodes[idx].work_items.is_empty() {
-                let all_cooked = self.nodes[idx].work_items.iter().all(|id| {
-                    self.work_items
-                        .get(id)
-                        .is_some_and(|w| w.state == WorkItemState::Cooked)
-                });
-                if all_cooked {
-                    stats.items_cached += self.nodes[idx].work_items.len();
-                    continue;
-                }
-            }
-
-            stats.nodes_evaluated += 1;
-            let existing_by_hash: BTreeMap<MerkleHash, WorkItem> = self.nodes[idx]
-                .work_items
-                .iter()
-                .filter_map(|id| self.work_items.get(id))
-                .filter(|w| w.state == WorkItemState::Cooked && w.output_hash.is_some())
-                .map(|w| (w.input_hash, w.clone()))
-                .collect();
-
-            // Gather upstream items (expanding any dynamic outputs emitted by upstream tasks)
-            let upstream_items = self.collect_expanded_upstream_items(node_id);
-            let planned = self.plan_node_work_items(node_id, &upstream_items);
-
-            // Match planned work items against cached ones by exact 256-bit `input_hash`
-            let mut node_item_ids = Vec::with_capacity(planned.len());
-            let mut to_execute: Vec<(WorkItem, Vec<WorkItem>)> = Vec::new();
-
-            for mut item in planned {
-                if let Some(cached) = existing_by_hash.get(&item.input_hash) {
-                    item.output_hash = cached.output_hash;
-                    item.state = WorkItemState::Cooked;
-                    item.payload = cached.payload.clone();
-                    item.dynamic_outputs = cached.dynamic_outputs.clone();
-                    stats.items_cached += 1;
-                    stats.dynamic_items_emitted += item.dynamic_outputs.len();
-                    let wid = item.id;
-                    self.work_items.insert(wid, item);
-                    node_item_ids.push(wid);
-                } else if let Some(&digest) =
-                    self.restored_builtins.get(&(node_id, item.input_hash))
-                    && digest
-                        == builtin_work_digest(
-                            &self.nodes[idx].kind,
-                            &item,
-                            item.parent_ids
-                                .iter()
-                                .filter_map(|id| self.work_items.get(id)),
-                        )
-                {
-                    item.output_hash = Some(work_output_hash(digest, &[]));
-                    item.payload = Some(builtin_work_payload(&item, digest));
-                    item.state = WorkItemState::Cooked;
-                    stats.items_cached += 1;
-                    node_item_ids.push(item.id);
-                    self.work_items.insert(item.id, item);
-                } else {
-                    let parents: Vec<WorkItem> = item
-                        .parent_ids
-                        .iter()
-                        .filter_map(|pid| self.work_items.get(pid).cloned())
-                        .collect();
-                    let wid = item.id;
-                    item.state = WorkItemState::Cooking;
-                    self.work_items.insert(wid, item.clone());
-                    node_item_ids.push(wid);
-                    to_execute.push((item, parents));
-                }
-            }
-
-            // Bounded off-thread parallel execution over `to_execute`
-            if !to_execute.is_empty() {
-                let node_kind = self.nodes[idx].kind.clone();
-                let handler = self.nodes[idx].custom_handler.clone();
-                let actual_workers = worker_cap.min(to_execute.len()).max(1);
-                let chunk_size = to_execute.len().div_ceil(actual_workers);
-
-                type WorkerItemResult =
-                    Result<(WorkItemId, TopWorkPayload, Vec<TopWorkOutput>), String>;
-                let results: Vec<WorkerItemResult> = std::thread::scope(|scope| {
-                    let mut handles = Vec::new();
-                    for chunk in to_execute.chunks(chunk_size) {
-                        let kind_ref = &node_kind;
-                        let handler_ref = &handler;
-                        handles.push(scope.spawn(move || {
-                            let mut local_res = Vec::with_capacity(chunk.len());
-                            for (item, parents) in chunk {
-                                let parent_refs: Vec<&WorkItem> = parents.iter().collect();
-                                let exec = execute_work_item(
-                                    kind_ref,
-                                    item,
-                                    &parent_refs,
-                                    handler_ref.as_ref(),
-                                );
-                                local_res.push(exec.map(|(p, dyn_out)| (item.id, p, dyn_out)));
-                            }
-                            local_res
-                        }));
-                    }
-                    let mut all = Vec::with_capacity(to_execute.len());
-                    for h in handles {
-                        match h.join() {
-                            Ok(part) => all.extend(part),
-                            Err(_) => all.push(Err("TOP worker thread panicked".into())),
-                        }
-                    }
-                    all
-                });
-
-                for res in results {
-                    match res {
-                        Ok((wid, payload, dyn_outputs)) => {
-                            let out_hash = work_output_hash(payload.digest, &dyn_outputs);
-                            stats.items_cooked += 1;
-                            stats.dynamic_items_emitted += dyn_outputs.len();
-                            if let Some(slot) = self.work_items.get_mut(&wid) {
-                                slot.output_hash = Some(out_hash);
-                                slot.payload = Some(payload);
-                                slot.dynamic_outputs = dyn_outputs;
-                                slot.state = WorkItemState::Cooked;
-                            }
-                        }
-                        Err(msg) => {
-                            return Err(TopError::CookFailed(msg));
-                        }
-                    }
-                }
-            }
-
-            // Clean up obsolete work items previously owned by this node
-            let keep: BTreeSet<WorkItemId> = node_item_ids.iter().copied().collect();
-            let old_ids = std::mem::replace(&mut self.nodes[idx].work_items, node_item_ids);
-            for old_id in old_ids {
-                if !keep.contains(&old_id) {
-                    self.work_items.remove(&old_id);
-                }
-            }
-            self.nodes[idx].dirty = false;
+        let failed = item.state != WorkItemState::Cooked;
+        if failed || item.dynamic_outputs.is_empty() {
+            out.push(ExpandedUpstreamItem {
+                parent_id: wid,
+                attributes: item.attributes.clone(),
+                upstream_hash: item.output_hash.unwrap_or(item.input_hash),
+                failed,
+            });
+            return;
         }
-
-        self.restored_builtins.clear();
-        Ok(stats)
-    }
-
-    fn alloc_work_item_id(&mut self) -> WorkItemId {
-        let id = WorkItemId(self.next_work_item_id);
-        self.next_work_item_id += 1;
-        id
-    }
-
-    /// Collects upstream items, flattening any `dynamic_outputs` into virtual item views
-    /// so `DynamicPartition` / `PartitionByAttribute` see the true runtime item count!
-    fn collect_expanded_upstream_items(&self, node_id: TopNodeId) -> Vec<ExpandedUpstreamItem> {
-        let inputs = &self.nodes[node_id.0 as usize].inputs;
-        let mut out = Vec::new();
-        for &inp_id in inputs {
-            let inp_node = &self.nodes[inp_id.0 as usize];
-            for &wid in &inp_node.work_items {
-                if let Some(item) = self.work_items.get(&wid) {
-                    if item.dynamic_outputs.is_empty() {
-                        out.push(ExpandedUpstreamItem {
-                            parent_id: wid,
-                            attributes: item.attributes.clone(),
-                            upstream_hash: item.output_hash.unwrap_or(item.input_hash),
-                        });
-                    } else {
-                        for (dyn_idx, dyn_out) in item.dynamic_outputs.iter().enumerate() {
-                            let mut merged = item.attributes.clone();
-                            for (k, v) in &dyn_out.attributes {
-                                merged.insert(k.clone(), v.clone());
-                            }
-                            let mut h = MerkleHasher::new(b"top-dyn-view");
-                            h.write_hash(item.output_hash.unwrap_or(item.input_hash));
-                            h.write_u64(dyn_idx as u64);
-                            h.write_hash(dyn_out.payload.digest);
-                            out.push(ExpandedUpstreamItem {
-                                parent_id: wid,
-                                attributes: merged,
-                                upstream_hash: h.finish(),
-                            });
-                        }
-                    }
-                }
+        for (dyn_idx, dyn_out) in item.dynamic_outputs.iter().enumerate() {
+            let mut merged = item.attributes.clone();
+            for (k, v) in &dyn_out.attributes {
+                merged.insert(k.clone(), v.clone());
             }
+            let mut h = MerkleHasher::new(b"top-dyn-view");
+            h.write_hash(item.output_hash.unwrap_or(item.input_hash));
+            h.write_u64(dyn_idx as u64);
+            h.write_hash(dyn_out.payload.digest);
+            out.push(ExpandedUpstreamItem {
+                parent_id: wid,
+                attributes: merged,
+                upstream_hash: h.finish(),
+                failed: false,
+            });
         }
-        out
     }
 
+    /// Items `node_id` makes from `upstream`; one-to-one kinds number them from `base`. Ids are
+    /// filled in by the cook loop.
     fn plan_node_work_items(
-        &mut self,
+        &self,
         node_id: TopNodeId,
         upstream: &[ExpandedUpstreamItem],
+        base: usize,
     ) -> Vec<WorkItem> {
         let kind = self.nodes[node_id.0 as usize].kind.clone();
         let node_hash = self.nodes[node_id.0 as usize].node_hash;
@@ -1024,7 +880,7 @@ impl TopScheduler {
                         attrs.insert("wedge_index".into(), TopAttrValue::Int(idx as i64));
                         let input_hash = compute_item_input_hash(&kind, &[], &attrs);
                         planned.push(WorkItem {
-                            id: self.alloc_work_item_id(),
+                            id: WorkItemId(0),
                             node_id,
                             index: idx,
                             parent_ids: Vec::new(),
@@ -1034,10 +890,11 @@ impl TopScheduler {
                             state: WorkItemState::Dirty,
                             payload: None,
                             dynamic_outputs: Vec::new(),
+                            attempts: 0,
                         });
                     }
                 } else {
-                    let mut idx = 0_usize;
+                    let mut idx = base;
                     for up in upstream {
                         for val in values {
                             let mut attrs = up.attributes.clone();
@@ -1046,7 +903,7 @@ impl TopScheduler {
                             let input_hash =
                                 compute_item_input_hash(&kind, &[up.upstream_hash], &attrs);
                             planned.push(WorkItem {
-                                id: self.alloc_work_item_id(),
+                                id: WorkItemId(0),
                                 node_id,
                                 index: idx,
                                 parent_ids: vec![up.parent_id],
@@ -1056,6 +913,7 @@ impl TopScheduler {
                                 state: WorkItemState::Dirty,
                                 payload: None,
                                 dynamic_outputs: Vec::new(),
+                                attempts: 0,
                             });
                             idx += 1;
                         }
@@ -1083,7 +941,7 @@ impl TopScheduler {
                         items.iter().map(|i| i.upstream_hash).collect();
                     let input_hash = compute_item_input_hash(&kind, &up_hashes, &attrs);
                     planned.push(WorkItem {
-                        id: self.alloc_work_item_id(),
+                        id: WorkItemId(0),
                         node_id,
                         index: idx,
                         parent_ids,
@@ -1093,6 +951,7 @@ impl TopScheduler {
                         state: WorkItemState::Dirty,
                         payload: None,
                         dynamic_outputs: Vec::new(),
+                        attempts: 0,
                     });
                 }
             }
@@ -1124,7 +983,7 @@ impl TopScheduler {
                             chunk.iter().map(|i| i.upstream_hash).collect();
                         let input_hash = compute_item_input_hash(&kind, &up_hashes, &attrs);
                         planned.push(WorkItem {
-                            id: self.alloc_work_item_id(),
+                            id: WorkItemId(0),
                             node_id,
                             index: idx,
                             parent_ids,
@@ -1134,6 +993,7 @@ impl TopScheduler {
                             state: WorkItemState::Dirty,
                             payload: None,
                             dynamic_outputs: Vec::new(),
+                            attempts: 0,
                         });
                         idx += 1;
                     }
@@ -1150,7 +1010,7 @@ impl TopScheduler {
                 let up_hashes: Vec<MerkleHash> = upstream.iter().map(|i| i.upstream_hash).collect();
                 let input_hash = compute_item_input_hash(&kind, &up_hashes, &attrs);
                 planned.push(WorkItem {
-                    id: self.alloc_work_item_id(),
+                    id: WorkItemId(0),
                     node_id,
                     index: 0,
                     parent_ids,
@@ -1160,6 +1020,7 @@ impl TopScheduler {
                     state: WorkItemState::Dirty,
                     payload: None,
                     dynamic_outputs: Vec::new(),
+                    attempts: 0,
                 });
             }
             TopNodeKind::AttributeCreate {
@@ -1171,7 +1032,7 @@ impl TopScheduler {
                     attrs.insert(name.clone(), value.clone());
                     let input_hash = compute_item_input_hash(&kind, &[], &attrs);
                     planned.push(WorkItem {
-                        id: self.alloc_work_item_id(),
+                        id: WorkItemId(0),
                         node_id,
                         index: 0,
                         parent_ids: Vec::new(),
@@ -1181,15 +1042,16 @@ impl TopScheduler {
                         state: WorkItemState::Dirty,
                         payload: None,
                         dynamic_outputs: Vec::new(),
+                        attempts: 0,
                     });
                 } else {
-                    for (idx, up) in upstream.iter().enumerate() {
+                    for (idx, up) in (base..).zip(upstream) {
                         let mut attrs = up.attributes.clone();
                         attrs.insert(name.clone(), value.clone());
                         let input_hash =
                             compute_item_input_hash(&kind, &[up.upstream_hash], &attrs);
                         planned.push(WorkItem {
-                            id: self.alloc_work_item_id(),
+                            id: WorkItemId(0),
                             node_id,
                             index: idx,
                             parent_ids: vec![up.parent_id],
@@ -1199,6 +1061,7 @@ impl TopScheduler {
                             state: WorkItemState::Dirty,
                             payload: None,
                             dynamic_outputs: Vec::new(),
+                            attempts: 0,
                         });
                     }
                 }
@@ -1211,7 +1074,7 @@ impl TopScheduler {
                     attrs.insert("node_hash".into(), TopAttrValue::Str(node_hash.to_hex()));
                     let input_hash = compute_item_input_hash(&kind, &[], &attrs);
                     planned.push(WorkItem {
-                        id: self.alloc_work_item_id(),
+                        id: WorkItemId(0),
                         node_id,
                         index: 0,
                         parent_ids: Vec::new(),
@@ -1221,14 +1084,15 @@ impl TopScheduler {
                         state: WorkItemState::Dirty,
                         payload: None,
                         dynamic_outputs: Vec::new(),
+                        attempts: 0,
                     });
                 } else {
-                    for (idx, up) in upstream.iter().enumerate() {
+                    for (idx, up) in (base..).zip(upstream) {
                         let attrs = up.attributes.clone();
                         let input_hash =
                             compute_item_input_hash(&kind, &[up.upstream_hash], &attrs);
                         planned.push(WorkItem {
-                            id: self.alloc_work_item_id(),
+                            id: WorkItemId(0),
                             node_id,
                             index: idx,
                             parent_ids: vec![up.parent_id],
@@ -1238,6 +1102,7 @@ impl TopScheduler {
                             state: WorkItemState::Dirty,
                             payload: None,
                             dynamic_outputs: Vec::new(),
+                            attempts: 0,
                         });
                     }
                 }
@@ -1252,6 +1117,7 @@ struct ExpandedUpstreamItem {
     parent_id: WorkItemId,
     attributes: BTreeMap<String, TopAttrValue>,
     upstream_hash: MerkleHash,
+    failed: bool,
 }
 
 fn compute_item_input_hash(
@@ -1306,7 +1172,11 @@ fn builtin_work_digest<'a>(
     parents: impl Iterator<Item = &'a WorkItem>,
 ) -> MerkleHash {
     let mut hash = MerkleHasher::new(b"top-builtin-cook");
-    kind.hash_into(&mut hash);
+    // The item's own wedge value is in `input_hash`. Hashing the whole value list here would
+    // change every sibling's output (and so all cached results below) when one value is edited.
+    if !matches!(kind, TopNodeKind::Wedge { .. }) {
+        kind.hash_into(&mut hash);
+    }
     hash.write_hash(item.input_hash);
     for parent in parents {
         hash.write_hash(parent.output_hash.unwrap_or(parent.input_hash));

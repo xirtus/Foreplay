@@ -295,39 +295,6 @@
     "notes": ""
   },
   {
-    "id": "continuum",
-    "name": "Continuum GPU particles",
-    "category": "vfx",
-    "summary": "GPU particle effects authored as JSON recipes (embers, sparks, smoke, ribbons) and placed in a scene as a ContinuumEffect3D node; 100k+ particles simulated and drawn on the GPU without readback.",
-    "status": "experimental",
-    "crate": "foreplay-render",
-    "paths": [
-      "crates/foreplay-ir/src/continuum_recipe.rs",
-      "crates/foreplay-player/src/continuum_producer.rs",
-      "crates/foreplay-player/src/continuum_scene.rs",
-      "crates/foreplay-render/src/gpu_particles_advanced.rs"
-    ],
-    "entry": [
-      "ContinuumRecipe",
-      "ContinuumParticleProducer"
-    ],
-    "used_by": [],
-    "controls": {},
-    "depends": [],
-    "tags": [
-      "sandbox",
-      "vfx",
-      "particles"
-    ],
-    "license": "MPL-2.0",
-    "docs": [
-      "docs/design/continuum-100k-runtime-v1",
-      "docs/design/continuum-c02-contract-v1"
-    ],
-    "repo": "",
-    "notes": "Like Niagara, our own. Put a ContinuumEffect3D node in the scene with a recipe (ContinuumRecipe::ember() and siblings, or a JSON recipe); the player builds a ContinuumParticleProducer for it. Proof bins: cargo run -p foreplay-player --bin continuum_scene_node_proof. Steady streams: ContinuumParticleProducer::enable_sustained_emission(target_alive) keeps a live count with recycling bursts. The seed is bit-identical on every platform. C-02 timing: cargo run --release -p foreplay-player --bin continuum_c02_contract."
-  },
-  {
     "id": "destruction",
     "name": "Destruction and crush",
     "category": "physics",
@@ -676,6 +643,47 @@
     "notes": "Run: cargo run --release -p foreplay-snow --features app --bin snowfield (--bench, --shots DIR, --watch DIST,DEG). scripts/snow/fetch_body.sh fetches Meta's MHR mean body (Apache-2.0, sha-pinned, never committed) for the walker's human shape. A sand version is planned for sandcastles."
   },
   {
+    "id": "foreplay-soil",
+    "name": "Mossy forest-floor dirt you can dig and walk on",
+    "category": "physics",
+    "summary": "The third sibling of snow and sand: every column holds moss, leaf litter, humus, topsoil and subsoil. Digging takes them off top down and the walls of a pit show them as bands; dug soil heaps and slumps by its moisture; steps crush the moss, squeeze its water out and it springs back; rain soaks each surface by the shared foreplay-wetness numbers, soaks down at the soil's own rate and stands on trodden paths, prints and pit floors. One mass ledger. soil_look.wgsl gives the dry look (moss cushions, leaves one by one, clods) with or without a field. scatter() dresses a patch with real pieces (moss shoots, leaves, clods, stones, twigs, roots) as plain meshes and 64-byte instances, and Mulch is a pack of rotting leaves you can pull apart.",
+    "status": "experimental",
+    "crate": "foreplay-soil",
+    "paths": [
+      "crates/foreplay-soil"
+    ],
+    "entry": [
+      "Soil",
+      "Horizon",
+      "SOIL_LOOK_WGSL",
+      "Shapes",
+      "scatter",
+      "Mulch",
+      "PieceRenderer",
+      "LiveFloor",
+      "Throw"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "wetness",
+      "tessera-scatter",
+      "iguazu"
+    ],
+    "tags": [
+      "sandbox",
+      "physics",
+      "terrain",
+      "soil"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-soil/README.md"
+    ],
+    "repo": "",
+    "notes": "Walk around in it and pull mulch apart: cargo run --release -p foreplay-soil --features app --bin forestlive. Pictures of real pieces: cargo run --release -p foreplay-soil --features render --bin forestfloor -- --shots DIR (--only NAME). Pictures: cargo run --release -p foreplay-soil --features render --bin soilpatch -- --shots DIR (--size WxH, --samples N, --only NAME). Tests: cargo test --release -p foreplay-soil. Dug soil that flies and becomes ground where it lands (feature `iguazu`, throw::Throw): cargo run --release -p foreplay-soil --features render,iguazu --bin soilthrow -- --shots DIR."
+  },
+  {
     "id": "fp-parkour",
     "name": "First-person parkour",
     "category": "gameplay",
@@ -940,6 +948,48 @@
     "notes": "Headless survival rules. The one rules engine is oxide-mst (xirtus/oxide); Gemini's trunk 7644362 integrates it into foreplay-sim. The sandbox runs the player's vitals through oxide-mst (plugin oxide-mst)."
   },
   {
+    "id": "iguazu",
+    "name": "Iguazu GPU particles (formerly Continuum)",
+    "category": "vfx",
+    "summary": "GPU particle effects authored as JSON recipes (embers, sparks, smoke, ribbons) and placed in a scene as an IguazuEffect3D node; 100k+ particles simulated and drawn on the GPU without readback. Called Continuum until 2026-12-22.",
+    "status": "experimental",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-ir/src/iguazu.rs",
+      "crates/foreplay-player/src/iguazu.rs",
+      "crates/foreplay-render/src/iguazu.rs",
+      "crates/foreplay-ir/src/continuum_recipe.rs",
+      "crates/foreplay-player/src/continuum_producer.rs",
+      "crates/foreplay-player/src/continuum_scene.rs",
+      "crates/foreplay-render/src/gpu_particles_advanced.rs",
+      "crates/foreplay-iguazu"
+    ],
+    "entry": [
+      "is_iguazu_effect_class",
+      "ContinuumRecipe",
+      "ContinuumParticleProducer",
+      "IguazuSystem"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "vfx",
+      "particles"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/continuum-100k-runtime-v1",
+      "docs/design/continuum-c02-contract-v1"
+    ],
+    "repo": "",
+    "notes": "Renamed from Continuum. New code uses foreplay_ir::iguazu, foreplay_render::iguazu and foreplay_player::iguazu (IguazuRecipe, IguazuParticleProducer, ...); the Continuum* names, the ContinuumEffect3D node and saved recipes keep working. Put an IguazuEffect3D node in the scene with a recipe (IguazuRecipe::ember() and siblings, or a JSON recipe); the player builds an IguazuParticleProducer for it. crates/foreplay-iguazu (lib `iguazu`) is the standalone system, the same files as the public https://github.com/xirtus/iguazu: particles that hit a height field, come to rest, and hand back what they carried (IguazuSystem, HeightField, Cargo); change both together. foreplay-soil's `iguazu` feature throws dug soil with it. Proof bins: cargo run -p foreplay-player --bin continuum_scene_node_proof. Steady streams: IguazuParticleProducer::enable_sustained_emission(target_alive) keeps a live count with recycling bursts. The seed is bit-identical on every platform. C-02 timing: cargo run --release -p foreplay-player --bin continuum_c02_contract.",
+    "formerly": [
+      "continuum"
+    ]
+  },
+  {
     "id": "island-renderer",
     "name": "Showcase renderer",
     "category": "render",
@@ -1012,7 +1062,8 @@
     "crate": "foreplay-motion",
     "paths": [
       "crates/foreplay-motion",
-      "crates/foreplay-showcase/src/play/hero/learned.rs"
+      "crates/foreplay-showcase/src/play/hero/learned.rs",
+      "crates/foreplay-showcase/src/play/hero/jump.rs"
     ],
     "entry": [
       "bvh::parse",
@@ -1037,7 +1088,7 @@
       "docs/LEARNED_ANIMATION.md"
     ],
     "repo": "",
-    "notes": "Moves the player on foot in any direction (side steps and backing up included), and the persona-people passers-by. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
+    "notes": "Moves the player on foot in any direction (side steps, backing up, turning on the spot, jumps and landings included), and the persona-people passers-by. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
   },
   {
     "id": "mass-city",
@@ -1340,14 +1391,49 @@
     "notes": ""
   },
   {
+    "id": "persona-eyes",
+    "name": "Procedural eyes (shared eyeball for Persona, Genny people and imported characters)",
+    "category": "character",
+    "summary": "Grown eyes: two-shell anatomy (cornea dome over a recessed iris), pigment-model iris colours, iris fibres/crypts/collarette relief, branching sclera vessels, cornea refraction, caustic, limbal ring, tear film, socket shadow; bakes PBR maps for imported eyeballs.",
+    "status": "experimental",
+    "crate": "foreplay-eyes",
+    "paths": [
+      "crates/foreplay-eyes/src",
+      "crates/foreplay-persona/src/skin_shading.rs",
+      "crates/foreplay-player/src/portable_persona/eyes.rs"
+    ],
+    "entry": [
+      "EyeRecipe",
+      "Eye::trace",
+      "Eye::bake",
+      "shade_eye_grown"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "persona"
+    ],
+    "tags": [
+      "sandbox",
+      "character",
+      "eyes"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Examples: cargo run --release -p foreplay-eyes --example eye_macro -- OUT.png all; eye_bake OUT_PREFIX hazel 2048. FOREPLAY_PERSONA_EYES=classic|source restores the old eyes."
+  },
+  {
     "id": "persona-people",
     "name": "Persona people (realistic crowds and heroes)",
     "category": "character",
-    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, and painted everyday clothes. In the island showcase the passers-by become Persona people.",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, and painted everyday clothes. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
     "status": "experimental",
     "crate": "foreplay-people",
     "paths": [
       "crates/foreplay-people",
+      "crates/foreplay-showcase/src/play/people.rs",
+      "crates/foreplay-showcase/src/play/hero/person.rs",
       "crates/foreplay-showcase/src/play/crowd.rs"
     ],
     "entry": [
@@ -1587,18 +1673,21 @@
     "id": "rockforge",
     "name": "RockForge geology",
     "category": "world",
-    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export.",
+    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures.",
     "status": "shipping",
     "crate": "foreplay-core",
     "paths": [
       "crates/foreplay-ir/src/rock_recipe.rs",
       "crates/foreplay-core/src/rock_forge",
+      "crates/foreplay-quarry",
       "crates/foreplay-terrain/src/rockforge.rs",
       "crates/foreplay-export/src/rockforge.rs"
     ],
     "entry": [
       "RockRecipe",
       "cook_rock_recipe",
+      "cook_rock_volume",
+      "quarry",
       "cook_rock_terrain",
       "plan_rock_cluster",
       "export_rock_glb"
@@ -1616,10 +1705,11 @@
     ],
     "license": "MPL-2.0",
     "docs": [
+      "crates/foreplay-quarry/README.md",
       "docs/ai/README.md"
     ],
     "repo": "https://github.com/xirtus/rockforge",
-    "notes": "In-engine RockForge. The standalone crate xirtus/rockforge v0.1.0 (rev 948cf17) also has the portable CaveForge mesher. Use it instead of boxes or scanned rocks (docs/ai hard rule: no placeholder rocks). Bench: cargo run --release -p foreplay-core --example rockforge_bench."
+    "notes": "In-engine RockForge. The standalone crate xirtus/rockforge v0.1.0 (rev 948cf17) also has the portable CaveForge mesher. Use it instead of boxes or scanned rocks (docs/ai hard rule: no placeholder rocks). Best looking loose stones: cook_rock_volume (or foreplay_quarry::quarry), drawn with ROCK_LOOK_WGSL; pictures with cargo run --release -p foreplay-quarry --features render --bin rockshot. Bench: cargo run --release -p foreplay-core --example rockforge_bench."
   },
   {
     "id": "rpg-core",
@@ -1990,6 +2080,37 @@
     "notes": "Called TerrainForge in docs/ai. Authoring and level generation: a game uses it to build or edit its world, and the island level reads the same height fields. Rocks bound to terrain come from RockForge (rockforge plugin)."
   },
   {
+    "id": "tessera-scatter",
+    "name": "Tessera scatter (dense ground cover)",
+    "category": "rendering",
+    "summary": "Hundreds of thousands of instances of many small prototype meshes (moss tufts, leaves, twigs, stones, clods): GPU frustum culling and a per-instance LOD pick by projected size in one compute pass, then one indexed indirect draw per prototype LOD; two-sided leaves and blades with light through them; soft sun shadows from the same geometry; the surface material is a WGSL function you supply.",
+    "status": "experimental",
+    "crate": "foreplay-tessera-scatter",
+    "paths": [
+      "crates/foreplay-tessera-scatter"
+    ],
+    "entry": [
+      "ScatterRenderer",
+      "ScatterPrototype",
+      "ScatterInstance",
+      "SunShadow",
+      "select_cpu"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "rendering",
+      "virtual-geometry",
+      "foliage",
+      "ground-cover"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Bring your own LODs for thin cards (leaves, moss): edge-collapse simplification erodes them. Instances are 64 bytes (3x4 matrix rows, proto, seed, a, sat), vertices 36 bytes. Draw into your own colour + depth pass after encode_cull; ScatterRenderer::with_sun_shadows adds a shadow map that others can draw into; with_options writes a G-buffer. Plants must keep off rocks: demo_scene::Footprint is a signed distance to where rocks break the ground, checked by a test. Try: cargo run --release -p foreplay-tessera-scatter --features demo --bin scatter_demo (one million objects). GPU selection equals the CPU reference (test gpu_selection_equals_cpu_reference). Standalone public copy: https://github.com/xirtus/tessera (same files; keep the two in step)."
+  },
+  {
     "id": "tessera",
     "name": "Tessera virtual geometry",
     "category": "rendering",
@@ -2134,7 +2255,7 @@
     "id": "vfx",
     "name": "Particles and VFX",
     "category": "render",
-    "summary": "Continuum GPU particles (Niagara-style emitters), flux swarms.",
+    "summary": "Iguazu (formerly Continuum) GPU particle emitters, flux swarms.",
     "status": "experimental",
     "crate": "foreplay-render",
     "paths": [

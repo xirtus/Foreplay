@@ -2,14 +2,21 @@
 //! modifier stack, `.blend`/glTF/OBJ/STL/PLY I/O, `polyops 1` scripting, and SAH BVH AgX path tracer.
 
 pub mod arbor_geometry;
+pub mod bevel;
 pub mod cage_bake;
 pub mod constraint_graph;
+pub mod convex_decompose;
+pub mod convex_hull;
 pub mod curve_animate;
+pub mod extrude;
 pub mod fhda_interface;
 pub mod fracture_asset;
+pub mod fracture_levels;
 pub mod geo_carry;
 pub mod geo_detail;
 mod geo_fingerprint;
+pub mod glue_spread;
+pub mod instance_attrs;
 pub mod io;
 pub mod kinefx;
 pub mod kinefx_retarget;
@@ -18,6 +25,7 @@ pub mod live_link;
 pub mod mesh;
 pub mod mesh_slicer;
 pub mod modifiers;
+pub mod offset_events;
 pub mod ops;
 pub mod pathtracer;
 pub mod persona_bridge;
@@ -28,6 +36,7 @@ pub mod qem_impostor_baker;
 pub mod rainline_link;
 pub mod remesh;
 pub mod rock_authoring;
+pub mod scatter;
 pub mod scene_cow;
 pub mod sculpt_rig;
 pub mod sdf_brick_kernels;
@@ -36,13 +45,23 @@ pub mod section_loom;
 pub mod selection_raycast;
 pub mod selectors;
 pub mod semantic_tags;
+pub mod sop_attr_ops;
 pub mod sop_blend;
+pub mod sop_cleanup;
 pub mod sop_cut;
 pub mod sop_dag;
+pub mod sop_foreach;
+#[cfg(test)]
+mod sop_foreach_tests;
 #[cfg(test)]
 mod sop_integrity_tests;
+pub mod sop_instance_copy;
+pub mod sop_kit;
+pub mod sop_layout_ops;
 pub mod sop_manifest;
+pub mod sop_match_size;
 pub mod sop_modeling;
+pub mod sop_normals;
 pub mod sop_topology_ops;
 pub mod sop_trace;
 pub mod sparse_sdf;
@@ -50,12 +69,23 @@ pub mod surface_walk;
 pub mod terrain_pick;
 pub mod topo_delta;
 pub mod uv_atlas;
+pub mod uv_autoseam;
+pub mod uv_chain;
+#[cfg(test)]
+mod uv_chain_tests;
+mod uv_isometric;
 pub mod uv_layout;
+pub mod uv_quality;
+mod uv_raster_pack;
 pub mod uv_seams;
 pub mod vdb_mesh;
 pub mod vellum_authoring;
 pub mod winding;
+#[cfg(test)]
+mod wrangle_core_tests;
+pub mod wrangle_exec;
 pub mod wrangle_geo;
+pub mod wrangle_math;
 pub mod wrangle_vm;
 
 pub use arbor_geometry::*;

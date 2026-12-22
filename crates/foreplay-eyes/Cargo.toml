@@ -1,0 +1,17 @@
+[package]
+name = "foreplay-eyes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Procedural human eyes: anatomical two-shell globe, grown iris stroma (fibres, crypts, collarette, furrows), sclera vessels, melanin colour model and a cornea-refraction optical shader (CPU reference + WGSL), shared by Persona and People"
+
+[dependencies]
+bevy_math = { workspace = true }
+
+[dev-dependencies]
+image = { workspace = true }
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+
+[lints]
+workspace = true

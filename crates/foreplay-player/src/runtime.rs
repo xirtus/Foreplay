@@ -195,6 +195,7 @@ impl PlayerRuntime {
                             | foreplay_ir::road::ROAD_CROSSING_CLASS
                             | foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS
                             | foreplay_ir::CONTINUUM_EFFECT_NODE_CLASS
+                            | foreplay_ir::IGUAZU_EFFECT_NODE_CLASS
                     )
             })
             .map(|node| node.id)
@@ -765,6 +766,7 @@ impl PlayerRuntime {
                     | foreplay_ir::road::ROAD_CROSSING_CLASS
                     | foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS
                     | foreplay_ir::CONTINUUM_EFFECT_NODE_CLASS
+                    | foreplay_ir::IGUAZU_EFFECT_NODE_CLASS
             ) {
                 continue;
             }
@@ -1247,7 +1249,8 @@ impl PlayerRuntime {
                 foreplay_ir::road::ROAD_CLASS
                 | foreplay_ir::road::ROAD_CROSSING_CLASS
                 | foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS
-                | foreplay_ir::CONTINUUM_EFFECT_NODE_CLASS => continue,
+                | foreplay_ir::CONTINUUM_EFFECT_NODE_CLASS
+                | foreplay_ir::IGUAZU_EFFECT_NODE_CLASS => continue,
                 "Camera3D" => continue,
                 "DirectionalLight3D" => {
                     let dir = extract_vec3_prop(node, "direction")

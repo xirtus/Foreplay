@@ -40,6 +40,13 @@ pub struct WrangleBudget {
     pub max_attr_writes: usize,
     /// Largest vertex count of a primitive built by `add_prim`.
     pub max_prim_verts: usize,
+    /// Loop iterations one element may run, over all its loops.
+    #[serde(default = "default_loop_steps")]
+    pub max_loop_steps: usize,
+}
+
+fn default_loop_steps() -> usize {
+    10_000
 }
 
 impl Default for WrangleBudget {
@@ -50,6 +57,7 @@ impl Default for WrangleBudget {
             max_removals: 1 << 22,
             max_attr_writes: 1 << 22,
             max_prim_verts: 8,
+            max_loop_steps: default_loop_steps(),
         }
     }
 }
@@ -132,6 +140,13 @@ pub struct WrangleReport {
     pub write_conflicts: usize,
     /// Ops skipped because they named `-1` or a handle whose creating op did not run.
     pub skipped_invalid: usize,
+    /// Attributes the program reads that the input does not have (they read as 0).
+    #[serde(default)]
+    pub missing_attrs: Vec<String>,
+    /// Reads by an element id outside the input (`-1` means "none" and is not counted). Both
+    /// sides of a branch are evaluated, so this is an upper bound.
+    #[serde(default)]
+    pub bad_index_reads: usize,
     /// Input → output element map for the cook (identity when topology did not change).
     pub delta: TopoDelta,
 }

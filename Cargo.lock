@@ -1861,6 +1861,7 @@ dependencies = [
  "bytemuck",
  "cosmic-text",
  "foreplay-ir",
+ "foreplay-quarry",
  "libm",
  "serde",
  "thiserror 2.0.21",
@@ -1925,6 +1926,15 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-eyes"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "image",
+ "naga",
 ]
 
 [[package]]
@@ -2019,6 +2029,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-iguazu"
+version = "1.1.0"
+dependencies = [
+ "bytemuck",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-ir"
 version = "1.1.0"
 dependencies = [
@@ -2081,6 +2100,7 @@ dependencies = [
  "bevy_math",
  "bytemuck",
  "foreplay-core",
+ "foreplay-eyes",
  "foreplay-people",
  "gltf",
  "image",
@@ -2106,6 +2126,7 @@ dependencies = [
  "foreplay-gameplay",
  "foreplay-ir",
  "foreplay-persona",
+ "foreplay-polyamour",
  "rapier2d",
  "rapier3d",
  "serde",
@@ -2137,6 +2158,7 @@ dependencies = [
  "foreplay-assets",
  "foreplay-audio",
  "foreplay-core",
+ "foreplay-eyes",
  "foreplay-flora",
  "foreplay-fps",
  "foreplay-gameplay",
@@ -2202,6 +2224,19 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-quarry"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "image",
+ "libm",
+ "naga",
+ "pollster",
+ "wgpu",
 ]
 
 [[package]]
@@ -2299,6 +2334,7 @@ dependencies = [
  "foreplay-gameplay",
  "foreplay-motion",
  "foreplay-people",
+ "foreplay-persona",
  "foreplay-physics",
  "foreplay-render",
  "foreplay-rpg",
@@ -2350,6 +2386,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-soil"
+version = "1.1.0"
+dependencies = [
+ "bytemuck",
+ "foreplay-iguazu",
+ "foreplay-lattice",
+ "foreplay-quarry",
+ "foreplay-tessera-scatter",
+ "foreplay-wetness",
+ "image",
+ "libm",
+ "naga",
+ "pollster",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "foreplay-terrain"
 version = "1.1.0"
 dependencies = [
@@ -2364,6 +2418,16 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "wgpu",
+]
+
+[[package]]
+name = "foreplay-tessera-scatter"
+version = "1.1.0"
+dependencies = [
+ "bytemuck",
+ "image",
+ "pollster",
  "wgpu",
 ]
 

@@ -2,6 +2,7 @@
 
 mod animation;
 mod cloth_playback;
+mod eyes;
 mod glb;
 mod groom;
 mod face_hair;
