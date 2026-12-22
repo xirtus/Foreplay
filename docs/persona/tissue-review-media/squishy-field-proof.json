@@ -1,0 +1,655 @@
+{
+  "schema": "persona.squishy-field-proof.v1",
+  "generatedAt": "2026-12-21T05:30:59.528Z",
+  "generator": "scripts/review/tissue_lab_web/measure-squishy-field.mjs",
+  "module": "scripts/review/tissue_lab_web/squishy-field.js",
+  "environment": {
+    "node": "v26.3.0",
+    "platform": "darwin",
+    "arch": "arm64"
+  },
+  "syntheticPatch": {
+    "widthM": 0.3,
+    "heightM": 0.3,
+    "spacingM": 0.0025,
+    "vertices": 14641,
+    "triangles": 28800,
+    "surfaceAreaCm2": 900,
+    "radiusM": 0.06,
+    "thicknessRefM": 0.03,
+    "thicknessExponent": 0.5
+  },
+  "defaults": {
+    "thicknessRefM": 0.03,
+    "thicknessExponent": 0.5,
+    "thicknessMinRatio": 0.25,
+    "thicknessMaxRatio": 4,
+    "frequencyHz": 2.2,
+    "dampingRatio": 0.25,
+    "maxDentM": 0.02,
+    "maxJiggleM": 0.012,
+    "maxDisplacementM": 0.05,
+    "plasticYield": 0.35,
+    "acceptTimeS": 0.04,
+    "memoryTimeS": 1.2,
+    "wakeVelocityMps": 0.08,
+    "sleepVelocityMps": 0.03,
+    "jiggleGain": 1
+  },
+  "tests": {
+    "pressDepthMonotonicity": {
+      "table": [
+        {
+          "pressMm": 2,
+          "centerDentMm": 2,
+          "peakMm": 2,
+          "coveredVerts": 349,
+          "coveredAreaCm2": 21.81,
+          "nonFinite": 0
+        },
+        {
+          "pressMm": 4,
+          "centerDentMm": 4,
+          "peakMm": 4,
+          "coveredVerts": 1415,
+          "coveredAreaCm2": 88.44,
+          "nonFinite": 0
+        },
+        {
+          "pressMm": 6,
+          "centerDentMm": 6,
+          "peakMm": 6,
+          "coveredVerts": 1861,
+          "coveredAreaCm2": 116.31,
+          "nonFinite": 0
+        },
+        {
+          "pressMm": 8,
+          "centerDentMm": 8,
+          "peakMm": 8,
+          "coveredVerts": 2083,
+          "coveredAreaCm2": 130.19,
+          "nonFinite": 0
+        },
+        {
+          "pressMm": 10,
+          "centerDentMm": 10,
+          "peakMm": 10,
+          "coveredVerts": 2231,
+          "coveredAreaCm2": 139.44,
+          "nonFinite": 0
+        },
+        {
+          "pressMm": 12,
+          "centerDentMm": 12,
+          "peakMm": 12,
+          "coveredVerts": 2291,
+          "coveredAreaCm2": 143.19,
+          "nonFinite": 0
+        },
+        {
+          "pressMm": 14,
+          "centerDentMm": 14,
+          "peakMm": 14,
+          "coveredVerts": 2393,
+          "coveredAreaCm2": 149.56,
+          "nonFinite": 0
+        },
+        {
+          "pressMm": 16,
+          "centerDentMm": 16,
+          "peakMm": 16,
+          "coveredVerts": 2429,
+          "coveredAreaCm2": 151.81,
+          "nonFinite": 0
+        },
+        {
+          "pressMm": 18,
+          "centerDentMm": 18,
+          "peakMm": 18,
+          "coveredVerts": 2485,
+          "coveredAreaCm2": 155.31,
+          "nonFinite": 0
+        }
+      ],
+      "monotone": true
+    },
+    "volumeTransfer": {
+      "table": [
+        {
+          "v": 1,
+          "dentVolumeCm3": 17.9195,
+          "bulgeVolumeCm3": 17.9195,
+          "bulgeOverDent": 1,
+          "netAreaWeightedNormalM3": 2.6923787495601378e-14,
+          "netOverDent": 0,
+          "nonFinite": 0
+        },
+        {
+          "v": 0.5,
+          "dentVolumeCm3": 17.9195,
+          "bulgeVolumeCm3": 8.9597,
+          "bulgeOverDent": 0.5,
+          "netAreaWeightedNormalM3": -0.000008959732791396734,
+          "netOverDent": -0.5,
+          "nonFinite": 0
+        },
+        {
+          "v": 0,
+          "dentVolumeCm3": 17.9195,
+          "bulgeVolumeCm3": 0,
+          "bulgeOverDent": 0,
+          "netAreaWeightedNormalM3": -0.000017919465586396838,
+          "netOverDent": -1,
+          "nonFinite": 0
+        }
+      ]
+    },
+    "plasticRecovery": {
+      "memoryTimeS": 1.2,
+      "recoveryRatePerS": 0.83333,
+      "hold": {
+        "pressMm": 10,
+        "holdDentMm": 10,
+        "acceptedPlasticMm": 3.5,
+        "acceptedFraction": 0.35
+      },
+      "firstPostReleaseResidualMm": 3.4758,
+      "samples": [
+        {
+          "t": 0.1,
+          "residualMm": 3.19787,
+          "predictedMm": 3.19787,
+          "ratio": 0.9200444282098634
+        },
+        {
+          "t": 0.25,
+          "residualMm": 2.82211,
+          "predictedMm": 2.82211,
+          "ratio": 0.8119363201017553
+        },
+        {
+          "t": 0.5,
+          "residualMm": 2.29137,
+          "predictedMm": 2.29137,
+          "ratio": 0.6592405069735422
+        },
+        {
+          "t": 1,
+          "residualMm": 1.51057,
+          "predictedMm": 1.51057,
+          "ratio": 0.43459821053266895
+        },
+        {
+          "t": 2,
+          "residualMm": 0.65649,
+          "predictedMm": 0.65649,
+          "ratio": 0.188875608045978
+        }
+      ],
+      "fittedRecoveryRatePerS": 0.83333,
+      "maxRelativeRateError": 8.651055944941533e-7,
+      "maxPredictionErrorMm": 0,
+      "residualMonotone": true,
+      "memoryTimeZero": {
+        "residualAtReleaseMm": 0,
+        "residualAfter1sMm": 0
+      }
+    },
+    "jiggleImpulse": {
+      "impulseMps": 0.08,
+      "armedBefore": false,
+      "armedAfter": true,
+      "peakDisplacementMm": 4.1171,
+      "peakTimeS": 0.1,
+      "bandVertices": 468,
+      "bandP95Mm": 1.9239,
+      "apexMm": 4.1171,
+      "p95OverApex": 0.4673,
+      "residualAfter2sMm": 4.117052,
+      "nonFinite": 0
+    },
+    "hysteresis": {
+      "wakeVelocityMps": 0.08,
+      "sleepVelocityMps": 0.03,
+      "sequence": [
+        0.05,
+        0.08,
+        0.05,
+        0.02,
+        0.05,
+        0.08,
+        0
+      ],
+      "observed": [
+        {
+          "v": 0.05,
+          "armed": false
+        },
+        {
+          "v": 0.08,
+          "armed": true
+        },
+        {
+          "v": 0.05,
+          "armed": true
+        },
+        {
+          "v": 0.02,
+          "armed": false
+        },
+        {
+          "v": 0.05,
+          "armed": false
+        },
+        {
+          "v": 0.08,
+          "armed": true
+        },
+        {
+          "v": 0,
+          "armed": false
+        }
+      ],
+      "wakeCount": 2,
+      "sleepCount": 2,
+      "pass": true
+    },
+    "seamAndCoverage": {
+      "siteMask": {
+        "rEffMm": 60,
+        "vertices": 1393,
+        "areaCm2": 87.06,
+        "boundaryVertices": 156,
+        "seamMaxGeoWeight": 0.00944,
+        "seamMaxFieldWeight": 0.00009
+      },
+      "activeCompact": {
+        "vertices": 3167,
+        "includesBulgeRingToMm": 90
+      },
+      "triangles": {
+        "maskTriangles": 2624,
+        "anyNonzeroWeight": 2624,
+        "anyWeightAtLeast0_02": 1750,
+        "anyVertexMovedHalfMm": 2534,
+        "nonzeroFraction": 1,
+        "atLeast0_02Fraction": 0.66692,
+        "movedFraction": 0.9657
+      },
+      "press12mm": {
+        "peakMm": 12,
+        "coveredMaskVerts": 1249,
+        "coveredMaskVertFraction": 0.89663,
+        "coveredAreaCm2": 79.19,
+        "nonFinite": 0
+      },
+      "coverageGate": {
+        "coveredMaskVertices": 1249,
+        "maskVertices": 1393,
+        "coveredAreaCm2": 79.19
+      }
+    },
+    "thicknessResponse": {
+      "table": [
+        {
+          "thicknessMm": 12,
+          "rEffMm": 37.95,
+          "centerDentMm": 10,
+          "coveredVerts": 859,
+          "coveredAreaCm2": 53.69,
+          "equivalentRadiusMm": 41.34,
+          "furthestMovedMm": 49.57
+        },
+        {
+          "thicknessMm": 24,
+          "rEffMm": 53.67,
+          "centerDentMm": 10,
+          "coveredVerts": 1797,
+          "coveredAreaCm2": 112.31,
+          "equivalentRadiusMm": 59.79,
+          "furthestMovedMm": 70.18
+        },
+        {
+          "thicknessMm": 30,
+          "rEffMm": 60,
+          "centerDentMm": 10,
+          "coveredVerts": 2231,
+          "coveredAreaCm2": 139.44,
+          "equivalentRadiusMm": 66.62,
+          "furthestMovedMm": 78.54
+        },
+        {
+          "thicknessMm": 48,
+          "rEffMm": 75.89,
+          "centerDentMm": 10,
+          "coveredVerts": 3523,
+          "coveredAreaCm2": 220.19,
+          "equivalentRadiusMm": 83.72,
+          "furthestMovedMm": 99.42
+        },
+        {
+          "thicknessMm": 60,
+          "rEffMm": 84.85,
+          "centerDentMm": 10,
+          "coveredVerts": 4497,
+          "coveredAreaCm2": 281.06,
+          "equivalentRadiusMm": 94.59,
+          "furthestMovedMm": 111.14
+        }
+      ],
+      "monotone": true
+    },
+    "celluliteFlex": {
+      "amplitudeMm": 2,
+      "rEffMm": 86.6,
+      "tethers": 25,
+      "tetherRadiusMm": 7,
+      "inwardPeakMm": 1.542,
+      "outwardPeakMm": 0.468,
+      "contrastInwardOverOutward": 3.296,
+      "meanInwardMm": 0.204,
+      "meanOutwardMm": 0.0735,
+      "movedVerts": 48,
+      "movedAreaCm2": 3,
+      "maskTriangles": 5568,
+      "trianglesWithFlexWeight": 1708,
+      "seamFlexMax": 0,
+      "nonFinite": 0
+    },
+    "closedSphereVolume": {
+      "mesh": {
+        "radiusMm": 80,
+        "vertices": 1106,
+        "triangles": 2208,
+        "note": "closed UV sphere; exact signed tetra volume, second-order diagnostic"
+      },
+      "rEffMm": 30,
+      "pressMm": 6,
+      "results": [
+        {
+          "v": 1,
+          "restVolumeCm3": 2129.393,
+          "dentVolumeCm3": 3.1968,
+          "bulgeVolumeCm3": 3.1968,
+          "exactVolumeChangeCm3": 0.105,
+          "exactVolumeDriftPercentOfV0": 0.00493,
+          "exactVolumeChangeOverDent": 0.03284
+        },
+        {
+          "v": 0,
+          "restVolumeCm3": 2129.393,
+          "dentVolumeCm3": 3.1968,
+          "bulgeVolumeCm3": 0,
+          "exactVolumeChangeCm3": -3.0901,
+          "exactVolumeDriftPercentOfV0": -0.14512,
+          "exactVolumeChangeOverDent": -0.96661
+        }
+      ]
+    },
+    "determinism": {
+      "ticks": 360,
+      "runA": {
+        "digest": "44b14624",
+        "dentVolumeM3": 0.000002064536380193501,
+        "plasticCenter": 0.0013825427740812302
+      },
+      "runB": {
+        "digest": "44b14624",
+        "dentVolumeM3": 0.000002064536380193501,
+        "plasticCenter": 0.0013825427740812302
+      },
+      "identical": true
+    },
+    "performance": {
+      "ticks": 2400,
+      "warmupTicks": 240,
+      "dtS": 0.008333333333333333,
+      "siteCompactVertices": 3167,
+      "meshVertices": 14641,
+      "activeMaskVertices": 1393,
+      "p50Ms": 0.0893,
+      "p95Ms": 0.1535,
+      "p99Ms": 0.254,
+      "maxMs": 4.2252,
+      "budgetP95Ms": 0.75,
+      "maximumDisplacementMm": 12,
+      "maxDentVolumeCm3": 17.919,
+      "maxBulgeVolumeCm3": 17.919,
+      "maxClampedVertices": 0,
+      "nonFiniteOutputs": 0,
+      "tickPathAllocationFreeByInspection": true
+    }
+  },
+  "gates": [
+    {
+      "id": "press-monotone",
+      "description": "dent peak and coverage are non-decreasing across press depths 2..18 mm",
+      "pass": true,
+      "measured": {
+        "pressesMm": [
+          2,
+          4,
+          6,
+          8,
+          10,
+          12,
+          14,
+          16,
+          18
+        ],
+        "monotone": true
+      }
+    },
+    {
+      "id": "volume-v1",
+      "description": "bulge volume equals dent volume at v=1 (within 1%)",
+      "pass": true,
+      "measured": {
+        "v": 1,
+        "dentVolumeCm3": 17.9195,
+        "bulgeVolumeCm3": 17.9195,
+        "bulgeOverDent": 1,
+        "netAreaWeightedNormalM3": 2.6923787495601378e-14,
+        "netOverDent": 0,
+        "nonFinite": 0
+      }
+    },
+    {
+      "id": "volume-v0",
+      "description": "zero bulge at v=0",
+      "pass": true,
+      "measured": {
+        "v": 0,
+        "dentVolumeCm3": 17.9195,
+        "bulgeVolumeCm3": 0,
+        "bulgeOverDent": 0,
+        "netAreaWeightedNormalM3": -0.000017919465586396838,
+        "netOverDent": -1,
+        "nonFinite": 0
+      }
+    },
+    {
+      "id": "volume-vhalf",
+      "description": "bulge scales linearly with v (v=0.5 -> 0.5)",
+      "pass": true,
+      "measured": {
+        "v": 0.5,
+        "dentVolumeCm3": 17.9195,
+        "bulgeVolumeCm3": 8.9597,
+        "bulgeOverDent": 0.5,
+        "netAreaWeightedNormalM3": -0.000008959732791396734,
+        "netOverDent": -0.5,
+        "nonFinite": 0
+      }
+    },
+    {
+      "id": "plastic-recovery",
+      "description": "residual dent after release decays exponentially at RecoveryRate=1/MemoryTime (within 0.5%)",
+      "pass": true,
+      "measured": {
+        "fittedRecoveryRatePerS": 0.83333,
+        "expectedRate": 0.83333,
+        "maxRelativeRateError": 8.651055944941533e-7
+      }
+    },
+    {
+      "id": "memory-time-zero",
+      "description": "MemoryTime 0 leaves no residual dent (0 at and after release)",
+      "pass": true,
+      "measured": {
+        "maxResidualMm": 0
+      }
+    },
+    {
+      "id": "jiggle-impulse-band",
+      "description": "0.08 m/s front-node impulse: p95 displacement in the 2-4 cm band >= 25% of apex",
+      "pass": true,
+      "measured": {
+        "p95OverApex": 0.4673,
+        "bandVertices": 468
+      }
+    },
+    {
+      "id": "jiggle-hysteresis",
+      "description": "motion gate wakes at >=0.08 m/s, stays armed until <0.03 m/s",
+      "pass": true,
+      "measured": {
+        "observed": [
+          {
+            "v": 0.05,
+            "armed": false
+          },
+          {
+            "v": 0.08,
+            "armed": true
+          },
+          {
+            "v": 0.05,
+            "armed": true
+          },
+          {
+            "v": 0.02,
+            "armed": false
+          },
+          {
+            "v": 0.05,
+            "armed": false
+          },
+          {
+            "v": 0.08,
+            "armed": true
+          },
+          {
+            "v": 0,
+            "armed": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "seam",
+      "description": "seam weight <= 0.02 on the authored softness mask",
+      "pass": true,
+      "measured": {
+        "seamGeoMax": 0.00944,
+        "seamFieldMax": 0.00009
+      }
+    },
+    {
+      "id": "triangle-weight",
+      "description": ">=90% of mask skin triangles receive nonzero field weight",
+      "pass": true,
+      "measured": {
+        "nonzeroFraction": 1,
+        "maskTriangles": 2624
+      }
+    },
+    {
+      "id": "thickness-radius",
+      "description": "thickness-scaled response radius: equivalent footprint grows monotonically with thickness",
+      "pass": true,
+      "measured": [
+        {
+          "thicknessMm": 12,
+          "equivalentRadiusMm": 41.34
+        },
+        {
+          "thicknessMm": 24,
+          "equivalentRadiusMm": 59.79
+        },
+        {
+          "thicknessMm": 30,
+          "equivalentRadiusMm": 66.62
+        },
+        {
+          "thicknessMm": 48,
+          "equivalentRadiusMm": 83.72
+        },
+        {
+          "thicknessMm": 60,
+          "equivalentRadiusMm": 94.59
+        }
+      ]
+    },
+    {
+      "id": "cellulite-flex",
+      "description": "alternating tethers produce inward dimples and outward puffs with a seam-safe flex mask",
+      "pass": true,
+      "measured": {
+        "inwardPeakMm": 1.542,
+        "outwardPeakMm": 0.468,
+        "seamFlexMax": 0
+      }
+    },
+    {
+      "id": "closed-volume",
+      "description": "closed sphere: v=1 reduces the 2nd-order volume drift to <5% of dent volume; v=0 leaves a clear inward drift",
+      "pass": true,
+      "measured": {
+        "v1OverDent": 0.03284,
+        "v0OverDent": -0.96661
+      }
+    },
+    {
+      "id": "determinism",
+      "description": "two independent 360-tick scripted runs produce the identical delta digest",
+      "pass": true,
+      "measured": {
+        "digestA": "44b14624",
+        "digestB": "44b14624"
+      }
+    },
+    {
+      "id": "performance",
+      "description": "field step + apply p95 <= 0.75 ms at 120 Hz for 3167 compact site vertices (mesh 14641)",
+      "pass": true,
+      "measured": {
+        "p95Ms": 0.1535,
+        "siteCompactVertices": 3167
+      }
+    },
+    {
+      "id": "finite",
+      "description": "0 non-finite outputs in the 2400-tick timed run",
+      "pass": true,
+      "measured": {
+        "nonFinite": 0
+      }
+    },
+    {
+      "id": "finite-all",
+      "description": "sum of every recorded non-finite output across all harness tables is 0",
+      "pass": true,
+      "measured": {
+        "totalNonFinite": 0
+      }
+    }
+  ],
+  "summary": {
+    "gates": 17,
+    "passed": 17,
+    "failed": [],
+    "allPassed": true
+  }
+}

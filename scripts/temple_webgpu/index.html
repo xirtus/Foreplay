@@ -1,0 +1,144 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Coastal Temple GPU readback</title>
+<script type="module">
+import {openScene, request} from "./temple.js";
+const report = {userAgent: navigator.userAgent, profiles: [], measurements: {}};
+function changedWords(a, b) {
+    const left = new Uint32Array(a.buffer), right = new Uint32Array(b.buffer);
+    let count = 0;
+    for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) count++;
+    return count;
+}
+
+async function digest(bytes) {
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    return Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function probeBanks(renderer, frame, baseline, plan, alternative) {
+    const results = [];
+    for (const spec of plan) {
+        const {offset, size, name, signal} = spec;
+        renderer.upload(offset, size, alternative);
+        const sample = await renderer.draw(frame);
+        renderer.upload(offset, size);
+        const changedPixels = changedWords(sample.rgba, baseline.rgba);
+        const changedSamples = changedWords(sample.audio, baseline.audio);
+        let channels = 0;
+        for (let i = 0; i < sample.rgba.length; i++) {
+            if (sample.rgba[i] !== baseline.rgba[i]) channels |= 1 << (i % 4);
+        }
+        if ((changedPixels > 0) !== (signal !== "pcm") ||
+            (changedSamples > 0) !== (signal !== "rgb") ||
+            (name === "referenceSkyRed" && channels !== 1)) {
+            throw new Error("Unexpected output channels for " + name);
+        }
+        results.push({...spec, changedPixels, changedSamples, channels,
+            rgbaHash: await digest(sample.rgba), pcmHash: await digest(sample.audio)});
+    }
+    // The ordinary frame-zero replay below verifies the complete restoration.
+    return results;
+}
+
+// This independent serial compute dispatch checks the collision and movement
+// trace. None of these buffers or timings are part of the rendering workload.
+async function verifyWalk(gpu) {
+    const bytes = await (await request("walk.bin")).arrayBuffer();
+    const expected = new Uint8Array(await (await request("walk.expected")).arrayBuffer());
+    const code = await (await request("walk.wgsl")).text();
+    const usage = GPUBufferUsage;
+    gpu.pushErrorScope("validation");
+    const input = gpu.createBuffer({size: bytes.byteLength, usage: usage.STORAGE | usage.COPY_DST});
+    const output = gpu.createBuffer({size: expected.length, usage: usage.STORAGE | usage.COPY_SRC});
+    const readback = gpu.createBuffer({size: expected.length, usage: usage.MAP_READ | usage.COPY_DST});
+    gpu.queue.writeBuffer(input, 0, bytes);
+    const module = gpu.createShaderModule({code, label: "walk"});
+    const pipeline = await gpu.createComputePipelineAsync({
+        layout: "auto", compute: {module, entryPoint: "walk_main"}
+    });
+    const group = gpu.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [input, output].map((buffer, binding) => ({binding, resource: {buffer}}))
+    });
+    const encoder = gpu.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, group);
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    encoder.copyBufferToBuffer(output, 0, readback, 0, expected.length);
+    gpu.queue.submit([encoder.finish()]);
+    const validation = await gpu.popErrorScope();
+    if (validation) throw new Error(validation.message);
+    await readback.mapAsync(GPUMapMode.READ);
+    const result = new Uint8Array(readback.getMappedRange()).slice();
+    readback.unmap();
+    await request("webgpu.walk", result);
+    const mismatch = result.findIndex((v, i) => v !== expected[i]);
+    if (mismatch >= 0) throw new Error("Walk mismatch at byte " + mismatch);
+    report.verifiedWalkTicks = 1000;
+}
+
+try {
+    const {width, height, frames, frameCount, limit, create, deviceFor} = await openScene(report);
+    const profiles = limit >= 32768 ? [16, 32] : [16];
+    const {reference, probe, walk} = await (await request("config.json")).json();
+    const plans = probe && await (await request("probes.json")).json();
+    const packed = probe && await (await request("probe.bin")).arrayBuffer();
+    const expanded = probe && await (await request("probe-reference.bin")).arrayBuffer();
+    if (reference) profiles.push("Ref");
+    for (const kib of profiles) {
+        const renderer = await create(kib);
+        const rgba = new Uint8Array(width * height * 4 * frameCount);
+        const audio = new Float32Array(256 * frameCount);
+        try {
+            const first = new Uint8Array(frames, 0, 32);
+            const warmup = await renderer.draw(first);
+            const timings = [];
+            for (let i = 0; i < frameCount; i++) {
+                const frame = await renderer.draw(new Uint8Array(frames, i * 32, 32));
+                timings.push(frame.submitToMapNs);
+                rgba.set(frame.rgba, i * width * height * 4);
+                audio.set(frame.audio, i * 256);
+            }
+            const bankProbes = probe ? await probeBanks(renderer, first, warmup,
+                kib === "Ref" ? plans.reference : plans.packed,
+                kib === "Ref" ? expanded : packed) : undefined;
+            const firstPCM = new Uint8Array(audio.buffer, 0, 256 * 4);
+            for (const replay of [warmup, await renderer.draw(first)]) {
+                if (!replay.rgba.every((byte, i) => byte === rgba[i]) ||
+                    !new Uint8Array(replay.audio.buffer).every((byte, i) => byte === firstPCM[i])) {
+                    throw new Error("Frame zero did not repeat exactly for " + kib);
+                }
+            }
+            timings.sort((a,b) => a-b);
+            // Match the native integer median, including even-length sweeps.
+            const lower = timings[Math.floor((frameCount - 1) / 2)];
+            const upper = timings[Math.floor(frameCount / 2)];
+            report.measurements[kib] = {
+                frames: frameCount, repeatIdentical: true, medianGpuNs: null, bankProbes,
+                sceneBytes: renderer.sceneBytes, transientBytes: renderer.transientBytes,
+                medianSubmitToMapNs: Math.floor((lower + upper) / 2)
+            };
+        } finally {
+            renderer.destroy();
+        }
+        await request("webgpu" + kib + ".rgba", rgba);
+        await request("webgpu" + kib + ".f32", audio);
+        report.profiles.push(kib);
+    }
+    if (walk) {
+        const gpu = await deviceFor("walk");
+        try {
+            await verifyWalk(gpu);
+        } finally {
+            gpu.destroy();
+        }
+    }
+    report.repeatIdentical = true;
+} catch (e) {
+    report.error = String(e);
+}
+await request("webgpu.json", JSON.stringify(report));
+</script>

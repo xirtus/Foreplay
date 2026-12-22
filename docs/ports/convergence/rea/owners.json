@@ -1,0 +1,71 @@
+{
+  "schema": "foreplay.rea-evidence-ledger.owners",
+  "schema_version": "1.0.0",
+  "records": [
+    {
+      "owner_id": "REA-O-LEDGER",
+      "name": "Track X convergence ledger",
+      "lane": "L0 rea-ledger-ci",
+      "scope": "Ledger schema, source citations, validator, deterministic gate wrapper and convergence CI workflow.",
+      "paths": [
+        "docs/ports/convergence/rea",
+        "scripts/verify_rea_evidence_ledger.py",
+        ".github/workflows/convergence-gates.yml"
+      ]
+    },
+    {
+      "owner_id": "REA-O-TESSERA",
+      "name": "Tessera virtual geometry",
+      "lane": "L1 tessera-gpu-slice",
+      "scope": "Tessera encoder, cluster DAG, raster, visibility resolve and renderer integration.",
+      "paths": [
+        "crates/foreplay-render/src/tessera.rs",
+        "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
+        "crates/foreplay-render/src/nanite_cluster_gpu.rs"
+      ]
+    },
+    {
+      "owner_id": "REA-O-CONTINUUM",
+      "name": "Continuum VFX and matter runtime",
+      "lane": "L2 continuum-persistent-slice",
+      "scope": "Continuum world stepping, VFX runtime, persistent particle runner and renderer consumer.",
+      "paths": [
+        "crates/foreplay-render/src/continuum.rs",
+        "crates/foreplay-render/src/continuum_vfx.rs",
+        "crates/foreplay-render/src/gpu_particles_advanced.rs"
+      ]
+    },
+    {
+      "owner_id": "REA-O-VERIFICATION",
+      "name": "Verification and CI gates",
+      "lane": "L8 verifier-ci",
+      "scope": "foreplay-verifier receipts, Megawave suite and convergence CI gate wiring.",
+      "paths": [
+        "crates/foreplay-verifier/src/lib.rs",
+        "crates/foreplay-verifier/src/megawave_suites.rs",
+        ".github/workflows"
+      ]
+    },
+    {
+      "owner_id": "REA-O-MATSYNTH",
+      "name": "MatSynth trim-sheet and texture density",
+      "lane": "L3/L5 material",
+      "scope": "MatSynth height lineage, TrimSheetSpec, trim builder fixtures and texture-density proofs.",
+      "paths": [
+        "crates/foreplay-ir/src/trim_sheet.rs",
+        "crates/foreplay-player/src/bin/fernbank_island/rt_proving_ground.rs",
+        "docs/design"
+      ]
+    },
+    {
+      "owner_id": "REA-O-FOIL",
+      "name": "foil UV adapter",
+      "lane": "L4 uv-foil",
+      "scope": "Engine-owned UV authoring adapter over pinned foil-core and its typed failure states.",
+      "paths": [
+        "crates/foreplay-polyamour/src/uv_atlas.rs",
+        "Cargo.lock"
+      ]
+    }
+  ]
+}

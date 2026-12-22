@@ -1,0 +1,228 @@
+{
+  "schema": "foreplay.super-persona.release-asset-allowlist/1",
+  "updated": "2026-12-21",
+  "not_legal_clearance": true,
+  "scope": "Engineering allowlist for Super Persona source-data assets and the embedded MHR starter family. It does not clear the whole product, third-party dependency licences, or any local reference study.",
+  "status": "Working gate: only listed hashes may appear as asset-like files in the release scan. Rows with redistribution=conditional or bundle_assets conditional still need owner/legal records; they produce warnings.",
+  "licenses": {
+    "Apache-2.0": {
+      "name": "Apache License 2.0",
+      "text_path": "LICENSES/Apache-2.0.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "MPL-2.0": {
+      "name": "Mozilla Public License 2.0",
+      "text_path": "LICENSES/MPL-2.0.txt",
+      "sha256": "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172"
+    },
+    "GPL-3.0-only": {
+      "name": "GNU General Public License version 3 only",
+      "text_path": "LICENSES/GPL-3.0-only.txt",
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    },
+    "MIT": {
+      "name": "MIT License (OpenRigLogic)",
+      "text_path": "LICENSES/MIT-OpenRigLogic.txt",
+      "sha256": "6b05b9b4c54ec4a7723061dbaf4652240a2197642aae899c0162a38f00abd18f"
+    },
+    "LicenseRef-Foreplay-Original": {
+      "name": "Foreplay project-original generated work (owner provenance record pending)",
+      "text_path": null,
+      "sha256": null
+    }
+  },
+  "scan": {
+    "asset_extensions": [
+      ".glb",
+      ".gltf",
+      ".fbx",
+      ".dna",
+      ".mhpkg",
+      ".uasset",
+      ".pfb",
+      ".pgbind",
+      ".tga",
+      ".exr",
+      ".hdr",
+      ".ktx2",
+      ".ktx",
+      ".dds",
+      ".png",
+      ".jpg",
+      ".jpeg",
+      ".webp",
+      ".bmp",
+      ".tif",
+      ".tiff",
+      ".psd",
+      ".blend",
+      ".usd",
+      ".usdc",
+      ".usdz",
+      ".usda",
+      ".obj",
+      ".stl",
+      ".ply",
+      ".bin",
+      ".mp4",
+      ".mov",
+      ".webm",
+      ".wav",
+      ".ogg"
+    ],
+    "asset_roots": [
+      "crates/foreplay-persona/",
+      "crates/super-persona/",
+      "crates/foreplay-render/data/persona/"
+    ],
+    "forbidden_path_tokens": [
+      "persona-mc-tina",
+      "mc_tina",
+      "mc-tina",
+      "halloween",
+      "mhc_nr",
+      "mhc-nr",
+      "skotukeda",
+      "eliza",
+      "andreas",
+      "blink-study",
+      "recipe-study",
+      "rigged-cast-scene",
+      "mhr-muscular-study",
+      "persona-tripo-cast",
+      "humanoit",
+      "tribo",
+      "persona-original-pore-maps",
+      "port_mounts"
+    ],
+    "forbidden_path_components": [
+      "port_mounts",
+      "port-archives",
+      ".worktrees"
+    ],
+    "developer_path_marker": "/Users/xmacbookm5",
+    "allowed_workspace_licenses": [
+      "MPL-2.0",
+      "GPL-3.0-only"
+    ]
+  },
+  "required_files": [
+    {
+      "path": "LICENSE",
+      "sha256": "dc3706afff4a17fb7e288ffa9db1082d4e6bf5542758b770a2d78f33afcf787a"
+    },
+    {
+      "path": "NOTICE",
+      "sha256": "306bb8f536a2b0db1ac8f2d2a083f40cee8116422c65ec9a4a0ba63b4cafc037"
+    },
+    {
+      "path": "LICENSES/README.md",
+      "sha256": "46452baa89b384b928fc5f917f460b40097bb8b05218a09a61b4a4a852216ab8"
+    },
+    {
+      "path": "LICENSES/MPL-2.0.txt",
+      "sha256": "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172"
+    },
+    {
+      "path": "LICENSES/GPL-3.0-only.txt",
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    },
+    {
+      "path": "LICENSES/Apache-2.0.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "LICENSES/MIT-OpenRigLogic.txt",
+      "sha256": "6b05b9b4c54ec4a7723061dbaf4652240a2197642aae899c0162a38f00abd18f"
+    },
+    {
+      "path": "crates/super-persona/README.md",
+      "sha256": "c89bc9048ab5433a507be39f15d645f3cfa6a4f3e1becf2c55d7154e71ff7cd8"
+    },
+    {
+      "path": "crates/super-persona/LICENSE",
+      "sha256": "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172"
+    },
+    {
+      "path": "crates/foreplay-persona/LICENSE",
+      "sha256": "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172"
+    },
+    {
+      "path": "crates/foreplay-persona/data/mhr-face/LICENSE-MHR.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "crates/foreplay-persona/data/mhr-face/README.md",
+      "sha256": "bc0db7a35b6c9be18bba3d79089b94d2abd5c417fe2349da73f52b130a69f50e"
+    },
+    {
+      "path": "crates/foreplay-render/data/persona/README.md",
+      "sha256": "b75755f1396d9e6f7d5e3c69c8a34c3d3832b450567a3e21c2de40c66d936a1f"
+    }
+  ],
+  "entries": [
+    {
+      "id": "mhr-face-bust",
+      "path": "crates/foreplay-persona/data/mhr-face/bust.pfb",
+      "bytes": 3290107,
+      "sha256": "ede2fb0db0173fd532727f45350af9e6e88d539620f2d5f81f8e61d8291469df",
+      "license_id": "Apache-2.0",
+      "redistribution": "approved_with_notice",
+      "origin": "Modified derivative of Momentum Human Rig (MHR) v1.2.2 assets/lod0.fbx; crop, Y-up rotation, reduced shape directions and 2-micrometre quantisation recorded in crates/foreplay-persona/data/mhr-face/README.md",
+      "allowed_uses": "Embed and redistribute with the MHR Apache-2.0 license text, copyright attribution and modification record, including in an embedded MHR starter or derived fixture.",
+      "required_license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "notice_files": [
+        "crates/foreplay-persona/data/mhr-face/LICENSE-MHR.txt",
+        "crates/foreplay-persona/data/mhr-face/README.md"
+      ]
+    },
+    {
+      "id": "persona-surface-reference",
+      "path": "crates/foreplay-render/data/persona/surface-reference.jpg",
+      "bytes": 226355,
+      "sha256": "c64ba4417ca65bf12a8d5158bd7994cedb329477b469cde67a9e3f05cf437922",
+      "license_id": "LicenseRef-Foreplay-Original",
+      "redistribution": "conditional",
+      "origin": "Original ImageGen concept sheet of three fictional adult male models per crates/foreplay-render/data/persona/README.md",
+      "allowed_uses": "Candidate for inclusion only after the owner records the generating tool/terms, author, date and allowed uses. Do not claim legal clearance while conditional.",
+      "conditions": [
+        "Record the ImageGen tool and its terms, author, date, prompt/generation provenance and allowed uses in the asset record before release."
+      ],
+      "notice_files": [
+        "crates/foreplay-render/data/persona/README.md"
+      ]
+    }
+  ],
+  "bundle_assets": [
+    {
+      "sha256": "e20b0c2301121889e4773b84468a8ecc8b8d718636a78e0e65c6295c1aab8708",
+      "name_hint": "MHR Full Body Starter.glb",
+      "license_id": "Apache-2.0",
+      "redistribution": "approved_with_notice",
+      "required_license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "notes": "MHR v1.2.2 LOD1 starter cooker output; 18,439 source -> 19,455 UV-split vertices, 36,874 triangles, 126 joints. External local file; repo path Persona-Native-Starter/MHR Full Body Starter.glb."
+    },
+    {
+      "sha256": "3eb3091ea826b854e23472f46090ce0dae3785d882cd47c2e1ba4674bf4bf63d",
+      "name_hint": "MHR Full Body Starter - Studio Shorts.glb",
+      "license_id": "Apache-2.0",
+      "redistribution": "conditional",
+      "required_license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "notes": "MHR v1.2.2 LOD1 body plus documented original studio shorts. Add a written authorship/ownership record for the shorts before release; MHR license must travel.",
+      "conditions": [
+        "Written authorship/ownership record for the shorts mesh."
+      ]
+    },
+    {
+      "sha256": "b2bc63dbf665a9bdde0ca9ecb0c6feb65de87e4ff83e61ae1b651980d0ff6286",
+      "name_hint": "MHR Starter - Planted Squat and Reach.glb",
+      "license_id": "Apache-2.0",
+      "redistribution": "conditional",
+      "required_license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "notes": "MHR starter + documented original shorts + project-authored squat/reach clips. Add short/motion authorship record before release; MHR license must travel.",
+      "conditions": [
+        "Written authorship/ownership record for the shorts and motion clips."
+      ]
+    }
+  ]
+}

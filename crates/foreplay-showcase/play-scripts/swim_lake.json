@@ -1,0 +1,1 @@
+[{"t":0.0,"mv":[0,1]},{"t":3.0,"shot":"swim_a"},{"t":5.0,"shot":"swim_b"},{"t":7.0,"shot":"swim_c"},{"t":9.0,"sprint":true,"shot":"swim_d"},{"t":11.0,"shot":"swim_e"},{"t":11.5,"mv":[0,0.3],"sprint":false},{"t":13.0,"shot":"swim_f"}]

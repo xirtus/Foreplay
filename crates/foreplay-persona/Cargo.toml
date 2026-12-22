@@ -1,0 +1,29 @@
+[package]
+name = "foreplay-persona"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Persona: lean, ECS-native character stack with reference-format DNA Gen2 v5, 808-PSD RigLogic, MHR body, strand hair/cards, 2B/vertex skin optics, 2D-to-3D garments, and clean-room REA ingestion"
+
+[dependencies]
+foreplay-core = { path = "../foreplay-core" }
+foreplay-matsynth = { workspace = true }
+bevy_ecs = { workspace = true }
+bevy_math = { workspace = true }
+bytemuck = { workspace = true }
+gltf = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2 = "0.10"
+thiserror = { workspace = true }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+proptest = { workspace = true }
+wgpu = { workspace = true }
+pollster = { workspace = true }
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,40 @@
+{
+  "config_operations": {
+    "assign": 152,
+    "remove": 63,
+    "unique": 140
+  },
+  "config_shapes": {
+    "bool": 62,
+    "empty": 9,
+    "numeric": 33,
+    "other": 37,
+    "record": 154,
+    "restricted": 60
+  },
+  "file_kinds": {
+    "config": 5,
+    "project": 1
+  },
+  "houdini": {},
+  "key": "moores-rpg",
+  "metrics": {
+    "declared_modules": 0,
+    "explicit_module_phases": 0,
+    "plugin_refs_false": 2,
+    "plugin_refs_true": 11,
+    "profile_edges_external": 0,
+    "profile_edges_local": 0,
+    "tuned_entries": 145
+  },
+  "outside_workflow_scope": {
+    "binary": 1
+  },
+  "private_sha256": "b80601cbb2af38d786c3cf07ec0609f90e77791c760ee8324af7bbc32f1fd7d2",
+  "python_calls": {},
+  "schema": "foreplay.ue_toolchain/1",
+  "scope": "Static declarations and selected numeric controls. Lexical markers can include inactive branches. No execution, config merge, code bodies or media.",
+  "selected": 6,
+  "source_index_sha256": "f9022826435cd432ccf1265f17e837219cc9ff7600ce709a1d3fd127ec9b42ce",
+  "stage_markers": {}
+}

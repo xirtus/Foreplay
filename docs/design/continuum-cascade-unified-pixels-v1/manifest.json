@@ -1,0 +1,128 @@
+{
+  "base_commit": "af4f52d6f114e0db314a86b86df704ce72282d80",
+  "board": "docs/design/continuum-tessera-closure-board.md (Wave K G4l)",
+  "checks_passed": 19,
+  "checks_total": 19,
+  "evidence_files": [
+    {
+      "bytes": 14316,
+      "path": "README.md",
+      "sha256": "9cf7f6dbbdd66afb6674b088fc6e2aa48f17ab8f252f69331546c496c655a97c"
+    },
+    {
+      "bytes": 49088,
+      "path": "capture-off.png",
+      "sha256": "e6823c8501ffc96e5331ec12b145f907d2324a457744fd4d25cd35ef157bc25d"
+    },
+    {
+      "bytes": 48768,
+      "path": "capture-step01-parents.png",
+      "sha256": "fa4a5c5d05ef48015f43d36b8058974f85a8d6076f1b287c0a24318b1f6a3752"
+    },
+    {
+      "bytes": 48638,
+      "path": "capture-step10-coexist.png",
+      "sha256": "8d3ede6a6c441e4a47f6b6ea663d408b8b743e941423c9409946e0f46c769e39"
+    },
+    {
+      "bytes": 48602,
+      "path": "capture-step10-control-maxgen1.png",
+      "sha256": "4f0da0df1da4de424633d573cb896684139f23275702c5dde629aefbc5187e84"
+    },
+    {
+      "bytes": 1924,
+      "path": "capture-step10-gen2-diff.png",
+      "sha256": "fde880cc621f952306b2a26826e343233d661c8308e0dcb4d3fa23f3d35e1748"
+    },
+    {
+      "bytes": 49212,
+      "path": "capture-step23-control-maxgen1.png",
+      "sha256": "09977081f5e0793ae5c7eb051bf138e70492e83771f2884ab5725853f511746a"
+    },
+    {
+      "bytes": 1985,
+      "path": "capture-step23-gen2-minus-off.png",
+      "sha256": "ffb5896236add0b84213e4e3499e60bfad1cec8f51a24444cb0377036277233e"
+    },
+    {
+      "bytes": 49322,
+      "path": "capture-step23-gen2-only.png",
+      "sha256": "bd87ab9a800a41d5b89638d5bd2cb93fc5016480bba47c41012a15da868d0ef5"
+    },
+    {
+      "bytes": 49212,
+      "path": "capture-step23-off-control.png",
+      "sha256": "09977081f5e0793ae5c7eb051bf138e70492e83771f2884ab5725853f511746a"
+    },
+    {
+      "bytes": 49178,
+      "path": "capture-step24-exhausted.png",
+      "sha256": "ba4ec094fbb6544fc956eaff2028948ee67c0ae0b309d8b22b4f74be2b31c6aa"
+    },
+    {
+      "bytes": 1727,
+      "path": "continuum.cascade_pixels.v1.json",
+      "sha256": "f029586dc23daf82800ce6cafd93525649ce958fdfe295d18ed37c9907acc350"
+    },
+    {
+      "bytes": 128119,
+      "path": "receipt.json",
+      "sha256": "3ac35fe8c42e99f8974a0edc6331259d0a9c053a6726c935c53af095c66cae72"
+    }
+  ],
+  "generated_by": "cargo run -p foreplay-player --bin continuum_cascade_unified_pixels_proof -- --out docs/design/continuum-cascade-unified-pixels-v1",
+  "parameters": {
+    "size": 256,
+    "steps": 24
+  },
+  "recipe_file": {
+    "bytes": 1727,
+    "path": "docs/design/continuum-cascade-unified-pixels-v1/continuum.cascade_pixels.v1.json",
+    "sha256": "f029586dc23daf82800ce6cafd93525649ce958fdfe295d18ed37c9907acc350"
+  },
+  "recipe_sha256": "f029586dc23daf82800ce6cafd93525649ce958fdfe295d18ed37c9907acc350",
+  "schema": "continuum.cascade-unified-pixels-manifest/v1",
+  "slice": "Wave K G4l — unified-renderer pixel capture of cascade-generated gen2 particles",
+  "source_files": [
+    {
+      "bytes": 38000,
+      "path": "crates/foreplay-player/src/continuum_producer.rs",
+      "sha256": "30afc37cc66cfc38c7edbddd33186d657b710b0d2b325fe4307481c51c786242"
+    },
+    {
+      "bytes": 82844,
+      "path": "crates/foreplay-player/src/runtime.rs",
+      "sha256": "50b65e5d0847097b9de0b5d590b04479c7da9c141e130c3c0ab2fd99da8aa76f"
+    },
+    {
+      "bytes": 3024,
+      "path": "crates/foreplay-player/src/lib.rs",
+      "sha256": "0c24fc2f3b7c7844d9455ff503df5563af7115974db2e0a2cc218a5f9d17a2c4"
+    },
+    {
+      "bytes": 76787,
+      "path": "crates/foreplay-player/src/bin/continuum_cascade_unified_pixels_proof.rs",
+      "sha256": "30c05559c7b1170eb90836481c7c66650df80071509ab4197c570e4247bac04f"
+    },
+    {
+      "bytes": 379415,
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "sha256": "1c4be5973b0fbb2492d3de4bbbc29209d1d348f3605ebd27475cf517bd736fcd"
+    },
+    {
+      "bytes": 292601,
+      "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
+      "sha256": "03a7535f19ce24e373212c7d5d404717c1c103d40e437b6bf8faab4cab337f55"
+    },
+    {
+      "bytes": 48223,
+      "path": "crates/foreplay-ir/src/continuum_recipe.rs",
+      "sha256": "cbdeca6d5a8a5b0e3636c770c7146932925f3ba8ff7de0f72769647426c57c25"
+    },
+    {
+      "bytes": 50487,
+      "path": "crates/foreplay-ir/src/lib.rs",
+      "sha256": "a8e395ccc2bc8eabf563590b37330485e31d71f5912d35be668fbd3f39a1c67b"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "foreplay.persona.g5-4-tolerance-contract/1",
+  "round": 77,
+  "status": "PREDECLARED before running the round-77 proximity probe; proposal only",
+  "method": "rest-pose GLB geometry proxy: AuthoredGroom::strands_at_pose(raw head_lod0_mesh positions, max_curves=1000 -> evenly sampled from all 68,005) control_points against closest triangle of head_lod0_mesh + body_lod0_mesh; signed surface-side = sign(dot(point - closest.point, closest.normal)) * distance. NOT watertight ray-parity and NOT posed.",
+  "sampling": {"strands": 1000, "strand_sampling": "AuthoredGroom::strands_at_pose even sample", "offenders": "all control_points of sampled strands, roots excluded; root-surface anchor measured separately", "cloth": "all vertices of top and shorts meshes against head+body surface"},
+  "tolerances": {
+    "hair_surface_penetration_deeper_than_0.5mm_max_fraction": 0.005,
+    "hair_worst_surface_side_depth_max_mm": 1.0,
+    "root_anchor_surface_distance_max_mm": 0.05,
+    "cloth_body_penetration_deeper_than_0.5mm_max_fraction": 0.005,
+    "cloth_worst_penetration_max_mm": 1.0
+  },
+  "limitations": ["rest pose only; no skinning/animation applied to raw accessor positions", "signed side uses nearest triangle geometric normal sign (not parity/watertight classifier)", "root anchors are recomputed by the authored binding; pose stability over pose changes is not measured by this probe", "surface is un-welded head+body, excludes eyes/teeth/cartilage"],
+  "predeclared_before_measurement": true
+}

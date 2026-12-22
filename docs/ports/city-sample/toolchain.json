@@ -1,0 +1,207 @@
+{
+  "config_operations": {
+    "append": 2,
+    "assign": 1131,
+    "remove": 65,
+    "unique": 847
+  },
+  "config_shapes": {
+    "bool": 178,
+    "cvar": 255,
+    "empty": 23,
+    "numeric": 278,
+    "other": 653,
+    "profile": 111,
+    "record": 495,
+    "restricted": 52
+  },
+  "file_kinds": {
+    "build_xml": 15,
+    "config": 25,
+    "csharp": 24,
+    "json": 5,
+    "launcher": 5,
+    "plugin": 9,
+    "project": 1,
+    "shader": 4,
+    "zip": 1,
+    "zip_python": 2
+  },
+  "houdini": {
+    "labs_library": {
+      "callback_operations": {
+        "attributes": 48,
+        "parameters": 1517,
+        "workflow": 841
+      },
+      "callbacks": {
+        "OnCreated": 316,
+        "OnUpdated": 1,
+        "PythonModule": 114
+      },
+      "controls": {
+        "disablewhen": 1388,
+        "group": 342,
+        "hidewhen": 901,
+        "menu": 680,
+        "multiparm": 52,
+        "range": 3126
+      },
+      "counts": {
+        "definitions": 317,
+        "direct": 21672,
+        "dot_to_operator": 779,
+        "dot_to_port": 31,
+        "dots": 616,
+        "empty": 20527,
+        "graphs": 310,
+        "hops": 975,
+        "inputs": 44055,
+        "members": 1,
+        "parameter_records": 19909,
+        "subnet_port": 773,
+        "unresolved": 273
+      },
+      "operations": {
+        "attributes": 2333,
+        "frame": 957,
+        "geometry": 254,
+        "groups": 131,
+        "neighborhood": 193,
+        "noise": 389,
+        "parameters": 5606,
+        "sampling": 312,
+        "workflow": 655
+      }
+    },
+    "project_libraries": {
+      "callback_operations": {
+        "parameters": 152,
+        "workflow": 156
+      },
+      "callbacks": {
+        "OnCreated": 2,
+        "PythonModule": 6
+      },
+      "controls": {
+        "disablewhen": 24,
+        "group": 21,
+        "hidewhen": 25,
+        "menu": 31,
+        "multiparm": 1,
+        "range": 216
+      },
+      "counts": {
+        "definitions": 51,
+        "direct": 11309,
+        "dot_to_operator": 970,
+        "dot_to_port": 8,
+        "dots": 935,
+        "empty": 574,
+        "graphs": 51,
+        "hops": 1480,
+        "inputs": 13181,
+        "members": 8,
+        "parameter_records": 11603,
+        "subnet_port": 247,
+        "unresolved": 73
+      },
+      "operations": {
+        "attributes": 2228,
+        "frame": 1054,
+        "geometry": 863,
+        "groups": 287,
+        "neighborhood": 376,
+        "noise": 363,
+        "parameters": 1155,
+        "sampling": 316,
+        "workflow": 10
+      }
+    },
+    "scenes": {
+      "callback_operations": {},
+      "callbacks": {},
+      "controls": {},
+      "counts": {
+        "definitions": 2,
+        "direct": 34,
+        "dot_to_operator": 7,
+        "dots": 7,
+        "empty": 1,
+        "graphs": 2,
+        "hops": 7,
+        "inputs": 42,
+        "members": 2,
+        "parameter_records": 66
+      },
+      "operations": {}
+    }
+  },
+  "key": "city-sample",
+  "metrics": {
+    "build_bool_switches": 1,
+    "build_gate_candidates": 12,
+    "declared_modules": 15,
+    "explicit_module_phases": 15,
+    "function_cache": 1,
+    "function_dispatch": 1,
+    "function_interchange": 1,
+    "function_shell": 1,
+    "function_tiles": 1,
+    "function_traffic": 1,
+    "guarded_module_groups": 11,
+    "module_dependency_groups": 55,
+    "omitted_print_statements": 5,
+    "plugin_refs_true": 91,
+    "profile_edges_external": 0,
+    "profile_edges_local": 105,
+    "python_ast": 1,
+    "python_ast_without_print": 1,
+    "python_local_call_candidates": 0,
+    "shader_resource_markers": 42,
+    "shader_thread_declarations_literal": 1,
+    "tuned_entries": 589,
+    "xml_dynamic_or_external": 0,
+    "xml_edges": 0,
+    "xml_nodes": 0
+  },
+  "outside_workflow_scope": {
+    "binary": 104,
+    "building": 30,
+    "classes": 8,
+    "cpp": 284,
+    "header": 303,
+    "image": 22,
+    "localization": 57,
+    "metadata": 1,
+    "modules": 8,
+    "notes": 2,
+    "receipt": 1,
+    "table": 4
+  },
+  "private_sha256": "6eb69b9c31b8647e6135a4134828bdc3362254f0b870d19fdc7cc7627df215af",
+  "python_calls": {
+    "hda_graph": 9,
+    "hda_trigger": 5,
+    "other": 15
+  },
+  "schema": "foreplay.ue_toolchain/1",
+  "scope": "Static declarations and selected numeric controls. Lexical markers can include inactive branches. No execution, config merge, code bodies or media.",
+  "selected": 91,
+  "source_index_sha256": "72a80d40f21055891e5dfe348e1e9d7d5bc2555d8ac8f26e15f15a8b476215db",
+  "stage_markers": {
+    "author": 5,
+    "automation": 27,
+    "build": 61,
+    "gpu_compute": 45,
+    "gpu_storage": 50,
+    "hda_graph": 4,
+    "host": 7,
+    "math": 24,
+    "package": 2,
+    "publish": 2,
+    "read": 12,
+    "report": 27,
+    "validate": 9
+  }
+}

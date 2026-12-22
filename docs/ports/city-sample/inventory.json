@@ -1,0 +1,37 @@
+{
+  "counts": {
+    "assets": 147931,
+    "bytes": 110499536778,
+    "external_actors": 114303,
+    "external_objects": 60,
+    "files": 149283,
+    "maps": 439,
+    "pcg_nodes": 2736,
+    "skipped": 24880,
+    "unreadable": 0
+  },
+  "package_classes": {
+    "AnimBlueprint": 102,
+    "Blueprint": 543,
+    "DataLayerAsset": 94,
+    "DataTable": 7,
+    "InputAction": 35,
+    "InputMappingContext": 8,
+    "MassEntityConfigAsset": 28,
+    "PCGGraph": 81,
+    "StateTree": 1,
+    "WidgetBlueprint": 19,
+    "other": 7770
+  },
+  "packages_with_script_prefix": {
+    "Chaos": 66,
+    "Mass": 65,
+    "Niagara": 57,
+    "PCG": 238,
+    "SmartObjects": 3,
+    "StateTree": 2,
+    "ZoneGraph": 8
+  },
+  "placement_sizes_checked": true,
+  "schema": "foreplay.ue_city_inventory/1"
+}

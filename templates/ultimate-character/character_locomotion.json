@@ -1,0 +1,189 @@
+{
+  "schema_version": "1.0.0",
+  "source_reference": "UltimateCharacter (UE 4.20 clean-room Tier 0 schema, 0 uassets copied)",
+  "simulation": {
+    "fixed_step_hz": 60.0,
+    "gravity_mps2": -9.81,
+    "coordinate_convention": "minus_z_forward_plus_x_right_plus_y_up"
+  },
+  "free_climb": {
+    "climb_speed": 3.2,
+    "shimmy_speed": 2.6,
+    "leap_speed": 8.5,
+    "leap_stamina_cost": 25.0,
+    "max_stamina": 100.0,
+    "active_drain_per_s": 6.0,
+    "idle_hang_drain_per_s": 1.5,
+    "stamina_regen_per_s": 28.0,
+    "standoff_distance": 0.45,
+    "corner_wrap_duration_s": 0.16,
+    "mantle_duration_s": 0.35,
+    "leap_regrab_cooldown_s": 0.14,
+    "wall_probe_distance": 1.25,
+    "ledge_probe_height": 0.95,
+    "ledge_probe_depth": 0.55,
+    "mantle_clearance_height": 1.6,
+    "stand_half_height": 0.9,
+    "ue_climbing_states": [
+      "None",
+      "Released",
+      "FreeHanging",
+      "BracedHanging",
+      "RopeHanging",
+      "BracedClimbing",
+      "FreeClimbing",
+      "RopeClimbing",
+      "FreeSwinging",
+      "BracedCreepy",
+      "LadderStart",
+      "LadderClimbing"
+    ],
+    "obstacle_jump_tiers": ["SmallObstacle", "MediumObstacle", "LargeObstacle", "BracedHangUp", "BracedHangSide"],
+    "landing_impact_tiers": ["Low", "Medium", "Hard"]
+  },
+  "grapple_pendulum": {
+    "max_rope_length": 35.0,
+    "min_rope_length": 1.5,
+    "winch_speed": 10.0,
+    "winch_pull_accel": 18.0,
+    "swing_pump_accel": 14.0,
+    "air_drag": 0.015,
+    "detach_up_boost": 3.5,
+    "detach_momentum_scale": 1.05,
+    "mass_kg": 75.0
+  },
+  "swim_controller": {
+    "surface_accel": 12.0,
+    "dive_accel": 15.0,
+    "sprint_multiplier": 1.55,
+    "buoyancy_trim": 0.0,
+    "surface_buoyancy_stiffness": 28.0,
+    "surface_buoyancy_damping": 7.5,
+    "half_height": 0.9,
+    "eye_offset_y": 0.65,
+    "surface_trim_depth": 0.45,
+    "max_oxygen": 30.0,
+    "oxygen_drain_per_s": 1.0,
+    "oxygen_regen_per_s": 6.0,
+    "hypoxia_damage_per_s": 12.0
+  },
+  "aerial_flight": {
+    "heroic_superhero": {
+      "mode": "HeroicHover",
+      "mass_kg": 120.0,
+      "max_thrust_n": 18000.0,
+      "afterburner_multiplier": 3.4,
+      "wing_area_m2": 2.2,
+      "cl_0": 0.15,
+      "cl_alpha": 4.6,
+      "stall_angle_deg": 20.0,
+      "cd_0": 0.024,
+      "induced_drag_k": 0.045,
+      "wave_drag_coeff": 0.06,
+      "coordinated_turn_gain": 1.0,
+      "hover_cruise_speed_mps": 65.0,
+      "supersonic_max_speed_mps": 430.0,
+      "hover_damping": 3.2
+    },
+    "modern_rpg_jet": {
+      "mode": "FixedWing",
+      "mass_kg": 9500.0,
+      "max_thrust_n": 82000.0,
+      "afterburner_multiplier": 1.75,
+      "wing_area_m2": 28.0,
+      "cl_0": 0.18,
+      "cl_alpha": 5.2,
+      "stall_angle_deg": 16.0,
+      "cd_0": 0.022,
+      "induced_drag_k": 0.042,
+      "wave_drag_coeff": 0.085,
+      "coordinated_turn_gain": 1.05,
+      "hover_cruise_speed_mps": 80.0,
+      "supersonic_max_speed_mps": 520.0,
+      "hover_damping": 1.8
+    }
+  },
+  "tracked_tank": {
+    "hull_mass_kg": 48000.0,
+    "yaw_inertia_kg_m2": 145000.0,
+    "track_max_force_n": 195000.0,
+    "track_half_width_m": 1.65,
+    "pivot_spin_multiplier": 1.0,
+    "lateral_track_grip": 14.0,
+    "longitudinal_drag": 0.95,
+    "yaw_scrub_damping": 3.4,
+    "max_speed_mps": 20.0,
+    "turret_slew_rate_deg_s": 42.0,
+    "barrel_elevation_rate_deg_s": 28.0,
+    "barrel_min_pitch_deg": -10.0,
+    "barrel_max_pitch_deg": 25.0,
+    "cannon_recoil_impulse": 95000.0,
+    "cannon_cooldown_s": 3.5,
+    "hull_ride_height_m": 1.15,
+    "suspension_stiffness": 42.0,
+    "suspension_damping": 8.5
+  },
+  "camera_spring_arm": {
+    "target_arm_length_m": 3.4,
+    "targeting_arm_length_m": 1.65,
+    "socket_offset_m": [0.55, 0.45, 0.0],
+    "probe_size_m": 0.14,
+    "enable_camera_lag": true,
+    "camera_lag_speed": 12.0,
+    "enable_camera_rotation_lag": true,
+    "camera_rotation_lag_speed": 16.0,
+    "normal_fov_deg": 90.0,
+    "targeting_fov_deg": 62.0,
+    "view_pitch_deg": [-70.0, 65.0]
+  },
+  "combat_and_surfaces": {
+    "dodge_directions": ["Forward", "Backward", "Left", "Right"],
+    "block_types": ["Melee", "InstantGun", "ProjectileGun", "Throw", "Bombard", "Suicide"],
+    "physical_surfaces": [
+      "Water",
+      "Wood",
+      "Flesh",
+      "Glass",
+      "Stone",
+      "Metal",
+      "Head",
+      "Body",
+      "Hand",
+      "Leg",
+      "Rubber"
+    ],
+    "difficulty_tiers": ["Easy", "Normal", "Hard"]
+  },
+  "hero_archetypes": [
+    {
+      "id": "Player_Mannequin",
+      "role": "ParkourBaseline",
+      "weapon_classes": ["InstantGun", "ProjectileGun", "Sword", "Bow"],
+      "supports_first_person": true
+    },
+    {
+      "id": "Player_Kwang",
+      "role": "MeleeSwordAndSummon",
+      "weapon_classes": ["Sword", "Bombard", "Summon"],
+      "supports_first_person": false
+    },
+    {
+      "id": "Player_Narbash",
+      "role": "HeavyMaceAndRadialBombard",
+      "weapon_classes": ["Sword", "Throw", "Bombard", "Summon"],
+      "supports_first_person": false
+    },
+    {
+      "id": "Player_TwinBlast",
+      "role": "DualPistolsAndGrenades",
+      "weapon_classes": ["InstantGun", "Throw", "Bombard"],
+      "supports_first_person": false
+    },
+    {
+      "id": "Player_Wraith",
+      "role": "PrecisionRifleAndCanon",
+      "weapon_classes": ["InstantGun", "ProjectileGun"],
+      "supports_first_person": false
+    }
+  ]
+}

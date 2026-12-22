@@ -1,29 +1,58 @@
 //! `foreplay-polyamour` — Native Blender / SexOS Polyamour 3D modeling, HalfEdgeMesh,
 //! modifier stack, `.blend`/glTF/OBJ/STL/PLY I/O, `polyops 1` scripting, and SAH BVH AgX path tracer.
 
+pub mod arbor_geometry;
+pub mod geo_detail;
 pub mod io;
+pub mod kinefx;
+pub mod live_bakers;
 pub mod live_link;
 pub mod mesh;
+pub mod mesh_slicer;
 pub mod modifiers;
 pub mod ops;
 pub mod pathtracer;
+pub mod persona_bridge;
 pub mod polyops;
 pub mod primitives;
+pub mod qem_impostor_baker;
+pub mod rainline_link;
+pub mod rock_authoring;
+pub mod scene_cow;
 pub mod sculpt_rig;
 pub mod selection_raycast;
+pub mod selectors;
 pub mod semantic_tags;
+pub mod sop_dag;
+pub mod sparse_sdf;
+pub mod terrain_pick;
+pub mod uv_atlas;
+pub mod wrangle_vm;
 
+pub use arbor_geometry::*;
+pub use geo_detail::*;
 pub use io::*;
+pub use kinefx::*;
+pub use live_bakers::*;
 pub use live_link::*;
 pub use mesh::*;
+pub use mesh_slicer::*;
 pub use modifiers::*;
 pub use ops::*;
 pub use pathtracer::*;
 pub use polyops::*;
 pub use primitives::*;
+pub use qem_impostor_baker::*;
+pub use rainline_link::*;
+pub use scene_cow::*;
 pub use sculpt_rig::*;
 pub use selection_raycast::*;
+pub use selectors::*;
 pub use semantic_tags::*;
+pub use sop_dag::*;
+pub use sparse_sdf::*;
+pub use uv_atlas::*;
+pub use wrangle_vm::*;
 
 /// Version of the `polyops` text command protocol.
 pub const POLYOPS_VERSION: u32 = 1;
@@ -81,7 +110,10 @@ mod tests {
         let he = HalfEdgeMesh::from_polymesh(&cube);
 
         assert!(he.is_manifold(), "cube must be a 2-manifold surface");
-        assert!(he.boundary_edges().is_empty(), "closed cube has no boundary edges");
+        assert!(
+            he.boundary_edges().is_empty(),
+            "closed cube has no boundary edges"
+        );
 
         // Vertex 0 neighbors in cube (connected to 3 other vertices)
         let neighbors = he.vertex_neighbors(0);
@@ -89,7 +121,11 @@ mod tests {
 
         // Quad edge loop
         let loop_edges = he.edge_loop([4, 5]);
-        assert_eq!(loop_edges.len(), 4, "cube quad edge loop must contain 4 edges");
+        assert_eq!(
+            loop_edges.len(),
+            4,
+            "cube quad edge loop must contain 4 edges"
+        );
 
         // Face areas
         let areas = he.face_areas();
@@ -131,12 +167,30 @@ mod tests {
 
         let union_mesh = boolean_csg(&a, &b, BooleanOp::Union);
         assert!(!union_mesh.faces.is_empty());
+        let he_u = HalfEdgeMesh::from_polymesh(&union_mesh);
+        assert!(he_u.is_manifold(), "CSG Union must be 2-manifold");
+        assert!(
+            he_u.boundary_edges().is_empty(),
+            "CSG Union must be watertight"
+        );
 
         let diff_mesh = boolean_csg(&a, &b, BooleanOp::Difference);
         assert!(!diff_mesh.faces.is_empty());
+        let he_d = HalfEdgeMesh::from_polymesh(&diff_mesh);
+        assert!(he_d.is_manifold(), "CSG Difference must be 2-manifold");
+        assert!(
+            he_d.boundary_edges().is_empty(),
+            "CSG Difference must be watertight"
+        );
 
         let isect_mesh = boolean_csg(&a, &b, BooleanOp::Intersect);
         assert!(!isect_mesh.faces.is_empty());
+        let he_i = HalfEdgeMesh::from_polymesh(&isect_mesh);
+        assert!(he_i.is_manifold(), "CSG Intersect must be 2-manifold");
+        assert!(
+            he_i.boundary_edges().is_empty(),
+            "CSG Intersect must be watertight"
+        );
     }
 
     #[test]
@@ -326,7 +380,10 @@ mod tests {
 
         // Render pass 2 (must be 100% bit-exact identical)
         let pixels2 = bake_pathtraced_rgba8(&tri_mesh, &config);
-        assert_eq!(pixels1, pixels2, "Deterministic path tracer must produce bit-exact output");
+        assert_eq!(
+            pixels1, pixels2,
+            "Deterministic path tracer must produce bit-exact output"
+        );
 
         // Verify alpha channel is fully opaque
         for i in 0..(16 * 16) {
@@ -611,13 +668,31 @@ mod tests {
         ];
 
         // Box selecting positive quadrant: X in [0.0, 2.0], Y in [0.0, 2.0]
-        let sel_v = box_select_ndc(&cube, identity, [0.0, 0.0], [2.0, 2.0], SubObjectMode::Vertex);
+        let sel_v = box_select_ndc(
+            &cube,
+            identity,
+            [0.0, 0.0],
+            [2.0, 2.0],
+            SubObjectMode::Vertex,
+        );
         assert!(!sel_v.vertices.is_empty());
 
-        let sel_e = box_select_ndc(&cube, identity, [-2.0, -2.0], [2.0, 2.0], SubObjectMode::Edge);
+        let sel_e = box_select_ndc(
+            &cube,
+            identity,
+            [-2.0, -2.0],
+            [2.0, 2.0],
+            SubObjectMode::Edge,
+        );
         assert!(!sel_e.edges.is_empty());
 
-        let sel_f = box_select_ndc(&cube, identity, [-2.0, -2.0], [2.0, 2.0], SubObjectMode::Face);
+        let sel_f = box_select_ndc(
+            &cube,
+            identity,
+            [-2.0, -2.0],
+            [2.0, 2.0],
+            SubObjectMode::Face,
+        );
         assert_eq!(sel_f.faces.len(), 6);
     }
 
@@ -653,21 +728,47 @@ mod tests {
     #[test]
     fn polyops_v2_transcript_emit_and_parse_roundtrip() {
         let steps = vec![
-            PolyOpStep::SelectVertex { indices: vec![0, 1, 2] },
-            PolyOpStep::SelectEdge { edges: vec![[0, 1], [2, 3]] },
-            PolyOpStep::SelectFace { indices: vec![1, 2] },
+            PolyOpStep::SelectVertex {
+                indices: vec![0, 1, 2],
+            },
+            PolyOpStep::SelectEdge {
+                edges: vec![[0, 1], [2, 3]],
+            },
+            PolyOpStep::SelectFace {
+                indices: vec![1, 2],
+            },
             PolyOpStep::SelectLoop { edge: [0, 1] },
-            PolyOpStep::ExtrudeFaces { face_indices: vec![2], distance: 1.5 },
-            PolyOpStep::InsetFaces { face_indices: vec![0], thickness: 0.2, depth: 0.1 },
-            PolyOpStep::BevelEdges { edges: vec![[0, 1]], offset: 0.05, segments: 2 },
-            PolyOpStep::LoopCut { axis: 0, factor: 0.5 },
+            PolyOpStep::ExtrudeFaces {
+                face_indices: vec![2],
+                distance: 1.5,
+            },
+            PolyOpStep::InsetFaces {
+                face_indices: vec![0],
+                thickness: 0.2,
+                depth: 0.1,
+            },
+            PolyOpStep::BevelEdges {
+                edges: vec![[0, 1]],
+                offset: 0.05,
+                segments: 2,
+            },
+            PolyOpStep::LoopCut {
+                axis: 0,
+                factor: 0.5,
+            },
             PolyOpStep::TranslateProportional {
                 translation: [0.0, 1.0, 0.0],
                 radius: 2.0,
                 falloff: ProportionalFalloff::Smooth,
             },
-            PolyOpStep::TagEdge { edge: [0, 1], tag: "grind_edge".into() },
-            PolyOpStep::TagFace { face_index: 2, tag: "collision_convex".into() },
+            PolyOpStep::TagEdge {
+                edge: [0, 1],
+                tag: "grind_edge".into(),
+            },
+            PolyOpStep::TagFace {
+                face_index: 2,
+                tag: "collision_convex".into(),
+            },
             PolyOpStep::ClearSelection,
         ];
 
@@ -684,9 +785,18 @@ mod tests {
         let mut attrs = PolyamourSemanticAttributes::new();
 
         let steps = vec![
-            PolyOpStep::ExtrudeFaces { face_indices: vec![2], distance: 1.0 },
-            PolyOpStep::TagEdge { edge: [0, 1], tag: "grind_edge".into() },
-            PolyOpStep::TagFace { face_index: 0, tag: "collision_convex".into() },
+            PolyOpStep::ExtrudeFaces {
+                face_indices: vec![2],
+                distance: 1.0,
+            },
+            PolyOpStep::TagEdge {
+                edge: [0, 1],
+                tag: "grind_edge".into(),
+            },
+            PolyOpStep::TagFace {
+                face_index: 0,
+                tag: "collision_convex".into(),
+            },
         ];
 
         replay_polyops_v2(&mut cube, &mut attrs, &steps).expect("replay steps");
@@ -790,7 +900,10 @@ mod tests {
                 let b = &bundle.uv2_islands[j];
                 let overlap_x = a.min_uv[0] < b.max_uv[0] && a.max_uv[0] > b.min_uv[0];
                 let overlap_y = a.min_uv[1] < b.max_uv[1] && a.max_uv[1] > b.min_uv[1];
-                assert!(!(overlap_x && overlap_y), "Island {i} and {j} must not overlap in UV2 atlas");
+                assert!(
+                    !(overlap_x && overlap_y),
+                    "Island {i} and {j} must not overlap in UV2 atlas"
+                );
             }
         }
     }
@@ -810,7 +923,11 @@ mod tests {
             stroke_delta: Some(Vec3::new(0.0, 1.5, 0.0)),
         };
         apply_sculpt_stroke(&mut grid, &grab);
-        let center_v = grid.positions.iter().find(|p| p.x.abs() < 0.1 && p.z.abs() < 0.1).unwrap();
+        let center_v = grid
+            .positions
+            .iter()
+            .find(|p| p.x.abs() < 0.1 && p.z.abs() < 0.1)
+            .unwrap();
         assert!(center_v.y > 0.5);
 
         // 2. Inflate brush
@@ -877,8 +994,18 @@ mod tests {
     fn sculpt_rig_auto_heat_bone_weights_smooth_normalization() {
         let cylinder = primitive_cylinder(1.0, 4.0, 8);
         let bones = vec![
-            RigBoneSegment::new("Spine", Vec3::new(0.0, -2.0, 0.0), Vec3::new(0.0, 0.0, 0.0), 1.5),
-            RigBoneSegment::new("Head", Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0), 1.5),
+            RigBoneSegment::new(
+                "Spine",
+                Vec3::new(0.0, -2.0, 0.0),
+                Vec3::new(0.0, 0.0, 0.0),
+                1.5,
+            ),
+            RigBoneSegment::new(
+                "Head",
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(0.0, 2.0, 0.0),
+                1.5,
+            ),
         ];
 
         let weights = compute_heat_bone_weights(&cylinder, &bones);
@@ -891,7 +1018,10 @@ mod tests {
                 "Vertex {v_idx} bone weight sum {sum} must be 1.0"
             );
             for (b_i, &w) in influence.weights.iter().enumerate() {
-                assert!(!w.is_nan(), "Vertex {v_idx} bone {b_i} weight must not be NaN");
+                assert!(
+                    !w.is_nan(),
+                    "Vertex {v_idx} bone {b_i} weight must not be NaN"
+                );
                 assert!((0.0..=1.0).contains(&w));
             }
         }
@@ -901,9 +1031,12 @@ mod tests {
     fn sculpt_rig_degenerate_bone_heat_weights_safety() {
         let cube = primitive_cube(2.0);
         // Degenerate zero-length bone: head == tail
-        let bones = vec![
-            RigBoneSegment::new("PointBone", Vec3::ZERO, Vec3::ZERO, 0.0),
-        ];
+        let bones = vec![RigBoneSegment::new(
+            "PointBone",
+            Vec3::ZERO,
+            Vec3::ZERO,
+            0.0,
+        )];
 
         let weights = compute_heat_bone_weights(&cube, &bones);
         assert_eq!(weights.len(), cube.positions.len());

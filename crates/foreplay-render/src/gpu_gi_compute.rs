@@ -9,7 +9,7 @@ use bevy_math::Vec3;
 use std::time::Instant;
 use wgpu::util::DeviceExt;
 
-use crate::{pbr_gi::agx_tonemap_srgb, RenderHardwareError, WgpuRenderDevice};
+use crate::{RenderHardwareError, WgpuRenderDevice, pbr_gi::agx_tonemap_srgb};
 
 /// Point emitter description submitted to Radiance Cascades GI solver.
 #[repr(C)]
@@ -504,7 +504,11 @@ impl GpuRadianceCascadesSolver {
                 ];
 
                 for c in 0..cascade_count {
-                    let r_min = if c > 0 { 2.0_f32.powf(c as f32 * 1.5 - 1.0) } else { 0.0 };
+                    let r_min = if c > 0 {
+                        2.0_f32.powf(c as f32 * 1.5 - 1.0)
+                    } else {
+                        0.0
+                    };
                     let r_max = 2.0_f32.powf((c + 1) as f32 * 1.5 - 1.0);
 
                     let mut cascade_rad = [0.0_f32; 3];
@@ -516,7 +520,8 @@ impl GpuRadianceCascadesSolver {
 
                         let dist = probe_pos.distance(em_pos);
                         if dist >= r_min && dist <= r_max {
-                            let falloff = em_intensity / (1.0 + (dist / em_radius.max(0.1)).powi(2));
+                            let falloff =
+                                em_intensity / (1.0 + (dist / em_radius.max(0.1)).powi(2));
                             cascade_rad[0] += em_color[0] * falloff;
                             cascade_rad[1] += em_color[1] * falloff;
                             cascade_rad[2] += em_color[2] * falloff;
@@ -529,7 +534,12 @@ impl GpuRadianceCascadesSolver {
                     total_irradiance[2] += cascade_rad[2] * cascade_weight;
                 }
 
-                probe_grid.push([total_irradiance[0], total_irradiance[1], total_irradiance[2], 1.0]);
+                probe_grid.push([
+                    total_irradiance[0],
+                    total_irradiance[1],
+                    total_irradiance[2],
+                    1.0,
+                ]);
 
                 let tm = agx_tonemap_srgb(total_irradiance);
                 visualization_rgba8.push((tm[0] * 255.0).clamp(0.0, 255.0) as u8);
@@ -588,7 +598,10 @@ mod tests {
 
         // Check non-zero probe irradiance
         let total_energy: f32 = res.probe_grid.iter().map(|p| p[0] + p[1] + p[2]).sum();
-        assert!(total_energy > 0.0, "Irradiance grid must accumulate light energy");
+        assert!(
+            total_energy > 0.0,
+            "Irradiance grid must accumulate light energy"
+        );
     }
 
     #[test]
@@ -675,12 +688,7 @@ mod tests {
     #[test]
     fn test_radiance_cascades_cpu_fallback_parity() {
         let solver = GpuRadianceCascadesSolver::new();
-        let emitters = vec![GpuEmitter::new(
-            Vec3::ZERO,
-            1.0,
-            [0.5, 0.5, 1.0],
-            5.0,
-        )];
+        let emitters = vec![GpuEmitter::new(Vec3::ZERO, 1.0, [0.5, 0.5, 1.0], 5.0)];
 
         let start = Instant::now();
         let res = solver
@@ -706,12 +714,7 @@ mod tests {
     fn test_radiance_cascades_odd_probe_resolution() {
         let device = WgpuRenderDevice::new_or_fallback();
         let mut solver = GpuRadianceCascadesSolver::new();
-        let emitters = vec![GpuEmitter::new(
-            Vec3::ZERO,
-            1.0,
-            [1.0, 1.0, 1.0],
-            2.0,
-        )];
+        let emitters = vec![GpuEmitter::new(Vec3::ZERO, 1.0, [1.0, 1.0, 1.0], 2.0)];
 
         let res = solver
             .solve_radiance_cascades(

@@ -1,0 +1,53 @@
+{
+  "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+  "width": 320,
+  "height": 240,
+  "island_seed": 5063543852120493643,
+  "basalt_center_world_m": [
+    -12.0,
+    3.8194058,
+    -108.0
+  ],
+  "tile_size_m": 1.8,
+  "requested_lobe_budget": 24,
+  "effective_lobe_budget": 24,
+  "lobe_budget_cap": 64,
+  "lobe_budget_clamped": false,
+  "height_amplitude_m": 0.09,
+  "authored_height_bounds_m": [
+    -0.04109134,
+    0.021180348
+  ],
+  "macro_plane_sample_max_m": 0.016913563,
+  "accepted_pixels": 37893,
+  "accepted_pixels_hdr_delta_over_0_002": 37893,
+  "accepted_max_abs_local_height_m": 0.044626158,
+  "gaussian_minus_macro_ray_distance_rms_m": 0.025567013961443296,
+  "gaussian_minus_macro_ray_distance_max_abs_m": 0.04685521,
+  "signed_depth_image_clamp_m": 0.03,
+  "shared_depth_changed_pixels": 37891,
+  "shared_depth_max_ndc_error": 1.1920929e-7,
+  "fit_diagnostics": {
+    "fitted_lobe_count": 24,
+    "dense_grid": 64,
+    "texel_node_height_rms_residual_m": 0.0071457645724935705,
+    "texel_node_height_max_abs_residual_m": 0.021012045,
+    "dense_fit_vs_holoprism_height_rms_m": 0.00882715579943089,
+    "dense_fit_vs_holoprism_height_max_abs_m": 0.02964257,
+    "dense_fit_vs_holoprism_slope_rms_per_m": 0.1618426059461852,
+    "dense_fit_vs_holoprism_slope_max_abs_per_m": 0.71092856,
+    "dense_fit_vs_remapped_holoprism_height_rms_m": 0.008541474397417917,
+    "dense_holoprism_vs_texel_bilinear_height_rms_m": 0.00733926584905113,
+    "dense_remapped_holoprism_vs_texel_bilinear_height_rms_m": 0.007121058110867386,
+    "gaussian_height_bounds_m": [
+      -0.11617611714572226,
+      0.31812156817833254
+    ],
+    "gaussian_eval_env_amp_m": 0.04109134,
+    "holoprism_amplitude_m": 0.025921358,
+    "gaussian_slope_bound_uv": 5.1364913,
+    "holoprism_lipschitz_slope_bound_uv": 0.3197042,
+    "gaussian_eval_ao_slope_term": 0.7197502,
+    "holoprism_eval_ao_slope_term": 0.13782111
+  }
+}

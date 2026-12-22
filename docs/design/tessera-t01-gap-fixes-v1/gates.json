@@ -1,0 +1,151 @@
+{
+ "schema": "foreplay.tessera_t01_gap_fixes_gates.v1",
+ "date": "2026-12-22",
+ "board_item": "Wave N G3z",
+ "supersedes": "docs/design/tessera-t01-closure-audit-v1/gates.json",
+ "evidence_root": "docs/design/tessera-t01-gap-fixes-v1",
+ "overall": {
+  "closed": false,
+  "verdict": "NOT_CLOSED",
+  "closure_claim": false,
+  "verdict_counts": {
+   "PASS": 12,
+   "PARTIAL": 0,
+   "FAIL": 0,
+   "NOT_MEASURED": 1
+  },
+  "summary": "T-01 is NOT CLOSED. Wave N G3z adds evidence for the three Wave M PARTIAL clauses and the hero-asset NOT_MEASURED clause: corrected dispatch total 13 (4 cull + 3 prepare + 6), same-view real-editor-UI legacy/GPU-driven 1M pair with IoU 0.999967771, release per-frame view timing (GPU-driven presenting p95 11.810 ms vs legacy 92.757 ms; host wall), and authored beech-2 GLB through the persistent node path. Window addendum (2026-12-22): the unlocked real eframe window capture closes T01-12 at recorded scope \u2014 gate-sphere same-device zero-copy TesseraVisBuf present, zero_copy_present_frames=3 and a delivered 2880x1732 screenshot; a separate GPU-driven 1M window screenshot was captured but presents via the CPU presentation copy (zero_copy_present_frames=0), not zero-copy. Still NOT_MEASURED: non-Apple backend (T01-13). Receipts record t01_closed=false."
+ },
+ "gates": [
+  {
+   "id": "T01-1",
+   "verdict": "PASS",
+   "was_wave_m": "PASS",
+   "clause": "real mesh submitted to the real editor main view",
+   "what_is_established": "The 1M displaced-sphere node is inserted through EditorCommand::InsertNode before any UI frame; this run drew it in the real editor UI in two modes from the same persistent node (no draw-item injection; tick 0 before/after). .fscn 298 B carries parameters only."
+  },
+  {
+   "id": "T01-2",
+   "verdict": "PASS",
+   "was_wave_m": "PASS",
+   "clause": "GPU indirect tessera dispatch from DAG selection to VisBuf",
+   "what_is_established": "This run: 4 indirect hierarchy culls, 3,787 selected clusters, 3,787 GPU-produced work items, raster indirect args [3787,1,1], 0 overflow; unchanged GPU-driven selection path."
+  },
+  {
+   "id": "T01-3",
+   "verdict": "PASS",
+   "was_wave_m": "PARTIAL",
+   "clause": "actual API draw/dispatch counts are recorded correctly",
+   "what_is_established": "Corrected: 4 cull + 3 single-workgroup prepare + produce 1 + clear 1 + indirect raster 1 + finalize 1 + indirect HW fallback 1 + shade 1 = 13 compute dispatches/frame (+composite). TesseraGpuDrivenViewState::prepare_dispatch_count()/total_compute_dispatches() fixed; fresh receipt reports 13; old G3u/G3w receipts stay frozen and a correction note records 10\u219213."
+  },
+  {
+   "id": "T01-4",
+   "verdict": "PASS",
+   "was_wave_m": "PASS",
+   "clause": "depth / ID / payload agreement against a reference",
+   "what_is_established": "Prior G3w oracle: 31,027/31,027 covered px, 0 depth/rgba8/resolved-identity mismatches, hashes equal; fresh run reproduces the same 31,027 px / 3,787 selected and canonical rendering counts."
+  },
+  {
+   "id": "T01-5",
+   "verdict": "PASS",
+   "was_wave_m": "PASS",
+   "clause": "no CPU geometry readback in steady state",
+   "what_is_established": "Prior G3w steady window: 3 warmup + 16 render_frame_gpu_only, HAL delta sum 0, no readback on that path, presentation_readbacks only from displayed frames. This run's timing loop additionally used render_frame_gpu_only for 96 frames with identical results."
+  },
+  {
+   "id": "T01-6",
+   "verdict": "PASS",
+   "was_wave_m": "PASS",
+   "clause": "visible pixels",
+   "what_is_established": "Fresh real-UI GPU-driven 1M frame: 31,027 covered px of 512\u00d7300 (20.1999%), PNG saved; same-view cropped 480\u00d7300 frame has 31,027 covered px."
+  },
+  {
+   "id": "T01-7",
+   "verdict": "PASS",
+   "was_wave_m": "PASS",
+   "clause": "zero GPU validation errors",
+   "what_is_established": "Fresh capture: whole-capture wgpu Validation scope clean; view creation scope checked; per-frame Validation scope clean; hero and 1M views both validated (no creation/render error)."
+  },
+  {
+   "id": "T01-8",
+   "verdict": "PASS",
+   "was_wave_m": "PARTIAL",
+   "clause": "before/after frame receipt",
+   "what_is_established": "New same-view pair from the real editor UI: legacy LitPbrAgx (editor-default RaysHouseTier, no reduced config) then GPU-driven viewport, same window/layout/camera/persistent node/tick. After the editor's own centred 16-column pad crop: coverage IoU 0.999967771, both 31,027, only-legacy 1, only-GPU 0; whole-frame pixel diff 144,000/144,000 (different shading/clear colour, mean abs 57.018) recorded."
+  },
+  {
+   "id": "T01-9",
+   "verdict": "PASS",
+   "was_wave_m": "PASS",
+   "clause": "1M+ actual source scene through the view (not arithmetic)",
+   "what_is_established": "Fresh run: source 1,006,560 triangles / 505,421 vertices, 20,971 DAG clusters, 4 LOD from the persistent node; 3,787 selected / 480,086 tris."
+  },
+  {
+   "id": "T01-10",
+   "verdict": "PASS",
+   "was_wave_m": "NOT_MEASURED",
+   "clause": "hero asset class after the 1M slice",
+   "what_is_established": "Authored non-procedural GLB now drawn through the same persistent-node path: shipped rainline beech-2.glb (5,708 tris, 6,837 verts, 3 merged primitives) via a MeshInstance3D node carrying only tessera_authored_glb_path; 345 DAG clusters, 87 selected, 9,035 covered px, 2 view builds (1M + hero), forced resync reused the view. Scope: single static merged mesh, not a 1M hero or multi-mesh hierarchy."
+  },
+  {
+   "id": "T01-11",
+   "verdict": "PASS",
+   "was_wave_m": "PARTIAL",
+   "clause": "perf: p95 total frame no worse than the current path",
+   "what_is_established": "Release per-frame view benchmark at fixed 512\u00d7300 camera/time/inputs: GPU-driven presenting p95 11.810 ms (48 samples, range 1.962-50.281; includes CPU presentation copy) vs legacy UnifiedSceneRenderer blocking-capture p95 92.757 ms (5 samples, default rays tier, after one untimed warm-up); GPU encode+submit p95 9.299 ms. Two 48-frame identical blocks produced the same RGBA SHA-256. Host wall only, no GPU timestamps claimed (load average 56\u219249 during the run); whole-UI frame timings recorded separately."
+  },
+  {
+   "id": "T01-12",
+   "verdict": "PASS",
+   "was_wave_m": "NOT_MEASURED",
+   "clause": "windowed / presented (on-screen) status; GPU-driven zero-copy present",
+   "what_is_established": "Window addendum: real foreplay-editor --gui eframe window captured after unlocking (probe window adds always_on_top + one ViewportCommand::Focus because the window was behind the frontmost app: 640/640 Occluded before, 2 early Occluded then success after). Gate-sphere receipt: same-device Metal handoff (Existing; instance/adapter/device/queue same; host_install_ok), ViewMode3D::TesseraVisBuf zero_copy_present_frames=3 at the screenshot request (tessera_frames_rendered=4, 1 CPU presentation readback, 1 native texture registration, 0 stale releases, native_present_error=null), egui ViewportCommand::Screenshot -> Event::Screenshot, PNG 2880x1732 2,658,650 B (sha256 fdc242da...). Separate GPU-driven 1M receipt: ViewMode3D::TesseraVisBufGpuDriven, persistent 1,006,560-triangle / 505,421-vertex node (20,997-cluster DAG), 1 build, 3 frames rendered, 3 CPU presentation readbacks, indirect raster [20997,1,1], PNG 2880x1732 2,431,555 B (sha256 b0653f18...), BUT it presents through the CPU presentation copy (ColorImage -> egui TextureHandle): zero_copy_present_frames=0, g3o_actual_eframe_window_zero_copy_verified=false. Scope: gate-sphere zero-copy present plus GPU-driven 1M window screenshot via CPU copy; no interactive input; counters per UI pass not timing; validation_render_scopes=0; t01_closed=false."
+  },
+  {
+   "id": "T01-13",
+   "verdict": "NOT_MEASURED",
+   "was_wave_m": "NOT_MEASURED",
+   "clause": "both macOS/Metal and at least one non-Apple backend pass or report an explicit unsupported fallback",
+   "what_is_established": "Still Apple M5 / Metal only in this evidence; no non-Apple pass or explicit fallback receipt."
+  }
+ ],
+ "window_addendum": {
+  "date": "2026-12-22",
+  "evidence_dir": "docs/design/tessera-eframe-window-unlocked-v1",
+  "readme": "docs/design/tessera-eframe-window-unlocked-v1/README.md",
+  "receipt": "docs/design/tessera-eframe-window-unlocked-v1/receipt.json",
+  "manifest": "docs/design/tessera-eframe-window-unlocked-v1/manifest.json",
+  "gpu_driven_1m_receipt": "docs/design/tessera-eframe-window-unlocked-v1/gpu-driven-1m/receipt.json",
+  "gpu_driven_1m_manifest": "docs/design/tessera-eframe-window-unlocked-v1/gpu-driven-1m/manifest.json",
+  "gate_sphere": {
+   "receipt_sha256": "a2819ac4df029b61baad95b5e719a4603fa0d83e0bec7bfaf06bd03d81107e13",
+   "status": "captured",
+   "zero_copy_present_frames": 3,
+   "tessera_frames_rendered": 4,
+   "cpu_presentation_frames": 1,
+   "registrations": 1,
+   "handoff": "Existing; instance/adapter/device/queue same",
+   "screenshot": "eframe_window_screenshot.png 2880x1732 2,658,650 B sha256 fdc242da2d1ddbd12020188ba0970ceb65c8797addcbe8804f6ca3ff48cd79dd",
+   "screenshot_requested_at_ui_pass": 4,
+   "screenshot_received_at_ui_pass": 6,
+   "surface_acquire_occluded_calls": 2,
+   "surface_acquire_other_status_calls": 0
+  },
+  "gpu_driven_1m": {
+   "receipt_sha256": "3c5659a0e070b07263a3cba374f87acce013911fab26945b3b92a368f3c453c8",
+   "status": "captured",
+   "view_mode": "ViewMode3D::TesseraVisBufGpuDriven",
+   "source_triangles": 1006560,
+   "source_vertices": 505421,
+   "dag_clusters": 20997,
+   "builds": 1,
+   "frames_rendered": 3,
+   "presentation_readbacks": 3,
+   "zero_copy_present_frames": 0,
+   "zero_copy_verified": false,
+   "presentation": "CPU presentation copy (ColorImage -> egui TextureHandle), NOT zero-copy",
+   "screenshot": "gpu-driven-1m/eframe_window_screenshot.png 2880x1732 2,431,555 B sha256 b0653f18923159b62e799ba8d7eec762ed2e46f9991cabed7fe088d82699a57e"
+  },
+  "scope": "T01-12 PASS at recorded scope: real presented eframe window for the gate-sphere same-device zero-copy TesseraVisBuf path, plus a separate real-window GPU-driven 1M screenshot that presents via CPU copy. No interactive input; counters are per UI pass, not timing; validation_render_scopes=0; t01_closed=false."
+ }
+}

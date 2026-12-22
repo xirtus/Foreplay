@@ -1,0 +1,816 @@
+{
+  "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+  "ao_source": {
+    "file": "ao.png",
+    "max_u8": 255,
+    "mean_unorm": 0.9243476236048347,
+    "meaning": "MatSynth Material.ao local height AO (not mesh/sky/sun visibility)",
+    "min_u8": 3
+  },
+  "capture_protocol": {
+    "ao_ambient_energy": 6.0,
+    "ao_transport": "G-buffer g0.a packs AO (4 bits), receiver mode (2 bits) and SSS strength (4 bits) in an 8+ integer range because this hardware/device has max_color_attachment_bytes_per_sample=32 (4 RGBA16F targets). AO=1.0 (absent map) keeps the legacy g0.a encoding unchanged.",
+    "config_ao_pair": "same config with only gi.ambient_energy raised to 6.0 so the AO attenuation is visible in 8-bit output",
+    "config_base": "same as matsynth_trim_engine_proof: gi minimal_ambient([0.05,0.06,0.075], 0.18), sky_pmrem box room black, clear black, ssgi/ssr/sss/fog/decals/taa disabled",
+    "fov_y_degrees": 30.0,
+    "light": {
+      "cast_shadows": false,
+      "directional_color": [
+        1.0,
+        0.95,
+        0.85
+      ],
+      "directional_energy": 3.4,
+      "directional_travel_direction_world": [
+        0.58,
+        -0.48,
+        -0.66
+      ]
+    },
+    "no_mips_uploaded": true,
+    "no_shadow_map_claimed": true,
+    "readback_mode": "BlockingCapture (default); used_hardware_gpu asserted for every frame",
+    "renderer": "UnifiedSceneRenderer (foreplay-render), hardware wgpu device"
+  },
+  "date": "2026-12-21",
+  "fixture": "docs/design/matsynth-trim-baseline-fixture",
+  "geometry": {
+    "block_bounds": [
+      {
+        "max": [
+          0.6,
+          0.5,
+          1.0
+        ],
+        "min": [
+          -0.6,
+          0.0,
+          0.3
+        ],
+        "name": "block_a"
+      },
+      {
+        "max": [
+          0.45,
+          1.0,
+          0.55
+        ],
+        "min": [
+          -0.45,
+          0.5,
+          -0.05
+        ],
+        "name": "block_b"
+      },
+      {
+        "max": [
+          0.3,
+          1.5,
+          0.15
+        ],
+        "min": [
+          -0.3,
+          1.0,
+          -0.35
+        ],
+        "name": "block_c"
+      }
+    ],
+    "bounding_sphere_radius": 1.1739358,
+    "bounds_center": [
+      0.0,
+      0.75,
+      0.325
+    ],
+    "bounds_max": [
+      0.6,
+      1.5,
+      1.0
+    ],
+    "bounds_min": [
+      -0.6,
+      0.0,
+      -0.35
+    ],
+    "description": "three stacked axis-aligned blocks forming a step stair: block_a 1.2x0.5x0.7 m, block_b 0.9x0.5x0.6 m, block_c 0.6x0.5x0.5 m (18 faces total)",
+    "face_assignments": [
+      {
+        "atlas_pixel_rect": {
+          "height": 384,
+          "width": 768,
+          "x": 768,
+          "y": 384
+        },
+        "atlas_uv_rect": [
+          0.25016275,
+          0.25032553,
+          0.49983725,
+          0.49967447
+        ],
+        "face": "block_a.front",
+        "index_count": 6,
+        "index_start": 0,
+        "region_id": "trim_mid_large_sandstone_blocks",
+        "rotated_uv": false,
+        "tiles": [
+          1,
+          1
+        ],
+        "vertex_count": 4,
+        "vertex_start": 0
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 768,
+          "width": 512,
+          "x": 1536,
+          "y": 768
+        },
+        "atlas_uv_rect": [
+          0.5001628,
+          0.5003255,
+          0.6665039,
+          0.9996745
+        ],
+        "face": "block_a.back",
+        "index_count": 12,
+        "index_start": 6,
+        "region_id": "trim_bottom_cliff_side",
+        "rotated_uv": false,
+        "tiles": [
+          2,
+          1
+        ],
+        "vertex_count": 8,
+        "vertex_start": 4
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 768,
+          "width": 512,
+          "x": 512,
+          "y": 768
+        },
+        "atlas_uv_rect": [
+          0.16682942,
+          0.5003255,
+          0.33317056,
+          0.9996745
+        ],
+        "face": "block_a.top",
+        "index_count": 6,
+        "index_start": 18,
+        "region_id": "trim_bottom_cobblestone_01",
+        "rotated_uv": true,
+        "tiles": [
+          1,
+          1
+        ],
+        "vertex_count": 4,
+        "vertex_start": 12
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 768,
+          "width": 512,
+          "x": 2560,
+          "y": 768
+        },
+        "atlas_uv_rect": [
+          0.8334961,
+          0.5003255,
+          0.9998372,
+          0.9996745
+        ],
+        "face": "block_a.bottom",
+        "index_count": 12,
+        "index_start": 24,
+        "region_id": "trim_bottom_quarry_wall",
+        "rotated_uv": false,
+        "tiles": [
+          2,
+          1
+        ],
+        "vertex_count": 8,
+        "vertex_start": 16
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 384,
+          "width": 768,
+          "x": 1536,
+          "y": 384
+        },
+        "atlas_uv_rect": [
+          0.5001628,
+          0.25032553,
+          0.7498372,
+          0.49967447
+        ],
+        "face": "block_a.right",
+        "index_count": 6,
+        "index_start": 36,
+        "region_id": "trim_mid_old_stone_wall",
+        "rotated_uv": false,
+        "tiles": [
+          1,
+          1
+        ],
+        "vertex_count": 4,
+        "vertex_start": 24
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 384,
+          "width": 768,
+          "x": 2304,
+          "y": 384
+        },
+        "atlas_uv_rect": [
+          0.7501628,
+          0.25032553,
+          0.9998372,
+          0.49967447
+        ],
+        "face": "block_a.left",
+        "index_count": 6,
+        "index_start": 42,
+        "region_id": "trim_mid_sandstone_blocks_04",
+        "rotated_uv": false,
+        "tiles": [
+          1,
+          1
+        ],
+        "vertex_count": 4,
+        "vertex_start": 28
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 384,
+          "width": 768,
+          "x": 0,
+          "y": 384
+        },
+        "atlas_uv_rect": [
+          0.00016276042,
+          0.25032553,
+          0.24983723,
+          0.49967447
+        ],
+        "face": "block_b.front",
+        "index_count": 6,
+        "index_start": 48,
+        "region_id": "trim_mid_medieval_blocks_05",
+        "rotated_uv": false,
+        "tiles": [
+          1,
+          1
+        ],
+        "vertex_count": 4,
+        "vertex_start": 32
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 768,
+          "width": 512,
+          "x": 2560,
+          "y": 768
+        },
+        "atlas_uv_rect": [
+          0.8334961,
+          0.5003255,
+          0.9998372,
+          0.9996745
+        ],
+        "face": "block_b.back",
+        "index_count": 6,
+        "index_start": 54,
+        "region_id": "trim_bottom_quarry_wall",
+        "rotated_uv": false,
+        "tiles": [
+          1,
+          1
+        ],
+        "vertex_count": 4,
+        "vertex_start": 36
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 768,
+          "width": 512,
+          "x": 0,
+          "y": 768
+        },
+        "atlas_uv_rect": [
+          0.00016276042,
+          0.5003255,
+          0.1665039,
+          0.9996745
+        ],
+        "face": "block_b.top",
+        "index_count": 6,
+        "index_start": 60,
+        "region_id": "trim_bottom_gravel_ground_01",
+        "rotated_uv": true,
+        "tiles": [
+          1,
+          1
+        ],
+        "vertex_count": 4,
+        "vertex_start": 40
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 384,
+          "width": 1536,
+          "x": 1536,
+          "y": 0
+        },
+        "atlas_uv_rect": [
+          0.5001628,
+          0.00032552084,
+          0.9998372,
+          0.24967448
+        ],
+        "face": "block_b.bottom",
+        "index_count": 6,
+        "index_start": 66,
+        "region_id": "trim_top_white_stucco",
+        "rotated_uv": false,
+        "tiles": [
+          1,
+          1
+        ],
+        "vertex_count": 4,
+        "vertex_start": 44
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 384,
+          "width": 768,
+          "x": 768,
+          "y": 384
+        },
+        "atlas_uv_rect": [
+          0.25016275,
+          0.25032553,
+          0.49983725,
+          0.49967447
+        ],
+        "face": "block_b.right",
+        "index_count": 6,
+        "index_start": 72,
+        "region_id": "trim_mid_large_sandstone_blocks",
+        "rotated_uv": false,
+        "tiles": [
+          1,
+          1
+        ],
+        "vertex_count": 4,
+        "vertex_start": 48
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 384,
+          "width": 768,
+          "x": 1536,
+          "y": 384
+        },
+        "atlas_uv_rect": [
+          0.5001628,
+          0.25032553,
+          0.7498372,
+          0.49967447
+        ],
+        "face": "block_b.left",
+        "index_count": 6,
+        "index_start": 78,
+        "region_id": "trim_mid_old_stone_wall",
+        "rotated_uv": false,
+        "tiles": [
+          1,
+          1
+        ],
+        "vertex_count": 4,
+        "vertex_start": 52
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 384,
+          "width": 768,
+          "x": 2304,
+          "y": 384
+        },
+        "atlas_uv_rect": [
+          0.7501628,
+          0.25032553,
+          0.9998372,
+          0.49967447
+        ],
+        "face": "block_c.front",
+        "index_count": 6,
+        "index_start": 84,
+        "region_id": "trim_mid_sandstone_blocks_04",
+        "rotated_uv": false,
+        "tiles": [
+          1,
+          1
+        ],
+        "vertex_count": 4,
+        "vertex_start": 56
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 768,
+          "width": 512,
+          "x": 2048,
+          "y": 768
+        },
+        "atlas_uv_rect": [
+          0.6668294,
+          0.5003255,
+          0.8331706,
+          0.9996745
+        ],
+        "face": "block_c.back",
+        "index_count": 6,
+        "index_start": 90,
+        "region_id": "trim_bottom_worn_cracked_plaster",
+        "rotated_uv": false,
+        "tiles": [
+          1,
+          1
+        ],
+        "vertex_count": 4,
+        "vertex_start": 60
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 768,
+          "width": 512,
+          "x": 1024,
+          "y": 768
+        },
+        "atlas_uv_rect": [
+          0.3334961,
+          0.5003255,
+          0.49983725,
+          0.9996745
+        ],
+        "face": "block_c.top",
+        "index_count": 6,
+        "index_start": 96,
+        "region_id": "trim_bottom_rock_face",
+        "rotated_uv": true,
+        "tiles": [
+          1,
+          1
+        ],
+        "vertex_count": 4,
+        "vertex_start": 64
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 384,
+          "width": 1536,
+          "x": 0,
+          "y": 0
+        },
+        "atlas_uv_rect": [
+          0.00016276042,
+          0.00032552084,
+          0.49983725,
+          0.24967448
+        ],
+        "face": "block_c.bottom",
+        "index_count": 6,
+        "index_start": 102,
+        "region_id": "trim_top_red_plaster_weathered",
+        "rotated_uv": false,
+        "tiles": [
+          1,
+          1
+        ],
+        "vertex_count": 4,
+        "vertex_start": 68
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 384,
+          "width": 768,
+          "x": 0,
+          "y": 384
+        },
+        "atlas_uv_rect": [
+          0.00016276042,
+          0.25032553,
+          0.24983723,
+          0.49967447
+        ],
+        "face": "block_c.right",
+        "index_count": 6,
+        "index_start": 108,
+        "region_id": "trim_mid_medieval_blocks_05",
+        "rotated_uv": false,
+        "tiles": [
+          1,
+          1
+        ],
+        "vertex_count": 4,
+        "vertex_start": 72
+      },
+      {
+        "atlas_pixel_rect": {
+          "height": 384,
+          "width": 768,
+          "x": 768,
+          "y": 384
+        },
+        "atlas_uv_rect": [
+          0.25016275,
+          0.25032553,
+          0.49983725,
+          0.49967447
+        ],
+        "face": "block_c.left",
+        "index_count": 6,
+        "index_start": 114,
+        "region_id": "trim_mid_large_sandstone_blocks",
+        "rotated_uv": false,
+        "tiles": [
+          1,
+          1
+        ],
+        "vertex_count": 4,
+        "vertex_start": 76
+      }
+    ],
+    "face_count": 18,
+    "triangle_count": 40,
+    "uv_policy": "explicit per-face atlas UVs: half-texel centre inset into the named region; each grid tile maps one full region; rotated_uv swaps the region U/V axes on that face; tile counts from region physical_rect; no UV crosses into another region",
+    "uv_sampler": "U=Repeat, V=ClampToEdge (all 12 spec regions have wrap_u=true, wrap_v=false), linear filtering, single-level atlas (no mip chain)",
+    "vertex_count": 80
+  },
+  "kind": "real_unified_renderer_mesh_atlas_uv_and_ao_capture",
+  "limitations": [
+    "One three-step block mesh in the real unified renderer; not a full scene, terrain, character or production asset.",
+    "Atlas level-0 only (no mip chain uploaded), packed atlas still has zero gutter; UVs are texel-centre inset so this proof does not make the packed atlas safe for cross-region bilinear/mip sampling.",
+    "No POM/parallax, anisotropic filtering, compressed textures, shadow map, GI probes with non-zero data, streaming or performance claim.",
+    "AO is a local height AO from the fixture and only attenuates indirect/ambient terms; it is not visibility/AO from scene geometry, and shadows are off.",
+    "The AO pair raises only the ambient energy (6x) so the 8-bit capture can show attenuation; the flat/full pair uses the v1 proof config unchanged.",
+    "UV tile counts round face size / region physical size; faces can stretch relative to authored texel density. No texel-density or UV-unwrap quality claim.",
+    "No comparison to external AAA references."
+  ],
+  "materials": {
+    "ao_off": "same full material on the raised-ambient config, no ambient_occlusion map",
+    "ao_on": "same full material + ImportedPbrTextures.ambient_occlusion from ao.png (linear R; RGBA8Unorm)",
+    "ao_use": "AO multiplies indirect lighting only: UNIFIED_PROBE_GI_WGSL ao_surface (base ambient + GI probes + reflection IBL, diffuse and specular). Direct directional light is not attenuated.",
+    "flat": "ImportedPbrTextures albedo only (packed 3072x1536 atlas)",
+    "full": "ImportedPbrTextures albedo + tangent normal + roughness (G) from the packed atlas"
+  },
+  "schema": "foreplay.matsynth_trim_engine_mesh_proof",
+  "schema_version": 1,
+  "views": [
+    {
+      "ao_off_frame_used_hardware_gpu": true,
+      "ao_off_vs_on_changed_fraction_of_mesh_pixels": 0.6582798119578892,
+      "ao_off_vs_on_changed_pixels": 129246,
+      "ao_off_vs_on_max_abs_rgb_u8": 49,
+      "ao_off_vs_on_mean_abs_rgb_u8": 0.4333241780598958,
+      "ao_on_frame_used_hardware_gpu": true,
+      "ao_pixels_brighter_with_ao": 0,
+      "artifacts": [
+        {
+          "bytes": 328247,
+          "file": "mesh_flat_front_right.png",
+          "height": 768,
+          "role": "mesh_flat_albedo_only",
+          "sha256": "6636e09ccb22743750573c96e558a14e58da6ea42cca753426c3ebf2a8a27cb3",
+          "width": 1024
+        },
+        {
+          "bytes": 478091,
+          "file": "mesh_full_front_right.png",
+          "height": 768,
+          "role": "mesh_full_albedo_normal_roughness",
+          "sha256": "22a70223394d1813699e646fde18beeb15b0b2208705916e80fc8b6eaf34b90e",
+          "width": 1024
+        },
+        {
+          "bytes": 712146,
+          "file": "mesh_comparison_front_right.png",
+          "height": 768,
+          "role": "mesh_flat_vs_full_comparison",
+          "sha256": "ec871deac1bd8ac8cc950c4554021e85eb5db363eebf744fdd9f6b4944f71720",
+          "width": 2052
+        },
+        {
+          "bytes": 444551,
+          "file": "mesh_ao_off_front_right.png",
+          "height": 768,
+          "role": "mesh_full_ao_off_boosted_ambient",
+          "sha256": "a01a551acc4d1af146c3f3481baf1123ce9652657d75d752e6974eb7962553f8",
+          "width": 1024
+        },
+        {
+          "bytes": 459264,
+          "file": "mesh_ao_on_front_right.png",
+          "height": 768,
+          "role": "mesh_full_ao_on_boosted_ambient",
+          "sha256": "3b3aa231e1abda976391e1a25eadd4c4a9b5618f714286cc78613488d39d82e7",
+          "width": 1024
+        },
+        {
+          "bytes": 801745,
+          "file": "mesh_ao_comparison_front_right.png",
+          "height": 768,
+          "role": "mesh_ao_off_vs_on_comparison",
+          "sha256": "1ad5310c8822a655717860b8f4c728eea0788c22425e270fb1d84fbf808a51e0",
+          "width": 2052
+        },
+        {
+          "bytes": 362239,
+          "file": "mesh_ao_diff_front_right.png",
+          "height": 768,
+          "role": "mesh_ao_diff_x8",
+          "sha256": "d13ea8ee56b55d3496e1f690689c6b28876a78703b55d1506123e99124e4a221",
+          "width": 1024
+        },
+        {
+          "bytes": 49752,
+          "file": "mesh_depth_front_right.png",
+          "height": 768,
+          "role": "mesh_depth_ndc_visualisation",
+          "sha256": "65150239a65f5ec5fe0c79088cf9b0a1e7b69058a19b646676c093bcf7bcf478",
+          "width": 1024
+        }
+      ],
+      "camera": {
+        "aspect": 1.3333334,
+        "far": 1000.0,
+        "fov_y_degrees": 30.0,
+        "near": 0.1,
+        "position": [
+          2.2308054,
+          2.7183576,
+          3.868044
+        ],
+        "target": [
+          0.0,
+          0.75,
+          0.325
+        ]
+      },
+      "depth": {
+        "covered_fraction": 0.24965794881184897,
+        "covered_pixels": 196339,
+        "depth_span_ndc": 0.005529225,
+        "encoding": "depth_ndc from the full frame; png u8: background(depth>=0.99999)=0, covered=40..255 with nearest=255",
+        "linear_depth_span_m": 1.0899096,
+        "linearize": "near*far / (far - ndc*(far-near)), camera near=0.1 far=1000.0",
+        "max_depth_ndc": 0.98017085,
+        "max_linear_depth_m": 5.0182858,
+        "mean_depth_ndc": 0.9774243,
+        "mean_linear_depth_m": 4.4186687,
+        "min_depth_ndc": 0.9746416,
+        "min_linear_depth_m": 3.9283762,
+        "std_depth_ndc": 0.0009840378,
+        "std_linear_depth_m": 0.18959911
+      },
+      "flat_frame_used_hardware_gpu": true,
+      "flat_vs_full_changed_fraction": 0.22036616007486978,
+      "flat_vs_full_changed_pixels": 173303,
+      "flat_vs_full_max_abs_rgb_u8": 108,
+      "flat_vs_full_mean_abs_rgb_u8": 2.4408501519097223,
+      "full_frame_used_hardware_gpu": true,
+      "mesh_fill_fraction": 0.24965794881184897,
+      "render_px": [
+        1024,
+        768
+      ],
+      "total_pixels": 786432,
+      "view_id": "front_right"
+    },
+    {
+      "ao_off_frame_used_hardware_gpu": true,
+      "ao_off_vs_on_changed_fraction_of_mesh_pixels": 0.6618451234997748,
+      "ao_off_vs_on_changed_pixels": 129261,
+      "ao_off_vs_on_max_abs_rgb_u8": 49,
+      "ao_off_vs_on_mean_abs_rgb_u8": 0.3527242872450087,
+      "ao_on_frame_used_hardware_gpu": true,
+      "ao_pixels_brighter_with_ao": 0,
+      "artifacts": [
+        {
+          "bytes": 349163,
+          "file": "mesh_flat_left_high.png",
+          "height": 768,
+          "role": "mesh_flat_albedo_only",
+          "sha256": "27b87d4922a1f7f58c30310d40c467daa3472f9f5b8db778fd78eb44183fa608",
+          "width": 1024
+        },
+        {
+          "bytes": 526260,
+          "file": "mesh_full_left_high.png",
+          "height": 768,
+          "role": "mesh_full_albedo_normal_roughness",
+          "sha256": "5e745c6c436791e1cbefc0a3432927ca2e516cf25c9a9460f4bb5a0ccd6b4f03",
+          "width": 1024
+        },
+        {
+          "bytes": 781287,
+          "file": "mesh_comparison_left_high.png",
+          "height": 768,
+          "role": "mesh_flat_vs_full_comparison",
+          "sha256": "f0286e2ae80dd309e07e679d644111df94995f5e36dd3156a7cfd7d331c7dafb",
+          "width": 2052
+        },
+        {
+          "bytes": 481226,
+          "file": "mesh_ao_off_left_high.png",
+          "height": 768,
+          "role": "mesh_full_ao_off_boosted_ambient",
+          "sha256": "0fd8e87472e524a6be51b7b32e73d054ae8c38e452d5f3a245b844544a5c59b8",
+          "width": 1024
+        },
+        {
+          "bytes": 490098,
+          "file": "mesh_ao_on_left_high.png",
+          "height": 768,
+          "role": "mesh_full_ao_on_boosted_ambient",
+          "sha256": "c77e10bdc1fdc4f844c6ff2df46ebef831e0524dbb1138ac87c88df84bea7821",
+          "width": 1024
+        },
+        {
+          "bytes": 870056,
+          "file": "mesh_ao_comparison_left_high.png",
+          "height": 768,
+          "role": "mesh_ao_off_vs_on_comparison",
+          "sha256": "70430120778c633908b9a1168c04c531965a575005d62bd246ebf973a68a5ef0",
+          "width": 2052
+        },
+        {
+          "bytes": 366168,
+          "file": "mesh_ao_diff_left_high.png",
+          "height": 768,
+          "role": "mesh_ao_diff_x8",
+          "sha256": "7bb77e922001ee6fdf988b02ac5986986a81316af10da6132a5d1e68cca8d390",
+          "width": 1024
+        },
+        {
+          "bytes": 46685,
+          "file": "mesh_depth_left_high.png",
+          "height": 768,
+          "role": "mesh_depth_ndc_visualisation",
+          "sha256": "0459391fcf2a3ce25fe0ec5457d5fdbf99ad9be745119e638df7fe971a2e5f0e",
+          "width": 1024
+        }
+      ],
+      "camera": {
+        "aspect": 1.3333334,
+        "far": 1000.0,
+        "fov_y_degrees": 30.0,
+        "near": 0.1,
+        "position": [
+          -2.3819554,
+          3.7274442,
+          2.945151
+        ],
+        "target": [
+          0.0,
+          0.75,
+          0.325
+        ]
+      },
+      "depth": {
+        "covered_fraction": 0.24834187825520834,
+        "covered_pixels": 195304,
+        "depth_span_ndc": 0.0045959353,
+        "encoding": "depth_ndc from the full frame; png u8: background(depth>=0.99999)=0, covered=40..255 with nearest=255",
+        "linear_depth_span_m": 0.9470725,
+        "linearize": "near*far / (far - ndc*(far-near)), camera near=0.1 far=1000.0",
+        "max_depth_ndc": 0.98024833,
+        "max_linear_depth_m": 5.037867,
+        "mean_depth_ndc": 0.97763586,
+        "mean_linear_depth_m": 4.458505,
+        "min_depth_ndc": 0.9756524,
+        "min_linear_depth_m": 4.0907946,
+        "std_depth_ndc": 0.00085429073,
+        "std_linear_depth_m": 0.17174685
+      },
+      "flat_frame_used_hardware_gpu": true,
+      "flat_vs_full_changed_fraction": 0.23790486653645834,
+      "flat_vs_full_changed_pixels": 187096,
+      "flat_vs_full_max_abs_rgb_u8": 109,
+      "flat_vs_full_mean_abs_rgb_u8": 2.9617407057020397,
+      "full_frame_used_hardware_gpu": true,
+      "mesh_fill_fraction": 0.24834187825520834,
+      "render_px": [
+        1024,
+        768
+      ],
+      "total_pixels": 786432,
+      "view_id": "left_high"
+    }
+  ],
+  "wave": "Wave B R5"
+}

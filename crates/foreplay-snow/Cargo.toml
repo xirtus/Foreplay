@@ -1,0 +1,41 @@
+[package]
+name = "foreplay-snow"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Snow you can dig, pack, throw and build with: density heightfield, MLS-MPM flow, breaking lumps and sparse built volumes under one mass ledger"
+
+[features]
+default = ["parallel"]
+# Share the work over all cores. The result is the same with one core or many.
+parallel = ["dep:rayon"]
+# Draw it with wgpu.
+render = ["dep:wgpu", "dep:bytemuck", "dep:bevy_math", "dep:glam"]
+# Hands, snowballs, a walker and the forest clearing.
+play = ["render", "dep:foreplay-gameplay"]
+# The window: `cargo run --release -p foreplay-snow --features app --bin snowfield`
+app = ["play", "parallel", "dep:winit", "dep:pollster", "dep:image"]
+
+[[bin]]
+name = "snowfield"
+required-features = ["app"]
+
+[dependencies]
+libm = "0.2.16"
+rayon = { version = "1.12", optional = true }
+bevy_math = { workspace = true, optional = true }
+# bevy_math re-exports these types but not the switch that lets them go to the graphics card as bytes
+glam = { version = "0.33", default-features = false, features = ["bytemuck"], optional = true }
+bytemuck = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+foreplay-gameplay = { path = "../foreplay-gameplay", optional = true }
+winit = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in", "msl-out"] }
+
+[lints]
+workspace = true

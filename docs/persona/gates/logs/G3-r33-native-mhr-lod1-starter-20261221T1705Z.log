@@ -1,0 +1,13 @@
+RUN G3-r33-native-mhr-lod1-starter-20261221T1705Z
+START 2026-12-21T17:04:47Z
+CMD FOREPLAY_PERSONA_MHR_STARTER=... cargo test --locked -q -p super-persona --test g3_native_mhr_lod1_starter -- --nocapture
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.99s
+
+real 3.16
+user 0.67
+sys 0.20
+EXIT 0
+END 2026-12-21T17:04:50Z

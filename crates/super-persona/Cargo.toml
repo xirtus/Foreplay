@@ -1,0 +1,29 @@
+[package]
+name = "super-persona"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Super Persona: typed project/CLI foundation over foreplay-persona's clean-room DNA 2.8 and reference-character package stack"
+default-run = "super-persona"
+
+[features]
+provider-http = ["dep:base64", "dep:image", "dep:tempfile", "dep:ureq"]
+provider-http-test-support = ["provider-http"]
+
+[dependencies]
+foreplay-assets = { path = "../foreplay-assets" }
+foreplay-persona = { path = "../foreplay-persona" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+thiserror = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+base64 = { version = "0.22", optional = true }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"], optional = true }
+tempfile = { version = "3", optional = true }
+ureq = { version = "3.6", default-features = false, features = ["rustls"], optional = true }
+
+[lints]
+workspace = true

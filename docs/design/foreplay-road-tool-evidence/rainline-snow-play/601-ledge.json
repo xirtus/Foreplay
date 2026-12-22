@@ -1,0 +1,100 @@
+{
+  "adapter": null,
+  "cold_pixels_match": null,
+  "cold_state": "exact",
+  "drive_end_station_m": 5.233582,
+  "drive_tick_cpu": {
+    "max_us": 45683,
+    "median_us": 2218,
+    "p95_us": 5490,
+    "samples": 1210
+  },
+  "first_fracture_drive_tick": 244,
+  "fixture_xz_m": [
+    26.13067,
+    32.509598
+  ],
+  "fps": 24,
+  "frame_count": 0,
+  "furthest_station_m": 5.6630163,
+  "initial": {
+    "active": 0,
+    "active_mass_kg": 0.0,
+    "attached_mass_kg": 41.70882374999999,
+    "attached_voxels": 1387,
+    "crumbs": 0,
+    "detached_voxels": 0,
+    "first_fracture_tick": null,
+    "initial_mass_kg": 41.70882374999999,
+    "initial_voxels": 1387,
+    "mode": null,
+    "peak_active": 0,
+    "residual_kg": 0.0,
+    "settled": 0,
+    "settled_mass_kg": 0.0,
+    "slabs": 0,
+    "topology_rebuilds": 1,
+    "trigger_offset_m": null
+  },
+  "initial_height_m": 4.8507495,
+  "ledge_camera": {
+    "eye_m": [
+      23.23702,
+      5.5691495,
+      31.565252
+    ],
+    "fov_deg": 53.0,
+    "target_m": [
+      26.13067,
+      4.8991494,
+      32.509598
+    ]
+  },
+  "ledge_mesh_upload_cpu": null,
+  "max_draw_triangles": 3364,
+  "passed_ledge": false,
+  "protected_road_stations": 144,
+  "rake_camera": {
+    "eye_m": [
+      26.6384,
+      5.0352983,
+      31.943567
+    ],
+    "fov_deg": 53.0,
+    "target_m": [
+      27.757591,
+      4.755298,
+      33.415417
+    ]
+  },
+  "resolution_px": [
+    960,
+    600
+  ],
+  "road_support_delta_m": 0.0,
+  "settled": {
+    "active": 0,
+    "active_mass_kg": 0.0,
+    "attached_mass_kg": 40.295474999999996,
+    "attached_voxels": 1340,
+    "crumbs": 3,
+    "detached_voxels": 47,
+    "first_fracture_tick": 244,
+    "initial_mass_kg": 41.70882374999999,
+    "initial_voxels": 1387,
+    "mode": "edge_peel",
+    "peak_active": 4,
+    "residual_kg": 0.0,
+    "settled": 4,
+    "settled_mass_kg": 1.41334875,
+    "slabs": 1,
+    "topology_rebuilds": 2,
+    "trigger_offset_m": [
+      -0.65,
+      -0.024838775
+    ]
+  },
+  "settled_height_m": 4.8507495,
+  "total_ticks": 1360,
+  "warm_frame_completion": null
+}

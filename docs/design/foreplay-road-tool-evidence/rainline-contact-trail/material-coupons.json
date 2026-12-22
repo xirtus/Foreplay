@@ -1,0 +1,71 @@
+[
+  {
+    "boot_depth_mm": 25.949999,
+    "boot_landing_depth_mm": 15.999999,
+    "evaporated_water_l": 15.711039297661786,
+    "inferred_unoriented_skid_axis": [
+      0.6000326,
+      0.7999755
+    ],
+    "material": "Snow",
+    "one_texel_shift_reused": 65280,
+    "one_texel_shift_sampled": 256,
+    "overlapping_support_clean": true,
+    "return_matches_original": true,
+    "rewet_depth_mm": 7.0,
+    "rewet_grip_multiplier": 0.86983955,
+    "skid_axis_anisotropy": 0.99845463,
+    "skid_axis_error_deg": 0.0023359247,
+    "slide_depth_mm": 17.699999,
+    "tire_depth_mm": 47.0,
+    "tire_grip_multiplier": 0.93983954,
+    "window_resolution": 256,
+    "window_span_m": 20.0
+  },
+  {
+    "boot_depth_mm": 7.25,
+    "boot_landing_depth_mm": 4.65,
+    "evaporated_water_l": 11.526079484744079,
+    "inferred_unoriented_skid_axis": [
+      0.6000326,
+      0.7999755
+    ],
+    "material": "Sand",
+    "one_texel_shift_reused": 65280,
+    "one_texel_shift_sampled": 256,
+    "overlapping_support_clean": true,
+    "return_matches_original": true,
+    "rewet_depth_mm": 7.0,
+    "rewet_grip_multiplier": 0.93747145,
+    "skid_axis_anisotropy": 0.99845463,
+    "skid_axis_error_deg": 0.0023359247,
+    "slide_depth_mm": 6.2000003,
+    "tire_depth_mm": 18.6,
+    "tire_grip_multiplier": 0.9947442,
+    "window_resolution": 256,
+    "window_span_m": 20.0
+  },
+  {
+    "boot_depth_mm": 4.8,
+    "boot_landing_depth_mm": 3.1,
+    "evaporated_water_l": 8.765119608168606,
+    "inferred_unoriented_skid_axis": [
+      0.6000326,
+      0.7999755
+    ],
+    "material": "Mud",
+    "one_texel_shift_reused": 65280,
+    "one_texel_shift_sampled": 256,
+    "overlapping_support_clean": true,
+    "return_matches_original": true,
+    "rewet_depth_mm": 7.0,
+    "rewet_grip_multiplier": 0.7864739,
+    "skid_axis_anisotropy": 0.99845463,
+    "skid_axis_error_deg": 0.0023359247,
+    "slide_depth_mm": 4.3,
+    "tire_depth_mm": 13.0,
+    "tire_grip_multiplier": 0.8882921,
+    "window_resolution": 256,
+    "window_span_m": 20.0
+  }
+]

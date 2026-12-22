@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fernbank TerrainForge live brush review</title>
+  <style>
+    :root { color-scheme: dark; --paper:#151c1b; --panel:#202a27; --line:#3a4942; --ink:#f1eee2; --muted:#babfaf; --accent:#c8d899; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--paper); color:var(--ink); font:1rem/1.58 system-ui,sans-serif; }
+    main { width:min(1280px,calc(100% - 2.5rem)); margin:auto; padding:3rem 0 4rem; }
+    header { max-width:78ch; }
+    h1,h2 { font-family:Georgia,serif; line-height:1.05; font-weight:500; }
+    h1 { font-size:clamp(2.4rem,6vw,5.2rem); margin:0 0 1.15rem; letter-spacing:-.045em; }
+    h2 { margin:0 0 .9rem; font-size:clamp(1.8rem,4vw,2.7rem); }
+    p { margin:.6rem 0 1rem; max-width:74ch; }
+    header > p:first-of-type { color:var(--muted); font-size:1.15rem; }
+    section { border-top:1px solid var(--line); margin:2rem 0; padding-top:1.65rem; }
+    figure { margin:0; }
+    .pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; margin:1.2rem 0; }
+    figure img { display:block; width:100%; height:auto; background:var(--panel); border:1px solid var(--line); }
+    figcaption { color:var(--muted); margin:.55rem 0 0; }
+    figcaption strong { color:var(--ink); }
+    a { color:var(--accent); text-underline-offset:.18em; }
+    a:focus-visible { outline:2px solid var(--accent); outline-offset:.25rem; }
+    .links { display:flex; flex-wrap:wrap; gap:.45rem 1.3rem; }
+    table { border-collapse:collapse; text-align:left; width:100%; max-width:100%; font-variant-numeric:tabular-nums; }
+    th,td { padding:.6rem .75rem; border-bottom:1px solid var(--line); vertical-align:top; }
+    thead th { color:var(--muted); }
+    pre { padding:1rem; margin:.8rem 0; background:var(--panel); border:1px solid var(--line); white-space:pre-wrap; overflow-wrap:anywhere; }
+    code { font-size:.9em; }
+    @media(max-width:700px) { main { width:calc(100% - 1.4rem); padding-top:1.75rem; } .pair { grid-template-columns:1fr; } th,td { padding:.45rem .3rem; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Fernbank TerrainForge live brush</h1>
+    <p>A sculpted bank, an identical storm replay after each accepted edit, and vegetation that updates only where its ground support can change. The same accepted Causeway mesh carries traffic throughout the comparison.</p>
+    <p class="links"><a href="#hillside">Hillside and understory</a><a href="#comparison">Brush before and after</a><a href="#runoff">Runoff and support</a><a href="#authoring">Run the fixture</a><a href="../ports/convergence/environment-megawave.md">Environment megawave</a><a href="https://github.com/xirtus/Foreplay/pull/4">Fernbank showcase PR</a></p>
+  </header>
+
+  <section aria-labelledby="hillside">
+    <h2 id="hillside">Hillside and understory</h2>
+    <p>The riverbank groundcover grows in connected stands, with fern colonies and clustered wildflowers in the openings. A narrow Causeway dirt track bends through these stands and climbs the east slope. Staggered rock beds, gullies and talus break up the escarpment face.</p>
+    <div class="pair">
+      <figure><a href="fernbank-terrainforge-evidence/detail-before.png"><img src="fernbank-terrainforge-evidence/detail-before.png" alt="Original fixed riverbank view with small scattered grass tufts"></a><figcaption><strong>Original</strong> · Scattered tufts on the riverbank</figcaption></figure>
+      <figure><a href="fernbank-terrainforge-evidence/habitat/detail.png"><img src="fernbank-terrainforge-evidence/habitat/detail.png" alt="Same Fernbank riverbank camera with denser meadow stands and taller understory"></a><figcaption><strong>Updated</strong> · Same camera with connected meadow cover and taller plants</figcaption></figure>
+      <figure><a href="fernbank-terrainforge-evidence/habitat/singletrack.png"><img src="fernbank-terrainforge-evidence/habitat/singletrack.png" alt="Dirt singletrack across the east slope between meadow patches"></a><figcaption><strong>Singletrack</strong> · Narrow dirt tread with soft verges, shallow rollers and banked bends</figcaption></figure>
+      <figure><a href="fernbank-terrainforge-evidence/habitat/escarpment.png"><img src="fernbank-terrainforge-evidence/habitat/escarpment.png" alt="East escarpment with irregular cliff shelves and gullies"></a><figcaption><strong>Escarpment</strong> · Staggered shelves and gullies above the foothill tread</figcaption></figure>
+    </div>
+    <p>Both repeat brush edits preserved all 3,326 surveyed support samples. The denser meadow uploaded 25,728 and 11,392 grass buffer bytes for the carve and rise respectively. <a href="fernbank-terrainforge-evidence/habitat/live-terrain-receipt.json">Updated native replay receipt</a></p>
+  </section>
+
+  <section aria-labelledby="comparison">
+    <h2 id="comparison">A coastal bank with two brush edits</h2>
+    <p>The original live-brush demonstration below uses a fixed camera, light and coastal weathering seed across each pair. The first stroke carves the bank. The second adds a low rise on the neighboring slope.</p>
+    <div class="pair">
+      <figure><a href="fernbank-terrainforge-evidence/bank-before.png"><img src="fernbank-terrainforge-evidence/bank-before.png" alt="Fernbank coastal bank from the fixed wide camera before both TerrainForge strokes"></a><figcaption><strong>Before</strong> · Accepted coastal survey and weathering</figcaption></figure>
+      <figure><a href="fernbank-terrainforge-evidence/bank-after.png"><img src="fernbank-terrainforge-evidence/bank-after.png" alt="Same wide Fernbank coastal bank camera after the carve and rise"></a><figcaption><strong>After</strong> · Accepted carve and rise</figcaption></figure>
+      <figure><a href="fernbank-terrainforge-evidence/detail-before.png"><img src="fernbank-terrainforge-evidence/detail-before.png" alt="Ground level Fernbank bank with original vegetation placement"></a><figcaption><strong>Before</strong> · Ground-level view</figcaption></figure>
+      <figure><a href="fernbank-terrainforge-evidence/detail-after.png"><img src="fernbank-terrainforge-evidence/detail-after.png" alt="Same ground level view with edited terrain and reseated vegetation"></a><figcaption><strong>After</strong> · Ground-level view</figcaption></figure>
+    </div>
+    <figure><a href="fernbank-terrainforge-evidence/height-delta.png"><img src="fernbank-terrainforge-evidence/height-delta.png" alt="Signed height changes on the edited Fernbank patch, with blue for cuts and amber for raised ground"></a><figcaption>Blue marks ground lowered by the two edits. Amber marks raised ground. The map samples the accepted terrain grid.</figcaption></figure>
+  </section>
+
+  <section aria-labelledby="runoff">
+    <h2 id="runoff">Runoff and protected support</h2>
+    <p>Neptune applies the same tagged rainfall to the pre-edit and accepted surfaces. Peak depth maps show where the water traveled during the replay. Volumes and named receivers come from the simulator ledger. The simulation covers a bounded patch around each stroke.</p>
+    <figure><a href="fernbank-terrainforge-evidence/runoff-pair.png"><img src="fernbank-terrainforge-evidence/runoff-pair.png" alt="Two rows of peak runoff depths, each with the original terrain on the left and edited terrain on the right"></a><figcaption>Carve above, rise below. Each row shows before on the left and after on the right. Gold cells identify measured receivers.</figcaption></figure>
+    <table>
+      <thead><tr><th>Measurement</th><th>Carve</th><th>Rise</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Changed terrain samples</th><td>197</td><td>116</td></tr>
+        <tr><th scope="row">Peak height change</th><td>0.725 m</td><td>0.556 m</td></tr>
+        <tr><th scope="row">Bit-exact road and river support probes</th><td>3,326</td><td>3,326</td></tr>
+        <tr><th scope="row">Scheduled rainfall in both paired runs</th><td>1.648 m³</td><td>1.024 m³</td></tr>
+        <tr><th scope="row">Largest water mass balance error</th><td>1.67e-07 m³</td><td>7.05e-08 m³</td></tr>
+        <tr><th scope="row">Grass candidates reevaluated</th><td>363</td><td>232</td></tr>
+        <tr><th scope="row">Changed terrain vertices uploaded</th><td>256</td><td>169</td></tr>
+        <tr><th scope="row">Terrain buffer bytes uploaded</th><td>12,288 B</td><td>8,112 B</td></tr>
+        <tr><th scope="row">Grass buffer bytes uploaded</th><td>6,720 B</td><td>3,968 B</td></tr>
+        <tr><th scope="row">Brush cook / paired runoff</th><td>256 / 250 ms</td><td>224 / 152 ms</td></tr>
+        <tr><th scope="row">Off-thread mesh and flora preparation</th><td>100.2 ms</td><td>50.2 ms</td></tr>
+        <tr><th scope="row">Display install and upload submission</th><td>7.39 ms</td><td>2.00 ms</td></tr>
+      </tbody>
+    </table>
+    <p>Captured on Apple M5 Metal at 1280 × 720. The heightfield contained 27,531 samples at 1.5 m spacing. The runoff images share a peak-depth scale of 11.2 cm. These are diagnostic build timings from two edits.</p>
+    <p>Neither bank stroke reached a measured river receiver during the 27 s comparison. The separate receiving-reach test measured 24.055 m³ before and 24.031 m³ after its terrain change, with 588 river-bed samples preserved bit for bit. The plant fixture also checks exact undo and a reseated solid plant.</p>
+    <p class="links"><a href="fernbank-terrainforge-evidence/live-terrain-receipt.json">Detailed terrain, vegetation and runoff receipt</a><a href="fernbank-terrainforge-evidence/fernbank-before.fscn">Source scene</a><a href="fernbank-terrainforge-evidence/fernbank-after.fscn">Edited scene</a></p>
+  </section>
+
+  <section aria-labelledby="authoring">
+    <h2 id="authoring">Author the same edit</h2>
+    <p>Start Fernbank with a shared survey file. Open that file in Foreplay, select the terrain node in Polyamour’s Model workspace, and open the TerrainForge brush. Paint on the terrain map or enable painting in the 3D view. Inspect the accepted preview and publish it to the shared file. Fernbank consumes ordered revisions and writes a runoff receipt for each accepted change, including published undo and redo. The queue currently supports one editor publishing to one live player.</p>
+    <pre><code>cargo run -p foreplay-player --bin fernbank_island -- --terrain-live /tmp/fernbank-brush.fscn
+
+cargo run -p foreplay-player --bin fernbank_island -- --terrain-live-review /tmp/fernbank-review --720p</code></pre>
+    <p>The native comparison covers the coastal bank on one workstation. The next shared comparison proposed for the Fernbank showcase is the surveyed bridge approach during a storm, with the same camera, wheel contacts and outfall ledger in each run. The <a href="../ports/convergence/environment-megawave.md">megawave plan</a> defines held-out sites, cross-engine footage, streamed-tile borders and performance budgets.</p>
+  </section>
+</main>
+</body>
+</html>

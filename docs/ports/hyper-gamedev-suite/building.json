@@ -1,0 +1,10 @@
+{
+  "distinct_meshes": 29,
+  "private_sha256": "ab9f6ec13a47e2bbf22975d4a6a30b5e8d5647a8f2974a8588b58e13a77fbf3a",
+  "property_sha256": "51ffec591f50f4a27cb5975e63e329435f6d5918b8767ff8efdbde83334d7599",
+  "rows": 32,
+  "schema": "foreplay.hyper_building/1",
+  "spline": 1,
+  "steep_surface": 2,
+  "with_resource_cost": 30
+}

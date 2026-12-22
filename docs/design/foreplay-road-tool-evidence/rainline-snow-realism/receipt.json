@@ -1,0 +1,225 @@
+{
+  "adapter": "Apple M5",
+  "backend": "Metal",
+  "bog_xz_m": [
+    32.339759826660156,
+    40.205055236816406
+  ],
+  "boot_cut_m": 0.025351427495479584,
+  "boot_penetration_m": 0.08919408917427063,
+  "climates": [
+    {
+      "frame": "ravine-summer.png",
+      "melt_delivered_to_neptune_kg": 0.0,
+      "neptune": {
+        "ice_water_equivalent_m3": 0.0,
+        "liquid_m3": 16.663572254754445,
+        "phase_balance_error_m3": 0.0,
+        "standing_ice_cells": 0
+      },
+      "pack_kg": 0.0,
+      "season": "summer",
+      "snow": {
+        "mean_snow_depth_m": 0.0,
+        "peak_snow_depth_m": 0.0,
+        "snow_texels": 0,
+        "texels": 65536
+      },
+      "weather": {
+        "drifted_kg": 0.0,
+        "evaporated_kg": 0.0,
+        "mass_after_kg": 0.0,
+        "mass_before_kg": 0.0,
+        "melt_kg": 0.0,
+        "rainfall_kg": 0.0,
+        "refrozen_kg": 0.0,
+        "runoff_kg": 0.0,
+        "snowfall_kg": 0.0
+      },
+      "weather_residual_kg": 0.0
+    },
+    {
+      "frame": "ravine-autumn.png",
+      "melt_delivered_to_neptune_kg": 0.0,
+      "neptune": {
+        "ice_water_equivalent_m3": 0.0,
+        "liquid_m3": 16.663572254754445,
+        "phase_balance_error_m3": 0.0,
+        "standing_ice_cells": 0
+      },
+      "pack_kg": 113.2766491289094,
+      "season": "autumn",
+      "snow": {
+        "mean_snow_depth_m": 0.0000359872143946002,
+        "peak_snow_depth_m": 0.0031490272376686335,
+        "snow_texels": 0,
+        "texels": 65536
+      },
+      "weather": {
+        "drifted_kg": 0.0,
+        "evaporated_kg": 0.0,
+        "mass_after_kg": 113.2766491289094,
+        "mass_before_kg": 0.0,
+        "melt_kg": 0.0,
+        "rainfall_kg": 0.0,
+        "refrozen_kg": 0.0,
+        "runoff_kg": 0.0,
+        "snowfall_kg": 113.2766491289094
+      },
+      "weather_residual_kg": 0.0
+    },
+    {
+      "frame": "ravine-winter.png",
+      "melt_delivered_to_neptune_kg": 0.0,
+      "neptune": {
+        "ice_water_equivalent_m3": 11.385999482288799,
+        "liquid_m3": 5.277572772465646,
+        "phase_balance_error_m3": 0.0,
+        "standing_ice_cells": 3449
+      },
+      "pack_kg": 276152.3662513939,
+      "season": "winter",
+      "snow": {
+        "mean_snow_depth_m": 0.12166329132068246,
+        "peak_snow_depth_m": 0.543502151966095,
+        "snow_texels": 62868,
+        "texels": 65536
+      },
+      "weather": {
+        "drifted_kg": 0.0,
+        "evaporated_kg": 0.0,
+        "mass_after_kg": 276152.3662513939,
+        "mass_before_kg": 113.2766491289094,
+        "melt_kg": 0.0,
+        "rainfall_kg": 0.0,
+        "refrozen_kg": 0.0,
+        "runoff_kg": 0.0,
+        "snowfall_kg": 276039.0895875406
+      },
+      "weather_residual_kg": 0.000014724384527653456
+    },
+    {
+      "frame": "ravine-spring.png",
+      "melt_delivered_to_neptune_kg": 30.0,
+      "neptune": {
+        "ice_water_equivalent_m3": 0.0,
+        "liquid_m3": 16.663572254754445,
+        "phase_balance_error_m3": 0.0,
+        "standing_ice_cells": 0
+      },
+      "pack_kg": 276122.3662502018,
+      "season": "spring",
+      "snow": {
+        "mean_snow_depth_m": 0.003706171835416112,
+        "peak_snow_depth_m": 0.0422094501554966,
+        "snow_texels": 16988,
+        "texels": 65536
+      },
+      "weather": {
+        "drifted_kg": 0.0,
+        "evaporated_kg": 0.0,
+        "mass_after_kg": 276122.3662502018,
+        "mass_before_kg": 276152.3662513939,
+        "melt_kg": 258848.33199719503,
+        "rainfall_kg": 0.0,
+        "refrozen_kg": 0.0,
+        "runoff_kg": 30.0,
+        "snowfall_kg": 0.0
+      },
+      "weather_residual_kg": -1.1920928955078125e-6
+    }
+  ],
+  "contact_field_spacing_m": 0.012500000186264515,
+  "contact_projection_cpu_us": {
+    "coarse": 14237,
+    "refined": 538303
+  },
+  "contact_refinement": {
+    "max_spacing_m": 0.012500762939453125,
+    "patch_triangles": 11136,
+    "source_triangles": 285152,
+    "submitted_triangles": 296318,
+    "transition_triangles": 1002
+  },
+  "ice_support": {
+    "capacity_n": 29568.111328125,
+    "carries_load": true,
+    "height_m": 4.795726299285889,
+    "normal": [
+      0.0019416764844208956,
+      0.9999977350234985,
+      -0.0009193399455398321
+    ],
+    "skate_friction": 0.024000000208616257,
+    "thickness_m": 0.28660425543785095
+  },
+  "resolution_px": [
+    1440,
+    900
+  ],
+  "river_ice_support": false,
+  "save_reopened_exact": true,
+  "snow_impact": {
+    "broken_bonds": 239,
+    "collision_fixture": "impact-terrain.json",
+    "connected_fragments": 3,
+    "first_impact_s": 0.5625,
+    "frames": [
+      {
+        "airborne_kg": 20.327999889850616,
+        "broken_bonds": 0,
+        "connected_fragments": 1,
+        "file": "snow-impact-airborne.png",
+        "horizontal_span_m": 0.7611740231513977,
+        "reconstruction_cpu_us": 61129,
+        "seconds": 0.40000003576278687,
+        "settled_kg": 0.0,
+        "triangles": 18634
+      },
+      {
+        "airborne_kg": 0.0,
+        "broken_bonds": 2,
+        "connected_fragments": 1,
+        "file": "snow-impact-contact.png",
+        "horizontal_span_m": 0.765936553478241,
+        "reconstruction_cpu_us": 82637,
+        "seconds": 0.5666667222976685,
+        "settled_kg": 0.0,
+        "triangles": 18824
+      },
+      {
+        "airborne_kg": 0.0,
+        "broken_bonds": 239,
+        "connected_fragments": 3,
+        "file": "snow-impact-fragments.png",
+        "horizontal_span_m": 1.0648282766342163,
+        "reconstruction_cpu_us": 41628,
+        "seconds": 0.7083333730697632,
+        "settled_kg": 0.0,
+        "triangles": 24319
+      },
+      {
+        "airborne_kg": 0.0,
+        "broken_bonds": 239,
+        "connected_fragments": 3,
+        "file": "snow-impact-settled.png",
+        "horizontal_span_m": 1.2022507190704346,
+        "reconstruction_cpu_us": 76394,
+        "seconds": 4.5,
+        "settled_kg": 20.327999889850616,
+        "triangles": 26667
+      }
+    ],
+    "initial_bonds": 743,
+    "largest_fragment_particles": 96,
+    "mass_kg": 20.327999889850616,
+    "mass_residual_kg": 0.0,
+    "particle_count": 168,
+    "peak_impact_speed_mps": 4.766953468322754,
+    "settled_kg": 20.327999889850616,
+    "simulation_mean_cpu_us_per_120hz_tick": 2632.511111111111
+  },
+  "snow_peak_tread_rim_m": 0.04699999839067459,
+  "winter_slide_stamps": 9,
+  "winter_steps": 5
+}

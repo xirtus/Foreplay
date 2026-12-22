@@ -1,0 +1,172 @@
+{
+  "schema_version": "1.0.0",
+  "simulation": {
+    "fixed_step_hz": 60.0,
+    "rollback_enabled": true
+  },
+  "feel_spec_overrides": {
+    "hero.Health": 100.0,
+    "hero.MaxHealth": 100.0,
+    "hero.Mana": 60.0,
+    "hero.MaxMana": 60.0,
+    "hero.Stamina": 100.0,
+    "hero.AttackPower": 12.0,
+    "hero.DefensePower": 6.0,
+    "hero.MoveSpeed": 6.5
+  },
+  "starter_abilities": [
+    {
+      "id": "light_slash",
+      "ability_level": 1,
+      "ability_tags": ["Ability.Melee.Light"],
+      "cooldown_ticks": 0,
+      "cooldown_tags": [],
+      "stamina_cost": 15.0,
+      "frame_data": {
+        "startup_ticks": 4,
+        "active_ticks": 4,
+        "recovery_ticks": 8,
+        "cancel_after_tick": 12,
+        "hitstop_ticks": 4
+      },
+      "event_triggers": [
+        [5, "Event.Montage.Shared.WeaponHit"]
+      ]
+    },
+    {
+      "id": "ground_pound",
+      "ability_level": 1,
+      "ability_tags": ["Ability.Skill.GroundPound"],
+      "cooldown_ticks": 180,
+      "cooldown_tags": ["Cooldown.Skill"],
+      "mana_cost": 20.0,
+      "frame_data": {
+        "startup_ticks": 8,
+        "active_ticks": 6,
+        "recovery_ticks": 14,
+        "cancel_after_tick": 22,
+        "hitstop_ticks": 6
+      },
+      "event_triggers": [
+        [10, "Event.Montage.Player.Combo.GroundPound"]
+      ],
+      "target_selector": {
+        "AreaOfEffect": { "radius": 4.0 }
+      },
+      "base_damage": 35.0
+    },
+    {
+      "id": "dodge_roll",
+      "ability_level": 1,
+      "ability_tags": ["Ability.Locomotion.Dodge"],
+      "cooldown_ticks": 20,
+      "cooldown_tags": [],
+      "stamina_cost": 25.0,
+      "frame_data": {
+        "startup_ticks": 2,
+        "active_ticks": 10,
+        "recovery_ticks": 6,
+        "iframe_window": [2, 12],
+        "cancel_after_tick": 14,
+        "hitstop_ticks": 0
+      }
+    }
+  ],
+  "starter_items": [
+    {
+      "id": "iron_ore",
+      "name": "Iron Ore",
+      "category": "Material",
+      "rarity": "Common",
+      "max_stack": 20,
+      "weight": 1.5
+    },
+    {
+      "id": "wood_hilt",
+      "name": "Oak Hilt",
+      "category": "Material",
+      "rarity": "Common",
+      "max_stack": 10,
+      "weight": 0.5
+    },
+    {
+      "id": "iron_sword",
+      "name": "Iron Longsword",
+      "category": "Weapon",
+      "rarity": "Rare",
+      "max_stack": 1,
+      "weight": 4.0,
+      "equip_slot": "MainHand",
+      "attack_power_bonus": 15.0,
+      "granted_ability": "light_slash"
+    },
+    {
+      "id": "health_potion",
+      "name": "Crimson Vial",
+      "category": "Consumable",
+      "rarity": "Uncommon",
+      "max_stack": 5,
+      "weight": 0.4,
+      "equip_slot": "Consumable1",
+      "heal_amount": 45.0
+    }
+  ],
+  "starter_recipes": [
+    {
+      "id": "craft_iron_sword",
+      "output_item_id": "iron_sword",
+      "output_quantity": 1,
+      "required_tags": ["Station.Forge"],
+      "ingredients": [
+        { "item_id": "iron_ore", "quantity": 3 },
+        { "item_id": "wood_hilt", "quantity": 1 }
+      ]
+    }
+  ],
+  "starter_quests": [
+    {
+      "id": "q_forge_blade",
+      "title": "Forge Your First Blade",
+      "prerequisites": [],
+      "objectives": [
+        {
+          "id": "gather_ore",
+          "description": "Gather 3 Iron Ore",
+          "required_count": 3
+        }
+      ],
+      "reward": {
+        "xp": 150,
+        "gold": 50,
+        "items": [{ "item_id": "health_potion", "quantity": 2 }]
+      }
+    },
+    {
+      "id": "q_slay_warden",
+      "title": "Slay the Crypt Warden",
+      "prerequisites": ["q_forge_blade"],
+      "objectives": [
+        {
+          "id": "defeat_warden",
+          "description": "Defeat the Crypt Warden",
+          "required_count": 1
+        }
+      ],
+      "reward": {
+        "xp": 500,
+        "gold": 250,
+        "grant_tags": ["Title.CryptSlayer"]
+      }
+    }
+  ],
+  "loot_tables": [
+    {
+      "id": "crypt_chest",
+      "entries": [
+        { "item_id": "iron_ore", "min_quantity": 1, "max_quantity": 3, "weight": 60 },
+        { "item_id": "health_potion", "min_quantity": 1, "max_quantity": 2, "weight": 30 },
+        { "item_id": "iron_sword", "min_quantity": 1, "max_quantity": 1, "weight": 10 }
+      ]
+    }
+  ]
+}

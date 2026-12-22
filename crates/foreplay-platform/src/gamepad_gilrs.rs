@@ -1,11 +1,17 @@
-//! Hardware gamepad polling hub wrapping `gilrs 0.11.2`, `winit 0.30.13` event translators, and dual-motor rumble queue.
+//! Hardware gamepad polling, dual-motor force feedback, and a virtual command queue.
 //!
 //! Provides `GilrsGamepadBridge::try_new_or_virtual` which automatically connects to host
 //! gamepad APIs or transparently enters virtual fallback mode for headless CI/tests.
 
-use crate::input_map::{GamepadAxisId, GamepadButtonId, InputEvent, InputServer, MouseButtonId};
 use crate::KeyCode;
-use gilrs::{Axis, Button, EventType, Gilrs};
+use crate::input_map::{GamepadAxisId, GamepadButtonId, InputEvent, InputServer, MouseButtonId};
+use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat, Replay, Ticks};
+use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
+use std::time::{Duration, Instant};
+
+// Gilrs schedules force feedback in 50 ms ticks.
+const RUMBLE_TICK_MS: u32 = 50;
+const RUMBLE_REFRESH: Duration = Duration::from_millis(RUMBLE_TICK_MS as u64);
 
 /// Dual-motor force-feedback vibration request.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -38,6 +44,9 @@ pub struct GilrsGamepadBridge {
     gilrs: Option<Gilrs>,
     virtual_events: Vec<InputEvent>,
     rumble_queue: Vec<RumbleEffect>,
+    active_gamepad: Option<GamepadId>,
+    playing_rumble: Option<(GamepadId, Effect)>,
+    last_rumble_update: Option<Instant>,
 }
 
 impl std::fmt::Debug for GilrsGamepadBridge {
@@ -56,12 +65,9 @@ impl GilrsGamepadBridge {
     /// Never panics or fails if OS gamepad subsystem is absent or unpermitted.
     #[must_use]
     pub fn try_new_or_virtual() -> Self {
-        let gilrs = Gilrs::new().ok();
-        Self {
-            gilrs,
-            virtual_events: Vec::new(),
-            rumble_queue: Vec::new(),
-        }
+        let mut bridge = Self::new_virtual();
+        bridge.gilrs = Gilrs::new().ok();
+        bridge
     }
 
     /// Explicitly create a virtual gamepad bridge for headless unit testing.
@@ -71,6 +77,9 @@ impl GilrsGamepadBridge {
             gilrs: None,
             virtual_events: Vec::new(),
             rumble_queue: Vec::new(),
+            active_gamepad: None,
+            playing_rumble: None,
+            last_rumble_update: None,
         }
     }
 
@@ -111,6 +120,103 @@ impl GilrsGamepadBridge {
         self.rumble_queue.clear();
     }
 
+    /// The last controller with physical input, when connected and capable of rumble.
+    #[must_use]
+    pub fn active_force_feedback_pad(&self) -> Option<u32> {
+        self.active_force_feedback_gamepad()
+            .map(|id| usize::from(id) as u32)
+    }
+
+    fn active_force_feedback_gamepad(&self) -> Option<GamepadId> {
+        let id = self.active_gamepad?;
+        self.gilrs
+            .as_ref()?
+            .connected_gamepad(id)?
+            .is_ff_supported()
+            .then_some(id)
+    }
+
+    /// Forget the active controller and stop its live effect, for example on focus loss.
+    pub fn release_active_gamepad(&mut self) {
+        self.active_gamepad = None;
+        self.stop_playing_rumble();
+    }
+
+    fn stop_playing_rumble(&mut self) {
+        if let Some((_, effect)) = self.playing_rumble.take() {
+            let _ = effect.stop();
+        }
+    }
+
+    /// Submit a short dual-band hardware effect for the active controller.
+    /// Returns whether a new effect was submitted. A missing, silent, or
+    /// ineligible request stops playback. Virtual commands stay in their queue.
+    pub fn update_active_rumble(&mut self, request: Option<RumbleEffect>, now: Instant) -> bool {
+        let Some((id, request)) = self.active_force_feedback_gamepad().zip(request) else {
+            self.stop_playing_rumble();
+            return false;
+        };
+        let (weak, strong) = (
+            motor_magnitude(request.weak_magnitude),
+            motor_magnitude(request.strong_magnitude),
+        );
+        if request.pad != usize::from(id) as u32
+            || request.duration_ms == 0
+            || (weak == 0 && strong == 0)
+        {
+            self.stop_playing_rumble();
+            return false;
+        }
+        if self
+            .playing_rumble
+            .as_ref()
+            .is_some_and(|(playing, _)| *playing != id)
+        {
+            self.stop_playing_rumble();
+        }
+        if self
+            .last_rumble_update
+            .is_some_and(|last| now.saturating_duration_since(last) < RUMBLE_REFRESH)
+        {
+            return false;
+        }
+        self.last_rumble_update = Some(now);
+        self.stop_playing_rumble();
+        let Some(gilrs) = &mut self.gilrs else {
+            return false;
+        };
+        let play_for = Ticks::from_ms(request.duration_ms.min(RUMBLE_TICK_MS));
+        // Keep the base envelope silent after its first tick even while the
+        // finite repeat window finishes on the Gilrs worker.
+        let scheduling = Replay {
+            play_for,
+            with_delay: play_for * 3,
+            ..Default::default()
+        };
+        let Ok(effect) = EffectBuilder::new()
+            .gamepads(&[id])
+            .add_effect(BaseEffect {
+                kind: BaseEffectType::Weak { magnitude: weak },
+                scheduling,
+                ..Default::default()
+            })
+            .add_effect(BaseEffect {
+                kind: BaseEffectType::Strong { magnitude: strong },
+                scheduling,
+                ..Default::default()
+            })
+            .repeat(Repeat::For(play_for))
+            .finish(gilrs)
+        else {
+            return false;
+        };
+        if effect.play().is_err() {
+            return false;
+        }
+        self.playing_rumble = Some((id, effect));
+        true
+    }
+
     /// Inject a virtual gamepad event (used in unit tests and automated playback).
     pub fn inject_virtual_event(&mut self, event: InputEvent) {
         self.virtual_events.push(event);
@@ -119,9 +225,26 @@ impl GilrsGamepadBridge {
     /// Poll all pending gamepad events from hardware or virtual queue and feed into `InputServer`.
     pub fn poll_events(&mut self, server: &mut InputServer) {
         // 1. Drain hardware gilrs events if available
+        #[cfg(not(target_os = "hermit"))]
         if let Some(gilrs) = &mut self.gilrs {
             while let Some(event) = gilrs.next_event() {
                 let pad_id = usize::from(event.id) as u32;
+
+                match event.event {
+                    EventType::ButtonPressed(button, _)
+                    | EventType::ButtonChanged(button, 0.5..=1.0, _)
+                        if button != Button::Unknown =>
+                    {
+                        self.active_gamepad = Some(event.id)
+                    }
+                    EventType::AxisChanged(axis, value, _) if axis_activity(axis, value) => {
+                        self.active_gamepad = Some(event.id);
+                    }
+                    EventType::Disconnected if self.active_gamepad == Some(event.id) => {
+                        self.active_gamepad = None
+                    }
+                    _ => {}
+                }
 
                 match event.event {
                     EventType::ButtonPressed(btn, _) => {
@@ -179,6 +302,29 @@ impl GilrsGamepadBridge {
     }
 }
 
+impl Drop for GilrsGamepadBridge {
+    fn drop(&mut self) {
+        self.stop_playing_rumble();
+    }
+}
+
+fn axis_activity(axis: Axis, value: f32) -> bool {
+    match axis {
+        Axis::Unknown => false,
+        Axis::LeftZ | Axis::RightZ => value > 0.35,
+        _ => value.abs() > 0.35,
+    }
+}
+
+fn motor_magnitude(value: f32) -> u16 {
+    if value.is_finite() {
+        (value.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16
+    } else {
+        0
+    }
+}
+
+#[cfg(not(target_os = "hermit"))]
 /// Map `gilrs::Button` to engine `GamepadButtonId`.
 #[must_use]
 pub fn map_gilrs_button(button: Button) -> GamepadButtonId {
@@ -206,6 +352,7 @@ pub fn map_gilrs_button(button: Button) -> GamepadButtonId {
     }
 }
 
+#[cfg(not(target_os = "hermit"))]
 /// Map `gilrs::Axis` to engine `GamepadAxisId`.
 #[must_use]
 pub fn map_gilrs_axis(axis: Axis) -> GamepadAxisId {
@@ -222,6 +369,7 @@ pub fn map_gilrs_axis(axis: Axis) -> GamepadAxisId {
     }
 }
 
+#[cfg(not(target_os = "hermit"))]
 /// Convert a `winit 0.30` keyboard `KeyCode` to engine `KeyCode`.
 #[must_use]
 pub fn from_winit_keycode(key: winit::keyboard::KeyCode) -> Option<KeyCode> {
@@ -282,6 +430,7 @@ pub fn from_winit_keycode(key: winit::keyboard::KeyCode) -> Option<KeyCode> {
     }
 }
 
+#[cfg(not(target_os = "hermit"))]
 /// Convert a `winit 0.30` `MouseButton` to engine `MouseButtonId`.
 #[must_use]
 pub fn from_winit_mouse_button(button: winit::event::MouseButton) -> MouseButtonId {
@@ -366,25 +515,102 @@ mod tests {
     }
 
     #[test]
+    fn virtual_input_never_claims_a_live_rumble_target() {
+        let mut bridge = GilrsGamepadBridge::new_virtual();
+        let request = RumbleEffect::new(0, 0.6, 0.4, 9);
+        bridge.inject_virtual_event(InputEvent::GamepadButton {
+            pad: 0,
+            button: GamepadButtonId::South,
+            pressed: true,
+            strength: 1.0,
+        });
+        let mut server = InputServer::default();
+        bridge.begin_frame_and_poll(&mut server);
+        assert!(server.is_action_just_pressed("ui_accept"));
+        assert_eq!(bridge.active_force_feedback_pad(), None);
+        bridge.queue_rumble(request);
+        assert!(!bridge.update_active_rumble(Some(request), Instant::now()));
+        bridge.release_active_gamepad();
+        assert!(!bridge.update_active_rumble(None, Instant::now()));
+        assert!(bridge.playing_rumble.is_none());
+        assert_eq!(bridge.pop_rumble(), Some(request));
+    }
+
+    #[test]
+    fn live_motor_conversion_is_bounded_and_input_requires_actuation() {
+        assert_eq!(motor_magnitude(f32::NAN), 0);
+        assert_eq!(motor_magnitude(-0.1), 0);
+        assert_eq!(motor_magnitude(1.2), u16::MAX);
+        assert_eq!(motor_magnitude(0.5), 32768);
+        assert!(!axis_activity(Axis::LeftStickX, 0.1));
+        assert!(axis_activity(Axis::LeftStickX, -0.8));
+        assert!(!axis_activity(Axis::LeftZ, -1.0));
+        assert!(axis_activity(Axis::LeftZ, 0.8));
+        assert!(!axis_activity(Axis::Unknown, 1.0));
+    }
+
+    #[test]
     fn test_from_winit_keycode_conversion() {
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::KeyW), Some(KeyCode::KeyW));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::KeyA), Some(KeyCode::KeyA));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::KeyS), Some(KeyCode::KeyS));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::KeyD), Some(KeyCode::KeyD));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::Space), Some(KeyCode::Space));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::Enter), Some(KeyCode::Enter));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::Escape), Some(KeyCode::Escape));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::Tab), Some(KeyCode::Tab));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::Digit5), Some(KeyCode::Num5));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::ArrowUp), Some(KeyCode::ArrowUp));
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::KeyW),
+            Some(KeyCode::KeyW)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::KeyA),
+            Some(KeyCode::KeyA)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::KeyS),
+            Some(KeyCode::KeyS)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::KeyD),
+            Some(KeyCode::KeyD)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::Space),
+            Some(KeyCode::Space)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::Enter),
+            Some(KeyCode::Enter)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::Escape),
+            Some(KeyCode::Escape)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::Tab),
+            Some(KeyCode::Tab)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::Digit5),
+            Some(KeyCode::Num5)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::ArrowUp),
+            Some(KeyCode::ArrowUp)
+        );
     }
 
     #[test]
     fn test_from_winit_mouse_button_conversion() {
-        assert_eq!(from_winit_mouse_button(winit::event::MouseButton::Left), MouseButtonId::Left);
-        assert_eq!(from_winit_mouse_button(winit::event::MouseButton::Right), MouseButtonId::Right);
-        assert_eq!(from_winit_mouse_button(winit::event::MouseButton::Middle), MouseButtonId::Middle);
-        assert_eq!(from_winit_mouse_button(winit::event::MouseButton::Other(99)), MouseButtonId::Other(99));
+        assert_eq!(
+            from_winit_mouse_button(winit::event::MouseButton::Left),
+            MouseButtonId::Left
+        );
+        assert_eq!(
+            from_winit_mouse_button(winit::event::MouseButton::Right),
+            MouseButtonId::Right
+        );
+        assert_eq!(
+            from_winit_mouse_button(winit::event::MouseButton::Middle),
+            MouseButtonId::Middle
+        );
+        assert_eq!(
+            from_winit_mouse_button(winit::event::MouseButton::Other(99)),
+            MouseButtonId::Other(99)
+        );
     }
 
     #[test]
@@ -394,10 +620,16 @@ mod tests {
         assert_eq!(map_gilrs_button(Button::North), GamepadButtonId::North);
         assert_eq!(map_gilrs_button(Button::West), GamepadButtonId::West);
         assert_eq!(map_gilrs_button(Button::DPadUp), GamepadButtonId::DPadUp);
-        assert_eq!(map_gilrs_button(Button::LeftTrigger2), GamepadButtonId::LeftTrigger2);
+        assert_eq!(
+            map_gilrs_button(Button::LeftTrigger2),
+            GamepadButtonId::LeftTrigger2
+        );
 
         assert_eq!(map_gilrs_axis(Axis::LeftStickX), GamepadAxisId::LeftStickX);
         assert_eq!(map_gilrs_axis(Axis::LeftStickY), GamepadAxisId::LeftStickY);
-        assert_eq!(map_gilrs_axis(Axis::RightStickX), GamepadAxisId::RightStickX);
+        assert_eq!(
+            map_gilrs_axis(Axis::RightStickX),
+            GamepadAxisId::RightStickX
+        );
     }
 }

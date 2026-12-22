@@ -1,0 +1,91 @@
+{
+  "schema_version": "1.0.0",
+  "template_id": "tartarus-combat-sdf",
+  "source_audits": [
+    "docs/ports/j3games-flagships/01_feature_audit.md",
+    "docs/ports/bonus-ue-packs/01_feature_audit.md"
+  ],
+  "simulation": {
+    "fixed_step_hz": 60.0,
+    "tactical_mode_time_scale": 0.12,
+    "rollback_enabled": true
+  },
+  "ff7r_sekiro_combat": {
+    "stances": {
+      "Operator": {
+        "chain_length": 4,
+        "atb_gain_per_hit": 14.0,
+        "move_speed_mps": 6.2,
+        "guard_damage_mult": 0.35
+      },
+      "Punisher": {
+        "chain_length": 3,
+        "atb_gain_per_hit": 20.0,
+        "move_speed_mps": 3.8,
+        "damage_mult": 1.45,
+        "auto_counter_on_block": true
+      }
+    },
+    "atb": {
+      "max_segments": 2,
+      "points_per_segment": 100.0,
+      "passive_regen_per_sec": 3.5,
+      "limit_break_max": 100.0,
+      "abilities": [
+        { "id": "braver", "atb_segments": 1, "base_damage": 65.0, "stagger_bonus": 15.0, "hitstop_ticks": 6 },
+        { "id": "focused_thrust", "atb_segments": 1, "base_damage": 38.0, "stagger_bonus": 48.0, "hitstop_ticks": 4 },
+        { "id": "infinity_spin", "atb_segments": 2, "base_damage": 115.0, "stagger_bonus": 30.0, "hitstop_ticks": 8 },
+        { "id": "fire", "atb_segments": 1, "mana_cost": 12.0, "base_damage": 54.0, "element": "Fire" },
+        { "id": "cure", "atb_segments": 1, "mana_cost": 14.0, "heal_amount": 85.0, "target": "SelfOrAlly" },
+        { "id": "flare", "atb_segments": 2, "mana_cost": 30.0, "base_damage": 135.0, "element": "Fire", "aoe_radius_m": 5.5 }
+      ]
+    },
+    "sekiro_duel": {
+      "deflect_window_secs": 0.18,
+      "perfect_dodge_window_secs": 0.16,
+      "posture_max": 100.0,
+      "posture_regen_per_sec": 12.0,
+      "posture_regen_delay_secs": 2.0,
+      "chain_posture_deflect_damage": 28.0,
+      "riposte_damage_mult": 3.2,
+      "blade_clash_hitstop_ticks": 5,
+      "perilous_counters": {
+        "Thrust": "MikiriStep",
+        "Sweep": "JumpKick",
+        "Grab": "DirectionalDodge"
+      }
+    },
+    "giant_boss_parts": [
+      { "part_id": "left_leg", "hp": 450.0, "stagger_on_break": true, "mend_delay_secs": 18.0 },
+      { "part_id": "right_leg", "hp": 450.0, "stagger_on_break": true, "mend_delay_secs": 18.0 },
+      { "part_id": "core_torso", "hp": 1200.0, "phase_two_hp_ratio": 0.5 }
+    ]
+  },
+  "surface_nets_sdf_caves": {
+    "chunk_size_m": 16.0,
+    "lods": [
+      { "lod": 0, "voxel_size_m": 0.5, "max_distance_m": 48.0, "build_rapier_trimesh": true },
+      { "lod": 1, "voxel_size_m": 1.0, "max_distance_m": 112.0, "build_rapier_trimesh": false },
+      { "lod": 2, "voxel_size_m": 2.0, "max_distance_m": 224.0, "build_rapier_trimesh": false }
+    ],
+    "frame_install_budget_ms": 2.5,
+    "predictive_lookahead_m": 32.0,
+    "lod_hysteresis_m": 6.0,
+    "profile_curves": {
+      "BigMiddle": [0.45, 0.9, 1.0, 0.85, 0.45],
+      "ClosedEnd": [0.8, 0.75, 0.6, 0.35, 0.0],
+      "OneToThree": [0.33, 0.55, 0.78, 1.0]
+    },
+    "speleothem_scatter": {
+      "min_ceiling_dot": -0.7,
+      "max_floor_slope_deg": 28.0,
+      "scale_range": [0.6, 2.2]
+    },
+    "underwater_optics": {
+      "jerlov_profile": "Oceanic1C",
+      "petzold_g": 0.924,
+      "breath_capacity_secs": 75.0,
+      "meniscus_enabled": true
+    }
+  }
+}

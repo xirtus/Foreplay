@@ -283,7 +283,8 @@ impl AnimationNodeBlendSpace1D {
 
     pub fn add_point(&mut self, pos: f32, clip_name: impl Into<String>) {
         self.points.push((pos, clip_name.into()));
-        self.points.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        self.points
+            .sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     }
 
     pub fn sample(&self, blend_val: f32) -> Vec<(String, f32)> {
@@ -304,10 +305,7 @@ impl AnimationNodeBlendSpace1D {
         let span = (p1.0 - p0.0).max(1e-6);
         let factor = ((blend_val - p0.0) / span).clamp(0.0, 1.0);
 
-        vec![
-            (p0.1.clone(), 1.0 - factor),
-            (p1.1.clone(), factor),
-        ]
+        vec![(p0.1.clone(), 1.0 - factor), (p1.1.clone(), factor)]
     }
 }
 
@@ -423,32 +421,22 @@ pub enum AdvanceCondition {
 impl AdvanceCondition {
     pub fn evaluate(&self, params: &BTreeMap<String, IrValue>) -> bool {
         match self {
-            Self::Equals(param, expected) => {
-                params.get(param) == Some(expected)
-            }
-            Self::NotEquals(param, not_expected) => {
-                params.get(param) != Some(not_expected)
-            }
-            Self::GreaterThan(param, threshold) => {
-                match params.get(param) {
-                    Some(IrValue::F64(v)) => *v > *threshold,
-                    Some(IrValue::I64(v)) => (*v as f64) > *threshold,
-                    _ => false,
-                }
-            }
-            Self::LessThan(param, threshold) => {
-                match params.get(param) {
-                    Some(IrValue::F64(v)) => *v < *threshold,
-                    Some(IrValue::I64(v)) => (*v as f64) < *threshold,
-                    _ => false,
-                }
-            }
-            Self::BoolParam(param) => {
-                match params.get(param) {
-                    Some(IrValue::Bool(b)) => *b,
-                    _ => false,
-                }
-            }
+            Self::Equals(param, expected) => params.get(param) == Some(expected),
+            Self::NotEquals(param, not_expected) => params.get(param) != Some(not_expected),
+            Self::GreaterThan(param, threshold) => match params.get(param) {
+                Some(IrValue::F64(v)) => *v > *threshold,
+                Some(IrValue::I64(v)) => (*v as f64) > *threshold,
+                _ => false,
+            },
+            Self::LessThan(param, threshold) => match params.get(param) {
+                Some(IrValue::F64(v)) => *v < *threshold,
+                Some(IrValue::I64(v)) => (*v as f64) < *threshold,
+                _ => false,
+            },
+            Self::BoolParam(param) => match params.get(param) {
+                Some(IrValue::Bool(b)) => *b,
+                _ => false,
+            },
         }
     }
 }
@@ -546,7 +534,11 @@ impl AnimationTreeNode {
             Self::BlendSpace1D(bs) => bs.sample(param1d),
             Self::BlendSpace2D(bs) => bs.sample_barycentric(param2d),
             Self::StateMachine(sm) => {
-                let clip = sm.states.get(&sm.current_state).cloned().unwrap_or_default();
+                let clip = sm
+                    .states
+                    .get(&sm.current_state)
+                    .cloned()
+                    .unwrap_or_default();
                 vec![(clip, 1.0)]
             }
         }

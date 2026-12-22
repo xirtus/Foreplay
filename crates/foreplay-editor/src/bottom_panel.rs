@@ -4,10 +4,10 @@
 //! `Output` | `Debugger` | `Audio` | `Animation` | `Shader Editor` | `TileMap` | `AI Harness`
 //! with expand/collapse toggle.
 
-use egui::{Color32, RichText, Ui};
 use crate::ForeplayEditorApp;
 use crate::tabs::{ai_harness, animation, audio_mixer, console, debugger, shader_editor, tilemap};
 use crate::theme::{COLOR_TEXT_MUTED, COLOR_TEXT_NORMAL};
+use egui::{Color32, RichText, Ui};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BottomPanelTab {
@@ -47,8 +47,15 @@ pub fn render_bottom_panel(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         tab_button(app, ui, BottomPanelTab::AiHarness, "🤖 AI Harness");
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let toggle_label = if app.bottom_panel_state.is_expanded { "▼ Hide" } else { "▲ Show" };
-            if ui.button(RichText::new(toggle_label).color(COLOR_TEXT_MUTED)).clicked() {
+            let toggle_label = if app.bottom_panel_state.is_expanded {
+                "▼ Hide"
+            } else {
+                "▲ Show"
+            };
+            if ui
+                .button(RichText::new(toggle_label).color(COLOR_TEXT_MUTED))
+                .clicked()
+            {
                 app.bottom_panel_state.is_expanded = !app.bottom_panel_state.is_expanded;
             }
         });

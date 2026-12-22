@@ -118,9 +118,8 @@ fn apply_mirror(
     }
 
     // Add mirrored faces with reversed winding to preserve outward normals
-    let num_inversions = (if axis_x { 1 } else { 0 })
-        + (if axis_y { 1 } else { 0 })
-        + (if axis_z { 1 } else { 0 });
+    let num_inversions =
+        (if axis_x { 1 } else { 0 }) + (if axis_y { 1 } else { 0 }) + (if axis_z { 1 } else { 0 });
     let reverse_winding = num_inversions % 2 != 0;
 
     for face in &mesh.faces {

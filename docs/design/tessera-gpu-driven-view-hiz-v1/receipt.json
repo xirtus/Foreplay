@@ -1,0 +1,396 @@
+{
+  "adapter": {
+    "adapter_summary": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "is_hardware_accelerated_report": true,
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "all_checks_pass": true,
+  "app_view_receipt": true,
+  "board_item": "Wave L G3x",
+  "build_profile": "release",
+  "chosen_view_path": {
+    "app": "foreplay-editor",
+    "draw_path_cpu_selection_uploads": 0,
+    "render_fn": "TesseraGpuDrivenViewState::render_frame -> submit_draw -> NaniteClusterHierarchyCullerGpu::encode_cull_with_hiz (Hi-Z frames) + HardwareCompressedVisBufRenderer::encode_gpu_driven_frame + composite_into_view in ONE command encoder/submit",
+    "ui": "app.render_ui -> tabs::viewport_3d::show -> sync_scene_into_reusable_input -> draw_tessera_gpu_driven_viewport -> render_tessera_gpu_driven_frame",
+    "view_mode": "ViewMode3D::TesseraVisBufGpuDriven"
+  },
+  "correctness": {
+    "baseline_composite_texture_equals_output_frame": true,
+    "baseline_depth_hash": "0xb165bfa38025be1c",
+    "baseline_identity_hash": "0xc1d4d039a93f08bb",
+    "baseline_rgba_hash": "0xb9b2bf97c19b8578",
+    "composite_texture_equals_output_frame": true,
+    "covered_pixels_equal": true,
+    "depth_mismatch_pixels": 0,
+    "hiz_depth_hash": "0xb165bfa38025be1c",
+    "hiz_identity_hash": "0xc1d4d039a93f08bb",
+    "hiz_rgba_hash": "0xb9b2bf97c19b8578",
+    "identity_note": "resolved through depth-resolved work_item_indices -> produced work item -> (instance, cluster); raw payload meshlet bits encode the compacted work-item slot and are not a stable identity across selections",
+    "resolved_identity_mismatch_pixels": 0,
+    "rgba8_mismatch_pixels": 0
+  },
+  "cpu_oracle": {
+    "builder": "hierarchical_cull_clusters_top_down_hiz(mesh, instances, params, CpuHiZPyramid read back from the live GPU pyramid, source view_proj, depth_bias)",
+    "hiz_oracle_hiz_culled": 5998,
+    "hiz_oracle_nodes_visited": 15695,
+    "hiz_oracle_selected": 2282,
+    "hiz_oracle_selected_triangles": 291865,
+    "hiz_selection_and_level_stats_match_gpu": true,
+    "plain_selection_and_level_stats_match_gpu": true,
+    "pyramid_mips_read_back": 10,
+    "source_view_proj_equals_current": true
+  },
+  "date": "2026-12-22",
+  "desktop_window_screenshot": false,
+  "dispatch": {
+    "cull_dispatches_per_frame": 4,
+    "cull_workgroups_static_capacity": 657,
+    "culler_buffer_bytes": 4262324,
+    "culler_buffer_count": 15,
+    "extra_hi_z_work": "on a capture frame only: one full-screen depth-write render pass (3 vertices) + cs_hiz_from_depth (w/8 x h_pow2/8) + 9 downsample mips. Steady Hi-Z frames rebuild nothing (pyramid dirty flag false) and add only the encode_cull_with_hiz call (G3t API creates one temporary bind group per call).",
+    "produce_workgroups": 656,
+    "total_compute_dispatches_per_frame": 10,
+    "visbuf": {
+      "clear_workgroups": [
+        2400,
+        1,
+        1
+      ],
+      "composite_instances": 1,
+      "composite_vertices": 3,
+      "finalize_workgroups": [
+        1,
+        1,
+        1
+      ],
+      "hw_fallback_indirect": true,
+      "raster_indirect": true,
+      "raster_workgroups_capacity_grid": [
+        41942,
+        1,
+        1
+      ],
+      "shade_workgroups": [
+        64,
+        38,
+        1
+      ]
+    },
+    "work_item_capacity": 41942
+  },
+  "hiz": {
+    "depth_bias": 0.0005,
+    "depth_captures": 1,
+    "depth_conversion": "reverse-Z -> standard 1-z (1.0=far, sky never occludes); R32Float upload texture -> full-screen @builtin(frag_depth) pass -> Depth32Float source texture (write_texture to Depth32Float is forbidden by wgpu)",
+    "depth_source": "previous frame compressed-VisBuf depth output: HardwareCompressedVisBufRenderer::read_back_frame -> CompressedVisBufFrameOutput::depth_bits (reverse-Z f32 bits)",
+    "enable_env": "FOREPLAY_TESSERA_GPU_DRIVEN_HIZ=1 (opt-in; default off -> plain cull unchanged)",
+    "enabled_by": "TesseraGpuDrivenViewState::enable_hiz_occlusion (after UI frame 2; captures that frame's depth)",
+    "last_capture_ms": 2.083042,
+    "pyramid": {
+      "depth_texture": [
+        512,
+        300
+      ],
+      "format": "R32Float max-depth mips (NaniteHiZPyramid)",
+      "height": 256,
+      "mips": 10,
+      "width": 512
+    },
+    "pyramid_builds": 1,
+    "reuse_guard": "bitwise view_proj equality with the view_proj that produced the captured depth; a view change runs one plain frame then re-captures (view_invalidations counts it). No temporal reprojection is claimed.",
+    "ui_phase": {
+      "depth_captures": 1,
+      "enabled_at_ui_frame": 2,
+      "hiz_cull_frames": 3,
+      "plain_cull_frames": 0
+    },
+    "view_invalidations": 0
+  },
+  "independent_no_false_cull": {
+    "false_culls": 0,
+    "kept_clusters_all_vertices_behind_depth_conservative_slack": 58,
+    "kept_clusters_checked": 2282,
+    "method": "for every plain-cut cluster omitted by Hi-Z, project all its triangle vertices with the same view_proj (instance model matrix applied) and require ndc.z > standard depth (1 - reverse-Z depth_bits) at the vertex pixel; independent of the Hi-Z mip predicate",
+    "omitted_clusters": 2730,
+    "omitted_vertices_checked": 1046424,
+    "omitted_vertices_in_front_of_depth": 0,
+    "scan_note": "vertex-level check against the captured depth; the GPU Hi-Z predicate itself is AABB/mip-conservative and may keep provably occluded fine clusters"
+  },
+  "limits": [
+    "First integration: depth source is the previous frame's VisBuf depth output, captured by a CPU readback (HardwareCompressedVisBufRenderer::read_back_frame, 6 staging buffers) and re-uploaded; it runs only when no valid depth exists for the current view_proj (enable + after a camera change), not every frame.",
+    "Depth reuse requires bitwise-equal view_proj: a camera change runs one plain frame and recaptures; temporal reprojection / disocclusion handling under a moving camera is NOT claimed or implemented.",
+    "Scene changes that rebuild TesseraGpuDrivenViewState reset Hi-Z (first frame plain, then capture); a caller changing instances without a rebuild must call invalidate_hiz_depth().",
+    "Hi-Z uses the existing G3t NaniteClusterHierarchyCullerGpu::encode_cull_with_hiz API unchanged: it creates one temporary bind group per Hi-Z cull call (no bound-HiZ hierarchy API yet) and builds the pyramid bind group when the depth capture is rebuilt. Steady-state HAL delta reflects this.",
+    "Reversed-Z -> standard depth is 1 - z with clamping; NaN becomes 1.0 (far, never occludes). Default G3t depth bias 5e-4 in standard near-to-far NDC; the editor viewport camera near 0.1 / far 1000 makes the bias relatively large, so this capture keeps the occluder 20 m in front of the back sphere (measured reduction reported below).",
+    "Headless egui_wgpu UI capture (no on-screen desktop window); presentation still uses the editor CPU presentation copy (bridge texture -> ColorImage -> egui TextureHandle), not zero-copy present.",
+    "One shared DAG geometry per view (two instances of the same 1M mesh); 1M draw items are injected after the prime UI frame (no persistent scene-node source); release host wall only, not GPU frame time; one hardware adapter (Apple M5 / Metal).",
+    "The 'kept but all vertices behind previous depth' count is a conservative-slack observation from the independent vertex scan, not a claim that the Hi-Z predicate is tight."
+  ],
+  "mode": "ENGINE R&D / Track X / Wave L G3x (conservative Hi-Z bound into the GPU-driven editor view)",
+  "scene": {
+    "camera": {
+      "aspect_ratio": 1.7066667,
+      "eye": [
+        -0.00000157361,
+        0.0,
+        36.0
+      ],
+      "far": 1000.0,
+      "fov_y_radians": 0.61086524,
+      "near": 0.1,
+      "time_sec": 0.0,
+      "view_proj_cols": [
+        1.8583561,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        3.1715946,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0000999,
+        -1.0,
+        0.0000029243279,
+        0.0,
+        35.903587,
+        36.0
+      ]
+    },
+    "counts": {
+      "compressed_geometry_bytes": 45884176,
+      "compression_ratio": 3.085233567232416,
+      "dag_clusters": 20971,
+      "dag_clusters_per_lod": [
+        7923,
+        4647,
+        4276,
+        4125
+      ],
+      "dag_edges": 16846,
+      "dag_leaves": 7923,
+      "dag_lod_count": 4,
+      "dag_roots": 4125,
+      "dag_total_cluster_triangles": 2648750,
+      "dag_triangles_per_lod": [
+        1006560,
+        585608,
+        537980,
+        518602
+      ],
+      "draw_items": 2,
+      "equivalent_uncompressed_bytes": 141563400,
+      "identity_pool_headers": 20971,
+      "instances": 2,
+      "source_triangles": 1006560,
+      "source_vertices": 505421,
+      "uncompressed_vertex_buffer_bytes": 0
+    },
+    "draw_items_preserved_through_ui_loop": true,
+    "frames_rendered": 45,
+    "height": 300,
+    "injected_triangles": 1006560,
+    "injected_vertices": 505421,
+    "instance_layout": "instance 0: back sphere at origin; instance 1: identical front sphere translated (0,0,20) -- 20 m closer to the camera eye (0,0,36) (occluder)",
+    "instances": 2,
+    "mesh_source": "tessera_gpu_driven_1m_scene_draw_item(): displaced sphere 700x720 r5.0, 1,006,560 tris / 505,421 verts",
+    "node": "none (two 1M HardwareDrawItem3D instances injected into Viewport3dResidentState.frame_input.draw_items after the empty prime frame, same capture bridge as G3u)",
+    "scene_digest": 17397369056187707449,
+    "ui_frames": 6,
+    "ui_frames_with_hiz": 3,
+    "ui_height": 900,
+    "ui_last_viewport_texture_size": [
+      512,
+      300
+    ],
+    "ui_width": 1440,
+    "view_builds": 1,
+    "viewport_draw_items": 2,
+    "width": 512
+  },
+  "schema": "foreplay.tessera_gpu_driven_view_hiz.v1",
+  "selection": {
+    "baseline_no_hiz": {
+      "covered_pixels": 77263,
+      "dispatched_workgroups": [
+        117,
+        61,
+        57,
+        129
+      ],
+      "nodes_visited": 23213,
+      "raster_dispatch": [
+        5012,
+        1,
+        1
+      ],
+      "selected_by_lod": [
+        2937,
+        324,
+        116,
+        1635
+      ],
+      "selected_clusters": 5012,
+      "selected_triangles": 640673,
+      "total_dispatched_workgroups": 364
+    },
+    "cull_overflow": [
+      0,
+      0
+    ],
+    "hiz": {
+      "covered_pixels": 77263,
+      "dispatched_workgroups": [
+        59,
+        30,
+        28,
+        129
+      ],
+      "frontier_len": [
+        3776,
+        1906,
+        1763,
+        8250
+      ],
+      "hiz_culled": 5998,
+      "hiz_culled_by_lod": [
+        608,
+        56,
+        27,
+        5307
+      ],
+      "hiz_culled_by_lod_total": 5998,
+      "hiz_skipped": 0,
+      "hiz_tested": 15173,
+      "nodes_visited": 15695,
+      "raster_dispatch": [
+        2282,
+        1,
+        1
+      ],
+      "selected_by_lod": [
+        1736,
+        100,
+        34,
+        412
+      ],
+      "selected_clusters": 2282,
+      "selected_triangles": 291865,
+      "total_dispatched_workgroups": 246
+    },
+    "hiz_selection_is_subset_of_baseline": true,
+    "produced_work_items": {
+      "baseline": 5012,
+      "hiz": 2282,
+      "hiz_overflow": 0,
+      "hiz_raster_dispatch": [
+        2282,
+        1,
+        1
+      ],
+      "hiz_selected": 2282
+    },
+    "selected_reduction_fraction": 0.5446927374301676,
+    "subset_dropped_clusters": 2730,
+    "triangle_reduction_fraction": 0.5444399873258277,
+    "visited_reduction_fraction": 0.3238702451212683
+  },
+  "steady_state": {
+    "hiz_window": {
+      "depth_captures": 0,
+      "frames": 16,
+      "hal_delta": {
+        "bind_group_layouts": 0,
+        "bind_groups": 0,
+        "buffer_memory": 0,
+        "buffers": 0,
+        "command_encoders": 0,
+        "compute_pipelines": 0,
+        "memory_allocations": 0,
+        "pipeline_layouts": 0,
+        "render_pipelines": 0,
+        "shader_modules": 0,
+        "texture_memory": 0,
+        "texture_views": 0,
+        "textures": 0
+      },
+      "host_encode_submit": {
+        "max_ms": 1.1789999999999998,
+        "median_ms": 0.794458,
+        "min_ms": 0.406875,
+        "p95_ms": 1.174292,
+        "samples": 16
+      },
+      "readbacks_in_window": 0,
+      "resource_delta_sum": 0,
+      "what": "host wall around encode+submit of a Hi-Z GPU-driven frame (cull with Hi-Z + produce + clear + indirect raster + finalize + indirect HW fallback + shade + composite); NOT GPU frame time; excludes the one-time depth capture",
+      "zero_resource_allocations": true
+    },
+    "measured_frames": 16,
+    "mode": "render_frame_gpu_only: GPU-driven draw path only, no presentation copy",
+    "plain_control_window": {
+      "hal_delta": {
+        "bind_group_layouts": 0,
+        "bind_groups": 0,
+        "buffer_memory": 0,
+        "buffers": 0,
+        "command_encoders": 0,
+        "compute_pipelines": 0,
+        "memory_allocations": 0,
+        "pipeline_layouts": 0,
+        "render_pipelines": 0,
+        "shader_modules": 0,
+        "texture_memory": 0,
+        "texture_views": 0,
+        "textures": 0
+      },
+      "host_encode_submit": {
+        "max_ms": 1.060916,
+        "median_ms": 0.49137499999999995,
+        "min_ms": 0.188583,
+        "p95_ms": 0.847708,
+        "samples": 16
+      },
+      "resource_delta_sum": 0,
+      "zero_resource_allocations": true
+    },
+    "warmup_frames": 3
+  },
+  "stepping": {
+    "hi_z_tested": 15173,
+    "hiz_skipped": 0,
+    "hiz_test_runs_after_earlier_gates": true,
+    "nodes_visited": 15695
+  },
+  "t01_closed": false,
+  "timing": {
+    "capture_start_to_steady_done_ms": 6845.041833,
+    "depth_capture_includes": "HardwareCompressedVisBufRenderer::read_back_frame (6 staging buffers incl. depth/rgba8/payload/work-item index/routing/HW counters) + reverse-Z conversion + R32Float upload + frag-depth pass submit; one capture per view (enable / camera change)",
+    "depth_capture_wall_ms": 2.083042,
+    "note": "host wall; first UI frame with the 1M scene includes the one-time DAG + identity pool build; NOT GPU frame time",
+    "ui_frames_median_ms": 57.452000000000005,
+    "ui_frames_ms": [
+      5057.669334,
+      54.336292,
+      57.517790999999995,
+      39.999333,
+      57.452000000000005
+    ]
+  },
+  "validation": {
+    "creation_error": null,
+    "creation_scope_popped": true,
+    "per_frame_error": null,
+    "per_frame_scopes": 44,
+    "pixel_error_threshold": 1.0,
+    "whole_loop_error": null
+  }
+}

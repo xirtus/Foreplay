@@ -1,0 +1,3 @@
+feature,loaded_contacts,min_compression_m,max_compression_m,max_support_query_error_m,max_contact_centroid_error_m,peak_rise_over_ruts_m,slip_work_j
+crest,643,-0.01528,0.19249,0.000000,0.02055,0.19909,1029.6694
+saddle,889,-0.02990,0.17544,0.000000,0.01957,0.00641,1226.9295

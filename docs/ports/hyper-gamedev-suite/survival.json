@@ -1,0 +1,15 @@
+{
+  "changes": 133,
+  "consumables": 60,
+  "effects": 32,
+  "icons": 240,
+  "loot_candidates": 142,
+  "loot_classes": 3,
+  "meters": 8,
+  "private_sha256": "371da55e25d50841f60ff579350c902ef61eb215799e22ac883c6575dcb1b995",
+  "property_sha256": "51ffec591f50f4a27cb5975e63e329435f6d5918b8767ff8efdbde83334d7599",
+  "pulses": 8,
+  "remove_pads": 16,
+  "schema": "foreplay.hyper_survival/1",
+  "storage_classes": 3
+}

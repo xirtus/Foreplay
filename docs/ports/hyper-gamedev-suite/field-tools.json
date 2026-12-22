@@ -1,0 +1,22 @@
+{
+  "counts": {
+    "bindings": 12,
+    "crop_rows": 0,
+    "fish_tables": 0,
+    "profiles": 3,
+    "slot_groups": 1,
+    "static_companions": 1,
+    "station_recipes": 2,
+    "tools": 4,
+    "tree_material_functions": 1,
+    "vendor_offers": 9,
+    "wearable_bodies": 2
+  },
+  "files": {
+    "field-tools.json": {
+      "bytes": 1460,
+      "sha256": "17bb2d7fe0c9644b117e32a94c0c41de234f8f20d3587aa231e4d85d53f5da50"
+    }
+  },
+  "schema": "foreplay.field-tools/1"
+}

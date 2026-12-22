@@ -1,0 +1,29 @@
+{
+  "id": "gi-pathtracing",
+  "name": "GI and path tracing",
+  "category": "render",
+  "summary": "Wavefront path tracing with ReSTIR DI, hybrid RT GI, compute GI, Lumen-style zero-cost GI.",
+  "status": "experimental",
+  "crate": "foreplay-render",
+  "paths": [
+    "crates/foreplay-render/src/gpu_pathtracer.rs",
+    "crates/foreplay-render/src/wavefront_restir.rs",
+    "crates/foreplay-render/src/hybrid_rt_gi.rs",
+    "crates/foreplay-render/src/gpu_gi_compute.rs",
+    "crates/foreplay-render/src/lumen_zero.rs"
+  ],
+  "entry": [
+    "GpuPathScene",
+    "RestirConfig"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "render"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

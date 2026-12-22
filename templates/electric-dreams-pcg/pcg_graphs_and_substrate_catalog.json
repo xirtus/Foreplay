@@ -1,0 +1,4829 @@
+{
+  "schema_version": "1.0.0",
+  "source_project": {
+    "name": "ElectricDreamsSample",
+    "internal_codename": "Opal",
+    "ue_engine_association": "5.9",
+    "total_uassets": 23225,
+    "total_umaps": 163,
+    "content_megabytes": 44771.53,
+    "disk_footprint_gb": 57.0,
+    "enabled_plugins": [
+      "ModelingToolsEditorMode",
+      "AnimationWarping",
+      "RigLogic",
+      "LiveLink",
+      "LiveLinkControlRig",
+      "PoseSearch",
+      "MotionTrajectory",
+      "AnimationLocomotionLibrary",
+      "MotionWarping",
+      "ContextualAnimation",
+      "HairStrands",
+      "GameplayAbilities",
+      "GameplayBehaviors",
+      "StateTree",
+      "GameplayStateTree",
+      "PhysicsControl",
+      "Chooser",
+      "PCG",
+      "MovieRenderPipeline",
+      "VirtualHeightfieldMesh",
+      "GameFeatures",
+      "ChaosVehiclesPlugin",
+      "NiagaraFluids",
+      "AudioModulation",
+      "AudioGameplay",
+      "AudioGameplayVolume",
+      "Soundscape",
+      "WaveformEditor",
+      "SP_HoverDrone",
+      "ChaosFlesh",
+      "AnimToTexture"
+    ],
+    "custom_plugins": [
+      "SP_HoverDrone",
+      "SP_Camera",
+      "SP_Interpolators"
+    ],
+    "rea_macho_evidence": {
+      "libUnrealEditor-ElectricDreamsSample.dylib": {
+        "evidence_id": "ev_f36b29eadbec328106093a70c92c6c0494656624148ac70907f1297368b4590f",
+        "sha256": "a0e0c210d1229a520e42348a8395ba56214ce2db3a8245a102e9ccd640e5c192",
+        "arch": "arm64"
+      },
+      "libUnrealEditor-HoverDrone.dylib": {
+        "evidence_id": "ev_25f8a22358f3a95a108d8e2ad0181811a85a1a50c67aefece47b361e215ae656",
+        "sha256": "72900b25e7fe27504a031ff042abceac7bcd2274d4e2a492c906fb81f6ea923a",
+        "arch": "arm64"
+      },
+      "libUnrealEditor-SP_Camera.dylib": {
+        "evidence_id": "ev_ce59ae8d8d7f8b7e3b630070760bd4496a7f310089dc9555557ec002f4a1dc79",
+        "sha256": "2bc6cb3907313f94c43af54536fbccb9af9bf6ef68247614c371ef763cb58cf9",
+        "arch": "arm64"
+      },
+      "libUnrealEditor-SP_Interpolators.dylib": {
+        "evidence_id": "ev_f909eddb81f94157b1f23d8cbcf0d6e71e8a1b13a03f06d26afc964c9b0cfd2c",
+        "sha256": "318916024e6939bf7e5ad99a552b4710aca8413bedc6ef0d0c52cb90c6a41a71",
+        "arch": "arm64"
+      }
+    }
+  },
+  "rendering_and_substrate_cvars": {
+    "r.Substrate": true,
+    "r.Substrate.AccurateSRGB": 1,
+    "r.Substrate.BytesPerPixel": 170,
+    "r.DynamicGlobalIlluminationMethod": 1,
+    "r.ReflectionMethod": 1,
+    "r.Shadow.Virtual.Enable": 1,
+    "r.Shadow.Virtual.TranslucentQuality": 1,
+    "r.Shadow.Virtual.MaxPhysicalPages_High": 1536,
+    "r.Lumen.TraceMeshSDFs": 1,
+    "r.Lumen.HardwareRayTracing": true,
+    "r.Lumen.HeightFog": 0,
+    "r.Lumen.Reflections.Contrast": 0.75,
+    "r.Lumen.Reflections.MaxRoughnessToTraceForFoliage": 0,
+    "r.Lumen.TranslucencyVolume.GridPixelSize": 64,
+    "r.Nanite.ProjectEnabled": true,
+    "r.Nanite.MaxVisibleClusters": 10485760,
+    "r.Nanite.MaxCandidateClusters": 16777216,
+    "r.Nanite.MaxNodes": 10485760,
+    "r.Nanite.RasterIndirectionMultiplier": 1.1,
+    "r.Water.SingleLayer.DepthPrepass": true,
+    "r.Water.SingleLayer.ShadersSupportVSMFiltering": true,
+    "r.Water.SingleLayer.VSMFiltering": true,
+    "r.VolumetricFog.Emissive": 0,
+    "r.optimizedWPO": 1,
+    "r.SceneCulling.MinCellSize": 1024,
+    "r.RayTracing": true,
+    "r.RayTracing.Culling": 3,
+    "r.RayTracing.Culling.Radius": 10000,
+    "r.RayTracing.Culling.Angle": 2,
+    "r.TSR.History.SampleCount": 32,
+    "r.TSR.ShadingRejection.Flickering.FrameRateCap": 30,
+    "r.TSR.ShadingRejection.Flickering.MaxParralaxVelocity": 2,
+    "r.TSR.ShadingRejection.Flickering.Period": 3,
+    "r.VirtualTextures": true,
+    "bEnableVirtualTextureOpacityMask": true,
+    "r.DefaultBackBufferPixelFormat": 4,
+    "r.GBufferFormat": 3,
+    "grass.Enable": 0
+  },
+  "physical_surfaces": [
+    "Dirt",
+    "Grass",
+    "Gravel",
+    "LooseRock",
+    "SolidRock",
+    "Mud",
+    "Water",
+    "WaterShallow"
+  ],
+  "data_layers": [
+    "DL_BloodCreek",
+    "DL_Cave",
+    "DL_DustyRiver",
+    "DL_LookoutPeak",
+    "DL_Mantle",
+    "DL_MysteryFalls",
+    "DL_River"
+  ],
+  "soundscape_palettes": [
+    "amb_ss_palette_cave",
+    "amb_ss_palette_foliage",
+    "amb_ss_palette_insects",
+    "amb_ss_palette_water",
+    "amb_ss_palette_wildlife_close",
+    "amb_ss_palette_wildlife_far",
+    "amb_ss_palette_wildlife_distant"
+  ],
+  "gameplay_tags": [
+    "Abilities.ContextualAnim",
+    "Abilities.MoveTo",
+    "GameplayCue.ContextualAnim",
+    "MotionMatching",
+    "MotionMatching.Default",
+    "MotionMatching.Idle",
+    "MotionMatching.Loops",
+    "MotionMatching.Pivots",
+    "MotionMatching.Starts",
+    "MotionMatching.Stops",
+    "NPC.NPC_Wind.Wind Speed",
+    "NPC.NPC_Wind.Wind Speed Scale",
+    "NPC.NPC_Wind.Wind Turbulence Frequency",
+    "NPC.NPC_Wind.Wind Turbulence Scale",
+    "Soundscape.Cave",
+    "Soundscape.Global",
+    "Soundscape.Grotto",
+    "Soundscape.IntroCam",
+    "Soundscape.OpenAir",
+    "Soundscape.RiverbedCanopyDense",
+    "Soundscape.RiverbedCanopyLight",
+    "Soundscape.TrenchCanopyDense",
+    "Soundscape.TrenchCanopyLight"
+  ],
+  "pcg_pipeline_hierarchy": {
+    "levels": [
+      "ElectricDreams_Env",
+      "ElectricDreams_PCG",
+      "ElectricDreams_PCGCloseRange",
+      "ElectricDreams_PCGDitchAssembly",
+      "ElectricDreams_PCGForest",
+      "ElectricDreams_PCGLargeAssembly",
+      "ElectricDreams_PCGSplineExample"
+    ],
+    "graphs": [
+      {
+        "path": "Content/PCG/Assets/PCGCustomNodes/DistanceToNeighbors.uasset",
+        "name": "DistanceToNeighbors",
+        "node_count": 5,
+        "pcg_node_classes": [
+          "PCGDistanceSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGPointExtentsModifierSettings",
+          "PCGProjectionSettings"
+        ],
+        "pcg_pin_names": [
+          "In",
+          "Out",
+          "Overrides",
+          "Source",
+          "Target"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [],
+        "key_attributes": [
+          "Distance",
+          "DistanceToNeighbors",
+          "Extents",
+          "ExtentsModifier",
+          "Keep Zero Density Points",
+          "Maximum Distance",
+          "MaximumDistance",
+          "Output Distance Vector",
+          "PCGDistanceSettings",
+          "PCGDistanceShape",
+          "PCGDistanceShape::Center",
+          "PCGPointExtentsModifierSettings",
+          "PCGProjectionParams",
+          "PCGProjectionSettings",
+          "Project Positions",
+          "Project Rotations",
+          "Project Scales",
+          "Projection",
+          "Projection Target",
+          "ProjectionParams",
+          "SearchDistance",
+          "Set Density",
+          "Tag Merge Operation",
+          "TagMergeOperation",
+          "bKeepZeroDensityPoints",
+          "bOutputDistanceVector",
+          "bProjectPositions",
+          "bProjectRotations",
+          "bProjectScales",
+          "bSetDensity"
+        ]
+      },
+      {
+        "path": "Content/PCG/Assets/PCGCustomNodes/SG_CopyPointsWithHierarchy.uasset",
+        "name": "SG_CopyPointsWithHierarchy",
+        "node_count": 6,
+        "pcg_node_classes": [
+          "PCGAddAttributeSettings",
+          "PCGBlueprintSettings",
+          "PCGCopyPointsSettings",
+          "PCGCreateAttributeSettings",
+          "PCGGraphInputOutputSettings"
+        ],
+        "pcg_pin_names": [
+          "Attributes",
+          "DefaultPin",
+          "In",
+          "Out",
+          "Overrides",
+          "Source",
+          "Target"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [
+          "/Game/PCG/Assets/PCGCustomNodes/PostCopyPoints-OffsetIndices"
+        ],
+        "key_attributes": [
+          "SG_CopyPointsWithHierarchy",
+          "Seed",
+          "Seed Inheritance",
+          "SeedInheritance",
+          "Tag Inheritance",
+          "TagInheritance"
+        ]
+      },
+      {
+        "path": "Content/PCG/Graphs/Ditch/PCGDemo_Ditch.uasset",
+        "name": "PCGDemo_Ditch",
+        "node_count": 391,
+        "pcg_node_classes": [
+          "PCGActorSelectorSettings",
+          "PCGAddAttributeSettings",
+          "PCGAttributeFilteringSettings",
+          "PCGAttributeNoiseSettings",
+          "PCGBlueprintSettings",
+          "PCGBoundsModifierSettings",
+          "PCGCreateAttributeSetSettings",
+          "PCGCreateAttributeSettings",
+          "PCGDataFromActorSettings",
+          "PCGDebugVisualizationSettings",
+          "PCGDensityFilterSettings",
+          "PCGDensityNoiseSettings",
+          "PCGDeterminismSettings",
+          "PCGDifferenceSettings",
+          "PCGDistanceSettings",
+          "PCGFilterByAttributeSettings",
+          "PCGFilterByTagSettings",
+          "PCGGetActorPropertySettings",
+          "PCGGetSplineSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGMergeSettings",
+          "PCGMeshSelectorByAttribute",
+          "PCGMetadataMathsSettings",
+          "PCGMetadataOperationSettings",
+          "PCGPointFilterSettings",
+          "PCGPropertyToParamDataSettings",
+          "PCGRerouteSettings",
+          "PCGSelfPruningSettings",
+          "PCGSettingsInstance",
+          "PCGSpawnActorNode",
+          "PCGSpawnActorSettings",
+          "PCGSplineSamplerSettings",
+          "PCGStaticMeshSpawnerSettings",
+          "PCGSubgraphNode",
+          "PCGSubgraphSettings",
+          "PCGTransformPointsSettings",
+          "PCGUnionSettings"
+        ],
+        "pcg_pin_names": [
+          "Attribute",
+          "Attributes",
+          "DefaultPin",
+          "Difference",
+          "Differences",
+          "Filter",
+          "In",
+          "InsideFilter",
+          "Mesh",
+          "Out",
+          "OutsideFilter",
+          "Overrides",
+          "Points",
+          "Source",
+          "Spline",
+          "Target"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [
+          "/Game/PCG/Assets/Decals/MI_Dirt",
+          "/Game/PCG/Assets/PCGAssemblies/Ditch/ASM_FlowerBush_00_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Ditch/ASM_HornBeamJungle_01_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Ditch/ASM_HornBeamJungle_02_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Ditch/ASM_HornBeamJungle_04_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Ditch/ASM_HornBeamJungle_05_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Ditch/ASM_LargeBoulder_01A_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Ditch/ASM_Perimeter_Cliff_01_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Ditch/ASM_RiverEmbankment_00_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Ditch/ASM_RiverEmbankment_01_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Ditch/ASM_RiverEmbankment_02A_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Ditch/ASM_RiverEmbankment_02B_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Ditch/ASM_RiverEmbankment_02_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Ditch/ASM_RiverEmbankment_03_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Ditch/ASM_RiverEmbankment_04_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Ditch/ASM_RiverSurroundingFloor_00_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Ditch/ASM_SmallCliff_02_PCG",
+          "/Game/PCG/Assets/PCGCustomNodes/ApplyHierarchy",
+          "/Game/PCG/Assets/PCGCustomNodes/SG_CopyPointsWithHierarchy"
+        ],
+        "key_attributes": [
+          "Actor Tag",
+          "ActorFilter",
+          "ActorSelectionTag",
+          "ActorTag",
+          "Affect Steepness",
+          "Apply Scale to Bounds",
+          "ApplyScaleToBounds",
+          "Bounds Max",
+          "Bounds Min",
+          "BoundsMax",
+          "BoundsMin",
+          "Clutter",
+          "ClutterDensityA",
+          "ClutterDensityASeed",
+          "ClutterDensityB",
+          "ClutterDensityBSeed",
+          "ClutterDensityC",
+          "ClutterDensityCSeed",
+          "ClutterDensityD",
+          "ClutterDensityDSeed",
+          "ClutterDensityE",
+          "ClutterDensityESeed",
+          "Compute Distance",
+          "bAffectSteepness",
+          "bApplyMeshBoundsToPoints",
+          "bComputeDistance",
+          "bInvertFilter",
+          "bInvertSourceDensity",
+          "bKeepZeroDensityPoints",
+          "bOutputDistanceVector",
+          "bProjectOntoSurface",
+          "bRecomputeSeed",
+          "bSeedFrom2DPosition",
+          "bSeedFromLocalPosition",
+          "bSetDensity",
+          "bTreatSplineAsPolyline",
+          "bUseConstantThreshold"
+        ]
+      },
+      {
+        "path": "Content/PCG/Graphs/FX/PCGDemo_FogCards.uasset",
+        "name": "PCGDemo_FogCards",
+        "node_count": 53,
+        "pcg_node_classes": [
+          "PCGActorSelectorSettings",
+          "PCGAddAttributeSettings",
+          "PCGAttributeFilterSettings",
+          "PCGAttributeReduceSettings",
+          "PCGBlueprintSettings",
+          "PCGCreateAttributeSetSettings",
+          "PCGCreateAttributeSettings",
+          "PCGDataFromActorSettings",
+          "PCGDebugVisualizationSettings",
+          "PCGDeleteAttributesSettings",
+          "PCGDensityFilterSettings",
+          "PCGDensityRemapSettings",
+          "PCGGetActorPropertySettings",
+          "PCGGetLandscapeSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGMeshSelectorWeighted",
+          "PCGMetadataMathsSettings",
+          "PCGMetadataOperationSettings",
+          "PCGMetadataVectorSettings",
+          "PCGPropertyToParamDataSettings",
+          "PCGRerouteSettings",
+          "PCGSelfPruningSettings",
+          "PCGStaticMeshSpawnerSettings",
+          "PCGSurfaceSamplerSettings",
+          "PCGTransformPointsSettings"
+        ],
+        "pcg_pin_names": [
+          "Attribute",
+          "Attributes",
+          "Density",
+          "In",
+          "Landscape",
+          "Out",
+          "Overrides",
+          "Surface"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [
+          "/Game/FX/MistCards/StaticMesh/SM_MistCard_v2",
+          "/Game/PCG/Assets/Materials/MI_MistCard_RGBTiling",
+          "/Game/PCG/Assets/PCGCustomNodes/LookAt"
+        ],
+        "key_attributes": [
+          "2D Look At",
+          "ActorFilter",
+          "ActorSelectionTag",
+          "Apply Density to Points",
+          "Bounds Max",
+          "Bounds Min",
+          "BoundsMax",
+          "BoundsMin",
+          "bAffectDistanceFieldLighting",
+          "bApplyDensityToPoints",
+          "bApplyMeshBoundsToPoints",
+          "bEnableDensityScaling",
+          "bGetLayerWeights",
+          "bInvertFilter",
+          "bKeepZeroDensityPoints",
+          "bOverrideWalkableSlopeOnInstance",
+          "bRecomputeSeed",
+          "bReverseCulling",
+          "bTrackActorsOnlyWithinBounds"
+        ]
+      },
+      {
+        "path": "Content/PCG/Graphs/Forest/DiscardPointsInBumpyAreas.uasset",
+        "name": "DiscardPointsInBumpyAreas",
+        "node_count": 52,
+        "pcg_node_classes": [
+          "PCGBoundsModifierSettings",
+          "PCGCreateAttributeSetSettings",
+          "PCGDebugVisualizationSettings",
+          "PCGDensityRemapSettings",
+          "PCGDifferenceSettings",
+          "PCGGatherSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGInnerIntersectionSettings",
+          "PCGIntersectionSettings",
+          "PCGMetadataMakeVectorSettings",
+          "PCGMetadataMathsSettings",
+          "PCGProjectionSettings",
+          "PCGRerouteSettings",
+          "PCGTransformPointsSettings",
+          "PCGUnionSettings"
+        ],
+        "pcg_pin_names": [
+          "Difference",
+          "Differences",
+          "In",
+          "Out",
+          "Overrides",
+          "Source"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [],
+        "key_attributes": [
+          "Affect Steepness",
+          "Bounds Max",
+          "Bounds Min",
+          "BoundsMax",
+          "BoundsMin",
+          "Density Function",
+          "DensityFunction",
+          "HeightThreshold",
+          "InNoProjection",
+          "Keep Zero Density Points",
+          "NormalThreshold",
+          "bAffectSteepness",
+          "bKeepZeroDensityPoints",
+          "bProjectPositions",
+          "bProjectRotations",
+          "bProjectScales",
+          "bRecomputeSeed"
+        ]
+      },
+      {
+        "path": "Content/PCG/Graphs/Forest/ForestToMountainsSwitch.uasset",
+        "name": "ForestToMountainsSwitch",
+        "node_count": 11,
+        "pcg_node_classes": [
+          "PCGAttributeFilterSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGMergeSettings",
+          "PCGMetadataOperationSettings",
+          "PCGNormalToDensitySettings",
+          "PCGPointFilterSettings"
+        ],
+        "pcg_pin_names": [
+          "In",
+          "Input",
+          "InsideFilter",
+          "Landscape",
+          "Out",
+          "OutsideFilter",
+          "Overrides"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [],
+        "key_attributes": [
+          "FilterAttribute",
+          "InsideFilter",
+          "NormalToDensity",
+          "OutsideFilter",
+          "PCGAttributeFilterSettings",
+          "PCGNormalToDensitySettings",
+          "PCGPointFilterSettings",
+          "PointFilter",
+          "Use Constant Threshold",
+          "bUseConstantThreshold"
+        ]
+      },
+      {
+        "path": "Content/PCG/Graphs/Forest/PCGDemo_Background.uasset",
+        "name": "PCGDemo_Background",
+        "node_count": 68,
+        "pcg_node_classes": [
+          "PCGActorSelectorSettings",
+          "PCGAddAttributeSettings",
+          "PCGAttributeFilterSettings",
+          "PCGAttributeFilteringSettings",
+          "PCGAttributeNoiseSettings",
+          "PCGBlueprintSettings",
+          "PCGCopyAttributesSettings",
+          "PCGCopyPointsSettings",
+          "PCGCreateAttributeSetSettings",
+          "PCGCreatePointsSettings",
+          "PCGDeleteAttributesSettings",
+          "PCGDensityFilterSettings",
+          "PCGDensityNoiseSettings",
+          "PCGFilterByTagSettings",
+          "PCGGetActorPropertySettings",
+          "PCGGetLandscapeSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGMeshSelectorByAttribute",
+          "PCGMetadataMathsSettings",
+          "PCGMetadataOperationSettings",
+          "PCGPointFilterSettings",
+          "PCGPropertyToParamDataSettings",
+          "PCGSettingsInstance",
+          "PCGStaticMeshSpawnerSettings",
+          "PCGSubgraphNode",
+          "PCGSubgraphSettings",
+          "PCGSurfaceSamplerSettings"
+        ],
+        "pcg_pin_names": [
+          "Attributes",
+          "In",
+          "InsideFilter",
+          "Landscape",
+          "Mesh",
+          "Out",
+          "OutsideFilter",
+          "Overrides",
+          "Points",
+          "Source",
+          "Surface",
+          "Target"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [
+          "/Game/PCG/Assets/PCGAssemblies/Background/Asmbl_BG_Hoodoo_01b_SmartAsset_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Background/Asmbl_BG_Hoodoo_02b_SmartAsset_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Background/Asmbl_BG_Mountain_01b_SmartAsset_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Background/PL_Vista_Cliff_01c_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Background/VistaCliffs_01_PCG",
+          "/Game/PCG/Graphs/Forest/PCGDemo_BackgroundBP",
+          "/Game/PCG/Graphs/Forest/PCGDemo_Background_PlacementSubGraph",
+          "/Game/PCG/Graphs/Forest/PCGDemo_Background_VariantsSubGraph",
+          "/Game/PCG/Graphs/Forest/PCGDemo_Background_VariantsSubGraph_NoCulling"
+        ],
+        "key_attributes": [
+          "ActorFilter",
+          "ActorSelectionTag",
+          "Apply Density to Points",
+          "ComponentSelectionTag",
+          "Compute Distance 2D",
+          "ComputeDistance2D",
+          "Cull Points Outside Volume",
+          "CustomSeedSource",
+          "Density Mode",
+          "DensityMode",
+          "DensityNoiseMax",
+          "DensityNoiseMin",
+          "DistanceFromWorldOrigin",
+          "bAffectDistanceFieldLighting",
+          "bApplyDensityToPoints",
+          "bApplyMeshBoundsToPoints",
+          "bCullPointsOutsideVolume",
+          "bGetLayerWeights",
+          "bHasCustomSeedSource",
+          "bInvertFilter",
+          "bInvertSourceDensity",
+          "bKeepZeroDensityPoints",
+          "bShowActorFilter",
+          "bUseConstantThreshold"
+        ]
+      },
+      {
+        "path": "Content/PCG/Graphs/Forest/PCGDemo_Background_PlacementSubGraph.uasset",
+        "name": "PCGDemo_Background_PlacementSubGraph",
+        "node_count": 86,
+        "pcg_node_classes": [
+          "PCGAddAttributeSettings",
+          "PCGAttributeFilterSettings",
+          "PCGAttributeFilteringSettings",
+          "PCGAttributeNoiseSettings",
+          "PCGBlueprintSettings",
+          "PCGCreateAttributeSetSettings",
+          "PCGCreateAttributeSettings",
+          "PCGDeleteAttributesSettings",
+          "PCGDensityFilterSettings",
+          "PCGDensityNoiseSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGMergeSettings",
+          "PCGMetadataMathsSettings",
+          "PCGMetadataRenameSettings",
+          "PCGMetadataRotatorSettings",
+          "PCGPointFilterSettings",
+          "PCGRerouteSettings",
+          "PCGTransformPointsSettings"
+        ],
+        "pcg_pin_names": [
+          "Attributes",
+          "Density",
+          "Filter",
+          "In",
+          "InsideFilter",
+          "Out",
+          "OutsideFilter",
+          "Overrides"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [
+          "/Game/PCG/Assets/PCGCustomNodes/LookAt"
+        ],
+        "key_attributes": [
+          "2D Look At",
+          "Cull Points Outside Volume",
+          "CullPointsOutsideVolume",
+          "DensityMode",
+          "DensityNoiseMax",
+          "DensityNoiseMin",
+          "DistanceFromWorldOrigin",
+          "DistantTransformsPower",
+          "Filter",
+          "Filter by Height",
+          "FilterByHeight",
+          "InsideFilter",
+          "Invert Filter",
+          "Keep 0-Density Points",
+          "Keep Zero Density Points",
+          "Look at Target",
+          "LookAtTarget",
+          "Min Height Threshold",
+          "MinHeightThreshold",
+          "bInvertFilter",
+          "bInvertSourceDensity",
+          "bKeepZeroDensityPoints",
+          "bRecomputeSeed",
+          "bUseConstantThreshold"
+        ]
+      },
+      {
+        "path": "Content/PCG/Graphs/Forest/PCGDemo_Background_VariantsSubGraph.uasset",
+        "name": "PCGDemo_Background_VariantsSubGraph",
+        "node_count": 49,
+        "pcg_node_classes": [
+          "PCGAddAttributeSettings",
+          "PCGAddTagSettings",
+          "PCGAttributeFilterSettings",
+          "PCGAttributeFilteringSettings",
+          "PCGAttributeNoiseSettings",
+          "PCGCopyPointsSettings",
+          "PCGCreateAttributeSetSettings",
+          "PCGCreateAttributeSettings",
+          "PCGDebugVisualizationSettings",
+          "PCGDeleteAttributesSettings",
+          "PCGDensityFilterSettings",
+          "PCGDensityNoiseSettings",
+          "PCGFilterByAttributeSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGMatchAndSetWeighted",
+          "PCGMetadataMathsSettings",
+          "PCGMetadataVectorSettings",
+          "PCGPointFilterSettings",
+          "PCGPointMatchAndSetSettings",
+          "PCGRerouteSettings",
+          "PCGTransformPointsSettings"
+        ],
+        "pcg_pin_names": [
+          "Attribute",
+          "Attributes",
+          "Filter",
+          "In",
+          "InsideFilter",
+          "Out",
+          "OutsideFilter",
+          "Overrides",
+          "Source",
+          "Target"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_00",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_01",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_02",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_03",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_04",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_05"
+        ],
+        "key_attributes": [
+          "Copy Points - Trees A",
+          "Copy Points - Trees B",
+          "CullingThreshold",
+          "DensityMode",
+          "DensityNoiseMax",
+          "DensityNoiseMin",
+          "Filter",
+          "InsideFilter",
+          "Invert Filter",
+          "Keep Zero Density Points",
+          "bIgnoreTagValueParsing",
+          "bInvertFilter",
+          "bInvertSourceDensity",
+          "bKeepZeroDensityPoints",
+          "bRecomputeSeed",
+          "bUseConstantThreshold"
+        ]
+      },
+      {
+        "path": "Content/PCG/Graphs/Forest/PCGDemo_Background_VariantsSubGraph_NoCulling.uasset",
+        "name": "PCGDemo_Background_VariantsSubGraph_NoCulling",
+        "node_count": 41,
+        "pcg_node_classes": [
+          "PCGAddAttributeSettings",
+          "PCGAddTagSettings",
+          "PCGAttributeFilterSettings",
+          "PCGAttributeFilteringSettings",
+          "PCGAttributeNoiseSettings",
+          "PCGCopyPointsSettings",
+          "PCGCreateAttributeSetSettings",
+          "PCGCreateAttributeSettings",
+          "PCGDebugVisualizationSettings",
+          "PCGDeleteAttributesSettings",
+          "PCGDensityFilterSettings",
+          "PCGDensityNoiseSettings",
+          "PCGFilterByAttributeSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGMatchAndSetWeighted",
+          "PCGMetadataMathsSettings",
+          "PCGMetadataVectorSettings",
+          "PCGPointFilterSettings",
+          "PCGPointMatchAndSetSettings",
+          "PCGRerouteSettings",
+          "PCGTransformPointsSettings"
+        ],
+        "pcg_pin_names": [
+          "Attribute",
+          "Attributes",
+          "Filter",
+          "In",
+          "InsideFilter",
+          "Out",
+          "OutsideFilter",
+          "Overrides",
+          "Source",
+          "Target"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_00",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_01",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_02",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_03",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_04",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_05"
+        ],
+        "key_attributes": [
+          "Copy Points - Trees A",
+          "Copy Points - Trees B",
+          "DensityMode",
+          "DensityNoiseMax",
+          "DensityNoiseMin",
+          "Far_VariantWeight",
+          "Filter",
+          "InsideFilter",
+          "Invert Filter",
+          "Keep Zero Density Points",
+          "bIgnoreTagValueParsing",
+          "bInvertFilter",
+          "bInvertSourceDensity",
+          "bKeepZeroDensityPoints",
+          "bRecomputeSeed",
+          "bUseConstantThreshold"
+        ]
+      },
+      {
+        "path": "Content/PCG/Graphs/Forest/PCGDemo_Forest.uasset",
+        "name": "PCGDemo_Forest",
+        "node_count": 404,
+        "pcg_node_classes": [
+          "PCGActorSelectorSettings",
+          "PCGAddAttributeSettings",
+          "PCGAttributeFilterSettings",
+          "PCGAttributeFilteringSettings",
+          "PCGAttributeNoiseSettings",
+          "PCGBlueprintSettings",
+          "PCGBoundsModifierSettings",
+          "PCGCopyPointsSettings",
+          "PCGCreateAttributeSetSettings",
+          "PCGCreateAttributeSettings",
+          "PCGCreatePointsGridSettings",
+          "PCGCreatePointsSettings",
+          "PCGDataFromActorSettings",
+          "PCGDebugVisualizationSettings",
+          "PCGDeleteAttributesSettings",
+          "PCGDensityFilterSettings",
+          "PCGDensityNoiseSettings",
+          "PCGDensityRemapSettings",
+          "PCGDifferenceSettings",
+          "PCGDistanceSettings",
+          "PCGFilterByTagSettings",
+          "PCGGatherSettings",
+          "PCGGetActorPropertySettings",
+          "PCGGetLandscapeSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGInnerIntersectionSettings",
+          "PCGIntersectionSettings",
+          "PCGMatchAndSetWeighted",
+          "PCGMergeSettings",
+          "PCGMeshSelectorByAttribute",
+          "PCGMeshSelectorWeighted",
+          "PCGMetadataMathsSettings",
+          "PCGMetadataOperationSettings",
+          "PCGMetadataVectorSettings",
+          "PCGNamedRerouteDeclarationSettings",
+          "PCGNamedRerouteUsageSettings",
+          "PCGNormalToDensitySettings",
+          "PCGPointExtentsModifierSettings",
+          "PCGPointFilterSettings",
+          "PCGPointMatchAndSetSettings",
+          "PCGProjectionSettings",
+          "PCGPropertyToParamDataSettings",
+          "PCGRerouteSettings",
+          "PCGSettingsInstance",
+          "PCGSplineSamplerSettings",
+          "PCGStaticMeshSpawnerSettings",
+          "PCGSubgraphNode",
+          "PCGSubgraphSettings",
+          "PCGSurfaceSamplerSettings",
+          "PCGTransformPointsSettings"
+        ],
+        "pcg_pin_names": [
+          "Attribute",
+          "Attributes",
+          "DefaultPin",
+          "Density",
+          "Difference",
+          "Differences",
+          "Filter",
+          "In",
+          "InsideFilter",
+          "Landscape",
+          "Mesh",
+          "Out",
+          "OutsideFilter",
+          "Overrides",
+          "Points",
+          "Source",
+          "Spline",
+          "Surface",
+          "Target"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [
+          "/Game/FX/MistCards/StaticMesh/SM_MistCard_v2",
+          "/Game/Megascans/3D_Assets/DeadTree/MI_DeadTree_03",
+          "/Game/Megascans/3D_Assets/DeadTree/SM_DeadTree_01",
+          "/Game/Megascans/3D_Assets/DeadTree/SM_DeadTree_02",
+          "/Game/Megascans/3D_Assets/ForestRockFormation/SM_ForestRockFormation_05",
+          "/Game/Megascans/3D_Assets/ForestRockFormation/SM_ForestRockFormation_06",
+          "/Game/Megascans/3D_Assets/ForestRoots/SM_ForestRoots_01",
+          "/Game/Megascans/3D_Assets/ForestRoots/SM_ForestRoots_02",
+          "/Game/Megascans/3D_Assets/LichenedForestBoulder/SM_LichenedForestBoulder_01",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/MI_MossyForestBoulder_09",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/SM_MossyForestBoulder_02",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/SM_MossyForestBoulder_03",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/SM_MossyForestBoulder_04",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/SM_MossyForestBoulder_06",
+          "/Game/Megascans/3D_Assets/MossyForestRock/SM_MossyForestRock_02",
+          "/Game/Megascans/3D_Assets/MossyRocks/SM_MossyRocks_01",
+          "/Game/Megascans/3D_Assets/RockyForestPath/SM_RockyForestPath_01",
+          "/Game/Megascans/3D_Assets/SmoothRockShelf/MI_SmoothRockShelf_02",
+          "/Game/Megascans/3D_Assets/SmoothRockShelf/SM_SmoothRockShelf_01",
+          "/Game/Megascans/3D_Plants/DeadLeaves/SM_DeadLeaves",
+          "/Game/Megascans/3D_Plants/DeadLeaves/SM_DeadLeaves_01",
+          "/Game/Megascans/3D_Plants/Elderberry/SM_Elderberry_02",
+          "/Game/Megascans/3D_Plants/Elderberry/SM_Elderberry_03",
+          "/Game/Megascans/3D_Plants/Elderberry/SM_Elderberry_07",
+          "/Game/Megascans/3D_Plants/Elderberry/SM_Elderberry_08",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Field_01",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Field_02",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Field_03",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Forest",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Forest_01"
+        ],
+        "key_attributes": [
+          "2D Look At",
+          "ActorFilter",
+          "ActorSelectionTag",
+          "Affect Steepness",
+          "Apply Density to Points",
+          "bAffectDistanceFieldLighting",
+          "bAffectSteepness",
+          "bApplyDensityToPoints",
+          "bApplyMeshBoundsToPoints",
+          "bComputeDistance",
+          "bCullPointsOutsideVolume",
+          "bEnableDensityScaling",
+          "bGetLayerWeights",
+          "bInvertFilter",
+          "bInvertSourceDensity",
+          "bKeepZeroDensityPoints"
+        ]
+      },
+      {
+        "path": "Content/PCG/Graphs/Forest/PCGDemo_ForestCliffs.uasset",
+        "name": "PCGDemo_ForestCliffs",
+        "node_count": 175,
+        "pcg_node_classes": [
+          "PCGActorSelectorSettings",
+          "PCGAddAttributeSettings",
+          "PCGAttributeFilteringSettings",
+          "PCGAttributeNoiseSettings",
+          "PCGBlueprintSettings",
+          "PCGBoundsModifierSettings",
+          "PCGCopyPointsSettings",
+          "PCGCreateAttributeSetSettings",
+          "PCGCreateAttributeSettings",
+          "PCGCreatePointsGridSettings",
+          "PCGDataFromActorSettings",
+          "PCGDebugVisualizationSettings",
+          "PCGDensityFilterSettings",
+          "PCGDensityNoiseSettings",
+          "PCGDensityRemapSettings",
+          "PCGDifferenceSettings",
+          "PCGFilterByTypeSettings",
+          "PCGGetLandscapeSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGInnerIntersectionSettings",
+          "PCGIntersectionSettings",
+          "PCGMatchAndSetWeighted",
+          "PCGMergeSettings",
+          "PCGMeshSelectorByAttribute",
+          "PCGMeshSelectorWeighted",
+          "PCGMetadataMakeRotatorSettings",
+          "PCGMetadataMakeVectorSettings",
+          "PCGMetadataMathsSettings",
+          "PCGMetadataOperationSettings",
+          "PCGMetadataVectorSettings",
+          "PCGNormalToDensitySettings",
+          "PCGPointExtentsModifierSettings",
+          "PCGPointFilterSettings",
+          "PCGPointMatchAndSetSettings",
+          "PCGPointSamplerSettings",
+          "PCGProjectionSettings",
+          "PCGRerouteSettings",
+          "PCGSelectPointsSettings",
+          "PCGSettingsInstance",
+          "PCGSplineSamplerSettings",
+          "PCGStaticMeshSpawnerSettings",
+          "PCGSubgraphNode",
+          "PCGSubgraphSettings",
+          "PCGSurfaceSamplerSettings",
+          "PCGTransformPointsSettings"
+        ],
+        "pcg_pin_names": [
+          "Attribute",
+          "Attributes",
+          "DefaultPin",
+          "Difference",
+          "Differences",
+          "In",
+          "InsideFilter",
+          "Landscape",
+          "Mesh",
+          "Out",
+          "OutsideFilter",
+          "Overrides",
+          "Points",
+          "Source",
+          "Spline",
+          "Surface",
+          "Target"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [
+          "/Game/Custom/IvyTest/SM_Embankment_07",
+          "/Game/Megascans/3D_Assets/LichenedForestBoulder/MI_LichenedForestBoulder_01",
+          "/Game/Megascans/3D_Assets/LichenedForestBoulder/SM_LichenedForestBoulder_01",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/MI_MossyForestBoulder_03",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/MI_MossyForestBoulder_06",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/SM_MossyForestBoulder_01",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/SM_MossyForestBoulder_02",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/SM_MossyForestBoulder_03",
+          "/Game/Megascans/3D_Assets/MossyForestRock/MI_MossyForestRock_02",
+          "/Game/Megascans/3D_Assets/MossyForestRock/SM_MossyForestRock_02",
+          "/Game/Megascans/3D_Assets/MossyRocks/SM_MossyRocks_01",
+          "/Game/Megascans/3D_Plants/DeadLeaves/SM_DeadLeaves_01",
+          "/Game/Megascans/3D_Plants/Elderberry/SM_Elderberry_02",
+          "/Game/Megascans/3D_Plants/Elderberry/SM_Elderberry_04",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Field_02",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Field_04",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Forest",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Forest_09",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Sapling_07",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_00",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_01",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_02",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_03",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_04",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Materials/SimpleWind/MI_EuropeanHornbeam_TwoSided_ColorVar_05",
+          "/Game/PCG/Assets/PCGAssemblies/Forest/PL_LargeCliff_01b_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Forest/PL_LargeCliff_01c_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Forest/PL_LargeCliff_02b_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/Forest/PL_LargeCliff_02c_PCG",
+          "/Game/PCG/Assets/PCGCustomNodes/PointFromPCGVolume"
+        ],
+        "key_attributes": [
+          "ActorFilter",
+          "ActorSelectionTag",
+          "Affect Steepness",
+          "Apply Density to Points",
+          "bAffectDistanceFieldLighting",
+          "bAffectSteepness",
+          "bApplyDensityToPoints",
+          "bApplyMeshBoundsToPoints",
+          "bComputeDistance",
+          "bCullPointsOutsideVolume",
+          "bEnableDensityScaling",
+          "bGetLayerWeights",
+          "bInvertFilter",
+          "bInvertSourceDensity",
+          "bKeepZeroDensityPoints"
+        ]
+      },
+      {
+        "path": "Content/PCG/Graphs/Forest/PCGDemo_MountainTrees.uasset",
+        "name": "PCGDemo_MountainTrees",
+        "node_count": 48,
+        "pcg_node_classes": [
+          "PCGAddAttributeSettings",
+          "PCGAttributeFilteringSettings",
+          "PCGAttributeNoiseSettings",
+          "PCGBlueprintSettings",
+          "PCGCopyPointsSettings",
+          "PCGCreateAttributeSetSettings",
+          "PCGCreateAttributeSettings",
+          "PCGDebugVisualizationSettings",
+          "PCGDensityFilterSettings",
+          "PCGDensityNoiseSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGMergeSettings",
+          "PCGMeshSelectorWeighted",
+          "PCGMetadataMakeVectorSettings",
+          "PCGMetadataMathsSettings",
+          "PCGMetadataOperationSettings",
+          "PCGPointExtentsModifierSettings",
+          "PCGPointFilterSettings",
+          "PCGPointSamplerSettings",
+          "PCGProjectionSettings",
+          "PCGRerouteSettings",
+          "PCGSelectPointsSettings",
+          "PCGStaticMeshSpawnerSettings",
+          "PCGSurfaceSamplerSettings",
+          "PCGTransformPointsSettings",
+          "PCGWorldRayHitSettings"
+        ],
+        "pcg_pin_names": [
+          "Attribute",
+          "Attributes",
+          "DefaultPin",
+          "In",
+          "InsideFilter",
+          "Out",
+          "OutsideFilter",
+          "Overrides",
+          "Source",
+          "Surface",
+          "Target",
+          "Volume"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [
+          "/Game/Megascans/3D_Plants/Elderberry/SM_Elderberry_02",
+          "/Game/Megascans/3D_Plants/Elderberry/SM_Elderberry_04",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Field_02",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Field_04",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Forest",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Forest_09"
+        ],
+        "key_attributes": [
+          "Actor Tag Filter",
+          "Actor Tags List",
+          "ActorTagFilter",
+          "ActorTagsList",
+          "Apply Density to Points",
+          "bAffectDistanceFieldLighting",
+          "bApplyDensityToPoints",
+          "bApplyMeshBoundsToPoints",
+          "bEnableDensityScaling",
+          "bInvertFilter",
+          "bInvertSourceDensity",
+          "bKeepZeroDensityPoints",
+          "bOverrideWalkableSlopeOnInstance",
+          "bProjectPositions",
+          "bProjectRotations",
+          "bProjectScales",
+          "bRecomputeSeed",
+          "bReverseCulling"
+        ]
+      },
+      {
+        "path": "Content/PCG/Graphs/Forest/PCGDemo_MountainTrees_Cliff_01c.uasset",
+        "name": "PCGDemo_MountainTrees_Cliff_01c",
+        "node_count": 49,
+        "pcg_node_classes": [
+          "PCGAddAttributeSettings",
+          "PCGAttributeFilteringSettings",
+          "PCGAttributeNoiseSettings",
+          "PCGBlueprintSettings",
+          "PCGCopyPointsSettings",
+          "PCGCreateAttributeSetSettings",
+          "PCGCreateAttributeSettings",
+          "PCGDebugVisualizationSettings",
+          "PCGDensityFilterSettings",
+          "PCGDensityNoiseSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGMergeSettings",
+          "PCGMeshSelectorWeighted",
+          "PCGMetadataMakeVectorSettings",
+          "PCGMetadataMathsSettings",
+          "PCGMetadataOperationSettings",
+          "PCGPointExtentsModifierSettings",
+          "PCGPointFilterSettings",
+          "PCGPointSamplerSettings",
+          "PCGProjectionSettings",
+          "PCGRerouteSettings",
+          "PCGSelectPointsSettings",
+          "PCGStaticMeshSpawnerSettings",
+          "PCGSurfaceSamplerSettings",
+          "PCGTransformPointsSettings",
+          "PCGWorldRayHitSettings"
+        ],
+        "pcg_pin_names": [
+          "Attribute",
+          "Attributes",
+          "DefaultPin",
+          "In",
+          "InsideFilter",
+          "Out",
+          "OutsideFilter",
+          "Overrides",
+          "Source",
+          "Surface",
+          "Target",
+          "Volume"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [
+          "/Game/Megascans/3D_Plants/Elderberry/SM_Elderberry_02",
+          "/Game/Megascans/3D_Plants/Elderberry/SM_Elderberry_04",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Field_02",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Field_04",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Forest",
+          "/Game/Megascans/3D_Plants/EuropeanHornbeam/Geometry/SimpleWind/SM_EuropeanHornbeam_Forest_09"
+        ],
+        "key_attributes": [
+          "Actor Tag Filter",
+          "Actor Tags List",
+          "ActorTagFilter",
+          "ActorTagsList",
+          "Apply Density to Points",
+          "bAffectDistanceFieldLighting",
+          "bApplyDensityToPoints",
+          "bApplyMeshBoundsToPoints",
+          "bEnableDensityScaling",
+          "bInvertFilter",
+          "bInvertSourceDensity",
+          "bKeepZeroDensityPoints",
+          "bOverrideWalkableSlopeOnInstance",
+          "bProjectPositions",
+          "bProjectRotations",
+          "bProjectScales",
+          "bRecomputeSeed",
+          "bReverseCulling"
+        ]
+      },
+      {
+        "path": "Content/PCG/Graphs/Ground/PCGDemo_Ground.uasset",
+        "name": "PCGDemo_Ground",
+        "node_count": 230,
+        "pcg_node_classes": [
+          "PCGActorSelectorSettings",
+          "PCGAddAttributeSettings",
+          "PCGAttributeFilteringSettings",
+          "PCGAttributeNoiseSettings",
+          "PCGBlueprintSettings",
+          "PCGBoundsModifierSettings",
+          "PCGCollapseSettings",
+          "PCGCopyPointsSettings",
+          "PCGCreateAttributeSetSettings",
+          "PCGCreateAttributeSettings",
+          "PCGDataFromActorSettings",
+          "PCGDebugVisualizationSettings",
+          "PCGDensityFilterSettings",
+          "PCGDensityNoiseSettings",
+          "PCGDensityRemapSettings",
+          "PCGDifferenceSettings",
+          "PCGDistanceSettings",
+          "PCGFilterByTagSettings",
+          "PCGGatherSettings",
+          "PCGGetSplineSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGMatchAndSetWeighted",
+          "PCGMergeSettings",
+          "PCGMeshSelectorByAttribute",
+          "PCGMeshSelectorWeighted",
+          "PCGMetadataMathsSettings",
+          "PCGMetadataOperationSettings",
+          "PCGMetadataVectorSettings",
+          "PCGNamedRerouteDeclarationSettings",
+          "PCGNamedRerouteUsageSettings",
+          "PCGNormalToDensitySettings",
+          "PCGPointExtentsModifierSettings",
+          "PCGPointFilterSettings",
+          "PCGPointMatchAndSetSettings",
+          "PCGProjectionSettings",
+          "PCGRerouteSettings",
+          "PCGSelfPruningSettings",
+          "PCGSettingsInstance",
+          "PCGSpawnActorNode",
+          "PCGSpawnActorSettings",
+          "PCGSplineSamplerSettings",
+          "PCGStaticMeshSpawnerSettings",
+          "PCGSubgraphNode",
+          "PCGSubgraphSettings",
+          "PCGTransformPointsSettings",
+          "PCGUnionSettings",
+          "PCGWorldRayHitSettings"
+        ],
+        "pcg_pin_names": [
+          "Attribute",
+          "Attributes",
+          "Density",
+          "Difference",
+          "Differences",
+          "In",
+          "InsideFilter",
+          "Mesh",
+          "Out",
+          "OutsideFilter",
+          "Overrides",
+          "Points",
+          "Source",
+          "Spline",
+          "Target"
+        ],
+        "subgraph_refs": [
+          "/Game/PCG/Assets/PCGAssemblies/Ground/PCG_GroundBump_01_PCG"
+        ],
+        "asset_refs": [
+          "/Game/Megascans/3D_Assets/BeachSandWithPebbles/MI_BeachSandWithPebbles_01",
+          "/Game/Megascans/3D_Assets/DryRiverBed/MI_DryRiverBed_01",
+          "/Game/Megascans/3D_Assets/ErodedRockyGround/MI_ErodedRockyGround_02",
+          "/Game/Megascans/3D_Assets/ErodedRockyGround/SM_ErodedRockyGround_03",
+          "/Game/Megascans/3D_Assets/ForestRockFormation/MI_ForestRockFormation_02",
+          "/Game/Megascans/3D_Assets/ForestRockFormation/MI_ForestRockFormation_04",
+          "/Game/Megascans/3D_Assets/ForestRockFormation/MI_ForestRockFormation_05",
+          "/Game/Megascans/3D_Assets/ForestRockFormation/SM_ForestRockFormation_04",
+          "/Game/Megascans/3D_Assets/ForestRockFormation/SM_ForestRockFormation_05",
+          "/Game/Megascans/3D_Assets/ForestRockFormation/SM_ForestRockFormation_06",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/MI_MossyForestBoulder",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/MI_MossyForestBoulder_07",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/MI_MossyForestBoulder_09",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/SM_MossyForestBoulder_05",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/SM_MossyForestBoulder_06",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/SM_MossyForestBoulder_07",
+          "/Game/Megascans/3D_Assets/MossyForestRock/MI_MossyForestRock_02",
+          "/Game/Megascans/3D_Assets/MossyForestRock/SM_MossyForestRock_02",
+          "/Game/Megascans/3D_Assets/MossyRocks/MI_MossyRocks_01",
+          "/Game/Megascans/3D_Assets/MossyRocks/SM_MossyRocks_01",
+          "/Game/Megascans/3D_Assets/OldFallenTree/SM_OldFallenTree_02",
+          "/Game/Megascans/3D_Assets/SandstoneRockyGround/SM_SandstoneRockyGround_05",
+          "/Game/Megascans/3D_Plants/CloverVarieties/SM_CloverVarieties_01",
+          "/Game/Megascans/3D_Plants/CloverVarieties/SM_CloverVarieties_03",
+          "/Game/Meshes/_GENERATED/RockFormation/SM_RockFormation_04",
+          "/Game/PCG/Assets/Blueprints/Rock_A_BP",
+          "/Game/PCG/Assets/Blueprints/Rock_B_BP",
+          "/Game/PCG/Assets/Blueprints/Rock_D_BP",
+          "/Game/PCG/Assets/Decals/MI_Leakage_8k",
+          "/Game/PCG/Assets/Meshes/SM_WaterPlane_01"
+        ],
+        "key_attributes": [
+          "2D Look At",
+          "Actor Tag Filter",
+          "Actor Tags List",
+          "ActorFilter",
+          "ActorSelectionTag",
+          "ActorTagFilter",
+          "ActorTagsList",
+          "Affect Steepness",
+          "bAffectDistanceFieldLighting",
+          "bAffectSteepness",
+          "bApplyMeshBoundsToPoints",
+          "bComputeDistance",
+          "bEnableDensityScaling",
+          "bInvertFilter",
+          "bInvertSourceDensity",
+          "bKeepZeroDensityPoints"
+        ]
+      },
+      {
+        "path": "Content/PCG/Graphs/LargeAssembly/LargeAssemblyGraph.uasset",
+        "name": "LargeAssemblyGraph",
+        "node_count": 242,
+        "pcg_node_classes": [
+          "PCGActorSelectorSettings",
+          "PCGAddAttributeSettings",
+          "PCGAttributeFilteringSettings",
+          "PCGAttributeNoiseSettings",
+          "PCGBlueprintSettings",
+          "PCGBoundsModifierSettings",
+          "PCGCollapseSettings",
+          "PCGCopyPointsSettings",
+          "PCGCreateAttributeSetSettings",
+          "PCGCreateAttributeSettings",
+          "PCGDataFromActorSettings",
+          "PCGDebugSettings",
+          "PCGDebugVisualizationSettings",
+          "PCGDensityFilterSettings",
+          "PCGDensityNoiseSettings",
+          "PCGDeterminismSettings",
+          "PCGDifferenceSettings",
+          "PCGDistanceSettings",
+          "PCGFilterByTagSettings",
+          "PCGGatherSettings",
+          "PCGGetActorPropertySettings",
+          "PCGGetSplineSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGInnerIntersectionSettings",
+          "PCGIntersectionSettings",
+          "PCGMergeSettings",
+          "PCGMeshSelectorByAttribute",
+          "PCGMetadataMakeVectorSettings",
+          "PCGMetadataMathsSettings",
+          "PCGMetadataOperationSettings",
+          "PCGPointExtentsModifierSettings",
+          "PCGPointFilterSettings",
+          "PCGPointSamplerSettings",
+          "PCGPropertyToParamDataSettings",
+          "PCGRerouteSettings",
+          "PCGSelectPointsSettings",
+          "PCGSelfPruningSettings",
+          "PCGSettingsInstance",
+          "PCGSplineSamplerSettings",
+          "PCGStaticMeshSpawnerSettings",
+          "PCGSubgraphNode",
+          "PCGSubgraphSettings",
+          "PCGTransformPointsSettings",
+          "PCGUnionSettings"
+        ],
+        "pcg_pin_names": [
+          "Attribute",
+          "Attributes",
+          "Difference",
+          "Differences",
+          "In",
+          "InsideFilter",
+          "Mesh",
+          "Out",
+          "OutsideFilter",
+          "Overrides",
+          "Points",
+          "Source",
+          "Spline",
+          "Target",
+          "Volume"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [
+          "/Game/PCG/Assets/BP_PCG_LargeAssembly",
+          "/Game/PCG/Assets/PCGAssemblies/Forest/PL_LargeCliff_01b_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/LargeAssembly/EmbankmentRoots_00_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/LargeAssembly/EmbankmentRoots_01_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/LargeAssembly/EmbankmentTree_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/LargeAssembly/Embankment_00_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/LargeAssembly/Embankment_02_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/LargeAssembly/Embankment_03_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/LargeAssembly/FallenTree_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/LargeAssembly/HornbeamJungleV1_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/LargeAssembly/LargeGround_PCG",
+          "/Game/PCG/Assets/PCGAssemblies/LargeAssembly/RiverEmbankment_02_PCG",
+          "/Game/PCG/Assets/PCGCustomNodes/ApplyHierarchy",
+          "/Game/PCG/Assets/PCGCustomNodes/Passthrough",
+          "/Game/PCG/Assets/PCGCustomNodes/SG_CopyPointsWithHierarchy",
+          "/Game/PCG/Utilities/CircleGizmo",
+          "/Game/PCG/Utilities/Circle_Helper"
+        ],
+        "key_attributes": [
+          "ActorFilter",
+          "ActorSelectionTag",
+          "Affect Steepness",
+          "Bounds Max",
+          "Bounds Min",
+          "BoundsMax",
+          "BoundsMin",
+          "Clutter",
+          "Compute Distance",
+          "bAffectSteepness",
+          "bApplyMeshBoundsToPoints",
+          "bComputeDistance",
+          "bInvertFilter",
+          "bInvertSourceDensity",
+          "bKeepZeroDensityPoints",
+          "bOutputDistanceVector",
+          "bProjectOntoSurface",
+          "bRecomputeSeed",
+          "bSeedFrom2DPosition",
+          "bSeedFromLocalPosition",
+          "bSetDensity",
+          "bTrackActorsOnlyWithinBounds",
+          "bTreatSplineAsPolyline",
+          "bUseConstantThreshold"
+        ]
+      },
+      {
+        "path": "Content/PCG/Graphs/SmallAssembly/SmallAssemblyGraph.uasset",
+        "name": "SmallAssemblyGraph",
+        "node_count": 8,
+        "pcg_node_classes": [
+          "PCGBlueprintSettings",
+          "PCGCopyPointsSettings",
+          "PCGDataFromActorSettings",
+          "PCGDebugSettings",
+          "PCGDebugVisualizationSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGMeshSelectorByAttribute",
+          "PCGSettingsInstance",
+          "PCGStaticMeshSpawnerSettings"
+        ],
+        "pcg_pin_names": [
+          "In",
+          "Input",
+          "Landscape",
+          "Mesh",
+          "Out",
+          "Overrides",
+          "Points",
+          "Source",
+          "Target"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [
+          "/Game/PCG/Assets/PCGAssemblies/SmallAssembly/SmallAssembly_PCG"
+        ],
+        "key_attributes": [
+          "Seed",
+          "Seed Inheritance",
+          "WorldPositionOffsetDisableDistance"
+        ]
+      },
+      {
+        "path": "Content/PCG/Graphs/SplineExample/SplineExampleGraph.uasset",
+        "name": "SplineExampleGraph",
+        "node_count": 21,
+        "pcg_node_classes": [
+          "PCGAttributeFilteringSettings",
+          "PCGAttributeGetFromPointIndexSettings",
+          "PCGAttributeNoiseSettings",
+          "PCGBlueprintSettings",
+          "PCGCopyPointsSettings",
+          "PCGDebugVisualizationSettings",
+          "PCGDensityNoiseSettings",
+          "PCGGraphInputOutputSettings",
+          "PCGMergeSettings",
+          "PCGMeshSelectorByAttribute",
+          "PCGPointFilterSettings",
+          "PCGSettingsInstance",
+          "PCGSplineSamplerSettings",
+          "PCGStaticMeshSpawnerSettings",
+          "PCGSubgraphNode",
+          "PCGSubgraphSettings",
+          "PCGTransformPointsSettings"
+        ],
+        "pcg_pin_names": [
+          "Attribute",
+          "DefaultPin",
+          "Density",
+          "In",
+          "InsideFilter",
+          "Mesh",
+          "Out",
+          "OutsideFilter",
+          "Overrides",
+          "Points",
+          "Source",
+          "Spline",
+          "Target"
+        ],
+        "subgraph_refs": [],
+        "asset_refs": [
+          "/Game/PCG/Assets/PCGAssemblies/SplineExample/PL_MediumGround_01_PCG",
+          "/Game/PCG/Assets/PCGCustomNodes/ApplyHierarchy",
+          "/Game/PCG/Assets/PCGCustomNodes/SG_CopyPointsWithHierarchy"
+        ],
+        "key_attributes": [
+          "Bounds Max",
+          "Bounds Max Scale",
+          "Bounds Min",
+          "Bounds Min Scale",
+          "BoundsMax",
+          "BoundsMaxScale",
+          "BoundsMin",
+          "BoundsMinScale",
+          "Compute Distance",
+          "Compute Seed from Position",
+          "ComputeSeedFromPosition",
+          "Cull Points Outside Volume",
+          "CullPointsOutsideVolume",
+          "Density",
+          "DensityMode",
+          "DensityNoiseMax",
+          "DensityNoiseMin",
+          "Distance Attribute",
+          "Distance Increment",
+          "DistanceAttribute",
+          "DistanceIncrement",
+          "bApplyMeshBoundsToPoints",
+          "bComputeDistance",
+          "bInvertSourceDensity",
+          "bProjectOntoSurface",
+          "bRecomputeSeed",
+          "bSeedFrom2DPosition",
+          "bSeedFromLocalPosition",
+          "bTreatSplineAsPolyline",
+          "bUseConstantThreshold"
+        ]
+      }
+    ],
+    "custom_nodes": [
+      {
+        "name": "ApplyHierarchy",
+        "path": "Content/PCG/Assets/PCGCustomNodes/ApplyHierarchy.uasset",
+        "parent": "PCGBlueprintElement",
+        "strings": [
+          "Opal",
+          "Point Index Attribute",
+          "Parent Point Index Attribute",
+          "Relative Transform Attribute",
+          "Hierarchy Depth Attribute",
+          "Ignore Parent Rotation Attribute",
+          "Ignore Parent Scale Attribute",
+          "In Pt Data",
+          "Hierarchy Depths",
+          "Current Depth",
+          "Skip Transforms",
+          "Only apply hierarchy culling",
+          "Print Missing Parents",
+          "Actor Transform",
+          "Has Ignore Parent Rotation Attribute",
+          "Has Ignore Parent Scale Attribute",
+          "Build PointID to Index array + Hierarchy Depths array",
+          "Parent not Found in Data - Remove its index from the IDs list and Return Empty point",
+          "Skip Transforms - Keep orphan culling",
+          "Apply Hierarchy"
+        ],
+        "key_identifiers": [
+          "ActorIndex",
+          "ActorTransform",
+          "ApplyHierarchy",
+          "Array Index",
+          "BoundsMax",
+          "BoundsMin",
+          "BreakTransform",
+          "CallFunc_BreakTransform_Location",
+          "CallFunc_BreakTransform_Rotation",
+          "CallFunc_BreakTransform_Scale",
+          "CallFunc_ComposeTransforms_ReturnValue",
+          "CallFunc_GetTransform_ReturnValue",
+          "CallFunc_GetTransformAttribute_ReturnValue",
+          "CallFunc_MakeTransform_ReturnValue",
+          "CallFunc_MaxOfIntArray_IndexOfMaxValue",
+          "CallFunc_ToPointDataWithContext_ReturnValue",
+          "Color",
+          "ComposeTransforms",
+          "Context",
+          "ExecuteWithContext",
+          "FirstIndex",
+          "GetTransform",
+          "GetTransformAttribute"
+        ]
+      },
+      {
+        "name": "LookAt",
+        "path": "Content/PCG/Assets/PCGCustomNodes/LookAt.uasset",
+        "parent": "PCGBlueprintElement",
+        "strings": [
+          "Look at Target",
+          "Forward X",
+          "PCGData Object Reference",
+          "Set of Strings",
+          "Name",
+          "Bounds Min",
+          "Bounds Max",
+          "Metadata Entry",
+          "Float (single-precision)",
+          "AEmZ",
+          "Vector 4 Structure",
+          "Integer64",
+          "KmHP",
+          "NA6V",
+          "Gy3N",
+          "In Context",
+          "PCGContext Structure (by ref)",
+          "PCGData Collection Structure (by ref)",
+          "In Data",
+          "PCGPoint Data Object Reference"
+        ],
+        "key_identifiers": [
+          "2D Look At",
+          "BoundsMax",
+          "BoundsMin",
+          "BreakTransform",
+          "CallFunc_BreakTransform_Location",
+          "CallFunc_BreakTransform_Rotation",
+          "CallFunc_BreakTransform_Scale",
+          "CallFunc_Conv_RotatorToTransform_ReturnValue",
+          "CallFunc_MakeTransform_ReturnValue",
+          "CallFunc_ToPointDataWithContext_ReturnValue",
+          "CallFunc_TransformRotation_ReturnValue",
+          "Color",
+          "Context",
+          "Conv_RotatorToTransform",
+          "ESelfContextInfo",
+          "ESelfContextInfo::NotSelfContext",
+          "ExecuteWithContext",
+          "InContext",
+          "InTransform",
+          "LookAt",
+          "LookAtTarget",
+          "MakeTransform"
+        ]
+      },
+      {
+        "name": "Passthrough",
+        "path": "Content/PCG/Assets/PCGCustomNodes/Passthrough.uasset",
+        "parent": "PCGBlueprintElement",
+        "strings": [
+          "Cancel Branch Execution when Disabled",
+          "Tagged Datas",
+          "ptyt",
+          "In Context",
+          "PCGContext Structure (by ref)",
+          "PCGData Collection Structure (by ref)",
+          "PCGData Collection Structure",
+          "Tagged Data",
+          "Cancel Execution on Empty",
+          "Array of PCGTagged Data Structures",
+          "Cancel Execution On Empty",
+          "Boolean",
+          "Retrieves the value of the variable, can use instead of a separate Get node",
+          "Public/Elements/PCGExecuteBlueprint.h",
+          "Opal"
+        ],
+        "key_identifiers": [
+          "ExecuteWithContext",
+          "InContext",
+          "Passthrough",
+          "SavedViewOffset",
+          "Passthrough_C",
+          "PCGContext"
+        ]
+      },
+      {
+        "name": "PointFromPCGVolume",
+        "path": "Content/PCG/Assets/PCGCustomNodes/PointFromPCGVolume.uasset",
+        "parent": "PCGBlueprintElement",
+        "strings": [
+          "Get Volume from Original Component",
+          "Point Data",
+          "Is Valid",
+          "Boolean",
+          "ZK3qWK",
+          "In Context",
+          "PCGContext Structure (by ref)",
+          "PCGData Collection Structure (by ref)",
+          "PCGData Collection Structure",
+          "Outer",
+          "Tagged Data",
+          "Cancel Execution on Empty",
+          "Array of PCGTagged Data Structures",
+          "Cancel Execution On Empty",
+          "Bounds Min",
+          "Bounds Max",
+          "Float (single-precision)",
+          "Vector 4 Structure",
+          "(X=1.000000,Y=1.000000,Z=1.000000,W=1.000000)",
+          "DuOKA"
+        ],
+        "key_identifiers": [
+          "BoundsMax",
+          "BoundsMin",
+          "BreakTransform",
+          "CallFunc_BreakTransform_Location",
+          "CallFunc_BreakTransform_Rotation",
+          "CallFunc_BreakTransform_Scale",
+          "CallFunc_GetActorLocalBoundsPCG_ReturnValue",
+          "CallFunc_GetTransform_ReturnValue",
+          "CallFunc_MakeTransform_ReturnValue",
+          "Color",
+          "Context",
+          "ESelfContextInfo",
+          "ESelfContextInfo::NotSelfContext",
+          "ExecuteWithContext",
+          "GetActorLocalBoundsPCG",
+          "GetTransform",
+          "GetVolumeFromOriginalComponent",
+          "InContext",
+          "Index",
+          "IndexPinType",
+          "InTransform",
+          "MakeTransform",
+          "PointFromPCGVolume",
+          "Rotation",
+          "SavedViewOffset",
+          "Scale",
+          "SelfContextInfo",
+          "TargetActor"
+        ]
+      },
+      {
+        "name": "PointNormalToColor",
+        "path": "Content/PCG/Assets/PCGCustomNodes/PointNormalToColor.uasset",
+        "parent": "PCGBlueprintElement",
+        "strings": [
+          "Tagged Data",
+          "PCGData Object Reference",
+          "Set of Strings",
+          "Name",
+          "Bounds Min",
+          "Bounds Max",
+          "Metadata Entry",
+          "Float (single-precision)",
+          "Vector 4 Structure",
+          "Integer",
+          "Integer64",
+          "PCGSpatial Data Object Reference",
+          "In Source",
+          "In Metadata Parent Override",
+          "PCGMetadata Object Reference",
+          "Inherit Metadata",
+          "Boolean",
+          "Inherit Attributes",
+          "xcnC",
+          "In Context"
+        ],
+        "key_identifiers": [
+          "Array Index",
+          "BoundsMax",
+          "BoundsMin",
+          "BreakTransform",
+          "CallFunc_BreakTransform_Location",
+          "CallFunc_BreakTransform_Rotation",
+          "CallFunc_BreakTransform_Scale",
+          "CallFunc_ToPointDataWithContext_ReturnValue",
+          "Color",
+          "Context",
+          "ExecuteWithContext",
+          "InContext",
+          "InTransform",
+          "PointNormalToColor",
+          "Rotation",
+          "SavedViewOffset",
+          "Scale"
+        ]
+      },
+      {
+        "name": "PostCopyPoints-OffsetIndices",
+        "path": "Content/PCG/Assets/PCGCustomNodes/PostCopyPoints-OffsetIndices.uasset",
+        "parent": "PCGBlueprintElement",
+        "strings": [
+          "Total Point Count",
+          "In Point Data",
+          "Attributes to Offset",
+          "Copies Count",
+          "Random Offset",
+          "Add Random Offset",
+          "Input Collection",
+          "Attr Name",
+          "Out Meta",
+          "PCGData Object Reference",
+          "Set of Strings",
+          "Name",
+          "Pi A",
+          "P0AW",
+          "xcC1",
+          "L_RJ",
+          "18VSO",
+          "Ih_t",
+          "WaYi",
+          "BSLpr"
+        ],
+        "key_identifiers": [
+          "ActorIndex",
+          "AddRandomOffset",
+          "AttributesToOffset",
+          "CallFunc_ToPointDataWithContext_ReturnValue",
+          "Context",
+          "CopyPointsTarget",
+          "ExecuteWithContext",
+          "InContext",
+          "Index"
+        ]
+      }
+    ],
+    "blueprints_and_settings": [
+      {
+        "name": "BP_PCG_LargeAssembly",
+        "class": "Blueprint",
+        "path": "Content/PCG/Assets/BP_PCG_LargeAssembly.uasset",
+        "parent": "Actor",
+        "asset_refs": [
+          "/Game/PCG/Assets/BP_PCG_LocationMarker",
+          "/Game/PCG/Graphs/Ground/PCGDemo_GroundBP",
+          "/Game/PCG/Graphs/LargeAssembly/LargeAssemblyGraph",
+          "/Game/PCG/Script/PCGDemo_Script",
+          "/Game/PCG/Utilities/CircleGizmo",
+          "/Game/PCG/Utilities/Circle_Helper"
+        ],
+        "strings": [
+          "Enable Cliff",
+          "Enable Landslide",
+          "Enable Fallen Trees",
+          "Plants Max Scale",
+          "Plants Min Scale",
+          "Manipulators State",
+          "Trees Radius",
+          "Trees Seed",
+          "Embankments Seed 1",
+          "Embankments Seed 2",
+          "Location Marker",
+          "Fallen Trees Seed",
+          "Fallen Trees Probability",
+          "Fallen Trees Near Reach Distance",
+          "Fallen Trees Far Reach Distance",
+          "Fallen Trees Spacing",
+          "Auto Snap to Location Marker",
+          "Register to Script BPActors List",
+          "Ground Actor",
+          "CircleGizmo",
+          "Demo Helper: auto snap actor to location",
+          "Location Marker Actor",
+          "Bcj5",
+          "Exec",
+          "Gameplay Statics Object Reference"
+        ],
+        "parameter_identifiers": [
+          "bSplineHasBeenEdited",
+          "Cliff_Helper_ChildActor",
+          "CliffHelper",
+          "EditorSelectedSplineSegmentColor",
+          "EmbankmentsSeed1",
+          "EmbankmentsSeed2",
+          "EnableCliff",
+          "EnableFallenTrees",
+          "FallenTreesFarReachDistance",
+          "FallenTreesNearReachDistance",
+          "FallenTreesProbability",
+          "FallenTreesSeed",
+          "FallenTreesSpacing",
+          "LoopKeyOffset",
+          "MainSpline"
+        ]
+      },
+      {
+        "name": "BP_PCG_LocationMarker",
+        "class": "Blueprint",
+        "path": "Content/PCG/Assets/BP_PCG_LocationMarker.uasset",
+        "parent": "Actor",
+        "asset_refs": [],
+        "strings": [
+          "Placed Actors",
+          "EgfD",
+          "Other Actor",
+          "Delta Seconds",
+          "Float (single-precision)",
+          "ksIN",
+          "* Construction script, the place to spawn components and do other setup.",
+          "* @note Name used in CreateBlueprint function",
+          "Construction Script",
+          "Classes/GameFramework/Actor.h",
+          "Construction script, the place to spawn components and do other setup.",
+          "@note Name used in CreateBlueprint function",
+          "/** Event when play begins for this actor. */",
+          "BeginPlay",
+          "Event when play begins for this actor.",
+          "Collision",
+          "Event when this actor overlaps another actor, for example a player walking into a trigger.",
+          "For events when objects have a blocking collision, for example a player hitting a wall, see 'Hit' events.",
+          "@note Components on both this and the other Actor must have bGenerateOverlapEvents set to true to generate overlap events.",
+          "ActorBeginOverlap",
+          "/** Event called every frame, if ticking is enabled */",
+          "Tick",
+          "Event called every frame, if ticking is enabled"
+        ],
+        "parameter_identifiers": [
+          "SavedViewOffset"
+        ]
+      },
+      {
+        "name": "BP_PCG_SmallAssembly",
+        "class": "Blueprint",
+        "path": "Content/PCG/Assets/BP_PCG_SmallAssembly.uasset",
+        "parent": "Actor",
+        "asset_refs": [
+          "/Game/PCG/Graphs/SmallAssembly/SmallAssemblyGraph",
+          "/Game/PCG/Script/PCGDemo_Script"
+        ],
+        "strings": [
+          "cDvV",
+          "Other Actor",
+          "F2MV",
+          "Dv1Z",
+          "Delta Seconds",
+          "Float (single-precision)",
+          "/** Event when play begins for this actor. */",
+          "BeginPlay",
+          "Classes/GameFramework/Actor.h",
+          "Event when play begins for this actor.",
+          "Collision",
+          "Event when this actor overlaps another actor, for example a player walking into a trigger.",
+          "For events when objects have a blocking collision, for example a player hitting a wall, see 'Hit' events.",
+          "@note Components on both this and the other Actor must have bGenerateOverlapEvents set to true to generate overlap events.",
+          "ActorBeginOverlap",
+          "/** Event called every frame, if ticking is enabled */",
+          "Tick",
+          "Event called every frame, if ticking is enabled",
+          "* Construction script, the place to spawn components and do other setup.",
+          "* @note Name used in CreateBlueprint function",
+          "Construction Script",
+          "Construction script, the place to spawn components and do other setup.",
+          "@note Name used in CreateBlueprint function"
+        ],
+        "parameter_identifiers": [
+          "SavedViewOffset"
+        ]
+      },
+      {
+        "name": "PCGDemo_DitchBP",
+        "class": "Blueprint",
+        "path": "Content/PCG/Graphs/Ditch/PCGDemo_DitchBP.uasset",
+        "parent": "Actor",
+        "asset_refs": [
+          "/Game/PCG/Graphs/Ditch/PCGDemo_Ditch"
+        ],
+        "strings": [
+          "Btn Clean Regen",
+          "Btn Seed Plus 1",
+          "Btn Seed Minus 1",
+          "Embankment Seed",
+          "Embankment 360Variation Seed",
+          "Cull Ground Tags ZHeight",
+          "Global Clutter Density",
+          "Clutter Density A",
+          "Clutter Density ASeed",
+          "Clutter Density B",
+          "Clutter Density BSeed",
+          "Clutter Density C",
+          "Clutter Density CSeed",
+          "Clutter Density D",
+          "Clutter Density DSeed",
+          "Clutter Density E",
+          "Clutter Density ESeed",
+          "Flower Bush Density",
+          "Flower Density",
+          "Rock Tree Global Density",
+          "Rock to Tree Ratio",
+          "Rock Tree Variation Seed",
+          "Rock Seed",
+          "TSqy",
+          "Rock Global Scale"
+        ],
+        "parameter_identifiers": [
+          "Active_Spline",
+          "BndEvt__PCGDemo_DitchBP_Btn_SeedMinus1_K2Node_ComponentBoundEvent_4_OnButtonClickedEvent__DelegateSignature",
+          "BndEvt__PCGDemo_DitchBP_Btn_SeedPlus1_K2Node_ComponentBoundEvent_3_OnButtonClickedEvent__DelegateSignature",
+          "bSplineHasBeenEdited",
+          "Btn_SeedMinus1",
+          "Btn_SeedPlus1",
+          "ClutterDensityA",
+          "ClutterDensityASeed",
+          "ClutterDensityB",
+          "ClutterDensityBSeed",
+          "ClutterDensityC",
+          "ClutterDensityCSeed",
+          "ClutterDensityD",
+          "ClutterDensityDSeed",
+          "ClutterDensityE",
+          "ClutterDensityESeed",
+          "CullGroundTagsZHeight",
+          "EditorSelectedSplineSegmentColor",
+          "Embankment360VariationSeed",
+          "EmbankmentSeed",
+          "EmbankmentSeedMinus1",
+          "EmbankmentSeedPlus1",
+          "FlowerBushDensity",
+          "FlowerDensity",
+          "GlobalClutterDensity",
+          "LoopKeyOffset",
+          "OldSplineSamplingBounds"
+        ]
+      },
+      {
+        "name": "PCGDemo_BackgroundBP",
+        "class": "Blueprint",
+        "path": "Content/PCG/Graphs/Forest/PCGDemo_BackgroundBP.uasset",
+        "parent": "Actor",
+        "asset_refs": [
+          "/Game/PCG/Graphs/FX/PCGDemo_FogCards",
+          "/Game/PCG/Graphs/Forest/PCGDemo_Background",
+          "/Game/PCG/Graphs/Forest/PCGDemo_BackgroundSettings"
+        ],
+        "strings": [
+          "Global World Scale",
+          "Global Max Range",
+          "Half world scale to cover",
+          "Global World Origin",
+          "Global Range Noise Intensity",
+          "Current Settings Near",
+          "Current Settings Mid",
+          "Current Settings Far",
+          "Settings Near 0",
+          "Settings Mid 0",
+          "Settings Far 0",
+          "Settings Near 1",
+          "Settings Mid 1",
+          "Settings Far 1",
+          "Settings Near 2",
+          "Settings Near 3",
+          "Settings Mid 2",
+          "Settings Mid 3",
+          "Settings Far 2",
+          "Settings Far 3",
+          "All Settings Near",
+          "ouPF",
+          "All Settings Mid",
+          "All Settings Far",
+          "Current Settings Index"
+        ],
+        "parameter_identifiers": [
+          "AllSettings_Far",
+          "AllSettings_Mid",
+          "AllSettings_Near",
+          "ApplyNextSettings",
+          "BaseOffsetMax",
+          "BaseOffsetMin",
+          "BaseScaleMax",
+          "BaseScaleMin",
+          "BuildSettingsArrays",
+          "ClusterSearchDistance",
+          "CopyCurrentSettingsToSavedSettingsAtCurrentIndex",
+          "CurrentSettings_Far",
+          "CurrentSettings_Mid",
+          "CurrentSettings_Near",
+          "CurrentSettingsIndex",
+          "Density",
+          "DistantSizeScale",
+          "FogSeed",
+          "Global_MaxRange",
+          "Global_RangeNoiseIntensity",
+          "Global_WorldOrigin",
+          "Global_WorldScale",
+          "NewAffectDistanceFieldLighting",
+          "NonClusterDensity"
+        ]
+      },
+      {
+        "name": "PCGDemo_BackgroundSettings",
+        "class": "UserDefinedStruct",
+        "path": "Content/PCG/Graphs/Forest/PCGDemo_BackgroundSettings.uasset",
+        "parent": null,
+        "asset_refs": [],
+        "strings": [
+          "ffffff",
+          "LhcbE"
+        ],
+        "parameter_identifiers": [
+          "BaseOffsetMax",
+          "BaseOffsetMin",
+          "BaseScaleMax",
+          "BaseScaleMin",
+          "ClusterSearchDistance",
+          "Density",
+          "DistantSizeScale",
+          "FogSeed",
+          "NonClusterDensity",
+          "RangeLowerBound",
+          "RangeUpperBound",
+          "SamplerSeed",
+          "StackDensity",
+          "StackOffsetMax",
+          "StackOffsetMin",
+          "StackPushScale",
+          "StackRotMax",
+          "StackRotMin",
+          "StackScaleMax",
+          "StackScaleMin",
+          "TreesDensity",
+          "TreesScale",
+          "VariantSeed",
+          "PCGDemo_BackgroundSettings"
+        ]
+      },
+      {
+        "name": "PCGDemo_ForestBP",
+        "class": "Blueprint",
+        "path": "Content/PCG/Graphs/Forest/PCGDemo_ForestBP.uasset",
+        "parent": "Actor",
+        "asset_refs": [
+          "/Game/PCG/Graphs/Forest/PCGDemo_Forest",
+          "/Game/PCG/Graphs/Forest/PCGDemo_ForestSettings"
+        ],
+        "strings": [
+          "Current Settings",
+          "Settings A",
+          "Settings B",
+          "Settings C",
+          "Settings Struct",
+          "Global Trees Density",
+          "Global Trees Scale",
+          "Global Rocks Density",
+          "Global Large Cliffs Density",
+          "Global Large Cliffs Seed",
+          "Global Large Cliffs Scale Modifier",
+          "Global Large Cliffs Scale Modifier Ratio",
+          "Global Large Cliffs Area Scale",
+          "Global Dead Trees Density",
+          "gjol",
+          "Regen PCG Component",
+          "OgIb",
+          "xSCJH",
+          "Other Actor",
+          "Delta Seconds",
+          "Float (single-precision)",
+          "Retrieves the value of the variable, can use instead of a separate Get node",
+          "OoDU",
+          "* Construction script, the place to spawn components and do other setup.",
+          "* @note Name used in CreateBlueprint function"
+        ],
+        "parameter_identifiers": [
+          "ClearingsPointExtents",
+          "ClearingsSearchDistance",
+          "ClearingsSeed",
+          "ClearingsSpacing",
+          "ClutterDensity",
+          "CurrentSettings",
+          "GlobalDeadTreesDensity",
+          "GlobalLargeCliffsAreaScale",
+          "GlobalLargeCliffsDensity",
+          "GlobalLargeCliffsScaleModifier",
+          "GlobalLargeCliffsScaleModifierRatio",
+          "GlobalLargeCliffsSeed",
+          "GlobalRocksDensity",
+          "GlobalTreesDensity",
+          "GlobalTreesScale",
+          "HeroRocksSeed",
+          "HeroTreesDensity",
+          "HeroTreesPointExtents",
+          "HeroTreesScaleMax",
+          "HeroTreesScaleMin",
+          "HeroTreesSeed",
+          "HeroTreesSpacing",
+          "LargeCliffsScaleMax",
+          "LargeCliffsScaleMin",
+          "LargeCliffsSeed",
+          "PCG Settings",
+          "PCGDemo_ForestSettings",
+          "RocksSeed",
+          "RocksSpacing",
+          "SavedViewOffset",
+          "SettingsA",
+          "SettingsB"
+        ]
+      },
+      {
+        "name": "PCGDemo_ForestSettings",
+        "class": "UserDefinedStruct",
+        "path": "Content/PCG/Graphs/Forest/PCGDemo_ForestSettings.uasset",
+        "parent": null,
+        "asset_refs": [],
+        "strings": [
+          "PCG Demo Forest Settings",
+          "uEtF",
+          "dSwhn",
+          "1bng"
+        ],
+        "parameter_identifiers": [
+          "ClearingsPointExtents",
+          "ClearingsSearchDistance",
+          "ClearingsSeed",
+          "ClearingsSpacing",
+          "ClutterDensity",
+          "ClutterSeed",
+          "HeroRocksPerSquaredMeter",
+          "HeroRocksSeed",
+          "HeroRocksSpacing",
+          "HeroTreesDensity",
+          "HeroTreesPerSquaredMeter",
+          "HeroTreesPointExtents",
+          "HeroTreesScaleMax",
+          "HeroTreesScaleMin",
+          "HeroTreesSeed",
+          "HeroTreesSpacing",
+          "LargeCliffsScaleMax",
+          "LargeCliffsScaleMin",
+          "LargeCliffsSeed",
+          "RocksPerSquaredMeter",
+          "RocksSeed",
+          "RocksSpacing",
+          "TreesDensity",
+          "TreesPerSquaredMeter",
+          "TreesPointExtents",
+          "TreesScaleMax",
+          "TreesScaleMin",
+          "TreesSeed",
+          "TreesSpacing",
+          "PCGDemo_ForestSettings"
+        ]
+      },
+      {
+        "name": "PCGDemo_GroundBP",
+        "class": "Blueprint",
+        "path": "Content/PCG/Graphs/Ground/PCGDemo_GroundBP.uasset",
+        "parent": "Actor",
+        "asset_refs": [
+          "/Game/PCG/Graphs/Ground/PCGDemo_Ground"
+        ],
+        "strings": [
+          "yfw_",
+          "Other Actor",
+          "Delta Seconds",
+          "Float (single-precision)",
+          "/** Event when play begins for this actor. */",
+          "BeginPlay",
+          "Classes/GameFramework/Actor.h",
+          "Event when play begins for this actor.",
+          "Collision",
+          "Event when this actor overlaps another actor, for example a player walking into a trigger.",
+          "For events when objects have a blocking collision, for example a player hitting a wall, see 'Hit' events.",
+          "@note Components on both this and the other Actor must have bGenerateOverlapEvents set to true to generate overlap events.",
+          "ActorBeginOverlap",
+          "/** Event called every frame, if ticking is enabled */",
+          "Tick",
+          "Event called every frame, if ticking is enabled",
+          "* Construction script, the place to spawn components and do other setup.",
+          "* @note Name used in CreateBlueprint function",
+          "Construction Script",
+          "Construction script, the place to spawn components and do other setup.",
+          "@note Name used in CreateBlueprint function",
+          "XYz2"
+        ],
+        "parameter_identifiers": [
+          "SavedViewOffset"
+        ]
+      },
+      {
+        "name": "PCGActorsStruct",
+        "class": "UserDefinedStruct",
+        "path": "Content/PCG/Script/PCGActorsStruct.uasset",
+        "parent": null,
+        "asset_refs": [],
+        "strings": [],
+        "parameter_identifiers": []
+      },
+      {
+        "name": "PCGDemo_Script",
+        "class": "Blueprint",
+        "path": "Content/PCG/Script/PCGDemo_Script.uasset",
+        "parent": "Actor",
+        "asset_refs": [
+          "/Game/PCG/Graphs/Forest/PCGDemo_BackgroundBP",
+          "/Game/PCG/Graphs/Forest/PCGDemo_ForestBP",
+          "/Game/PCG/Script/PCGActorsStruct"
+        ],
+        "strings": [
+          "PCGActors Arrays",
+          "ActorsRefs",
+          "xwDE",
+          "PCGActors Struct",
+          "PCGPartitioned Actors Struct",
+          "Landscape Actors Struct",
+          "Visibility Cycle Index",
+          "Visibility Cycle Index Reverse",
+          "Visibility Toggled",
+          "PCGActors Arrays Length",
+          "Selection Outline Value",
+          "Additional Actors",
+          "Hides progressively PCG and LANDSCAPE",
+          "HIDE/SHOW PCG and LANDSCAPE",
+          "Set default raytracing culling radius",
+          "PCG timing tweak mid range",
+          "PCG timing tweak on PIE",
+          "PCG timing tweak far range",
+          "Set default AOUpdateGlobalDistanceField",
+          "Register additional actors to hide",
+          "Forward",
+          "Change Background",
+          "Toggle all",
+          "Store State of selection outline showflag and disable it",
+          "Reset Distance Field Override"
+        ],
+        "parameter_identifiers": []
+      }
+    ],
+    "assembly_prefabs_by_group": {
+      "Background": [
+        {
+          "name": "Asmbl_BG_Hoodoo_01b_SmartAsset_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Background/Asmbl_BG_Hoodoo_01b_SmartAsset_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "Asmbl_BG_Hoodoo_02b_SmartAsset_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Background/Asmbl_BG_Hoodoo_02b_SmartAsset_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "Asmbl_BG_Mountain_01b_SmartAsset_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Background/Asmbl_BG_Mountain_01b_SmartAsset_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "PL_Vista_Cliff_01c_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Background/PL_Vista_Cliff_01c_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "VistaCliffs_01_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Background/VistaCliffs_01_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        }
+      ],
+      "Ditch": [
+        {
+          "name": "ASM_FlowerBush_00_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ditch/ASM_FlowerBush_00_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "ASM_HornBeamJungle_01_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ditch/ASM_HornBeamJungle_01_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "ASM_HornBeamJungle_02_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ditch/ASM_HornBeamJungle_02_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "ASM_HornBeamJungle_04_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ditch/ASM_HornBeamJungle_04_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "ASM_HornBeamJungle_05_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ditch/ASM_HornBeamJungle_05_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "ASM_LargeBoulder_01A_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ditch/ASM_LargeBoulder_01A_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "ASM_Perimeter_Cliff_01_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ditch/ASM_Perimeter_Cliff_01_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "ASM_RiverEmbankment_00_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ditch/ASM_RiverEmbankment_00_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "ASM_RiverEmbankment_01_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ditch/ASM_RiverEmbankment_01_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "ASM_RiverEmbankment_02A_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ditch/ASM_RiverEmbankment_02A_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "ASM_RiverEmbankment_02B_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ditch/ASM_RiverEmbankment_02B_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "ASM_RiverEmbankment_02_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ditch/ASM_RiverEmbankment_02_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "ASM_RiverEmbankment_03_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ditch/ASM_RiverEmbankment_03_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "ASM_RiverEmbankment_04_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ditch/ASM_RiverEmbankment_04_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "ASM_RiverSurroundingFloor_00_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ditch/ASM_RiverSurroundingFloor_00_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "ASM_SmallCliff_02_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ditch/ASM_SmallCliff_02_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        }
+      ],
+      "Forest": [
+        {
+          "name": "PL_LargeBoulder_01_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Forest/PL_LargeBoulder_01_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "PL_LargeCliff_01b_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Forest/PL_LargeCliff_01b_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "PL_LargeCliff_01c_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Forest/PL_LargeCliff_01c_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "PL_LargeCliff_02b_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Forest/PL_LargeCliff_02b_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "PL_LargeCliff_02c_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Forest/PL_LargeCliff_02c_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "PL_LargeCliff_02d_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Forest/PL_LargeCliff_02d_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "PL_LargeCliff_02e_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Forest/PL_LargeCliff_02e_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "PL_MediumGround_02_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Forest/PL_MediumGround_02_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        }
+      ],
+      "Ground": [
+        {
+          "name": "Asmbl_RiverbedRocks_00_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ground/Asmbl_RiverbedRocks_00_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "PCG_GroundBump_01_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ground/PCG_GroundBump_01_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "PL_DriedRapid_01_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ground/PL_DriedRapid_01_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "PL_MediumRiverbedEmbankment_01_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/Ground/PL_MediumRiverbedEmbankment_01_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        }
+      ],
+      "LargeAssembly": [
+        {
+          "name": "EmbankmentRoots_00_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/LargeAssembly/EmbankmentRoots_00_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "EmbankmentRoots_01_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/LargeAssembly/EmbankmentRoots_01_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "EmbankmentTree_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/LargeAssembly/EmbankmentTree_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "Embankment_00_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/LargeAssembly/Embankment_00_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "Embankment_02_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/LargeAssembly/Embankment_02_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "Embankment_03_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/LargeAssembly/Embankment_03_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "FallenTree_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/LargeAssembly/FallenTree_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "HornbeamJungleV1_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/LargeAssembly/HornbeamJungleV1_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "LargeGround_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/LargeAssembly/LargeGround_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "RiverEmbankment_02_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/LargeAssembly/RiverEmbankment_02_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        },
+        {
+          "name": "RockLayer2_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/LargeAssembly/RockLayer2_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        }
+      ],
+      "SmallAssembly": [
+        {
+          "name": "SmallAssembly_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/SmallAssembly/SmallAssembly_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        }
+      ],
+      "SplineExample": [
+        {
+          "name": "PL_MediumGround_01_PCG",
+          "path": "Content/PCG/Assets/PCGAssemblies/SplineExample/PL_MediumGround_01_PCG.uasset",
+          "script_refs": [
+            "Engine:PCGAsset_C"
+          ],
+          "asset_refs": []
+        }
+      ]
+    }
+  },
+  "substrate_and_material_recipes": {
+    "extracted_materials": [
+      {
+        "name": "M_MS_CustomDecal_CNR",
+        "class": "Material",
+        "path": "Content/Custom/CustomMaterials/Materials/Master_Materials/Custom_Decal/M_MS_CustomDecal_CNR.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/CustomMaterials/Materials/Master_Materials/Custom_Decal/T_DecalLeakage_02_M",
+          "/Game/Custom/CustomMaterials/Materials/Master_Materials/Custom_Decal/T_Water_01_M",
+          "/Game/Megascans/Decals/AridDebris/T_AridDebris_01_N",
+          "/Game/Megascans/Decals/Leakage/T_Leakage_01_BC",
+          "/Game/Megascans/Decals/Leakage/T_Leakage_01_DpRM"
+        ],
+        "material_parameters": [
+          "BLEND_Translucent",
+          "BlendMode",
+          "Decal Opacity Contrast",
+          "Decal Opacity Intensity",
+          "EBlendMode",
+          "GroupSortPriority",
+          "Input Opacity",
+          "Roughness",
+          "Roughness  Intensity",
+          "Roughness Contrast",
+          "Secondary Opacity",
+          "Secondary Opacity Contrast",
+          "Secondary Opacity Intensity",
+          "SortPriority",
+          "StrataMaterialInput",
+          "T_DecalLeakage_02_M",
+          "T_Leakage_01_BC",
+          "T_Leakage_01_DpRM",
+          "T_Water_01_M",
+          "Use Secondary Opacity?",
+          "bUseSSSDiffusion"
+        ]
+      },
+      {
+        "name": "M_MS_CustomDecal_CR",
+        "class": "Material",
+        "path": "Content/Custom/CustomMaterials/Materials/Master_Materials/Custom_Decal/M_MS_CustomDecal_CR.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/CustomMaterials/Materials/Master_Materials/Custom_Decal/T_DecalLeakage_02_M",
+          "/Game/Custom/CustomMaterials/Materials/Master_Materials/Custom_Decal/T_Water_01_M",
+          "/Game/Megascans/Decals/Leakage/T_Leakage_01_BC",
+          "/Game/Megascans/Decals/Leakage/T_Leakage_01_DpRM"
+        ],
+        "material_parameters": [
+          "BLEND_Translucent",
+          "BlendMode",
+          "Decal Opacity Contrast",
+          "Decal Opacity Intensity",
+          "EBlendMode",
+          "F0",
+          "GroupSortPriority",
+          "Input Opacity",
+          "Roughness",
+          "Roughness  Intensity",
+          "Roughness Contrast",
+          "Secondary Opacity",
+          "Secondary Opacity Contrast",
+          "Secondary Opacity Intensity",
+          "SortPriority",
+          "Specular",
+          "StrataMaterialInput",
+          "T_DecalLeakage_02_M",
+          "T_Leakage_01_BC",
+          "T_Leakage_01_DpRM",
+          "T_Water_01_M",
+          "Use Secondary Opacity?",
+          "bUseSSSDiffusion"
+        ]
+      },
+      {
+        "name": "M_MS_CustomDefault",
+        "class": "Material",
+        "path": "Content/Custom/CustomMaterials/Materials/Master_Materials/Custom_MS_Master/M_MS_Default_Overwrite/M_MS_CustomDefault.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/CustomMaterials/Materials/Master_Materials/Custom_MS_Master/M_MS_Default_Overwrite/Functions/MF_Custom_ObjAdjustments",
+          "/Game/Custom/CustomMaterials/Materials/Material_Functions/MF_DetailNormalRoughness",
+          "/Game/Megascans/3D_Assets/DryRiverBed/T_DryRiverBed_01_BC",
+          "/Game/Megascans/3D_Assets/DryRiverBed/T_DryRiverBed_01_DpR",
+          "/Game/Megascans/3D_Assets/DryRiverBed/T_DryRiverBed_01_N",
+          "/Game/Megascans/3D_Assets/HugeNordicCoastalCliff/T_BlackPlaceholder_01"
+        ],
+        "material_parameters": [
+          "09 - Fuzzy Shading",
+          "ClearCoat",
+          "ClearCoatRoughness",
+          "ConvertedStrataMaterialInfo",
+          "Fuzzy CoreDarkness",
+          "Fuzzy EdgeBrightness",
+          "Fuzzy Power",
+          "GroupSortPriority",
+          "Opacity",
+          "OpacityMask",
+          "Roughness",
+          "Roughness In",
+          "Roughness Out",
+          "SortPriority",
+          "Specular",
+          "StrataMaterialInfo",
+          "StrataMaterialInput",
+          "SubSurfaceColor",
+          "UseFuzzyShading?",
+          "bNormalCurvatureToRoughness"
+        ]
+      },
+      {
+        "name": "M_MS_CustomFoliage",
+        "class": "Material",
+        "path": "Content/Custom/CustomMaterials/Materials/Master_Materials/Custom_MS_Master/M_MS_Foliage_Overwrite/M_MS_CustomFoliage.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/CustomMaterials/Materials/Master_Materials/Custom_MS_Master/M_MS_Foliage_Overwrite/MF_CustomTranslucency",
+          "/Game/Custom/CustomMaterials/Materials/Material_Functions/MF_Roughness",
+          "/Game/Custom/CustomMaterials/Materials/Material_Functions/MF_Specular",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_SimpleWind",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_TwoSidedBaseColor",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_WorldspaceColorVariation",
+          "/Game/Megascans/3D_Plants/AlexandraPalm/T_AlexandraPalm_01_AoRT",
+          "/Game/Megascans/3D_Plants/AlexandraPalm/T_AlexandraPalm_01_BC",
+          "/Game/Megascans/3D_Plants/AlexandraPalm/T_AlexandraPalm_01_N",
+          "/Game/Megascans/3D_Plants/AlexandraPalm/T_AlexandraPalm_01_T",
+          "/Game/Megascans/3D_Plants/CustomMoss/T_CustomMoss_01_O",
+          "/Game/Megascans/3D_Plants/CustomMoss/T_CustomMoss_01_R"
+        ],
+        "material_parameters": [
+          "/Engine/Functions/Engine_MaterialFunctions02/ExampleContent/Textures/WindTurblenceVectorAndGustMagnitude",
+          "04 - Opacity",
+          "06 - Translucency",
+          "BLEND_Masked",
+          "BlendMode",
+          "ConvertedStrataMaterialInfo",
+          "EBlendMode",
+          "GroupSortPriority",
+          "MSM_SubsurfaceProfile",
+          "MSM_TwoSidedFoliage",
+          "OPACITY",
+          "Opacity",
+          "Opacity Intensity",
+          "OpacityMask",
+          "Preview Translucency?",
+          "Roughness",
+          "Roughness In",
+          "SortPriority",
+          "Specular",
+          "StrataMaterialInfo",
+          "bNormalCurvatureToRoughness"
+        ]
+      },
+      {
+        "name": "M_MS_CustomFoliageNoOpacity",
+        "class": "Material",
+        "path": "Content/Custom/CustomMaterials/Materials/Master_Materials/Custom_MS_Master/M_MS_Foliage_Overwrite/M_MS_CustomFoliageNoOpacity.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/CustomMaterials/Materials/Master_Materials/Custom_MS_Master/M_MS_Foliage_Overwrite/MF_CustomTranslucency",
+          "/Game/Custom/CustomMaterials/Materials/Material_Functions/MF_Roughness",
+          "/Game/Custom/CustomMaterials/Materials/Material_Functions/MF_Specular",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_SimpleWind",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_TwoSidedBaseColor",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_WorldspaceColorVariation",
+          "/Game/Megascans/3D_Plants/AlexandraPalm/T_AlexandraPalm_01_AoRT",
+          "/Game/Megascans/3D_Plants/AlexandraPalm/T_AlexandraPalm_01_BC",
+          "/Game/Megascans/3D_Plants/AlexandraPalm/T_AlexandraPalm_01_N",
+          "/Game/Megascans/3D_Plants/AlexandraPalm/T_AlexandraPalm_01_T",
+          "/Game/Megascans/3D_Plants/CustomMoss/T_CustomMoss_01_R"
+        ],
+        "material_parameters": [
+          "06 - Translucency",
+          "BLEND_Masked",
+          "BlendMode",
+          "ConvertedStrataMaterialInfo",
+          "EBlendMode",
+          "GroupSortPriority",
+          "MSM_SubsurfaceProfile",
+          "MSM_TwoSidedFoliage",
+          "Opacity",
+          "OpacityMask",
+          "Preview Translucency?",
+          "Roughness",
+          "Roughness In",
+          "SortPriority",
+          "Specular",
+          "StrataMaterialInfo",
+          "StrataMaterialInput",
+          "SubSurfaceColor",
+          "bNormalCurvatureToRoughness"
+        ]
+      },
+      {
+        "name": "M_MS_CustomFoliageNoOpacityNoWPO",
+        "class": "Material",
+        "path": "Content/Custom/CustomMaterials/Materials/Master_Materials/Custom_MS_Master/M_MS_Foliage_Overwrite/M_MS_CustomFoliageNoOpacityNoWPO.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/CustomMaterials/Materials/Master_Materials/Custom_MS_Master/M_MS_Foliage_Overwrite/MF_CustomTranslucency",
+          "/Game/Custom/CustomMaterials/Materials/Material_Functions/MF_Roughness",
+          "/Game/Custom/CustomMaterials/Materials/Material_Functions/MF_Specular",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_SimpleWind",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_TwoSidedBaseColor",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_WorldspaceColorVariation",
+          "/Game/Megascans/3D_Plants/AlexandraPalm/T_AlexandraPalm_01_AoRT",
+          "/Game/Megascans/3D_Plants/AlexandraPalm/T_AlexandraPalm_01_BC",
+          "/Game/Megascans/3D_Plants/AlexandraPalm/T_AlexandraPalm_01_N",
+          "/Game/Megascans/3D_Plants/AlexandraPalm/T_AlexandraPalm_01_T",
+          "/Game/Megascans/3D_Plants/CustomMoss/T_CustomMoss_01_R"
+        ],
+        "material_parameters": [
+          "06 - Translucency",
+          "BLEND_Masked",
+          "BlendMode",
+          "ConvertedStrataMaterialInfo",
+          "EBlendMode",
+          "GroupSortPriority",
+          "MSM_SubsurfaceProfile",
+          "MSM_TwoSidedFoliage",
+          "Opacity",
+          "OpacityMask",
+          "Preview Translucency?",
+          "Roughness",
+          "Roughness In",
+          "SortPriority",
+          "Specular",
+          "StrataMaterialInfo",
+          "StrataMaterialInput",
+          "SubSurfaceColor",
+          "bNormalCurvatureToRoughness"
+        ]
+      },
+      {
+        "name": "M_MS_CustomFoliageNoWPO",
+        "class": "Material",
+        "path": "Content/Custom/CustomMaterials/Materials/Master_Materials/Custom_MS_Master/M_MS_Foliage_Overwrite/M_MS_CustomFoliageNoWPO.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/CustomMaterials/Materials/Master_Materials/Custom_MS_Master/M_MS_Foliage_Overwrite/MF_CustomTranslucency",
+          "/Game/Custom/CustomMaterials/Materials/Material_Functions/MF_Roughness",
+          "/Game/Custom/CustomMaterials/Materials/Material_Functions/MF_Specular",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_SimpleWind",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_TwoSidedBaseColor",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_WorldspaceColorVariation",
+          "/Game/Megascans/3D_Plants/AlexandraPalm/T_AlexandraPalm_01_AoRT",
+          "/Game/Megascans/3D_Plants/AlexandraPalm/T_AlexandraPalm_01_BC",
+          "/Game/Megascans/3D_Plants/AlexandraPalm/T_AlexandraPalm_01_N",
+          "/Game/Megascans/3D_Plants/AlexandraPalm/T_AlexandraPalm_01_T",
+          "/Game/Megascans/3D_Plants/CustomMoss/T_CustomMoss_01_O",
+          "/Game/Megascans/3D_Plants/CustomMoss/T_CustomMoss_01_R"
+        ],
+        "material_parameters": [
+          "04 - Opacity",
+          "06 - Translucency",
+          "BLEND_Masked",
+          "BlendMode",
+          "ConvertedStrataMaterialInfo",
+          "EBlendMode",
+          "GroupSortPriority",
+          "MSM_SubsurfaceProfile",
+          "MSM_TwoSidedFoliage",
+          "OPACITY",
+          "Opacity",
+          "Opacity Intensity",
+          "OpacityMask",
+          "Preview Translucency?",
+          "Roughness",
+          "Roughness In",
+          "SortPriority",
+          "Specular",
+          "StrataMaterialInfo",
+          "StrataMaterialInput",
+          "bNormalCurvatureToRoughness"
+        ]
+      },
+      {
+        "name": "MF_WaterEffect",
+        "class": "MaterialFunction",
+        "path": "Content/Custom/CustomMaterials/Materials/Master_Materials/MF_WaterEffect.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [
+          "/Game/Custom/CustomMaterials/Materials/Master_Materials/T_NoiseMask_RGB",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/T_MossyForestBoulder_04_BC",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/T_MossyForestBoulder_04_DpRF",
+          "/Game/Megascans/Surfaces/IcelandicQuarryRock/T_IcelandicQuarryRock_01_AoRDp",
+          "/Game/Megascans/Surfaces/IcelandicQuarryRock/T_IcelandicQuarryRock_01_BC",
+          "/Game/Megascans/Surfaces/NordicMoss/T_NordicMoss_01_AoRDp",
+          "/Game/Megascans/Surfaces/NordicMoss/T_NordicMoss_01_BC",
+          "/Game/Megascans/Surfaces/NordicMoss/T_NordicMoss_01_N"
+        ],
+        "material_parameters": [
+          "07 - Lichen",
+          "07 - Moss Material Control",
+          "08 - Base DFAO Settings",
+          "08 - Moss Base DF",
+          "08 - Moss DF BaseBreakup",
+          "08 - Moss DF Breakup",
+          "08 - Moss Mask",
+          "Algae DFAO",
+          "DFAO Base Distance",
+          "DFAO Radius",
+          "DR Fuzz",
+          "Lichen Contrast",
+          "LichenIntensity",
+          "Mask Blend Contrast",
+          "Mask Blend Contrast Local",
+          "Mask Lichen Output",
+          "Mask Moss Output",
+          "Moss Albedo Contrast",
+          "Moss Albedo Controls",
+          "Moss Albedo Mask Int",
+          "Moss Albedo Tint",
+          "Moss DF Contrast",
+          "Moss DF Crevice Contrast",
+          "Moss DF Crevice Intensity",
+          "Moss DF Intensity",
+          "Moss Displacement Contrast",
+          "Moss Displacement Mask Int",
+          "Moss Global Contrast",
+          "Moss Global Intensity",
+          "Moss Mask Contrast",
+          "Moss Mask Intensity",
+          "Moss Max Roughness",
+          "Moss Min Roughness",
+          "Moss Normal Intensity",
+          "Moss Roughness Contrast",
+          "Moss Roughness Intensity",
+          "Moss Tiling"
+        ]
+      },
+      {
+        "name": "M_DefaultTextEmissive",
+        "class": "Material",
+        "path": "Content/Custom/CustomMaterials/Materials/Master_Materials/M_DefaultTextEmissive.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [],
+        "material_parameters": [
+          "BLEND_Masked",
+          "BlendMode",
+          "ConvertedStrataMaterialInfo",
+          "EBlendMode",
+          "GroupSortPriority",
+          "Opacity",
+          "OpacityMask",
+          "StrataMaterialInfo",
+          "StrataMaterialInput"
+        ]
+      },
+      {
+        "name": "M_MS_Default_Material_VT_DynamicLayering",
+        "class": "Material",
+        "path": "Content/Custom/CustomMaterials/Materials/Master_Materials/M_MS_Default_Material_VT_DynamicLayering.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/CustomMaterials/Materials/Master_Materials/Custom_MS_Master/M_MS_Default_Overwrite/Functions/MF_Custom_ObjAdjustments",
+          "/Game/Custom/CustomMaterials/Materials/Master_Materials/MF_WaterEffect",
+          "/Game/MSPresets/MSVTTextures/DefaultDiffuse",
+          "/Game/MSPresets/MSVTTextures/Placeholder_Normal",
+          "/Game/Megascans/3D_Assets/HugeNordicCoastalCliff/T_WhitePlaceholder_01",
+          "/Game/Megascans/3D_Assets/MossyForestBoulder/T_MossyForestBoulder_04_DpRF",
+          "/Game/Megascans/Surfaces/IcelandicQuarryRock/T_IcelandicQuarryRock_01_AoRDp",
+          "/Game/Megascans/Surfaces/IcelandicQuarryRock/T_IcelandicQuarryRock_01_BC",
+          "/Game/Megascans/Surfaces/NordicMoss/T_NordicMoss_01_AoRDp",
+          "/Game/Megascans/Surfaces/NordicMoss/T_NordicMoss_01_BC",
+          "/Game/Megascans/Surfaces/NordicMoss/T_NordicMoss_01_N"
+        ],
+        "material_parameters": [
+          "09 - Fuzzy Shading",
+          "ClearCoat",
+          "ClearCoatRoughness",
+          "ConvertedStrataMaterialInfo",
+          "Fuzzy CoreDarkness",
+          "Fuzzy EdgeBrightness",
+          "Fuzzy Power",
+          "GroupSortPriority",
+          "Opacity",
+          "OpacityMask",
+          "Roughness",
+          "SortPriority",
+          "Specular",
+          "StrataMaterialInfo",
+          "StrataMaterialInput",
+          "SubSurfaceColor",
+          "T_MossyForestBoulder_04_DpRF",
+          "T_NordicMoss_01_AoRDp",
+          "T_NordicMoss_01_BC",
+          "T_NordicMoss_01_N",
+          "UseFuzzyShading?",
+          "bNormalCurvatureToRoughness"
+        ]
+      },
+      {
+        "name": "MF_DetailNormalRoughness",
+        "class": "MaterialFunction",
+        "path": "Content/Custom/CustomMaterials/Materials/Material_Functions/MF_DetailNormalRoughness.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [],
+        "material_parameters": [
+          "/Engine/Functions/Engine_MaterialFunctions03/Blends/Blend_Overlay",
+          "Blend",
+          "Blend_Overlay",
+          "Detail Roughness",
+          "Detail Roughness Contrast",
+          "Detail Roughness Intensity",
+          "MF_DetailNormalRoughness",
+          "MF_DetailNormalRoughnessEditorOnlyData",
+          "Max Detail Roughness",
+          "Min Detail Roughness",
+          "Roughness Blend Intensity",
+          "Roughness In",
+          "Roughness Out",
+          "SortPriority"
+        ]
+      },
+      {
+        "name": "MF_Roughness",
+        "class": "MaterialFunction",
+        "path": "Content/Custom/CustomMaterials/Materials/Material_Functions/MF_Roughness.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [],
+        "material_parameters": [
+          "04 - Roughness",
+          "MF_Roughness",
+          "MF_RoughnessEditorOnlyData",
+          "Max Roughness",
+          "Min Roughness",
+          "Roughness Contrast",
+          "Roughness In",
+          "Roughness Intensity",
+          "SortPriority"
+        ]
+      },
+      {
+        "name": "MF_Specular",
+        "class": "MaterialFunction",
+        "path": "Content/Custom/CustomMaterials/Materials/Material_Functions/MF_Specular.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [],
+        "material_parameters": [
+          "03 - Specular",
+          "MF_Specular",
+          "MF_SpecularEditorOnlyData",
+          "Specular Contrast",
+          "Specular Intensity",
+          "Specular Max",
+          "Specular Min"
+        ]
+      },
+      {
+        "name": "M_Ivy",
+        "class": "Material",
+        "path": "Content/Custom/IvyTest/M_Ivy.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/IvyTest/T_Ivy_01_BC",
+          "/Game/Custom/IvyTest/T_Ivy_01_N",
+          "/Game/Custom/IvyTest/T_Ivy_01_O",
+          "/Game/Custom/IvyTest/T_Ivy_01_R",
+          "/Game/MSPresets/M_MS_Default_Fuzz_Material_VT/Functions/MF_Tiling"
+        ],
+        "material_parameters": [
+          "BLEND_Masked",
+          "BlendMode",
+          "ConvertedStrataMaterialInfo",
+          "EBlendMode",
+          "MSM_SubsurfaceProfile",
+          "MSM_TwoSidedFoliage",
+          "OpacityMask",
+          "Roughness",
+          "StrataMaterialInfo",
+          "StrataMaterialInput"
+        ]
+      },
+      {
+        "name": "MPC_Weather",
+        "class": "MaterialParameterCollection",
+        "path": "Content/Custom/Lighting/Clouds/Collection/MPC_Weather.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [],
+        "material_parameters": [
+          "WindDirectionAndSpeed"
+        ]
+      },
+      {
+        "name": "M_Skybox",
+        "class": "Material",
+        "path": "Content/Custom/Lighting/Clouds/Collection/M_Skybox.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/Lighting/Clouds/Collection/MF_WeatherInfo",
+          "/Game/Custom/Lighting/Clouds/Collection/T_Cloud2dNoise2",
+          "/Game/Custom/Lighting/Clouds/Collection/T_Cloud2dNoise2_N1",
+          "/Game/Custom/Lighting/Clouds/Collection/T_Cloud2dNoise3"
+        ],
+        "material_parameters": [
+          "C1Opacity",
+          "ConvertedStrataMaterialInfo",
+          "GroupSortPriority",
+          "MSM_Unlit",
+          "Opacity",
+          "StrataMaterialInfo",
+          "StrataMaterialInput",
+          "Wind",
+          "c2Opacity"
+        ]
+      },
+      {
+        "name": "MPC_Clouds",
+        "class": "MaterialParameterCollection",
+        "path": "Content/Custom/Lighting/Clouds/MPC_Clouds.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [],
+        "material_parameters": []
+      },
+      {
+        "name": "M_VolumetricCloudProfiles_01",
+        "class": "Material",
+        "path": "Content/Custom/Lighting/Clouds/M_VolumetricCloudProfiles_01.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/Lighting/Clouds/MPC_Clouds",
+          "/Game/Custom/Lighting/Clouds/T_CloudMask",
+          "/Game/Custom/Lighting/Clouds/T_CloudProfileCurve_02",
+          "/Game/Custom/Lighting/Clouds/VT_PerlinWorley_Balanced"
+        ],
+        "material_parameters": [
+          "BLEND_Additive",
+          "BlendMode",
+          "EBlendMode",
+          "Extinction",
+          "GroupSortPriority",
+          "MapWindVector",
+          "NoiseWindVector",
+          "PhaseBlend",
+          "StrataMaterialInput"
+        ]
+      },
+      {
+        "name": "M_VolumetricCloudProfiles_02",
+        "class": "Material",
+        "path": "Content/Custom/Lighting/Clouds/M_VolumetricCloudProfiles_02.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/Lighting/Clouds/MPC_Clouds",
+          "/Game/Custom/Lighting/Clouds/T_CloudMask",
+          "/Game/Custom/Lighting/Clouds/T_CloudProfileCurve_01",
+          "/Game/Custom/Lighting/Clouds/VT_PerlinWorley_Balanced"
+        ],
+        "material_parameters": [
+          "BLEND_Additive",
+          "BlendMode",
+          "EBlendMode",
+          "Extinction",
+          "GroupSortPriority",
+          "MapWindVector",
+          "NoiseWindVector",
+          "PhaseBlend",
+          "StrataMaterialInput"
+        ]
+      },
+      {
+        "name": "M_SunLightFunction_00",
+        "class": "Material",
+        "path": "Content/Custom/Lighting/M_SunLightFunction_00.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/Lighting/Clouds/T_Cloud2dNoise7",
+          "/Game/Custom/Lighting/MPC_SunLightFunction",
+          "/Game/Effects/Common/Textures/PlaceHolder/T_PlaceHolder_White",
+          "/Game/MSPresets/M_MS_Surface_Material/Functions/MF_Tiling"
+        ],
+        "material_parameters": [
+          "GroupSortPriority",
+          "MSM_Unlit",
+          "Opacity",
+          "StrataMaterialInput"
+        ]
+      },
+      {
+        "name": "M_OffroadSigns_01",
+        "class": "Material",
+        "path": "Content/Custom/OffroadSigns/M_OffroadSigns_01.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/OffroadSigns/T_OffroadSign_01_N",
+          "/Game/Custom/OffroadSigns/T_OffroadSign_02_BC"
+        ],
+        "material_parameters": [
+          "ConvertedStrataMaterialInfo",
+          "GroupSortPriority",
+          "Roughness",
+          "Roughness Power",
+          "RoughnessBias",
+          "StrataMaterialInfo",
+          "StrataMaterialInput"
+        ]
+      },
+      {
+        "name": "M_RealityScan_02",
+        "class": "Material",
+        "path": "Content/Custom/RS_Assets/ForestRock_01/Monika_Rock_1/M_RealityScan_02.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/RS_Assets/ForestRock_01/Monika_Rock_1/T_ForestScan_01_BC",
+          "/Game/Custom/RS_Assets/ForestRock_01/Monika_Rock_1/T_ForestScan_01_N"
+        ],
+        "material_parameters": [
+          "ConvertedStrataMaterialInfo",
+          "GroupSortPriority",
+          "Roughness",
+          "Specular",
+          "StrataMaterialInfo",
+          "StrataMaterialInput"
+        ]
+      },
+      {
+        "name": "M_RealityScan_03",
+        "class": "Material",
+        "path": "Content/Custom/RS_Assets/M_RealityScan_03.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/RS_Assets/ForestDeadTree_01/T_ForestScan_01_BC",
+          "/Game/Custom/RS_Assets/ForestDeadTree_01/T_ForestScan_01_N",
+          "/Game/SmartAssets/TileableTextures/T_Rock_01_Normal"
+        ],
+        "material_parameters": [
+          "/Engine/Functions/Engine_MaterialFunctions02/Utility/BlendAngleCorrectedNormals",
+          "BlendAngleCorrectedNormals",
+          "ConvertedStrataMaterialInfo",
+          "GroupSortPriority",
+          "Roughness",
+          "SortPriority",
+          "Specular",
+          "StrataMaterialInfo",
+          "StrataMaterialInput"
+        ]
+      },
+      {
+        "name": "M_RealityScan_01",
+        "class": "Material",
+        "path": "Content/Custom/RS_Assets/Reality_Scan/M_RealityScan_01.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [],
+        "material_parameters": [
+          "ConvertedStrataMaterialInfo",
+          "GroupSortPriority",
+          "Roughness",
+          "Specular",
+          "StrataMaterialInfo",
+          "StrataMaterialInput"
+        ]
+      },
+      {
+        "name": "M_Leaves_Base_01",
+        "class": "Material",
+        "path": "Content/Effects/Environments/Leaves/Materials/M_Leaves_Base_01.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Effects/Common/Materials/MaterialFunctions/MF_2DNoiseDeformer_WPO",
+          "/Game/Effects/Common/Materials/MaterialFunctions/MF_BendDeformer_WPO",
+          "/Game/Effects/Common/Materials/MaterialFunctions/MF_Burn_ThinSurface",
+          "/Game/Effects/Common/Materials/MaterialFunctions/MF_MaterialAdjust",
+          "/Game/Effects/Common/Materials/MaterialFunctions/MF_MaterialDefaults",
+          "/Game/Effects/Common/Materials/MaterialFunctions/MF_SpriteEmissive",
+          "/Game/Effects/Common/Materials/MaterialFunctions/MF_SpriteFade",
+          "/Game/Effects/Common/Materials/MaterialFunctions/MF_SpriteOpacity",
+          "/Game/Effects/Common/Materials/MaterialFunctions/MF_TexCoordAdjust",
+          "/Game/Effects/Common/Materials/MaterialFunctions/MF_UnpackBendParameters"
+        ],
+        "material_parameters": [
+          "BLEND_Translucent",
+          "BlendMode",
+          "ClearCoat",
+          "ClearCoatRoughness",
+          "ConvertedStrataMaterialInfo",
+          "EBlendMode",
+          "EMaterialTranslucencyPass",
+          "ETranslucencyLightingMode",
+          "F0",
+          "GroupSortPriority",
+          "MSM_Subsurface",
+          "Opacity",
+          "Opacity Default",
+          "Opacity Multiplier",
+          "Opacity Texture",
+          "OpacityMask",
+          "bOutputTranslucentVelocity",
+          "bUseSSSDiffusion"
+        ]
+      },
+      {
+        "name": "M_PuddleWater",
+        "class": "Material",
+        "path": "Content/Effects/Environments/PuddleMaterial/M_PuddleWater.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Effects/Environments/PuddleMaterial/T_RippleNormals",
+          "/Game/Megascans/Surfaces/SwampWater/T_SwampWater_01_AoRDp",
+          "/Game/Megascans/Surfaces/SwampWater/T_SwampWater_01_BC",
+          "/Game/Megascans/Surfaces/SwampWater/T_SwampWater_01_N"
+        ],
+        "material_parameters": [
+          "/Engine/Functions/Engine_MaterialFunctions02/Utility/BlendAngleCorrectedNormals",
+          "BlendAngleCorrectedNormals",
+          "GroupSortPriority",
+          "IOR",
+          "MSM_SingleLayerWater",
+          "M_PuddleWater",
+          "M_PuddleWaterEditorOnlyData",
+          "Ripple Flatness",
+          "Ripple Speed",
+          "Ripple Tiling",
+          "Roughness",
+          "StrataMaterialInput",
+          "T_RippleNormals",
+          "T_SwampWater_01_AoRDp",
+          "T_SwampWater_01_BC",
+          "T_SwampWater_01_N",
+          "T_SwampWater_tgmjffbqx_8K_ORDp",
+          "T_Swamp_Water_tgmjffbqx_8K_D",
+          "T_Swamp_Water_tgmjffbqx_8K_N",
+          "Water Extinction",
+          "WaterAlbedo",
+          "WaterExtinction"
+        ]
+      },
+      {
+        "name": "M_WaterDrips_Base",
+        "class": "Material",
+        "path": "Content/Effects/Environments/WaterDrips/Materials/M_WaterDrips_Base.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [],
+        "material_parameters": [
+          "BLEND_Translucent",
+          "BlendMode",
+          "EBlendMode",
+          "ETranslucencyLightingMode",
+          "F0",
+          "F90",
+          "Fresnel",
+          "GroupSortPriority",
+          "M_WaterDrips_Base",
+          "M_WaterDrips_BaseEditorOnlyData",
+          "OpacityMaskClipValue",
+          "Roughness",
+          "SSSMFP",
+          "StrataMaterialInput",
+          "TranslucencyLightingMode",
+          "TranslucentSelfShadowDensityScale",
+          "TranslucentShadowDensityScale",
+          "bOutputTranslucentVelocity"
+        ]
+      },
+      {
+        "name": "M_MistCard",
+        "class": "Material",
+        "path": "Content/FX/MistCards/Materials/M_MistCard.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/FX/MistCards/Textures/T_CloudTilingRGB",
+          "/Game/FX/MistCards/Textures/T_FogCardsNoise"
+        ],
+        "material_parameters": [
+          "BLEND_TranslucentColoredTransmittance",
+          "BlendMode",
+          "ConvertedStrataMaterialInfo",
+          "EBlendMode",
+          "EMaterialTranslucencyPass",
+          "ETranslucencyLightingMode",
+          "GroupSortPriority",
+          "InOpacity",
+          "Opacity",
+          "StrataMaterialInfo",
+          "StrataMaterialInput",
+          "TextureBackOpacityBoost",
+          "TextureBottomOpacityBoost"
+        ]
+      },
+      {
+        "name": "M_BGLandscape_Auto",
+        "class": "Material",
+        "path": "Content/Landscape/M_BGLandscape_Auto.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/CustomMaterials/Materials/Master_Materials/T_NoiseMask_RGB",
+          "/Game/Megascans/Surfaces/BeachCliff/T_BeachCliff_01_AoRDp",
+          "/Game/Megascans/Surfaces/BeachCliff/T_BeachCliff_01_BC",
+          "/Game/Megascans/Surfaces/BeachCliff/T_BeachCliff_01_N",
+          "/Game/Megascans/Surfaces/JungleGround/T_JungleGround_01_AoRDp",
+          "/Game/Megascans/Surfaces/JungleGround/T_JungleGround_01_BC",
+          "/Game/Megascans/Surfaces/JungleGround/T_JungleGround_01_N",
+          "/Game/Megascans/Surfaces/MossyGrass/T_MossyGrass_01_AoRDp",
+          "/Game/Megascans/Surfaces/MossyGrass/T_MossyGrass_01_BC",
+          "/Game/Megascans/Surfaces/MossyGrass/T_MossyGrass_01_N",
+          "/Game/Megascans/Surfaces/MossyRockyGround/T_MossyRockyGround_01_AoRDp",
+          "/Game/Megascans/Surfaces/MossyRockyGround/T_MossyRockyGround_01_BC",
+          "/Game/Megascans/Surfaces/MossyRockyGround/T_MossyRockyGround_01_N"
+        ],
+        "material_parameters": [
+          "Cliff Roughness High",
+          "Cliff Roughness Low",
+          "F0",
+          "F90",
+          "Grass Roughness High",
+          "Grass Roughness Low",
+          "GroupSortPriority",
+          "Mud Roughness High",
+          "Mud Roughness Low",
+          "Mulch Roughness High",
+          "Mulch Roughness Low",
+          "Roughness",
+          "SortPriority",
+          "Specularity",
+          "StrataMaterialInput",
+          "T_Mossy_Grass_vcpoajjs_4K_D",
+          "T_Mossy_Grass_vcpoajjs_4K_N"
+        ]
+      },
+      {
+        "name": "M_UI_Element",
+        "class": "Material",
+        "path": "Content/MSPresets/MS_Foliage_Material_LATEST/GlobalFoliageActor/Materials/M_UI_Element.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialParameterCollection/MPC_GlobalFoliageActor"
+        ],
+        "material_parameters": [
+          "/Engine/Functions/Engine_MaterialFunctions01/WorldPositionOffset/SimpleGrassWind",
+          "ConvertedStrataMaterialInfo",
+          "Roughness",
+          "SimpleGrassWind",
+          "Specular",
+          "StrataMaterialInfo",
+          "StrataMaterialInput",
+          "Wind Strength",
+          "WindIntensity",
+          "WindSpeed",
+          "WindWeight"
+        ]
+      },
+      {
+        "name": "M_Foliage",
+        "class": "Material",
+        "path": "Content/MSPresets/MS_Foliage_Material_LATEST/MasterMaterials/M_Foliage.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/MSPresets/MSVTTextures/T_Default_01",
+          "/Game/MSPresets/MSVTTextures/T_Placeholder_01_N",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_DefaultLit_Trunk",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_SimpleWind",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_TwoSided_Decoration",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_TwoSided_Leaves",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Textures/T_WindNoise"
+        ],
+        "material_parameters": [
+          "BLEND_Masked",
+          "BlendMode",
+          "ClearCoat",
+          "ClearCoatRoughness",
+          "ConvertedStrataMaterialInfo",
+          "EBlendMode",
+          "GroupSortPriority",
+          "MF_SimpleWind",
+          "MSM_FromMaterialExpression",
+          "Opacity",
+          "OpacityMask",
+          "Roughness",
+          "Specular",
+          "StrataMaterialInfo",
+          "StrataMaterialInput",
+          "SubSurfaceColor",
+          "T_WindNoise"
+        ]
+      },
+      {
+        "name": "MF_Lichen",
+        "class": "MaterialFunction",
+        "path": "Content/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_Lichen.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [
+          "/Game/Custom/CustomMaterials/Materials/Master_Materials/T_NoiseMask_RGB",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_LocalGradient_Z",
+          "/Game/Megascans/3D_Plants/Lichen/T_Lichen_01_BC",
+          "/Game/Megascans/3D_Plants/Lichen/T_Lichen_01_Density",
+          "/Game/Megascans/3D_Plants/Lichen/T_Lichen_01_M",
+          "/Game/Megascans/3D_Plants/Lichen/T_Lichen_01_N"
+        ],
+        "material_parameters": [
+          "/Engine/Functions/Engine_MaterialFunctions03/Blends/Blend_Overlay",
+          "16 - Lichen",
+          "Bark Roughness",
+          "Bark Specular",
+          "Blend",
+          "Blend Mask",
+          "Blend_Overlay",
+          "Lichen AO",
+          "Lichen Albedo",
+          "Lichen Basecolor Blend",
+          "Lichen Basecolor Controls",
+          "Lichen Basecolor Tint",
+          "Lichen Density",
+          "Lichen Normal",
+          "Lichen Normal Blend",
+          "Lichen Normal Strength",
+          "Lichen Roughness",
+          "Lichen Roughness Strength",
+          "Lichen Specular",
+          "Lichen Tiling",
+          "MF_Lichen",
+          "MF_LichenEditorOnlyData",
+          "Random Lichen Variation Amount",
+          "Roughness (V1)",
+          "Roughness Bark",
+          "SortPriority",
+          "Specular (V1)",
+          "Specular Bark",
+          "Tint Lichen Basecolor",
+          "use Lichen Blending"
+        ]
+      },
+      {
+        "name": "MF_Roughness",
+        "class": "MaterialFunction",
+        "path": "Content/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_Roughness.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [],
+        "material_parameters": [
+          "04 - Roughness",
+          "Constant Roughness",
+          "MF_Roughness",
+          "MF_RoughnessEditorOnlyData",
+          "Roughness",
+          "Roughness (S)",
+          "Roughness Contrast",
+          "Roughness Max",
+          "Roughness Min",
+          "Roughness Strength"
+        ]
+      },
+      {
+        "name": "M_MS_Billboard_Material",
+        "class": "Material",
+        "path": "Content/MSPresets/M_MS_Billboard_Material/M_MS_Billboard_Material.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/MSPresets/MSVTTextures/Placeholder_Normal",
+          "/Game/MSPresets/MSVTTextures/WhitePlaceholder",
+          "/Game/MSPresets/M_MS_Foliage_Material/MF_Translucency"
+        ],
+        "material_parameters": [
+          "03- Roughness",
+          "04 - Opacity",
+          "07 - Wind",
+          "BLEND_Masked",
+          "Blend",
+          "BlendMode",
+          "ConvertedStrataMaterialInfo",
+          "EBlendMode",
+          "EnableGrassWind",
+          "GroupSortPriority",
+          "MSM_SubsurfaceProfile",
+          "MSM_TwoSidedFoliage",
+          "Opacity Intensity",
+          "OpacityMask",
+          "Roughness",
+          "Roughness Intensity",
+          "SortPriority",
+          "StrataMaterialInfo",
+          "StrataMaterialInput",
+          "SubSurfaceColor",
+          "Wind Height",
+          "Wind Intensity",
+          "Wind Speed"
+        ]
+      },
+      {
+        "name": "M_MS_Decal_Material_VT",
+        "class": "Material",
+        "path": "Content/MSPresets/M_MS_Decal_Material_VT/M_MS_Decal_Material_VT.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/MSPresets/MSVTTextures/BlackPlaceholder",
+          "/Game/MSPresets/MSVTTextures/DefaultDiffuse",
+          "/Game/MSPresets/MSVTTextures/Placeholder_Normal",
+          "/Game/MSPresets/MSVTTextures/WhitePlaceholder",
+          "/Game/MSPresets/M_MS_Decal_Material/MF_QuixelDecalPOM"
+        ],
+        "material_parameters": [
+          "05 - Roughness",
+          "06 - Opacity",
+          "BLEND_Translucent",
+          "Blend",
+          "BlendMode",
+          "ConvertedStrataMaterialInfo",
+          "EBlendMode",
+          "GroupSortPriority",
+          "Opacity",
+          "Opacity Intensity",
+          "Roughness",
+          "Roughness Intensity",
+          "SortPriority",
+          "Specify Manual Texture Size",
+          "Specular",
+          "StrataMaterialInfo",
+          "StrataMaterialInput"
+        ]
+      },
+      {
+        "name": "M_MS_Decal_Material_VT_NoNormalAlbedo1",
+        "class": "Material",
+        "path": "Content/MSPresets/M_MS_Decal_Material_VT/M_MS_Decal_Material_VT_NoNormalAlbedo1.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/MSPresets/MSVTTextures/BlackPlaceholder",
+          "/Game/MSPresets/MSVTTextures/Placeholder_Normal",
+          "/Game/MSPresets/MSVTTextures/WhitePlaceholder",
+          "/Game/MSPresets/M_MS_Decal_Material/MF_QuixelDecalPOM"
+        ],
+        "material_parameters": [
+          "05 - Roughness",
+          "06 - Opacity",
+          "BLEND_Translucent",
+          "BlendMode",
+          "ConvertedStrataMaterialInfo",
+          "EBlendMode",
+          "GroupSortPriority",
+          "Opacity",
+          "Opacity Intensity",
+          "Roughness",
+          "Roughness Intensity",
+          "SortPriority",
+          "Specify Manual Texture Size",
+          "Specular",
+          "StrataMaterialInfo",
+          "StrataMaterialInput"
+        ]
+      },
+      {
+        "name": "M_MS_Default_Material",
+        "class": "Material",
+        "path": "Content/MSPresets/M_MS_Default_Material/M_MS_Default_Material.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/MSPresets/MSVTTextures/BlackPlaceholder",
+          "/Game/MSPresets/MSVTTextures/T_Default_01",
+          "/Game/MSPresets/MSVTTextures/T_Placeholder_01_N",
+          "/Game/MSPresets/MSVTTextures/T_WhitePlaceholder_01",
+          "/Game/MSPresets/M_MS_Default_Material/Functions/MF_ObjAdjustments"
+        ],
+        "material_parameters": [
+          "ClearCoat",
+          "ClearCoatRoughness",
+          "ConvertedStrataMaterialInfo",
+          "GroupSortPriority",
+          "Opacity",
+          "OpacityMask",
+          "Roughness",
+          "SortPriority",
+          "Specular",
+          "StrataMaterialInfo",
+          "StrataMaterialInput",
+          "SubSurfaceColor"
+        ]
+      },
+      {
+        "name": "M_MS_Default_Material_VT",
+        "class": "Material",
+        "path": "Content/MSPresets/M_MS_Default_Material_VT/M_MS_Default_Material_VT.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/MSPresets/MSVTTextures/BlackPlaceholder",
+          "/Game/MSPresets/MSVTTextures/DefaultDiffuse",
+          "/Game/MSPresets/MSVTTextures/Placeholder_Normal",
+          "/Game/MSPresets/MSVTTextures/WhitePlaceholder",
+          "/Game/MSPresets/M_MS_Default_Material/Functions/MF_ObjAdjustments"
+        ],
+        "material_parameters": [
+          "ClearCoat",
+          "ClearCoatRoughness",
+          "ConvertedStrataMaterialInfo",
+          "GroupSortPriority",
+          "MDR_ColorRoughness",
+          "Opacity",
+          "OpacityMask",
+          "Roughness",
+          "SortPriority",
+          "Specular",
+          "StrataMaterialInfo",
+          "StrataMaterialInput",
+          "SubSurfaceColor"
+        ]
+      },
+      {
+        "name": "M_MS_Default_Material_VT_WaterTest",
+        "class": "Material",
+        "path": "Content/MSPresets/M_MS_Default_Material_VT/M_MS_Default_Material_VT_WaterTest.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Custom/Materials/Functions/MF_ObjAdjustments_Optimized",
+          "/Game/MSPresets/MSVTTextures/DefaultDiffuse",
+          "/Game/MSPresets/MSVTTextures/Placeholder_Normal",
+          "/Game/MSPresets/MSVTTextures/WhitePlaceholder",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Textures/T_WindNoise",
+          "/Game/Megascans/Decals/Leakage/T_Leakage_01",
+          "/Game/Megascans/Surfaces/MossyGrass/T_MossyGrass_01_BC",
+          "/Game/Megascans/Surfaces/MossyGrass/T_MossyGrass_01_N"
+        ],
+        "material_parameters": [
+          "Algae Brightness Bias",
+          "Algae Color",
+          "Algae DFAO",
+          "Ambient Algae Albedo Contrast",
+          "Ambient Algae Albedo Mask Int",
+          "Ambient Algae Color",
+          "Ambient Algae DF Contrast",
+          "Ambient Algae DFAO Int",
+          "Ambient Algae Displacement Mask Int",
+          "ClearCoat",
+          "ClearCoatRoughness",
+          "ConvertedStrataMaterialInfo",
+          "DFAO Base Distance",
+          "DFAO Radius",
+          "GroupSortPriority",
+          "Leakage Color",
+          "Leakage Mask",
+          "Leakage Mask Contrast",
+          "Leakage Mask Int",
+          "Leakage Mask Roughness Contrast",
+          "Leakage Mask Roughness Int",
+          "Leakage Roughness Int",
+          "Moss Roughness",
+          "Opacity",
+          "OpacityMask",
+          "Oxidation DFAO",
+          "Oxidation DFAO Int",
+          "Oxidation Roughness Int",
+          "Roughness"
+        ]
+      },
+      {
+        "name": "M_MS_Foliage_Material",
+        "class": "Material",
+        "path": "Content/MSPresets/M_MS_Foliage_Material/M_MS_Foliage_Material.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/MSPresets/MSVTTextures/T_Placeholder_01_N",
+          "/Game/MSPresets/MSVTTextures/T_WhitePlaceholder_01",
+          "/Game/MSPresets/M_MS_Foliage_Material/MF_Translucency"
+        ],
+        "material_parameters": [
+          "/Engine/Functions/Engine_MaterialFunctions01/WorldPositionOffset/SimpleGrassWind",
+          "/Engine/Functions/Engine_MaterialFunctions03/Blends/Blend_Overlay",
+          "03- Roughness",
+          "04 - Opacity",
+          "07 - Wind",
+          "BLEND_Masked",
+          "Blend",
+          "BlendMode",
+          "Blend_Overlay",
+          "ConvertedStrataMaterialInfo",
+          "EBlendMode",
+          "EnableGrassWind",
+          "GroupSortPriority",
+          "MSM_SubsurfaceProfile",
+          "MSM_TwoSidedFoliage",
+          "Opacity Intensity",
+          "OpacityMask",
+          "Roughness",
+          "Roughness Intensity",
+          "SortPriority",
+          "StrataMaterialInfo",
+          "StrataMaterialInput",
+          "SubSurfaceColor",
+          "Wind Height",
+          "Wind Intensity",
+          "Wind Speed",
+          "WindIntensity",
+          "WindSpeed",
+          "WindWeight"
+        ]
+      },
+      {
+        "name": "M_MS_Surface_Material",
+        "class": "Material",
+        "path": "Content/MSPresets/M_MS_Surface_Material/M_MS_Surface_Material.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/MSPresets/MSVTTextures/BlackPlaceholder",
+          "/Game/MSPresets/MSVTTextures/T_Placeholder_01_N",
+          "/Game/MSPresets/MSVTTextures/T_WhitePlaceholder_01",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_SimpleWind",
+          "/Game/MSPresets/M_MS_Default_Fuzz_Material_VT/Functions/MF_Tiling",
+          "/Game/MSPresets/M_MS_Surface_Material/Functions/MF_MapAdjustments"
+        ],
+        "material_parameters": [
+          "10 - Wind",
+          "ClearCoat",
+          "ClearCoatRoughness",
+          "ConvertedStrataMaterialInfo",
+          "GroupSortPriority",
+          "MF_SimpleWind",
+          "Opacity",
+          "OpacityMask",
+          "Roughness",
+          "SortPriority",
+          "Specular",
+          "StrataMaterialInfo",
+          "StrataMaterialInput",
+          "SubSurfaceColor"
+        ]
+      },
+      {
+        "name": "M_MS_Surface_Material_VT",
+        "class": "Material",
+        "path": "Content/MSPresets/M_MS_Surface_Material_VT/M_MS_Surface_Material_VT.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/MSPresets/MSVTTextures/BlackPlaceholder",
+          "/Game/MSPresets/MSVTTextures/DefaultDiffuse",
+          "/Game/MSPresets/MSVTTextures/Placeholder_Normal",
+          "/Game/MSPresets/MSVTTextures/WhitePlaceholder",
+          "/Game/MSPresets/MS_Foliage_Material_LATEST/MaterialFunctions/Foliage/MF_SimpleWind",
+          "/Game/MSPresets/M_MS_Default_Fuzz_Material_VT/Functions/MF_Tiling",
+          "/Game/MSPresets/M_MS_Surface_Material/Functions/MF_MapAdjustments"
+        ],
+        "material_parameters": [
+          "10 - Wind",
+          "ClearCoat",
+          "ClearCoatRoughness",
+          "ConvertedStrataMaterialInfo",
+          "GroupSortPriority",
+          "MF_SimpleWind",
+          "Opacity",
+          "OpacityMask",
+          "Roughness",
+          "SortPriority",
+          "Specular",
+          "StrataMaterialInfo",
+          "StrataMaterialInput",
+          "SubSurfaceColor"
+        ]
+      },
+      {
+        "name": "M_Kite",
+        "class": "Material",
+        "path": "Content/Meshes/Hero_Kite/M_Kite.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Meshes/Hero_Kite/T_FabricGrid",
+          "/Game/Meshes/Hero_Kite/T_FabricGrid_Metal",
+          "/Game/Meshes/Hero_Kite/T_FabricGrid_N",
+          "/Game/Meshes/Hero_Kite/T_KiteMask",
+          "/Game/Meshes/Hero_Kite/T_Kite_D_01",
+          "/Game/Meshes/Hero_Kite/T_Kite_Fresnel_M",
+          "/Game/Meshes/Hero_Kite/T_Kite_N_01",
+          "/Game/Meshes/Hero_Kite/T_NoiseSpeckles",
+          "/Game/Meshes/Hero_Kite/T_UnrealLogo_01_BC",
+          "/Game/Meshes/Hero_Kite/T_WindNoise_D",
+          "/Game/Meshes/Hero_Kite/T_WindNoise_N",
+          "/Game/Meshes/Hero_Kite/kite_SKELMESH"
+        ],
+        "material_parameters": [
+          "Complex Opacity",
+          "ConvertedStrataMaterialInfo",
+          "Dark Subsurface Color",
+          "MSM_SubsurfaceProfile",
+          "MSM_TwoSidedFoliage",
+          "Opacity",
+          "Ripple SS Contribution",
+          "Rough High",
+          "Rough Low",
+          "Roughness",
+          "Spec High",
+          "Spec Low",
+          "Speckle Noise Amount",
+          "Specular",
+          "SpecularNoise",
+          "SpecularNoiseTiling",
+          "StrataMaterialInfo",
+          "StrataMaterialInput",
+          "SubSurfaceColor",
+          "Subsurface Amount",
+          "Subsurface Bias",
+          "SubsurfaceColorBias",
+          "SubsurfaceOverride",
+          "SubsurfaceOverrideColor",
+          "SubsurfacePremltiply",
+          "SubsurfacePremultiplyColor",
+          "T_Kite_Fresnel_M",
+          "T_NoiseSpeckles",
+          "Wind Height",
+          "Wind Normal",
+          "WindScale",
+          "WindSpeed"
+        ]
+      },
+      {
+        "name": "M_Default",
+        "class": "Material",
+        "path": "Content/Meshes/_GENERATED/M_Default.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [],
+        "material_parameters": [
+          "ConvertedStrataMaterialInfo",
+          "StrataMaterialInfo",
+          "StrataMaterialInput"
+        ]
+      },
+      {
+        "name": "M_MudPuddle_01_PCG",
+        "class": "Material",
+        "path": "Content/PCG/Assets/Materials/M_MudPuddle_01_PCG.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Megascans/Surfaces/SwampWater/T_SwampWater_01_AoRDp",
+          "/Game/Megascans/Surfaces/SwampWater/T_SwampWater_01_BC",
+          "/Game/Megascans/Surfaces/SwampWater/T_SwampWater_01_N"
+        ],
+        "material_parameters": [
+          "ColorScaleBehindWater",
+          "ETranslucencyLightingMode",
+          "GroupSortPriority",
+          "MDR_ColorRoughness",
+          "MSM_SingleLayerWater",
+          "M_MudPuddle_01EditorOnlyData",
+          "M_MudPuddle_01_PCG",
+          "M_MudPuddle_01_PCGEditorOnlyData",
+          "Opacity",
+          "OpacityClampedMin",
+          "Roughness",
+          "Specular",
+          "StrataMaterialInput",
+          "T_SwampWater_01_AoRDp",
+          "T_SwampWater_01_BC",
+          "T_SwampWater_01_N",
+          "T_SwampWater_tgmjffbqx_8K_ORDp",
+          "T_Swamp_Water_tgmjffbqx_8K_D",
+          "T_Swamp_Water_tgmjffbqx_8K_N",
+          "TopMaterialOpacity",
+          "TranslucencyLightingMode",
+          "WaterExtinction"
+        ]
+      },
+      {
+        "name": "M_Helper_Opaque",
+        "class": "Material",
+        "path": "Content/PCG/Utilities/M_Helper_Opaque.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [],
+        "material_parameters": [
+          "ConvertedStrataMaterialInfo",
+          "GroupSortPriority",
+          "StrataMaterialInfo",
+          "StrataMaterialInput"
+        ]
+      },
+      {
+        "name": "M_BlendMoss",
+        "class": "Material",
+        "path": "Content/SmartAssets/AssetMaterials/M_BlendMoss.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/SmartAssets/DebugTextures/T_FlatGrey_01_M",
+          "/Game/SmartAssets/DebugTextures/T_FlatGrey_01_N",
+          "/Game/SmartAssets/DebugTextures/T_FlatGrey_02_M",
+          "/Game/SmartAssets/MaterialFunctions/MF_DFAO_MossGrowth",
+          "/Game/SmartAssets/TileableTextures/T_CloudsGrey_01",
+          "/Game/SmartAssets/TileableTextures/T_Moss_02_Albedo",
+          "/Game/SmartAssets/TileableTextures/T_Moss_02_Material",
+          "/Game/SmartAssets/TileableTextures/T_Moss_02_Normal",
+          "/Game/SmartAssets/TileableTextures/T_Rock_03_Albedo",
+          "/Game/SmartAssets/TileableTextures/T_Rock_03_Material",
+          "/Game/SmartAssets/TileableTextures/T_Rock_03_Normal"
+        ],
+        "material_parameters": [
+          "02 - Specular",
+          "Base Specular",
+          "ClearCoat",
+          "ClearCoatRoughness",
+          "ConvertedStrataMaterialInfo",
+          "F0",
+          "F90",
+          "Fuzz Amount",
+          "Fuzz Color",
+          "Fuzz Roughness",
+          "GroupSortPriority",
+          "Material Layer AO",
+          "Material Layer BaseColor",
+          "Material Layer BlendMap",
+          "Material Layer F0",
+          "Material Layer F90",
+          "Material Layer Fuzz Amount",
+          "Material Layer Fuzz Color",
+          "Material Layer Fuzz Roughness",
+          "Material Layer Normal",
+          "Material Layer Roughness",
+          "MaterialLayerAO",
+          "MaterialLayerBaseColor",
+          "MaterialLayerBlendMap",
+          "MaterialLayerNormal",
+          "MaterialLayerRoughness",
+          "Moss Mask",
+          "Opacity",
+          "OpacityMask",
+          "Result Moss Mask",
+          "Result Roughness",
+          "Roughness",
+          "bNormalCurvatureToRoughness"
+        ]
+      },
+      {
+        "name": "M_BlendMossFuzz",
+        "class": "Material",
+        "path": "Content/SmartAssets/AssetMaterials/M_BlendMossFuzz.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [
+          "/Game/SmartAssets/DebugTextures/T_FlatGrey_01_M",
+          "/Game/SmartAssets/DebugTextures/T_FlatGrey_01_N",
+          "/Game/SmartAssets/DebugTextures/T_FlatGrey_02_M",
+          "/Game/SmartAssets/MaterialFunctions/MF_DFAO_MossGrowth",
+          "/Game/SmartAssets/TileableTextures/T_CloudsGrey_01",
+          "/Game/SmartAssets/TileableTextures/T_Moss_02_Albedo",
+          "/Game/SmartAssets/TileableTextures/T_Moss_02_Material",
+          "/Game/SmartAssets/TileableTextures/T_Moss_02_Normal",
+          "/Game/SmartAssets/TileableTextures/T_Rock_03_Albedo",
+          "/Game/SmartAssets/TileableTextures/T_Rock_03_Material",
+          "/Game/SmartAssets/TileableTextures/T_Rock_03_Normal"
+        ],
+        "material_parameters": [
+          "02 - Specular",
+          "Base Specular",
+          "F0",
+          "F90",
+          "Fuzz Amount",
+          "Fuzz Color",
+          "Fuzz Roughness",
+          "FuzzAmount",
+          "FuzzColor",
+          "FuzzRoughness",
+          "GroupSortPriority",
+          "Material Layer AO",
+          "Material Layer BaseColor",
+          "Material Layer BlendMap",
+          "Material Layer F0",
+          "Material Layer F90",
+          "Material Layer Fuzz Amount",
+          "Material Layer Fuzz Color",
+          "Material Layer Fuzz Roughness",
+          "Material Layer Normal",
+          "Material Layer Roughness",
+          "MaterialLayerAO",
+          "MaterialLayerBaseColor",
+          "MaterialLayerBlendMap",
+          "MaterialLayerNormal",
+          "MaterialLayerRoughness",
+          "Moss Mask",
+          "OpacityMask",
+          "Result F0",
+          "Result F90",
+          "Result Fuzz Amount",
+          "Result Fuzz Color",
+          "Result Fuzz Roughness",
+          "Result Moss Mask",
+          "Result Roughness",
+          "bNormalCurvatureToRoughness"
+        ]
+      },
+      {
+        "name": "MF_DFAO_MossGrowth",
+        "class": "MaterialFunction",
+        "path": "Content/SmartAssets/MaterialFunctions/MF_DFAO_MossGrowth.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [
+          "/Game/SmartAssets/MaterialFunctions/MF_Blend_Through_Input",
+          "/Game/SmartAssets/TileableTextures/T_CloudsGrey_01",
+          "/Game/SmartAssets/TileableTextures/T_Moss_02_Albedo",
+          "/Game/SmartAssets/TileableTextures/T_Moss_02_Material",
+          "/Game/SmartAssets/TileableTextures/T_Moss_02_Normal",
+          "/Game/SmartAssets/TileableTextures/T_Rock_03_Albedo",
+          "/Game/SmartAssets/TileableTextures/T_Rock_03_Material",
+          "/Game/SmartAssets/TileableTextures/T_Rock_03_Normal"
+        ],
+        "material_parameters": [
+          "Blend Factor",
+          "DFAO Base Distance",
+          "DFAO Radius",
+          "F0",
+          "F90",
+          "Fuzz Amount",
+          "Fuzz Color",
+          "Fuzz Roughness",
+          "MF_Blend_Through_Input",
+          "MF_DFAO_MossGrowth",
+          "MF_DFAO_MossGrowthEditorOnlyData",
+          "Material Layer AO",
+          "Material Layer BaseColor",
+          "Material Layer BlendMap",
+          "Material Layer F0",
+          "Material Layer F90",
+          "Material Layer Fuzz Amount",
+          "Material Layer Fuzz Color",
+          "Material Layer Fuzz Roughness",
+          "Material Layer Normal",
+          "Material Layer Roughness",
+          "Moss Breakup Scale",
+          "Moss DFAO Contrast",
+          "Moss F0",
+          "Moss F90",
+          "Moss Mask",
+          "Moss Modulation Contrast",
+          "Moss Offset",
+          "Oxidation DFAO Contrast",
+          "Roughness",
+          "SortPriority",
+          "T_Moss_02_Albedo",
+          "T_Moss_02_Material",
+          "T_Moss_02_Normal"
+        ]
+      },
+      {
+        "name": "MLA_Lichen_01",
+        "class": "MaterialFunctionMaterialLayerInstance",
+        "path": "Content/SmartAssets/MaterialLayerAssets/MLA_Lichen_01.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [
+          "/Game/SmartAssets/MaterialLayerAssets/MLA_Master",
+          "/Game/SmartAssets/TileableTextures/T_Lichen_01_Albedo",
+          "/Game/SmartAssets/TileableTextures/T_Lichen_01_Material",
+          "/Game/SmartAssets/TileableTextures/T_Lichen_01_Normal"
+        ],
+        "material_parameters": [
+          "EMaterialFunctionUsage::MaterialLayer",
+          "MLA_Lichen_01",
+          "MLA_Lichen_01EditorOnlyData",
+          "MaterialFunctionMaterialLayer",
+          "MaterialFunctionMaterialLayerInstance",
+          "SRF_Lichen_01_OpalEditorOnlyData",
+          "T_Lichen_01_Albedo",
+          "T_Lichen_01_Material",
+          "T_Lichen_01_Normal"
+        ]
+      },
+      {
+        "name": "MLA_Master",
+        "class": "MaterialFunctionMaterialLayer",
+        "path": "Content/SmartAssets/MaterialLayerAssets/MLA_Master.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [
+          "/Game/SmartAssets/DebugTextures/T_FlatGrey_01_BC",
+          "/Game/SmartAssets/DebugTextures/T_FlatGrey_01_N",
+          "/Game/SmartAssets/DebugTextures/T_FlatGrey_02_M"
+        ],
+        "material_parameters": [
+          "/Engine/Functions/Engine_MaterialFunctions03/Blends/Blend_Overlay",
+          "Blend",
+          "Blend_Overlay",
+          "EMaterialFunctionUsage::MaterialLayer",
+          "Master_Layer_Asset_OpalEditorOnlyData",
+          "MaterialFunctionMaterialLayer",
+          "Roughness"
+        ]
+      },
+      {
+        "name": "MLA_Rock_01",
+        "class": "MaterialFunctionMaterialLayerInstance",
+        "path": "Content/SmartAssets/MaterialLayerAssets/MLA_Rock_01.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [
+          "/Game/SmartAssets/MaterialLayerAssets/MLA_Master",
+          "/Game/SmartAssets/TileableTextures/T_Rock_01_Albedo",
+          "/Game/SmartAssets/TileableTextures/T_Rock_01_Material",
+          "/Game/SmartAssets/TileableTextures/T_Rock_01_Normal"
+        ],
+        "material_parameters": [
+          "EMaterialFunctionUsage::MaterialLayer",
+          "MaterialFunctionMaterialLayer",
+          "MaterialFunctionMaterialLayerInstance"
+        ]
+      },
+      {
+        "name": "MLA_Rock_01_Red",
+        "class": "MaterialFunctionMaterialLayerInstance",
+        "path": "Content/SmartAssets/MaterialLayerAssets/MLA_Rock_01_Red.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [
+          "/Game/SmartAssets/MaterialLayerAssets/MLA_Master",
+          "/Game/SmartAssets/TileableTextures/T_Rock_01_Albedo",
+          "/Game/SmartAssets/TileableTextures/T_Rock_01_Material",
+          "/Game/SmartAssets/TileableTextures/T_Rock_01_Normal"
+        ],
+        "material_parameters": [
+          "EMaterialFunctionUsage::MaterialLayer",
+          "MaterialFunctionMaterialLayer",
+          "MaterialFunctionMaterialLayerInstance"
+        ]
+      },
+      {
+        "name": "MLA_Rock_01_Sand",
+        "class": "MaterialFunctionMaterialLayerInstance",
+        "path": "Content/SmartAssets/MaterialLayerAssets/MLA_Rock_01_Sand.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [
+          "/Game/SmartAssets/MaterialLayerAssets/MLA_Master",
+          "/Game/SmartAssets/TileableTextures/T_Rock_01_Albedo",
+          "/Game/SmartAssets/TileableTextures/T_Rock_01_Material",
+          "/Game/SmartAssets/TileableTextures/T_Rock_01_Normal"
+        ],
+        "material_parameters": [
+          "EMaterialFunctionUsage::MaterialLayer",
+          "MaterialFunctionMaterialLayer",
+          "MaterialFunctionMaterialLayerInstance"
+        ]
+      },
+      {
+        "name": "MLA_Rock_02",
+        "class": "MaterialFunctionMaterialLayerInstance",
+        "path": "Content/SmartAssets/MaterialLayerAssets/MLA_Rock_02.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [
+          "/Game/SmartAssets/MaterialLayerAssets/MLA_Master",
+          "/Game/SmartAssets/TileableTextures/T_Rock_02_Albedo",
+          "/Game/SmartAssets/TileableTextures/T_Rock_02_Material",
+          "/Game/SmartAssets/TileableTextures/T_Rock_02_Normal"
+        ],
+        "material_parameters": [
+          "EMaterialFunctionUsage::MaterialLayer",
+          "MaterialFunctionMaterialLayer",
+          "MaterialFunctionMaterialLayerInstance"
+        ]
+      },
+      {
+        "name": "MLBA_Master",
+        "class": "MaterialFunctionMaterialLayerBlend",
+        "path": "Content/SmartAssets/MaterialLayerBlendAssets/MLBA_Master.uasset",
+        "uses_substrate_strata": false,
+        "asset_refs": [
+          "/Game/SmartAssets/MaterialFunctions/MF_Blend_Through_Input"
+        ],
+        "material_parameters": [
+          "Blend Factor",
+          "Bottom Layer",
+          "EMaterialFunctionUsage::MaterialLayerBlend",
+          "MF_Blend_Through_Input",
+          "Master_Blend_Asset_OpalEditorOnlyData",
+          "MaterialFunctionMaterialLayerBlend",
+          "Top Layer"
+        ]
+      },
+      {
+        "name": "MF_Gain3",
+        "class": "MaterialFunction",
+        "path": "Content/Substrate/Materials/MaterialFunctions/MF_Gain3.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [],
+        "material_parameters": [
+          "SortPriority"
+        ]
+      },
+      {
+        "name": "MF_Hash24",
+        "class": "MaterialFunction",
+        "path": "Content/Substrate/Materials/MaterialFunctions/MF_Hash24.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [],
+        "material_parameters": []
+      },
+      {
+        "name": "MF_HexMask",
+        "class": "MaterialFunction",
+        "path": "Content/Substrate/Materials/MaterialFunctions/MF_HexMask.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [],
+        "material_parameters": [
+          "SortPriority"
+        ]
+      },
+      {
+        "name": "MF_HexSample_NRM",
+        "class": "MaterialFunction",
+        "path": "Content/Substrate/Materials/MaterialFunctions/MF_HexSample_NRM.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Substrate/Materials/MaterialFunctions/MF_Gain3",
+          "/Game/Substrate/Materials/MaterialFunctions/MF_RotateNRM"
+        ],
+        "material_parameters": [
+          "BlendContrast",
+          "BlendMask",
+          "SortPriority"
+        ]
+      },
+      {
+        "name": "MF_HexSample_RGB",
+        "class": "MaterialFunction",
+        "path": "Content/Substrate/Materials/MaterialFunctions/MF_HexSample_RGB.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Substrate/Materials/MaterialFunctions/MF_Gain3"
+        ],
+        "material_parameters": [
+          "BlendContrast",
+          "BlendMask",
+          "SortPriority"
+        ]
+      },
+      {
+        "name": "MF_RotateNRM",
+        "class": "MaterialFunction",
+        "path": "Content/Substrate/Materials/MaterialFunctions/MF_RotateNRM.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [],
+        "material_parameters": [
+          "SortPriority"
+        ]
+      },
+      {
+        "name": "MF_UVRandom",
+        "class": "MaterialFunction",
+        "path": "Content/Substrate/Materials/MaterialFunctions/MF_UVRandom.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Substrate/Materials/MaterialFunctions/MF_Hash24",
+          "/Game/Substrate/Materials/MaterialFunctions/MF_UVTransform"
+        ],
+        "material_parameters": [
+          "SortPriority"
+        ]
+      },
+      {
+        "name": "MF_UVTransform",
+        "class": "MaterialFunction",
+        "path": "Content/Substrate/Materials/MaterialFunctions/MF_UVTransform.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [],
+        "material_parameters": [
+          "SortPriority"
+        ]
+      },
+      {
+        "name": "M_Substrate_ShaderBall_Opal",
+        "class": "Material",
+        "path": "Content/Substrate/Materials/Materials/M_Substrate_ShaderBall_Opal.uasset",
+        "uses_substrate_strata": true,
+        "asset_refs": [
+          "/Game/Substrate/Materials/MaterialFunctions/MF_HexMask",
+          "/Game/Substrate/Materials/MaterialFunctions/MF_HexSample_NRM",
+          "/Game/Substrate/Materials/MaterialFunctions/MF_HexSample_RGB",
+          "/Game/Substrate/Materials/MaterialFunctions/MF_RotateNRM",
+          "/Game/Substrate/Materials/MaterialFunctions/MF_UVRandom",
+          "/Game/Substrate/Textures/T_OpalInterior_M",
+          "/Game/Substrate/Textures/T_OpalInterior_N",
+          "/Game/Substrate/Textures/T_OpalSurface_H",
+          "/Game/Substrate/Textures/T_OpalSurface_N"
+        ],
+        "material_parameters": [
+          "BaseRoughness",
+          "BlendContrast",
+          "BlendMask",
+          "F0",
+          "F90",
+          "FakeSpecPowerLGT",
+          "FakeSpecPowerSHD",
+          "GroupSortPriority",
+          "IOR",
+          "MSM_SubsurfaceProfile"
+        ]
+      }
+    ],
+    "foreplay_substrate_recipes": {
+      "wet_mossy_cliff_rock": {
+        "ue_source": "M_MS_Default_Material_VT_DynamicLayering + MF_WaterEffect + MF_DFAO_MossGrowth + M_BlendMossFuzz",
+        "foreplay_operator": "VerticalLayer(top=HorizontalMix(SheenFuzzSlab(moss), ClearCoatSlab(water_film), wetness), bottom=StandardDfgPbr(basalt_rock))",
+        "slabs": [
+          {
+            "kind": "StandardDfgPbr",
+            "role": "Bottom basalt/sandstone rock substrate",
+            "base_color": [
+              0.16,
+              0.15,
+              0.13
+            ],
+            "metallic": 0.0,
+            "roughness": 0.72,
+            "specular_f0": 0.04
+          },
+          {
+            "kind": "SheenFuzzSlab",
+            "role": "Crevice & top-facing Nordic moss/lichen fuzz coat (DFAO modulated)",
+            "fuzz_color": [
+              0.14,
+              0.28,
+              0.09
+            ],
+            "roughness": 0.85
+          },
+          {
+            "kind": "ClearCoatSlab",
+            "role": "Rain/stream seepage water film (MF_WaterEffect + leakage mask)",
+            "thickness": 0.18,
+            "roughness": 0.04,
+            "ior": 1.333
+          }
+        ]
+      },
+      "rain_puddle_swamp_water": {
+        "ue_source": "M_PuddleWater + M_MudPuddle_01_PCG (MSM_SingleLayerWater, T_RippleNormals, T_SwampWater_01)",
+        "foreplay_operator": "VerticalLayer(top=ClearCoatSlab(surface_ripple), bottom=RoughRefractionGlass(turbid_puddle_water))",
+        "slabs": [
+          {
+            "kind": "RoughRefractionGlass",
+            "role": "Single-layer water absorption & refraction bed",
+            "transmittance_color": [
+              0.18,
+              0.24,
+              0.19
+            ],
+            "roughness": 0.03,
+            "ior": 1.333,
+            "thickness_cm": 35.0
+          },
+          {
+            "kind": "ClearCoatSlab",
+            "role": "Air-water Fresnel interface with animated ripple normals",
+            "thickness": 0.02,
+            "roughness": 0.02,
+            "ior": 1.333
+          }
+        ]
+      },
+      "two_sided_forest_foliage": {
+        "ue_source": "M_MS_CustomFoliage + M_Foliage (MF_TwoSided_Leaves, MF_CustomTranslucency, MF_SimpleWind)",
+        "foreplay_operator": "VerticalLayer(top=StandardDfgPbr(leaf_cuticle), bottom=DualLobeSkinSss(chlorophyll_translucency))",
+        "slabs": [
+          {
+            "kind": "StandardDfgPbr",
+            "role": "Waxy leaf/fern cuticle specular & albedo",
+            "base_color": [
+              0.11,
+              0.24,
+              0.08
+            ],
+            "metallic": 0.0,
+            "roughness": 0.36,
+            "specular_f0": 0.04
+          },
+          {
+            "kind": "DualLobeSkinSss",
+            "role": "Backlit leaf/fern chlorophyll subsurface transmittance proxy",
+            "epidermis_albedo": [
+              0.22,
+              0.44,
+              0.12
+            ],
+            "dermis_mfp_mm": [
+              1.8,
+              3.2,
+              0.9
+            ],
+            "lobe0_roughness": 0.32,
+            "lobe1_roughness": 0.65,
+            "lobe_mix": 0.45
+          }
+        ]
+      },
+      "opal_iridescent_shaderball": {
+        "ue_source": "M_Substrate_ShaderBall_Opal (MF_HexSample_RGB/NRM, ThinFilm/IOR)",
+        "foreplay_operator": "VerticalLayer(top=ThinFilmIridescence(opal_film), bottom=RoughRefractionGlass(opal_interior))",
+        "slabs": [
+          {
+            "kind": "ThinFilmIridescence",
+            "role": "Opal structural color interference top layer",
+            "film_thickness_nm": 420.0,
+            "film_ior": 1.45,
+            "base_roughness": 0.08
+          },
+          {
+            "kind": "RoughRefractionGlass",
+            "role": "Translucent silicate opal interior",
+            "transmittance_color": [
+              0.78,
+              0.86,
+              0.92
+            ],
+            "roughness": 0.14,
+            "ior": 1.45,
+            "thickness_cm": 6.0
+          }
+        ]
+      }
+    }
+  },
+  "hover_drone_and_camera": {
+    "hover_drone_pawn": "AHoverDronePawn (BP_OpalHoverDrone)",
+    "camera_manager": "ASPPlayerCameraManager (BP_OpalPlayerCamManager)",
+    "camera_mode": "USPCam_AttachedCamera (CamMode_Drone) + DroneAmbientCameraShake",
+    "interpolators": [
+      "FIIRInterpolatorFloat",
+      "FIIRInterpolatorVector",
+      "FIIRInterpolatorRotator",
+      "FDoubleIIRInterpolatorFloat",
+      "FDoubleIIRInterpolatorVector",
+      "FDoubleIIRInterpolatorRotator",
+      "FAccelerationInterpolatorFloat",
+      "FAccelerationInterpolatorVector",
+      "FAccelerationInterpolatorRotator",
+      "FCritDampSpringInterpolatorVector",
+      "FCritDampSpringInterpolatorRotator"
+    ],
+    "curves": [
+      {
+        "name": "FX_Pyro_Fire",
+        "class": "CurveLinearColor",
+        "path": "Content/Effects/Common/Curves/FX_Pyro_Fire.uasset",
+        "extracted_curve_keys": [
+          {
+            "channel": 0,
+            "interp_mode": 0,
+            "time": 0.004283,
+            "value": 0.0
+          },
+          {
+            "channel": 0,
+            "interp_mode": 0,
+            "time": 0.340557,
+            "value": 0.466146
+          },
+          {
+            "channel": 0,
+            "interp_mode": 0,
+            "time": 0.821905,
+            "value": 10.0
+          },
+          {
+            "channel": 1,
+            "interp_mode": 0,
+            "time": 0.004283,
+            "value": 0.0
+          },
+          {
+            "channel": 1,
+            "interp_mode": 0,
+            "time": 0.340557,
+            "value": 0.082482
+          },
+          {
+            "channel": 1,
+            "interp_mode": 0,
+            "time": 0.821905,
+            "value": 2.195016
+          },
+          {
+            "channel": 2,
+            "interp_mode": 0,
+            "time": 0.004283,
+            "value": 0.0
+          },
+          {
+            "channel": 2,
+            "interp_mode": 0,
+            "time": 0.340557,
+            "value": 0.007933
+          },
+          {
+            "channel": 2,
+            "interp_mode": 0,
+            "time": 0.821905,
+            "value": 0.416667
+          },
+          {
+            "channel": 3,
+            "interp_mode": 0,
+            "time": 0.0,
+            "value": 0.0
+          },
+          {
+            "channel": 3,
+            "interp_mode": 0,
+            "time": 1.0,
+            "value": 0.0
+          },
+          {
+            "channel": 4,
+            "time": 0.0,
+            "value": 0.0
+          },
+          {
+            "channel": 4,
+            "time": 0.000106,
+            "value": -1.578257
+          }
+        ]
+      },
+      {
+        "name": "DroneLookInputCurve",
+        "class": "CurveFloat",
+        "path": "Plugins/SP_HoverDrone/Content/DroneLookInputCurve.uasset",
+        "extracted_curve_keys": [
+          {
+            "channel": 0,
+            "interp_mode": 2,
+            "time": -1.0,
+            "value": -1.0
+          },
+          {
+            "channel": 0,
+            "interp_mode": 2,
+            "time": -0.6,
+            "value": -0.275
+          },
+          {
+            "channel": 1,
+            "interp_mode": 2,
+            "time": 0.6,
+            "value": 0.275
+          },
+          {
+            "channel": 1,
+            "interp_mode": 2,
+            "time": 1.0,
+            "value": 1.0
+          },
+          {
+            "channel": 2,
+            "time": 0.0,
+            "value": 0.0
+          },
+          {
+            "channel": 2,
+            "time": 0.000106,
+            "value": -1.578257
+          }
+        ]
+      },
+      {
+        "name": "DroneMovementInputCurve",
+        "class": "CurveFloat",
+        "path": "Plugins/SP_HoverDrone/Content/DroneMovementInputCurve.uasset",
+        "extracted_curve_keys": [
+          {
+            "channel": 0,
+            "interp_mode": 0,
+            "time": 0.0,
+            "value": 0.0
+          },
+          {
+            "channel": 0,
+            "interp_mode": 0,
+            "time": 1.5,
+            "value": 0.0
+          },
+          {
+            "channel": 1,
+            "interp_mode": 2,
+            "time": 0.5,
+            "value": 0.25
+          },
+          {
+            "channel": 1,
+            "interp_mode": 2,
+            "time": 1.0,
+            "value": 1.0
+          },
+          {
+            "channel": 2,
+            "interp_mode": 0,
+            "time": 0.0,
+            "value": 0.0
+          },
+          {
+            "channel": 2,
+            "interp_mode": 0,
+            "time": 0.000177,
+            "value": 179.25473
+          },
+          {
+            "channel": 3,
+            "time": 0.0,
+            "value": 0.0
+          },
+          {
+            "channel": 3,
+            "time": 0.000106,
+            "value": -1.578257
+          }
+        ]
+      }
+    ]
+  }
+}

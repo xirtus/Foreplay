@@ -1,0 +1,59 @@
+{
+  "evidence_files": [
+    {
+      "bytes": 42303,
+      "path": "receipt.json",
+      "sha256": "c43527cc86ad50b31446898f9aa6aa8dad0a9809068cc1411a475523fdd405ea"
+    },
+    {
+      "bytes": 1485,
+      "path": "capture-off.png",
+      "sha256": "d2374ca30e6a3c7872c66a023656c5dbbb0368640d1e34c6b261e008c9203154"
+    },
+    {
+      "bytes": 7358,
+      "path": "capture-pre-spawn.png",
+      "sha256": "36d0b529e7771a71b44c55b9671fc36541e6c1faa5400229a0b57ed70d98a6c5"
+    },
+    {
+      "bytes": 10011,
+      "path": "capture-spawn.png",
+      "sha256": "ab6be68a299e58eda226d6356497c124ce0b5dd958f1e4b33e30c21c658e3941"
+    },
+    {
+      "bytes": 7361,
+      "path": "capture-control-spawn.png",
+      "sha256": "89d3307b33e73847a88773dddc08e56997f4ee78695ca9444a84193e945989ee"
+    },
+    {
+      "bytes": 5975,
+      "path": "capture-spawn-minus-control.png",
+      "sha256": "59e35eb1784a1d978032456e55161b91a365169adefd5ff198ba84e30d0bb50d"
+    },
+    {
+      "bytes": 10176,
+      "path": "capture-after-spawn.png",
+      "sha256": "906d60d751c28cae00ee7e9fb233815dbd51781744089588d2b348d6e51f957f"
+    }
+  ],
+  "generated_by": "continuum_spawn_channel_proof",
+  "note": "README.md is written after the proof run and is intentionally not listed; every other evidence file is listed with sha256 + bytes",
+  "schema": "continuum.spawn-channel-manifest/v1",
+  "source_files": [
+    {
+      "bytes": 228440,
+      "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
+      "sha256": "7c77678959a8225cf3437c5fa3c2e319cfd51fd9234de4a5f57f8bc548acbc35"
+    },
+    {
+      "bytes": 362511,
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "sha256": "15479aa3aa40724b5e27ec44e3d5cbb2c09ab5e01d994a47b10818d111051b06"
+    },
+    {
+      "bytes": 68347,
+      "path": "crates/foreplay-player/src/bin/continuum_spawn_channel_proof.rs",
+      "sha256": "d296dc621380956ac13e54aea09e60836fa54bc9efe7a3169961f32fd2192645"
+    }
+  ]
+}

@@ -1,0 +1,179 @@
+{
+  "schema": "foreplay.cook-artifact-receipt/v1",
+  "date": "2026-12-22",
+  "mode": "ENGINE R&D, Track X convergence",
+  "board_item": "Wave I P-03 (Cook artifact seed)",
+  "scope": "immutable cooked artifact manifest + content-addressed cache seed; no production integration",
+  "status": "seed_scope_pass",
+  "format": {
+    "artifact_format_version": 1,
+    "manifest_schema": "foreplay.cook-manifest/v1",
+    "payload_schema": "foreplay.cook-payload/v1",
+    "last_good_schema": "foreplay.cook-last-good/v1",
+    "settings_format_version": 1,
+    "default_settings_hash": "sha256:c11dcb7161143d8683eb9a88172d82645ac04a58114d6e533e3a92134a01c316",
+    "summary_settings_hash": "sha256:34a3fadf9d50ba2603c8f60b9a7e7b44590f85b3a24db24a4d3a4d06db2caab2",
+    "source_digest_rule": "sha256 over canonical ContinuumRecipe/TesseraGeometryRecipe `to_json()` bytes (no trailing newline)",
+    "settings_hash_rule": "sha256 over compact canonical CookSettings JSON",
+    "content_address_rule": "sha256 over compact JSON CookAddressPreimage (schema, format_version, kind, asset_id, source_schema, source_revision, source_digest, compiler_id, compiler_version, settings_hash, payload_schema, payload_digest, payload_bytes, units); excludes paths and timestamps"
+  },
+  "fixtures": {
+    "continuum.rain": {
+      "kind": "continuum_recipe",
+      "asset_id": "continuum.effect.rain.v1",
+      "source_schema": "foreplay.ir.continuum-recipe/v1",
+      "source_revision": "continuum-tessera-ir-recipes-v1",
+      "compiler_id": "foreplay.continuum.recipe-canonicalizer",
+      "compiler_version": "1.0.0",
+      "settings_hash": "sha256:c11dcb7161143d8683eb9a88172d82645ac04a58114d6e533e3a92134a01c316",
+      "detail": "full",
+      "source_digest": "sha256:7d2a4535c7e256ba0632d668fc2689c3d6322dabe986f7e4a466a22f3ea95ec3",
+      "payload_schema": "foreplay.cook-payload/v1",
+      "payload_digest": "sha256:a94e2c55fde78c12e90f91fddaf36167049730049520d31ccb2cf0a455ba33c9",
+      "payload_bytes": 1769,
+      "units": "m,s",
+      "content_address": "sha256:e678dd4ab4c71286af76c1aa6084fe72c0b807fecc83efa22d94436cf1f0e32e"
+    },
+    "tessera.beech_budget": {
+      "kind": "tessera_geometry_recipe",
+      "asset_id": "tessera.geometry.beech_budget.v1",
+      "source_schema": "foreplay.ir.tessera-geometry-recipe/v1",
+      "source_revision": "tessera-gpu-first-slice-v1",
+      "compiler_id": "foreplay.tessera.recipe-canonicalizer",
+      "compiler_version": "1.0.0",
+      "settings_hash": "sha256:c11dcb7161143d8683eb9a88172d82645ac04a58114d6e533e3a92134a01c316",
+      "detail": "full",
+      "source_digest": "sha256:86734caa5860a4f0016fbc5347764a6deeb9000a9a4301c62db5ff9b094ecf9d",
+      "payload_schema": "foreplay.cook-payload/v1",
+      "payload_digest": "sha256:8aa6eae6b2590ea1e4cd045251d3f3c68544a75f567b293f4ce41df661f3fad6",
+      "payload_bytes": 1490,
+      "units": "m,px",
+      "content_address": "sha256:c476f59d1ad789f0b34e0019076996e0c5ac83667f7b041e666a001de992bd30"
+    }
+  },
+  "invalidation": {
+    "continuum_source_seed_1337_to_1338": {
+      "kind": "continuum_recipe",
+      "asset_id": "continuum.effect.rain.v1",
+      "compiler_version": "1.0.0",
+      "settings_hash": "sha256:c11dcb7161143d8683eb9a88172d82645ac04a58114d6e533e3a92134a01c316",
+      "detail": "full",
+      "source_digest": "sha256:1989f9c42455a7d397844c0746452c7ca8eb718680e6169c6a1c064af6c9582a",
+      "payload_digest": "sha256:1603893f3482844eaf0146434195ef1e57ddd7918b82643c6a2854ce33e03a74",
+      "payload_bytes": 1769,
+      "content_address": "sha256:7540e1a6f064da4f858ed0ffffeaffb8ec27e08d50da44aafddacf940eab4313",
+      "store_outcome": "inserted",
+      "previous_last_good": "sha256:e678dd4ab4c71286af76c1aa6084fe72c0b807fecc83efa22d94436cf1f0e32e",
+      "last_good": "sha256:7540e1a6f064da4f858ed0ffffeaffb8ec27e08d50da44aafddacf940eab4313"
+    },
+    "continuum_compiler_version_1.0.0_to_1.0.1": {
+      "kind": "continuum_recipe",
+      "asset_id": "continuum.effect.rain.v1",
+      "compiler_version": "1.0.1",
+      "settings_hash": "sha256:c11dcb7161143d8683eb9a88172d82645ac04a58114d6e533e3a92134a01c316",
+      "detail": "full",
+      "source_digest": "sha256:7d2a4535c7e256ba0632d668fc2689c3d6322dabe986f7e4a466a22f3ea95ec3",
+      "payload_digest": "sha256:55729b5adef5bf3c87e94872e5931a60845e4f56f0f6bd7ccac879d32a168be6",
+      "payload_bytes": 1769,
+      "content_address": "sha256:abeb1806ba2ee395a5d5d86417be9ae38471164fcf66d271630488875580f66c",
+      "store_outcome": "inserted",
+      "previous_last_good": "sha256:7540e1a6f064da4f858ed0ffffeaffb8ec27e08d50da44aafddacf940eab4313",
+      "last_good": "sha256:abeb1806ba2ee395a5d5d86417be9ae38471164fcf66d271630488875580f66c"
+    },
+    "continuum_settings_full_to_summary": {
+      "kind": "continuum_recipe",
+      "asset_id": "continuum.effect.rain.v1",
+      "compiler_version": "1.0.0",
+      "settings_hash": "sha256:34a3fadf9d50ba2603c8f60b9a7e7b44590f85b3a24db24a4d3a4d06db2caab2",
+      "detail": "summary",
+      "source_digest": "sha256:7d2a4535c7e256ba0632d668fc2689c3d6322dabe986f7e4a466a22f3ea95ec3",
+      "payload_digest": "sha256:2cc1a2a96de73ee87837f8ac80a0b38cf68f1eff7930baf8e6f8e420ece99ce1",
+      "payload_bytes": 900,
+      "content_address": "sha256:1aac08343b7427b91aff08c1da7faafb670d75f7496ddd1cfab991a63568d0ae",
+      "store_outcome": "inserted",
+      "previous_last_good": "sha256:abeb1806ba2ee395a5d5d86417be9ae38471164fcf66d271630488875580f66c",
+      "last_good": "sha256:1aac08343b7427b91aff08c1da7faafb670d75f7496ddd1cfab991a63568d0ae"
+    },
+    "tessera_settings_full_to_summary": {
+      "kind": "tessera_geometry_recipe",
+      "asset_id": "tessera.geometry.beech_budget.v1",
+      "compiler_version": "1.0.0",
+      "settings_hash": "sha256:34a3fadf9d50ba2603c8f60b9a7e7b44590f85b3a24db24a4d3a4d06db2caab2",
+      "detail": "summary",
+      "source_digest": "sha256:86734caa5860a4f0016fbc5347764a6deeb9000a9a4301c62db5ff9b094ecf9d",
+      "payload_digest": "sha256:e4ce46966870da5b414632834719f6f85c9fc516e3ca5b1106c8ffccdc59ea7b",
+      "payload_bytes": 1232,
+      "content_address": "sha256:7c84e6071d6b75ed6d6f67f6e9a867762c440f822203b088977c6b7e4f90fe45",
+      "store_outcome": "inserted",
+      "previous_last_good": "sha256:c476f59d1ad789f0b34e0019076996e0c5ac83667f7b041e666a001de992bd30",
+      "last_good": "sha256:7c84e6071d6b75ed6d6f67f6e9a867762c440f822203b088977c6b7e4f90fe45"
+    }
+  },
+  "cache_behavior": {
+    "first_store_outcome": "inserted",
+    "immediate_duplicate_outcome": "duplicate",
+    "duplicate_keeps_address": true,
+    "duplicate_publish_previous_last_good": "sha256:e678dd4ab4c71286af76c1aa6084fe72c0b807fecc83efa22d94436cf1f0e32e",
+    "last_good_after_invalidations": "sha256:1aac08343b7427b91aff08c1da7faafb670d75f7496ddd1cfab991a63568d0ae",
+    "invalid_recipe_failure": {
+      "exit_code": 2,
+      "stderr": "error: invalid ContinuumRecipe source recipe: continuum recipe field `particle_count`: must be in 1..=1000000",
+      "last_good_before": "sha256:1aac08343b7427b91aff08c1da7faafb670d75f7496ddd1cfab991a63568d0ae",
+      "last_good_after": "sha256:1aac08343b7427b91aff08c1da7faafb670d75f7496ddd1cfab991a63568d0ae",
+      "last_good_unchanged": true
+    },
+    "old_revision_still_loadable_after_invalidations": {
+      "address": "sha256:e678dd4ab4c71286af76c1aa6084fe72c0b807fecc83efa22d94436cf1f0e32e",
+      "load_ok": true,
+      "verified": true,
+      "compiler_version": "1.0.0",
+      "detail": "full",
+      "recipe_present": true
+    },
+    "duplicate_after_invalidations": {
+      "store_outcome": "duplicate",
+      "content_address": "sha256:e678dd4ab4c71286af76c1aa6084fe72c0b807fecc83efa22d94436cf1f0e32e",
+      "previous_last_good": "sha256:1aac08343b7427b91aff08c1da7faafb670d75f7496ddd1cfab991a63568d0ae",
+      "last_good": "sha256:e678dd4ab4c71286af76c1aa6084fe72c0b807fecc83efa22d94436cf1f0e32e"
+    },
+    "cache_file_count": 14
+  },
+  "tests": {
+    "command": "CARGO_TARGET_DIR=/tmp/foreplay-cook-artifact-target cargo test -p foreplay-export --lib cook_artifact::tests",
+    "isolated_target_dir": "/tmp/foreplay-cook-artifact-target",
+    "passed": 19,
+    "failed": 0,
+    "filtered_out": 72,
+    "golden_test": "cook_artifact::tests::golden_default_fixture_hashes_match_the_receipt"
+  },
+  "cli": {
+    "build_command": "CARGO_TARGET_DIR=/tmp/foreplay-cook-artifact-target cargo build -p foreplay-export --example cook_artifact",
+    "binary": "/tmp/foreplay-cook-artifact-target/debug/examples/cook_artifact",
+    "commands": [
+      "cook_artifact canonical continuum",
+      "cook_artifact canonical tessera",
+      "cook_artifact cook continuum --recipe <rain.json> --cache <dir>",
+      "cook_artifact cook tessera --recipe <beech.json> --cache <dir>",
+      "cook_artifact cook continuum --recipe <rain.json> --cache <dir> --detail summary",
+      "cook_artifact cook continuum --recipe <rain.json> --cache <dir> --compiler-version 1.0.1",
+      "cook_artifact show <cache-dir> <content-address>",
+      "cook_artifact last-good <cache-dir> continuum continuum.effect.rain.v1"
+    ]
+  },
+  "files": {
+    "crates/foreplay-export/src/cook_artifact.rs": "6fbda5748ab150d527c90bfb78689ff7b57cc8c09d35bfa58f53571d3e97e51f",
+    "crates/foreplay-export/examples/cook_artifact.rs": "c2dd1733a51c45529cb6cf8f4e1346daf019251b9d5f6c0e5ecaf8c9b5cb33d5",
+    "docs/design/continuum-cook-artifact-v1/continuum.rain.v1.json": "27bd57aa9ba1aad1a15a01eb3c8e13f0e628c9916ab1b23771ceb9fab4ef0755",
+    "docs/design/continuum-cook-artifact-v1/tessera.beech_budget.v1.json": "34417c41e4871ec573747cd92f25f7788d6a9c72362b0c793b6ca64dc641d5d1"
+  },
+  "limits": [
+    "Seed only: the payload is canonical JSON from a recipe canonicalizer, not Tessera cluster/visbuf bytes and not Continuum particle bytecode.",
+    "No production integration: no editor, Tessera, Continuum, player or render file was changed.",
+    "Content addresses are content identity, not signatures/authenticity; immutability is enforced by fail-closed conflict checks, not OS read-only permissions.",
+    "No cross-process locking; per-file writes use atomic same-directory rename; last-good is single-slot last-writer-wins.",
+    "No garbage collection: old revisions are retained indefinitely; a crash between blob and manifest writes can leave a harmless orphan blob; a crash after store but before the pointer update leaves the old last-good (intentional).",
+    "Only one settings knob (detail: full|summary) exists in v1; the settings document is versioned for future compiler settings.",
+    "Source digest depends on IR to_json() pretty JSON and serde_json float rendering for this v1 format; a format version bump is required to change the canonicalization.",
+    "Only the canonical rain (Continuum) and beech_budget (Tessera) fixtures were exercised; any validated recipe of the two kinds takes the same path by construction."
+  ]
+}

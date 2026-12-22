@@ -1,0 +1,74 @@
+{
+  "building_checks": {},
+  "counts": {
+    "by_group:assets": {
+      "decoded_properties": 2437,
+      "exports": 1156,
+      "numeric_scalars": 651,
+      "opaque_properties": 144,
+      "other_export_bytes": 53428,
+      "packages": 229,
+      "properties": 2581,
+      "reciprocal_pin_edges": 0,
+      "registry_objects": 229,
+      "registry_packages": 229,
+      "registry_tags": 2717,
+      "tagged_bytes": 127403,
+      "tagged_exports": 758,
+      "verified_pcg_edges": 0
+    },
+    "exports": {
+      "art_omitted": 199,
+      "name": 199,
+      "tagged": 758
+    },
+    "opaque_values": {
+      "tag": 144
+    },
+    "packages": {
+      "tables_verified": 229
+    },
+    "total": {
+      "decoded_properties": 2437,
+      "exports": 1156,
+      "numeric_scalars": 651,
+      "opaque_properties": 144,
+      "other_export_bytes": 53428,
+      "packages": 229,
+      "properties": 2581,
+      "reciprocal_pin_edges": 0,
+      "registry_objects": 229,
+      "registry_packages": 229,
+      "registry_tags": 2717,
+      "tagged_bytes": 127403,
+      "tagged_exports": 758,
+      "verified_pcg_edges": 0
+    },
+    "versions": {
+      "0": 229
+    }
+  },
+  "legacy_recovery": {
+    "decoded_properties": 0,
+    "exports": {},
+    "packages": 0
+  },
+  "legacy_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "limits": [
+    "Counts cover editor package records, not runtime execution.",
+    "Markers overlap and reflect class/import/path evidence.",
+    "Native tails and art bodies are excluded from property decoding.",
+    "Transform channels are explicit overrides, not resolved world placement.",
+    "PCG edges require matching pin ownership and bilateral edge references.",
+    "Pin links require matching endpoint GUIDs and reciprocal direction."
+  ],
+  "map_pin_recovery": {},
+  "map_pins_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "private_bytes": 72770,
+  "schema": "foreplay.ue-properties/1",
+  "table_counts": {
+    "records_checked": 229
+  },
+  "tables_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "uncompressed_sha256": "cf6819aa97751345d73e2210f0879189863398e61171d0af27bec1240f2f4191"
+}

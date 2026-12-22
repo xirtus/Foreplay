@@ -1,0 +1,16 @@
+{
+  "engine": "5.9.0-61469031+++UE5+Release-5.9",
+  "error": null,
+  "captures": [
+    {
+      "file": "unreal-rock-cap.png",
+      "fixture": "rock-cap",
+      "resolution": [
+        960,
+        600
+      ],
+      "source_triangles": 22395
+    }
+  ],
+  "method": "Unreal Metal SceneCapture2D, shared static triangle buffers and matched camera"
+}

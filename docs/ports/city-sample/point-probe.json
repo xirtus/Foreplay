@@ -1,0 +1,21 @@
+{
+    "schema": "foreplay.point_probe/1",
+    "BuildingPointCloud": {
+        "rows": 7196,
+        "active": 7184,
+        "zero_scale": 12,
+        "tiles": 6,
+        "reused": 6,
+        "selection": 268,
+        "modified_batches": 1
+    },
+    "CitySubset": {
+        "rows": 100,
+        "active": 100,
+        "zero_scale": 0,
+        "tiles": 16,
+        "reused": 16,
+        "selection": 9,
+        "modified_batches": 1
+    }
+}

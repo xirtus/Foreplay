@@ -1,0 +1,15 @@
+RUN G6-render-export-r48-byteledger-tests-20261222T0529Z
+START 2026-12-22T05:26:54Z
+=== super-persona --lib reference_bytes ===
+error[E0432]: unresolved import `foreplay_assets`
+  --> crates/super-persona/src/export_package.rs:26:5
+   |
+26 | use foreplay_assets::{
+   |     ^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `foreplay_assets`
+   |
+   = help: if you wanted to use a crate named `foreplay_assets`, use `cargo add foreplay_assets` to add it to your `Cargo.toml`
+
+For more information about this error, try `rustc --explain E0432`.
+error: could not compile `super-persona` (lib test) due to 1 previous error
+EXIT 101
+=== super-persona --test export_package ===

@@ -32,7 +32,9 @@ pub enum BlendParseError {
     InvalidMagic(String),
     #[error("invalid pointer size marker: expected '_' (32-bit) or '-' (64-bit), found '{0}'")]
     InvalidPointerSize(char),
-    #[error("invalid endianness marker: expected 'v' (little-endian) or 'V' (big-endian), found '{0}'")]
+    #[error(
+        "invalid endianness marker: expected 'v' (little-endian) or 'V' (big-endian), found '{0}'"
+    )]
     InvalidEndianness(char),
     #[error("corrupt block header at offset {offset}: {reason}")]
     CorruptBlock { offset: usize, reason: String },
@@ -247,9 +249,15 @@ pub fn import_obj(content: &str) -> Result<PolyMesh, IoError> {
         let parts: Vec<&str> = trimmed.split_whitespace().collect();
         match parts.as_slice() {
             ["v", x, y, z, ..] => {
-                let px: f32 = x.parse().map_err(|e| IoError::FormatError(format!("{e}")))?;
-                let py: f32 = y.parse().map_err(|e| IoError::FormatError(format!("{e}")))?;
-                let pz: f32 = z.parse().map_err(|e| IoError::FormatError(format!("{e}")))?;
+                let px: f32 = x
+                    .parse()
+                    .map_err(|e| IoError::FormatError(format!("{e}")))?;
+                let py: f32 = y
+                    .parse()
+                    .map_err(|e| IoError::FormatError(format!("{e}")))?;
+                let pz: f32 = z
+                    .parse()
+                    .map_err(|e| IoError::FormatError(format!("{e}")))?;
                 mesh.add_vertex(Vec3::new(px, py, pz));
             }
             ["vt", u, v, ..] => {
@@ -344,13 +352,18 @@ pub fn import_stl(content: &[u8]) -> Result<PolyMesh, IoError> {
 
     // Binary STL parser
     if content.len() < 84 {
-        return Err(IoError::UnexpectedEof("STL file smaller than 84 bytes".into()));
+        return Err(IoError::UnexpectedEof(
+            "STL file smaller than 84 bytes".into(),
+        ));
     }
 
-    let num_tris = u32::from_le_bytes([content[80], content[81], content[82], content[83]]) as usize;
+    let num_tris =
+        u32::from_le_bytes([content[80], content[81], content[82], content[83]]) as usize;
     let expected_len = 84 + num_tris * 50;
     if content.len() < expected_len {
-        return Err(IoError::UnexpectedEof("truncated binary STL payload".into()));
+        return Err(IoError::UnexpectedEof(
+            "truncated binary STL payload".into(),
+        ));
     }
 
     let mut mesh = PolyMesh::new();

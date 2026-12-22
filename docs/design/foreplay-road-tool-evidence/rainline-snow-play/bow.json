@@ -1,0 +1,30 @@
+{
+  "peak_undisturbed_depth_m": 0.9999972,
+  "peak_wheel_sink_m": 0.8652158,
+  "peak_residual_wheel_sink_m": 0.27426463,
+  "peak_tread_speed_mps": 4.3762283,
+  "deepest_section_speed_mps": 2.7882864,
+  "peak_slip_mps": 3.0615165,
+  "min_grip_in_drift": 0.40736252,
+  "slip_work_j": 6721.9077,
+  "covered_ticks": 169,
+  "final_station_m": 9.290352,
+  "reached_exit_under_power": true,
+  "excavated_m3": 6.5485554,
+  "deposited_rim_m3": 3.1576698,
+  "retained_berm_m3": 3.157671,
+  "bow": {
+    "removed_kg": 630.7803,
+    "released_left_kg": 430.19226,
+    "released_right_kg": 200.51881,
+    "peak_wave_kg": 52.331913,
+    "peak_plow_drag_n": 750.0,
+    "plow_work_j": 3655.2534,
+    "peak_wave_relief_m": 0.4006028,
+    "remaining_wave_kg": 0.069227874,
+    "source_mass_delta_kg": 884.0547329924109,
+    "retained_berm_kg": 704.1606208335752,
+    "compacted_ruts_kg": 179.82491499173864,
+    "mass_residual_kg": -0.00003070718196340749
+  }
+}

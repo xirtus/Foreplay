@@ -1,0 +1,68 @@
+{
+  "bytes": 16854752,
+  "counts": {
+    "actor_classes": 254,
+    "actors_without_root": 167,
+    "ambiguous_component_classes": 5,
+    "bound_component_overrides": 120,
+    "child_level_links": 60,
+    "class_defaults": 1467,
+    "empty_instance_streams": 10,
+    "external_actors": 4045,
+    "external_packages": 4045,
+    "imported_attach_parents": 55,
+    "imported_attach_parents_resolved": 55,
+    "instanced_components": 2246,
+    "maps": 71,
+    "material_slots": 9298,
+    "mesh_components_without_direct_asset": 272,
+    "native_instances": 47553,
+    "ordered_levels": 71,
+    "ordered_map_actors": 6400,
+    "pickup_handles": 394,
+    "pickup_units": 12414,
+    "resource_pack_relocations": 178,
+    "scs_bindings": 12198,
+    "scs_inherited_meshes": 4406,
+    "scs_inherited_transforms": 1869,
+    "scs_overrides": 208,
+    "scs_templates": 870,
+    "signs": 149,
+    "splines": 1127,
+    "starts": 63,
+    "unmatched_actor_classes": 19,
+    "unmatched_component_overrides": 3,
+    "unresolved_mesh_references": 7
+  },
+  "properties_sha256": "51ffec591f50f4a27cb5975e63e329435f6d5918b8767ff8efdbde83334d7599",
+  "roots": {
+    "GameDefaultMap": {
+      "counts": {
+        "actors": 3,
+        "level_occurrences": 1
+      },
+      "id": 9452,
+      "mode": 9449
+    },
+    "ServerDefaultMap": {
+      "counts": {
+        "actors": 6441,
+        "level_occurrences": 60,
+        "mesh_placements": 16002,
+        "pickups": 387,
+        "shapes": 9728,
+        "starts": 52
+      },
+      "id": 9446,
+      "mode": 9440
+    }
+  },
+  "schema": "foreplay.world_receipt/1",
+  "scope": "ULevel actors, partition roots, placement chains, editable instance matrices, SCS templates, inherited component overrides, class and table references. An imported reference does not prove execution.",
+  "unresolved": {
+    "441da6874bfa581c207db316": 3,
+    "5a74e82e0f1bd66337974f27": 3,
+    "9c5591cdb43272e83eaf9416": 1
+  },
+  "world_sha256": "e710fcaf30e7d7efd8175b3b0335ebe2bacc1785c1e1ad43482292b2749da927"
+}

@@ -1,0 +1,1907 @@
+{
+  "schema": "foreplay.ue_extract/0.1",
+  "project": {
+    "name": "LyraStarterGame",
+    "uproject_file": "/Users/xmacbookm5/Documents/Unreal Projects/LyraStarterGame/LyraStarterGame.uproject",
+    "engine_association": "5.9",
+    "enabled_plugins": [
+      "ActorPalette",
+      "AESGCMHandlerComponent",
+      "DTLSHandlerComponent",
+      "GameplayAbilities",
+      "Gauntlet",
+      "CommonLoadingScreen",
+      "CommonStartupLoadingScreen",
+      "CommonConversation",
+      "GameFeatures",
+      "ModularGameplay",
+      "ModularGameplayActors",
+      "EnhancedInput",
+      "WinDualShock",
+      "Volumetrics",
+      "DataRegistry",
+      "ReplicationGraph",
+      "SignificanceManager",
+      "Niagara",
+      "Water",
+      "CommonUI",
+      "ControlFlows",
+      "GameSettings",
+      "CommonUser",
+      "CommonGame",
+      "GameSubtitles",
+      "PocketWorlds",
+      "UIExtension",
+      "AsyncMixin",
+      "Metasound",
+      "OnlineFramework",
+      "PlayFabParty",
+      "OnlineServicesNull",
+      "OnlineServicesOSSAdapter",
+      "OnlineSubsystemSteam",
+      "SocketSubsystemSteamIP",
+      "GameplayMessageRouter",
+      "SteamSockets",
+      "AssetReferenceRestrictions",
+      "ModelingToolsEditorMode",
+      "GeometryScripting",
+      "AnimationLocomotionLibrary",
+      "AudioModulation",
+      "AudioGameplayVolume",
+      "AudioGameplay",
+      "SoundUtilities",
+      "AnimationWarping",
+      "MovieRenderPipeline",
+      "MoviePipelineMaskRenderPass",
+      "AssetSearch",
+      "GameplayInsights",
+      "Spatialization",
+      "ShooterCore",
+      "ShooterMaps",
+      "TopDownArena",
+      "FunctionalTestingEditor",
+      "ShooterExplorer",
+      "ShooterTests",
+      "GameplayInteractions",
+      "SmartObjects",
+      "ContextualAnimation",
+      "GameplayBehaviorSmartObjects",
+      "GameplayStateTree",
+      "GameplayBehaviors",
+      "RuntimeTests",
+      "AutomatedPerfTesting",
+      "Reflex",
+      "XInputDevice",
+      "GameInputWindows",
+      "AIAssistant",
+      "ToolsetRegistry",
+      "AllToolsets",
+      "PlayerInputDebugger",
+      "PlatformDLC",
+      "SemanticSearch"
+    ],
+    "modules": [
+      "LyraGame",
+      "LyraEditor"
+    ]
+  },
+  "configs": {
+    "gameplay_tags": [
+      "Ability.Dash.Duration.Message",
+      "Ability.Grenade.Duration.Message",
+      "Ability.Interaction.Activate",
+      "Ability.Respawn.Completed.Message",
+      "Ability.Respawn.Duration.Message",
+      "Ability.Type",
+      "Ability.Type.Action",
+      "Ability.Type.Action.ADS",
+      "Ability.Type.Action.Dash",
+      "Ability.Type.Action.Drop",
+      "Ability.Type.Action.Emote",
+      "Ability.Type.Action.Grenade",
+      "Ability.Type.Action.Jump",
+      "Ability.Type.Action.Melee",
+      "Ability.Type.Action.Reload",
+      "Ability.Type.Action.WeaponFire",
+      "Ability.Type.Info",
+      "Ability.Type.Info.ShowLeaderboard",
+      "Ability.Type.Passive",
+      "Ability.Type.Passive.AutoReload",
+      "Ability.Type.Passive.AutoRespawn",
+      "Ability.Type.Passive.ChangeQuickbarSlot",
+      "Ability.Type.StatusChange",
+      "Ability.Type.StatusChange.Death",
+      "Ability.Type.StatusChange.Spawning",
+      "Cosmetic",
+      "Cosmetic.AnimationStyle.Feminine",
+      "Cosmetic.AnimationStyle.Masculine",
+      "Cosmetic.BodyStyle.Medium",
+      "GameSettings.Action.EditSafeZone",
+      "Gameplay.Zone.WeakSpot",
+      "GameplayCue.Character.DamageTaken",
+      "GameplayCue.Character.Dash",
+      "GameplayCue.Character.Dash.Cooldown",
+      "GameplayCue.Character.Death",
+      "GameplayCue.Character.Heal",
+      "GameplayCue.Character.Melee.Cooldown",
+      "GameplayCue.Test.Burst",
+      "GameplayCue.Test.BurstLatent",
+      "GameplayCue.Test.Looping",
+      "GameplayCue.Weapon.Grenade.Cooldown",
+      "GameplayCue.Weapon.Grenade.Detonate",
+      "GameplayCue.Weapon.Melee.Hit",
+      "GameplayCue.Weapon.Melee.Impact",
+      "GameplayCue.Weapon.Pistol.Fire",
+      "GameplayCue.Weapon.Rifle.Fire",
+      "GameplayCue.Weapon.Rifle.Impact",
+      "GameplayCue.Weapon.Shotgun.Fire",
+      "GameplayCue.World.Launcher.Activate",
+      "GameplayCue.World.Teleporter.Activate",
+      "GameplayEffect.DamageTrait.Instant",
+      "GameplayEffect.DamageTrait.Periodic",
+      "GameplayEffect.DamageType.Basic",
+      "GameplayEffect.DamageType.Grenade",
+      "GameplayEffect.DamageType.Melee",
+      "GameplayEffect.DamageType.Pistol",
+      "GameplayEffect.DamageType.Rifle",
+      "GameplayEffect.DamageType.Shotgun",
+      "GameplayEffect.Heal.Instant",
+      "GameplayEffect.Heal.Periodic",
+      "GameplayEvent.MeleeHit",
+      "HUD.Slot.ExtraEquipment",
+      "HUD.Slot.InfrequentAbilities",
+      "HUD.Slot.LeftSideTouchInputs",
+      "HUD.Slot.LeftSideTouchRegion",
+      "HUD.Slot.RespawnTimer",
+      "HUD.Slot.RightSideTouchInputs",
+      "HUD.Slot.RightSideTouchRegion",
+      "InputTag.Ability.Dash",
+      "InputTag.Ability.Heal",
+      "InputTag.Ability.Melee",
+      "InputTag.Ability.Quickslot.Drop",
+      "InputTag.Jump",
+      "InputTag.Weapon.ADS",
+      "InputTag.Weapon.Fire",
+      "InputTag.Weapon.FireAuto",
+      "InputTag.Weapon.Grenade",
+      "InputTag.Weapon.Reload",
+      "Lyra.Damage.Taken.Message",
+      "Lyra.HUD.PlayerHUD",
+      "Lyra.HUD.TempTopWidgets",
+      "Lyra.Player",
+      "Platform.Trait.BinauralSettingControlledByOS",
+      "Platform.Trait.CanExitApplication",
+      "Platform.Trait.Input.HardwareCursor",
+      "Platform.Trait.Input.HasStrictControllerPairing",
+      "Platform.Trait.Input.PrimarlyController",
+      "Platform.Trait.Input.PrimarlyTouchScreen",
+      "Platform.Trait.Input.SupportsMouseAndKeyboard",
+      "Platform.Trait.SupportsBackgroundAudio",
+      "Platform.Trait.SupportsChangingAudioOutputDevice",
+      "Platform.Trait.SupportsWindowedMode",
+      "ShooterGame.GamePhase.MatchBeginCountdown",
+      "Status.SpawningIn",
+      "UI.Action.Back",
+      "UI.Layer.Game",
+      "UI.Layer.GameMenu",
+      "UI.Layer.Menu",
+      "UI.Layer.Modal"
+    ],
+    "input_actions": [],
+    "input_axes": [],
+    "physics": {
+      "bSubstepping": "False",
+      "bSubsteppingAsync": "False",
+      "MaxSubstepDeltaTime": "0.016667",
+      "MaxSubsteps": "6"
+    }
+  },
+  "cpp": {
+    "has_cpp": true,
+    "file_count": 482,
+    "classes": [
+      {
+        "name": "FScopedContentValidationMessageGatherer",
+        "base": "FOutputDevice",
+        "file": "Source/LyraEditor/Commandlets/ContentValidationCommandlet.cpp"
+      },
+      {
+        "name": "UContentValidationCommandlet",
+        "base": "UCommandlet",
+        "file": "Source/LyraEditor/Commandlets/ContentValidationCommandlet.h"
+      },
+      {
+        "name": "FLyraEditorModule",
+        "base": "FDefaultGameModuleImpl",
+        "file": "Source/LyraEditor/LyraEditor.cpp"
+      },
+      {
+        "name": "ULyraEditorEngine",
+        "base": "UUnrealEdEngine",
+        "file": "Source/LyraEditor/LyraEditorEngine.h"
+      },
+      {
+        "name": "FAssetTypeActions_LyraContextEffectsLibrary",
+        "base": "FAssetTypeActions_Base",
+        "file": "Source/LyraEditor/Private/AssetTypeActions_LyraContextEffectsLibrary.h"
+      },
+      {
+        "name": "ULyraContextEffectsLibraryFactory",
+        "base": "UFactory",
+        "file": "Source/LyraEditor/Private/LyraContextEffectsLibraryFactory.h"
+      },
+      {
+        "name": "FLyraValidationMessageGatherer",
+        "base": "FOutputDevice",
+        "file": "Source/LyraEditor/Validation/EditorValidator.h"
+      },
+      {
+        "name": "UEditorValidator",
+        "base": "UEditorValidatorBase",
+        "file": "Source/LyraEditor/Validation/EditorValidator.h"
+      },
+      {
+        "name": "UEditorValidator_Blueprints",
+        "base": "UEditorValidator",
+        "file": "Source/LyraEditor/Validation/EditorValidator_Blueprints.h"
+      },
+      {
+        "name": "UEditorValidator_Load",
+        "base": "UEditorValidator",
+        "file": "Source/LyraEditor/Validation/EditorValidator_Load.h"
+      },
+      {
+        "name": "UEditorValidator_MaterialFunctions",
+        "base": "UEditorValidator",
+        "file": "Source/LyraEditor/Validation/EditorValidator_MaterialFunctions.h"
+      },
+      {
+        "name": "UEditorValidator_SourceControl",
+        "base": "UEditorValidator",
+        "file": "Source/LyraEditor/Validation/EditorValidator_SourceControl.h"
+      },
+      {
+        "name": "ULyraAbilityCost",
+        "base": "UObject",
+        "file": "Source/LyraGame/AbilitySystem/Abilities/LyraAbilityCost.h"
+      },
+      {
+        "name": "ULyraAbilityCost_InventoryItem",
+        "base": "ULyraAbilityCost",
+        "file": "Source/LyraGame/AbilitySystem/Abilities/LyraAbilityCost_InventoryItem.h"
+      },
+      {
+        "name": "ULyraAbilityCost_ItemTagStack",
+        "base": "ULyraAbilityCost",
+        "file": "Source/LyraGame/AbilitySystem/Abilities/LyraAbilityCost_ItemTagStack.h"
+      },
+      {
+        "name": "ULyraAbilityCost_PlayerTagStack",
+        "base": "ULyraAbilityCost",
+        "file": "Source/LyraGame/AbilitySystem/Abilities/LyraAbilityCost_PlayerTagStack.h"
+      },
+      {
+        "name": "ULyraGameplayAbility",
+        "base": "UGameplayAbility",
+        "file": "Source/LyraGame/AbilitySystem/Abilities/LyraGameplayAbility.h"
+      },
+      {
+        "name": "ULyraGameplayAbility_Death",
+        "base": "ULyraGameplayAbility",
+        "file": "Source/LyraGame/AbilitySystem/Abilities/LyraGameplayAbility_Death.h"
+      },
+      {
+        "name": "ULyraGameplayAbility_Jump",
+        "base": "ULyraGameplayAbility",
+        "file": "Source/LyraGame/AbilitySystem/Abilities/LyraGameplayAbility_Jump.h"
+      },
+      {
+        "name": "ULyraGameplayAbility_Reset",
+        "base": "ULyraGameplayAbility",
+        "file": "Source/LyraGame/AbilitySystem/Abilities/LyraGameplayAbility_Reset.h"
+      },
+      {
+        "name": "ULyraAttributeSet",
+        "base": "UAttributeSet",
+        "file": "Source/LyraGame/AbilitySystem/Attributes/LyraAttributeSet.h"
+      },
+      {
+        "name": "ULyraCombatSet",
+        "base": "ULyraAttributeSet",
+        "file": "Source/LyraGame/AbilitySystem/Attributes/LyraCombatSet.h"
+      },
+      {
+        "name": "ULyraHealthSet",
+        "base": "ULyraAttributeSet",
+        "file": "Source/LyraGame/AbilitySystem/Attributes/LyraHealthSet.h"
+      },
+      {
+        "name": "ULyraDamageExecution",
+        "base": "UGameplayEffectExecutionCalculation",
+        "file": "Source/LyraGame/AbilitySystem/Executions/LyraDamageExecution.h"
+      },
+      {
+        "name": "ULyraHealExecution",
+        "base": "UGameplayEffectExecutionCalculation",
+        "file": "Source/LyraGame/AbilitySystem/Executions/LyraHealExecution.h"
+      },
+      {
+        "name": "ULyraAbilitySet",
+        "base": "UPrimaryDataAsset",
+        "file": "Source/LyraGame/AbilitySystem/LyraAbilitySet.h"
+      },
+      {
+        "name": "ULyraAbilitySourceInterface",
+        "base": "UInterface",
+        "file": "Source/LyraGame/AbilitySystem/LyraAbilitySourceInterface.h"
+      },
+      {
+        "name": "ULyraAbilitySystemComponent",
+        "base": "UAbilitySystemComponent",
+        "file": "Source/LyraGame/AbilitySystem/LyraAbilitySystemComponent.h"
+      },
+      {
+        "name": "ULyraAbilitySystemGlobals",
+        "base": "UAbilitySystemGlobals",
+        "file": "Source/LyraGame/AbilitySystem/LyraAbilitySystemGlobals.h"
+      },
+      {
+        "name": "ULyraAbilityTagRelationshipMapping",
+        "base": "UDataAsset",
+        "file": "Source/LyraGame/AbilitySystem/LyraAbilityTagRelationshipMapping.h"
+      },
+      {
+        "name": "ULyraGameplayCueManager",
+        "base": "UGameplayCueManager",
+        "file": "Source/LyraGame/AbilitySystem/LyraGameplayCueManager.h"
+      },
+      {
+        "name": "ULyraGlobalAbilitySystem",
+        "base": "UWorldSubsystem",
+        "file": "Source/LyraGame/AbilitySystem/LyraGlobalAbilitySystem.h"
+      },
+      {
+        "name": "ALyraTaggedActor",
+        "base": "AActor",
+        "file": "Source/LyraGame/AbilitySystem/LyraTaggedActor.h"
+      },
+      {
+        "name": "ULyraGamePhaseAbility",
+        "base": "ULyraGameplayAbility",
+        "file": "Source/LyraGame/AbilitySystem/Phases/LyraGamePhaseAbility.h"
+      },
+      {
+        "name": "ULyraGamePhaseSubsystem",
+        "base": "UWorldSubsystem",
+        "file": "Source/LyraGame/AbilitySystem/Phases/LyraGamePhaseSubsystem.h"
+      },
+      {
+        "name": "ULyraAnimInstance",
+        "base": "UAnimInstance",
+        "file": "Source/LyraGame/Animation/LyraAnimInstance.h"
+      },
+      {
+        "name": "ULyraAudioMixEffectsSubsystem",
+        "base": "UWorldSubsystem",
+        "file": "Source/LyraGame/Audio/LyraAudioMixEffectsSubsystem.h"
+      },
+      {
+        "name": "ULyraAudioSettings",
+        "base": "UDeveloperSettings",
+        "file": "Source/LyraGame/Audio/LyraAudioSettings.h"
+      },
+      {
+        "name": "ULyraCameraAssistInterface",
+        "base": "UInterface",
+        "file": "Source/LyraGame/Camera/LyraCameraAssistInterface.h"
+      },
+      {
+        "name": "ULyraCameraComponent",
+        "base": "UCameraComponent",
+        "file": "Source/LyraGame/Camera/LyraCameraComponent.h"
+      },
+      {
+        "name": "ULyraCameraMode",
+        "base": "UObject",
+        "file": "Source/LyraGame/Camera/LyraCameraMode.h"
+      },
+      {
+        "name": "ULyraCameraModeStack",
+        "base": "UObject",
+        "file": "Source/LyraGame/Camera/LyraCameraMode.h"
+      },
+      {
+        "name": "ULyraCameraMode_ThirdPerson",
+        "base": "ULyraCameraMode",
+        "file": "Source/LyraGame/Camera/LyraCameraMode_ThirdPerson.h"
+      },
+      {
+        "name": "ALyraPlayerCameraManager",
+        "base": "APlayerCameraManager",
+        "file": "Source/LyraGame/Camera/LyraPlayerCameraManager.h"
+      },
+      {
+        "name": "ULyraUICameraManagerComponent",
+        "base": "UActorComponent",
+        "file": "Source/LyraGame/Camera/LyraUICameraManagerComponent.h"
+      },
+      {
+        "name": "ALyraCharacter",
+        "base": "AModularCharacter",
+        "file": "Source/LyraGame/Character/LyraCharacter.h"
+      },
+      {
+        "name": "ULyraCharacterMovementComponent",
+        "base": "UCharacterMovementComponent",
+        "file": "Source/LyraGame/Character/LyraCharacterMovementComponent.h"
+      },
+      {
+        "name": "ALyraCharacterWithAbilities",
+        "base": "ALyraCharacter",
+        "file": "Source/LyraGame/Character/LyraCharacterWithAbilities.h"
+      },
+      {
+        "name": "ULyraHealthComponent",
+        "base": "UGameFrameworkComponent",
+        "file": "Source/LyraGame/Character/LyraHealthComponent.h"
+      },
+      {
+        "name": "ULyraHeroComponent",
+        "base": "UPawnComponent",
+        "file": "Source/LyraGame/Character/LyraHeroComponent.h"
+      },
+      {
+        "name": "ALyraPawn",
+        "base": "AModularPawn",
+        "file": "Source/LyraGame/Character/LyraPawn.h"
+      },
+      {
+        "name": "ULyraPawnData",
+        "base": "UPrimaryDataAsset",
+        "file": "Source/LyraGame/Character/LyraPawnData.h"
+      },
+      {
+        "name": "ULyraPawnExtensionComponent",
+        "base": "UPawnComponent",
+        "file": "Source/LyraGame/Character/LyraPawnExtensionComponent.h"
+      },
+      {
+        "name": "ULyraControllerComponent_CharacterParts",
+        "base": "UControllerComponent",
+        "file": "Source/LyraGame/Cosmetics/LyraControllerComponent_CharacterParts.h"
+      },
+      {
+        "name": "ULyraCosmeticDeveloperSettings",
+        "base": "UDeveloperSettingsBackedByCVars",
+        "file": "Source/LyraGame/Cosmetics/LyraCosmeticDeveloperSettings.h"
+      },
+      {
+        "name": "ULyraPawnComponent_CharacterParts",
+        "base": "UPawnComponent",
+        "file": "Source/LyraGame/Cosmetics/LyraPawnComponent_CharacterParts.h"
+      },
+      {
+        "name": "ULyraDeveloperSettings",
+        "base": "UDeveloperSettingsBackedByCVars",
+        "file": "Source/LyraGame/Development/LyraDeveloperSettings.h"
+      },
+      {
+        "name": "ULyraPlatformEmulationSettings",
+        "base": "UDeveloperSettingsBackedByCVars",
+        "file": "Source/LyraGame/Development/LyraPlatformEmulationSettings.h"
+      },
+      {
+        "name": "ULyraEquipmentDefinition",
+        "base": "UObject",
+        "file": "Source/LyraGame/Equipment/LyraEquipmentDefinition.h"
+      },
+      {
+        "name": "ULyraEquipmentInstance",
+        "base": "UObject",
+        "file": "Source/LyraGame/Equipment/LyraEquipmentInstance.h"
+      },
+      {
+        "name": "ULyraEquipmentManagerComponent",
+        "base": "UPawnComponent",
+        "file": "Source/LyraGame/Equipment/LyraEquipmentManagerComponent.h"
+      },
+      {
+        "name": "ULyraGameplayAbility_FromEquipment",
+        "base": "ULyraGameplayAbility",
+        "file": "Source/LyraGame/Equipment/LyraGameplayAbility_FromEquipment.h"
+      },
+      {
+        "name": "ULyraPickupDefinition",
+        "base": "UDataAsset",
+        "file": "Source/LyraGame/Equipment/LyraPickupDefinition.h"
+      },
+      {
+        "name": "ULyraWeaponPickupDefinition",
+        "base": "ULyraPickupDefinition",
+        "file": "Source/LyraGame/Equipment/LyraPickupDefinition.h"
+      },
+      {
+        "name": "ULyraQuickBarComponent",
+        "base": "UControllerComponent",
+        "file": "Source/LyraGame/Equipment/LyraQuickBarComponent.h"
+      },
+      {
+        "name": "UAnimNotify_LyraContextEffects",
+        "base": "UAnimNotify",
+        "file": "Source/LyraGame/Feedback/ContextEffects/AnimNotify_LyraContextEffects.h"
+      },
+      {
+        "name": "ULyraContextEffectComponent",
+        "base": "UActorComponent",
+        "file": "Source/LyraGame/Feedback/ContextEffects/LyraContextEffectComponent.h"
+      },
+      {
+        "name": "ULyraContextEffectsInterface",
+        "base": "UInterface",
+        "file": "Source/LyraGame/Feedback/ContextEffects/LyraContextEffectsInterface.h"
+      },
+      {
+        "name": "ULyraActiveContextEffects",
+        "base": "UObject",
+        "file": "Source/LyraGame/Feedback/ContextEffects/LyraContextEffectsLibrary.h"
+      },
+      {
+        "name": "ULyraContextEffectsLibrary",
+        "base": "UObject",
+        "file": "Source/LyraGame/Feedback/ContextEffects/LyraContextEffectsLibrary.h"
+      },
+      {
+        "name": "ULyraContextEffectsSettings",
+        "base": "UDeveloperSettings",
+        "file": "Source/LyraGame/Feedback/ContextEffects/LyraContextEffectsSubsystem.h"
+      },
+      {
+        "name": "ULyraContextEffectsSet",
+        "base": "UObject",
+        "file": "Source/LyraGame/Feedback/ContextEffects/LyraContextEffectsSubsystem.h"
+      },
+      {
+        "name": "ULyraContextEffectsSubsystem",
+        "base": "UWorldSubsystem",
+        "file": "Source/LyraGame/Feedback/ContextEffects/LyraContextEffectsSubsystem.h"
+      },
+      {
+        "name": "ULyraDamagePopStyle",
+        "base": "UDataAsset",
+        "file": "Source/LyraGame/Feedback/NumberPops/LyraDamagePopStyle.h"
+      },
+      {
+        "name": "ULyraDamagePopStyleNiagara",
+        "base": "UDataAsset",
+        "file": "Source/LyraGame/Feedback/NumberPops/LyraDamagePopStyleNiagara.h"
+      },
+      {
+        "name": "ULyraNumberPopComponent",
+        "base": "UControllerComponent",
+        "file": "Source/LyraGame/Feedback/NumberPops/LyraNumberPopComponent.h"
+      },
+      {
+        "name": "ULyraNumberPopComponent_MeshText",
+        "base": "ULyraNumberPopComponent",
+        "file": "Source/LyraGame/Feedback/NumberPops/LyraNumberPopComponent_MeshText.h"
+      },
+      {
+        "name": "ULyraNumberPopComponent_NiagaraText",
+        "base": "ULyraNumberPopComponent",
+        "file": "Source/LyraGame/Feedback/NumberPops/LyraNumberPopComponent_NiagaraText.h"
+      },
+      {
+        "name": "UGameFeatureAction_WorldActionBase",
+        "base": "UGameFeatureAction",
+        "file": "Source/LyraGame/GameFeatures/GameFeatureAction_WorldActionBase.h"
+      },
+      {
+        "name": "ULyraGameFeaturePolicy",
+        "base": "UDefaultGameFeaturesProjectPolicies",
+        "file": "Source/LyraGame/GameFeatures/LyraGameFeaturePolicy.h"
+      },
+      {
+        "name": "ULyraGameFeature_HotfixManager",
+        "base": "UObject",
+        "file": "Source/LyraGame/GameFeatures/LyraGameFeaturePolicy.h"
+      },
+      {
+        "name": "ULyraGameFeature_AddGameplayCuePaths",
+        "base": "UObject",
+        "file": "Source/LyraGame/GameFeatures/LyraGameFeaturePolicy.h"
+      },
+      {
+        "name": "UAsyncAction_ExperienceReady",
+        "base": "UBlueprintAsyncActionBase",
+        "file": "Source/LyraGame/GameModes/AsyncAction_ExperienceReady.h"
+      },
+      {
+        "name": "ULyraBotCreationComponent",
+        "base": "UGameStateComponent",
+        "file": "Source/LyraGame/GameModes/LyraBotCreationComponent.h"
+      },
+      {
+        "name": "ULyraExperienceActionSet",
+        "base": "UPrimaryDataAsset",
+        "file": "Source/LyraGame/GameModes/LyraExperienceActionSet.h"
+      },
+      {
+        "name": "ULyraExperienceDefinition",
+        "base": "UPrimaryDataAsset",
+        "file": "Source/LyraGame/GameModes/LyraExperienceDefinition.h"
+      },
+      {
+        "name": "ULyraExperienceManager",
+        "base": "UEngineSubsystem",
+        "file": "Source/LyraGame/GameModes/LyraExperienceManager.h"
+      },
+      {
+        "name": "ALyraGameMode",
+        "base": "AModularGameModeBase",
+        "file": "Source/LyraGame/GameModes/LyraGameMode.h"
+      },
+      {
+        "name": "ALyraGameState",
+        "base": "AModularGameStateBase",
+        "file": "Source/LyraGame/GameModes/LyraGameState.h"
+      },
+      {
+        "name": "ULyraUserFacingExperienceDefinition",
+        "base": "UPrimaryDataAsset",
+        "file": "Source/LyraGame/GameModes/LyraUserFacingExperienceDefinition.h"
+      },
+      {
+        "name": "ALyraWorldSettings",
+        "base": "AWorldSettings",
+        "file": "Source/LyraGame/GameModes/LyraWorldSettings.h"
+      },
+      {
+        "name": "ULyraHotfixManager",
+        "base": "UOnlineHotfixManager",
+        "file": "Source/LyraGame/Hotfix/LyraHotfixManager.h"
+      },
+      {
+        "name": "ULyraRuntimeOptions",
+        "base": "URuntimeOptionsBase",
+        "file": "Source/LyraGame/Hotfix/LyraRuntimeOptions.h"
+      },
+      {
+        "name": "ULyraTextHotfixConfig",
+        "base": "UDeveloperSettings",
+        "file": "Source/LyraGame/Hotfix/LyraTextHotfixConfig.h"
+      },
+      {
+        "name": "ULyraAimSensitivityData",
+        "base": "UPrimaryDataAsset",
+        "file": "Source/LyraGame/Input/LyraAimSensitivityData.h"
+      },
+      {
+        "name": "ULyraInputComponent",
+        "base": "UEnhancedInputComponent",
+        "file": "Source/LyraGame/Input/LyraInputComponent.h"
+      },
+      {
+        "name": "ULyraInputConfig",
+        "base": "UDataAsset",
+        "file": "Source/LyraGame/Input/LyraInputConfig.h"
+      },
+      {
+        "name": "ULyraSettingBasedScalar",
+        "base": "UInputModifier",
+        "file": "Source/LyraGame/Input/LyraInputModifiers.h"
+      },
+      {
+        "name": "ULyraInputModifierDeadZone",
+        "base": "UInputModifier",
+        "file": "Source/LyraGame/Input/LyraInputModifiers.h"
+      },
+      {
+        "name": "ULyraInputModifierGamepadSensitivity",
+        "base": "UInputModifier",
+        "file": "Source/LyraGame/Input/LyraInputModifiers.h"
+      },
+      {
+        "name": "ULyraInputModifierAimInversion",
+        "base": "UInputModifier",
+        "file": "Source/LyraGame/Input/LyraInputModifiers.h"
+      },
+      {
+        "name": "ULyraInputUserSettings",
+        "base": "UEnhancedInputUserSettings",
+        "file": "Source/LyraGame/Input/LyraInputUserSettings.h"
+      },
+      {
+        "name": "ULyraPlayerMappableKeySettings",
+        "base": "UPlayerMappableKeySettings",
+        "file": "Source/LyraGame/Input/LyraInputUserSettings.h"
+      },
+      {
+        "name": "ULyraPlayerInput",
+        "base": "UEnhancedPlayerInput",
+        "file": "Source/LyraGame/Input/LyraPlayerInput.h"
+      },
+      {
+        "name": "ULyraPlayerMappableKeyProfile",
+        "base": "UEnhancedPlayerMappableKeyProfile",
+        "file": "Source/LyraGame/Input/LyraPlayerMappableKeyProfile.h"
+      },
+      {
+        "name": "AGameplayAbilityTargetActor_Interact",
+        "base": "AGameplayAbilityTargetActor_Trace",
+        "file": "Source/LyraGame/Interaction/Abilities/GameplayAbilityTargetActor_Interact.h"
+      },
+      {
+        "name": "ULyraGameplayAbility_Interact",
+        "base": "ULyraGameplayAbility",
+        "file": "Source/LyraGame/Interaction/Abilities/LyraGameplayAbility_Interact.h"
+      },
+      {
+        "name": "UInteractableTarget",
+        "base": "UInterface",
+        "file": "Source/LyraGame/Interaction/IInteractableTarget.h"
+      },
+      {
+        "name": "UInteractionInstigator",
+        "base": "UInterface",
+        "file": "Source/LyraGame/Interaction/IInteractionInstigator.h"
+      },
+      {
+        "name": "UInteractionStatics",
+        "base": "UBlueprintFunctionLibrary",
+        "file": "Source/LyraGame/Interaction/InteractionStatics.h"
+      },
+      {
+        "name": "UAbilityTask_GrantNearbyInteraction",
+        "base": "UAbilityTask",
+        "file": "Source/LyraGame/Interaction/Tasks/AbilityTask_GrantNearbyInteraction.h"
+      },
+      {
+        "name": "UAbilityTask_WaitForInteractableTargets",
+        "base": "UAbilityTask",
+        "file": "Source/LyraGame/Interaction/Tasks/AbilityTask_WaitForInteractableTargets.h"
+      },
+      {
+        "name": "UAbilityTask_WaitForInteractableTargets_SingleLineTrace",
+        "base": "UAbilityTask_WaitForInteractableTargets",
+        "file": "Source/LyraGame/Interaction/Tasks/AbilityTask_WaitForInteractableTargets_SingleLineTrace.h"
+      },
+      {
+        "name": "UPickupable",
+        "base": "UInterface",
+        "file": "Source/LyraGame/Inventory/IPickupable.h"
+      },
+      {
+        "name": "UPickupableStatics",
+        "base": "UBlueprintFunctionLibrary",
+        "file": "Source/LyraGame/Inventory/IPickupable.h"
+      },
+      {
+        "name": "UInventoryFragment_EquippableItem",
+        "base": "ULyraInventoryItemFragment",
+        "file": "Source/LyraGame/Inventory/InventoryFragment_EquippableItem.h"
+      },
+      {
+        "name": "UInventoryFragment_PickupIcon",
+        "base": "ULyraInventoryItemFragment",
+        "file": "Source/LyraGame/Inventory/InventoryFragment_PickupIcon.h"
+      },
+      {
+        "name": "UInventoryFragment_QuickBarIcon",
+        "base": "ULyraInventoryItemFragment",
+        "file": "Source/LyraGame/Inventory/InventoryFragment_QuickBarIcon.h"
+      },
+      {
+        "name": "UInventoryFragment_SetStats",
+        "base": "ULyraInventoryItemFragment",
+        "file": "Source/LyraGame/Inventory/InventoryFragment_SetStats.h"
+      },
+      {
+        "name": "ULyraInventoryItemFragment",
+        "base": "UObject",
+        "file": "Source/LyraGame/Inventory/LyraInventoryItemDefinition.h"
+      },
+      {
+        "name": "ULyraInventoryItemDefinition",
+        "base": "UObject",
+        "file": "Source/LyraGame/Inventory/LyraInventoryItemDefinition.h"
+      },
+      {
+        "name": "ULyraInventoryFunctionLibrary",
+        "base": "UBlueprintFunctionLibrary",
+        "file": "Source/LyraGame/Inventory/LyraInventoryItemDefinition.h"
+      },
+      {
+        "name": "ULyraInventoryItemInstance",
+        "base": "UObject",
+        "file": "Source/LyraGame/Inventory/LyraInventoryItemInstance.h"
+      },
+      {
+        "name": "ULyraInventoryFilter",
+        "base": "UObject",
+        "file": "Source/LyraGame/Inventory/LyraInventoryManagerComponent.cpp"
+      },
+      {
+        "name": "ULyraInventoryFilter_HasTag",
+        "base": "ULyraInventoryFilter",
+        "file": "Source/LyraGame/Inventory/LyraInventoryManagerComponent.cpp"
+      },
+      {
+        "name": "ULyraInventoryManagerComponent",
+        "base": "UActorComponent",
+        "file": "Source/LyraGame/Inventory/LyraInventoryManagerComponent.h"
+      },
+      {
+        "name": "FLyraGameModule",
+        "base": "FDefaultGameModuleImpl",
+        "file": "Source/LyraGame/LyraGameModule.cpp"
+      },
+      {
+        "name": "UGameplayMessageProcessor",
+        "base": "UActorComponent",
+        "file": "Source/LyraGame/Messages/GameplayMessageProcessor.h"
+      },
+      {
+        "name": "ULyraVerbMessageHelpers",
+        "base": "UBlueprintFunctionLibrary",
+        "file": "Source/LyraGame/Messages/LyraVerbMessageHelpers.h"
+      },
+      {
+        "name": "ULyraPlatformSpecificRenderingSettings",
+        "base": "UPlatformSettings",
+        "file": "Source/LyraGame/Performance/LyraPerformanceSettings.h"
+      },
+      {
+        "name": "ULyraPerformanceSettings",
+        "base": "UDeveloperSettingsBackedByCVars",
+        "file": "Source/LyraGame/Performance/LyraPerformanceSettings.h"
+      },
+      {
+        "name": "ULyraPerformanceStatSubsystem",
+        "base": "UGameInstanceSubsystem",
+        "file": "Source/LyraGame/Performance/LyraPerformanceStatSubsystem.h"
+      },
+      {
+        "name": "UPhysicalMaterialWithTags",
+        "base": "UPhysicalMaterial",
+        "file": "Source/LyraGame/Physics/PhysicalMaterialWithTags.h"
+      },
+      {
+        "name": "ULyraCheatManager",
+        "base": "UCheatManager",
+        "file": "Source/LyraGame/Player/LyraCheatManager.h"
+      },
+      {
+        "name": "ALyraDebugCameraController",
+        "base": "ADebugCameraController",
+        "file": "Source/LyraGame/Player/LyraDebugCameraController.h"
+      },
+      {
+        "name": "ULyraLocalPlayer",
+        "base": "UCommonLocalPlayer",
+        "file": "Source/LyraGame/Player/LyraLocalPlayer.h"
+      },
+      {
+        "name": "ALyraPlayerBotController",
+        "base": "AModularAIController",
+        "file": "Source/LyraGame/Player/LyraPlayerBotController.h"
+      },
+      {
+        "name": "ALyraPlayerController",
+        "base": "ACommonPlayerController",
+        "file": "Source/LyraGame/Player/LyraPlayerController.h"
+      },
+      {
+        "name": "ALyraReplayPlayerController",
+        "base": "ALyraPlayerController",
+        "file": "Source/LyraGame/Player/LyraPlayerController.h"
+      },
+      {
+        "name": "ULyraPlayerSpawningManagerComponent",
+        "base": "UGameStateComponent",
+        "file": "Source/LyraGame/Player/LyraPlayerSpawningManagerComponent.h"
+      },
+      {
+        "name": "ALyraPlayerStart",
+        "base": "APlayerStart",
+        "file": "Source/LyraGame/Player/LyraPlayerStart.h"
+      },
+      {
+        "name": "ALyraPlayerState",
+        "base": "AModularPlayerState",
+        "file": "Source/LyraGame/Player/LyraPlayerState.h"
+      },
+      {
+        "name": "UAsyncAction_QueryReplays",
+        "base": "UBlueprintAsyncActionBase",
+        "file": "Source/LyraGame/Replays/AsyncAction_QueryReplays.h"
+      },
+      {
+        "name": "ULyraReplayListEntry",
+        "base": "UObject",
+        "file": "Source/LyraGame/Replays/LyraReplaySubsystem.h"
+      },
+      {
+        "name": "ULyraReplayList",
+        "base": "UObject",
+        "file": "Source/LyraGame/Replays/LyraReplaySubsystem.h"
+      },
+      {
+        "name": "ULyraReplaySubsystem",
+        "base": "UGameInstanceSubsystem",
+        "file": "Source/LyraGame/Replays/LyraReplaySubsystem.h"
+      },
+      {
+        "name": "ULyraSettingAction_HDRCalibrationEditor",
+        "base": "UGameSettingAction",
+        "file": "Source/LyraGame/Settings/CustomSettings/LyraSettingAction_HDRCalibrationEditor.h"
+      },
+      {
+        "name": "ULyraSettingValueScalarDynamic_SafeZoneValue",
+        "base": "UGameSettingValueScalarDynamic",
+        "file": "Source/LyraGame/Settings/CustomSettings/LyraSettingAction_SafeZoneEditor.h"
+      },
+      {
+        "name": "ULyraSettingAction_SafeZoneEditor",
+        "base": "UGameSettingAction",
+        "file": "Source/LyraGame/Settings/CustomSettings/LyraSettingAction_SafeZoneEditor.h"
+      },
+      {
+        "name": "ULyraSettingKeyboardInput",
+        "base": "UGameSettingValue",
+        "file": "Source/LyraGame/Settings/CustomSettings/LyraSettingKeyboardInput.h"
+      },
+      {
+        "name": "ULyraSettingValueDiscreteDynamic_AudioOutputDevice",
+        "base": "UGameSettingValueDiscreteDynamic",
+        "file": "Source/LyraGame/Settings/CustomSettings/LyraSettingValueDiscreteDynamic_AudioOutputDevice.h"
+      },
+      {
+        "name": "ULyraSettingValueDiscrete_Display",
+        "base": "UGameSettingValueDiscrete",
+        "file": "Source/LyraGame/Settings/CustomSettings/LyraSettingValueDiscrete_Display.h"
+      },
+      {
+        "name": "ULyraSettingValueDiscrete_Language",
+        "base": "UGameSettingValueDiscrete",
+        "file": "Source/LyraGame/Settings/CustomSettings/LyraSettingValueDiscrete_Language.h"
+      },
+      {
+        "name": "ULyraSettingValueDiscrete_MobileFPSType",
+        "base": "UGameSettingValueDiscrete",
+        "file": "Source/LyraGame/Settings/CustomSettings/LyraSettingValueDiscrete_MobileFPSType.h"
+      },
+      {
+        "name": "ULyraSettingValueDiscrete_OverallQuality",
+        "base": "UGameSettingValueDiscrete",
+        "file": "Source/LyraGame/Settings/CustomSettings/LyraSettingValueDiscrete_OverallQuality.h"
+      },
+      {
+        "name": "FGameSettingEditCondition_PerfStatAllowed",
+        "base": "FGameSettingEditCondition",
+        "file": "Source/LyraGame/Settings/CustomSettings/LyraSettingValueDiscrete_PerfStat.cpp"
+      },
+      {
+        "name": "ULyraSettingValueDiscrete_PerfStat",
+        "base": "UGameSettingValueDiscrete",
+        "file": "Source/LyraGame/Settings/CustomSettings/LyraSettingValueDiscrete_PerfStat.h"
+      },
+      {
+        "name": "ULyraSettingValueDiscrete_Resolution",
+        "base": "UGameSettingValueDiscrete",
+        "file": "Source/LyraGame/Settings/CustomSettings/LyraSettingValueDiscrete_Resolution.h"
+      },
+      {
+        "name": "ULyraGameSettingRegistry",
+        "base": "UGameSettingRegistry",
+        "file": "Source/LyraGame/Settings/LyraGameSettingRegistry.h"
+      },
+      {
+        "name": "FDLCInitEditCondition",
+        "base": "FGameSettingEditCondition",
+        "file": "Source/LyraGame/Settings/LyraGameSettingRegistry_DLC.cpp"
+      },
+      {
+        "name": "FGameSettingEditCondition_FramePacingMode",
+        "base": "FGameSettingEditCondition",
+        "file": "Source/LyraGame/Settings/LyraGameSettingRegistry_Video.cpp"
+      },
+      {
+        "name": "FGameSettingEditCondition_DynamicResolution",
+        "base": "FGameSettingEditCondition",
+        "file": "Source/LyraGame/Settings/LyraGameSettingRegistry_Video.cpp"
+      },
+      {
+        "name": "FGameSettingEditCondition_VideoQuality",
+        "base": "FGameSettingEditCondition",
+        "file": "Source/LyraGame/Settings/LyraGameSettingRegistry_Video.cpp"
+      },
+      {
+        "name": "ULyraSettingsLocal",
+        "base": "UGameUserSettings",
+        "file": "Source/LyraGame/Settings/LyraSettingsLocal.h"
+      },
+      {
+        "name": "ULyraSettingsShared",
+        "base": "ULocalPlayerSaveGame",
+        "file": "Source/LyraGame/Settings/LyraSettingsShared.h"
+      },
+      {
+        "name": "ULyraBrightnessEditor",
+        "base": "UCommonActivatableWidget",
+        "file": "Source/LyraGame/Settings/Screens/LyraBrightnessEditor.h"
+      },
+      {
+        "name": "ULyraHDRCalibrationEditor",
+        "base": "UCommonActivatableWidget",
+        "file": "Source/LyraGame/Settings/Screens/LyraHDRCalibrationEditor.h"
+      },
+      {
+        "name": "ULyraSafeZoneEditor",
+        "base": "UCommonActivatableWidget",
+        "file": "Source/LyraGame/Settings/Screens/LyraSafeZoneEditor.h"
+      },
+      {
+        "name": "ULyraSettingsListEntrySetting_KeyboardInput",
+        "base": "UGameSettingListEntry_Setting",
+        "file": "Source/LyraGame/Settings/Widgets/LyraSettingsListEntrySetting_KeyboardInput.h"
+      },
+      {
+        "name": "ULyraActorUtilities",
+        "base": "UBlueprintFunctionLibrary",
+        "file": "Source/LyraGame/System/LyraActorUtilities.h"
+      },
+      {
+        "name": "ULyraAssetManager",
+        "base": "UAssetManager",
+        "file": "Source/LyraGame/System/LyraAssetManager.h"
+      },
+      {
+        "name": "ULyraDevelopmentStatics",
+        "base": "UBlueprintFunctionLibrary",
+        "file": "Source/LyraGame/System/LyraDevelopmentStatics.h"
+      },
+      {
+        "name": "ULyraGameData",
+        "base": "UPrimaryDataAsset",
+        "file": "Source/LyraGame/System/LyraGameData.h"
+      },
+      {
+        "name": "ULyraGameEngine",
+        "base": "UGameEngine",
+        "file": "Source/LyraGame/System/LyraGameEngine.h"
+      },
+      {
+        "name": "ULyraGameInstance",
+        "base": "UCommonGameInstance",
+        "file": "Source/LyraGame/System/LyraGameInstance.h"
+      },
+      {
+        "name": "ALyraGameSession",
+        "base": "AGameSession",
+        "file": "Source/LyraGame/System/LyraGameSession.h"
+      },
+      {
+        "name": "ULyraReplicationGraph",
+        "base": "UReplicationGraph",
+        "file": "Source/LyraGame/System/LyraReplicationGraph.h"
+      },
+      {
+        "name": "ULyraReplicationGraphNode_AlwaysRelevant_ForConnection",
+        "base": "UReplicationGraphNode_AlwaysRelevant_ForConnection",
+        "file": "Source/LyraGame/System/LyraReplicationGraph.h"
+      },
+      {
+        "name": "ULyraReplicationGraphNode_PlayerStateFrequencyLimiter",
+        "base": "UReplicationGraphNode",
+        "file": "Source/LyraGame/System/LyraReplicationGraph.h"
+      },
+      {
+        "name": "ULyraReplicationGraphSettings",
+        "base": "UDeveloperSettingsBackedByCVars",
+        "file": "Source/LyraGame/System/LyraReplicationGraphSettings.h"
+      },
+      {
+        "name": "ULyraSignificanceManager",
+        "base": "USignificanceManager",
+        "file": "Source/LyraGame/System/LyraSignificanceManager.h"
+      },
+      {
+        "name": "ULyraSystemStatics",
+        "base": "UBlueprintFunctionLibrary",
+        "file": "Source/LyraGame/System/LyraSystemStatics.h"
+      },
+      {
+        "name": "UAsyncAction_ObserveTeam",
+        "base": "UCancellableAsyncAction",
+        "file": "Source/LyraGame/Teams/AsyncAction_ObserveTeam.h"
+      },
+      {
+        "name": "UAsyncAction_ObserveTeamColors",
+        "base": "UCancellableAsyncAction",
+        "file": "Source/LyraGame/Teams/AsyncAction_ObserveTeamColors.h"
+      },
+      {
+        "name": "ULyraTeamAgentInterface",
+        "base": "UGenericTeamAgentInterface",
+        "file": "Source/LyraGame/Teams/LyraTeamAgentInterface.h"
+      },
+      {
+        "name": "ULyraTeamCheats",
+        "base": "UCheatManagerExtension",
+        "file": "Source/LyraGame/Teams/LyraTeamCheats.h"
+      },
+      {
+        "name": "ULyraTeamCreationComponent",
+        "base": "UGameStateComponent",
+        "file": "Source/LyraGame/Teams/LyraTeamCreationComponent.h"
+      },
+      {
+        "name": "ULyraTeamDisplayAsset",
+        "base": "UDataAsset",
+        "file": "Source/LyraGame/Teams/LyraTeamDisplayAsset.h"
+      },
+      {
+        "name": "ALyraTeamInfoBase",
+        "base": "AInfo",
+        "file": "Source/LyraGame/Teams/LyraTeamInfoBase.h"
+      },
+      {
+        "name": "ALyraTeamPrivateInfo",
+        "base": "ALyraTeamInfoBase",
+        "file": "Source/LyraGame/Teams/LyraTeamPrivateInfo.h"
+      },
+      {
+        "name": "ALyraTeamPublicInfo",
+        "base": "ALyraTeamInfoBase",
+        "file": "Source/LyraGame/Teams/LyraTeamPublicInfo.h"
+      },
+      {
+        "name": "ULyraTeamStatics",
+        "base": "UBlueprintFunctionLibrary",
+        "file": "Source/LyraGame/Teams/LyraTeamStatics.h"
+      },
+      {
+        "name": "ULyraTeamSubsystem",
+        "base": "UWorldSubsystem",
+        "file": "Source/LyraGame/Teams/LyraTeamSubsystem.h"
+      },
+      {
+        "name": "ULyraGameplayRpcRegistrationComponent",
+        "base": "UExternalRpcRegistrationComponent",
+        "file": "Source/LyraGame/Tests/LyraGameplayRpcRegistrationComponent.h"
+      },
+      {
+        "name": "ULyraTestControllerBootTest",
+        "base": "UGauntletTestControllerBootTest",
+        "file": "Source/LyraGame/Tests/LyraTestControllerBootTest.h"
+      },
+      {
+        "name": "ULyraTestControllerStartEliminationTest",
+        "base": "UGauntletTestControllerBootTest",
+        "file": "Source/LyraGame/Tests/LyraTestControllerStartEliminationTest.h"
+      },
+      {
+        "name": "UMaterialProgressBar",
+        "base": "UCommonUserWidget",
+        "file": "Source/LyraGame/UI/Basic/MaterialProgressBar.h"
+      },
+      {
+        "name": "ULyraBoundActionButton",
+        "base": "UCommonBoundActionButton",
+        "file": "Source/LyraGame/UI/Common/LyraBoundActionButton.h"
+      },
+      {
+        "name": "ULyraListView",
+        "base": "UCommonListView",
+        "file": "Source/LyraGame/UI/Common/LyraListView.h"
+      },
+      {
+        "name": "ULyraTabButtonBase",
+        "base": "ULyraButtonBase",
+        "file": "Source/LyraGame/UI/Common/LyraTabButtonBase.h"
+      },
+      {
+        "name": "ULyraTabButtonInterface",
+        "base": "UInterface",
+        "file": "Source/LyraGame/UI/Common/LyraTabListWidgetBase.h"
+      },
+      {
+        "name": "ULyraTabListWidgetBase",
+        "base": "UCommonTabListWidgetBase",
+        "file": "Source/LyraGame/UI/Common/LyraTabListWidgetBase.h"
+      },
+      {
+        "name": "ULyraWidgetFactory",
+        "base": "UObject",
+        "file": "Source/LyraGame/UI/Common/LyraWidgetFactory.h"
+      },
+      {
+        "name": "ULyraWidgetFactory_Class",
+        "base": "ULyraWidgetFactory",
+        "file": "Source/LyraGame/UI/Common/LyraWidgetFactory_Class.h"
+      },
+      {
+        "name": "ULyraActionWidget",
+        "base": "UCommonActionWidget",
+        "file": "Source/LyraGame/UI/Foundation/LyraActionWidget.h"
+      },
+      {
+        "name": "ULyraButtonBase",
+        "base": "UCommonButtonBase",
+        "file": "Source/LyraGame/UI/Foundation/LyraButtonBase.h"
+      },
+      {
+        "name": "ULyraConfirmationScreen",
+        "base": "UCommonGameDialog",
+        "file": "Source/LyraGame/UI/Foundation/LyraConfirmationScreen.h"
+      },
+      {
+        "name": "ULyraControllerDisconnectedScreen",
+        "base": "UCommonActivatableWidget",
+        "file": "Source/LyraGame/UI/Foundation/LyraControllerDisconnectedScreen.h"
+      },
+      {
+        "name": "ULyraLoadingScreenSubsystem",
+        "base": "UGameInstanceSubsystem",
+        "file": "Source/LyraGame/UI/Foundation/LyraLoadingScreenSubsystem.h"
+      },
+      {
+        "name": "ULyraFrontendStateComponent",
+        "base": "UGameStateComponent",
+        "file": "Source/LyraGame/UI/Frontend/LyraFrontendStateComponent.h"
+      },
+      {
+        "name": "ULyraLobbyBackground",
+        "base": "UPrimaryDataAsset",
+        "file": "Source/LyraGame/UI/Frontend/LyraLobbyBackground.h"
+      },
+      {
+        "name": "UIndicatorWidgetInterface",
+        "base": "UInterface",
+        "file": "Source/LyraGame/UI/IndicatorSystem/IActorIndicatorWidget.h"
+      },
+      {
+        "name": "UIndicatorDescriptor",
+        "base": "UObject",
+        "file": "Source/LyraGame/UI/IndicatorSystem/IndicatorDescriptor.h"
+      },
+      {
+        "name": "UIndicatorLayer",
+        "base": "UWidget",
+        "file": "Source/LyraGame/UI/IndicatorSystem/IndicatorLayer.h"
+      },
+      {
+        "name": "UIndicatorLibrary",
+        "base": "UBlueprintFunctionLibrary",
+        "file": "Source/LyraGame/UI/IndicatorSystem/IndicatorLibrary.h"
+      },
+      {
+        "name": "ULyraIndicatorManagerComponent",
+        "base": "UControllerComponent",
+        "file": "Source/LyraGame/UI/IndicatorSystem/LyraIndicatorManagerComponent.h"
+      },
+      {
+        "name": "FSlot",
+        "base": "TSlotBase",
+        "file": "Source/LyraGame/UI/IndicatorSystem/SActorCanvas.h"
+      },
+      {
+        "name": "FArrowSlot",
+        "base": "TSlotBase",
+        "file": "Source/LyraGame/UI/IndicatorSystem/SActorCanvas.h"
+      },
+      {
+        "name": "ULyraActivatableWidget",
+        "base": "UCommonActivatableWidget",
+        "file": "Source/LyraGame/UI/LyraActivatableWidget.h"
+      },
+      {
+        "name": "ULyraGameViewportClient",
+        "base": "UCommonGameViewportClient",
+        "file": "Source/LyraGame/UI/LyraGameViewportClient.h"
+      },
+      {
+        "name": "ALyraHUD",
+        "base": "AHUD",
+        "file": "Source/LyraGame/UI/LyraHUD.h"
+      },
+      {
+        "name": "ULyraHUDLayout",
+        "base": "ULyraActivatableWidget",
+        "file": "Source/LyraGame/UI/LyraHUDLayout.h"
+      },
+      {
+        "name": "ULyraJoystickWidget",
+        "base": "ULyraSimulatedInputWidget",
+        "file": "Source/LyraGame/UI/LyraJoystickWidget.h"
+      },
+      {
+        "name": "ULyraSettingScreen",
+        "base": "UGameSettingScreen",
+        "file": "Source/LyraGame/UI/LyraSettingScreen.h"
+      },
+      {
+        "name": "ULyraSimulatedInputWidget",
+        "base": "UCommonUserWidget",
+        "file": "Source/LyraGame/UI/LyraSimulatedInputWidget.h"
+      },
+      {
+        "name": "ULyraTaggedWidget",
+        "base": "UCommonUserWidget",
+        "file": "Source/LyraGame/UI/LyraTaggedWidget.h"
+      },
+      {
+        "name": "ULyraTouchRegion",
+        "base": "ULyraSimulatedInputWidget",
+        "file": "Source/LyraGame/UI/LyraTouchRegion.h"
+      },
+      {
+        "name": "ULyraPerfStatContainerBase",
+        "base": "UCommonUserWidget",
+        "file": "Source/LyraGame/UI/PerformanceStats/LyraPerfStatContainerBase.h"
+      },
+      {
+        "name": "ULyraPerfStatGraph",
+        "base": "UUserWidget",
+        "file": "Source/LyraGame/UI/PerformanceStats/LyraPerfStatWidgetBase.h"
+      },
+      {
+        "name": "ULyraPerfStatWidgetBase",
+        "base": "UCommonUserWidget",
+        "file": "Source/LyraGame/UI/PerformanceStats/LyraPerfStatWidgetBase.h"
+      },
+      {
+        "name": "ULyraUIManagerSubsystem",
+        "base": "UGameUIManagerSubsystem",
+        "file": "Source/LyraGame/UI/Subsystem/LyraUIManagerSubsystem.h"
+      },
+      {
+        "name": "ULyraUIMessaging",
+        "base": "UCommonMessagingSubsystem",
+        "file": "Source/LyraGame/UI/Subsystem/LyraUIMessaging.h"
+      },
+      {
+        "name": "UCircumferenceMarkerWidget",
+        "base": "UWidget",
+        "file": "Source/LyraGame/UI/Weapons/CircumferenceMarkerWidget.h"
+      },
+      {
+        "name": "UHitMarkerConfirmationWidget",
+        "base": "UWidget",
+        "file": "Source/LyraGame/UI/Weapons/HitMarkerConfirmationWidget.h"
+      },
+      {
+        "name": "ULyraReticleWidgetBase",
+        "base": "UCommonUserWidget",
+        "file": "Source/LyraGame/UI/Weapons/LyraReticleWidgetBase.h"
+      },
+      {
+        "name": "ULyraWeaponUserInterface",
+        "base": "UCommonUserWidget",
+        "file": "Source/LyraGame/UI/Weapons/LyraWeaponUserInterface.h"
+      },
+      {
+        "name": "UInventoryFragment_ReticleConfig",
+        "base": "ULyraInventoryItemFragment",
+        "file": "Source/LyraGame/Weapons/InventoryFragment_ReticleConfig.h"
+      },
+      {
+        "name": "ULyraDamageLogDebuggerComponent",
+        "base": "UActorComponent",
+        "file": "Source/LyraGame/Weapons/LyraDamageLogDebuggerComponent.h"
+      },
+      {
+        "name": "ULyraGameplayAbility_RangedWeapon",
+        "base": "ULyraGameplayAbility_FromEquipment",
+        "file": "Source/LyraGame/Weapons/LyraGameplayAbility_RangedWeapon.h"
+      },
+      {
+        "name": "ULyraRangedWeaponInstance",
+        "base": "ULyraWeaponInstance",
+        "file": "Source/LyraGame/Weapons/LyraRangedWeaponInstance.h"
+      },
+      {
+        "name": "ULyraWeaponDebugSettings",
+        "base": "UDeveloperSettingsBackedByCVars",
+        "file": "Source/LyraGame/Weapons/LyraWeaponDebugSettings.h"
+      },
+      {
+        "name": "ULyraWeaponInstance",
+        "base": "ULyraEquipmentInstance",
+        "file": "Source/LyraGame/Weapons/LyraWeaponInstance.h"
+      },
+      {
+        "name": "ALyraWeaponSpawner",
+        "base": "AActor",
+        "file": "Source/LyraGame/Weapons/LyraWeaponSpawner.h"
+      },
+      {
+        "name": "ULyraWeaponStateComponent",
+        "base": "UControllerComponent",
+        "file": "Source/LyraGame/Weapons/LyraWeaponStateComponent.h"
+      }
+    ],
+    "feel_spec_knobs": [
+      {
+        "key": "AbilityLevel",
+        "intent": "Extracted from UE C++ LyraAbilitySet.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 3.0,
+        "default_value": 1.0
+      },
+      {
+        "key": "EffectLevel",
+        "intent": "Extracted from UE C++ LyraAbilitySet.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 3.0,
+        "default_value": 1.0
+      },
+      {
+        "key": "CrouchOffsetBlendMultiplier",
+        "intent": "Extracted from UE C++ LyraCameraMode_ThirdPerson.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 15.0,
+        "default_value": 5.0
+      },
+      {
+        "key": "PenetrationBlendInTime",
+        "intent": "Extracted from UE C++ LyraCameraMode_ThirdPerson.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 1.0,
+        "default_value": 0.1
+      },
+      {
+        "key": "PenetrationBlendOutTime",
+        "intent": "Extracted from UE C++ LyraCameraMode_ThirdPerson.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 1.0,
+        "default_value": 0.15
+      },
+      {
+        "key": "VolumeMultiplier",
+        "intent": "Extracted from UE C++ AnimNotify_LyraContextEffects.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 3.0,
+        "default_value": 1.0
+      },
+      {
+        "key": "PitchMultiplier",
+        "intent": "Extracted from UE C++ AnimNotify_LyraContextEffects.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 3.0,
+        "default_value": 1.0
+      },
+      {
+        "key": "NumberToDisplay",
+        "intent": "Extracted from UE C++ LyraNumberPopComponent.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 1.0,
+        "default_value": 0.0
+      },
+      {
+        "key": "Priority",
+        "intent": "Extracted from UE C++ GameFeatureAction_AddInputContextMapping.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 1.0,
+        "default_value": 0.0
+      },
+      {
+        "key": "NumBotsToCreate",
+        "intent": "Extracted from UE C++ LyraBotCreationComponent.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 15.0,
+        "default_value": 5.0
+      },
+      {
+        "key": "MaxPlayerCount",
+        "intent": "Extracted from UE C++ LyraUserFacingExperienceDefinition.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 48.0,
+        "default_value": 16.0
+      },
+      {
+        "key": "InteractionScanRate",
+        "intent": "Extracted from UE C++ LyraGameplayAbility_Interact.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 1.0,
+        "default_value": 0.1
+      },
+      {
+        "key": "InteractionScanRange",
+        "intent": "Extracted from UE C++ LyraGameplayAbility_Interact.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 1500.0,
+        "default_value": 500.0
+      },
+      {
+        "key": "StackCount",
+        "intent": "Extracted from UE C++ IPickupable.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 3.0,
+        "default_value": 1.0
+      },
+      {
+        "key": "MinRefreshRate",
+        "intent": "Extracted from UE C++ LyraPerformanceSettings.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 1.0,
+        "default_value": 0.0
+      },
+      {
+        "key": "StickRange",
+        "intent": "Extracted from UE C++ LyraJoystickWidget.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 150.0,
+        "default_value": 50.0
+      },
+      {
+        "key": "GraphMaxYValue",
+        "intent": "Extracted from UE C++ LyraPerfStatWidgetBase.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 99.0,
+        "default_value": 33.0
+      },
+      {
+        "key": "SecondsBetweenDamageBeforeLogging",
+        "intent": "Extracted from UE C++ LyraDamageLogDebuggerComponent.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 3.0,
+        "default_value": 1.0
+      },
+      {
+        "key": "TransitionRate_StandingStill",
+        "intent": "Extracted from UE C++ LyraRangedWeaponInstance.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 15.0,
+        "default_value": 5.0
+      },
+      {
+        "key": "TransitionRate_Crouching",
+        "intent": "Extracted from UE C++ LyraRangedWeaponInstance.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 15.0,
+        "default_value": 5.0
+      },
+      {
+        "key": "TransitionRate_JumpingOrFalling",
+        "intent": "Extracted from UE C++ LyraRangedWeaponInstance.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 15.0,
+        "default_value": 5.0
+      },
+      {
+        "key": "BulletsPerCartridge",
+        "intent": "Extracted from UE C++ LyraRangedWeaponInstance.h",
+        "unit": "ue_unit",
+        "min": 0.0,
+        "max": 3.0,
+        "default_value": 1.0
+      }
+    ]
+  },
+  "content": {
+    "total_files": 2967,
+    "total_megabytes": 1817.78,
+    "dual_tier_estimate": {
+      "tier0_logic_data_mb": 46.99,
+      "tier1_heavy_media_mb": 1770.8
+    },
+    "by_category": {
+      "ability_gas": {
+        "count": 25,
+        "megabytes": 1.05
+      },
+      "animation": {
+        "count": 530,
+        "megabytes": 140.42
+      },
+      "audio": {
+        "count": 948,
+        "megabytes": 306.3
+      },
+      "blueprint": {
+        "count": 8,
+        "megabytes": 1.27
+      },
+      "data": {
+        "count": 5,
+        "megabytes": 0.01
+      },
+      "input": {
+        "count": 38,
+        "megabytes": 0.66
+      },
+      "level": {
+        "count": 3,
+        "megabytes": 0.11
+      },
+      "material": {
+        "count": 571,
+        "megabytes": 78.84
+      },
+      "other": {
+        "count": 308,
+        "megabytes": 74.53
+      },
+      "skeletal_mesh": {
+        "count": 9,
+        "megabytes": 6.99
+      },
+      "static_mesh": {
+        "count": 41,
+        "megabytes": 64.37
+      },
+      "texture": {
+        "count": 264,
+        "megabytes": 1012.71
+      },
+      "ui": {
+        "count": 172,
+        "megabytes": 43.88
+      },
+      "vfx": {
+        "count": 45,
+        "megabytes": 86.63
+      }
+    },
+    "top_dirs": {
+      "Audio": {
+        "count": 947,
+        "megabytes": 306.16
+      },
+      "B_LyraGameInstance.uasset": {
+        "count": 1,
+        "megabytes": 0.01
+      },
+      "B_LyraGameMode.uasset": {
+        "count": 1,
+        "megabytes": 0.02
+      },
+      "Characters": {
+        "count": 796,
+        "megabytes": 757.05
+      },
+      "ContextEffects": {
+        "count": 3,
+        "megabytes": 0.01
+      },
+      "DefaultGameData.uasset": {
+        "count": 1,
+        "megabytes": 0.0
+      },
+      "DefaultGame_Label.uasset": {
+        "count": 1,
+        "megabytes": 1.0
+      },
+      "Editor": {
+        "count": 1,
+        "megabytes": 0.0
+      },
+      "Effects": {
+        "count": 257,
+        "megabytes": 369.12
+      },
+      "Environments": {
+        "count": 10,
+        "megabytes": 0.45
+      },
+      "Feedback": {
+        "count": 13,
+        "megabytes": 0.05
+      },
+      "GameplayCueNotifies": {
+        "count": 8,
+        "megabytes": 0.7
+      },
+      "GameplayEffects": {
+        "count": 15,
+        "megabytes": 0.11
+      },
+      "Input": {
+        "count": 15,
+        "megabytes": 0.06
+      },
+      "Legal": {
+        "count": 1,
+        "megabytes": 0.0
+      },
+      "Localization": {
+        "count": 118,
+        "megabytes": 18.61
+      },
+      "PhysicsMaterials": {
+        "count": 3,
+        "megabytes": 0.0
+      },
+      "System": {
+        "count": 16,
+        "megabytes": 3.64
+      },
+      "Tools": {
+        "count": 37,
+        "megabytes": 5.63
+      },
+      "UI": {
+        "count": 616,
+        "megabytes": 54.14
+      },
+      "Weapons": {
+        "count": 107,
+        "megabytes": 301.02
+      }
+    },
+    "logic_asset_sample": [
+      "Characters/Heroes/Abilities/GA_AbilityWithWidget.uasset",
+      "Characters/Heroes/Abilities/GA_Hero_Death.uasset",
+      "Characters/Heroes/Abilities/GA_Hero_Heal.uasset",
+      "Characters/Heroes/Abilities/GA_Hero_Jump.uasset",
+      "Characters/Heroes/Abilities/W_CrouchTouchButton.uasset",
+      "Characters/Heroes/Abilities/W_JumpTouchButton.uasset",
+      "ContextEffects/DT_AnimEffectTags.uasset",
+      "ContextEffects/DT_SurfaceTypes.uasset",
+      "Effects/Blueprints/B_FootStep.uasset",
+      "Effects/Blueprints/B_NiagaraNumberPopComponent.uasset",
+      "Effects/Blueprints/B_WeaponDecals.uasset",
+      "Effects/Blueprints/B_WeaponFire.uasset",
+      "Effects/Blueprints/B_WeaponImpacts.uasset",
+      "Effects/Blueprints/Damage_BasicNiagaraStyle.uasset",
+      "Effects/Blueprints/SurfaceImpacts.uasset",
+      "Effects/Curves/Curve_LaunchpadMaterialEffect.uasset",
+      "Environments/Gameplay/BP_GameplayEffectPad.uasset",
+      "Environments/Gameplay/GE_GameplayEffectPad_Damage.uasset",
+      "Environments/Gameplay/GE_GameplayEffectPad_Heal.uasset",
+      "GameplayEffects/Damage/GE_Damage_Basic_Instant.uasset",
+      "GameplayEffects/Damage/GE_Damage_Basic_Periodic.uasset",
+      "GameplayEffects/Damage/GE_Damage_Basic_SetByCaller.uasset",
+      "GameplayEffects/GE_BlockAbilityInput.uasset",
+      "GameplayEffects/GE_DynamicTag.uasset",
+      "GameplayEffects/GE_GameplayCueTest_Burst.uasset",
+      "GameplayEffects/GE_GameplayCueTest_BurstLatent.uasset",
+      "GameplayEffects/GE_GameplayCueTest_Looping.uasset",
+      "GameplayEffects/GE_HeroDash_Cooldown.uasset",
+      "GameplayEffects/GE_IsPlayer.uasset",
+      "GameplayEffects/Heal/GE_Heal_Instant.uasset",
+      "GameplayEffects/Heal/GE_Heal_Periodic.uasset",
+      "GameplayEffects/Heal/GE_Heal_SetByCaller.uasset",
+      "Input/Actions/IA_Ability_Dash.uasset",
+      "Input/Actions/IA_Ability_Heal.uasset",
+      "Input/Actions/IA_AutoRun.uasset",
+      "Input/Actions/IA_Crouch.uasset",
+      "Input/Actions/IA_Jump.uasset",
+      "Input/Actions/IA_Look_Mouse.uasset",
+      "Input/Actions/IA_Look_Stick.uasset",
+      "Input/Actions/IA_Move.uasset",
+      "Input/Actions/IA_Weapon_Fire.uasset",
+      "Input/Actions/IA_Weapon_Fire_Auto.uasset",
+      "Input/Actions/IA_Weapon_Reload.uasset",
+      "Input/InputData_Hero.uasset",
+      "Input/InputData_SimplePawn.uasset",
+      "Input/Mappings/IMC_Default.uasset",
+      "Input/Settings/GamepadAimSensitivity_Normal.uasset",
+      "System/Playlists/DA_ExamplePlaylist.uasset",
+      "System/Playlists/DA_Frontend.uasset",
+      "UI/B_CommonInputData.uasset",
+      "UI/B_LyraFrontendStateComponent.uasset",
+      "UI/B_LyraUIPolicy.uasset",
+      "UI/Credits/W_Credits.uasset",
+      "UI/Credits/W_TapToggleActionBar.uasset",
+      "UI/DT_UniversalActions.uasset",
+      "UI/Foundation/Buttons/ButtonStyle-Clear.uasset",
+      "UI/Foundation/Buttons/ButtonStyle-Primary-M.uasset",
+      "UI/Foundation/Buttons/W_LyraButton.uasset",
+      "UI/Foundation/Buttons/W_LyraButtonTab.uasset",
+      "UI/Foundation/Dialogs/W_ConfirmationDefault.uasset",
+      "UI/Foundation/Dialogs/W_ConfirmationDialog.uasset",
+      "UI/Foundation/Dialogs/W_ConfirmationError.uasset",
+      "UI/Foundation/Dialogs/W_ControllerDisconnected.uasset",
+      "UI/Foundation/Fonts/NotoSans.uasset",
+      "UI/Foundation/Fonts/NotoSans/Noto.tps",
+      "UI/Foundation/Fonts/NotoSans/NotoColorEmoji.tps",
+      "UI/Foundation/Fonts/NotoSans/NotoColorEmoji.uasset",
+      "UI/Foundation/Fonts/NotoSans/NotoSans-Black.uasset",
+      "UI/Foundation/Fonts/NotoSans/NotoSans-Bold.uasset",
+      "UI/Foundation/Fonts/NotoSans/NotoSans-Light.uasset",
+      "UI/Foundation/Fonts/NotoSans/NotoSans-Regular.uasset",
+      "UI/Foundation/Fonts/NotoSans/NotoSansArabic-Bold.uasset",
+      "UI/Foundation/Fonts/NotoSans/NotoSansArabic-Regular.uasset",
+      "UI/Foundation/Fonts/NotoSans/NotoSansJP-Bold.uasset",
+      "UI/Foundation/Fonts/NotoSans/NotoSansKR-Regular.uasset",
+      "UI/Foundation/Fonts/NotoSans/NotoSansSC-Regular.uasset",
+      "UI/Foundation/Fonts/NotoSans/NotoSansTC-Regular.uasset",
+      "UI/Foundation/Fonts/Orbitron.uasset",
+      "UI/Foundation/Fonts/Orbitron/Orbitron-Black.uasset",
+      "UI/Foundation/Fonts/Orbitron/Orbitron-Bold.uasset",
+      "UI/Foundation/Fonts/Orbitron/Orbitron-Medium.uasset",
+      "UI/Foundation/Fonts/Orbitron/Raw/Orbitron-Black.ttf",
+      "UI/Foundation/Fonts/Orbitron/Raw/Orbitron-Bold.ttf",
+      "UI/Foundation/Fonts/Orbitron/Raw/Orbitron-Medium.ttf",
+      "UI/Foundation/Fonts/Orbitron/Raw/Orbitron.tps",
+      "UI/Foundation/Icons/T-Icon-Warning-64.uasset",
+      "UI/Foundation/LoadingScreen/W_LoadingScreenReasonDebugText.uasset",
+      "UI/Foundation/LoadingScreen/W_LoadingScreen_DefaultContent.uasset",
+      "UI/Foundation/LoadingScreen/W_LoadingScreen_Host.uasset",
+      "UI/Foundation/LoadingScreen/W_LyraLogo_LoadingScreen.uasset",
+      "UI/Foundation/LoadingScreen/W_LyraLogo_Small.uasset",
+      "UI/Foundation/Platform/Input/GamepadPS4/CommonInput_Gamepad_PS4.uasset",
+      "UI/Foundation/Platform/Input/GamepadPS4/ControllerConfig.uasset",
+      "UI/Foundation/Platform/Input/GamepadPS5/CommonInput_Gamepad_PS5.uasset",
+      "UI/Foundation/Platform/Input/GamepadPS5/ControllerConfig.uasset",
+      "UI/Foundation/Platform/Input/GamepadSwitch/CommonInput_Gamepad_Switch.uasset",
+      "UI/Foundation/Platform/Input/GamepadSwitch/ControllerConfig.uasset",
+      "UI/Foundation/Platform/Input/GamepadXboxOne/CommonInput_Gamepad_XboxOne.uasset",
+      "UI/Foundation/Platform/Input/GamepadXboxOne/ControllerConfig.uasset",
+      "UI/Foundation/Platform/Input/GamepadXboxSeriesX/CommonInput_Gamepad_XSX.uasset",
+      "UI/Foundation/Platform/Input/GamepadXboxSeriesX/ControllerConfig.uasset",
+      "UI/Foundation/Platform/Input/KeyboardMouse/CommonInput_KeyboardMouse.uasset",
+      "UI/Foundation/Platform/Input/KeyboardMouse/Mouse1_T.uasset",
+      "UI/Foundation/Platform/Input/KeyboardMouse/Mouse2_T.uasset",
+      "UI/Foundation/Platform/Input/KeyboardMouse/Mouse3_T.uasset",
+      "UI/Foundation/Platform/Input/KeyboardMouse/Mouse4_T.uasset",
+      "UI/Foundation/Platform/Input/KeyboardMouse/Mouse5_T.uasset",
+      "UI/Foundation/Platform/Input/KeyboardMouse/MouseAxis-X.uasset",
+      "UI/Foundation/Platform/Input/KeyboardMouse/MouseScrollAxis_T.uasset",
+      "UI/Foundation/Platform/Input/KeyboardMouse/MouseWheelDown_T.uasset",
+      "UI/Foundation/Platform/Input/KeyboardMouse/MouseWheelUp_T.uasset",
+      "UI/Foundation/Platform/Input/Misc/Keybind-Frame-L.uasset",
+      "UI/Foundation/Platform/Input/Misc/Keybind-Frame-M.uasset",
+      "UI/Foundation/Platform/Input/Misc/Keybind-Frame-S.uasset",
+      "UI/Foundation/RichTextData/CommonUIRichTextData.uasset",
+      "UI/Foundation/RichTextData/RichTextIconSet.uasset",
+      "UI/Foundation/SoftwareCursors/CursorArrow.uasset",
+      "UI/Foundation/SoftwareCursors/W_ArrowCursor.uasset",
+      "UI/Foundation/Subtitles/W_SubtitleDisplayHost.uasset",
+      "UI/Foundation/TabbedView/W_HorizontalTabList.uasset",
+      "UI/Foundation/Text/TextScrollStyle-Base.uasset",
+      "UI/Foundation/Text/TextStyle-Base.uasset",
+      "UI/Foundation/Text/TextStyle-BaseParent.uasset",
+      "UI/Foundation/Text/TextStyle-Huge.uasset",
+      "UI/Foundation/Text/TextStyle-Regular-Disabled.uasset",
+      "UI/Foundation/Text/TextStyle-Regular-WithShadow.uasset",
+      "UI/Foundation/Text/TextStyle-Regular.uasset",
+      "UI/Foundation/Text/TextStyle-Small++.uasset",
+      "UI/Foundation/Text/TextStyle-Small+.uasset",
+      "UI/Foundation/Text/TextStyle-Small.uasset",
+      "UI/Foundation/Widgets/BottomBar/W_BottomActionBar.uasset",
+      "UI/Foundation/Widgets/BottomBar/W_BoundActionButton.uasset",
+      "UI/Foundation/Widgets/InputActionWidget.uasset",
+      "UI/Foundation/Widgets/SimpleProgressBar/W_SimpleProgressBar.uasset",
+      "UI/Foundation/Widgets/W_AspectImageWithBlur.uasset",
+      "UI/Foundation/Widgets/W_ProgressSpinner.uasset",
+      "UI/FrontEnd/W_FrontEndHUDLayout.uasset",
+      "UI/Hud/Art/CA_UI_HUD.uasset",
+      "UI/Hud/Art/C_UI_Accolade_Alpha.uasset",
+      "UI/Hud/Art/C_UI_Accolade_Color.uasset",
+      "UI/Hud/Art/C_UI_AmmoCounter.uasset",
+      "UI/Hud/Art/C_UI_ControlRing.uasset",
+      "UI/Hud/Art/C_UI_DashCooldown.uasset",
+      "UI/Hud/Art/C_UI_ElimFeed_Glow-Shadow.uasset",
+      "UI/Hud/Art/C_UI_Elimination_Alpha.uasset",
+      "UI/Hud/Art/C_UI_Elimination_Color.uasset",
+      "UI/Hud/Art/C_UI_HealthBar_Shadow-Notch-Glow.uasset",
+      "UI/Hud/Art/C_UI_TeamScore.uasset",
+      "UI/Hud/Art/C_UI_WeaponCard.uasset",
+      "UI/Hud/Art/C_UI_WeaponCard_ActiveBoost.uasset"
+    ]
+  }
+}

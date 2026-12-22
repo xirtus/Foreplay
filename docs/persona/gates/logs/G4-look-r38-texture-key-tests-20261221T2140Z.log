@@ -1,0 +1,9 @@
+RUN G4-look-r38-texture-key-tests-20261221T2140Z
+START 2026-12-21T21:39:50Z
+
+running 3 tests
+...
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+EXIT 0
+END 2026-12-21T21:40:34Z

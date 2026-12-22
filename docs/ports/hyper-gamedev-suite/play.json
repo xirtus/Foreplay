@@ -1,0 +1,35 @@
+{
+  "bench_links_observed": 97,
+  "bench_types_observed": 9,
+  "consume_actions": 60,
+  "craft_call_sites": 24,
+  "equipment_actions": 104,
+  "events": {
+    "item": 3,
+    "xp": 5
+  },
+  "implicit_counts": 10,
+  "item_sha256": "06fb254b923e7dd2e020b5a0ec64908ffa77f4051de07cd4d330acb9ced32e55",
+  "items": 243,
+  "lessons": 4,
+  "lessons_with_output": 3,
+  "objectives": {
+    "action": 8,
+    "collect": 5,
+    "craft": 1,
+    "deliver": 1,
+    "discover": 4,
+    "equip": 1,
+    "interact": 10
+  },
+  "optional": 1,
+  "prerequisites": 10,
+  "private_sha256": "ca1e4f512f82193986d6269dfda8cbbcc93375310baa2e0a0541bc29db25147f",
+  "quantity_actions": 5,
+  "quests": 8,
+  "required_skills": 1,
+  "schema": "foreplay.hyper_play/1",
+  "stages": 22,
+  "station_links": 119,
+  "station_types": 12
+}

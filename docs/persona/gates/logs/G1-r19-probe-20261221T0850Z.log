@@ -1,0 +1,13 @@
+RUN G1-r19-probe-20261221T0850Z
+START 2026-12-21T08:48:43Z
+CMD cargo test --locked -q -p super-persona --test g1_import_probe -- --nocapture
+
+running 2 tests
+..
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.85s
+
+real 1.05
+user 0.85
+sys 0.09
+EXIT 0
+END 2026-12-21T08:48:44Z

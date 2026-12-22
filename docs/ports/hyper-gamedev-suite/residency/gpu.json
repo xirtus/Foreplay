@@ -1,0 +1,18 @@
+{
+    "backend": "Metal",
+    "device": "IntegratedGpu",
+    "width": 512,
+    "height": 384,
+    "individual": 768,
+    "instanced": 72,
+    "covered": 52922,
+    "warm_delta": 0,
+    "fallback_delta": 26470,
+    "wrong_winding_delta": 26490,
+    "rgba_fnv1a": "ff3f9211820b6209",
+    "min_plot": 55,
+    "validation_failures": 1,
+    "retries": 1,
+    "required_ready": 2,
+    "optional_ready": 2
+}

@@ -1,0 +1,57 @@
+{
+  "gate": "G7 \u2014 Scene / Player / Agent",
+  "round": 53,
+  "attempted_at_utc": "2026-12-22T07:40:56Z",
+  "recorded_at_utc": "2026-12-22T07:44:00Z",
+  "result": "fail",
+  "signed": false,
+  "candidate_signed_receipt_issued": false,
+  "summary": "Round53 G7 re-audit after round52: **G7 still FAIL \u2014 2 PASS / 2 FAIL** (G7-1 PASS, G7-4 PASS unchanged; G7-2 FAIL, G7-3 FAIL). Round52 adds real authored-groom per-tier budget (Hero16/Near8/Crowd4/Impostor0 for fixture) and an MCP 36-tool surface with path optional default-to-selected-snapshot and actual staged export_revision_package. G7-2 still lacks alternate body/skin LOD draws, cloth LOD, impostor proxy/cull, and GPU visual no-gap parity (screenshot not measured); only groom has cost ladder. G7-3 still has no SuperPersona OSC and docs explicitly state legacy sandbox OSC is separate. No G7 candidate; no G8.",
+  "snapshot": {
+    "head": "ad21f078e0e450b6ce8acaae1780d3ab9c9a7dac",
+    "head_message": "Round 52: concurrent continuum effect captures",
+    "content_sha256": "38a028a9c41c34b0268aff6c79b60a8fe9bedf4c59c91ddebe4e4fb13731966c",
+    "computed_at_utc": "2026-12-22T07:41:59Z",
+    "files": 5309,
+    "total_bytes": 937495549,
+    "method": "git archive HEAD; docs/persona/gates excluded",
+    "digest_log": "docs/persona/gates/logs/G7-scene-player-agent-r53-tree-digest.txt",
+    "worktree_note": "HEAD ad21f078 (includes round52 b0890030); 4 unrelated dirty files excluded."
+  },
+  "bullets": [
+    {
+      "id": "G7-1",
+      "status": "pass",
+      "evidence": "Round51 adds selected_lod/ set_selected_lod and scene_placement_command persona_lod_tier property (HeroLod0/NearLod1/CrowdLod2/ImpostorLod3), plus editor test g7_scene_placement_reload_delete_undo_and_player_reload_preserve_character (1 passed report): publish control override\u2192revision1, EditorCommand::InsertNode placed via ForeplayEditorApp::execute_command, scene saved/reopened, fresh app RemoveNode+undo restores exact saved scene text, resolve_scene_reference exact document digest & controls & revision1 & NearLod1 preserved, PortablePersonaScene::load stages revision1/controls/body_controls/lod_tier NearLod1; invalid tier rejected. Satisfies G7-1 lifecycle.",
+      "smallest_gap": "None for G7-1."
+    },
+    {
+      "id": "G7-2",
+      "status": "fail",
+      "evidence": "Round51: tier distance selection (<6 Hero/<18 Near/<45 Crowd/else Impostor), state-preservation and explicit CPU/SoftwareFallback report. Round52: update_lod_tiers also calls PortableGroom::set_lod_tier; authored-groom budget Hero full/Near 1/2/Crowd 1/4/Impostor 0; 16-curve fixture measured segments 16\u21928\u21924\u21920\u219216 plus restoration. BUT still no alternate body/skin GLB draw sets, no cloth LOD sample reduction, no impostor billboard/proxy/cull; body/skin/cloth/tissue draws are shared across all tiers. No GPU screenshot/no-visible-gap parity was measured (only even-curve sampling + unchanged non-groom geometry). Thus G7-2 still FAIL (partial).",
+      "smallest_gap": "Add real body/skin/cloth LOD draw sets (or cull/impostor proxy) and measure GPU no-visible-gap parity across all four tiers; groom budget now real (16/8/4/0)."
+    },
+    {
+      "id": "G7-3",
+      "status": "fail",
+      "evidence": "Round52 MCP now 36 tools: path optional on every path-taking tool defaults to persisted selected snapshot project path (explicit path overrides), add super_persona_export_revision_package calling core staged exporter; selection default-target and export roundtrip tests cited. All25 commands covered; job/export-gate status and stale expected_revision present. Still FAIL: no SuperPersona OSC endpoint; docs state legacy editor sandbox OSC transport is separate and does not share selected-person token state. Also release approval/notice-consent higher-level workflow not present. Selection snapshot still not auto-updated. So G7-3 remains FAIL.",
+      "smallest_gap": "Add SuperPersona OSC targeting the shared selected character/revision (reusing default-target semantics) and verify stale conflict/undo; optionally add release approval/consent layer if part of claim."
+    },
+    {
+      "id": "G7-4",
+      "status": "pass",
+      "evidence": "Round51 adds persisted job-scoped ProviderCapabilityLedger (schema foreplay.super-persona.provider-capability-ledger/1) and grant/revoke; submit/recover/poll/download/NanoBanana cached recover call require_capability before transport; revoke persists across reopen and returns CapabilityRevoked with zero connections, approve after revoke does not bypass, lost sidecar CapabilityNotGranted. Tests: capability_grant_revoke_blocks_future_work_and_requires_approval; fresh_child mid-job restart test: initial submit drops after POST leaves Submitting, fresh child blocks duplicate UnresolvedDuplicate/zero connections, re-submit InvalidTransition, recover exact task-a\u2192InProgress, duplicate stays Approved; ledger/capability files contain no fixture-key/prompt; revoked_capability_blocks_nano_banana_network_and_cached_recovery. Provider_http 14 passed (report). All 4 clauses now covered (approval before network, reconcile before resubmit, no duplicate pending cost, no token log, revoke stops future work).",
+      "smallest_gap": "None for G7-4; loopback only, no real provider cost spent (acceptable)."
+    }
+  ],
+  "pass_count": 2,
+  "partial_count": 0,
+  "fail_count": 2,
+  "gaps": [
+    "G7-2: only groom has real per-tier budget; no alternate body/skin/cloth LOD/impostor proxy and no GPU no-visible-gap proof.",
+    "G7-3: no SuperPersona OSC / shared selection target; MCP 36 tools incl default target+export now present."
+  ],
+  "verification_limits": [
+    "Round53 evidence is checked-in docs/tests at HEAD ad21f078 (includes round52 b0890030); no G7 suites rerun by this audit. Report cites portable_persona 28 passed and harness selection/export test. G6 remains FAIL2/4; no G7 candidate; no G8."
+  ]
+}

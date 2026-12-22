@@ -1,0 +1,25 @@
+{
+  "id": "voyager-fps-app",
+  "name": "Voyager FPS app",
+  "category": "gameplay",
+  "summary": "The standalone Voyager first-person shooter level (bin voyager_fps).",
+  "status": "experimental",
+  "crate": "foreplay-player",
+  "paths": [
+    "crates/foreplay-player/src/bin/voyager_fps.rs"
+  ],
+  "entry": [],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "first-person",
+    "combat"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [
+    "docs/ports/voyager-fps"
+  ],
+  "repo": "",
+  "notes": ""
+}

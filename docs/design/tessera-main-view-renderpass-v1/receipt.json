@@ -1,0 +1,858 @@
+{
+  "adapter": {
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "is_hardware_accelerated_report": true,
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "all_checks_pass": true,
+  "app_view_receipt": true,
+  "checks": {
+    "gate_sphere_168.bit_identical_to_compute_fallback_without_mode2_work": true,
+    "gate_sphere_168.compute_fallback.composite_equals_last_ui_frame_bytes": true,
+    "gate_sphere_168.compute_fallback.cpu_presentation_readbacks_eq_ui_frames": true,
+    "gate_sphere_168.compute_fallback.frames_rendered_eq_ui_frames": true,
+    "gate_sphere_168.compute_fallback.legacy_control_used_hardware_gpu": true,
+    "gate_sphere_168.compute_fallback.no_view_error": true,
+    "gate_sphere_168.compute_fallback.one_persistent_view_build": true,
+    "gate_sphere_168.compute_fallback.validation_creation_checked_clean": true,
+    "gate_sphere_168.compute_fallback.validation_render_scopes_clean": true,
+    "gate_sphere_168.compute_fallback.view_consumer_matches_request": true,
+    "gate_sphere_168.compute_fallback_dispatch_fallback_consumer": true,
+    "gate_sphere_168.compute_fallback_vs_legacy_control_parity": true,
+    "gate_sphere_168.gate_scene_has_no_mode2_clusters": true,
+    "gate_sphere_168.render_pass.composite_equals_last_ui_frame_bytes": true,
+    "gate_sphere_168.render_pass.cpu_presentation_readbacks_eq_ui_frames": true,
+    "gate_sphere_168.render_pass.frames_rendered_eq_ui_frames": true,
+    "gate_sphere_168.render_pass.legacy_control_used_hardware_gpu": true,
+    "gate_sphere_168.render_pass.no_view_error": true,
+    "gate_sphere_168.render_pass.one_persistent_view_build": true,
+    "gate_sphere_168.render_pass.validation_creation_checked_clean": true,
+    "gate_sphere_168.render_pass.validation_render_scopes_clean": true,
+    "gate_sphere_168.render_pass.view_consumer_matches_request": true,
+    "gate_sphere_168.render_pass_dispatch_render_pass_consumer": true,
+    "gate_sphere_168.render_pass_no_compute_fallback_dispatch": true,
+    "gate_sphere_168.render_pass_vs_compute_fallback_parity": true,
+    "gate_sphere_168.render_pass_vs_legacy_control_parity": true,
+    "gate_sphere_168.steady_zero_hal_allocations_compute_fallback": true,
+    "gate_sphere_168.steady_zero_hal_allocations_render_pass": true,
+    "mode2_ground_plane.compute_fallback.composite_equals_last_ui_frame_bytes": true,
+    "mode2_ground_plane.compute_fallback.cpu_presentation_readbacks_eq_ui_frames": true,
+    "mode2_ground_plane.compute_fallback.frames_rendered_eq_ui_frames": true,
+    "mode2_ground_plane.compute_fallback.legacy_control_used_hardware_gpu": true,
+    "mode2_ground_plane.compute_fallback.no_view_error": true,
+    "mode2_ground_plane.compute_fallback.one_persistent_view_build": true,
+    "mode2_ground_plane.compute_fallback.validation_creation_checked_clean": true,
+    "mode2_ground_plane.compute_fallback.validation_render_scopes_clean": true,
+    "mode2_ground_plane.compute_fallback.view_consumer_matches_request": true,
+    "mode2_ground_plane.compute_fallback_consumed_queue": true,
+    "mode2_ground_plane.compute_fallback_dispatch_fallback_consumer": true,
+    "mode2_ground_plane.compute_fallback_vs_legacy_control_parity": true,
+    "mode2_ground_plane.mode2_clusters_routed": true,
+    "mode2_ground_plane.render_pass.composite_equals_last_ui_frame_bytes": true,
+    "mode2_ground_plane.render_pass.cpu_presentation_readbacks_eq_ui_frames": true,
+    "mode2_ground_plane.render_pass.frames_rendered_eq_ui_frames": true,
+    "mode2_ground_plane.render_pass.legacy_control_used_hardware_gpu": true,
+    "mode2_ground_plane.render_pass.no_view_error": true,
+    "mode2_ground_plane.render_pass.one_persistent_view_build": true,
+    "mode2_ground_plane.render_pass.validation_creation_checked_clean": true,
+    "mode2_ground_plane.render_pass.validation_render_scopes_clean": true,
+    "mode2_ground_plane.render_pass.view_consumer_matches_request": true,
+    "mode2_ground_plane.render_pass_consumed_queue": true,
+    "mode2_ground_plane.render_pass_dispatch_render_pass_consumer": true,
+    "mode2_ground_plane.render_pass_no_compute_fallback_dispatch": true,
+    "mode2_ground_plane.render_pass_vs_compute_fallback_parity": true,
+    "mode2_ground_plane.render_pass_vs_legacy_control_parity": true,
+    "mode2_ground_plane.steady_zero_hal_allocations_compute_fallback": true,
+    "mode2_ground_plane.steady_zero_hal_allocations_render_pass": true
+  },
+  "date": "2026-12-22",
+  "desktop_window_screenshot": false,
+  "editor_window": {
+    "egui_frames_per_run": 6,
+    "height": 900,
+    "width": 1440
+  },
+  "files": {
+    "gate_sphere_168_compute_fallback_editor_ui.png": {
+      "sha256": "e797979eb86dd71c38caca6c0b869f46b2456a92fce0b70ef9714c17e08fa7d8"
+    },
+    "gate_sphere_168_compute_fallback_view.png": {
+      "sha256": "92130f4ed69646d483c95eb8c3b41dec85c8ecc70803b9e731f098451bd0ae97"
+    },
+    "gate_sphere_168_coverage_diff_render_pass_vs_compute_fallback.png": {
+      "sha256": "78dab7962476705f815372761682c7461e2e2af40052c6e14625dbbb002f1d53"
+    },
+    "gate_sphere_168_coverage_diff_render_pass_vs_legacy.png": {
+      "sha256": "6a1d7bd7f32f00c144e5b366524a9a664d08f3173e3984e0364223dd3c342df5"
+    },
+    "gate_sphere_168_legacy_control.png": {
+      "sha256": "f3724f10449236f7c4cdd7df37a6d9a699c8ff7add1b194ed6bedb87e569b4b0"
+    },
+    "gate_sphere_168_legacy_editor_ui.png": {
+      "sha256": "025be0847880baadbd739fe280069ca8fdbf0aaac59e4caf3d29fa6fbbf05009"
+    },
+    "gate_sphere_168_render_pass_editor_ui.png": {
+      "sha256": "e797979eb86dd71c38caca6c0b869f46b2456a92fce0b70ef9714c17e08fa7d8"
+    },
+    "gate_sphere_168_render_pass_view.png": {
+      "sha256": "92130f4ed69646d483c95eb8c3b41dec85c8ecc70803b9e731f098451bd0ae97"
+    },
+    "mode2_ground_plane_compute_fallback_editor_ui.png": {
+      "sha256": "bcf152468948643fd6491c998e51fa27a7b7e88c67b4eba6b61f919f3c7ae0ea"
+    },
+    "mode2_ground_plane_compute_fallback_view.png": {
+      "sha256": "a3eea320a53fd700e5631c395b182ef6fc547d83220123eb90a00934ab73cb05"
+    },
+    "mode2_ground_plane_coverage_diff_render_pass_vs_compute_fallback.png": {
+      "sha256": "f1c520a815d0d7ec47d817ecf46533bc58dc49ef42290a0fef81c42e96400fae"
+    },
+    "mode2_ground_plane_coverage_diff_render_pass_vs_legacy.png": {
+      "sha256": "500080cce4f85318eb8b2b9f537908bb9214744f417892b648e69adf2aa0d482"
+    },
+    "mode2_ground_plane_legacy_control.png": {
+      "sha256": "bcf667a5b738a8edc919a61606a61af32aa97183f92d570a75aca3fe75f68c33"
+    },
+    "mode2_ground_plane_legacy_editor_ui.png": {
+      "sha256": "30e50918ec568228b555536dc8bedd8cafbee009ca19a2c9fb87732d8cdffe51"
+    },
+    "mode2_ground_plane_render_pass_editor_ui.png": {
+      "sha256": "a26cbd01b89191794eb3885d2bdda9d3782ee5b39681981af468ee2fce0640d0"
+    },
+    "mode2_ground_plane_render_pass_view.png": {
+      "sha256": "9e713eb874521d6605c30ebee8c84af1c5f2dbb09707fe7cc7de697d7c56e9be"
+    }
+  },
+  "flag": {
+    "applied_at": "next render_tessera_visbuf_frame_impl call: set_hw_queue_consumer(device, self.tessera_hw_consumer); persists across view rebuilds",
+    "default": "unset/other -> HwQueueConsumerMode::ComputeFallback",
+    "default_changed": false,
+    "env": "FOREPLAY_TESSERA_HW_RENDER_PASS",
+    "per_view_field": "Viewport3dResidentState::tessera_hw_consumer",
+    "scope": "ViewMode3D::TesseraVisBuf only; the GPU-driven view mode and all other modes are unchanged",
+    "truthy_values": [
+      "1",
+      "true",
+      "on",
+      "yes",
+      "renderpass",
+      "render-pass",
+      "render_pass"
+    ],
+    "view_state_api": [
+      "TesseraVisBufViewState::hw_queue_consumer",
+      "TesseraVisBufViewState::enable_hw_render_pass",
+      "TesseraVisBufViewState::disable_hw_render_pass",
+      "TesseraVisBufViewState::set_hw_queue_consumer",
+      "TesseraVisBufViewState::new_with_hw_consumer"
+    ]
+  },
+  "limitations": [
+    "Headless egui-UI rasterization capture (one fresh egui::Context per run, whole editor UI through egui_wgpu offscreen); NOT an on-screen desktop-window screenshot and NOT a GPU zero-copy egui present.",
+    "RenderPass vs ComputeFallback are different rasterization models (hardware top-left coverage vs per-pixel ray test): parity is measured per pixel as mask/depth/payload/work-item/colour and reported; it is not asserted to be bit-exact except on the gate scene where no cluster is routed to the mode-2 queue.",
+    "The steady-state HAL delta window runs the production view draw entry (render_tessera_visbuf_frame_gpu_only -> render_frame_gpu_only) after the UI loop, with no presentation copy and no readbacks. It is NOT GPU frame time and says nothing about the existing per-displayed-frame CPU presentation copy, which still allocates its staging buffer outside the draw path.",
+    "The mode-2 scene is a small synthetic editor scene (Polyamour sphere + large ground plane) chosen to trigger the SW raster extent limit in the real editor view path; it is not a scene-coverage or 1M-triangle claim. T-01 remains open.",
+    "The GPU-driven view mode (TesseraVisBufGpuDriven), the 1M-triangle view, Hi-Z, streaming, multi-mesh hierarchies, skinning and frame-time parity are not touched or claimed by this slice.",
+    "wgpu Validation error scopes around the headless UI loop and per-frame view renders are capture-only instrumentation; the default view has validation scopes off because popping them waits for the device."
+  ],
+  "mode": "ENGINE R&D / Track X / Wave K G3v (opt-in RenderPass consumer in the real editor TesseraVisBuf view)",
+  "scenarios": {
+    "gate_sphere_168": {
+      "compute_fallback": {
+        "hw_cluster_queue": [],
+        "hw_consumer_reported_by_frame_output": "ComputeFallback",
+        "hw_fallback_dispatch": [
+          0,
+          0,
+          1
+        ],
+        "hw_indirect_args": {
+          "first_instance": 0,
+          "first_vertex": 0,
+          "instance_count": 0,
+          "vertex_count": 384
+        },
+        "hw_queue_counters": {
+          "clusters_consumed": 0,
+          "pixel_contests": 0,
+          "pixels_written": 0,
+          "triangles_considered": 0,
+          "triangles_rasterized": 0
+        },
+        "loop_validation_error": null,
+        "requested_consumer": "ComputeFallback",
+        "routing_counters": {
+          "contested_pixels_count": 12,
+          "culled_triangles_count": 96,
+          "hw_cluster_queue_len": 0,
+          "hw_clusters_count": 0,
+          "hw_queue_overflow_count": 0,
+          "hw_triangles_count": 0,
+          "sw_clusters_count": 2,
+          "sw_pixels_written": 25101,
+          "sw_triangles_count": 168
+        },
+        "steady_state": {
+          "basis": "device.get_internal_counters().hal delta across render_tessera_visbuf_frame_gpu_only frames after warmup; production view draw path, GPU-only (no CPU presentation copy); NOT GPU frame time",
+          "frames_rendered_after": 25,
+          "hal_delta": {
+            "bind_group_layouts": 0,
+            "bind_groups": 0,
+            "buffer_memory": 0,
+            "buffers": 0,
+            "command_encoders": 0,
+            "compute_pipelines": 0,
+            "memory_allocations": 0,
+            "pipeline_layouts": 0,
+            "render_pipelines": 0,
+            "shader_modules": 0,
+            "texture_memory": 0,
+            "texture_views": 0,
+            "textures": 0
+          },
+          "measured_frames": 16,
+          "presentation_readbacks_after": 6,
+          "resource_delta_sum": 0,
+          "submit_ms": {
+            "max_ms": 33.53125,
+            "mean_ms": 4.360442625,
+            "median_ms": 2.039625,
+            "min_ms": 1.191,
+            "p95_ms": 7.160875,
+            "samples": 16
+          },
+          "warmup_frames": 3,
+          "zero_copy_frames_after": 19,
+          "zero_resource_allocations": true
+        },
+        "telemetry": {
+          "adapter_name": "Apple M5",
+          "counts": {
+            "cluster_vertices": 504,
+            "clusters": 2,
+            "draw_items": 1,
+            "instances": 1,
+            "source_vertices": 504,
+            "triangles": 168
+          },
+          "dispatch": {
+            "clear_workgroups": [
+              2400,
+              1,
+              1
+            ],
+            "composite_instances": 1,
+            "composite_vertices": 3,
+            "finalize_workgroups": [
+              1,
+              1,
+              1
+            ],
+            "hw_fallback_indirect": true,
+            "hw_render_pass_draw_indirect_calls": 0,
+            "hw_render_pass_indirect": false,
+            "raster_indirect": false,
+            "raster_workgroups": [
+              2,
+              1,
+              1
+            ],
+            "shade_workgroups": [
+              64,
+              38,
+              1
+            ]
+          },
+          "frame_draw_items": 1,
+          "frame_lights": 1,
+          "frames_rendered": 6,
+          "height": 300,
+          "hw_queue_consumer": "ComputeFallback",
+          "last_submit_ms": 6.578125,
+          "presentation_readbacks": 6,
+          "scene_digest": 15434189039345706841,
+          "tessera_view_builds": 1,
+          "validation": {
+            "creation_checked": true,
+            "creation_error": null,
+            "render_error": null,
+            "render_scopes": 5
+          },
+          "width": 512,
+          "zero_copy_present_frames": 0
+        },
+        "ui_frame_ms": {
+          "max_ms": 1525.024208,
+          "mean_ms": 775.1934166666666,
+          "median_ms": 688.528791,
+          "min_ms": 486.02633299999997,
+          "p95_ms": 1525.024208,
+          "samples": 6
+        },
+        "verification_after_steady_window": {
+          "composite_equals_last_ui_frame_bytes": true,
+          "covered_pixels": 25089
+        },
+        "view_error": null
+      },
+      "legacy_control": {
+        "compute_fallback_vs_legacy": {
+          "both": 25083,
+          "decode": "ndc_z = 1.0 - f32::from_bits(depth_bits); legacy covered = finite depth_ndc < 0.99999",
+          "depth_compared_pixels": 25083,
+          "depth_max_abs_ndc": 0.002571284770965576,
+          "depth_mean_abs_ndc": 5.617265481153839e-6,
+          "depth_p95_abs_ndc": 0.000012695789337158203,
+          "legacy_covered_pixels": 25102,
+          "mask_iou": 0.9990043014178748,
+          "only_legacy": 19,
+          "only_visbuf": 6,
+          "pearson_r": 0.9999462974457625,
+          "visbuf_covered_pixels": 25089
+        },
+        "render_pass_vs_legacy": {
+          "both": 25083,
+          "decode": "ndc_z = 1.0 - f32::from_bits(depth_bits); legacy covered = finite depth_ndc < 0.99999",
+          "depth_compared_pixels": 25083,
+          "depth_max_abs_ndc": 0.002571284770965576,
+          "depth_mean_abs_ndc": 5.617265481153839e-6,
+          "depth_p95_abs_ndc": 0.000012695789337158203,
+          "legacy_covered_pixels": 25102,
+          "mask_iou": 0.9990043014178748,
+          "only_legacy": 19,
+          "only_visbuf": 6,
+          "pearson_r": 0.9999462974457625,
+          "visbuf_covered_pixels": 25089
+        }
+      },
+      "render_pass": {
+        "hw_cluster_queue": [],
+        "hw_consumer_reported_by_frame_output": "RenderPass",
+        "hw_fallback_dispatch": [
+          0,
+          0,
+          0
+        ],
+        "hw_indirect_args": {
+          "first_instance": 0,
+          "first_vertex": 0,
+          "instance_count": 0,
+          "vertex_count": 384
+        },
+        "hw_queue_counters": {
+          "clusters_consumed": 0,
+          "pixel_contests": 0,
+          "pixels_written": 0,
+          "triangles_considered": 0,
+          "triangles_rasterized": 0
+        },
+        "loop_validation_error": null,
+        "requested_consumer": "RenderPass",
+        "routing_counters": {
+          "contested_pixels_count": 12,
+          "culled_triangles_count": 96,
+          "hw_cluster_queue_len": 0,
+          "hw_clusters_count": 0,
+          "hw_queue_overflow_count": 0,
+          "hw_triangles_count": 0,
+          "sw_clusters_count": 2,
+          "sw_pixels_written": 25101,
+          "sw_triangles_count": 168
+        },
+        "steady_state": {
+          "basis": "device.get_internal_counters().hal delta across render_tessera_visbuf_frame_gpu_only frames after warmup; production view draw path, GPU-only (no CPU presentation copy); NOT GPU frame time",
+          "frames_rendered_after": 25,
+          "hal_delta": {
+            "bind_group_layouts": 0,
+            "bind_groups": 0,
+            "buffer_memory": 0,
+            "buffers": 0,
+            "command_encoders": 0,
+            "compute_pipelines": 0,
+            "memory_allocations": 0,
+            "pipeline_layouts": 0,
+            "render_pipelines": 0,
+            "shader_modules": 0,
+            "texture_memory": 0,
+            "texture_views": 0,
+            "textures": 0
+          },
+          "measured_frames": 16,
+          "presentation_readbacks_after": 6,
+          "resource_delta_sum": 0,
+          "submit_ms": {
+            "max_ms": 88.00495799999999,
+            "mean_ms": 12.423473874999999,
+            "median_ms": 2.593125,
+            "min_ms": 1.3142909999999999,
+            "p95_ms": 53.559375,
+            "samples": 16
+          },
+          "warmup_frames": 3,
+          "zero_copy_frames_after": 19,
+          "zero_resource_allocations": true
+        },
+        "telemetry": {
+          "adapter_name": "Apple M5",
+          "counts": {
+            "cluster_vertices": 504,
+            "clusters": 2,
+            "draw_items": 1,
+            "instances": 1,
+            "source_vertices": 504,
+            "triangles": 168
+          },
+          "dispatch": {
+            "clear_workgroups": [
+              2400,
+              1,
+              1
+            ],
+            "composite_instances": 1,
+            "composite_vertices": 3,
+            "finalize_workgroups": [
+              1,
+              1,
+              1
+            ],
+            "hw_fallback_indirect": false,
+            "hw_render_pass_draw_indirect_calls": 1,
+            "hw_render_pass_indirect": true,
+            "raster_indirect": false,
+            "raster_workgroups": [
+              2,
+              1,
+              1
+            ],
+            "shade_workgroups": [
+              64,
+              38,
+              1
+            ]
+          },
+          "frame_draw_items": 1,
+          "frame_lights": 1,
+          "frames_rendered": 6,
+          "height": 300,
+          "hw_queue_consumer": "RenderPass",
+          "last_submit_ms": 2.788916,
+          "presentation_readbacks": 6,
+          "scene_digest": 15434189039345706841,
+          "tessera_view_builds": 1,
+          "validation": {
+            "creation_checked": true,
+            "creation_error": null,
+            "render_error": null,
+            "render_scopes": 5
+          },
+          "width": 512,
+          "zero_copy_present_frames": 0
+        },
+        "ui_frame_ms": {
+          "max_ms": 2138.349959,
+          "mean_ms": 832.073375,
+          "median_ms": 663.545958,
+          "min_ms": 427.79116700000003,
+          "p95_ms": 2138.349959,
+          "samples": 6
+        },
+        "verification_after_steady_window": {
+          "composite_equals_last_ui_frame_bytes": true,
+          "covered_pixels": 25089
+        },
+        "view_error": null
+      },
+      "render_pass_vs_compute_fallback": {
+        "both": 25089,
+        "compute_fallback_covered_pixels": 25089,
+        "depth_bits_equal_all_pixels": true,
+        "depth_compared_pixels": 25089,
+        "depth_exact_bits_pixels": 25089,
+        "depth_max_abs_ndc": 0.0,
+        "depth_mean_abs_ndc": 0.0,
+        "depth_p95_abs_ndc": 0.0,
+        "mask_iou": 1.0,
+        "only_compute_fallback": 0,
+        "only_render_pass": 0,
+        "payload_equal_on_common": 25089,
+        "payloads_equal_all_pixels": true,
+        "render_pass_covered_pixels": 25089,
+        "rgba8_equal_all_pixels": true,
+        "rgba8_equal_on_common": 25089,
+        "work_item_index_equal_on_common": 25089,
+        "work_item_indices_equal_all_pixels": true
+      },
+      "scene": {
+        "counts": {
+          "cluster_vertices": 504,
+          "clusters": 2,
+          "draw_items": 1,
+          "instances": 1,
+          "lights_in_frame_input": 1,
+          "source_vertices": 504,
+          "triangles": 168
+        },
+        "description": "one Polyamour Sphere node at origin (168 triangles), the Wave D gate scene",
+        "scene_digest": 15434189039345706841
+      }
+    },
+    "mode2_ground_plane": {
+      "compute_fallback": {
+        "hw_cluster_queue": [
+          2
+        ],
+        "hw_consumer_reported_by_frame_output": "ComputeFallback",
+        "hw_fallback_dispatch": [
+          1,
+          1,
+          1
+        ],
+        "hw_indirect_args": {
+          "first_instance": 0,
+          "first_vertex": 0,
+          "instance_count": 1,
+          "vertex_count": 384
+        },
+        "hw_queue_counters": {
+          "clusters_consumed": 1,
+          "pixel_contests": 0,
+          "pixels_written": 67228,
+          "triangles_considered": 2,
+          "triangles_rasterized": 2
+        },
+        "loop_validation_error": null,
+        "requested_consumer": "ComputeFallback",
+        "routing_counters": {
+          "contested_pixels_count": 12,
+          "culled_triangles_count": 96,
+          "hw_cluster_queue_len": 1,
+          "hw_clusters_count": 1,
+          "hw_queue_overflow_count": 0,
+          "hw_triangles_count": 2,
+          "sw_clusters_count": 2,
+          "sw_pixels_written": 25101,
+          "sw_triangles_count": 168
+        },
+        "steady_state": {
+          "basis": "device.get_internal_counters().hal delta across render_tessera_visbuf_frame_gpu_only frames after warmup; production view draw path, GPU-only (no CPU presentation copy); NOT GPU frame time",
+          "frames_rendered_after": 25,
+          "hal_delta": {
+            "bind_group_layouts": 0,
+            "bind_groups": 0,
+            "buffer_memory": 0,
+            "buffers": 0,
+            "command_encoders": 0,
+            "compute_pipelines": 0,
+            "memory_allocations": 0,
+            "pipeline_layouts": 0,
+            "render_pipelines": 0,
+            "shader_modules": 0,
+            "texture_memory": 0,
+            "texture_views": 0,
+            "textures": 0
+          },
+          "measured_frames": 16,
+          "presentation_readbacks_after": 6,
+          "resource_delta_sum": 0,
+          "submit_ms": {
+            "max_ms": 29.155041,
+            "mean_ms": 4.5395130625,
+            "median_ms": 1.551125,
+            "min_ms": 1.292208,
+            "p95_ms": 20.467958000000003,
+            "samples": 16
+          },
+          "warmup_frames": 3,
+          "zero_copy_frames_after": 19,
+          "zero_resource_allocations": true
+        },
+        "telemetry": {
+          "adapter_name": "Apple M5",
+          "counts": {
+            "cluster_vertices": 510,
+            "clusters": 3,
+            "draw_items": 2,
+            "instances": 2,
+            "source_vertices": 510,
+            "triangles": 170
+          },
+          "dispatch": {
+            "clear_workgroups": [
+              2400,
+              1,
+              1
+            ],
+            "composite_instances": 1,
+            "composite_vertices": 3,
+            "finalize_workgroups": [
+              1,
+              1,
+              1
+            ],
+            "hw_fallback_indirect": true,
+            "hw_render_pass_draw_indirect_calls": 0,
+            "hw_render_pass_indirect": false,
+            "raster_indirect": false,
+            "raster_workgroups": [
+              3,
+              1,
+              1
+            ],
+            "shade_workgroups": [
+              64,
+              38,
+              1
+            ]
+          },
+          "frame_draw_items": 2,
+          "frame_lights": 1,
+          "frames_rendered": 6,
+          "height": 300,
+          "hw_queue_consumer": "ComputeFallback",
+          "last_submit_ms": 4.66575,
+          "presentation_readbacks": 6,
+          "scene_digest": 16877801839321236574,
+          "tessera_view_builds": 1,
+          "validation": {
+            "creation_checked": true,
+            "creation_error": null,
+            "render_error": null,
+            "render_scopes": 5
+          },
+          "width": 512,
+          "zero_copy_present_frames": 0
+        },
+        "ui_frame_ms": {
+          "max_ms": 1227.1992910000001,
+          "mean_ms": 649.554611,
+          "median_ms": 508.382541,
+          "min_ms": 459.255625,
+          "p95_ms": 1227.1992910000001,
+          "samples": 6
+        },
+        "verification_after_steady_window": {
+          "composite_equals_last_ui_frame_bytes": true,
+          "covered_pixels": 92317
+        },
+        "view_error": null
+      },
+      "legacy_control": {
+        "compute_fallback_vs_legacy": {
+          "both": 92311,
+          "decode": "ndc_z = 1.0 - f32::from_bits(depth_bits); legacy covered = finite depth_ndc < 0.99999",
+          "depth_compared_pixels": 92311,
+          "depth_max_abs_ndc": 0.019402801990509033,
+          "depth_mean_abs_ndc": 3.2512008904276927e-6,
+          "depth_p95_abs_ndc": 7.867813110351562e-6,
+          "legacy_covered_pixels": 92316,
+          "mask_iou": 0.9998808518013041,
+          "only_legacy": 5,
+          "only_visbuf": 6,
+          "pearson_r": 0.9998767488195541,
+          "visbuf_covered_pixels": 92317
+        },
+        "render_pass_vs_legacy": {
+          "both": 92311,
+          "decode": "ndc_z = 1.0 - f32::from_bits(depth_bits); legacy covered = finite depth_ndc < 0.99999",
+          "depth_compared_pixels": 92311,
+          "depth_max_abs_ndc": 0.01940298080444336,
+          "depth_mean_abs_ndc": 3.2471091285147935e-6,
+          "depth_p95_abs_ndc": 7.867813110351562e-6,
+          "legacy_covered_pixels": 92316,
+          "mask_iou": 0.9998916822824709,
+          "only_legacy": 5,
+          "only_visbuf": 5,
+          "pearson_r": 0.9998767483358267,
+          "visbuf_covered_pixels": 92316
+        }
+      },
+      "render_pass": {
+        "hw_cluster_queue": [
+          2
+        ],
+        "hw_consumer_reported_by_frame_output": "RenderPass",
+        "hw_fallback_dispatch": [
+          0,
+          0,
+          0
+        ],
+        "hw_indirect_args": {
+          "first_instance": 0,
+          "first_vertex": 0,
+          "instance_count": 1,
+          "vertex_count": 384
+        },
+        "hw_queue_counters": {
+          "clusters_consumed": 1,
+          "pixel_contests": 0,
+          "pixels_written": 67227,
+          "triangles_considered": 2,
+          "triangles_rasterized": 2
+        },
+        "loop_validation_error": null,
+        "requested_consumer": "RenderPass",
+        "routing_counters": {
+          "contested_pixels_count": 12,
+          "culled_triangles_count": 96,
+          "hw_cluster_queue_len": 1,
+          "hw_clusters_count": 1,
+          "hw_queue_overflow_count": 0,
+          "hw_triangles_count": 2,
+          "sw_clusters_count": 2,
+          "sw_pixels_written": 25101,
+          "sw_triangles_count": 168
+        },
+        "steady_state": {
+          "basis": "device.get_internal_counters().hal delta across render_tessera_visbuf_frame_gpu_only frames after warmup; production view draw path, GPU-only (no CPU presentation copy); NOT GPU frame time",
+          "frames_rendered_after": 25,
+          "hal_delta": {
+            "bind_group_layouts": 0,
+            "bind_groups": 0,
+            "buffer_memory": 0,
+            "buffers": 0,
+            "command_encoders": 0,
+            "compute_pipelines": 0,
+            "memory_allocations": 0,
+            "pipeline_layouts": 0,
+            "render_pipelines": 0,
+            "shader_modules": 0,
+            "texture_memory": 0,
+            "texture_views": 0,
+            "textures": 0
+          },
+          "measured_frames": 16,
+          "presentation_readbacks_after": 6,
+          "resource_delta_sum": 0,
+          "submit_ms": {
+            "max_ms": 31.687124999999998,
+            "mean_ms": 6.0382474375,
+            "median_ms": 2.429666,
+            "min_ms": 1.623542,
+            "p95_ms": 16.818625,
+            "samples": 16
+          },
+          "warmup_frames": 3,
+          "zero_copy_frames_after": 19,
+          "zero_resource_allocations": true
+        },
+        "telemetry": {
+          "adapter_name": "Apple M5",
+          "counts": {
+            "cluster_vertices": 510,
+            "clusters": 3,
+            "draw_items": 2,
+            "instances": 2,
+            "source_vertices": 510,
+            "triangles": 170
+          },
+          "dispatch": {
+            "clear_workgroups": [
+              2400,
+              1,
+              1
+            ],
+            "composite_instances": 1,
+            "composite_vertices": 3,
+            "finalize_workgroups": [
+              1,
+              1,
+              1
+            ],
+            "hw_fallback_indirect": false,
+            "hw_render_pass_draw_indirect_calls": 1,
+            "hw_render_pass_indirect": true,
+            "raster_indirect": false,
+            "raster_workgroups": [
+              3,
+              1,
+              1
+            ],
+            "shade_workgroups": [
+              64,
+              38,
+              1
+            ]
+          },
+          "frame_draw_items": 2,
+          "frame_lights": 1,
+          "frames_rendered": 6,
+          "height": 300,
+          "hw_queue_consumer": "RenderPass",
+          "last_submit_ms": 3.174875,
+          "presentation_readbacks": 6,
+          "scene_digest": 16877801839321236574,
+          "tessera_view_builds": 1,
+          "validation": {
+            "creation_checked": true,
+            "creation_error": null,
+            "render_error": null,
+            "render_scopes": 5
+          },
+          "width": 512,
+          "zero_copy_present_frames": 0
+        },
+        "ui_frame_ms": {
+          "max_ms": 1735.0875409999999,
+          "mean_ms": 775.457354,
+          "median_ms": 614.6672920000001,
+          "min_ms": 494.36566700000003,
+          "p95_ms": 1735.0875409999999,
+          "samples": 6
+        },
+        "verification_after_steady_window": {
+          "composite_equals_last_ui_frame_bytes": true,
+          "covered_pixels": 92316
+        },
+        "view_error": null
+      },
+      "render_pass_vs_compute_fallback": {
+        "both": 92316,
+        "compute_fallback_covered_pixels": 92317,
+        "depth_bits_equal_all_pixels": false,
+        "depth_compared_pixels": 92316,
+        "depth_exact_bits_pixels": 25867,
+        "depth_max_abs_ndc": 4.172325134277344e-7,
+        "depth_mean_abs_ndc": 4.9934611793014594e-8,
+        "depth_p95_abs_ndc": 1.7881393432617188e-7,
+        "mask_iou": 0.9999891677589177,
+        "only_compute_fallback": 1,
+        "only_render_pass": 0,
+        "payload_equal_on_common": 92316,
+        "payloads_equal_all_pixels": false,
+        "render_pass_covered_pixels": 92316,
+        "rgba8_equal_all_pixels": false,
+        "rgba8_equal_on_common": 92316,
+        "work_item_index_equal_on_common": 92316,
+        "work_item_indices_equal_all_pixels": false
+      },
+      "scene": {
+        "counts": {
+          "cluster_vertices": 510,
+          "clusters": 3,
+          "draw_items": 2,
+          "instances": 2,
+          "lights_in_frame_input": 1,
+          "source_vertices": 510,
+          "triangles": 170
+        },
+        "description": "Sphere node + large Polyamour Plane node (ground) whose triangles exceed the 120 px SW raster extent limit",
+        "scene_digest": 16877801839321236574
+      }
+    }
+  },
+  "schema": "foreplay.tessera_main_view_renderpass.v1",
+  "t01_closed": false,
+  "view_path": {
+    "app": "foreplay-editor",
+    "capture_method": "headless egui: fresh Context per run, app.render_ui for every frame, whole editor UI rasterized offscreen with egui_wgpu on the editor's own wgpu device; per-run wgpu Validation error scope and per-frame view validation scope",
+    "config_field": "Viewport3dResidentState::tessera_hw_consumer (opt-in)",
+    "draw": "render_tessera_visbuf_frame_impl -> TesseraVisBufViewState::render_frame / render_frame_gpu_only -> HardwareCompressedVisBufRenderer::render_and_composite",
+    "ui": "tabs::viewport_3d::show -> draw_tessera_visbuf_viewport",
+    "view_mode": "ViewMode3D::TesseraVisBuf",
+    "why_not_onscreen": "no on-screen desktop window was opened or screenshotted; this is the same headless-UI capture method as the Wave D/Wave J editor captures"
+  }
+}

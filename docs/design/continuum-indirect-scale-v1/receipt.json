@@ -1,0 +1,1495 @@
+{
+  "adapter_info": {
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "benchmark_100k": {
+    "alive_checkpoints": [
+      {
+        "alive_count": 90000,
+        "alive_index_set_sha256": "e8439d214cb10f4a18632a51d9e1034dd346fcc9f13133bffcfa9a8c2b89bb3f",
+        "args_consistent": true,
+        "billboard_args": [
+          540000,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 100000,
+        "ribbon_args": [
+          60000,
+          1,
+          0,
+          0
+        ],
+        "sections": 1,
+        "step": 1,
+        "trail_count": 10000,
+        "trail_index_set_sha256": "89632f410a75dacd7e51d9e4745b60118d97b4438792ccab81ca771d68ee08e6"
+      },
+      {
+        "alive_count": 68845,
+        "alive_index_set_sha256": "ec95004947e55f406365c2ac43b00e1d4c5c196507ad1f8413ab498e7fd0afa6",
+        "args_consistent": true,
+        "billboard_args": [
+          413070,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 100000,
+        "ribbon_args": [
+          45678,
+          1,
+          0,
+          0
+        ],
+        "sections": 1,
+        "step": 30,
+        "trail_count": 7613,
+        "trail_index_set_sha256": "718e1e577cbb31302ce67a78c44a3ed39df5fafef5e203fd48f96dc89b1a493b"
+      },
+      {
+        "alive_count": 45066,
+        "alive_index_set_sha256": "2f7daaf4df171837f2f4c1f0e2cfd44e6c54c9f59c507011832ca2714c8e5a65",
+        "args_consistent": true,
+        "billboard_args": [
+          270396,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 100000,
+        "ribbon_args": [
+          29814,
+          1,
+          0,
+          0
+        ],
+        "sections": 1,
+        "step": 60,
+        "trail_count": 4969,
+        "trail_index_set_sha256": "5e290348908fb5516b49deaf117a095d8afc2b16e60cea095d4cd8b8b85a6425"
+      },
+      {
+        "alive_count": 21484,
+        "alive_index_set_sha256": "f9b30ef4b65e66c9609951819af2a9b0bb68089800160e60fb8933a3fa8b7822",
+        "args_consistent": true,
+        "billboard_args": [
+          128904,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 100000,
+        "ribbon_args": [
+          14112,
+          1,
+          0,
+          0
+        ],
+        "sections": 1,
+        "step": 90,
+        "trail_count": 2352,
+        "trail_index_set_sha256": "6ae6158f5f0b7d5392d65388d2b6900676aa019407424d04dd95db854c0d4bd9"
+      },
+      {
+        "alive_count": 0,
+        "alive_index_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "args_consistent": true,
+        "billboard_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 100000,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1,
+        "step": 120,
+        "trail_count": 0,
+        "trail_index_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ],
+    "alloc_after_seed_readback_staging": {
+      "bind_group_reuses": 0,
+      "bind_groups_created": 3,
+      "buffer_bytes_allocated": 43213088,
+      "buffer_reuses": 0,
+      "buffers_created": 19,
+      "texture_reuses": 0,
+      "textures_created": 0
+    },
+    "final_compaction_cumulative": {
+      "alive_compaction_steps": 120,
+      "compaction_dispatches": 360,
+      "compaction_readbacks": 5,
+      "indirect_arg_cpu_uploads": 0
+    },
+    "final_gpu_alloc_cumulative": {
+      "bind_group_reuses": 357,
+      "bind_groups_created": 3,
+      "buffer_bytes_allocated": 43213088,
+      "buffer_reuses": 1325,
+      "buffers_created": 19,
+      "texture_reuses": 0,
+      "textures_created": 0
+    },
+    "final_residency_cumulative": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 6400000,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 120,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 120
+    },
+    "gpu_step_timings": {
+      "alive_compaction_ms": {
+        "count": 120,
+        "max_ms": 10.626959,
+        "mean_ms": 0.12665764999999998,
+        "min_ms": 0.0,
+        "p50_ms": 0.0,
+        "p95_ms": 0.0
+      },
+      "particle_step_ms": {
+        "count": 120,
+        "max_ms": 0.979292,
+        "mean_ms": 0.13531590833333335,
+        "min_ms": 0.112333,
+        "p50_ms": 0.120625,
+        "p95_ms": 0.138333
+      },
+      "raw_total_ms": [
+        13.017125,
+        0.666083,
+        0.665459,
+        0.67975,
+        0.864292,
+        0.669083,
+        0.660916,
+        0.690042,
+        0.669791,
+        0.66875,
+        0.688375,
+        0.66825,
+        0.668417,
+        0.655792,
+        0.667167,
+        0.0,
+        0.67075,
+        0.666625,
+        0.677292,
+        0.673833,
+        0.664334,
+        0.664417,
+        0.670417,
+        0.668041,
+        0.676625,
+        0.676291,
+        0.665417,
+        0.673167,
+        0.664375,
+        0.663417,
+        0.682916,
+        0.666792,
+        0.670875,
+        0.669917,
+        0.676041,
+        0.664,
+        0.683291,
+        0.686333,
+        0.669833,
+        0.670917,
+        0.670416,
+        0.668291,
+        0.67275,
+        0.803584,
+        0.684334,
+        0.663833,
+        0.663541,
+        0.732458,
+        0.679833,
+        0.679375,
+        0.662084,
+        0.672042,
+        0.668,
+        0.664292,
+        0.667333,
+        0.679375,
+        0.672208,
+        0.6695,
+        0.669542,
+        0.662083,
+        0.66175,
+        0.667042,
+        0.628125,
+        0.656958,
+        0.989542,
+        0.668458,
+        0.6635,
+        0.669584,
+        0.655375,
+        0.66425,
+        0.660833,
+        0.659916,
+        0.669125,
+        0.660584,
+        0.662792,
+        0.658958,
+        0.669959,
+        0.666083,
+        0.63225,
+        0.654292,
+        0.670958,
+        0.654875,
+        0.659541,
+        0.678125,
+        0.67125,
+        0.662458,
+        0.663833,
+        0.661167,
+        1.411875,
+        0.662333,
+        0.656292,
+        0.650792,
+        0.655416,
+        0.660667,
+        0.657625,
+        0.672917,
+        0.656541,
+        0.668166,
+        0.65375,
+        0.66125,
+        0.652667,
+        0.654083,
+        0.654458,
+        0.659875,
+        0.658,
+        0.655,
+        0.653417,
+        0.661917,
+        0.654625,
+        0.655333,
+        0.654083,
+        0.651125,
+        0.658667,
+        0.627833,
+        0.659208,
+        0.640334,
+        0.640042,
+        0.65125,
+        0.645083,
+        1.539333
+      ],
+      "samples": 120,
+      "scope": "wgpu QueryType::Timestamp, five timestamps around cs_particles_step -> cs_consume_sub_emitters -> cs_reset_draw_args+cs_compact_alive -> cs_build_trail_geometry; readback/wait excluded. The seed/first step is included as sample 0 (timers initialised before it).",
+      "sub_emitter_ms": {
+        "count": 120,
+        "max_ms": 0.2,
+        "mean_ms": 0.11090619166666664,
+        "min_ms": 0.085875,
+        "p50_ms": 0.110458,
+        "p95_ms": 0.111625
+      },
+      "supported": true,
+      "total_ms": {
+        "count": 120,
+        "max_ms": 13.017125,
+        "mean_ms": 0.7812968499999999,
+        "min_ms": 0.0,
+        "p50_ms": 0.665417,
+        "p95_ms": 0.732458
+      },
+      "trail_geometry_ms": {
+        "count": 120,
+        "max_ms": 0.625583,
+        "mean_ms": 0.4328169916666664,
+        "min_ms": 0.389334,
+        "p50_ms": 0.432167,
+        "p95_ms": 0.443
+      }
+    },
+    "seed_step": {
+      "checkpoint": {
+        "alive_count": 90000,
+        "alive_index_set_sha256": "e8439d214cb10f4a18632a51d9e1034dd346fcc9f13133bffcfa9a8c2b89bb3f",
+        "args_consistent": true,
+        "billboard_args": [
+          540000,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 100000,
+        "ribbon_args": [
+          60000,
+          1,
+          0,
+          0
+        ],
+        "sections": 1,
+        "step": 1,
+        "trail_count": 10000,
+        "trail_index_set_sha256": "89632f410a75dacd7e51d9e4745b60118d97b4438792ccab81ca771d68ee08e6"
+      },
+      "compaction": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "gpu_alloc": {
+        "bind_group_reuses": 0,
+        "bind_groups_created": 3,
+        "buffer_bytes_allocated": 42413056,
+        "buffer_reuses": 0,
+        "buffers_created": 15,
+        "texture_reuses": 0,
+        "textures_created": 0
+      },
+      "residency": {
+        "counter_resets": 1,
+        "particle_state_bytes_uploaded": 6400000,
+        "particle_state_uploads": 1,
+        "resident_seeds": 1,
+        "resident_steps": 1,
+        "trail_ring_uploads": 1,
+        "uniform_uploads": 1
+      }
+    },
+    "seed_step_wall_ms_excluding_setup": 46.323707999999996,
+    "steady_window_compaction_delta": {
+      "alive_compaction_steps": 119,
+      "compaction_dispatches": 357,
+      "compaction_readbacks": 4,
+      "indirect_arg_cpu_uploads": 0
+    },
+    "steady_window_gpu_alloc_delta": {
+      "bind_group_reuses": 357,
+      "bind_groups_created": 0,
+      "buffer_bytes_allocated": 0,
+      "buffer_reuses": 1325,
+      "buffers_created": 0,
+      "texture_reuses": 0,
+      "textures_created": 0
+    },
+    "steady_window_residency_delta": {
+      "counter_resets": 0,
+      "particle_state_bytes_uploaded": 0,
+      "particle_state_uploads": 0,
+      "resident_seeds": 0,
+      "resident_steps": 119,
+      "trail_ring_uploads": 0,
+      "uniform_uploads": 119
+    },
+    "steady_window_steps": 119,
+    "verification_step_checkpoint": {
+      "alive_count": 76747,
+      "alive_index_set_sha256": "4bf4e57e78be3d7da81db4ebe2dd82452eb7d93556b14da3a2b47828133596b3",
+      "args_consistent": true,
+      "billboard_args": [
+        460482,
+        1,
+        0,
+        0
+      ],
+      "particle_slots": 100000,
+      "ribbon_args": [
+        51108,
+        1,
+        0,
+        0
+      ],
+      "sections": 1,
+      "step": 20,
+      "trail_count": 8518,
+      "trail_index_set_sha256": "f6ddfd03a267e964054af7abe04c46b87a0296c18b55208ba99c62a5903e0824"
+    }
+  },
+  "captures": {
+    "off_png": "capture-off.png",
+    "on_final_png": "capture-on-final.png",
+    "on_mid_png": "capture-on-mid.png",
+    "on_minus_off_png": "capture-on-minus-off.png",
+    "on_png": "capture-on.png"
+  },
+  "checks": [
+    {
+      "detail": "WgpuRenderDevice::is_hardware_accelerated() == true",
+      "name": "hardware_adapter",
+      "pass": true
+    },
+    {
+      "detail": "uploads p/t/reset/seeds/steps = 1/1/1/1/1",
+      "name": "seed_state_uploaded_once",
+      "pass": true
+    },
+    {
+      "detail": "alive=90000 args=[540000, 1, 0, 0] trail=10000 ribbon_args=[60000, 1, 0, 0]",
+      "name": "seed_compacted_on_gpu",
+      "pass": true
+    },
+    {
+      "detail": "over 119 timed steps: state_uploads=0 trail_uploads=0 counter_resets=0 seeds=0 arg_cpu_uploads=0",
+      "name": "steady_state_no_state_trail_counter_or_arg_upload",
+      "pass": true
+    },
+    {
+      "detail": "over 119 timed steps: buffers=0 textures=0 bind_groups=0 bytes=0 reuses(b/t/bg)=1325/0/357",
+      "name": "steady_state_zero_gpu_allocation",
+      "pass": true
+    },
+    {
+      "detail": "alive_compaction_steps=119 (x3 raw dispatches = 357) readbacks=4 (4 checkpoint readbacks at quarters) uniform_uploads=119",
+      "name": "compaction_dispatched_on_gpu_every_step",
+      "pass": true
+    },
+    {
+      "detail": "uniform_uploads=119 resident_steps=119 over 119 steps (one 112-byte pt_u uniform block per step; particle/trail/args state stays on GPU)",
+      "name": "uniform_upload_each_step_only",
+      "pass": true
+    },
+    {
+      "detail": "5 checkpoints, args_consistent on all",
+      "name": "checkpoint_indirect_args_match_index_lists",
+      "pass": true
+    },
+    {
+      "detail": "alive count at checkpoints: [(1, 90000), (30, 68845), (60, 45066), (90, 21484), (120, 0)] (distinct=5 final=0)",
+      "name": "alive_count_evolves_on_gpu_and_reaches_zero",
+      "pass": true
+    },
+    {
+      "detail": "fresh runner after 20 steps: alive=76747 (cpu=76747) trail=8518 (cpu=8518) no_dup=true in_range=true args=[460482, 1, 0, 0]",
+      "name": "alive_set_matches_cpu_predicate_on_gpu_state",
+      "pass": true
+    },
+    {
+      "detail": "timestamp queries supported=true, samples=120 / 120 (seed step + measured loop)",
+      "name": "gpu_timestamps_recorded_for_each_step",
+      "pass": true
+    },
+    {
+      "detail": "p95 GPU particle compute total=0.7325 ms, p50=0.6654 ms vs 16.667 ms step budget (dt=1/60 s)",
+      "name": "gpu_sim_fits_60hz_step_budget",
+      "pass": true
+    },
+    {
+      "detail": "uploads p/t/reset/seeds/steps/uniform = 1/1/1/1/1/1; seed alloc delta buffers=17 bytes=42708080",
+      "name": "unified_seed_frame_uploads_state_once",
+      "pass": true
+    },
+    {
+      "detail": "alive=90000 billboard_args=[540000, 1, 0, 0] trail=10000 ribbon_args=[60000, 1, 0, 0]",
+      "name": "unified_seed_indirect_args_consistent",
+      "pass": true
+    },
+    {
+      "detail": "119 steady frames: buffers=0 textures=0 bind_groups=0 bytes=0",
+      "name": "unified_steady_frames_zero_gpu_allocation",
+      "pass": true
+    },
+    {
+      "detail": "119 steady frames: total state_uploads=0 trail_uploads=0 counter_resets=0 seeds=0 uniform_uploads=119 resident_steps=119 (each frame exactly one uniform upload)",
+      "name": "unified_steady_frames_no_state_upload_or_counter_reset",
+      "pass": true
+    },
+    {
+      "detail": "119 steady frames: alive_compaction_steps=119 compaction_dispatches=357 arg_cpu_uploads=0 (cumulative cpu uploads=0)",
+      "name": "unified_compaction_indirect_every_frame",
+      "pass": true
+    },
+    {
+      "detail": "5 checkpoints: [(1, 90000), (30, 68845), (60, 45066), (90, 21484), (120, 0)]",
+      "name": "unified_checkpoints_args_match_index_lists",
+      "pass": true
+    },
+    {
+      "detail": "alive at unified checkpoints: [(1, 90000), (30, 68845), (60, 45066), (90, 21484), (120, 0)]",
+      "name": "unified_alive_count_evolves_and_reaches_zero",
+      "pass": true
+    },
+    {
+      "detail": "final alive=0 final_on_hdr=64a35fd470f2b4d212e3cb74ae972ad96d5c50a43bd3a11ca61b47287242cb9e off_after_hdr=64a35fd470f2b4d212e3cb74ae972ad96d5c50a43bd3a11ca61b47287242cb9e byte_identical=true",
+      "name": "unified_all_dead_indirect_draw_equals_off_frame",
+      "pass": true
+    },
+    {
+      "detail": "off -> seeded-on (after 1 resident step): changed 22481/36864 pixels, mean|delta|=4.04475, max|delta|=31.125",
+      "name": "unified_effect_on_visible_pixel_delta",
+      "pass": true
+    },
+    {
+      "detail": "unified_pipeline.rs: draw_indirect present=true pt_alive[slot] present=true old full-array draw present=false",
+      "name": "unified_source_draws_via_draw_indirect",
+      "pass": true
+    }
+  ],
+  "config": {
+    "dt_seconds": 0.016666668,
+    "layout": "seed.trail_ring = particles * trail_capacity; sim.ribbon_mesh.sections = 1; seed.resident_state = true",
+    "particles": 100000,
+    "ribbon_sections": 1,
+    "seed": 20261221,
+    "seed_alive_fraction_including_initial_dead_slots": "every 10th slot is AdvancedGpuParticle::dead(); lifetimes uniform in [0.05, 1.95] s so the GPU alive count decays to 0 by the final step",
+    "size_px": 192,
+    "steps": 120,
+    "trail_capacity": 2
+  },
+  "features": {
+    "timestamp_query": true,
+    "timestamp_query_inside_encoders": false
+  },
+  "hardware_accelerated": true,
+  "not_claimed": [
+    "no cross-backend run: measured on this Apple M5 / Metal host only (WgpuRenderDevice::is_hardware_accelerated() == true)",
+    "compacted index-list order is atomic-scheduling order (no stable prefix sum); the alive set/count and indirect args are exact, additive blending is order-independent",
+    "no per-frame spawn/burst channel: the authored 100k seed is uploaded once and stepped in place; sub_emitters are still rejected by step_resident (stateless oracle only)",
+    "no single GPU timestamp span covers compute + render: particle compute timings are the runner timestamps; the render-encoder timings are the unified blocking-capture profile",
+    "telemetry.triangles excludes the GPU-driven indirect particle triangles (only draw_calls is recorded for the indirect draws)",
+    "profile_frame / profile_frame_blocking_capture allocate their own query sets/staging buffers per call and are verification-only, excluded from the steady-state zero-allocation claim",
+    "no Tessera / editor / nanite / ContinuumWorld / Tier 0–2 / IR recipe changes",
+    "no claim about C-02 closure beyond this slice: the remaining gate rows (game event / WorldField input, etc.) are untouched"
+  ],
+  "not_measured": [
+    {
+      "reason": "UnifiedEncoderTimestamps failed on this backend: Hardware execution error: Invalid GPU timestamps for geometry_shadows",
+      "status": "NOT_MEASURED",
+      "what": "unified render-encoder GPU profile (profile_frame_blocking_capture)"
+    }
+  ],
+  "scale_gate": {
+    "note": "GPU time only (timestamp queries) for the four particle compute stages at 100k particles; not a full-frame or presentation claim. GPU render-encoder times are under unified.gpu_profile.",
+    "p50_gpu_particle_compute_ms": 0.665417,
+    "p95_gpu_particle_compute_ms": 0.732458,
+    "p95_within_2ms_target": true,
+    "p95_within_60hz_step_budget": true,
+    "step_budget_60hz_ms": 16.666667,
+    "target_particles": 100000,
+    "wave1_p95_2ms_target_ms": 2.0
+  },
+  "schema": "continuum.indirect-scale-receipt/v1",
+  "slice": "G4c — GPU alive compaction + indirect particle draw for AdvancedParticlesGpuRunner in the unified renderer",
+  "status": "pass",
+  "unified": {
+    "all_step_hdr_hashes": [
+      {
+        "frame_step": 2,
+        "hdr_sha256": "48cf185a1f2919e446ad431c1cb42d54cab8c10b922790b8d28f60b17e113ed0"
+      },
+      {
+        "frame_step": 3,
+        "hdr_sha256": "330c0ec63bcf66660af7de0e4c7004f4eee5a710dac2413301718fc1e5a5ddf8"
+      },
+      {
+        "frame_step": 4,
+        "hdr_sha256": "1e083a9144614f2b9ee933ade1b639a5773c1ff706a1ca4a3a2a98d5bfd94323"
+      },
+      {
+        "frame_step": 5,
+        "hdr_sha256": "bcad7ebb2aacac7b67cd7072c948ec24c25b47b7e59796b26136a6bf25e60550"
+      },
+      {
+        "frame_step": 6,
+        "hdr_sha256": "46824b11b68d061381ba8e9a4aaac0c1ff05df24dbe3d1ffc03f1659b389f2d8"
+      },
+      {
+        "frame_step": 7,
+        "hdr_sha256": "23fbd3e26a60e9fb09715b98836b9355bc9b15c70d67b9ec93e11a27c6fa0a49"
+      },
+      {
+        "frame_step": 8,
+        "hdr_sha256": "3fca82972dc92ea7756d04fdc1922605dea7e0fb0bb77f6bdb2c089016e23194"
+      },
+      {
+        "frame_step": 9,
+        "hdr_sha256": "6a8337772627b2c788d493502a8a5da1596bc82f2f2f378d1c23094be651b2f0"
+      },
+      {
+        "frame_step": 10,
+        "hdr_sha256": "de2db719a275288e6223cf223037a8f1ab8026fc8409630964240d21ca33f592"
+      },
+      {
+        "frame_step": 11,
+        "hdr_sha256": "98edcefab433d64ffda94ff0fc82a361e635fc24d7b671f92af984ec0636eab9"
+      },
+      {
+        "frame_step": 12,
+        "hdr_sha256": "8900e6bf0f877505cfa646e282f3b0400f75b269ac9b8ce8e9f428a3896638ef"
+      },
+      {
+        "frame_step": 13,
+        "hdr_sha256": "054aa2f6f6f8df353cf5ab51dbc426d5698f8276127714c3cba2606365460510"
+      },
+      {
+        "frame_step": 14,
+        "hdr_sha256": "cc7397369b061d03d7fa42fde115eec896129cca6ec5ee19ff39d6ba6257b8b4"
+      },
+      {
+        "frame_step": 15,
+        "hdr_sha256": "1c5c8cfeca24de06d0efb2533837320f3cbeb1460f5f7f823fc4f3ffd491aab2"
+      },
+      {
+        "frame_step": 16,
+        "hdr_sha256": "22b7687ca7bc486e4427ebcc9e3e77e717d3c81a6f6ccf6b09df794cb0f14dd1"
+      },
+      {
+        "frame_step": 17,
+        "hdr_sha256": "490ab2ebc27ce49b70a2f45a2e7fe641135535a672ae670e8a3fc2573b8fc2cd"
+      },
+      {
+        "frame_step": 18,
+        "hdr_sha256": "ee588a78003d14340c7285ffbf2d5106d185d9296b01053666c3e731ea049ed6"
+      },
+      {
+        "frame_step": 19,
+        "hdr_sha256": "4b3c98bd0d847b597d91339440f113d1ca072228a449939a6ae5155df4519d40"
+      },
+      {
+        "frame_step": 20,
+        "hdr_sha256": "c8b4f30b878a3c7efb58db89658d7a51d23f3ad0ee6873d4467be105a7fa34b6"
+      },
+      {
+        "frame_step": 21,
+        "hdr_sha256": "c07c024e8e25d8a6adb12d4148088fa42493ac02b8ebd37823cbd2409e98e007"
+      },
+      {
+        "frame_step": 22,
+        "hdr_sha256": "c5f02777853135839d065fb1103631ae0b94123f24b98f643ead1e79ea6a461c"
+      },
+      {
+        "frame_step": 23,
+        "hdr_sha256": "57a394efe650348f8110c86f82ae890a3b81d9d9cf17849f738e20bdba623df0"
+      },
+      {
+        "frame_step": 24,
+        "hdr_sha256": "b77a470050dd4f3c6cf53a9c9b257d0b16f66bab7a83b8ff5766ae38ea7baf5d"
+      },
+      {
+        "frame_step": 25,
+        "hdr_sha256": "4ebbd1f2900bfa6282d38036b5e592d73c2c7ceec132c79a53f6a8283a4f171d"
+      },
+      {
+        "frame_step": 26,
+        "hdr_sha256": "2c6c57477e5c14a3a3daa3d7950f9ae928d36b6529b6eb5fae135751fb12f0b4"
+      },
+      {
+        "frame_step": 27,
+        "hdr_sha256": "19e6c7595210117742d1b0d38ba53cf7536ad7ab9bf156e5c2dd31a50d1790a4"
+      },
+      {
+        "frame_step": 28,
+        "hdr_sha256": "6f8684fb79f97d448e8f9369678e953b0b2fb41f75cd04ab25b3b17250884bee"
+      },
+      {
+        "frame_step": 29,
+        "hdr_sha256": "6017485a7ca3fb4168161f1f9f1a4edefea9e1feb7f04e9774f87049c7550a2a"
+      },
+      {
+        "frame_step": 30,
+        "hdr_sha256": "74bb4f685d73bd14979056e192e28534b59073beaa8d66becb9cae8807750bab"
+      },
+      {
+        "frame_step": 31,
+        "hdr_sha256": "aaa109e2a4210c024804de259264de8601315d0492ab453a7f2e6bbedaeda4bc"
+      },
+      {
+        "frame_step": 32,
+        "hdr_sha256": "cd30e1dfba05269b34183d0e3359ecd172f4bedd4b09f6afb799ca81fc025221"
+      },
+      {
+        "frame_step": 33,
+        "hdr_sha256": "f7ae961cb721b47dd07198bed6964500e115aefb363dae188a26ace4bd28c2d2"
+      },
+      {
+        "frame_step": 34,
+        "hdr_sha256": "e4f1c8e517ca2c89c95546ba43b9f34ac28f9f1f2198e26c1f79ee5bc3412a82"
+      },
+      {
+        "frame_step": 35,
+        "hdr_sha256": "7d4c8cbb55d1b8c0b402ea078f96cadb337e17258121532b66063494d5437dd8"
+      },
+      {
+        "frame_step": 36,
+        "hdr_sha256": "dc0fe764e0aec0b6fc52f807fed6eeec7662b150f3a4547f0af688f0f9118878"
+      },
+      {
+        "frame_step": 37,
+        "hdr_sha256": "72b09749eec00e37fcc0136421ce2fe33a0783a6fd17e1a9d1b9b199ebb4c57f"
+      },
+      {
+        "frame_step": 38,
+        "hdr_sha256": "c944b9bc7a92ca90261cc1baac282949af431e51d5a7545f46e40d2e9cef8586"
+      },
+      {
+        "frame_step": 39,
+        "hdr_sha256": "b9a65261a1743795c55856793ea948d0df497bd0d12a1de5fc17bed6a37bc877"
+      },
+      {
+        "frame_step": 40,
+        "hdr_sha256": "f9885438c376fac971b1c71195cbe2c1ce6db3b62d0c0b770493fdf3cd1ad272"
+      },
+      {
+        "frame_step": 41,
+        "hdr_sha256": "bc424152515431fa56763663159e0d7b87769f330ff241c0864b21c55584af8d"
+      },
+      {
+        "frame_step": 42,
+        "hdr_sha256": "c939b486bf9ef68c1ea2c4a95b4d9fd36721fdaa94505718154c9a85250905aa"
+      },
+      {
+        "frame_step": 43,
+        "hdr_sha256": "337d2c8904990f4a5e24d61d373963ac5d902af5129e73bd0015dab42a4a819f"
+      },
+      {
+        "frame_step": 44,
+        "hdr_sha256": "cb095acb9c0e561a84690391688efff027bcc63e6c428780a41264ab168845fd"
+      },
+      {
+        "frame_step": 45,
+        "hdr_sha256": "6edec04ef590c3a7cf675d5cd3f1f7449507f96a1a446ea8d9594c2226d2c187"
+      },
+      {
+        "frame_step": 46,
+        "hdr_sha256": "2f23812fa0ca853105f693ae3a48a2df21e8bd2a395e605aaf4ba2d36f2b160e"
+      },
+      {
+        "frame_step": 47,
+        "hdr_sha256": "be0f2ce1b61fe3a9bb8b49c3e52892d47fd6de466522f400de6eedbabf4f0e28"
+      },
+      {
+        "frame_step": 48,
+        "hdr_sha256": "08ed7652d4442359b9876f05b731316edbfae3762f67420391f78d95bbbf1194"
+      },
+      {
+        "frame_step": 49,
+        "hdr_sha256": "0f6e15213e47bea9ccdd51d69b7edb12ac12d952bdb77a377ffb95484db34012"
+      },
+      {
+        "frame_step": 50,
+        "hdr_sha256": "e50f223ac32e7ca8ddddfcb3d4a440a37c70afa4497fb313ec2619a10e601aaa"
+      },
+      {
+        "frame_step": 51,
+        "hdr_sha256": "4f58825dcc6e2d3a1da7a20cc74b19b6d4a58d87b4dda3db18e82aba54a54991"
+      },
+      {
+        "frame_step": 52,
+        "hdr_sha256": "78dbbff865ab117842040fac8975a4e7c8bdc60b2ab8b8c81a0a3335c48e1311"
+      },
+      {
+        "frame_step": 53,
+        "hdr_sha256": "290d9b3ce32da211e55b994d7cf82575fa59819fa70c18097a328a82eae09616"
+      },
+      {
+        "frame_step": 54,
+        "hdr_sha256": "998870ec501eec4cb9112de5112661c12a40e0be376deeeded8dcd955672684b"
+      },
+      {
+        "frame_step": 55,
+        "hdr_sha256": "259073edc209c1916048906ee05a435f7f75e1123bf2f1e8fe84bb57b847bb6e"
+      },
+      {
+        "frame_step": 56,
+        "hdr_sha256": "a6c865d1fdeb2c0d9b0d108079f574e61d6318e0e3c53f90805669224f6b9d5d"
+      },
+      {
+        "frame_step": 57,
+        "hdr_sha256": "fc19b22ce91ead1d305ed8349a086ebaa9982891e3e0e335d0d389fa816ce0b2"
+      },
+      {
+        "frame_step": 58,
+        "hdr_sha256": "3cf5193fd80840d205931bd28f3687c406a757486f5f6eccb8549906bf26e167"
+      },
+      {
+        "frame_step": 59,
+        "hdr_sha256": "f545bc7bb5500885a98d5959db49f771d486f5f554a7d7a9ccfdd3eddb8ef262"
+      },
+      {
+        "frame_step": 60,
+        "hdr_sha256": "31d6d6ce3ab29f654124b96c9a8706787b61c4651494f2cfa945378bc61dbbb5"
+      },
+      {
+        "frame_step": 61,
+        "hdr_sha256": "ed0efad8a64944d9db97acb4fe5f2a56342933eb4e0a2a88b4d036d0ef9100d4"
+      },
+      {
+        "frame_step": 62,
+        "hdr_sha256": "a08f5cc34cea444c6f2891cd9ddb0b258a0c1105af02432e3922089c2098d4aa"
+      },
+      {
+        "frame_step": 63,
+        "hdr_sha256": "12cf07fbf9090d584c44fe91f24768e9f702466c42706d6346cf01084d4fc9a0"
+      },
+      {
+        "frame_step": 64,
+        "hdr_sha256": "4df49658ea9302cf1f256778d2b1742a24450ce02c09a1acf2542f689646ae75"
+      },
+      {
+        "frame_step": 65,
+        "hdr_sha256": "c431a309dc63f5fc51bab86557eaab1f0303fa32f1b5917edef80403023a2eb7"
+      },
+      {
+        "frame_step": 66,
+        "hdr_sha256": "958f3848e401f45e4e5c75b19ae2423e69ef9c21114f57c28089a981be4b4124"
+      },
+      {
+        "frame_step": 67,
+        "hdr_sha256": "783f370abb13b903510a4047ded411cc4cdefbb388149a25e608e4792dcbc960"
+      },
+      {
+        "frame_step": 68,
+        "hdr_sha256": "deae0dbf33b7a06c2051035bbe6e4bd3a8387342eec026f18a16faf1e53fb7d8"
+      },
+      {
+        "frame_step": 69,
+        "hdr_sha256": "5967448c0f95800acc0c3d57b1e6820cfaaf34eefddcb94d959c2cf32e3748b9"
+      },
+      {
+        "frame_step": 70,
+        "hdr_sha256": "de577ede4c2b84574b0788f04abe716832423b5b36ebf9944c9d23cd6cbffe0a"
+      },
+      {
+        "frame_step": 71,
+        "hdr_sha256": "3f4724bf58afaa55b17b3f7ddbba374907f43a518bd58cab83d91949f7c4c33a"
+      },
+      {
+        "frame_step": 72,
+        "hdr_sha256": "336560a103506a2656c489a9004cbaf6a0c728c360c895fbe253900e53ccaa49"
+      },
+      {
+        "frame_step": 73,
+        "hdr_sha256": "d43414a353adaf374e9979ccd3144fb422e1510ba6b201c1971704875a9f09a0"
+      },
+      {
+        "frame_step": 74,
+        "hdr_sha256": "fc4ee17ac8988d32cadf0fec36016b34059ae07eef644b1abf660295c738adfa"
+      },
+      {
+        "frame_step": 75,
+        "hdr_sha256": "60fa1661f7f4b27a69efbbe81951face76b78424c1cb08fa0521571873cc632f"
+      },
+      {
+        "frame_step": 76,
+        "hdr_sha256": "84c7b623c9c7d96de0f8e02689e5200a74db8815db9da29bd5e26995b49634bd"
+      },
+      {
+        "frame_step": 77,
+        "hdr_sha256": "d178a525f8e53706acdb07f221926e5d8b6194de5c761d558fa6e1185e1891f5"
+      },
+      {
+        "frame_step": 78,
+        "hdr_sha256": "ba00b03c3a577773f98131b45d5080a61a3112e98c967fdf61fae6a5b6e78168"
+      },
+      {
+        "frame_step": 79,
+        "hdr_sha256": "1bb0c2c172910248e2b5c808086e4b6f9bbdcb0075dd4a3109dd1165b0202b32"
+      },
+      {
+        "frame_step": 80,
+        "hdr_sha256": "98922e84e7b6603e1086583cd8eabe8d761a7f0d75b7a52b19a40256a01f202e"
+      },
+      {
+        "frame_step": 81,
+        "hdr_sha256": "11b7cceece94c0c7b8203640d7f80f75bc85acd2379de081246b9d88a7227b00"
+      },
+      {
+        "frame_step": 82,
+        "hdr_sha256": "5b10182ab6e6f3c28a11f166f2bfb691e267a69685c6211ab4f8e3dee17838d7"
+      },
+      {
+        "frame_step": 83,
+        "hdr_sha256": "22c867fbea7c94c59236de3d20498349b7cb3df0f2e03b76b465012b84f64b69"
+      },
+      {
+        "frame_step": 84,
+        "hdr_sha256": "73a32f29b68269d5e08fe64ac29567be5fe8fbad154981839bb012d49c40cb1a"
+      },
+      {
+        "frame_step": 85,
+        "hdr_sha256": "9730be0ab10f8585797743574f6af1cd1ac23786298ea5df8b0e72a2995adc48"
+      },
+      {
+        "frame_step": 86,
+        "hdr_sha256": "4bf92f69dcc5f5dbaf810043d13488156faa825573ee9cedd1d11fe71211a5a8"
+      },
+      {
+        "frame_step": 87,
+        "hdr_sha256": "d25334da89c4a10d5043c7203bb1e2bbf10edefad672df154209c50b87e707c7"
+      },
+      {
+        "frame_step": 88,
+        "hdr_sha256": "c5f75b52887a9b56a3a423baf19deb0d36892811be21966a7e04d99a4a6ecaf8"
+      },
+      {
+        "frame_step": 89,
+        "hdr_sha256": "e066de3e5aaa93d04375ead5ec6c687caa671257d136a36c32df4b4d878c09db"
+      },
+      {
+        "frame_step": 90,
+        "hdr_sha256": "670e1d15fefa082f89f09acd73c13199f53678002259b4fb09ab0f1ccd9d59e4"
+      },
+      {
+        "frame_step": 91,
+        "hdr_sha256": "a2abb2159d7b2b9a6da1a7bc96c8aa516e038eb2f6224f61f41528204c622826"
+      },
+      {
+        "frame_step": 92,
+        "hdr_sha256": "25660310d29af1a42e9ed1520d7df3bc26e7e6613711fc028dec6e13d617c65b"
+      },
+      {
+        "frame_step": 93,
+        "hdr_sha256": "e1111cb2948abbe5e5c94f16661bcd2f294b5662baec4bd16d94f222ab382fd2"
+      },
+      {
+        "frame_step": 94,
+        "hdr_sha256": "d47daaf9ba400ba13a84a16358b474bb2f9e9a8974e227a0073872b4e077dbee"
+      },
+      {
+        "frame_step": 95,
+        "hdr_sha256": "ed91cb391f42679610846d92aabdcdf66d072a8b9cbf28181493c551969b6471"
+      },
+      {
+        "frame_step": 96,
+        "hdr_sha256": "9ff5c8951c18fabeb00dcd41c680cc373a929a16fcf26b57e4c5bd5ed655e4ed"
+      },
+      {
+        "frame_step": 97,
+        "hdr_sha256": "e5da934c5abcd90c6a688fe8acb34d77e7e7c1fe2a0e525666db840698d5b1ed"
+      },
+      {
+        "frame_step": 98,
+        "hdr_sha256": "516c5ae9c3b9d97af4822ce40b4865097309070bb78f469a3cbb0d8e4f0a3d03"
+      },
+      {
+        "frame_step": 99,
+        "hdr_sha256": "b64c079f6ca07cc6325a8fef0f749ee26b5d04216b0d0ecc225c5f55f20d011e"
+      },
+      {
+        "frame_step": 100,
+        "hdr_sha256": "235874d90a369b863a3ed457ffb3ccab0a79f60efeb5ec2d69da4713e1ec7ec7"
+      },
+      {
+        "frame_step": 101,
+        "hdr_sha256": "3dd9166b5a84761d4c2bdb002befd68ff5533c626a4212ad73cbd6505c77f553"
+      },
+      {
+        "frame_step": 102,
+        "hdr_sha256": "7dd0bca53b08a1195270ddd89f4e0396bb2e984d95abf7e67ff30b70317c9387"
+      },
+      {
+        "frame_step": 103,
+        "hdr_sha256": "8ce7eec6c7d27dd7c497011914361fdd63ec03dd7f2d7a112a0fd7c26e272574"
+      },
+      {
+        "frame_step": 104,
+        "hdr_sha256": "7032c4c89b38e0544e4ad5591b4822076e53375b34fa1536a38c6122cb32fbda"
+      },
+      {
+        "frame_step": 105,
+        "hdr_sha256": "19752118142abdf77df14f69a641c5e3b94672170ce809b55be986d19c3fc796"
+      },
+      {
+        "frame_step": 106,
+        "hdr_sha256": "e33cc0d0fbf18e7f56db4bf08bf5dff00147901c90345efc01329e362c1151ff"
+      },
+      {
+        "frame_step": 107,
+        "hdr_sha256": "5d79da9875d0dfedda315c898e2c8fc5ade018ea3aca51afaf55fa3ae1de2f66"
+      },
+      {
+        "frame_step": 108,
+        "hdr_sha256": "d8b6c8e3cce81a7a7faa5a650dd01c39f03cf270b917626e8149b58d2c4d609d"
+      },
+      {
+        "frame_step": 109,
+        "hdr_sha256": "77fa6677b500956e77c589e6e4694ea3cdfaaf96fe97f56919b61bba803bb7be"
+      },
+      {
+        "frame_step": 110,
+        "hdr_sha256": "f49c77abcb492af62248caea65f9b6fe27fe8989e15812bb7c68a03fc8da7b71"
+      },
+      {
+        "frame_step": 111,
+        "hdr_sha256": "6b9a492d5b1cbebbf3029a66ff1ff090648203c241b87a9f8ac281791f40439b"
+      },
+      {
+        "frame_step": 112,
+        "hdr_sha256": "55fc6ca5fd4b22e1ab810e6d79e7457182f75b4cdcc23a1cf915624ba352d28f"
+      },
+      {
+        "frame_step": 113,
+        "hdr_sha256": "12dd47ccaf0525718edb50228d2ae3d07b581da365ac8a89da598dd69633428a"
+      },
+      {
+        "frame_step": 114,
+        "hdr_sha256": "9acba769e3c3c0bee9afa0d10e5143e3dff3ea04b00afabdc1827898432178b0"
+      },
+      {
+        "frame_step": 115,
+        "hdr_sha256": "26a72829e149a208a15d6030196db70931bb32ce416a194be2517cbcfdedc822"
+      },
+      {
+        "frame_step": 116,
+        "hdr_sha256": "556d1b294c3aca58eba42d5232c9ddd05ea08f076fe716e046e30698b7834fb1"
+      },
+      {
+        "frame_step": 117,
+        "hdr_sha256": "64a35fd470f2b4d212e3cb74ae972ad96d5c50a43bd3a11ca61b47287242cb9e"
+      },
+      {
+        "frame_step": 118,
+        "hdr_sha256": "64a35fd470f2b4d212e3cb74ae972ad96d5c50a43bd3a11ca61b47287242cb9e"
+      },
+      {
+        "frame_step": 119,
+        "hdr_sha256": "64a35fd470f2b4d212e3cb74ae972ad96d5c50a43bd3a11ca61b47287242cb9e"
+      },
+      {
+        "frame_step": 120,
+        "hdr_sha256": "64a35fd470f2b4d212e3cb74ae972ad96d5c50a43bd3a11ca61b47287242cb9e"
+      }
+    ],
+    "checkpoints": [
+      {
+        "alive_count": 90000,
+        "alive_index_set_sha256": "e8439d214cb10f4a18632a51d9e1034dd346fcc9f13133bffcfa9a8c2b89bb3f",
+        "args_consistent": true,
+        "billboard_args": [
+          540000,
+          1,
+          0,
+          0
+        ],
+        "frame_step": 1,
+        "particle_slots": 100000,
+        "ribbon_args": [
+          60000,
+          1,
+          0,
+          0
+        ],
+        "sections": 1,
+        "step": 1,
+        "trail_count": 10000,
+        "trail_index_set_sha256": "89632f410a75dacd7e51d9e4745b60118d97b4438792ccab81ca771d68ee08e6"
+      },
+      {
+        "alive_count": 68845,
+        "alive_index_set_sha256": "ec95004947e55f406365c2ac43b00e1d4c5c196507ad1f8413ab498e7fd0afa6",
+        "args_consistent": true,
+        "billboard_args": [
+          413070,
+          1,
+          0,
+          0
+        ],
+        "frame_step": 30,
+        "particle_slots": 100000,
+        "ribbon_args": [
+          45678,
+          1,
+          0,
+          0
+        ],
+        "sections": 1,
+        "step": 30,
+        "trail_count": 7613,
+        "trail_index_set_sha256": "718e1e577cbb31302ce67a78c44a3ed39df5fafef5e203fd48f96dc89b1a493b"
+      },
+      {
+        "alive_count": 45066,
+        "alive_index_set_sha256": "2f7daaf4df171837f2f4c1f0e2cfd44e6c54c9f59c507011832ca2714c8e5a65",
+        "args_consistent": true,
+        "billboard_args": [
+          270396,
+          1,
+          0,
+          0
+        ],
+        "frame_step": 60,
+        "particle_slots": 100000,
+        "ribbon_args": [
+          29814,
+          1,
+          0,
+          0
+        ],
+        "sections": 1,
+        "step": 60,
+        "trail_count": 4969,
+        "trail_index_set_sha256": "5e290348908fb5516b49deaf117a095d8afc2b16e60cea095d4cd8b8b85a6425"
+      },
+      {
+        "alive_count": 21484,
+        "alive_index_set_sha256": "f9b30ef4b65e66c9609951819af2a9b0bb68089800160e60fb8933a3fa8b7822",
+        "args_consistent": true,
+        "billboard_args": [
+          128904,
+          1,
+          0,
+          0
+        ],
+        "frame_step": 90,
+        "particle_slots": 100000,
+        "ribbon_args": [
+          14112,
+          1,
+          0,
+          0
+        ],
+        "sections": 1,
+        "step": 90,
+        "trail_count": 2352,
+        "trail_index_set_sha256": "6ae6158f5f0b7d5392d65388d2b6900676aa019407424d04dd95db854c0d4bd9"
+      },
+      {
+        "alive_count": 0,
+        "alive_index_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "args_consistent": true,
+        "billboard_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "frame_step": 120,
+        "particle_slots": 100000,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1,
+        "step": 120,
+        "trail_count": 0,
+        "trail_index_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ],
+    "final_compaction_cumulative": {
+      "alive_compaction_steps": 120,
+      "compaction_dispatches": 360,
+      "compaction_readbacks": 5,
+      "indirect_arg_cpu_uploads": 0
+    },
+    "final_on_equals_off": true,
+    "final_on_frame_hdr_sha256": "64a35fd470f2b4d212e3cb74ae972ad96d5c50a43bd3a11ca61b47287242cb9e",
+    "final_residency_cumulative": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 6400000,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 120,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 120
+    },
+    "gpu_profile": {
+      "reason": "UnifiedEncoderTimestamps failed on this backend: Hardware execution error: Invalid GPU timestamps for geometry_shadows",
+      "status": "NOT_MEASURED"
+    },
+    "height": 192,
+    "off": {
+      "draw_calls": 1,
+      "hdr_sha256": "64a35fd470f2b4d212e3cb74ae972ad96d5c50a43bd3a11ca61b47287242cb9e",
+      "particles_output_present": false,
+      "rgba8_sha256": "c1edd655d3ee63dda809e26bbd66e80f83173f8d5ea66cdc2238fc137e1bf712",
+      "triangles": 12
+    },
+    "off_after_sequence_hdr_sha256": "64a35fd470f2b4d212e3cb74ae972ad96d5c50a43bd3a11ca61b47287242cb9e",
+    "pixel_diff_final_on_vs_off": {
+      "changed_fraction": 0.0,
+      "changed_pixels": 0,
+      "max_abs_channel_delta": 0.0,
+      "mean_abs_channel_delta": 0.0,
+      "off_peak_channel": 1.0,
+      "on_peak_channel": 1.0,
+      "total_pixels": 36864
+    },
+    "pixel_diff_seed_on_vs_off": {
+      "changed_fraction": 0.6098361545138888,
+      "changed_pixels": 22481,
+      "max_abs_channel_delta": 31.125,
+      "mean_abs_channel_delta": 4.044745315590666,
+      "off_peak_channel": 1.0,
+      "on_peak_channel": 31.125,
+      "total_pixels": 36864
+    },
+    "seed_on_frame": {
+      "alloc_delta_vs_before": {
+        "bind_group_reuses": 12,
+        "bind_groups_created": 4,
+        "buffer_bytes_allocated": 42708080,
+        "buffer_reuses": 35,
+        "buffers_created": 17,
+        "texture_reuses": 9,
+        "textures_created": 1
+      },
+      "compaction_after": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 3,
+      "hdr_sha256": "4e279205ac6e62caa80daeca973c5f3faf496dd3aa7de124ea85688f7912da42",
+      "particles_output_present": true,
+      "residency_after": {
+        "counter_resets": 1,
+        "particle_state_bytes_uploaded": 6400000,
+        "particle_state_uploads": 1,
+        "resident_seeds": 1,
+        "resident_steps": 1,
+        "trail_ring_uploads": 1,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "8c3026628ebfa9d8d1c7c017090d28c7c0fd010abc229d6fa52a74a10f9e4957",
+      "triangles": 12
+    },
+    "steady_rows": [
+      {
+        "compaction_delta": {
+          "alive_compaction_steps": 1,
+          "compaction_dispatches": 3,
+          "compaction_readbacks": 1,
+          "indirect_arg_cpu_uploads": 0
+        },
+        "draw_calls": 3,
+        "frame_step": 2,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 16,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 48,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "hdr_sha256": "48cf185a1f2919e446ad431c1cb42d54cab8c10b922790b8d28f60b17e113ed0",
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "rgba8_sha256": "57c79a36f04978bf4a1c9b15ae50d38d4d169e1660ddbecca0bf190f2eb05293"
+      },
+      {
+        "compaction_delta": {
+          "alive_compaction_steps": 1,
+          "compaction_dispatches": 3,
+          "compaction_readbacks": 0,
+          "indirect_arg_cpu_uploads": 0
+        },
+        "draw_calls": 3,
+        "frame_step": 3,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 16,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 48,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "hdr_sha256": "330c0ec63bcf66660af7de0e4c7004f4eee5a710dac2413301718fc1e5a5ddf8",
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "rgba8_sha256": "c807589690aa1a1e80c2df14e068148039537d96b4b3efe876ab103fe91191ca"
+      },
+      {
+        "compaction_delta": {
+          "alive_compaction_steps": 1,
+          "compaction_dispatches": 3,
+          "compaction_readbacks": 0,
+          "indirect_arg_cpu_uploads": 0
+        },
+        "draw_calls": 3,
+        "frame_step": 4,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 16,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 48,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "hdr_sha256": "1e083a9144614f2b9ee933ade1b639a5773c1ff706a1ca4a3a2a98d5bfd94323",
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "rgba8_sha256": "4d1e531a9d8a5bb0cf7811c4e3342d1d1b520d693717b55df1e66f0e2cbb8f5d"
+      },
+      {
+        "compaction_delta": {
+          "alive_compaction_steps": 1,
+          "compaction_dispatches": 3,
+          "compaction_readbacks": 0,
+          "indirect_arg_cpu_uploads": 0
+        },
+        "draw_calls": 3,
+        "frame_step": 30,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 16,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 48,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "hdr_sha256": "74bb4f685d73bd14979056e192e28534b59073beaa8d66becb9cae8807750bab",
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "rgba8_sha256": "fd09d0c67b60338ef03739448feb8a0831b643c99034ecda7f0793094408bb79"
+      },
+      {
+        "compaction_delta": {
+          "alive_compaction_steps": 1,
+          "compaction_dispatches": 3,
+          "compaction_readbacks": 0,
+          "indirect_arg_cpu_uploads": 0
+        },
+        "draw_calls": 3,
+        "frame_step": 60,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 16,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 48,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "hdr_sha256": "31d6d6ce3ab29f654124b96c9a8706787b61c4651494f2cfa945378bc61dbbb5",
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "rgba8_sha256": "b99c706d781c6dff678f5a3656841302eef1074af03d3433921275a5b9c7ace3"
+      },
+      {
+        "compaction_delta": {
+          "alive_compaction_steps": 1,
+          "compaction_dispatches": 3,
+          "compaction_readbacks": 0,
+          "indirect_arg_cpu_uploads": 0
+        },
+        "draw_calls": 3,
+        "frame_step": 90,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 16,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 48,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "hdr_sha256": "670e1d15fefa082f89f09acd73c13199f53678002259b4fb09ab0f1ccd9d59e4",
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "rgba8_sha256": "61b177691260f2a52ac87d59681e21af1f547f0f248159c29ef781db18550560"
+      },
+      {
+        "compaction_delta": {
+          "alive_compaction_steps": 1,
+          "compaction_dispatches": 3,
+          "compaction_readbacks": 0,
+          "indirect_arg_cpu_uploads": 0
+        },
+        "draw_calls": 3,
+        "frame_step": 120,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 16,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 48,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "hdr_sha256": "64a35fd470f2b4d212e3cb74ae972ad96d5c50a43bd3a11ca61b47287242cb9e",
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "rgba8_sha256": "c1edd655d3ee63dda809e26bbd66e80f83173f8d5ea66cdc2238fc137e1bf712"
+      }
+    ],
+    "steady_window_alloc_delta": {
+      "bind_group_reuses": 1904,
+      "bind_groups_created": 0,
+      "buffer_bytes_allocated": 0,
+      "buffer_reuses": 5728,
+      "buffers_created": 0,
+      "texture_reuses": 1190,
+      "textures_created": 0
+    },
+    "steady_window_compaction_delta": {
+      "alive_compaction_steps": 119,
+      "compaction_dispatches": 357,
+      "compaction_readbacks": 4,
+      "indirect_arg_cpu_uploads": 0
+    },
+    "steady_window_frames": 119,
+    "steady_window_residency_delta": {
+      "counter_resets": 0,
+      "particle_state_bytes_uploaded": 0,
+      "particle_state_uploads": 0,
+      "resident_seeds": 0,
+      "resident_steps": 119,
+      "trail_ring_uploads": 0,
+      "uniform_uploads": 119
+    },
+    "triangle_telemetry_note": "telemetry.triangles no longer counts GPU-indirect particle triangles (the count lives on the GPU); use the compaction readback args for the actual drawn vertex count.",
+    "view": "UnifiedSceneRenderer::render_frame (BlockingCapture) — the real unified HDR scene renderer; same slab+key-light+camera scene as the Wave C/D proofs",
+    "width": 192
+  }
+}

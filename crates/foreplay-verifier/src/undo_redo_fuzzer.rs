@@ -21,22 +21,29 @@ pub fn ir_values_bit_identical(a: &IrValue, b: &IrValue) -> bool {
         (IrValue::I64(x), IrValue::I64(y)) => x == y,
         (IrValue::F64(x), IrValue::F64(y)) => x.to_bits() == y.to_bits(),
         (IrValue::String(x), IrValue::String(y)) => x == y,
-        (IrValue::Vec2(x), IrValue::Vec2(y)) => {
-            x.iter().zip(y.iter()).all(|(p, q)| p.to_bits() == q.to_bits())
-        }
-        (IrValue::Vec3(x), IrValue::Vec3(y)) => {
-            x.iter().zip(y.iter()).all(|(p, q)| p.to_bits() == q.to_bits())
-        }
-        (IrValue::Quat(x), IrValue::Quat(y)) => {
-            x.iter().zip(y.iter()).all(|(p, q)| p.to_bits() == q.to_bits())
-        }
-        (IrValue::Color(x), IrValue::Color(y)) => {
-            x.iter().zip(y.iter()).all(|(p, q)| p.to_bits() == q.to_bits())
-        }
+        (IrValue::Vec2(x), IrValue::Vec2(y)) => x
+            .iter()
+            .zip(y.iter())
+            .all(|(p, q)| p.to_bits() == q.to_bits()),
+        (IrValue::Vec3(x), IrValue::Vec3(y)) => x
+            .iter()
+            .zip(y.iter())
+            .all(|(p, q)| p.to_bits() == q.to_bits()),
+        (IrValue::Quat(x), IrValue::Quat(y)) => x
+            .iter()
+            .zip(y.iter())
+            .all(|(p, q)| p.to_bits() == q.to_bits()),
+        (IrValue::Color(x), IrValue::Color(y)) => x
+            .iter()
+            .zip(y.iter())
+            .all(|(p, q)| p.to_bits() == q.to_bits()),
         (IrValue::NodePath(x), IrValue::NodePath(y)) => x == y,
         (IrValue::ResourcePath(x), IrValue::ResourcePath(y)) => x == y,
         (IrValue::Array(x), IrValue::Array(y)) => {
-            x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| ir_values_bit_identical(p, q))
+            x.len() == y.len()
+                && x.iter()
+                    .zip(y.iter())
+                    .all(|(p, q)| ir_values_bit_identical(p, q))
         }
         (IrValue::Map(x), IrValue::Map(y)) => {
             x.len() == y.len()
@@ -178,13 +185,9 @@ impl ShadowHistoryModel {
 #[derive(Clone, PartialEq, Debug)]
 pub enum FuzzOperation {
     /// 1. Insert a new node into the scene.
-    InsertNode {
-        node: IrNode,
-    },
+    InsertNode { node: IrNode },
     /// 2. Remove an existing node by ID.
-    RemoveNode {
-        target_id: NodeId,
-    },
+    RemoveNode { target_id: NodeId },
     /// 3. Set a property on an existing node.
     SetProperty {
         target_id: NodeId,
@@ -192,28 +195,18 @@ pub enum FuzzOperation {
         new_value: Option<IrValue>,
     },
     /// 4. Tune a feel spec knob.
-    TuneFeelSpec {
-        key: String,
-        new_value: Option<f64>,
-    },
+    TuneFeelSpec { key: String, new_value: Option<f64> },
     /// 5. Rename a node.
-    RenameNode {
-        target_id: NodeId,
-        new_name: String,
-    },
+    RenameNode { target_id: NodeId, new_name: String },
     /// 6. Reparent a node.
     ReparentNode {
         target_id: NodeId,
         new_parent: Option<NodeId>,
     },
     /// 7. Connect a signal wire.
-    ConnectSignal {
-        connection: SignalConnection,
-    },
+    ConnectSignal { connection: SignalConnection },
     /// 8. Disconnect a signal wire.
-    DisconnectSignal {
-        connection: SignalConnection,
-    },
+    DisconnectSignal { connection: SignalConnection },
     /// 9. Set node groups.
     SetGroups {
         target_id: NodeId,
@@ -229,21 +222,15 @@ pub enum FuzzOperation {
     /// Random burst of partial redos.
     RedoBurst(usize),
     /// Adversarial Attack: Attempt self-parenting cycle (`A -> Some(A)`).
-    AttackSelfParenting {
-        target_id: NodeId,
-    },
+    AttackSelfParenting { target_id: NodeId },
     /// Adversarial Attack: Attempt multi-hop ancestor cycle (`A -> B -> C`, then `A -> Some(C)`).
     AttackMultiHopCycle,
     /// Adversarial Attack: Atomic batch with failing tail (2 valid + 1 failing).
     AttackFailingBatchRollback,
     /// Intentionally invalid command: Insert duplicate ID.
-    InvalidInsertDuplicate {
-        node_name: String,
-    },
+    InvalidInsertDuplicate { node_name: String },
     /// Intentionally invalid command: Remove non-existent ID.
-    InvalidRemoveMissing {
-        missing_id: NodeId,
-    },
+    InvalidRemoveMissing { missing_id: NodeId },
     /// Intentionally invalid command: Set property on non-existent node.
     InvalidSetPropertyMissing {
         missing_id: NodeId,
@@ -255,9 +242,8 @@ pub enum FuzzOperation {
 /// Finds a `NodeId` that is guaranteed not to exist in the given scene.
 pub fn find_unused_node_id(scene: &IrScene) -> NodeId {
     let max_index = scene.nodes.keys().map(|id| id.index).max().unwrap_or(0);
-    NodeId::new(max_index.saturating_add(1) + 1, 1).unwrap_or_else(|| {
-        NodeId::new(1, 1).expect("valid ID")
-    })
+    NodeId::new(max_index.saturating_add(1) + 1, 1)
+        .unwrap_or_else(|| NodeId::new(1, 1).expect("valid ID"))
 }
 
 /// Executes a full stateful sequence of operations against `HarnessSession` while checking
@@ -287,17 +273,28 @@ pub fn run_stateful_fuzz_sequence(
                     let scene_before = harness.tree.active_scene.clone();
                     let res = harness.execute(EditorCommand::InsertNode { node: node.clone() });
                     if !matches!(res, Err(IrError::NodeAlreadyExists(id)) if id == node.id) {
-                        return Err(format!("Op #{op_idx}: Expected NodeAlreadyExists, got {res:?}"));
+                        return Err(format!(
+                            "Op #{op_idx}: Expected NodeAlreadyExists, got {res:?}"
+                        ));
                     }
                     if !scenes_bit_identical(&harness.tree.active_scene, &scene_before) {
-                        return Err(format!("Op #{op_idx}: active_scene corrupted by failed InsertNode!"));
+                        return Err(format!(
+                            "Op #{op_idx}: active_scene corrupted by failed InsertNode!"
+                        ));
                     }
                 } else {
                     let cmd = EditorCommand::InsertNode { node: node.clone() };
-                    harness.execute(cmd.clone()).map_err(|e| format!("Op #{op_idx} InsertNode failed: {e:?}"))?;
-                    shadow.execute(cmd).map_err(|e| format!("Op #{op_idx} shadow InsertNode failed: {e:?}"))?;
+                    harness
+                        .execute(cmd.clone())
+                        .map_err(|e| format!("Op #{op_idx} InsertNode failed: {e:?}"))?;
+                    shadow
+                        .execute(cmd)
+                        .map_err(|e| format!("Op #{op_idx} shadow InsertNode failed: {e:?}"))?;
                     if !scenes_bit_identical(&harness.tree.active_scene, &shadow.current_scene) {
-                        return Err(format!("Op #{op_idx}: Mismatch after InsertNode({:?})", node.id));
+                        return Err(format!(
+                            "Op #{op_idx}: Mismatch after InsertNode({:?})",
+                            node.id
+                        ));
                     }
                 }
             }
@@ -315,12 +312,22 @@ pub fn run_stateful_fuzz_sequence(
                     continue;
                 }
 
-                if let Some(existing_node) = harness.tree.active_scene.nodes.get(target_id).cloned() {
-                    let cmd = EditorCommand::RemoveNode { node: existing_node };
-                    harness.execute(cmd.clone()).map_err(|e| format!("Op #{op_idx} RemoveNode failed: {e:?}"))?;
-                    shadow.execute(cmd).map_err(|e| format!("Op #{op_idx} shadow RemoveNode failed: {e:?}"))?;
+                if let Some(existing_node) = harness.tree.active_scene.nodes.get(target_id).cloned()
+                {
+                    let cmd = EditorCommand::RemoveNode {
+                        node: existing_node,
+                    };
+                    harness
+                        .execute(cmd.clone())
+                        .map_err(|e| format!("Op #{op_idx} RemoveNode failed: {e:?}"))?;
+                    shadow
+                        .execute(cmd)
+                        .map_err(|e| format!("Op #{op_idx} shadow RemoveNode failed: {e:?}"))?;
                     if !scenes_bit_identical(&harness.tree.active_scene, &shadow.current_scene) {
-                        return Err(format!("Op #{op_idx}: Mismatch after RemoveNode({:?})", target_id));
+                        return Err(format!(
+                            "Op #{op_idx}: Mismatch after RemoveNode({:?})",
+                            target_id
+                        ));
                     }
                 } else {
                     let scene_before = harness.tree.active_scene.clone();
@@ -338,12 +345,18 @@ pub fn run_stateful_fuzz_sequence(
                         return Err(format!("Op #{op_idx}: Expected NodeNotFound, got {res:?}"));
                     }
                     if !scenes_bit_identical(&harness.tree.active_scene, &scene_before) {
-                        return Err(format!("Op #{op_idx}: active_scene corrupted by failed RemoveNode!"));
+                        return Err(format!(
+                            "Op #{op_idx}: active_scene corrupted by failed RemoveNode!"
+                        ));
                     }
                 }
             }
 
-            FuzzOperation::SetProperty { target_id, key, new_value } => {
+            FuzzOperation::SetProperty {
+                target_id,
+                key,
+                new_value,
+            } => {
                 if let Some(node) = harness.tree.active_scene.nodes.get(target_id) {
                     let old_value = node.properties.get(key).cloned();
                     let cmd = EditorCommand::SetProperty {
@@ -352,10 +365,17 @@ pub fn run_stateful_fuzz_sequence(
                         old_value,
                         new_value: new_value.clone(),
                     };
-                    harness.execute(cmd.clone()).map_err(|e| format!("Op #{op_idx} SetProperty failed: {e:?}"))?;
-                    shadow.execute(cmd).map_err(|e| format!("Op #{op_idx} shadow SetProperty failed: {e:?}"))?;
+                    harness
+                        .execute(cmd.clone())
+                        .map_err(|e| format!("Op #{op_idx} SetProperty failed: {e:?}"))?;
+                    shadow
+                        .execute(cmd)
+                        .map_err(|e| format!("Op #{op_idx} shadow SetProperty failed: {e:?}"))?;
                     if !scenes_bit_identical(&harness.tree.active_scene, &shadow.current_scene) {
-                        return Err(format!("Op #{op_idx}: Mismatch after SetProperty({:?}, {})", target_id, key));
+                        return Err(format!(
+                            "Op #{op_idx}: Mismatch after SetProperty({:?}, {})",
+                            target_id, key
+                        ));
                     }
                 } else {
                     let scene_before = harness.tree.active_scene.clone();
@@ -370,7 +390,9 @@ pub fn run_stateful_fuzz_sequence(
                         return Err(format!("Op #{op_idx}: Expected NodeNotFound, got {res:?}"));
                     }
                     if !scenes_bit_identical(&harness.tree.active_scene, &scene_before) {
-                        return Err(format!("Op #{op_idx}: active_scene corrupted by failed SetProperty!"));
+                        return Err(format!(
+                            "Op #{op_idx}: active_scene corrupted by failed SetProperty!"
+                        ));
                     }
                 }
             }
@@ -382,14 +404,21 @@ pub fn run_stateful_fuzz_sequence(
                     old_value,
                     new_value: *new_value,
                 };
-                harness.execute(cmd.clone()).map_err(|e| format!("Op #{op_idx} TuneFeelSpec failed: {e:?}"))?;
-                shadow.execute(cmd).map_err(|e| format!("Op #{op_idx} shadow TuneFeelSpec failed: {e:?}"))?;
+                harness
+                    .execute(cmd.clone())
+                    .map_err(|e| format!("Op #{op_idx} TuneFeelSpec failed: {e:?}"))?;
+                shadow
+                    .execute(cmd)
+                    .map_err(|e| format!("Op #{op_idx} shadow TuneFeelSpec failed: {e:?}"))?;
                 if !scenes_bit_identical(&harness.tree.active_scene, &shadow.current_scene) {
                     return Err(format!("Op #{op_idx}: Mismatch after TuneFeelSpec({key})"));
                 }
             }
 
-            FuzzOperation::RenameNode { target_id, new_name } => {
+            FuzzOperation::RenameNode {
+                target_id,
+                new_name,
+            } => {
                 if let Some(node) = harness.tree.active_scene.nodes.get(target_id) {
                     let old_name = node.name.clone();
                     let cmd = EditorCommand::RenameNode {
@@ -397,8 +426,12 @@ pub fn run_stateful_fuzz_sequence(
                         old_name,
                         new_name: new_name.clone(),
                     };
-                    harness.execute(cmd.clone()).map_err(|e| format!("Op #{op_idx} RenameNode failed: {e:?}"))?;
-                    shadow.execute(cmd).map_err(|e| format!("Op #{op_idx} shadow RenameNode failed: {e:?}"))?;
+                    harness
+                        .execute(cmd.clone())
+                        .map_err(|e| format!("Op #{op_idx} RenameNode failed: {e:?}"))?;
+                    shadow
+                        .execute(cmd)
+                        .map_err(|e| format!("Op #{op_idx} shadow RenameNode failed: {e:?}"))?;
                     if !scenes_bit_identical(&harness.tree.active_scene, &shadow.current_scene) {
                         return Err(format!("Op #{op_idx}: Mismatch after RenameNode"));
                     }
@@ -411,15 +444,22 @@ pub fn run_stateful_fuzz_sequence(
                     };
                     let res = harness.execute(cmd);
                     if !matches!(res, Err(IrError::NodeNotFound(id)) if id == *target_id) {
-                        return Err(format!("Op #{op_idx}: Expected NodeNotFound for missing Rename"));
+                        return Err(format!(
+                            "Op #{op_idx}: Expected NodeNotFound for missing Rename"
+                        ));
                     }
                     if !scenes_bit_identical(&harness.tree.active_scene, &scene_before) {
-                        return Err(format!("Op #{op_idx}: active_scene corrupted by failed RenameNode"));
+                        return Err(format!(
+                            "Op #{op_idx}: active_scene corrupted by failed RenameNode"
+                        ));
                     }
                 }
             }
 
-            FuzzOperation::ReparentNode { target_id, new_parent } => {
+            FuzzOperation::ReparentNode {
+                target_id,
+                new_parent,
+            } => {
                 let target_exists = harness.tree.active_scene.nodes.contains_key(target_id);
                 let parent_exists = match new_parent {
                     Some(p) => harness.tree.active_scene.nodes.contains_key(p),
@@ -435,12 +475,20 @@ pub fn run_stateful_fuzz_sequence(
                     };
                     let res = harness.execute(cmd);
                     if !matches!(res, Err(IrError::NodeNotFound(_))) {
-                        return Err(format!("Op #{op_idx}: Expected NodeNotFound on missing reparent target"));
+                        return Err(format!(
+                            "Op #{op_idx}: Expected NodeNotFound on missing reparent target"
+                        ));
                     }
                     if !scenes_bit_identical(&harness.tree.active_scene, &scene_before) {
-                        return Err(format!("Op #{op_idx}: active_scene corrupted by failed ReparentNode"));
+                        return Err(format!(
+                            "Op #{op_idx}: active_scene corrupted by failed ReparentNode"
+                        ));
                     }
-                } else if harness.tree.active_scene.would_create_cycle(*target_id, *new_parent) {
+                } else if harness
+                    .tree
+                    .active_scene
+                    .would_create_cycle(*target_id, *new_parent)
+                {
                     let scene_before = harness.tree.active_scene.clone();
                     let old_parent = harness.tree.active_scene.nodes[target_id].parent;
                     let cmd = EditorCommand::ReparentNode {
@@ -450,10 +498,14 @@ pub fn run_stateful_fuzz_sequence(
                     };
                     let res = harness.execute(cmd);
                     if !matches!(res, Err(IrError::InvalidHierarchyCycle(id)) if id == *target_id) {
-                        return Err(format!("Op #{op_idx}: Expected InvalidHierarchyCycle({target_id:?}), got {res:?}"));
+                        return Err(format!(
+                            "Op #{op_idx}: Expected InvalidHierarchyCycle({target_id:?}), got {res:?}"
+                        ));
                     }
                     if !scenes_bit_identical(&harness.tree.active_scene, &scene_before) {
-                        return Err(format!("Op #{op_idx}: active_scene corrupted by cyclic ReparentNode!"));
+                        return Err(format!(
+                            "Op #{op_idx}: active_scene corrupted by cyclic ReparentNode!"
+                        ));
                     }
                 } else {
                     let old_parent = harness.tree.active_scene.nodes[target_id].parent;
@@ -462,8 +514,12 @@ pub fn run_stateful_fuzz_sequence(
                         old_parent,
                         new_parent: *new_parent,
                     };
-                    harness.execute(cmd.clone()).map_err(|e| format!("Op #{op_idx} ReparentNode failed: {e:?}"))?;
-                    shadow.execute(cmd).map_err(|e| format!("Op #{op_idx} shadow ReparentNode failed: {e:?}"))?;
+                    harness
+                        .execute(cmd.clone())
+                        .map_err(|e| format!("Op #{op_idx} ReparentNode failed: {e:?}"))?;
+                    shadow
+                        .execute(cmd)
+                        .map_err(|e| format!("Op #{op_idx} shadow ReparentNode failed: {e:?}"))?;
                     if !scenes_bit_identical(&harness.tree.active_scene, &shadow.current_scene) {
                         return Err(format!("Op #{op_idx}: Mismatch after ReparentNode"));
                     }
@@ -471,32 +527,56 @@ pub fn run_stateful_fuzz_sequence(
             }
 
             FuzzOperation::ConnectSignal { connection } => {
-                let from_exists = harness.tree.active_scene.nodes.contains_key(&connection.from_node);
-                let to_exists = harness.tree.active_scene.nodes.contains_key(&connection.to_node);
+                let from_exists = harness
+                    .tree
+                    .active_scene
+                    .nodes
+                    .contains_key(&connection.from_node);
+                let to_exists = harness
+                    .tree
+                    .active_scene
+                    .nodes
+                    .contains_key(&connection.to_node);
                 let already_connected = harness.tree.active_scene.connections.contains(connection);
 
                 if !from_exists || !to_exists {
                     let scene_before = harness.tree.active_scene.clone();
-                    let res = harness.execute(EditorCommand::ConnectSignal { connection: connection.clone() });
+                    let res = harness.execute(EditorCommand::ConnectSignal {
+                        connection: connection.clone(),
+                    });
                     if !matches!(res, Err(IrError::NodeNotFound(_))) {
-                        return Err(format!("Op #{op_idx}: Expected NodeNotFound on missing signal endpoints"));
+                        return Err(format!(
+                            "Op #{op_idx}: Expected NodeNotFound on missing signal endpoints"
+                        ));
                     }
                     if !scenes_bit_identical(&harness.tree.active_scene, &scene_before) {
-                        return Err(format!("Op #{op_idx}: scene corrupted by invalid ConnectSignal"));
+                        return Err(format!(
+                            "Op #{op_idx}: scene corrupted by invalid ConnectSignal"
+                        ));
                     }
                 } else if already_connected {
                     let scene_before = harness.tree.active_scene.clone();
-                    let res = harness.execute(EditorCommand::ConnectSignal { connection: connection.clone() });
+                    let res = harness.execute(EditorCommand::ConnectSignal {
+                        connection: connection.clone(),
+                    });
                     if !matches!(res, Err(IrError::ConnectionAlreadyExists(_))) {
                         return Err(format!("Op #{op_idx}: Expected ConnectionAlreadyExists"));
                     }
                     if !scenes_bit_identical(&harness.tree.active_scene, &scene_before) {
-                        return Err(format!("Op #{op_idx}: scene corrupted by duplicate ConnectSignal"));
+                        return Err(format!(
+                            "Op #{op_idx}: scene corrupted by duplicate ConnectSignal"
+                        ));
                     }
                 } else {
-                    let cmd = EditorCommand::ConnectSignal { connection: connection.clone() };
-                    harness.execute(cmd.clone()).map_err(|e| format!("Op #{op_idx} ConnectSignal failed: {e:?}"))?;
-                    shadow.execute(cmd).map_err(|e| format!("Op #{op_idx} shadow ConnectSignal failed: {e:?}"))?;
+                    let cmd = EditorCommand::ConnectSignal {
+                        connection: connection.clone(),
+                    };
+                    harness
+                        .execute(cmd.clone())
+                        .map_err(|e| format!("Op #{op_idx} ConnectSignal failed: {e:?}"))?;
+                    shadow
+                        .execute(cmd)
+                        .map_err(|e| format!("Op #{op_idx} shadow ConnectSignal failed: {e:?}"))?;
                     if !scenes_bit_identical(&harness.tree.active_scene, &shadow.current_scene) {
                         return Err(format!("Op #{op_idx}: Mismatch after ConnectSignal"));
                     }
@@ -507,24 +587,39 @@ pub fn run_stateful_fuzz_sequence(
                 let exists = harness.tree.active_scene.connections.contains(connection);
                 if !exists {
                     let scene_before = harness.tree.active_scene.clone();
-                    let res = harness.execute(EditorCommand::DisconnectSignal { connection: connection.clone() });
+                    let res = harness.execute(EditorCommand::DisconnectSignal {
+                        connection: connection.clone(),
+                    });
                     if !matches!(res, Err(IrError::ConnectionNotFound(_))) {
-                        return Err(format!("Op #{op_idx}: Expected ConnectionNotFound on missing disconnect"));
+                        return Err(format!(
+                            "Op #{op_idx}: Expected ConnectionNotFound on missing disconnect"
+                        ));
                     }
                     if !scenes_bit_identical(&harness.tree.active_scene, &scene_before) {
-                        return Err(format!("Op #{op_idx}: scene corrupted by invalid DisconnectSignal"));
+                        return Err(format!(
+                            "Op #{op_idx}: scene corrupted by invalid DisconnectSignal"
+                        ));
                     }
                 } else {
-                    let cmd = EditorCommand::DisconnectSignal { connection: connection.clone() };
-                    harness.execute(cmd.clone()).map_err(|e| format!("Op #{op_idx} DisconnectSignal failed: {e:?}"))?;
-                    shadow.execute(cmd).map_err(|e| format!("Op #{op_idx} shadow DisconnectSignal failed: {e:?}"))?;
+                    let cmd = EditorCommand::DisconnectSignal {
+                        connection: connection.clone(),
+                    };
+                    harness
+                        .execute(cmd.clone())
+                        .map_err(|e| format!("Op #{op_idx} DisconnectSignal failed: {e:?}"))?;
+                    shadow.execute(cmd).map_err(|e| {
+                        format!("Op #{op_idx} shadow DisconnectSignal failed: {e:?}")
+                    })?;
                     if !scenes_bit_identical(&harness.tree.active_scene, &shadow.current_scene) {
                         return Err(format!("Op #{op_idx}: Mismatch after DisconnectSignal"));
                     }
                 }
             }
 
-            FuzzOperation::SetGroups { target_id, new_groups } => {
+            FuzzOperation::SetGroups {
+                target_id,
+                new_groups,
+            } => {
                 if let Some(node) = harness.tree.active_scene.nodes.get(target_id) {
                     let old_groups = node.groups.clone();
                     let cmd = EditorCommand::SetGroups {
@@ -532,8 +627,12 @@ pub fn run_stateful_fuzz_sequence(
                         old_groups,
                         new_groups: new_groups.clone(),
                     };
-                    harness.execute(cmd.clone()).map_err(|e| format!("Op #{op_idx} SetGroups failed: {e:?}"))?;
-                    shadow.execute(cmd).map_err(|e| format!("Op #{op_idx} shadow SetGroups failed: {e:?}"))?;
+                    harness
+                        .execute(cmd.clone())
+                        .map_err(|e| format!("Op #{op_idx} SetGroups failed: {e:?}"))?;
+                    shadow
+                        .execute(cmd)
+                        .map_err(|e| format!("Op #{op_idx} shadow SetGroups failed: {e:?}"))?;
                     if !scenes_bit_identical(&harness.tree.active_scene, &shadow.current_scene) {
                         return Err(format!("Op #{op_idx}: Mismatch after SetGroups"));
                     }
@@ -546,10 +645,14 @@ pub fn run_stateful_fuzz_sequence(
                     };
                     let res = harness.execute(cmd);
                     if !matches!(res, Err(IrError::NodeNotFound(id)) if id == *target_id) {
-                        return Err(format!("Op #{op_idx}: Expected NodeNotFound for missing SetGroups"));
+                        return Err(format!(
+                            "Op #{op_idx}: Expected NodeNotFound for missing SetGroups"
+                        ));
                     }
                     if !scenes_bit_identical(&harness.tree.active_scene, &scene_before) {
-                        return Err(format!("Op #{op_idx}: scene corrupted by invalid SetGroups"));
+                        return Err(format!(
+                            "Op #{op_idx}: scene corrupted by invalid SetGroups"
+                        ));
                     }
                 }
             }
@@ -562,7 +665,9 @@ pub fn run_stateful_fuzz_sequence(
                 let harness_res = harness.execute(cmd.clone());
                 let shadow_res = shadow.execute(cmd);
                 if harness_res.is_ok() != shadow_res.is_ok() {
-                    return Err(format!("Op #{op_idx}: Batch execution outcome disagreed between harness and shadow!"));
+                    return Err(format!(
+                        "Op #{op_idx}: Batch execution outcome disagreed between harness and shadow!"
+                    ));
                 }
                 if !scenes_bit_identical(&harness.tree.active_scene, &shadow.current_scene) {
                     return Err(format!("Op #{op_idx}: Mismatch after Batch"));
@@ -591,7 +696,9 @@ pub fn run_stateful_fuzz_sequence(
                 }
 
                 if !scenes_bit_identical(&harness.tree.active_scene, &scene_before_burst) {
-                    return Err(format!("Op #{op_idx}: Invariant (a) failed! undo({undone_count}) + redo({undone_count}) failed restoration!"));
+                    return Err(format!(
+                        "Op #{op_idx}: Invariant (a) failed! undo({undone_count}) + redo({undone_count}) failed restoration!"
+                    ));
                 }
             }
 
@@ -619,7 +726,9 @@ pub fn run_stateful_fuzz_sequence(
                     };
                     let res = harness.execute(cmd);
                     if !matches!(res, Err(IrError::InvalidHierarchyCycle(id)) if id == *target_id) {
-                        return Err(format!("Self-parenting attack failed to reject cycle! Got {res:?}"));
+                        return Err(format!(
+                            "Self-parenting attack failed to reject cycle! Got {res:?}"
+                        ));
                     }
                     if !scenes_bit_identical(&harness.tree.active_scene, &scene_before) {
                         return Err("Self-parenting attack corrupted active_scene!".into());
@@ -650,7 +759,9 @@ pub fn run_stateful_fuzz_sequence(
                     };
                     let res = harness.execute(attack_cmd);
                     if !matches!(res, Err(IrError::InvalidHierarchyCycle(id)) if id == ancestor) {
-                        return Err(format!("Multi-hop cycle attack failed! Expected InvalidHierarchyCycle({ancestor:?}), got {res:?}"));
+                        return Err(format!(
+                            "Multi-hop cycle attack failed! Expected InvalidHierarchyCycle({ancestor:?}), got {res:?}"
+                        ));
                     }
                     if !scenes_bit_identical(&harness.tree.active_scene, &scene_before) {
                         return Err("Multi-hop cycle attack corrupted active_scene!".into());
@@ -662,9 +773,17 @@ pub fn run_stateful_fuzz_sequence(
                     let id_a = NodeId::new(99_001, 1).unwrap();
                     let id_b = NodeId::new(99_002, 1).unwrap();
                     let id_c = NodeId::new(99_003, 1).unwrap();
-                    local_scene.nodes.insert(id_a, make_test_node(99_001, 1, "IsoA", "Node3D", None));
-                    local_scene.nodes.insert(id_b, make_test_node(99_002, 1, "IsoB", "Node3D", Some(id_a)));
-                    local_scene.nodes.insert(id_c, make_test_node(99_003, 1, "IsoC", "Node3D", Some(id_b)));
+                    local_scene
+                        .nodes
+                        .insert(id_a, make_test_node(99_001, 1, "IsoA", "Node3D", None));
+                    local_scene.nodes.insert(
+                        id_b,
+                        make_test_node(99_002, 1, "IsoB", "Node3D", Some(id_a)),
+                    );
+                    local_scene.nodes.insert(
+                        id_c,
+                        make_test_node(99_003, 1, "IsoC", "Node3D", Some(id_b)),
+                    );
 
                     let mut local_harness = HarnessSession::new(local_scene.clone());
                     let attack_cmd = EditorCommand::ReparentNode {
@@ -674,7 +793,9 @@ pub fn run_stateful_fuzz_sequence(
                     };
                     let res = local_harness.execute(attack_cmd);
                     if !matches!(res, Err(IrError::InvalidHierarchyCycle(id)) if id == id_a) {
-                        return Err(format!("Local multi-hop cycle attack failed! Expected InvalidHierarchyCycle({id_a:?}), got {res:?}"));
+                        return Err(format!(
+                            "Local multi-hop cycle attack failed! Expected InvalidHierarchyCycle({id_a:?}), got {res:?}"
+                        ));
                     }
                     if !scenes_bit_identical(&local_harness.tree.active_scene, &local_scene) {
                         return Err("Local multi-hop cycle attack corrupted active_scene!".into());
@@ -685,7 +806,13 @@ pub fn run_stateful_fuzz_sequence(
             FuzzOperation::AttackFailingBatchRollback => {
                 let scene_before = harness.tree.active_scene.clone();
                 let unused_id = find_unused_node_id(&harness.tree.active_scene);
-                let valid_node = make_test_node(unused_id.index, unused_id.generation.get(), "BatchValid", "Node3D", None);
+                let valid_node = make_test_node(
+                    unused_id.index,
+                    unused_id.generation.get(),
+                    "BatchValid",
+                    "Node3D",
+                    None,
+                );
 
                 // Subcommand 1: valid insert
                 let sub1 = EditorCommand::InsertNode { node: valid_node };
@@ -707,11 +834,16 @@ pub fn run_stateful_fuzz_sequence(
 
                 let res = harness.execute(failing_batch);
                 if !matches!(res, Err(IrError::NodeNotFound(id)) if id == missing) {
-                    return Err(format!("Atomic batch rollback attack expected NodeNotFound, got {res:?}"));
+                    return Err(format!(
+                        "Atomic batch rollback attack expected NodeNotFound, got {res:?}"
+                    ));
                 }
                 // PROVE: active_scene is 100% untouched by partially executed subcommands
                 if !scenes_bit_identical(&harness.tree.active_scene, &scene_before) {
-                    return Err("Atomic Batch rollback VIOLATED! active_scene was partially mutated!".into());
+                    return Err(
+                        "Atomic Batch rollback VIOLATED! active_scene was partially mutated!"
+                            .into(),
+                    );
                 }
             }
 
@@ -732,7 +864,9 @@ pub fn run_stateful_fuzz_sequence(
                         return Err(format!("Op #{op_idx}: Expected NodeAlreadyExists"));
                     }
                     if !scenes_bit_identical(&harness.tree.active_scene, &scene_before) {
-                        return Err(format!("Op #{op_idx}: active_scene mutated by invalid duplicate insert!"));
+                        return Err(format!(
+                            "Op #{op_idx}: active_scene mutated by invalid duplicate insert!"
+                        ));
                     }
                 }
             }
@@ -744,17 +878,24 @@ pub fn run_stateful_fuzz_sequence(
                     *missing_id
                 };
                 let scene_before = harness.tree.active_scene.clone();
-                let dummy = make_test_node(id.index, id.generation.get(), "NonExistent", "Node", None);
+                let dummy =
+                    make_test_node(id.index, id.generation.get(), "NonExistent", "Node", None);
                 let res = harness.execute(EditorCommand::RemoveNode { node: dummy });
                 if !matches!(res, Err(IrError::NodeNotFound(i)) if i == id) {
                     return Err(format!("Op #{op_idx}: Expected NodeNotFound"));
                 }
                 if !scenes_bit_identical(&harness.tree.active_scene, &scene_before) {
-                    return Err(format!("Op #{op_idx}: active_scene mutated by invalid remove!"));
+                    return Err(format!(
+                        "Op #{op_idx}: active_scene mutated by invalid remove!"
+                    ));
                 }
             }
 
-            FuzzOperation::InvalidSetPropertyMissing { missing_id, key, value } => {
+            FuzzOperation::InvalidSetPropertyMissing {
+                missing_id,
+                key,
+                value,
+            } => {
                 let id = if harness.tree.active_scene.nodes.contains_key(missing_id) {
                     find_unused_node_id(&harness.tree.active_scene)
                 } else {
@@ -772,7 +913,9 @@ pub fn run_stateful_fuzz_sequence(
                     return Err(format!("Op #{op_idx}: Expected NodeNotFound"));
                 }
                 if !scenes_bit_identical(&harness.tree.active_scene, &scene_before) {
-                    return Err(format!("Op #{op_idx}: active_scene mutated by invalid set property!"));
+                    return Err(format!(
+                        "Op #{op_idx}: active_scene mutated by invalid set property!"
+                    ));
                 }
             }
         }
@@ -781,7 +924,10 @@ pub fn run_stateful_fuzz_sequence(
     // Invariant b) proof: Unwinding entire undo stack always restores exact initial IrScene
     let scene_at_end = harness.tree.active_scene.clone();
     let mut total_undone = 0;
-    while harness.undo().map_err(|e| format!("Final unwind step failed: {e:?}"))? {
+    while harness
+        .undo()
+        .map_err(|e| format!("Final unwind step failed: {e:?}"))?
+    {
         total_undone += 1;
     }
 
@@ -791,30 +937,50 @@ pub fn run_stateful_fuzz_sequence(
 
     // Rewind back to end of operations
     let mut total_rewound = 0;
-    while harness.redo().map_err(|e| format!("Final rewind step failed: {e:?}"))? {
+    while harness
+        .redo()
+        .map_err(|e| format!("Final rewind step failed: {e:?}"))?
+    {
         total_rewound += 1;
     }
     if total_undone != total_rewound {
-        return Err(format!("Total undone ({total_undone}) != total rewound ({total_rewound})!"));
+        return Err(format!(
+            "Total undone ({total_undone}) != total rewound ({total_rewound})!"
+        ));
     }
     if !scenes_bit_identical(&harness.tree.active_scene, &scene_at_end) {
         return Err("Rewinding back to end did not restore pre-unwind scene state!".into());
     }
 
     // Invariant c) proof: Executing a new command after undo() deterministically clears Redo stack
-    if harness.undo().map_err(|e| format!("Pre-clearing undo failed: {e:?}"))? {
+    if harness
+        .undo()
+        .map_err(|e| format!("Pre-clearing undo failed: {e:?}"))?
+    {
         let new_id = find_unused_node_id(&harness.tree.active_scene);
-        let canary_node = make_test_node(new_id.index, new_id.generation.get(), "CanaryNode", "Node3D", None);
+        let canary_node = make_test_node(
+            new_id.index,
+            new_id.generation.get(),
+            "CanaryNode",
+            "Node3D",
+            None,
+        );
         harness
             .execute(EditorCommand::InsertNode { node: canary_node })
             .map_err(|e| format!("Canary insert failed: {e:?}"))?;
 
-        let redo_after_new_cmd = harness.redo().map_err(|e| format!("Redo check failed: {e:?}"))?;
+        let redo_after_new_cmd = harness
+            .redo()
+            .map_err(|e| format!("Redo check failed: {e:?}"))?;
         if redo_after_new_cmd {
-            return Err("Invariant (c) failed! redo() succeeded after new command was executed!".into());
+            return Err(
+                "Invariant (c) failed! redo() succeeded after new command was executed!".into(),
+            );
         }
 
-        harness.undo().map_err(|e| format!("Canary undo failed: {e:?}"))?;
+        harness
+            .undo()
+            .map_err(|e| format!("Canary undo failed: {e:?}"))?;
         if harness.tree.active_scene.nodes.contains_key(&new_id) {
             return Err("Canary node still present after undoing canary!".into());
         }
@@ -831,7 +997,11 @@ struct FastRng {
 impl FastRng {
     fn new(seed: u64) -> Self {
         Self {
-            state: if seed == 0 { 0xCAFE_BABE_DEAD_BEEF } else { seed },
+            state: if seed == 0 {
+                0xCAFE_BABE_DEAD_BEEF
+            } else {
+                seed
+            },
         }
     }
 
@@ -845,7 +1015,11 @@ impl FastRng {
     }
 
     fn next_usize(&mut self, max: usize) -> usize {
-        if max == 0 { 0 } else { (self.next_u64() as usize) % max }
+        if max == 0 {
+            0
+        } else {
+            (self.next_u64() as usize) % max
+        }
     }
 }
 
@@ -874,7 +1048,8 @@ pub fn verify_10k_step_undo_redo_marathon() -> VerificationReceipt {
                 let node_id = NodeId::new((step % 50 + 1) as u32, 1).unwrap();
                 if !harness.tree.active_scene.nodes.contains_key(&node_id) {
                     let parent = Some(NodeId::new(0, 1).unwrap());
-                    let node = make_test_node(node_id.index, 1, format!("Node_{step}"), "Node3D", parent);
+                    let node =
+                        make_test_node(node_id.index, 1, format!("Node_{step}"), "Node3D", parent);
                     let cmd = EditorCommand::InsertNode { node };
                     if harness.execute(cmd.clone()).is_ok() {
                         let _ = shadow.execute(cmd);
@@ -916,7 +1091,8 @@ pub fn verify_10k_step_undo_redo_marathon() -> VerificationReceipt {
             }
             2 => {
                 // Set property
-                let existing_ids: Vec<_> = harness.tree.active_scene.nodes.keys().copied().collect();
+                let existing_ids: Vec<_> =
+                    harness.tree.active_scene.nodes.keys().copied().collect();
                 if !existing_ids.is_empty() {
                     let target_id = existing_ids[rng.next_usize(existing_ids.len())];
                     let old_val = harness.tree.active_scene.nodes[&target_id]
@@ -937,7 +1113,12 @@ pub fn verify_10k_step_undo_redo_marathon() -> VerificationReceipt {
             }
             3 => {
                 // Tune feel spec
-                let old_val = harness.tree.active_scene.feel_overrides.get("skater_speed").copied();
+                let old_val = harness
+                    .tree
+                    .active_scene
+                    .feel_overrides
+                    .get("skater_speed")
+                    .copied();
                 let cmd = EditorCommand::TuneFeelSpec {
                     key: "skater_speed".into(),
                     old_value: old_val,
@@ -949,7 +1130,8 @@ pub fn verify_10k_step_undo_redo_marathon() -> VerificationReceipt {
             }
             4 => {
                 // Rename node
-                let existing_ids: Vec<_> = harness.tree.active_scene.nodes.keys().copied().collect();
+                let existing_ids: Vec<_> =
+                    harness.tree.active_scene.nodes.keys().copied().collect();
                 if !existing_ids.is_empty() {
                     let target_id = existing_ids[rng.next_usize(existing_ids.len())];
                     let old_name = harness.tree.active_scene.nodes[&target_id].name.clone();
@@ -966,11 +1148,17 @@ pub fn verify_10k_step_undo_redo_marathon() -> VerificationReceipt {
             }
             5 => {
                 // Reparent node safely
-                let existing_ids: Vec<_> = harness.tree.active_scene.nodes.keys().copied().collect();
+                let existing_ids: Vec<_> =
+                    harness.tree.active_scene.nodes.keys().copied().collect();
                 if existing_ids.len() > 1 {
                     let target_id = existing_ids[rng.next_usize(existing_ids.len())];
                     let new_parent = Some(existing_ids[rng.next_usize(existing_ids.len())]);
-                    if target_id.index != 0 && !harness.tree.active_scene.would_create_cycle(target_id, new_parent) {
+                    if target_id.index != 0
+                        && !harness
+                            .tree
+                            .active_scene
+                            .would_create_cycle(target_id, new_parent)
+                    {
                         let old_parent = harness.tree.active_scene.nodes[&target_id].parent;
                         let cmd = EditorCommand::ReparentNode {
                             node_id: target_id,
@@ -985,7 +1173,8 @@ pub fn verify_10k_step_undo_redo_marathon() -> VerificationReceipt {
             }
             6 => {
                 // Set groups
-                let existing_ids: Vec<_> = harness.tree.active_scene.nodes.keys().copied().collect();
+                let existing_ids: Vec<_> =
+                    harness.tree.active_scene.nodes.keys().copied().collect();
                 if !existing_ids.is_empty() {
                     let target_id = existing_ids[rng.next_usize(existing_ids.len())];
                     let old_groups = harness.tree.active_scene.nodes[&target_id].groups.clone();
@@ -1002,7 +1191,8 @@ pub fn verify_10k_step_undo_redo_marathon() -> VerificationReceipt {
             }
             7 => {
                 // Connect signal
-                let existing_ids: Vec<_> = harness.tree.active_scene.nodes.keys().copied().collect();
+                let existing_ids: Vec<_> =
+                    harness.tree.active_scene.nodes.keys().copied().collect();
                 if existing_ids.len() >= 2 {
                     let from = existing_ids[0];
                     let to = existing_ids[1];
@@ -1032,7 +1222,8 @@ pub fn verify_10k_step_undo_redo_marathon() -> VerificationReceipt {
             }
             9 => {
                 // Attack: self-parenting cycle (must reject with InvalidHierarchyCycle)
-                let existing_ids: Vec<_> = harness.tree.active_scene.nodes.keys().copied().collect();
+                let existing_ids: Vec<_> =
+                    harness.tree.active_scene.nodes.keys().copied().collect();
                 if !existing_ids.is_empty() {
                     let target_id = existing_ids[rng.next_usize(existing_ids.len())];
                     let scene_before = harness.tree.active_scene.clone();
@@ -1104,12 +1295,22 @@ pub fn verify_10k_step_undo_redo_marathon() -> VerificationReceipt {
                 // Valid atomic batch (2 subcommands)
                 let sub1 = EditorCommand::TuneFeelSpec {
                     key: "batch_knob_a".into(),
-                    old_value: harness.tree.active_scene.feel_overrides.get("batch_knob_a").copied(),
+                    old_value: harness
+                        .tree
+                        .active_scene
+                        .feel_overrides
+                        .get("batch_knob_a")
+                        .copied(),
                     new_value: Some((step as f64) * 0.1),
                 };
                 let sub2 = EditorCommand::TuneFeelSpec {
                     key: "batch_knob_b".into(),
-                    old_value: harness.tree.active_scene.feel_overrides.get("batch_knob_b").copied(),
+                    old_value: harness
+                        .tree
+                        .active_scene
+                        .feel_overrides
+                        .get("batch_knob_b")
+                        .copied(),
                     new_value: Some((step as f64) * 0.2),
                 };
                 let batch = EditorCommand::Batch {
@@ -1249,7 +1450,10 @@ pub fn sample_adversarial_ir_values() -> Vec<IrValue> {
     values.push(nested_array);
 
     let mut map_inner = BTreeMap::new();
-    map_inner.insert("sub_key".into(), IrValue::String("sub_val\nwith_newline".into()));
+    map_inner.insert(
+        "sub_key".into(),
+        IrValue::String("sub_val\nwith_newline".into()),
+    );
     map_inner.insert("float_val".into(), IrValue::F64(f64::EPSILON));
 
     let mut map_outer = BTreeMap::new();
@@ -1287,9 +1491,8 @@ pub fn make_test_node(
 /// Proptest strategy generating arbitrary `NodeId`s.
 pub fn arb_node_id(max_index: u32) -> impl proptest::strategy::Strategy<Value = NodeId> {
     use proptest::prelude::*;
-    (0..=max_index, 1..=5u32).prop_map(|(idx, generation)| {
-        NodeId::new(idx, generation).expect("non-zero generation")
-    })
+    (0..=max_index, 1..=5u32)
+        .prop_map(|(idx, generation)| NodeId::new(idx, generation).expect("non-zero generation"))
 }
 
 /// Proptest strategy generating arbitrary `IrValue`s.
@@ -1388,14 +1591,26 @@ pub fn arb_fuzz_operation() -> impl proptest::strategy::Strategy<Value = FuzzOpe
         )
             .prop_map(|(key, new_value)| FuzzOperation::TuneFeelSpec { key, new_value }),
         // 5. RenameNode
-        (arb_node_id(25), "[A-Z][a-zA-Z0-9_]{1,10}")
-            .prop_map(|(target_id, new_name)| FuzzOperation::RenameNode { target_id, new_name }),
+        (arb_node_id(25), "[A-Z][a-zA-Z0-9_]{1,10}").prop_map(|(target_id, new_name)| {
+            FuzzOperation::RenameNode {
+                target_id,
+                new_name,
+            }
+        }),
         // 6. ReparentNode
-        (arb_node_id(25), prop::option::of(arb_node_id(25)))
-            .prop_map(|(target_id, new_parent)| FuzzOperation::ReparentNode { target_id, new_parent }),
+        (arb_node_id(25), prop::option::of(arb_node_id(25))).prop_map(|(target_id, new_parent)| {
+            FuzzOperation::ReparentNode {
+                target_id,
+                new_parent,
+            }
+        }),
         // 7. SetGroups
-        (arb_node_id(25), prop::collection::vec("[a-z_]{1,8}", 0..3))
-            .prop_map(|(target_id, new_groups)| FuzzOperation::SetGroups { target_id, new_groups }),
+        (arb_node_id(25), prop::collection::vec("[a-z_]{1,8}", 0..3)).prop_map(
+            |(target_id, new_groups)| FuzzOperation::SetGroups {
+                target_id,
+                new_groups
+            }
+        ),
         // 8. UndoBurst
         (1..=10usize).prop_map(FuzzOperation::UndoBurst),
         // 9. RedoBurst

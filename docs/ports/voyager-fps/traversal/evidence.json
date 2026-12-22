@@ -1,0 +1,390 @@
+{
+  "roles": {
+    "action": {
+      "local_imports": 10,
+      "metrics": {
+        "K2Node_BreakStruct": 21,
+        "K2Node_IfThenElse": 15,
+        "K2Node_SetFieldsInStruct": 14,
+        "calls": 51,
+        "calls_with_member": 51,
+        "execution_links": 92,
+        "functions": 3,
+        "nodes": 298,
+        "objects": 328,
+        "pin_errors": 0,
+        "pin_tables": 298,
+        "reciprocal_links": 370,
+        "tagged": 328
+      },
+      "movement_imports": [
+        "action_type",
+        "chooser",
+        "chooser_input",
+        "chooser_output",
+        "geometry",
+        "inputs",
+        "result"
+      ],
+      "operation_markers": {
+        "capsule": 4,
+        "pose": 1,
+        "support": 2
+      }
+    },
+    "action_type": {
+      "local_imports": 0,
+      "metrics": {
+        "calls": 0,
+        "calls_with_member": 0,
+        "execution_links": 0,
+        "functions": 0,
+        "nodes": 0,
+        "objects": 2,
+        "pin_errors": 0,
+        "pin_tables": 0,
+        "reciprocal_links": 0,
+        "tagged": 2
+      },
+      "movement_imports": [],
+      "operation_markers": {}
+    },
+    "chooser": {
+      "local_imports": 37,
+      "metrics": {
+        "calls": 0,
+        "calls_with_member": 0,
+        "execution_links": 0,
+        "functions": 0,
+        "nodes": 0,
+        "objects": 5,
+        "pin_errors": 0,
+        "pin_tables": 0,
+        "reciprocal_links": 0,
+        "tagged": 5
+      },
+      "movement_imports": [
+        "action_type",
+        "chooser_input",
+        "chooser_output"
+      ],
+      "operation_markers": {}
+    },
+    "chooser_input": {
+      "local_imports": 2,
+      "metrics": {
+        "calls": 0,
+        "calls_with_member": 0,
+        "execution_links": 0,
+        "fields": 10,
+        "functions": 0,
+        "nodes": 0,
+        "objects": 3,
+        "pin_errors": 0,
+        "pin_tables": 0,
+        "reciprocal_links": 0,
+        "tagged": 3
+      },
+      "movement_imports": [
+        "action_type"
+      ],
+      "operation_markers": {}
+    },
+    "chooser_output": {
+      "local_imports": 1,
+      "metrics": {
+        "calls": 0,
+        "calls_with_member": 0,
+        "execution_links": 0,
+        "fields": 1,
+        "functions": 0,
+        "nodes": 0,
+        "objects": 3,
+        "pin_errors": 0,
+        "pin_tables": 0,
+        "reciprocal_links": 0,
+        "tagged": 3
+      },
+      "movement_imports": [
+        "action_type"
+      ],
+      "operation_markers": {}
+    },
+    "geometry": {
+      "local_imports": 1,
+      "metrics": {
+        "K2Node_IfThenElse": 10,
+        "K2Node_SetFieldsInStruct": 2,
+        "calls": 55,
+        "calls_with_member": 55,
+        "execution_links": 50,
+        "functions": 7,
+        "nodes": 166,
+        "objects": 200,
+        "pin_errors": 0,
+        "pin_tables": 166,
+        "reciprocal_links": 260,
+        "tagged": 200
+      },
+      "movement_imports": [
+        "result"
+      ],
+      "operation_markers": {
+        "ledge": 8,
+        "ray": 3,
+        "support": 15
+      }
+    },
+    "inputs": {
+      "local_imports": 0,
+      "metrics": {
+        "calls": 0,
+        "calls_with_member": 0,
+        "execution_links": 0,
+        "fields": 6,
+        "functions": 0,
+        "nodes": 0,
+        "objects": 3,
+        "pin_errors": 0,
+        "pin_tables": 0,
+        "reciprocal_links": 0,
+        "tagged": 3
+      },
+      "movement_imports": [],
+      "operation_markers": {}
+    },
+    "ladder": {
+      "local_imports": 12,
+      "metrics": {
+        "K2Node_IfThenElse": 2,
+        "calls": 110,
+        "calls_with_member": 110,
+        "execution_links": 34,
+        "functions": 14,
+        "nodes": 171,
+        "objects": 237,
+        "pin_errors": 0,
+        "pin_tables": 171,
+        "reciprocal_links": 196,
+        "tagged": 237
+      },
+      "movement_imports": [
+        "ladder_action"
+      ],
+      "operation_markers": {
+        "ray": 2,
+        "support": 2
+      }
+    },
+    "ladder_action": {
+      "local_imports": 15,
+      "metrics": {
+        "K2Node_IfThenElse": 43,
+        "calls": 576,
+        "calls_with_member": 576,
+        "execution_links": 300,
+        "functions": 36,
+        "nodes": 1180,
+        "objects": 1352,
+        "pin_errors": 0,
+        "pin_tables": 1180,
+        "reciprocal_links": 1396,
+        "tagged": 1352
+      },
+      "movement_imports": [
+        "ladder",
+        "ladder_pose"
+      ],
+      "operation_markers": {
+        "motion": 6,
+        "pose": 1,
+        "ray": 2,
+        "support": 2
+      }
+    },
+    "ladder_pose": {
+      "local_imports": 10,
+      "metrics": {
+        "K2Node_IfThenElse": 5,
+        "calls": 89,
+        "calls_with_member": 89,
+        "execution_links": 53,
+        "functions": 17,
+        "nodes": 236,
+        "objects": 353,
+        "pin_errors": 0,
+        "pin_tables": 236,
+        "reciprocal_links": 299,
+        "tagged": 353
+      },
+      "movement_imports": [],
+      "operation_markers": {}
+    },
+    "passage": {
+      "local_imports": 6,
+      "metrics": {
+        "K2Node_IfThenElse": 1,
+        "calls": 45,
+        "calls_with_member": 45,
+        "execution_links": 17,
+        "functions": 9,
+        "nodes": 91,
+        "objects": 127,
+        "pin_errors": 0,
+        "pin_tables": 91,
+        "reciprocal_links": 104,
+        "tagged": 127
+      },
+      "movement_imports": [
+        "passage_action"
+      ],
+      "operation_markers": {
+        "path": 9
+      }
+    },
+    "passage_action": {
+      "local_imports": 30,
+      "metrics": {
+        "K2Node_IfThenElse": 25,
+        "calls": 353,
+        "calls_with_member": 353,
+        "execution_links": 248,
+        "functions": 32,
+        "nodes": 869,
+        "objects": 989,
+        "pin_errors": 0,
+        "pin_tables": 869,
+        "reciprocal_links": 1046,
+        "tagged": 989
+      },
+      "movement_imports": [
+        "passage",
+        "passage_pose"
+      ],
+      "operation_markers": {
+        "motion": 5,
+        "path": 11,
+        "ray": 2,
+        "support": 2
+      }
+    },
+    "passage_pose": {
+      "local_imports": 9,
+      "metrics": {
+        "calls": 10,
+        "calls_with_member": 10,
+        "execution_links": 9,
+        "functions": 4,
+        "nodes": 45,
+        "objects": 104,
+        "pin_errors": 0,
+        "pin_tables": 45,
+        "reciprocal_links": 65,
+        "tagged": 104
+      },
+      "movement_imports": [],
+      "operation_markers": {}
+    },
+    "pose_database": {
+      "local_imports": 36,
+      "metrics": {
+        "calls": 0,
+        "calls_with_member": 0,
+        "execution_links": 0,
+        "functions": 0,
+        "nodes": 0,
+        "objects": 2,
+        "pin_errors": 0,
+        "pin_tables": 0,
+        "reciprocal_links": 0,
+        "tagged": 2
+      },
+      "movement_imports": [
+        "pose_schema"
+      ],
+      "operation_markers": {}
+    },
+    "pose_schema": {
+      "local_imports": 3,
+      "metrics": {
+        "calls": 0,
+        "calls_with_member": 0,
+        "execution_links": 0,
+        "functions": 0,
+        "nodes": 0,
+        "objects": 10,
+        "pin_errors": 0,
+        "pin_tables": 0,
+        "reciprocal_links": 0,
+        "tagged": 10
+      },
+      "movement_imports": [],
+      "operation_markers": {}
+    },
+    "result": {
+      "local_imports": 1,
+      "metrics": {
+        "calls": 0,
+        "calls_with_member": 0,
+        "execution_links": 0,
+        "fields": 16,
+        "functions": 0,
+        "nodes": 0,
+        "objects": 3,
+        "pin_errors": 0,
+        "pin_tables": 0,
+        "reciprocal_links": 0,
+        "tagged": 3
+      },
+      "movement_imports": [
+        "action_type"
+      ],
+      "operation_markers": {}
+    },
+    "wall": {
+      "local_imports": 1,
+      "metrics": {
+        "calls": 0,
+        "calls_with_member": 0,
+        "execution_links": 0,
+        "functions": 0,
+        "nodes": 1,
+        "objects": 15,
+        "pin_errors": 0,
+        "pin_tables": 1,
+        "reciprocal_links": 0,
+        "tagged": 15
+      },
+      "movement_imports": [],
+      "operation_markers": {}
+    },
+    "wall_action": {
+      "local_imports": 56,
+      "metrics": {
+        "K2Node_IfThenElse": 69,
+        "calls": 486,
+        "calls_with_member": 486,
+        "execution_links": 682,
+        "functions": 123,
+        "nodes": 1750,
+        "objects": 1958,
+        "pin_errors": 0,
+        "pin_tables": 1750,
+        "reciprocal_links": 1763,
+        "tagged": 1958
+      },
+      "movement_imports": [
+        "inputs",
+        "wall"
+      ],
+      "operation_markers": {
+        "motion": 7,
+        "sphere": 2,
+        "support": 30,
+        "volume": 13
+      }
+    }
+  },
+  "schema": "foreplay.voyager_traversal/1",
+  "tree_sha256": "39ff73663df319920bce36313359e13cade65a5e60c40eb2cdc911bf0fb7bbe5"
+}

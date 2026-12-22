@@ -1,0 +1,73 @@
+{
+  "schema_version": "1.0.0",
+  "source_reference": "City Sample Crowds clean-room character DataAsset & AnimToTexture VAT scaffold",
+  "character_data_asset": {
+    "genders": ["Masculine", "Feminine"],
+    "body_weights": ["Underweight", "Normal", "Overweight"],
+    "heads_per_gender": {
+      "Masculine": 6,
+      "Feminine": 6
+    },
+    "scale_factors": [1.0, 0.94, 0.97, 1.03, 1.07],
+    "skin_melanin_presets": [
+      { "name": "fair_nordic", "melanin": 0.12, "redness": 0.42, "roughness": 0.44, "albedo_multiplier": 1.0, "atlas_index": 0 },
+      { "name": "olive_mediterranean", "melanin": 0.38, "redness": 0.34, "roughness": 0.47, "albedo_multiplier": 1.0, "atlas_index": 1 },
+      { "name": "warm_amber", "melanin": 0.62, "redness": 0.36, "roughness": 0.50, "albedo_multiplier": 1.0, "atlas_index": 2 },
+      { "name": "deep_ebony", "melanin": 0.90, "redness": 0.24, "roughness": 0.54, "albedo_multiplier": 1.0, "atlas_index": 3 }
+    ],
+    "hair_colors": [
+      { "hair_melanin": 0.95, "hair_redness": 0.15, "hair_roughness": 0.35 },
+      { "hair_melanin": 0.65, "hair_redness": 0.25, "hair_roughness": 0.37 },
+      { "hair_melanin": 0.30, "hair_redness": 0.45, "hair_roughness": 0.40 },
+      { "hair_melanin": 0.12, "hair_redness": 0.85, "hair_roughness": 0.38 },
+      { "hair_melanin": 0.05, "hair_redness": 0.20, "hair_roughness": 0.37 },
+      { "hair_melanin": 0.00, "hair_redness": 0.05, "hair_roughness": 0.44 }
+    ],
+    "compatibility_rules": {
+      "enforce_gender_tailoring": true,
+      "enforce_weight_fitted_backpacks": true,
+      "prevent_facial_hair_on_feminine": true,
+      "prevent_blazer_backpack_clipping": true
+    }
+  },
+  "anim_to_texture_atlases": {
+    "bone_preset": {
+      "mode": "Bone",
+      "texture_width": 256,
+      "texture_height": 512,
+      "num_elements": 128,
+      "texels_per_element": 3,
+      "rows_per_frame": 2,
+      "clips": [
+        { "name": "Idle", "start_frame": 0, "num_frames": 45, "fps": 30.0, "looping": true },
+        { "name": "Walk", "start_frame": 45, "num_frames": 32, "fps": 30.0, "looping": true },
+        { "name": "Jog", "start_frame": 77, "num_frames": 24, "fps": 30.0, "looping": true },
+        { "name": "Run", "start_frame": 101, "num_frames": 20, "fps": 30.0, "looping": true },
+        { "name": "PhoneTalk", "start_frame": 121, "num_frames": 60, "fps": 30.0, "looping": true },
+        { "name": "BackpackWalk", "start_frame": 181, "num_frames": 32, "fps": 30.0, "looping": true }
+      ]
+    },
+    "vertex_preset": {
+      "mode": "Vertex",
+      "texture_width": 1024,
+      "texture_height": 512,
+      "num_elements": 2048,
+      "texels_per_element": 1,
+      "rows_per_frame": 2,
+      "clips": [
+        { "name": "Idle", "start_frame": 0, "num_frames": 45, "fps": 30.0, "looping": true },
+        { "name": "Walk", "start_frame": 45, "num_frames": 32, "fps": 30.0, "looping": true },
+        { "name": "Jog", "start_frame": 77, "num_frames": 24, "fps": 30.0, "looping": true },
+        { "name": "Run", "start_frame": 101, "num_frames": 20, "fps": 30.0, "looping": true }
+      ]
+    }
+  },
+  "vat_crowd_batcher_config": {
+    "neighbor_dedup_radius_m": 4.0,
+    "lod_fade_start_m": 200.0,
+    "lod_fade_end_m": 260.0,
+    "walk_cycle_hz": 1.05,
+    "clip_blend_rate": 6.0,
+    "scale_range": [0.94, 1.07]
+  }
+}

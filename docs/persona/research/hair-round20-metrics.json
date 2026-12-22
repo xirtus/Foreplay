@@ -1,0 +1,204 @@
+{
+  "schema": "foreplay.hair-metrics.round20/1",
+  "date": "2026-12-21",
+  "rule": "r = HSV saturation(mean tint after tint_strands)/0.28; chroma=clamp(1/r,0,1); fill=3*r^0.75; r\u22481 snapped to 1. Constants: H06_REFERENCE_TINT_SATURATION=0.28; helper foreplay_persona::authored_groom::h06_shadow_normalization(mean_tint). Enabled by default for --hair-self-shadow unless manual shadow_fill/shadow_chroma given; shadow_normalize key can force/disable.",
+  "tint_stats": {
+    "wavy": {
+      "mean_after_tint_rgb": [
+        0.44133,
+        0.37513,
+        0.31776
+      ],
+      "sat": 0.28,
+      "ratio": 1.0,
+      "fill": 3.0,
+      "chroma": 1.0
+    },
+    "high_low_bun": {
+      "mean_after_tint_rgb": [
+        0.23888,
+        0.08811,
+        0.0294
+      ],
+      "sat": 0.87691,
+      "ratio": 3.132,
+      "fill": 7.063,
+      "chroma": 0.319
+    }
+  },
+  "studio_normalized": {
+    "wavy": {
+      "mean_lab_l": 23.4211,
+      "mean_lab_a": 13.8146,
+      "mean_lab_b": 17.1365,
+      "mean_chroma_ab": 23.6917,
+      "spec_ratio": 7.583078,
+      "hair_mask_px": 35459,
+      "hairline_arc_covered": 63,
+      "hf_luma_energy": 0.002426898
+    },
+    "high": {
+      "mean_lab_l": 23.166,
+      "mean_lab_a": 15.2961,
+      "mean_lab_b": 13.4498,
+      "mean_chroma_ab": 20.7253,
+      "spec_ratio": 3.933741,
+      "hair_mask_px": 29091,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.001348714
+    },
+    "low": {
+      "mean_lab_l": 23.626,
+      "mean_lab_a": 15.0588,
+      "mean_lab_b": 13.5771,
+      "mean_chroma_ab": 20.8042,
+      "spec_ratio": 5.20978,
+      "hair_mask_px": 17651,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.002074184
+    }
+  },
+  "studio_no_shadow_ref": {
+    "wavy": {
+      "mean_lab_l": 22.9615,
+      "mean_lab_a": 11.6998,
+      "mean_lab_b": 14.3273,
+      "mean_chroma_ab": 20.194,
+      "spec_ratio": 8.25164,
+      "hair_mask_px": 35362,
+      "hairline_arc_covered": 63,
+      "hf_luma_energy": 0.002372525
+    },
+    "high": {
+      "mean_lab_l": 20.3782,
+      "mean_lab_a": 14.7453,
+      "mean_lab_b": 12.3977,
+      "mean_chroma_ab": 19.6802,
+      "spec_ratio": 4.759349,
+      "hair_mask_px": 29098,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.001382994
+    },
+    "low": {
+      "mean_lab_l": 22.2083,
+      "mean_lab_a": 15.1533,
+      "mean_lab_b": 13.2598,
+      "mean_chroma_ab": 20.7138,
+      "spec_ratio": 6.012565,
+      "hair_mask_px": 17650,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.002103884
+    }
+  },
+  "studio_sweep_round20": {
+    "high-h06-f6.5-c0.25": {
+      "mean_lab_l": 22.285,
+      "mean_lab_a": 13.5443,
+      "mean_lab_b": 12.0506,
+      "mean_chroma_ab": 18.4896,
+      "spec_ratio": 4.270227,
+      "hair_mask_px": 29086,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.001327219
+    },
+    "high-h06-f7.0-c0.25": {
+      "mean_lab_l": 22.9469,
+      "mean_lab_a": 13.7415,
+      "mean_lab_b": 12.2444,
+      "mean_chroma_ab": 18.7634,
+      "spec_ratio": 3.992015,
+      "hair_mask_px": 29088,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.001345239
+    },
+    "high-h06-f6.5-c0.32": {
+      "mean_lab_l": 22.4212,
+      "mean_lab_a": 15.0183,
+      "mean_lab_b": 13.1836,
+      "mean_chroma_ab": 20.3445,
+      "spec_ratio": 4.216435,
+      "hair_mask_px": 29091,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.001328706
+    },
+    "high-h06-f7.0-c0.32": {
+      "mean_lab_l": 23.0859,
+      "mean_lab_a": 15.281,
+      "mean_lab_b": 13.4338,
+      "mean_chroma_ab": 20.7039,
+      "spec_ratio": 3.943813,
+      "hair_mask_px": 29091,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.00134709
+    },
+    "low-h06-f6.5-c0.25": {
+      "mean_lab_l": 23.1644,
+      "mean_lab_a": 14.1478,
+      "mean_lab_b": 12.842,
+      "mean_chroma_ab": 19.643,
+      "spec_ratio": 5.511406,
+      "hair_mask_px": 17648,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.002069001
+    },
+    "low-h06-f7.0-c0.25": {
+      "mean_lab_l": 23.5104,
+      "mean_lab_a": 14.2432,
+      "mean_lab_b": 12.9521,
+      "mean_chroma_ab": 19.7828,
+      "spec_ratio": 5.272507,
+      "hair_mask_px": 17649,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.002074802
+    },
+    "low-h06-f6.5-c0.32": {
+      "mean_lab_l": 23.2357,
+      "mean_lab_a": 14.9089,
+      "mean_lab_b": 13.4204,
+      "mean_chroma_ab": 20.5941,
+      "spec_ratio": 5.455957,
+      "hair_mask_px": 17651,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.002065273
+    },
+    "low-h06-f7.0-c0.32": {
+      "mean_lab_l": 23.5834,
+      "mean_lab_a": 15.0495,
+      "mean_lab_b": 13.5641,
+      "mean_chroma_ab": 20.7891,
+      "spec_ratio": 5.25241,
+      "hair_mask_px": 17651,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.002072698
+    }
+  },
+  "player": {
+    "wavy_h06_hash_same_as_round19": true,
+    "high_bun_no_shadow": {
+      "mean_lab_l": 43.9001,
+      "mean_lab_a": 11.7398,
+      "mean_lab_b": 7.876,
+      "mean_chroma_ab": 14.6015,
+      "spec_ratio": 1.445931,
+      "hair_mask_px": 14127,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.002037401
+    },
+    "high_bun_h06": {
+      "mean_lab_l": 46.4686,
+      "mean_lab_a": 10.7346,
+      "mean_lab_b": 6.6035,
+      "mean_chroma_ab": 13.0184,
+      "spec_ratio": 1.266655,
+      "hair_mask_px": 14120,
+      "hairline_arc_covered": 0,
+      "hf_luma_energy": 0.001936181
+    },
+    "high_bun_h06_coverage": 14120,
+    "high_bun_no_shadow_coverage": 14127
+  },
+  "hash_checks": {
+    "wavy_normalized_equals_round17": true
+  },
+  "board": "365f6e2a2280e0fd18ad202d17dcd5409dd033f16b443e908c24de077c95cf79"
+}

@@ -1,0 +1,284 @@
+{
+  "schema": "foreplay.matsynth_trim_texel_density_report",
+  "schema_version": 1,
+  "note": "authored-rectangle density for the content rects of the gutter repack; not a substitute for the per-triangle UV density gate",
+  "atlas_px": [
+    4608,
+    2304
+  ],
+  "atlas_m": [
+    6.0,
+    3.0
+  ],
+  "target_px_per_m": 768.0,
+  "region_count": 12,
+  "min_px_per_m": 768.0,
+  "max_px_per_m": 768.0,
+  "compliance_fraction": 1.0,
+  "regions": [
+    {
+      "id": "trim_top_red_plaster_weathered",
+      "material_recipe": "red_plaster_weathered",
+      "pixel_rect": {
+        "x": 128,
+        "y": 128,
+        "width": 1536,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 0.16666666666666666,
+        "y": 0.16666666666666666,
+        "width": 2.0,
+        "height": 0.5
+      },
+      "axis_u_px_per_m": 768.0,
+      "axis_v_px_per_m": 768.0,
+      "px_per_m": 768.0,
+      "anisotropy": 1.0,
+      "settled_mm_per_texel": 1.3020833333333333,
+      "within_target_pm5pct": true
+    },
+    {
+      "id": "trim_top_white_stucco",
+      "material_recipe": "white_stucco",
+      "pixel_rect": {
+        "x": 1920,
+        "y": 128,
+        "width": 1536,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 2.5,
+        "y": 0.16666666666666666,
+        "width": 2.0,
+        "height": 0.5
+      },
+      "axis_u_px_per_m": 768.0,
+      "axis_v_px_per_m": 768.0,
+      "px_per_m": 768.0,
+      "anisotropy": 1.0,
+      "settled_mm_per_texel": 1.3020833333333333,
+      "within_target_pm5pct": true
+    },
+    {
+      "id": "trim_mid_medieval_blocks_05",
+      "material_recipe": "medieval_blocks_05",
+      "pixel_rect": {
+        "x": 128,
+        "y": 768,
+        "width": 768,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 0.16666666666666666,
+        "y": 1.0,
+        "width": 1.0,
+        "height": 0.5
+      },
+      "axis_u_px_per_m": 768.0,
+      "axis_v_px_per_m": 768.0,
+      "px_per_m": 768.0,
+      "anisotropy": 1.0,
+      "settled_mm_per_texel": 1.3020833333333333,
+      "within_target_pm5pct": true
+    },
+    {
+      "id": "trim_mid_large_sandstone_blocks",
+      "material_recipe": "large_sandstone_blocks",
+      "pixel_rect": {
+        "x": 1152,
+        "y": 768,
+        "width": 768,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 1.5,
+        "y": 1.0,
+        "width": 1.0,
+        "height": 0.5
+      },
+      "axis_u_px_per_m": 768.0,
+      "axis_v_px_per_m": 768.0,
+      "px_per_m": 768.0,
+      "anisotropy": 1.0,
+      "settled_mm_per_texel": 1.3020833333333333,
+      "within_target_pm5pct": true
+    },
+    {
+      "id": "trim_mid_old_stone_wall",
+      "material_recipe": "old_stone_wall",
+      "pixel_rect": {
+        "x": 2176,
+        "y": 768,
+        "width": 768,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 2.8333333333333335,
+        "y": 1.0,
+        "width": 1.0,
+        "height": 0.5
+      },
+      "axis_u_px_per_m": 768.0,
+      "axis_v_px_per_m": 768.0,
+      "px_per_m": 768.0,
+      "anisotropy": 1.0,
+      "settled_mm_per_texel": 1.3020833333333333,
+      "within_target_pm5pct": true
+    },
+    {
+      "id": "trim_mid_sandstone_blocks_04",
+      "material_recipe": "sandstone_blocks_04",
+      "pixel_rect": {
+        "x": 3200,
+        "y": 768,
+        "width": 768,
+        "height": 384
+      },
+      "physical_rect": {
+        "x": 4.166666666666667,
+        "y": 1.0,
+        "width": 1.0,
+        "height": 0.5
+      },
+      "axis_u_px_per_m": 768.0,
+      "axis_v_px_per_m": 768.0,
+      "px_per_m": 768.0,
+      "anisotropy": 1.0,
+      "settled_mm_per_texel": 1.3020833333333333,
+      "within_target_pm5pct": true
+    },
+    {
+      "id": "trim_bottom_gravel_ground_01",
+      "material_recipe": "gravel_ground_01",
+      "pixel_rect": {
+        "x": 128,
+        "y": 1408,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 0.16666666666666666,
+        "y": 1.8333333333333333,
+        "width": 0.6666666666666666,
+        "height": 1.0
+      },
+      "axis_u_px_per_m": 768.0,
+      "axis_v_px_per_m": 768.0,
+      "px_per_m": 768.0,
+      "anisotropy": 1.0,
+      "settled_mm_per_texel": 1.3020833333333333,
+      "within_target_pm5pct": true
+    },
+    {
+      "id": "trim_bottom_cobblestone_01",
+      "material_recipe": "cobblestone_01",
+      "pixel_rect": {
+        "x": 896,
+        "y": 1408,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 1.1666666666666667,
+        "y": 1.8333333333333333,
+        "width": 0.6666666666666666,
+        "height": 1.0
+      },
+      "axis_u_px_per_m": 768.0,
+      "axis_v_px_per_m": 768.0,
+      "px_per_m": 768.0,
+      "anisotropy": 1.0,
+      "settled_mm_per_texel": 1.3020833333333333,
+      "within_target_pm5pct": true
+    },
+    {
+      "id": "trim_bottom_rock_face",
+      "material_recipe": "rock_face",
+      "pixel_rect": {
+        "x": 1664,
+        "y": 1408,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 2.1666666666666665,
+        "y": 1.8333333333333333,
+        "width": 0.6666666666666666,
+        "height": 1.0
+      },
+      "axis_u_px_per_m": 768.0,
+      "axis_v_px_per_m": 768.0,
+      "px_per_m": 768.0,
+      "anisotropy": 1.0,
+      "settled_mm_per_texel": 1.3020833333333333,
+      "within_target_pm5pct": true
+    },
+    {
+      "id": "trim_bottom_cliff_side",
+      "material_recipe": "cliff_side",
+      "pixel_rect": {
+        "x": 2432,
+        "y": 1408,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 3.1666666666666665,
+        "y": 1.8333333333333333,
+        "width": 0.6666666666666666,
+        "height": 1.0
+      },
+      "axis_u_px_per_m": 768.0,
+      "axis_v_px_per_m": 768.0,
+      "px_per_m": 768.0,
+      "anisotropy": 1.0,
+      "settled_mm_per_texel": 1.3020833333333333,
+      "within_target_pm5pct": true
+    },
+    {
+      "id": "trim_bottom_worn_cracked_plaster",
+      "material_recipe": "worn_cracked_plaster",
+      "pixel_rect": {
+        "x": 3200,
+        "y": 1408,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 4.166666666666667,
+        "y": 1.8333333333333333,
+        "width": 0.6666666666666666,
+        "height": 1.0
+      },
+      "axis_u_px_per_m": 768.0,
+      "axis_v_px_per_m": 768.0,
+      "px_per_m": 768.0,
+      "anisotropy": 1.0,
+      "settled_mm_per_texel": 1.3020833333333333,
+      "within_target_pm5pct": true
+    },
+    {
+      "id": "trim_bottom_quarry_wall",
+      "material_recipe": "quarry_wall",
+      "pixel_rect": {
+        "x": 3968,
+        "y": 1408,
+        "width": 512,
+        "height": 768
+      },
+      "physical_rect": {
+        "x": 5.166666666666667,
+        "y": 1.8333333333333333,
+        "width": 0.6666666666666666,
+        "height": 1.0
+      },
+      "axis_u_px_per_m": 768.0,
+      "axis_v_px_per_m": 768.0,
+      "px_per_m": 768.0,
+      "anisotropy": 1.0,
+      "settled_mm_per_texel": 1.3020833333333333,
+      "within_target_pm5pct": true
+    }
+  ]
+}

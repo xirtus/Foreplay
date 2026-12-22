@@ -1,0 +1,51 @@
+{
+  "classes": {
+    "AnimBlueprint": 15,
+    "AnimSequence": 74,
+    "BlendSpace": 10,
+    "BlendSpace1D": 5
+  },
+  "counts": {
+    "blend_axes": 25,
+    "blend_samples": 92,
+    "duration_us": 277833328,
+    "editor_without_compressed_stream": 74,
+    "graph_ComponentToLocalSpace": 3,
+    "graph_LayeredBoneBlend": 13,
+    "graph_LocalToComponentSpace": 3,
+    "graph_ModifyBone": 25,
+    "graph_Root": 15,
+    "graph_SequencePlayer": 13,
+    "hz_30": 74,
+    "inferred_rate": 74,
+    "property_fields": 1645,
+    "rate_duration_consistent": 74,
+    "raw_bone_tracks": 3278,
+    "registry_matches": 74,
+    "rotation_changing": 847,
+    "rotation_constant": 2431,
+    "rotation_keys": 119272,
+    "sampled_key_count": 8409,
+    "scale_changing": 2,
+    "scale_constant": 497,
+    "scale_empty": 2779,
+    "scale_keys": 899,
+    "selected_exports": 192,
+    "sequences": 74,
+    "tagged_exports": 192,
+    "translation_changing": 205,
+    "translation_constant": 3073,
+    "translation_keys": 28833,
+    "with_duration": 74,
+    "with_sample_count": 74
+  },
+  "packages": 104,
+  "schema": "foreplay.ue_animation_contracts/1",
+  "scope": "Primary playback, graph, IK, skeleton and pose packages. Curve channels are measured separately. Counts describe stored fields and omit missing defaults. No performance timelines retained.",
+  "sha256": "424c309c9e7e24fb9066f3c36824fcdab54237ef990f68fe422513d1af545a42",
+  "skipped": {},
+  "tree_sha256": "e980a3e032d34e0aecd58d06a8dc744526c45dc8ab804fb30d10f66045856e96",
+  "versions": {
+    "0": 104
+  }
+}

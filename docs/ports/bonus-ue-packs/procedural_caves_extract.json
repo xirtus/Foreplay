@@ -1,0 +1,91 @@
+{
+  "schema": "foreplay.ue_extract/0.1",
+  "project": {
+    "name": "ProceduralCaves",
+    "uproject_file": "/Users/xmacbookm5/Documents/Unreal Projects/ProceduralCaves/ProceduralCaves.uproject",
+    "engine_association": "5.8",
+    "enabled_plugins": [],
+    "modules": []
+  },
+  "configs": {
+    "gameplay_tags": [],
+    "input_actions": [],
+    "input_axes": [],
+    "physics": {}
+  },
+  "cpp": {
+    "has_cpp": false,
+    "file_count": 0,
+    "classes": [],
+    "feel_spec_knobs": []
+  },
+  "content": {
+    "total_files": 119,
+    "total_megabytes": 128.16,
+    "dual_tier_estimate": {
+      "tier0_logic_data_mb": 28.39,
+      "tier1_heavy_media_mb": 99.77
+    },
+    "by_category": {
+      "blueprint": {
+        "count": 20,
+        "megabytes": 2.69
+      },
+      "level": {
+        "count": 2,
+        "megabytes": 25.19
+      },
+      "material": {
+        "count": 32,
+        "megabytes": 0.4
+      },
+      "other": {
+        "count": 2,
+        "megabytes": 3.66
+      },
+      "static_mesh": {
+        "count": 33,
+        "megabytes": 40.85
+      },
+      "texture": {
+        "count": 27,
+        "megabytes": 54.87
+      },
+      "ui": {
+        "count": 3,
+        "megabytes": 0.51
+      }
+    },
+    "top_dirs": {
+      "ProceduralCaves": {
+        "count": 119,
+        "megabytes": 128.16
+      }
+    },
+    "logic_asset_sample": [
+      "ProceduralCaves/Blueprints/Cave_Blueprints/BP_InGameCaveHandler.uasset",
+      "ProceduralCaves/Blueprints/Cave_Blueprints/BP_ProceduralCave.uasset",
+      "ProceduralCaves/Blueprints/Cave_Blueprints/BP_UpdateOnTickExample.uasset",
+      "ProceduralCaves/Blueprints/Curves/BigMiddle.uasset",
+      "ProceduralCaves/Blueprints/Curves/ClosedEnd.uasset",
+      "ProceduralCaves/Blueprints/Curves/ExampleCurve.uasset",
+      "ProceduralCaves/Blueprints/Curves/OneToFive.uasset",
+      "ProceduralCaves/Blueprints/Curves/OneToSix.uasset",
+      "ProceduralCaves/Blueprints/Curves/OneToThree.uasset",
+      "ProceduralCaves/Blueprints/General_Blueprints/BP_CustomController.uasset",
+      "ProceduralCaves/Blueprints/General_Blueprints/BP_CustomGameMode.uasset",
+      "ProceduralCaves/Blueprints/General_Blueprints/BP_CustomPawn.uasset",
+      "ProceduralCaves/Blueprints/General_Blueprints/BP_TutorialWidgetActor.uasset",
+      "ProceduralCaves/Blueprints/Library_Blueprints/BP_RandomizationLibrary.uasset",
+      "ProceduralCaves/Blueprints/Structs_Enums/E_ApplicationMode.uasset",
+      "ProceduralCaves/Blueprints/Structs_Enums/E_RotationModes.uasset",
+      "ProceduralCaves/Blueprints/Structs_Enums/F_CustomCutoffSettings.uasset",
+      "ProceduralCaves/Blueprints/Structs_Enums/F_CustomISMSettings.uasset",
+      "ProceduralCaves/Blueprints/Structs_Enums/F_CustomRotationSettings.uasset",
+      "ProceduralCaves/Blueprints/Structs_Enums/F_CustomScaleSettings.uasset",
+      "ProceduralCaves/Blueprints/Widget_Blueprints/WBP_DemoOrTutorialWidget.uasset",
+      "ProceduralCaves/Blueprints/Widget_Blueprints/WBP_PointController.uasset",
+      "ProceduralCaves/Blueprints/Widget_Blueprints/WBP_TutorialWidget.uasset"
+    ]
+  }
+}

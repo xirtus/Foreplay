@@ -1,0 +1,60 @@
+{
+  "schema": "tessera-hwqueue-consumer-v1",
+  "date": "2026-12-22",
+  "command": "cargo run --release -p foreplay-render --example tessera_hwqueue_consumer -- --out <dir> --width 256 --height 192",
+  "adapter": { "name": "Apple M5", "backend": "Metal", "device_type": "IntegratedGpu", "is_hardware_accelerated_report": true },
+  "workload": {
+    "kind": "synthetic mode-2 scene: large 2-triangle quad (extent > 64 px), near-plane-crossing triangle (one vertex behind camera), small off-centre SW quad",
+    "width": 256, "height": 192, "total_pixels": 49152,
+    "work_items": 3, "large_clusters": 1, "small_clusters": 1, "near_clusters": 1,
+    "triangles_in_source": 5,
+    "camera": { "position": [0, 0, 4], "fov_y_deg": 55.0, "near": 1, "far": 100 }
+  },
+  "routing": {
+    "sw_clusters_count": 1, "hw_clusters_count": 2,
+    "sw_triangles_count": 2, "hw_triangles_count": 3,
+    "sw_pixels_written": 870, "culled_triangles_count": 0,
+    "contested_pixels_count": 0, "hw_queue_overflow_count": 0
+  },
+  "hw_queue": {
+    "hw_cluster_queue_len": 2,
+    "hw_cluster_queue": [0, 2],
+    "hw_indirect_args": [384, 2, 0, 0],
+    "hw_fallback_dispatch": [2, 1, 1],
+    "hw_fallback_dispatch_kind": "dispatch_workgroups_indirect from GPU hw_dispatch_args (one 64-thread workgroup per queued cluster slot)",
+    "dispatch_counts": { "clear_workgroups": [768, 1, 1], "raster_workgroups": [3, 1, 1], "finalize_workgroups": [1, 1, 1], "shade_workgroups": [32, 24, 1], "hw_fallback_indirect": true, "composite_vertices": 3, "composite_instances": 1 },
+    "hw_queue_counters": {
+      "clusters_consumed": 2, "triangles_considered": 3, "triangles_rasterized": 3,
+      "pixels_written": 26190, "pixel_contests": 0
+    }
+  },
+  "frame": {
+    "covered_pixels": 27060, "sky_pixels": 22092, "coverage_fraction": 0.550537,
+    "hw_queue_owned_pixels": 26190, "sw_queue_owned_pixels": 870,
+    "hw_owned_pixels_nonblack_luma": 26190,
+    "hw_owned_invalid_payload": 0, "hw_owned_bad_work_item_index": 0,
+    "pre_consumer_baseline_covered_pixels": 870,
+    "after_over_before_covered_factor": 31.103,
+    "persistent_renderer_equals_execute": true
+  },
+  "software_split_control": {
+    "description": "same scene clipped at near plane and midpoint-subdivided in world space until every triangle has screen extent <= 22.4 px; hw_clusters_count == 0",
+    "split_work_items": 11, "split_triangles": 642,
+    "covered_pixels": 27054, "sw_clusters_count": 11, "hw_clusters_count": 0,
+    "both": 27054, "only_post": 6, "only_split": 0,
+    "mask_iou": 0.99977827,
+    "depth_abs_mean": 0.000005037, "depth_abs_max": 0.000161707, "depth_exact_pixels": 870,
+    "color_abs_mean_per_channel": 0.000028, "color_max_channel_diff": 1, "color_exact_pixels": 27051,
+    "color_pixels_compared": 27054
+  },
+  "verification": {
+    "pngs": ["visbuf_frame.png", "pre_consumer_baseline.png", "software_split_control.png", "coverage_diff_post_vs_software_split.png"],
+    "note": "read_back_frame() allocates staging buffers and maps them; it is called after the measured render() frame"
+  },
+  "limits": [
+    "compute fallback consumer (cs_compressed_hw_queue_fallback) of hw_cluster_queue; not a hardware RenderPass/vertex-pulling rasterizer",
+    "per-pixel ray/triangle coverage at pixel centres (Moller-Trumbore) + clipped homogeneous bbox; it matches the SW-split control within the recorded mask/depth/colour tolerances, not bit-for-bit",
+    "whole-cluster routing: all triangles of a routed cluster go to the fallback, not just the triangle that voted mode 2",
+    "single backend, synthetic triangles, no DAG/tessera/editor/Continuum changes, no GPU frame time"
+  ]
+}

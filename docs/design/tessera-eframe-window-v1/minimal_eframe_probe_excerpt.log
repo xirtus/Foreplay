@@ -1,0 +1,48 @@
+Minimal default eframe 0.36.2 wgpu screenshot probe (crates/foreplay-editor/examples/eframe_screenshot_probe.rs)
+run: /tmp/foreplay-tessera-window-target/debug/examples/eframe_screenshot_probe
+run duration: ~6 s, killed externally (probe only closes after Event::Screenshot)
+log lines: 40357
+Skipping frame due to occlusion: 6711 occurrences
+probe request line: PROBE: requesting Screenshot at ui frame 3
+Event::Screenshot received lines: 0
+last progress line: PROBE: ui frame 6700 event_seen=false requested=true
+first 25 lines:
+LOG [DEBUG] eframe: Using the wgpu renderer
+LOG [TRACE] eframe::native::run: Entering the winit event loop (run_app_on_demand)…
+LOG [DEBUG] eframe::native::wgpu_integration: Event::Resumed
+LOG [DEBUG] egui_wgpu::setup: Creating wgpu instance with backends Backends(VULKAN | GL | METAL | DX12 | BROWSER_WEBGPU)
+LOG [DEBUG] egui_wgpu: wgpu adapter: backend: Metal, device_type: IntegratedGpu, name: "Apple M5", subgroup_size: 4..=64, transient_saves_memory: Some(true), limit_bucket: None
+LOG [TRACE] eframe::native::run: event_result: Ok(RepaintNow(WindowId(530941052160)))
+LOG [TRACE] eframe::native::run: RepaintNow of WindowId(530941052160)
+LOG [TRACE] eframe::native::app_icon: NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel
+LOG [TRACE] eframe::native::app_icon: NSImage::initWithSize
+LOG [TRACE] eframe::native::app_icon: NSImage::addRepresentation
+LOG [TRACE] eframe::native::app_icon: setApplicationIconImage…
+LOG [TRACE] eframe::native::wgpu_integration: request_repaint_callback: RequestRepaintInfo { viewport_id: "FFFF", delay: 0ns, current_cumulative_pass_nr: 0 }
+LOG [TRACE] egui_wgpu: Skipping frame due to occlusion.
+LOG [TRACE] eframe::native::run: event_result: Ok(Wait)
+LOG [TRACE] eframe::native::wgpu_integration: request_repaint_callback: RequestRepaintInfo { viewport_id: "FFFF", delay: 0ns, current_cumulative_pass_nr: 1 }
+LOG [TRACE] egui_wgpu: Skipping frame due to occlusion.
+LOG [TRACE] eframe::native::run: event_result: Ok(Wait)
+LOG [TRACE] eframe::native::run: event_result: Ok(RepaintNow(WindowId(530941052160)))
+LOG [TRACE] eframe::native::run: RepaintNow of WindowId(530941052160)
+LOG [TRACE] eframe::native::run: request_redraw for WindowId(530941052160)
+LOG [TRACE] eframe::native::run: event_result: Ok(RepaintNext(WindowId(530941052160)))
+LOG [TRACE] eframe::native::run: RepaintNext of WindowId(530941052160)
+LOG [TRACE] eframe::native::run: request_redraw for WindowId(530941052160)
+LOG [TRACE] eframe::native::run: event_result: Ok(RepaintNow(WindowId(530941052160)))
+LOG [TRACE] eframe::native::run: RepaintNow of WindowId(530941052160)
+
+-- first 5 occlusion lines --
+LOG [TRACE] egui_wgpu: Skipping frame due to occlusion.
+LOG [TRACE] egui_wgpu: Skipping frame due to occlusion.
+LOG [TRACE] egui_wgpu: Skipping frame due to occlusion.
+LOG [TRACE] egui_wgpu: Skipping frame due to occlusion.
+LOG [TRACE] egui_wgpu: Skipping frame due to occlusion.
+
+-- last 5 progress lines --
+PROBE: ui frame 6300 event_seen=false requested=true
+PROBE: ui frame 6400 event_seen=false requested=true
+PROBE: ui frame 6500 event_seen=false requested=true
+PROBE: ui frame 6600 event_seen=false requested=true
+PROBE: ui frame 6700 event_seen=false requested=true

@@ -1,0 +1,3 @@
+adapter=Apple M5 backend=Metal
+road-look 1440x900
+causeway 1440x900

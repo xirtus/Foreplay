@@ -1,0 +1,1 @@
+[{"t":0.3,"vehicle":true},{"t":0.8,"shot":"car_enter"},{"t":1.0,"mv":[0,1]},{"t":3.5,"shot":"car_drive"},{"t":3.5,"mv":[0.7,1],"sprint":true},{"t":6.0,"shot":"car_turn"},{"t":6.0,"mv":[0,1]},{"t":9.0,"shot":"car_late"}]

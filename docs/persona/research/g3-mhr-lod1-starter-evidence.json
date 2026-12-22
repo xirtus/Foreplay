@@ -1,0 +1,111 @@
+{
+ "schema": "foreplay.persona.g3-mhr-lod1-starter-evidence/1",
+ "captured": "2026-12-21",
+ "read_only": true,
+ "gate_changed": false,
+ "scope": "native MHR v1.2.2 LOD1 full-body GLB starter: neutral, forearm-flex pose, expression morph deltas, counts, reopen/digest evidence. Not an official G3 gate receipt.",
+ "source_archive": {
+  "url": "https://github.com/facebookresearch/MHR/releases/download/v1.2.2/assets.zip",
+  "sha256": "e4f4f205cd87c0fa106577ba1de4fc763e4eb197c924461d2ef7e6944e9d6b94",
+  "bytes": 198943157
+ },
+ "blender_cook_rerun": {
+  "command": "/Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --python-exit-code 1 --python scripts/cook_persona_mhr_starter.py -- /tmp/mhr33/assets.zip /tmp/mhr33/next-cook",
+  "blender": "5.2.0 LTS (hash fbe6228777e7 built 2026-07-14 01:31:22)",
+  "exit_code": 0,
+  "wall_s": 17.679,
+  "output_glb_bytes": 9157360,
+  "output_receipt_bytes": 780,
+  "output_license_bytes": 11358
+ },
+ "starter": {
+  "file": "MHR Full Body Starter.glb",
+  "bytes": 9157360,
+  "sha256": "e20b0c2301121889e4773b84468a8ecc8b8d718636a78e0e65c6295c1aab8708",
+  "receipt_sha256": "47bb063a611bad085f7c75fa1cef0fd76b7f95317139a2fac9baff3315caceac",
+  "fresh_cook_byte_identical_to_local_starter": true,
+  "fresh_receipt_byte_identical_to_local_receipt": true,
+  "reopened_mesh_position_sha256": "c3a8ed7dae194804a3384fd59c900895658c0ab0f405b57934ff2137e5259640",
+  "reopened_mesh_indices_sha256": "b061ad310a82895683b6991a441f8a6231d407c50123cf300290ac4fb1589293"
+ },
+ "counts": {
+  "source_vertices": 18439,
+  "export_vertices_after_uv_split": 19455,
+  "triangles": 36874,
+  "joints": 126,
+  "body_identity_controls": 20,
+  "head_identity_controls": 20,
+  "hand_identity_controls": 5,
+  "expression_controls": 72,
+  "pose_correctives": false
+ },
+ "neutral_pose_expression": {
+  "neutral_max_error_metres": 1.091351123250206e-06,
+  "pose_max_error_metres": 4.772560714627616e-06,
+  "pose_vertex_max_displacement_metres": 0.5180603241810637,
+  "morph_max_displacements_metres": {
+   "Body - MHR body 01": 0.03277501060380816,
+   "Face - Blink left": 0.009633375081306149,
+   "Face - Jaw drop": 0.03970611900132875
+  },
+  "pose_label": "Forearm flex (l_lowarm/l_wrist FK clip, frame 25 apex)",
+  "expression_check": "body MHR body 01, Face - Blink left, Face - Jaw drop at 1.0; >0.001 m each"
+ },
+ "fixture_comparisons": {
+  "mhr_static_parity_69_humanoit_cases": {
+   "tests_passed": 2,
+   "direct_fixture_worst_abs_m": 7.01e-07,
+   "state_to_mapping_worst_abs_m": 7.01e-07,
+   "gate_m": 0.0005,
+   "release_timing_in_debug_run": "skipped in debug build; not rerun in release this round"
+  },
+  "mhr_identity_parity_probe": {
+   "tests_passed": 3
+  },
+  "mhr_static_document_cli": {
+   "tests_passed": 1,
+   "document_macro_case": "random_0",
+   "vertex_count": 18439,
+   "joint_count": 127,
+   "triangle_count": 36874,
+   "python_sampled_max_abs_m": 6.195e-07
+  }
+ },
+ "tests_run": {
+  "g3_native_mhr_lod1_starter": {
+   "command": "cargo test -q -p super-persona --test g3_native_mhr_lod1_starter -- --nocapture",
+   "passed": 1
+  },
+  "body_controls_base_canonical_digest": {
+   "command": "cargo test -q -p foreplay-persona --lib body_controls_base::tests::the_documented_starter_matches_its_canonical_digests_when_present -- --exact --nocapture",
+   "passed": 1
+  },
+  "mhr_static_parity": {
+   "command": "FOREPLAY_MHR_RIG_NPZ=/tmp/mhr-common/rig.npz FOREPLAY_MHR_LOD1_NPZ=/tmp/mhr-lod1/lod1.npz cargo test -q -p foreplay-persona --test mhr_static_parity",
+   "passed": 2
+  },
+  "mhr_identity_parity_probe": {
+   "passed": 3
+  },
+  "mhr_static_document_cli": {
+   "passed": 1
+  },
+  "character_document_humanoit_macro": {
+   "passed": 3
+  },
+  "character_document_face_pose": {
+   "passed": 2
+  },
+  "metahuman_examples_study_receipts": {
+   "passed": 1
+  }
+ },
+ "gaps": [
+  "The Blender cook is a standalone script, not a cargo test; re-running requires Blender 5.2.0 LTS plus the 198,943,157-byte official assets.zip. It was rerun successfully this round and produced byte-identical GLB and receipt.",
+  "The three expression checks cover Body - MHR body 01, Face - Blink left, and Face - Jaw drop only, not all 72 expression controls.",
+  "The receipt measures neutral + one forearm-flex pose + three morph deltas under ordinary GLB LBS, not the full native MHR parameter transform/pose correctives (receipt pose_correctives=false).",
+  "No CharacterDocument exists for the base MHR starter, so no editable/canonical CharacterDocument reopen digest is available for this specific starter. Reopen evidence here is GLB file SHA-256 + reloaded BodyControlBaseMesh position/index digests.",
+  "mhr_static_parity release timing gate was skipped in the debug test run and was not rerun in release this round.",
+  "G3 also requires MC Tina LOD0/ECS-native parity; this round addresses only the native MHR LOD1 starter evidence. No G3 gate result was edited or signed."
+ ]
+}

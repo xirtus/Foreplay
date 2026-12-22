@@ -1,0 +1,76 @@
+G2 round-23 precondition inventory (snapshot digest 90bf5f11…, 2026-12-21T10:42:56Z)
+
+SuperPersonaError precondition variants:
+96:    TopologyMismatch(String),
+99:    RightsViolation(String),
+102:    UnsupportedCapability(String),
+105:    UnresolvedRefs(String),
+108:    DeterminismMismatch(String),
+111:    JobNotApproved(String),
+
+Typed precondition use sites (super-persona src):
+crates/super-persona/src/rights.rs:206:        Self::RightsViolation(error.to_string())
+crates/super-persona/src/program.rs:338:    /// [`SuperPersonaError::RightsViolation`] precondition.
+crates/super-persona/src/program.rs:351:    /// [`SuperPersonaError::TopologyMismatch`]; other geometry/input errors
+crates/super-persona/src/program.rs:363:                PersonaMorphError::TopologyMismatch => SuperPersonaError::TopologyMismatch(
+crates/super-persona/src/program.rs:374:    /// Reports [`SuperPersonaError::UnsupportedCapability`] when `setting`
+crates/super-persona/src/program.rs:389:            return Err(SuperPersonaError::UnsupportedCapability(format!(
+crates/super-persona/src/program.rs:398:    /// Fails with [`SuperPersonaError::DeterminismMismatch`] when the current
+crates/super-persona/src/program.rs:403:            return Err(SuperPersonaError::DeterminismMismatch(format!(
+crates/super-persona/src/program.rs:412:    /// [`SuperPersonaError::JobNotApproved`] precondition; unknown job ids
+crates/super-persona/src/program.rs:424:        Err(SuperPersonaError::JobNotApproved(format!(
+crates/super-persona/src/program.rs:569:                        return Err(SuperPersonaError::UnresolvedRefs(
+crates/super-persona/src/program.rs:835:        CharacterDocumentError::SourcePath => SuperPersonaError::UnsupportedCapability(format!(
+crates/super-persona/src/program.rs:838:        CharacterDocumentError::SourceChanged => SuperPersonaError::DeterminismMismatch(format!(
+
+G2-4 placement tests present in the passing editor suite:
+persona_studio::tests::studio_super_persona_scene_placement_is_editor_command_and_keeps_character_state: test
+super_persona_session::tests::scene_placement_command_pins_the_attached_character_document_revision: test
+
+Round-23 test totals:
+--- G2-r23-super-persona-program-tests-20261221T1034Z.log
+START 2026-12-21T10:31:18Z
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+EXIT 0
+END 2026-12-21T10:31:49Z
+--- G2-r23-editor-super-persona-tests-20261221T1032Z.log
+START 2026-12-21T10:31:52Z
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 186 filtered out; finished in 9.76s
+EXIT 0
+END 2026-12-21T10:32:31Z
+--- G2-r23-harness-super-persona-tests-20261221T1034Z.log
+START 2026-12-21T10:32:34Z
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 86 filtered out; finished in 0.06s
+EXIT 0
+END 2026-12-21T10:33:39Z
+--- G2-r23-super-persona-all-targets-20261221T1034Z.log
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+EXIT 0
+END 2026-12-21T10:42:13Z
+--- G2-r23-cross-surface-probe-20261221T1043Z.log
+START 2026-12-21T10:42:17Z
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+EXIT 0
+END 2026-12-21T10:42:39Z
+--- G2-r23-foreplay-persona-identity-morph-20261221T1042Z.log
+START 2026-12-21T10:42:43Z
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 263 filtered out; finished in 0.00s
+EXIT 0
+END 2026-12-21T10:42:51Z

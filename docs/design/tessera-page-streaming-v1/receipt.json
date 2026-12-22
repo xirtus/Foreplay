@@ -1,0 +1,90 @@
+{
+  "schema": "tessera-page-streaming-v1",
+  "date": "2026-12-22",
+  "board_item": "Wave H G3k tessera-page-streaming-v1",
+  "mode": "ENGINE R&D, Track X convergence (not Track H parity)",
+  "command": "cargo run --release -p foreplay-render --example tessera_page_streaming -- --out <dir> --stacks 48 --slices 64 --width 640 --height 360 --clusters-per-page 4 --slots 2 --warmup-frames 2",
+  "adapter": {"name": "Apple M5", "backend": "Metal", "device_type": "IntegratedGpu", "driver": "", "driver_info": "", "is_hardware_accelerated_report": true, "summary": "Apple M5 (Metal) - Driver:  [IntegratedGpu]"},
+  "mesh": {"kind": "deterministic procedural displaced UV-sphere (closed; same generator as G3e/G3i)", "stacks": 48, "slices": 64, "triangles": 6016, "vertices": 3185, "mesh_build_ms": 19.785, "lod_count": 4, "lod_cluster_counts": [47, 24, 22, 21], "lod_triangle_counts": [6016, 3036, 2762, 2660], "total_clusters": 114, "mesh_radius": 5.7649},
+  "dag": {"valid": true, "cluster_count": 114, "edge_count": 93, "root_count": 21, "leaf_count": 47, "nodes_by_lod": [47, 24, 22, 21], "roots_by_lod": [0, 0, 0, 21], "leaves_by_lod": [47, 0, 0, 0], "build_diagnostics": {"groups_attempted": 60, "groups_simplified": 5, "pair_fallback_groups": 18, "pair_fallbacks_simplified": 12, "pass_through_parents": 50, "parent_links": 93}},
+  "lod0_selection": {"kind": "complete LOD0 leaf level; no frustum/backface/LOD cut (same selection model as G3i)", "clusters": 47, "work_items": 47, "index_count": 18048, "triangles": 6016, "clusters_per_lod": [47, 0, 0, 0], "bridge_ms": 0.390, "codec_profile": "HighPrecision16B", "global_grid_snap_exponent": -12},
+  "codec": {"pool_headers": 47, "vertex_words": 18460, "index_words": 4512, "packed_header_bytes": 3008, "packed_vertex_bytes": 73840, "packed_index_bytes": 18048, "uncompressed_vertex_bytes": 221520, "uncompressed_index_bytes": 72192, "compression_ratio": 3.0951},
+  "page_format": {"magic": "TSPG", "version": 1, "header_bytes": 64, "content_hash": "FNV-1a 128 over first 32 header bytes + body", "body_order": ["cluster_count x QuantizedClusterHeader (page-local word offsets)", "vertex_word_count x u32 LE", "index_word_count x u32 LE"], "self_contained": true},
+  "page_table": {
+    "page_count": 12, "clusters_per_page": 4, "cluster_count": 47,
+    "payload_bytes_total": 95664, "payload_bytes_max": 8544, "uncompressed_bytes_total": 293712, "compression_ratio": 3.0702,
+    "pages": [
+      {"page_id": 0, "cluster_ids": [0, 1, 2, 3], "payload_bytes": 8144, "content_hash": "e6c7243fef1f8f5cb94c809af56806d4", "uncompressed_bytes": 25008},
+      {"page_id": 1, "cluster_ids": [4, 5, 6, 7], "payload_bytes": 8448, "content_hash": "749e38b08863dffd028987ac24229272", "uncompressed_bytes": 25920},
+      {"page_id": 2, "cluster_ids": [8, 9, 10, 11], "payload_bytes": 7984, "content_hash": "119d3a8e032c189f6d4f3de69d28ff91", "uncompressed_bytes": 24528},
+      {"page_id": 3, "cluster_ids": [12, 13, 14, 15], "payload_bytes": 7888, "content_hash": "d98dea621a680a6beb492cebd47ab8b6", "uncompressed_bytes": 24240},
+      {"page_id": 4, "cluster_ids": [16, 17, 18, 19], "payload_bytes": 8368, "content_hash": "d939782e6080d3128260aee6e4203671", "uncompressed_bytes": 25680},
+      {"page_id": 5, "cluster_ids": [20, 21, 22, 23], "payload_bytes": 8544, "content_hash": "e46d0bc775296c0644b0c1f3919f143b", "uncompressed_bytes": 26208},
+      {"page_id": 6, "cluster_ids": [24, 25, 26, 27], "payload_bytes": 7984, "content_hash": "480d9c9dbdf18b88fd0210d9592b8e6c", "uncompressed_bytes": 24528},
+      {"page_id": 7, "cluster_ids": [28, 29, 30, 31], "payload_bytes": 7568, "content_hash": "c61e4f9ecab181dc865415e53d6f2132", "uncompressed_bytes": 23280},
+      {"page_id": 8, "cluster_ids": [32, 33, 34, 35], "payload_bytes": 7936, "content_hash": "775c90f8cfc0951370508c8c766aec26", "uncompressed_bytes": 24384},
+      {"page_id": 9, "cluster_ids": [36, 37, 38, 39], "payload_bytes": 7984, "content_hash": "50d3e7a4e014da0b869d9eb9ca0c3857", "uncompressed_bytes": 24528},
+      {"page_id": 10, "cluster_ids": [40, 41, 42, 43], "payload_bytes": 8528, "content_hash": "e9a7d5142a475ae9226bb321fa5a3135", "uncompressed_bytes": 26160},
+      {"page_id": 11, "cluster_ids": [44, 45, 46], "payload_bytes": 6288, "content_hash": "8eb8851e045a598318cd2bf91a917648", "uncompressed_bytes": 19248}
+    ]
+  },
+  "page_store": {"path": "cluster_pages.bin", "file_bytes": 95664, "flat_concatenation_of_pages": true, "uses_real_std_fs_io": true},
+  "residency_manager": {"kind": "HostPageResidency: existing ResidentClusterPool slot/LRU accounting + per-page state table + parsed payload bytes per slot + rebuildable PackedClusterPool upload", "slot_size_bytes": 8544, "page_table_pages": 12, "fixed_slot_capacity": true},
+  "all_resident_reference": {
+    "kind": "direct HardwareCompressedVisBufRenderer over the full TesseraDagVisBufSelection pool; no page round-trip",
+    "work_item_count": 47, "covered_pixels": 65244, "total_pixels": 230400, "covered_fraction": 0.283177,
+    "digests": {"rgba8": "0x3831a5ce0dd0d78d", "depth_bits": "0x9166cd08b86778dd", "payloads": "0x0cb173e311f2466b", "work_item_indices": "0x3e06651704c47bb2"},
+    "dispatch": {"clear": [3600, 1, 1], "raster": [47, 1, 1], "finalize": [1, 1, 1], "shade": [80, 45, 1], "composite_vertices": 3, "composite_instances": 1},
+    "routing": {"sw_clusters_count": 47, "hw_clusters_count": 0, "sw_triangles_count": 6016, "hw_triangles_count": 0, "sw_pixels_written": 65247, "culled_triangles_count": 4339, "contested_pixels_count": 3, "hw_queue_overflow_count": 0, "hw_cluster_queue_len": 0, "hw_indirect_args": [384, 0, 0, 0]},
+    "vram": {"compressed_geometry_bytes": 94896, "equivalent_uncompressed_bytes": 293712, "uncompressed_vertex_buffer_bytes": 0, "compression_ratio": 3.0951},
+    "renderer_build_ms": 455.770, "png": "reference_all_resident.png"
+  },
+  "cold_fault_load": {
+    "receipt_a_deferred_batch": {"faults_received": 12, "unique_fault_pages": 12, "pages_requested": 12, "pages_loaded": 6, "pages_reloaded": 0, "pages_already_resident": 0, "pages_evicted": 0, "payload_bytes_read": 49376, "payload_bytes_evicted": 0, "hash_checks_passed": 6, "deferred_fault_pages": 6, "used_vram_bytes": 51264, "budget_vram_bytes": 102528, "resident_page_count": 6},
+    "receipt_b_completion": {"faults_received": 12, "unique_fault_pages": 12, "pages_requested": 0, "pages_loaded": 6, "pages_reloaded": 0, "pages_already_resident": 6, "pages_evicted": 0, "payload_bytes_read": 46288, "payload_bytes_evicted": 0, "hash_checks_passed": 6, "deferred_fault_pages": 0, "used_vram_bytes": 102528, "budget_vram_bytes": 102528, "resident_page_count": 12},
+    "pages_resident": 12, "upload_pool_equals_original_pool": true, "upload_headers": 47, "upload_vertex_words": 18460, "upload_index_words": 4512,
+    "frame_digest_equal_to_reference": true, "covered_pixels": 65244, "digests": {"rgba8": "0x3831a5ce0dd0d78d", "depth_bits": "0x9166cd08b86778dd", "payloads": "0x0cb173e311f2466b", "work_item_indices": "0x3e06651704c47bb2"}, "work_item_count": 47
+  },
+  "eviction_visibility_test": {
+    "chosen_page": 8, "chosen_page_clusters": [32, 33, 34, 35], "reference_pixels_owned_by_page": 17473,
+    "page_pixel_ownership_reference": [0, 0, 0, 0, 0, 1, 2088, 14559, 17473, 2545, 14242, 14336],
+    "evicted": true, "state_after_evict": "Evicted", "resident_pages_after_evict": 11,
+    "frame": {"covered_pixels": 47771, "covered_delta_vs_reference": 17473, "only_reference_covered": 17473, "only_after_evict_covered": 0, "pixels_with_different_rgba": 17473, "digests": {"rgba8": "0xc5ba80495ca50ed3", "depth_bits": "0x4a2e25db234593ed", "payloads": "0xe198ffab4df88844", "work_item_indices": "0x5874ce4e7b2efb12"}, "digest_equal_to_reference": false, "work_item_count": 43},
+    "png": "frame_after_evict.png"
+  },
+  "reload_equivalence": {
+    "fault_receipt": {"faults_received": 1, "unique_fault_pages": 1, "pages_requested": 1, "pages_loaded": 1, "pages_reloaded": 1, "pages_already_resident": 0, "pages_evicted": 0, "payload_bytes_read": 7936, "payload_bytes_evicted": 0, "hash_checks_passed": 1, "deferred_fault_pages": 0, "used_vram_bytes": 102528, "budget_vram_bytes": 102528, "resident_page_count": 12}, "service_ms": 0.0320,
+    "state_after_reload": "Resident", "slot_after_reload": 8, "load_count": 2, "evict_count": 1,
+    "rgba8_exact_reference": true, "depth_bits_exact_reference": true, "payloads_exact_reference": true, "work_item_indices_exact_reference": true,
+    "covered_pixels": 65244, "digests": {"rgba8": "0x3831a5ce0dd0d78d", "depth_bits": "0x9166cd08b86778dd", "payloads": "0x0cb173e311f2466b", "work_item_indices": "0x3e06651704c47bb2"}, "digest_equal_to_reference": true, "png": "frame_after_reload.png"
+  },
+  "manager_totals_after_reload": {"payload_bytes_read": 103600, "payload_bytes_evicted": 7936, "pages_loaded": 13, "pages_reloaded": 1, "pages_evicted": 1, "hash_checks_passed": 13, "resident_page_count": 12, "used_vram_bytes": 102528, "budget_vram_bytes": 102528},
+  "tight_budget_lru": {
+    "max_slots": 2, "page_count": 12, "load_sequence": "one PageFaultRequest per page id ascending, max_pages_per_frame=1",
+    "pages_loaded": 12, "pages_evicted": 10, "expected_evictions": 10, "payload_bytes_read": 95664, "hash_checks_passed": 12, "used_vram_bytes": 17088, "budget_vram_bytes": 17088,
+    "final_resident_pages": [10, 11], "final_resident_payload_bytes": 14816,
+    "residency_after": [{"page_id": 0, "state": "Evicted", "slot": -1, "load_count": 1, "evict_count": 1}, {"page_id": 1, "state": "Evicted", "slot": -1, "load_count": 1, "evict_count": 1}, {"page_id": 2, "state": "Evicted", "slot": -1, "load_count": 1, "evict_count": 1}, {"page_id": 3, "state": "Evicted", "slot": -1, "load_count": 1, "evict_count": 1}, {"page_id": 4, "state": "Evicted", "slot": -1, "load_count": 1, "evict_count": 1}, {"page_id": 5, "state": "Evicted", "slot": -1, "load_count": 1, "evict_count": 1}, {"page_id": 6, "state": "Evicted", "slot": -1, "load_count": 1, "evict_count": 1}, {"page_id": 7, "state": "Evicted", "slot": -1, "load_count": 1, "evict_count": 1}, {"page_id": 8, "state": "Evicted", "slot": -1, "load_count": 1, "evict_count": 1}, {"page_id": 9, "state": "Evicted", "slot": -1, "load_count": 1, "evict_count": 1}, {"page_id": 10, "state": "Resident", "slot": 0, "load_count": 1, "evict_count": 0}, {"page_id": 11, "state": "Resident", "slot": 1, "load_count": 1, "evict_count": 0}],
+    "manager_totals": {"payload_bytes_read": 95664, "payload_bytes_evicted": 80848, "pages_loaded": 12, "pages_reloaded": 0, "pages_evicted": 10, "hash_checks_passed": 12},
+    "frame": {"covered_pixels": 28578, "covered_delta_vs_reference": 36666, "digests": {"rgba8": "0x953832fcc4c2ad56", "depth_bits": "0x47beba4a5a1da0f5", "payloads": "0xfcd4290c0dcdd095", "work_item_indices": "0xb8213f8fc20d5b46"}, "work_item_count": 7, "png": "frame_tight_budget.png"}
+  },
+  "verification": {
+    "reference_covered_nonzero": true,
+    "cold_upload_pool_equals_bridge_pool": true,
+    "cold_frame_bit_identical_to_reference": true,
+    "eviction_produces_visible_change": true,
+    "reload_frame_bit_identical_to_reference": true,
+    "tight_budget_had_lru_evictions": true,
+    "tight_budget_final_resident_pages_expected": true,
+    "readback_is_draw_path": false,
+    "payload_hash_checks": "FNV-1a 128 verified on every load (see receipts hash_checks_passed)"
+  },
+  "limitations": [
+    "Residency and eviction decisions are driven by the host (CPU) loop; there is no GPU page-fault feedback queue consumer in this slice. PageFaultRequest is constructed by the proof, not read back from a GPU cull pass.",
+    "The host manager reads page bytes synchronously from a local file and copies them into an in-memory physical-slot table. There is no async I/O worker, no cpu->gpu transfer queue, and no wgpu buffer reuse/streaming: each upload snapshot builds a fresh HardwareCompressedVisBufRenderer, which uploads the rebuilt PackedClusterPool once.",
+    "There is no GPU-side allocator / defragmentation; a resident slot is a host-side parsed payload plus the existing ResidentClusterPool slot integer. Real VRAM stays the existing renderer's compressed geometry upload for the resident subset.",
+    "The visible selection is the complete LOD0 leaf level (no frustum/LOD/backface cut, same selection model as the G3i proof) and the camera is static. No mixed-LOD DAG cut is exercised in this slice.",
+    "Page payload compression is the existing quantized PackedClusterPool codec (HighPrecision16B + global grid snap); no extra entropy codec (zstd/lz4) is applied and no HTTP/network streaming exists.",
+    "The eviction visibility check empirically removes the page owning the most reference pixels on this mesh/camera; that is a measured consequence of dropping real payload bytes, not a general guarantee that every page is visible.",
+    "Only one backend/adapter (this host's Metal device) is exercised; no frame-time or steady-state allocation claim is made."
+  ]
+}

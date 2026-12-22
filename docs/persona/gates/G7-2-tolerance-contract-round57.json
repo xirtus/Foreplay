@@ -1,0 +1,47 @@
+{
+  "schema": "foreplay.persona.g7-2-tolerance-contract/1",
+  "round": 57,
+  "status": "PREDECLARED before captures; proposal for evaluation, not owner-accepted G7",
+  "commit_note": "written before any round-57 capture; thresholds are not tunable after capture",
+  "shipping_viewport": {
+    "width": 1280,
+    "height": 720,
+    "source": "foreplay-player/src/main.rs: PlayerApp::resumed default window 1280x720; PlayerRuntime::unified_scene_input fallback fov=60 deg",
+    "vertical_fov_deg": 60.0,
+    "character_world_height_m": 1.6902512304950505,
+    "character_bounds_source": "Character.glb POSITION accessor min/max Y -0.002841..1.687410"
+  },
+  "capture_target": {
+    "kind": "declared scaled target (Studio --persona-source GPU preview, 512x512, full-body framing no `head`)",
+    "width": 512,
+    "height": 512,
+    "vertical_fov_deg": 35.0,
+    "camera_height": "bounds-centered preview target; lighting = Studio 3-point camera rig anchored to preview camera",
+    "pose": "neutral (no clip), frame_index 0, seed none",
+    "scaling_rule": "For a tier boundary distance d, projected shipping character height px = h_m/(2*d*tan(30deg))*720. Masks from the 512 capture are area-resampled to that pixel height (same pixel units as the shipping viewport) before metrics. This is a scaled target, not a native 1280x720 render."
+  },
+  "distances_m": [5.9, 6.0, 6.1, 17.9, 18.0, 18.1, 44.9, 45.0, 45.1, 3.0, 12.0, 30.0, 60.0],
+  "tier_rule": {"HeroLod0": "d < 6", "NearLod1": "6 <= d < 18", "CrowdLod2": "18 <= d < 45", "ImpostorLod3": "d >= 45"},
+  "comparison_rule": "at each boundary, adjacent tiers compared at the same d and same projected size: lower-distance tier (previous/higher quality) vs upper-distance tier (new); compare full-character silhouette IoU and metrics; also compare vs hero at same size optionally",
+  "metric_definitions": {
+    "full_character_silhouette": "non-background mask (per-channel difference from corner background > 2/255)",
+    "hair_mask": "pixels where tier capture differs from same-pose groomless baseline > 2/255",
+    "uncovered_gap": "connected components of (higher-tier character mask minus new-tier character mask) inside intended silhouette, excluding a 1-px anti-alias band; interior hole = non-character pixels enclosed by character mask",
+    "boundary_pop": "connected components of the changed-pixel mask between the two adjacent-tier frames at the boundary; cluster size=bbox width x height (or connected area)"
+  },
+  "thresholds": {
+    "adjacent_full_character_silhouette_iou_min": 0.99,
+    "uncovered_gap_max_connected_bbox_px": [2, 2],
+    "uncovered_hole_area_max_pct_character_mask": 0.05,
+    "outside_hair_lod_region_max_channel_delta_255": 8,
+    "boundary_pop_cluster_max_bbox_px": [2, 2],
+    "anti_alias_band_px": 1
+  },
+  "budget_ladder_to_try": {
+    "note": "conservative ladder attempted after contract; hero stays 68005",
+    "NearLod1": 60000,
+    "CrowdLod2": 50000,
+    "ImpostorLod3": 40000
+  },
+  "fallback_rule": "GPU only (WgpuRenderDevice); SoftwareFallback captures are not evidence"
+}

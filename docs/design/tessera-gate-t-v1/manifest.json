@@ -1,0 +1,267 @@
+{
+  "schema": "foreplay.tessera_gate_t.manifest.v1",
+  "date": "2026-12-21",
+  "mode": "ENGINE R&D / Track X / Wave E G3c (Tessera T-A gate)",
+  "state": "ta_closed_true_for_gate_capture__t01_false__stock_eframe_zero_copy_blocked",
+  "authority": [
+    "../continuum-tessera-closure-board.md",
+    "../continuum-tessera-next-wave-brief.md",
+    "../tessera-main-view-slice-v1/README.md"
+  ],
+  "gate": {
+    "app_view_receipt": true,
+    "desktop_window_screenshot": false,
+    "zero_copy_egui_present": true,
+    "zero_copy_scope": "same-device gate capture host only; stock eframe desktop host still CPU presentation copy",
+    "ta_closed": true,
+    "t01_closed": false
+  },
+  "ta_tolerance": {
+    "mask_iou_min": 0.995,
+    "depth_p95_abs_ndc_max": 0.0005,
+    "measured_mask_iou": 0.9990043014178748,
+    "measured_depth_p95_abs_ndc": 1.2695789e-05
+  },
+  "measured": {
+    "before": {
+      "mask_iou": 0.9313940928898655,
+      "depth_p95_abs_ndc": 0.00090813637,
+      "depth_mean_abs_ndc": 0.0002627932797019044,
+      "pearson_r": 0.984820645686967,
+      "only_visbuf": 1747,
+      "only_legacy": 95,
+      "camera_aspect": 1.6
+    },
+    "after": {
+      "mask_iou": 0.9990043014178748,
+      "depth_p95_abs_ndc": 1.2695789e-05,
+      "depth_mean_abs_ndc": 5.617265481153839e-06,
+      "pearson_r": 0.9999462974457625,
+      "only_visbuf": 6,
+      "only_legacy": 19,
+      "camera_aspect": 1.7066667,
+      "visbuf_covered_pixels": 25089,
+      "legacy_covered_pixels": 25102,
+      "both": 25083
+    },
+    "root_cause": "render target padded 480->512 to a multiple of 64; camera aspect stayed unpadded 1.6 while target/legacy control are 512/300=1.7067; raw 512x300 comparison was horizontally stretched by 512/480",
+    "proof": "CPU projection: unscaled sphere triangles cover 26772 px, both with legacy 25014 -> IoU 0.93127; projection row0 x0.9375 covers 25102 = legacy 25102 exactly -> IoU 1.0",
+    "fan_artifact": "foreplay_polyamour::primitive_uv_sphere north/south pole caps wound inward; 96/168 back-facing incl. 24 caps; both renderers cull (legacy background at 160,100 = clear colour); pre-existing source mesh issue, not visbuf; not fixed (out of scope)",
+    "validation": {
+      "creation_checked": true,
+      "creation_error": null,
+      "render_scopes_popped": 5,
+      "render_error": null,
+      "loop_scope_popped": 1,
+      "loop_error": null,
+      "clean": true
+    },
+    "presentation": {
+      "frames_rendered": 6,
+      "cpu_presentation_frames": 1,
+      "zero_copy_present_frames": 5,
+      "renderer_builds": 1,
+      "native_texture_registered": true
+    },
+    "dispatch": {
+      "clear": [
+        2400,
+        1,
+        1
+      ],
+      "raster": [
+        2,
+        1,
+        1
+      ],
+      "finalize": [
+        1,
+        1,
+        1
+      ],
+      "shade": [
+        64,
+        38,
+        1
+      ],
+      "composite_vertices": 3,
+      "composite_instances": 1
+    },
+    "routing": {
+      "sw_clusters": 2,
+      "hw_clusters": 0,
+      "sw_triangles": 168,
+      "hw_triangles": 0,
+      "culled_triangles": 96,
+      "contested_pixels": 12
+    }
+  },
+  "source_files": [
+    {
+      "path": "crates/foreplay-editor/src/tessera_view.rs",
+      "bytes": 32473,
+      "sha256": "5f5ce59afed6c8ae927b9ede486887d2a74755fb97f4ab2f28a81b4dc1172fe2"
+    },
+    {
+      "path": "crates/foreplay-editor/src/tabs/viewport_3d.rs",
+      "bytes": 122331,
+      "sha256": "ccebf2234a207069d8f4ee11a0cb1c861ff766f8b146ea62a9943757890c8919"
+    },
+    {
+      "path": "crates/foreplay-editor/examples/tessera_gate_t_capture.rs",
+      "bytes": 50548,
+      "sha256": "e1bdc55076d6b9b1ffa1a675e8bdaf5c5e9ec580936ed435c4bc30ce0f177867"
+    },
+    {
+      "path": "crates/foreplay-editor/examples/tessera_main_view_capture.rs",
+      "bytes": 34918,
+      "sha256": "0dd403031d267a152a1068f9e3c6b9829c8f99965193e16e084b0f35eb705d0f"
+    },
+    {
+      "path": "crates/foreplay-editor/Cargo.toml",
+      "bytes": 2074,
+      "sha256": "4722d1e977479a6ee60e1a2ea20936eebdf3257bfa3de38a6b5dab76e85afb97"
+    }
+  ],
+  "tests": {
+    "tessera_view": {
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-gate-t-target cargo test -p foreplay-editor --lib tessera_view -- --nocapture",
+      "passed": 3,
+      "failed": 0,
+      "log": "tests-tessera_view.log"
+    },
+    "viewport_3d": {
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-gate-t-target cargo test -p foreplay-editor --lib tabs::viewport_3d::tests -- --nocapture",
+      "passed": 5,
+      "failed": 0,
+      "log": "tests-viewport_3d.log",
+      "note": "view-mode test now asserts mask IoU >= 0.995 and depth p95 <= 5e-4; printed mask_iou=0.99900 depth_p95=0.000013"
+    },
+    "existing_lib_viewport": {
+      "commands": [
+        "CARGO_TARGET_DIR=/tmp/foreplay-tessera-gate-t-target cargo test -p foreplay-editor --lib tests::wave3b_viewport_3d_pbr_gi_shaded_rendering -- --nocapture",
+        "CARGO_TARGET_DIR=/tmp/foreplay-tessera-gate-t-target cargo test -p foreplay-editor --lib tests::test_zerocopy_viewport_bridge_and_hardware_gpu_status -- --nocapture"
+      ],
+      "passed": 2,
+      "failed": 0,
+      "log": "tests-lib-viewport.log"
+    },
+    "total_passed": 10,
+    "total_failed": 0
+  },
+  "commands": {
+    "capture": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-gate-t-target cargo run -p foreplay-editor --example tessera_gate_t_capture -- --out docs/design/tessera-gate-t-v1",
+    "check": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-gate-t-target cargo check -p foreplay-editor --example tessera_gate_t_capture"
+  },
+  "artifacts": [
+    {
+      "file": "README.md",
+      "bytes": 15568,
+      "sha256": "27a5ba19bab90ce84a47afb28ff6aa19f7c87ae86ea5f43e2ee1659b10be08d4",
+      "role": "gate-T slice document: diagnosis, fix, wgpu validation scope, zero-copy present truth, T-A assessment"
+    },
+    {
+      "file": "before_legacy_control.png",
+      "bytes": 66116,
+      "sha256": "f3724f10449236f7c4cdd7df37a6d9a699c8ff7add1b194ed6bedb87e569b4b0",
+      "role": "copy of Wave D legacy control 512x300",
+      "width": 512,
+      "height": 300
+    },
+    {
+      "file": "before_receipt.json",
+      "bytes": 10923,
+      "sha256": "d088f2450d7ffc38f741f7d9d805f11fca321ba9068774eeaf6ef021b24c5711",
+      "role": "copy of Wave D receipt (before: mask IoU 0.9314, depth p95 9.081e-4)"
+    },
+    {
+      "file": "before_tessera_view.png",
+      "bytes": 95908,
+      "sha256": "4d079923e228d9e0123301993de44da5f2dce183eb1034064493b44ca663ee13",
+      "role": "copy of Wave D before tessera view 512x300",
+      "width": 512,
+      "height": 300
+    },
+    {
+      "file": "coverage_diff.png",
+      "bytes": 5668,
+      "sha256": "6030cfd317deb95d051973ad0405a9ab3edbc5ca477a9de93d0e8d9e8b3611c4",
+      "role": "after coverage mask diff: grey=both, red=visbuf-only (6), blue=legacy-only (19), black=neither",
+      "width": 512,
+      "height": 300
+    },
+    {
+      "file": "editor_ui_legacy_control.png",
+      "bytes": 632133,
+      "sha256": "bdb702b6147af64e9e65892236c7fb1f3501ebe24f062ed6170df0b0861e5e96",
+      "role": "whole editor UI 1440x900, LitPbrAgx legacy view",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "editor_ui_tessera_visbuf.png",
+      "bytes": 849142,
+      "sha256": "a4f4af8bdc7c579c8b497c39dfac5ff3bf5d11ed9ea76b47adb8d52f7675d044",
+      "role": "whole editor UI 1440x900, ViewMode3D::TesseraVisBuf (headless egui)",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "legacy_control.png",
+      "bytes": 66116,
+      "sha256": "f3724f10449236f7c4cdd7df37a6d9a699c8ff7add1b194ed6bedb87e569b4b0",
+      "role": "legacy UnifiedSceneRenderer control 512x300 same camera",
+      "width": 512,
+      "height": 300
+    },
+    {
+      "file": "receipt.json",
+      "bytes": 16850,
+      "sha256": "7a4c0acf00d44f564fae2a68db1527bbf0bc8ce72a05cbc82386aeb46d2ec541",
+      "role": "post-fix authoritative receipt (adapter, dispatch, validation, zero-copy, coverage/depth, T-A gate booleans)"
+    },
+    {
+      "file": "tessera_view.png",
+      "bytes": 95286,
+      "sha256": "92130f4ed69646d483c95eb8c3b41dec85c8ecc70803b9e731f098451bd0ae97",
+      "role": "after: editor Tessera VisBuf composed frame 512x300 (padded-aspect, centred crop UV)",
+      "width": 512,
+      "height": 300
+    },
+    {
+      "file": "tests-lib-viewport.log",
+      "bytes": 8852,
+      "sha256": "081a67908c9f78849faa912468dded640c13706e5d5062d7036737a7c3af5dd8",
+      "role": "two pre-existing editor-lib viewport tests log (1+1 passed)"
+    },
+    {
+      "file": "tests-tessera_view.log",
+      "bytes": 5551,
+      "sha256": "7784a29f701f079e462a6971946f62da5b60f1bde8e3e9acb601f33f38ba7632",
+      "role": "cargo test -p foreplay-editor --lib tessera_view log (3 passed)"
+    },
+    {
+      "file": "tests-viewport_3d.log",
+      "bytes": 5826,
+      "sha256": "661331147258378a3bfbc90be3e6fa680cb6ca2d8b264dcd7c90a9fa4c6e2102",
+      "role": "cargo test -p foreplay-editor --lib tabs::viewport_3d::tests log (5 passed; prints mask_iou=0.99900 depth_p95=0.000013)"
+    },
+    {
+      "file": "visbuf_depth.png",
+      "bytes": 6508,
+      "sha256": "a0da7cef351d3e1cc904723da99aeeb16e06698cb8a00baa12330103dc939b40",
+      "role": "visbuf depth visualisation (after)",
+      "width": 512,
+      "height": 300
+    }
+  ],
+  "known_limits": [
+    "headless app.render_ui egui capture, no desktop-window screenshot",
+    "same-device zero-copy present proven for the gate capture host (egui_wgpu::Renderer built on the editor device); stock eframe host has a separate wgpu device and still uses the counted CPU presentation copy",
+    "legacy control has no payload buffer: payload agreement represented by coverage mask agreement + output/composite equality",
+    "T-01 not closed: no DAG, GPU culling, streaming, skinning, 1M triangle gate, second backend, frame-time parity; 2048 work-item cap; fixed 7-material procedural shader",
+    "polyamour pole-cap winding artifact not fixed (source mesh, out of scope)",
+    "per-frame Validation scopes wait for the device; enabled after frame 0 in capture only (off by default)"
+  ],
+  "manifest_note": "manifest.json is not listed in artifacts (self-referential hash impossible); all other files in this directory are listed with sha256 + bytes. Source hashes are the post-test-edit working-tree state; the capture receipt was produced by the same production code before the test-only assertion edit."
+}

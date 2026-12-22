@@ -18,38 +18,32 @@ use foreplay_core::tilemap_terrain::{
     PeeringDirection, TerrainMode, TerrainSet, TerrainTileDef, TileMapTerrainAutotiler,
     TileSetTerrainCatalog,
 };
-use foreplay_export::bundle::verify_self_contained_export_bytes;
 use foreplay_export::FpckArchive;
+use foreplay_export::bundle::verify_self_contained_export_bytes;
 use foreplay_gdext::c_abi::{
-    gdext_get_proc_address, gdext_variant_booleanize, gdext_variant_destroy,
-    gdext_variant_get_type, gdext_variant_new_copy, gdext_variant_new_nil,
-    supported_proc_names, AbiVariant, GDExtensionVariantType,
+    AbiVariant, GDExtensionVariantType, gdext_get_proc_address, gdext_variant_booleanize,
+    gdext_variant_destroy, gdext_variant_get_type, gdext_variant_new_copy, gdext_variant_new_nil,
+    supported_proc_names,
 };
 use foreplay_gdext::manifest::{
-    emit_gdextension_manifest, parse_gdextension_manifest, ConfigurationSection,
-    GdExtensionManifest,
+    ConfigurationSection, GdExtensionManifest, emit_gdextension_manifest,
+    parse_gdextension_manifest,
 };
-use foreplay_gdscript::{
-    AwaitTarget, GdCoroutineOutcome, GdLspAnalyzer, GdVm,
-};
+use foreplay_gdscript::{AwaitTarget, GdCoroutineOutcome, GdLspAnalyzer, GdVm};
 use foreplay_ir::{IrNode, IrValue, NodeId};
 use foreplay_physics::character_controller::CharacterBody3DController;
 use foreplay_physics::rapier_backend::{BodyType, RapierSpace3D, RigidBodyConfig3D, ShapeConfig3D};
-use foreplay_physics::{
-    Collider3D, PhysicsBackendKind, PhysicsBody3D, PhysicsServer3D,
-};
+use foreplay_physics::{Collider3D, PhysicsBackendKind, PhysicsBody3D, PhysicsServer3D};
 use foreplay_platform::input_map::{
     GamepadAxisId, InputEvent, InputMap, InputServer, InputTrigger,
 };
 use foreplay_player::embedded_pack::{
-    embed_pack_trailer, extract_embedded_pack_from_bytes, EmbeddedPackError,
+    EmbeddedPackError, embed_pack_trailer, extract_embedded_pack_from_bytes,
 };
-use foreplay_porthost::gltf_import::{
-    build_sample_rigged_character_glb, import_glb_bytes_to_ir,
-};
+use foreplay_porthost::gltf_import::{build_sample_rigged_character_glb, import_glb_bytes_to_ir};
 use foreplay_porthost::tres::{
-    emit_tres, parse_tres, TresExtResource, TresFile, TresHeader, TresResource, TresSubResource,
-    TresValue,
+    TresExtResource, TresFile, TresHeader, TresResource, TresSubResource, TresValue, emit_tres,
+    parse_tres,
 };
 use std::collections::BTreeMap;
 use std::ffi::CString;
@@ -103,7 +97,7 @@ pub fn verify_hostile_glb_fuzzing_suite() -> VerificationReceipt {
         cases_executed += 1;
         let res = catch_unwind(|| import_glb_bytes_to_ir(slice, None));
         match res {
-            Ok(Err(_)) => {} // Expected clean error
+            Ok(Err(_)) => {}                      // Expected clean error
             Ok(Ok(_)) => invariants_held = false, // Cannot parse random garbage as valid glb
             Err(_) => invariants_held = false,    // Zero panic invariant violated!
         }
@@ -227,7 +221,10 @@ pub fn verify_tres_manifest_fuzzing_suite() -> VerificationReceipt {
 
     // 2. Lossless Round-Trip Verification
     let mut properties = BTreeMap::new();
-    properties.insert("albedo_color".into(), TresValue::Color([1.0, 0.5, 0.25, 1.0]));
+    properties.insert(
+        "albedo_color".into(),
+        TresValue::Color([1.0, 0.5, 0.25, 1.0]),
+    );
     properties.insert("metallic".into(), TresValue::F64(0.85));
     properties.insert("roughness".into(), TresValue::F64(0.15));
     properties.insert("depth_enabled".into(), TresValue::Bool(true));
@@ -435,7 +432,8 @@ func run_signal_flow():
     let call_res = vm.call_or_suspend("run_coroutine_flow", &[], &mut node);
     match call_res {
         Ok(GdCoroutineOutcome::Suspended { target, .. }) => {
-            if !matches!(target, AwaitTarget::Timer { remaining_sec } if (remaining_sec - 0.2).abs() < 1e-4) {
+            if !matches!(target, AwaitTarget::Timer { remaining_sec } if (remaining_sec - 0.2).abs() < 1e-4)
+            {
                 invariants_held = false;
             }
         }
@@ -478,7 +476,8 @@ func run_signal_flow():
     let sig_call = vm.call_or_suspend("run_signal_flow", &[], &mut node);
     match sig_call {
         Ok(GdCoroutineOutcome::Suspended { target, .. }) => {
-            if !matches!(target, AwaitTarget::Signal { signal_name, .. } if signal_name == "player_scored") {
+            if !matches!(target, AwaitTarget::Signal { signal_name, .. } if signal_name == "player_scored")
+            {
                 invariants_held = false;
             }
         }
@@ -583,7 +582,14 @@ func eval_dict_destructure(event):
 
     // 1. Verify Typed Collection Coercion
     if let Some(IrValue::Array(arr)) = vm.member_vars.get("numbers") {
-        if arr != &[IrValue::I64(1), IrValue::I64(2), IrValue::I64(3), IrValue::I64(4)] {
+        if arr
+            != &[
+                IrValue::I64(1),
+                IrValue::I64(2),
+                IrValue::I64(3),
+                IrValue::I64(4),
+            ]
+        {
             invariants_held = false;
         }
     } else {
@@ -785,8 +791,8 @@ func perform_ollie(height: float) -> void:
         (0, 1),
         (1, 0),
         (1, 1),
-        (7, 10), // before emoji
-        (7, 50), // after emoji
+        (7, 10),  // before emoji
+        (7, 50),  // after emoji
         (11, 12), // before CJK characters
         (11, 28), // after CJK characters
         (1, 999_999),
@@ -897,7 +903,12 @@ pub fn verify_gdextension_c_abi_boundary_suite() -> VerificationReceipt {
         invariants_held = false;
     }
 
-    let fake_names = ["", "non_existent_godot_func", "gdext_unknown_proc", "classdb_fake_proc"];
+    let fake_names = [
+        "",
+        "non_existent_godot_func",
+        "gdext_unknown_proc",
+        "classdb_fake_proc",
+    ];
     for fake in fake_names {
         cases_executed += 1;
         let c_fake = CString::new(fake).unwrap();
@@ -944,9 +955,21 @@ pub fn verify_gdextension_c_abi_boundary_suite() -> VerificationReceipt {
         (IrValue::Bool(false), GDExtensionVariantType::Bool, 0u8),
         (IrValue::I64(42), GDExtensionVariantType::Int, 1u8),
         (IrValue::I64(0), GDExtensionVariantType::Int, 0u8),
-        (IrValue::F64(std::f64::consts::PI), GDExtensionVariantType::Float, 1u8),
-        (IrValue::String("hello".into()), GDExtensionVariantType::String, 1u8),
-        (IrValue::String("".into()), GDExtensionVariantType::String, 0u8),
+        (
+            IrValue::F64(std::f64::consts::PI),
+            GDExtensionVariantType::Float,
+            1u8,
+        ),
+        (
+            IrValue::String("hello".into()),
+            GDExtensionVariantType::String,
+            1u8,
+        ),
+        (
+            IrValue::String("".into()),
+            GDExtensionVariantType::String,
+            0u8,
+        ),
     ];
 
     for (val, expected_type, expected_bool) in typed_variants {
@@ -1253,7 +1276,10 @@ pub fn verify_fpckexec_binary_trailer_adversarial_suite() -> VerificationReceipt
 
     // 6. Test verify_self_contained_export_bytes on valid FpckArchive payload
     let mut files = BTreeMap::new();
-    files.insert("project.foreplay".into(), b"[project]\nname=\"Test\"\n".to_vec());
+    files.insert(
+        "project.foreplay".into(),
+        b"[project]\nname=\"Test\"\n".to_vec(),
+    );
     let pack_archive = FpckArchive::pack_bytes(&files).expect("pack archive");
     let valid_bundle = embed_pack_trailer(base_exe, &pack_archive);
 
@@ -1496,13 +1522,8 @@ pub fn verify_audio_ringbuffer_and_input_deadzone_suite() -> VerificationReceipt
                     value: axis_y,
                 });
 
-                let vec = server.get_vector(
-                    "move_left",
-                    "move_right",
-                    "move_up",
-                    "move_down",
-                    deadzone,
-                );
+                let vec =
+                    server.get_vector("move_left", "move_right", "move_up", "move_down", deadzone);
 
                 if !vec[0].is_finite() || !vec[1].is_finite() {
                     invariants_held = false;

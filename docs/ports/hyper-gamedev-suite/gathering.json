@@ -1,0 +1,16 @@
+{
+  "counts": {
+    "pcg_one_time": 8,
+    "placements": 9,
+    "radius_cm": 1000,
+    "renewable": 1,
+    "seconds": 120
+  },
+  "files": {
+    "gathering.json": {
+      "bytes": 1170,
+      "sha256": "ee77c544ef900b0398868c7cc451e196acb933a964092e10a2ac92829fbb60e7"
+    }
+  },
+  "schema": "foreplay.hyper_gathering/1"
+}

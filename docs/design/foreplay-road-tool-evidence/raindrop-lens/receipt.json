@@ -1,0 +1,774 @@
+{
+  "adapter": "Apple M5",
+  "backend": "Metal",
+  "command": "target/debug/rainline --capture-rain-lens OUTPUT_DIR",
+  "comparisons": [
+    {
+      "changed_bbox_px": null,
+      "changed_pixels_rgb_sum_gt_20": 0,
+      "control": "shutter-control.png",
+      "live": "shutter-gate-closed.png",
+      "max_rgb_sum_delta": 10,
+      "pair": "shutter-gate-closed-control"
+    },
+    {
+      "changed_bbox_px": [
+        154,
+        331,
+        1104,
+        899
+      ],
+      "changed_pixels_rgb_sum_gt_20": 106,
+      "control": "hero-control.png",
+      "live": "hero.png",
+      "max_rgb_sum_delta": 316,
+      "pair": "hero-lens"
+    },
+    {
+      "changed_bbox_px": [
+        40,
+        96,
+        1419,
+        899
+      ],
+      "changed_pixels_rgb_sum_gt_20": 673,
+      "control": "field-control.png",
+      "live": "field.png",
+      "max_rgb_sum_delta": 379,
+      "pair": "field-lens"
+    },
+    {
+      "changed_bbox_px": [
+        1084,
+        324,
+        1115,
+        348
+      ],
+      "changed_pixels_rgb_sum_gt_20": 310,
+      "control": "zoom-control.png",
+      "live": "zoom.png",
+      "max_rgb_sum_delta": 412,
+      "pair": "zoom-lens"
+    }
+  ],
+  "control_diff_method": "same-camera, same-time, same-intensity pairs; RGB-sum absolute threshold 20/765",
+  "device_type": "IntegratedGpu",
+  "driver": "",
+  "fixed_time_s": 5.25,
+  "gate": {
+    "default_shutter_s": 0.020833334,
+    "diameter_full_px": 6.0,
+    "diameter_min_px": 3.0,
+    "max_smear_diameters": 1.25
+  },
+  "near_lens_partition": "presentation-only screen-space near part of the same deterministic 0.5–5 mm rain ids; the normal streak draw skips only ids that pass the lens gate; no weather/wetness/collision change",
+  "pass": "foreplay_render::precipitation::PrecipitationLensPass",
+  "resolution_px": [
+    1440,
+    900
+  ],
+  "seam": "after water/falls/spray; colour target Load + main_depth Load; depth-tested LessEqual, no depth write; samples resolved FrameTargets.opaque + sampled_depth (opaque only, no transparent water/falls, no TAA)",
+  "shots": [
+    {
+      "active_counts": {
+        "rain": 45600,
+        "snow": 0
+      },
+      "camera": {
+        "eye_m": [
+          2.8,
+          2.84,
+          -7.9
+        ],
+        "far_m": 280.0,
+        "near_m": 0.12,
+        "target_m": [
+          -2.631923,
+          4.150088,
+          -23.04188
+        ],
+        "vertical_fov_deg": 50.0
+      },
+      "capture_wall_ms": 1949.544166,
+      "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
+      "frame": "shutter-control.png",
+      "lens": {
+        "candidate_count": 0,
+        "enabled": false,
+        "near_max_m": 2.0,
+        "near_min_m": 0.3,
+        "only_id": null,
+        "strength": 0.0
+      },
+      "lens_candidate_max_diameter_px": 0.0,
+      "lens_candidate_max_smear_diameters": 0.0,
+      "lens_candidates_before_scene_depth": 0,
+      "lens_candidates_top_by_diameter": [],
+      "lens_instances_submitted": 0,
+      "pixel_fingerprint_fnv1a64": "f9c26673cbc33a11",
+      "role": "control",
+      "season": "summer",
+      "shutter_s": 0.020833334,
+      "time_s": 5.25,
+      "view": "creek-wide",
+      "weather": {
+        "max_rain_particles": 48000,
+        "max_snow_particles": 72000,
+        "rain_extent_m": 36.0,
+        "rain_intensity": 0.95,
+        "shutter_s": 0.020833334,
+        "snow_extent_m": 32.0,
+        "snow_intensity": 0.0,
+        "snow_near_extent_m": 5.0,
+        "snow_near_fraction": 0.08,
+        "wind_mps": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "active_counts": {
+        "rain": 45600,
+        "snow": 0
+      },
+      "camera": {
+        "eye_m": [
+          2.8,
+          2.84,
+          -7.9
+        ],
+        "far_m": 280.0,
+        "near_m": 0.12,
+        "target_m": [
+          -2.631923,
+          4.150088,
+          -23.04188
+        ],
+        "vertical_fov_deg": 50.0
+      },
+      "capture_wall_ms": 975.055167,
+      "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
+      "frame": "shutter-gate-closed.png",
+      "lens": {
+        "candidate_count": 1024,
+        "enabled": true,
+        "near_max_m": 2.0,
+        "near_min_m": 0.3,
+        "only_id": null,
+        "strength": 1.0
+      },
+      "lens_candidate_max_diameter_px": 0.0,
+      "lens_candidate_max_smear_diameters": 0.0,
+      "lens_candidates_before_scene_depth": 0,
+      "lens_candidates_top_by_diameter": [],
+      "lens_instances_submitted": 1024,
+      "pixel_fingerprint_fnv1a64": "f8b76a39dec3030a",
+      "role": "gate-closed-control",
+      "season": "summer",
+      "shutter_s": 0.020833334,
+      "time_s": 5.25,
+      "view": "creek-wide",
+      "weather": {
+        "max_rain_particles": 48000,
+        "max_snow_particles": 72000,
+        "rain_extent_m": 36.0,
+        "rain_intensity": 0.95,
+        "shutter_s": 0.020833334,
+        "snow_extent_m": 32.0,
+        "snow_intensity": 0.0,
+        "snow_near_extent_m": 5.0,
+        "snow_near_fraction": 0.08,
+        "wind_mps": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "active_counts": {
+        "rain": 45600,
+        "snow": 0
+      },
+      "camera": {
+        "eye_m": [
+          2.8,
+          2.84,
+          -7.9
+        ],
+        "far_m": 280.0,
+        "near_m": 0.12,
+        "target_m": [
+          -2.631923,
+          4.150088,
+          -23.04188
+        ],
+        "vertical_fov_deg": 50.0
+      },
+      "capture_wall_ms": 494.886667,
+      "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
+      "frame": "hero-control.png",
+      "lens": {
+        "candidate_count": 0,
+        "enabled": false,
+        "near_max_m": 2.0,
+        "near_min_m": 0.3,
+        "only_id": null,
+        "strength": 0.0
+      },
+      "lens_candidate_max_diameter_px": 0.0,
+      "lens_candidate_max_smear_diameters": 0.0,
+      "lens_candidates_before_scene_depth": 0,
+      "lens_candidates_top_by_diameter": [],
+      "lens_instances_submitted": 0,
+      "pixel_fingerprint_fnv1a64": "51bc5235597af24c",
+      "role": "control",
+      "season": "summer",
+      "shutter_s": 0.0005,
+      "time_s": 5.25,
+      "view": "creek-wide",
+      "weather": {
+        "max_rain_particles": 48000,
+        "max_snow_particles": 72000,
+        "rain_extent_m": 36.0,
+        "rain_intensity": 0.95,
+        "shutter_s": 0.0005,
+        "snow_extent_m": 32.0,
+        "snow_intensity": 0.0,
+        "snow_near_extent_m": 5.0,
+        "snow_near_fraction": 0.08,
+        "wind_mps": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "active_counts": {
+        "rain": 45600,
+        "snow": 0
+      },
+      "camera": {
+        "eye_m": [
+          2.8,
+          2.84,
+          -7.9
+        ],
+        "far_m": 280.0,
+        "near_m": 0.12,
+        "target_m": [
+          -2.631923,
+          4.150088,
+          -23.04188
+        ],
+        "vertical_fov_deg": 50.0
+      },
+      "capture_wall_ms": 1660.559541,
+      "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
+      "frame": "hero.png",
+      "lens": {
+        "candidate_count": 1024,
+        "enabled": true,
+        "near_max_m": 2.0,
+        "near_min_m": 0.3,
+        "only_id": null,
+        "strength": 1.0
+      },
+      "lens_candidate_max_diameter_px": 10.627803,
+      "lens_candidate_max_smear_diameters": 1.0837036,
+      "lens_candidates_before_scene_depth": 2,
+      "lens_candidates_top_by_diameter": [
+        {
+          "diameter_mm": 4.028529,
+          "diameter_px": 10.627803,
+          "distance_m": 0.36579943,
+          "gate": 0.7387636,
+          "id": 563,
+          "motion_gate": 0.7387636,
+          "screen_uv": [
+            0.7639737,
+            0.373855
+          ],
+          "size_gate": 1.0,
+          "smear_diameters": 1.0837036,
+          "smear_px": 11.517388
+        },
+        {
+          "diameter_mm": 4.3600063,
+          "diameter_px": 7.219763,
+          "distance_m": 0.5827794,
+          "gate": 0.9812703,
+          "id": 528,
+          "motion_gate": 0.9812703,
+          "screen_uv": [
+            0.109339714,
+            0.9962894
+          ],
+          "size_gate": 1.0,
+          "smear_diameters": 1.0203112,
+          "smear_px": 7.366405
+        }
+      ],
+      "lens_instances_submitted": 1024,
+      "pixel_fingerprint_fnv1a64": "790645e6a35edb05",
+      "role": "lens",
+      "season": "summer",
+      "shutter_s": 0.0005,
+      "time_s": 5.25,
+      "view": "creek-wide",
+      "weather": {
+        "max_rain_particles": 48000,
+        "max_snow_particles": 72000,
+        "rain_extent_m": 36.0,
+        "rain_intensity": 0.95,
+        "shutter_s": 0.0005,
+        "snow_extent_m": 32.0,
+        "snow_intensity": 0.0,
+        "snow_near_extent_m": 5.0,
+        "snow_near_fraction": 0.08,
+        "wind_mps": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "active_counts": {
+        "rain": 45600,
+        "snow": 0
+      },
+      "camera": {
+        "eye_m": [
+          2.8,
+          2.84,
+          -7.9
+        ],
+        "far_m": 280.0,
+        "near_m": 0.12,
+        "target_m": [
+          -2.631923,
+          4.150088,
+          -23.04188
+        ],
+        "vertical_fov_deg": 50.0
+      },
+      "capture_wall_ms": 314.318,
+      "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
+      "frame": "field-control.png",
+      "lens": {
+        "candidate_count": 0,
+        "enabled": false,
+        "near_max_m": 2.0,
+        "near_min_m": 0.3,
+        "only_id": null,
+        "strength": 0.0
+      },
+      "lens_candidate_max_diameter_px": 0.0,
+      "lens_candidate_max_smear_diameters": 0.0,
+      "lens_candidates_before_scene_depth": 0,
+      "lens_candidates_top_by_diameter": [],
+      "lens_instances_submitted": 0,
+      "pixel_fingerprint_fnv1a64": "271f2922a30c720b",
+      "role": "control",
+      "season": "summer",
+      "shutter_s": 0.00025,
+      "time_s": 5.25,
+      "view": "creek-wide",
+      "weather": {
+        "max_rain_particles": 48000,
+        "max_snow_particles": 72000,
+        "rain_extent_m": 36.0,
+        "rain_intensity": 0.95,
+        "shutter_s": 0.00025,
+        "snow_extent_m": 32.0,
+        "snow_intensity": 0.0,
+        "snow_near_extent_m": 5.0,
+        "snow_near_fraction": 0.08,
+        "wind_mps": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "active_counts": {
+        "rain": 45600,
+        "snow": 0
+      },
+      "camera": {
+        "eye_m": [
+          2.8,
+          2.84,
+          -7.9
+        ],
+        "far_m": 280.0,
+        "near_m": 0.12,
+        "target_m": [
+          -2.631923,
+          4.150088,
+          -23.04188
+        ],
+        "vertical_fov_deg": 50.0
+      },
+      "capture_wall_ms": 784.9071250000001,
+      "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
+      "frame": "field.png",
+      "lens": {
+        "candidate_count": 1024,
+        "enabled": true,
+        "near_max_m": 2.0,
+        "near_min_m": 0.3,
+        "only_id": null,
+        "strength": 1.0
+      },
+      "lens_candidate_max_diameter_px": 10.627803,
+      "lens_candidate_max_smear_diameters": 1.0043602,
+      "lens_candidates_before_scene_depth": 68,
+      "lens_candidates_top_by_diameter": [
+        {
+          "diameter_mm": 4.028529,
+          "diameter_px": 10.627803,
+          "distance_m": 0.36579943,
+          "gate": 1.0,
+          "id": 563,
+          "motion_gate": 1.0,
+          "screen_uv": [
+            0.7639737,
+            0.373855
+          ],
+          "size_gate": 1.0,
+          "smear_diameters": 0.5418518,
+          "smear_px": 5.758694
+        },
+        {
+          "diameter_mm": 4.3600063,
+          "diameter_px": 7.219763,
+          "distance_m": 0.5827794,
+          "gate": 1.0,
+          "id": 528,
+          "motion_gate": 1.0,
+          "screen_uv": [
+            0.109339714,
+            0.9962894
+          ],
+          "size_gate": 1.0,
+          "smear_diameters": 0.5101556,
+          "smear_px": 3.6832025
+        },
+        {
+          "diameter_mm": 2.2509198,
+          "diameter_px": 7.142319,
+          "distance_m": 0.30413103,
+          "gate": 1.0,
+          "id": 523,
+          "motion_gate": 1.0,
+          "screen_uv": [
+            0.34621257,
+            0.1779365
+          ],
+          "size_gate": 1.0,
+          "smear_diameters": 0.7753829,
+          "smear_px": 5.538032
+        },
+        {
+          "diameter_mm": 2.3509862,
+          "diameter_px": 7.1415515,
+          "distance_m": 0.3176856,
+          "gate": 1.0,
+          "id": 743,
+          "motion_gate": 1.0,
+          "screen_uv": [
+            0.39967653,
+            0.59197503
+          ],
+          "size_gate": 1.0,
+          "smear_diameters": 0.7589167,
+          "smear_px": 5.4198427
+        },
+        {
+          "diameter_mm": 2.2336037,
+          "diameter_px": 6.5111485,
+          "distance_m": 0.3310461,
+          "gate": 1.0,
+          "id": 474,
+          "motion_gate": 1.0,
+          "screen_uv": [
+            0.15818995,
+            0.25782567
+          ],
+          "size_gate": 1.0,
+          "smear_diameters": 0.77827454,
+          "smear_px": 5.067461
+        },
+        {
+          "diameter_mm": 2.1546931,
+          "diameter_px": 6.2462807,
+          "distance_m": 0.33289242,
+          "gate": 1.0,
+          "id": 502,
+          "motion_gate": 1.0,
+          "screen_uv": [
+            0.60102904,
+            0.50471693
+          ],
+          "size_gate": 1.0,
+          "smear_diameters": 0.7916073,
+          "smear_px": 4.9446015
+        },
+        {
+          "diameter_mm": 2.4437752,
+          "diameter_px": 6.182567,
+          "distance_m": 0.3814454,
+          "gate": 1.0,
+          "id": 792,
+          "motion_gate": 1.0,
+          "screen_uv": [
+            0.18598124,
+            0.5898645
+          ],
+          "size_gate": 1.0,
+          "smear_diameters": 0.74402356,
+          "smear_px": 4.5999756
+        },
+        {
+          "diameter_mm": 2.3024096,
+          "diameter_px": 6.0747952,
+          "distance_m": 0.36575556,
+          "gate": 1.0,
+          "id": 865,
+          "motion_gate": 1.0,
+          "screen_uv": [
+            0.4394905,
+            0.5154639
+          ],
+          "size_gate": 1.0,
+          "smear_diameters": 0.7668579,
+          "smear_px": 4.658505
+        },
+        {
+          "diameter_mm": 1.8490018,
+          "diameter_px": 5.9374394,
+          "distance_m": 0.30052328,
+          "gate": 0.99871355,
+          "id": 364,
+          "motion_gate": 1.0,
+          "screen_uv": [
+            0.53126574,
+            0.8846953
+          ],
+          "size_gate": 0.99871355,
+          "smear_diameters": 0.84552497,
+          "smear_px": 5.020253
+        },
+        {
+          "diameter_mm": 2.4010005,
+          "diameter_px": 5.6592927,
+          "distance_m": 0.40942097,
+          "gate": 0.9642358,
+          "id": 432,
+          "motion_gate": 1.0,
+          "screen_uv": [
+            0.35150033,
+            0.6490931
+          ],
+          "size_gate": 0.9642358,
+          "smear_diameters": 0.7508441,
+          "smear_px": 4.2492466
+        },
+        {
+          "diameter_mm": 1.6797734,
+          "diameter_px": 5.403237,
+          "distance_m": 0.30001068,
+          "gate": 0.8970337,
+          "id": 939,
+          "motion_gate": 1.0,
+          "screen_uv": [
+            0.5918721,
+            0.3902805
+          ],
+          "size_gate": 0.8970337,
+          "smear_diameters": 0.87668407,
+          "smear_px": 4.736932
+        },
+        {
+          "diameter_mm": 1.6599306,
+          "diameter_px": 5.300747,
+          "distance_m": 0.3021989,
+          "gate": 0.86234117,
+          "id": 674,
+          "motion_gate": 1.0,
+          "screen_uv": [
+            0.7784245,
+            0.17592388
+          ],
+          "size_gate": 0.86234117,
+          "smear_diameters": 0.88038254,
+          "smear_px": 4.666685
+        }
+      ],
+      "lens_instances_submitted": 1024,
+      "pixel_fingerprint_fnv1a64": "6c0e34990e5bc266",
+      "role": "lens-field",
+      "season": "summer",
+      "shutter_s": 0.00025,
+      "time_s": 5.25,
+      "view": "creek-wide",
+      "weather": {
+        "max_rain_particles": 48000,
+        "max_snow_particles": 72000,
+        "rain_extent_m": 36.0,
+        "rain_intensity": 0.95,
+        "shutter_s": 0.00025,
+        "snow_extent_m": 32.0,
+        "snow_intensity": 0.0,
+        "snow_near_extent_m": 5.0,
+        "snow_near_fraction": 0.08,
+        "wind_mps": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "active_counts": {
+        "rain": 45600,
+        "snow": 0
+      },
+      "camera": {
+        "eye_m": [
+          2.8,
+          2.84,
+          -7.9
+        ],
+        "far_m": 280.0,
+        "near_m": 0.12,
+        "target_m": [
+          1.1852386,
+          5.186994,
+          -23.786562
+        ],
+        "vertical_fov_deg": 18.0
+      },
+      "capture_wall_ms": 844.725875,
+      "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
+      "frame": "zoom-control.png",
+      "lens": {
+        "candidate_count": 0,
+        "enabled": false,
+        "near_max_m": 2.0,
+        "near_min_m": 0.3,
+        "only_id": null,
+        "strength": 0.0
+      },
+      "lens_candidate_max_diameter_px": 0.0,
+      "lens_candidate_max_smear_diameters": 0.0,
+      "lens_candidates_before_scene_depth": 0,
+      "lens_candidates_top_by_diameter": [],
+      "lens_instances_submitted": 0,
+      "pixel_fingerprint_fnv1a64": "32668ca5933a5092",
+      "role": "control",
+      "season": "summer",
+      "shutter_s": 0.00025,
+      "time_s": 5.25,
+      "view": "zoom-preview",
+      "weather": {
+        "max_rain_particles": 48000,
+        "max_snow_particles": 72000,
+        "rain_extent_m": 36.0,
+        "rain_intensity": 0.95,
+        "shutter_s": 0.00025,
+        "snow_extent_m": 32.0,
+        "snow_intensity": 0.0,
+        "snow_near_extent_m": 5.0,
+        "snow_near_fraction": 0.08,
+        "wind_mps": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "active_counts": {
+        "rain": 45600,
+        "snow": 0
+      },
+      "camera": {
+        "eye_m": [
+          2.8,
+          2.84,
+          -7.9
+        ],
+        "far_m": 280.0,
+        "near_m": 0.12,
+        "target_m": [
+          1.1852386,
+          5.186994,
+          -23.786562
+        ],
+        "vertical_fov_deg": 18.0
+      },
+      "capture_wall_ms": 1177.89525,
+      "capture_wall_ms_scope": "complete offscreen frame including CPU readback; not a GPU pass timing",
+      "frame": "zoom.png",
+      "lens": {
+        "candidate_count": 1024,
+        "enabled": true,
+        "near_max_m": 2.0,
+        "near_min_m": 0.3,
+        "only_id": 563,
+        "strength": 1.0
+      },
+      "lens_candidate_max_diameter_px": 31.28981,
+      "lens_candidate_max_smear_diameters": 0.54185176,
+      "lens_candidates_before_scene_depth": 1,
+      "lens_candidates_top_by_diameter": [
+        {
+          "diameter_mm": 4.028529,
+          "diameter_px": 31.28981,
+          "distance_m": 0.3657999,
+          "gate": 1.0,
+          "id": 563,
+          "motion_gate": 1.0,
+          "screen_uv": [
+            0.76397336,
+            0.37385583
+          ],
+          "size_gate": 1.0,
+          "smear_diameters": 0.54185176,
+          "smear_px": 16.95444
+        }
+      ],
+      "lens_instances_submitted": 1,
+      "pixel_fingerprint_fnv1a64": "642e7eb28e120f69",
+      "role": "lens-zoom",
+      "season": "summer",
+      "shutter_s": 0.00025,
+      "time_s": 5.25,
+      "view": "zoom-preview",
+      "weather": {
+        "max_rain_particles": 48000,
+        "max_snow_particles": 72000,
+        "rain_extent_m": 36.0,
+        "rain_intensity": 0.95,
+        "shutter_s": 0.00025,
+        "snow_extent_m": 32.0,
+        "snow_intensity": 0.0,
+        "snow_near_extent_m": 5.0,
+        "snow_near_fraction": 0.08,
+        "wind_mps": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  ],
+  "zoom_preview_note": "zoom.png and zoom-control.png use a preview-only 18° FOV on the same creek camera and the same candidate 563; the drop diameter/speed sample, weather intensity and time are unchanged. It is not a new physical drop or density."
+}

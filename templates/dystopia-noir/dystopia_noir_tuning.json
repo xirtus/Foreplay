@@ -1,0 +1,187 @@
+{
+  "schema_version": "1.0.0",
+  "template_id": "dystopia-noir",
+  "license": "MPL-2.0",
+  "source_audit": "docs/ports/dystopia-noir-cyberpunk/01_feature_audit.md",
+  "simulation": {
+    "fixed_step_hz": 60.0,
+    "deterministic_city_seed": 1337,
+    "wasm_core_budget_kb": 128
+  },
+  "feel_spec_overrides": {
+    "noir.detail_range_scale": 2.0,
+    "noir.fog_density": 0.0024,
+    "noir.fog_height_falloff": 0.02,
+    "noir.ground_glow_inscatter": 0.18,
+    "noir.puddle_ripple_intensity": 1.0,
+    "noir.rain_intensity": 0.85,
+    "noir.searchlight_intensity": 1.25,
+    "noir.wetness": 0.9
+  },
+  "city_layout": {
+    "blocks_x": 7,
+    "blocks_z": 7,
+    "bg_rings": 5,
+    "pitch_m": 86.0,
+    "block_size_m": 70.0,
+    "road_width_m": 16.0,
+    "sidewalk_width_m": 5.0,
+    "curb_height_m": 0.15,
+    "grid_origin_m": -293.0,
+    "superchunk_blocks": 4,
+    "island": {
+      "metric": "L4_superellipse",
+      "belt_radius_m": 2850.0,
+      "coast_radius_m": 3520.0,
+      "island_bound_radius_m": 4250.0,
+      "promenade_width_m": 7.0,
+      "beach_reach_m": 44.0
+    },
+    "bridge": {
+      "row_j": -3,
+      "z_center_m": -473.0,
+      "span_m": 5200.0,
+      "road_half_width_m": 8.0,
+      "tower_stations_m": [760.0, 1140.0],
+      "peak_deck_y_m": 35.6,
+      "harp_cables_per_tower_side": 9,
+      "harp_cable_damage": 15.0
+    },
+    "elevated_corridors": {
+      "low_deck_height_m": 9.6,
+      "high_deck_height_m": 15.2
+    }
+  },
+  "quality_tiers": {
+    "Ultra": {
+      "building_detail_m": 680.0,
+      "neon_sign_m": 960.0,
+      "rain_particle_count": 24000,
+      "volumetric_beam_samples": 10,
+      "wet_ssr_enabled": true,
+      "render_scale": 1.0,
+      "shadow_map_size": 4096,
+      "haze_max_lights": 40,
+      "ssr_distance_m": 85.0,
+      "detail_range_scale": 2.0
+    },
+    "High": {
+      "building_detail_m": 520.0,
+      "neon_sign_m": 760.0,
+      "rain_particle_count": 16000,
+      "volumetric_beam_samples": 6,
+      "wet_ssr_enabled": true,
+      "render_scale": 0.82,
+      "shadow_map_size": 2048,
+      "haze_max_lights": 24,
+      "ssr_distance_m": 58.0,
+      "detail_range_scale": 2.0
+    },
+    "Medium": {
+      "building_detail_m": 380.0,
+      "neon_sign_m": 560.0,
+      "rain_particle_count": 10000,
+      "volumetric_beam_samples": 4,
+      "wet_ssr_enabled": true,
+      "render_scale": 0.6,
+      "shadow_map_size": 2048,
+      "haze_max_lights": 12,
+      "ssr_distance_m": 38.4,
+      "detail_range_scale": 1.5
+    },
+    "Low": {
+      "building_detail_m": 240.0,
+      "neon_sign_m": 380.0,
+      "rain_particle_count": 6000,
+      "volumetric_beam_samples": 3,
+      "wet_ssr_enabled": false,
+      "render_scale": 0.5,
+      "shadow_map_size": 1024,
+      "haze_max_lights": 0,
+      "ssr_distance_m": 0.0,
+      "detail_range_scale": 1.0
+    },
+    "BatterySaver": {
+      "building_detail_m": 160.0,
+      "neon_sign_m": 260.0,
+      "rain_particle_count": 2500,
+      "volumetric_beam_samples": 2,
+      "wet_ssr_enabled": false,
+      "render_scale": 0.4,
+      "shadow_map_size": 512,
+      "haze_max_lights": 0,
+      "ssr_distance_m": 0.0,
+      "detail_range_scale": 0.75
+    }
+  },
+  "sable_patrol_spinner": {
+    "mass_kg": 1500.0,
+    "hover_height_m": 0.85,
+    "spring_stiffness": 34.0,
+    "damper": 5.5,
+    "accel_mps2": 26.0,
+    "max_speed_mps": 44.0,
+    "boost_speed_mps": 62.0,
+    "turn_rate_rad_s": 2.4,
+    "grip": 7.0,
+    "searchlight": {
+      "range_m": 220.0,
+      "cone_half_angle_rad": 0.085,
+      "intensity": 1.25,
+      "bounce_light_intensity": 420.0,
+      "color_linear": [0.84, 0.91, 1.0]
+    }
+  },
+  "kite_combat_drone": {
+    "radius_m": 0.55,
+    "speed_mps": 15.0,
+    "boost_speed_mps": 31.0,
+    "climb_mps": 9.0,
+    "boost_climb_mps": 18.0,
+    "ceiling_m": 250.0,
+    "hull_max": 100.0,
+    "shield_max": 100.0,
+    "shield_regen_per_s": 28.0,
+    "shield_delay_s": 3.2,
+    "dock_range_m": 9.0,
+    "dock_repair_per_s": 7.0,
+    "weapons": {
+      "cannon": {
+        "rate_hz": 12.0,
+        "damage": 10.0,
+        "range_m": 220.0,
+        "spread_rad": 0.011
+      },
+      "tempest_arc_beam": {
+        "dps": 150.0,
+        "range_m": 70.0,
+        "strips_decoys": true
+      },
+      "thunderclap_scatter": {
+        "pellets": 10,
+        "damage_per_pellet": 15.0,
+        "range_m": 60.0,
+        "interval_s": 0.78
+      },
+      "homing_missiles": {
+        "charges": 3,
+        "recharge_s": 5.0,
+        "lock_cone_rad": 0.24,
+        "lock_range_m": 150.0,
+        "lock_time_s": 0.35
+      }
+    }
+  },
+  "campaign_calls_and_bosses": [
+    { "level": 1, "title": "THE VAULT NOBODY OWNS", "district": "downtown", "boss": "MULE", "boss_hull": 1570 },
+    { "level": 2, "title": "LUCKY STRIKE", "district": "market", "boss": "GOLDEN CARP", "boss_hull": 2050 },
+    { "level": 3, "title": "THE FLOOD FUND", "district": "canal", "boss": "DREDGE", "boss_hull": 2920 },
+    { "level": 4, "title": "CUSTOMS", "district": "harbour", "boss": "HOOK", "boss_hull": 2990 },
+    { "level": 5, "title": "THE LAST MAIL", "district": "interchange", "boss": "MAGPIE", "boss_hull": 2100 },
+    { "level": 6, "title": "TIER SIX", "district": "stacks", "boss": "HIVE", "boss_hull": 5150 },
+    { "level": 7, "title": "SIGNAL RED", "district": "freight", "boss": "SIGNALMAN", "boss_hull": 6720 },
+    { "level": 8, "title": "THE SEAL", "district": "spires", "boss": "WARDEN", "boss_hull": 5600 },
+    { "level": 9, "title": "THE CROSSING", "district": "bridge", "boss": "BULLHEAD", "boss_hull": 8800 },
+    { "level": 10, "title": "THE FERRYMAN", "district": "harbour", "boss": "FERRYMAN", "boss_hull": 7180 }
+  ]
+}

@@ -1,0 +1,169 @@
+{
+  "schema": "foreplay.ue_extract/0.1",
+  "project": {
+    "name": "SimpleMultiplayerSurvival",
+    "uproject_file": "/Users/xmacbookm5/Documents/Unreal Projects/SimpleMultiplayerSurvival/SimpleMultiplayerSurvival.uproject",
+    "engine_association": "5.8",
+    "enabled_plugins": [],
+    "modules": []
+  },
+  "configs": {
+    "gameplay_tags": [],
+    "input_actions": [],
+    "input_axes": [],
+    "physics": {}
+  },
+  "cpp": {
+    "has_cpp": false,
+    "file_count": 0,
+    "classes": [],
+    "feel_spec_knobs": []
+  },
+  "content": {
+    "total_files": 337,
+    "total_megabytes": 435.63,
+    "dual_tier_estimate": {
+      "tier0_logic_data_mb": 11.89,
+      "tier1_heavy_media_mb": 423.74
+    },
+    "by_category": {
+      "ai": {
+        "count": 4,
+        "megabytes": 0.1
+      },
+      "animation": {
+        "count": 31,
+        "megabytes": 23.47
+      },
+      "audio": {
+        "count": 36,
+        "megabytes": 25.94
+      },
+      "blueprint": {
+        "count": 37,
+        "megabytes": 5.06
+      },
+      "data": {
+        "count": 1,
+        "megabytes": 0.02
+      },
+      "input": {
+        "count": 14,
+        "megabytes": 0.05
+      },
+      "level": {
+        "count": 2,
+        "megabytes": 4.86
+      },
+      "material": {
+        "count": 35,
+        "megabytes": 2.72
+      },
+      "other": {
+        "count": 77,
+        "megabytes": 34.28
+      },
+      "skeletal_mesh": {
+        "count": 5,
+        "megabytes": 2.3
+      },
+      "static_mesh": {
+        "count": 29,
+        "megabytes": 88.67
+      },
+      "texture": {
+        "count": 55,
+        "megabytes": 246.14
+      },
+      "ui": {
+        "count": 9,
+        "megabytes": 1.8
+      },
+      "vfx": {
+        "count": 2,
+        "megabytes": 0.22
+      }
+    },
+    "top_dirs": {
+      "Dreamrise_SMSK": {
+        "count": 334,
+        "megabytes": 434.29
+      },
+      "Splash": {
+        "count": 2,
+        "megabytes": 1.33
+      },
+      "__ExternalActors__": {
+        "count": 1,
+        "megabytes": 0.0
+      }
+    },
+    "logic_asset_sample": [
+      "Dreamrise_SMSK/Blueprints/AI/BB_Zombie.uasset",
+      "Dreamrise_SMSK/Blueprints/AI/BTTAsk_CallAIAction.uasset",
+      "Dreamrise_SMSK/Blueprints/AI/BTTask_FindRandomLocationInRadius.uasset",
+      "Dreamrise_SMSK/Blueprints/AI/BT_Zombie.uasset",
+      "Dreamrise_SMSK/Blueprints/BFL_SimpleInventorySystem.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Building_Base.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Building_Bench.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Building_Torch.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Harvestable.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Harvestable_Stone.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Holdable.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Holdable_BuildHammer.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Holdable_BuildHammer_Bench.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Holdable_BuildHammer_Torch.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Holdable_Food.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Holdable_Food_Bread.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Holdable_MeleeWeapon.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Holdable_MeleeWeapon_Hatchet.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Holdable_RangeWeapon.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Holdable_RangeWeapon_AK47.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Holdable_RangeWeapon_Colt.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Holdable_RangeWeapon_Glock.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_Holdable_RangeWeapon_M4.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_LootBox.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_LootItem.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_SMSK_Gamemode.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_SMSK_PlayerCharacter.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_SMSK_PlayerController.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_ZombieAI.uasset",
+      "Dreamrise_SMSK/Blueprints/BP_ZombieSpawner.uasset",
+      "Dreamrise_SMSK/Blueprints/Components/BPC_SMSK_LootComponent.uasset",
+      "Dreamrise_SMSK/Blueprints/Components/BPC_SimpleInventorySystem.uasset",
+      "Dreamrise_SMSK/Blueprints/Interfaces/BPI_AIInterface.uasset",
+      "Dreamrise_SMSK/Blueprints/Interfaces/BPI_Holdable.uasset",
+      "Dreamrise_SMSK/Blueprints/Interfaces/BPI_InteractionSystem.uasset",
+      "Dreamrise_SMSK/Blueprints/Interfaces/BPI_PlayerAnimation.uasset",
+      "Dreamrise_SMSK/Blueprints/Interfaces/BPI_PlayerBase.uasset",
+      "Dreamrise_SMSK/Blueprints/Interfaces/BPI_PlayerMovement.uasset",
+      "Dreamrise_SMSK/Blueprints/Interfaces/BPI_PlayerStats.uasset",
+      "Dreamrise_SMSK/Blueprints/Interfaces/BPI_PlayerUserInterface.uasset",
+      "Dreamrise_SMSK/Blueprints/Interfaces/BPI_SimpleInventorySystem.uasset",
+      "Dreamrise_SMSK/Blueprints/Widgets/W_BuildingRecipe.uasset",
+      "Dreamrise_SMSK/Blueprints/Widgets/W_BuildingRequirement.uasset",
+      "Dreamrise_SMSK/Blueprints/Widgets/W_Holdable_Ammo.uasset",
+      "Dreamrise_SMSK/Blueprints/Widgets/W_InventoryScreen.uasset",
+      "Dreamrise_SMSK/Blueprints/Widgets/W_Loading.uasset",
+      "Dreamrise_SMSK/Blueprints/Widgets/W_MainUI.uasset",
+      "Dreamrise_SMSK/Blueprints/Widgets/W_Mainmenu.uasset",
+      "Dreamrise_SMSK/Blueprints/Widgets/W_SimpleInventorySystem_InventoryItem.uasset",
+      "Dreamrise_SMSK/Blueprints/Widgets/W_SimpleInventorySystem_UIWeaponSlot.uasset",
+      "Dreamrise_SMSK/Input/Actions/IA_Aim.uasset",
+      "Dreamrise_SMSK/Input/Actions/IA_Interact.uasset",
+      "Dreamrise_SMSK/Input/Actions/IA_Jump.uasset",
+      "Dreamrise_SMSK/Input/Actions/IA_Look.uasset",
+      "Dreamrise_SMSK/Input/Actions/IA_Melee.uasset",
+      "Dreamrise_SMSK/Input/Actions/IA_Move.uasset",
+      "Dreamrise_SMSK/Input/Actions/IA_Primary.uasset",
+      "Dreamrise_SMSK/Input/Actions/IA_PrimaryAction.uasset",
+      "Dreamrise_SMSK/Input/Actions/IA_Reload.uasset",
+      "Dreamrise_SMSK/Input/Actions/IA_Secondary.uasset",
+      "Dreamrise_SMSK/Input/Actions/IA_Shoot.uasset",
+      "Dreamrise_SMSK/Input/Actions/IA_Sprint.uasset",
+      "Dreamrise_SMSK/Input/Actions/IA_ToggleInventory.uasset",
+      "Dreamrise_SMSK/Input/IMC_Default.uasset",
+      "Dreamrise_SMSK/Other/Data/DT_SimpleInventorySystem_ItemData.uasset"
+    ]
+  }
+}

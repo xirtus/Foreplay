@@ -1,0 +1,36 @@
+[package]
+name = "tessera-second-backend-probe"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "Wave O G3aa: explicit wgpu GL/Vulkan adapter probe and Tessera GPU-driven DAG frame parity probe for this macOS host"
+
+# Standalone probe workspace: it must not join the engine workspace (and must not change
+# any engine dependency or feature). The path dependency keeps the engine workspace's
+# own dependency/feature choices; only wgpu's opt-in backend features are added here.
+[workspace]
+
+[features]
+default = []
+# Apple requires these explicit wgpu features (wgpu 30.0.2 cfg_aliases):
+#   vulkan-portability -> wgpu-core/vulkan-portability -> wgpu-core-deps-apple/vulkan-portability -> wgpu-hal/vulkan
+#   angle              -> wgpu-core/angle -> wgpu-core-deps-apple/angle -> wgpu-hal/gles
+vulkan-portability = ["wgpu/vulkan-portability"]
+angle = ["wgpu/angle"]
+
+[dependencies]
+foreplay-render = { path = "../../../crates/foreplay-render" }
+bevy_math = { version = "=0.20.1", default-features = false, features = ["std"] }
+wgpu = "=30.0.2"
+pollster = "=1.0.1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+log = "0.4"
+sha2 = "0.10"
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
+
+[profile.release]
+opt-level = 2
+debug = false
+incremental = false

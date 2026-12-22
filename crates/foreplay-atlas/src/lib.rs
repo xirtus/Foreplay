@@ -1,16 +1,39 @@
 //! Foreplay Atlas (`foreplay-atlas`) — Semantic layer modeled on `@3jse/atlas`.
 //! Compiles `IrScene` + declared contracts into human- and agent-legible meaning graphs.
 
+pub mod arbor_canvas;
+pub mod cop_bridge;
+pub mod diegetic_mcp_director;
+pub mod foreplay_canvas;
 pub mod timetravel;
 pub mod visual_graph;
 
+pub use arbor_canvas::{
+    ArborLeaseError, ArborSectorLeaseCoordinator, PhotoToDnaRecipe, SpatialRegionLease,
+    SpatialSectorBounds, build_photo_to_dna_recipe, compile_arbor_canvas_to_commands,
+    compile_arbor_canvas_to_commands_in_scene, route_photo_to_dna_recipe,
+};
+pub use cop_bridge::{
+    ChannelPackConfig, CopBlendMode, CopCable, CopCableKind, CopEvalReport, CopInputConfig,
+    CopMerkleHash, CopNode, CopNodeId, CopNodeKind, CopRaster, CurlWarpConfig, CurvatureWearConfig,
+    GeoAttrPixel, GpuExecutionMode, HeightToNormalConfig, MixBlendConfig, OpenPbrSurfaceBundle,
+    PbrAssembleConfig, PolyCopCache, PolyCopGpu, PolyCopGraph, SdfBrickSliceData, SlapCompConfig,
+    SlapCompMode, SlapCompState, SlopeBlurConfig, SlopeBlurMode, StrataRampConfig, StrataRampStop,
+    TerrainError, WgslCopNodeConfig, WgslReflectionSummary, WorleyCellConfig, WorleyMode,
+    build_geo_attr_cable, compile_wgsl_cop_source, eval_cop_node_cpu, extract_live_cop_nodes,
+    validate_cop_wgsl_naga, validate_wgsl_naga,
+};
+pub use diegetic_mcp_director::*;
 pub use timetravel::{
     FeelSpecLiveChange, HistoricalFrameRecord, LeaseError, SignalPulse, SubtreeLease,
     SubtreeLeaseManager, TimeTravelAtlasRecorder, TimeTravelScrubView,
 };
 pub use visual_graph::{
-    MathOperator, VisualGraph, VisualGraphConnection, VisualGraphExecutionReport, VisualGraphNode,
-    VisualGraphNodeKind, VisualGraphTrigger,
+    ArborReactiveEvent, CopGraphConversionResult, MathOperator, NiagaraCompilationOutput,
+    NiagaraModuleStage, SopDagConversionResult, VectorVmBytecode, VectorVmInstruction,
+    VectorVmOpcode, VisualGraph, VisualGraphBridgeError, VisualGraphConnection,
+    VisualGraphExecutionReport, VisualGraphNode, VisualGraphNodeKind, VisualGraphTrigger,
+    VisualPinDescriptor, VisualPinDirection, VisualPinType,
 };
 
 use foreplay_ir::{FeelSpecKnob, IrScene, NodeId};
@@ -83,7 +106,8 @@ impl AtlasGraph {
 
         // 2. Signal connection edges (from_node -> to_node)
         for conn in &scene.connections {
-            if scene.nodes.contains_key(&conn.from_node) && scene.nodes.contains_key(&conn.to_node) {
+            if scene.nodes.contains_key(&conn.from_node) && scene.nodes.contains_key(&conn.to_node)
+            {
                 adj_edges.push((conn.from_node, conn.to_node));
                 edges.push(SemanticEdge {
                     from: conn.from_node,
@@ -670,7 +694,9 @@ mod tests {
         assert!(edge_dataflow.is_some());
         assert!(edge_dataflow.unwrap().relation.contains("velocity"));
 
-        let edge_signal = edges.iter().find(|e| e.from == skater_id && e.to == camera_id);
+        let edge_signal = edges
+            .iter()
+            .find(|e| e.from == skater_id && e.to == camera_id);
         assert!(edge_signal.is_some());
         assert!(edge_signal.unwrap().relation.contains("trick_landed"));
     }
@@ -836,11 +862,17 @@ mod tests {
 
         // Agent C tries to acquire lease on ParkRoot (ancestor of both!) -> must fail with conflict
         let conflict_root = mgr.acquire_lease("agent_director", root_id, &scene);
-        assert!(matches!(conflict_root, Err(LeaseError::SubtreeConflict { .. })));
+        assert!(matches!(
+            conflict_root,
+            Err(LeaseError::SubtreeConflict { .. })
+        ));
 
         // Agent B tries to acquire lease on Deck (inside Agent A's lease!) -> must fail
         let conflict_deck = mgr.acquire_lease("agent_environment", skater_board, &scene);
-        assert!(matches!(conflict_deck, Err(LeaseError::SubtreeConflict { .. })));
+        assert!(matches!(
+            conflict_deck,
+            Err(LeaseError::SubtreeConflict { .. })
+        ));
 
         // Check command allowance: Agent A mutating skater_board
         let cmd_ok = EditorCommand::SetProperty {
@@ -849,7 +881,10 @@ mod tests {
             old_value: None,
             new_value: Some(foreplay_ir::IrValue::String("black".into())),
         };
-        assert!(mgr.check_command_allowed("agent_physics", &cmd_ok, &scene).is_ok());
+        assert!(
+            mgr.check_command_allowed("agent_physics", &cmd_ok, &scene)
+                .is_ok()
+        );
 
         // Agent A trying to mutate lamp post -> unauthorized!
         let cmd_bad = EditorCommand::SetProperty {
@@ -864,9 +899,12 @@ mod tests {
         ));
 
         // Release lease
-        mgr.release_lease("agent_physics", lease_a).expect("release lease");
+        mgr.release_lease("agent_physics", lease_a)
+            .expect("release lease");
         // Now agent_director can acquire skater_root
-        assert!(mgr.acquire_lease("agent_director", skater_root, &scene).is_ok());
+        assert!(
+            mgr.acquire_lease("agent_director", skater_root, &scene)
+                .is_ok()
+        );
     }
 }
-

@@ -1,0 +1,526 @@
+{
+  "schema": "foreplay.city_macho_inventory/1",
+  "artifact": "CitySample_5.9",
+  "inspection": "REA inspect_macho, static native-macos provider",
+  "scope": "All placed dylibs. Every slice identified. Observed symbol counts use the selected architecture. Stripped and toolchain-hidden symbols can be absent. No library executed.",
+  "files": 22,
+  "uniqueFiles": 19,
+  "slices": 43,
+  "libraries": [
+    {
+      "file": "Binaries/DotNET/AutomationScripts/net10.0/EpicGames.Perforce.Native.dylib",
+      "sha256": "88b21aec9acbb440d0ecbf88b37be49bc43b573b39ddba654f812e49ed01a5c3",
+      "evidence": "ev_b81336573c5c172d0cab2830595ec7d2ad0b4bae6e159a269b50146e94fb64d5",
+      "provider": "native-macos",
+      "architectures": [
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 25,
+      "dependencies_excluding_id": 8,
+      "related_modules": [],
+      "observed_imports": 330,
+      "observed_exports": 11954,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Binaries/DotNET/AutomationScripts/net10.0/runtimes/osx-arm64/native/libUbaDetours.dylib",
+      "sha256": "105e551d847bf4cce79efbbb51b70e6b67645a5e057633c93bdd62a3802619cc",
+      "evidence": "ev_b42e89f3d36d631c7980f325dd303db3754802470c91b8543dde686efde517b0",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 19,
+      "dependencies_excluding_id": 2,
+      "related_modules": [],
+      "observed_imports": 191,
+      "observed_exports": 121,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Binaries/DotNET/AutomationScripts/net10.0/runtimes/osx-arm64/native/libUbaHost.dylib",
+      "sha256": "5954c2f4a66bcadb98b8385e4ea840e4c39360ae907ede49b12b6e9bfbc4228d",
+      "evidence": "ev_3d3cb40cf3cdeb25bae3e3ae25ce26d42fa7c8f1463b1f5186d7a2a8cda0a747",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 19,
+      "dependencies_excluding_id": 2,
+      "related_modules": [],
+      "observed_imports": 227,
+      "observed_exports": 226,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Binaries/DotNET/AutomationScripts/net10.0/runtimes/osx-arm64/native/liboo2core.dylib",
+      "sha256": "b09af35f6b84a61e2b6488495c7927e1cef789b969128fa1c845e51a475ec501",
+      "evidence": "ev_c90059dee964c7999dd1dbf888a361f652242c2468600fa5bfb5ea12320eeec6",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 16,
+      "dependencies_excluding_id": 2,
+      "related_modules": [],
+      "observed_imports": 17,
+      "observed_exports": 60,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Binaries/DotNET/AutomationScripts/net10.0/runtimes/osx-x64/native/libUbaDetours.dylib",
+      "sha256": "105e551d847bf4cce79efbbb51b70e6b67645a5e057633c93bdd62a3802619cc",
+      "evidence": "ev_ee959eea5e40c85feab573299fedfa173d6148c29a38410f9dd766adeec55773",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 19,
+      "dependencies_excluding_id": 2,
+      "related_modules": [],
+      "observed_imports": 191,
+      "observed_exports": 121,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Binaries/DotNET/AutomationScripts/net10.0/runtimes/osx-x64/native/libUbaHost.dylib",
+      "sha256": "5954c2f4a66bcadb98b8385e4ea840e4c39360ae907ede49b12b6e9bfbc4228d",
+      "evidence": "ev_9ba13d7f80ab2fd1b0c45c7dd9f677048049a889266c5ee4ceebfd350d154a13",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 19,
+      "dependencies_excluding_id": 2,
+      "related_modules": [],
+      "observed_imports": 227,
+      "observed_exports": 226,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Binaries/DotNET/AutomationScripts/net10.0/runtimes/osx-x64/native/liboo2core.dylib",
+      "sha256": "b09af35f6b84a61e2b6488495c7927e1cef789b969128fa1c845e51a475ec501",
+      "evidence": "ev_bbadb9da8d9ad55d11fdef673173c978b00df744439b8f1223c473ace09eb197",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 16,
+      "dependencies_excluding_id": 2,
+      "related_modules": [],
+      "observed_imports": 17,
+      "observed_exports": 60,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Binaries/Mac/libUnrealEditor-CitySample.dylib",
+      "sha256": "8117ddfbd49a446944813777db2bcf067ecf52e647ed975bfba03c6fcf8260e2",
+      "evidence": "ev_ed531c36f508e7c05b034933e47f8d7c960f51691f2b229ed929916ed6cedd8d",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 145,
+      "dependencies_excluding_id": 86,
+      "related_modules": [
+        "CitySampleMassCrowd",
+        "MassAIBehavior",
+        "MassAIDebug",
+        "MassActors",
+        "MassCommon",
+        "MassCore",
+        "MassCrowd",
+        "MassEntity",
+        "MassGameplayDebug",
+        "MassLOD",
+        "MassMovement",
+        "MassNavigation",
+        "MassReplication",
+        "MassRepresentation",
+        "MassSignals",
+        "MassSimulation",
+        "MassSpawner",
+        "MassTraffic",
+        "MassZoneGraphNavigation",
+        "StateTreeModule",
+        "ZoneGraph"
+      ],
+      "observed_imports": 3076,
+      "observed_exports": 1726,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Binaries/Mac/libUnrealEditor-CitySampleAnimGraphRuntime.dylib",
+      "sha256": "7ce1d07ff0c92251ef6e929284983b9ea2a0aad2bae6da6456b864f5a5e5322d",
+      "evidence": "ev_fd3a7d75e5632a1d302060c347e7f67fffd352ebcf7784daea26e3b394eb9782",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 47,
+      "dependencies_excluding_id": 29,
+      "related_modules": [
+        "CitySample"
+      ],
+      "observed_imports": 247,
+      "observed_exports": 58,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Binaries/Mac/libUnrealEditor-CitySampleEditor.dylib",
+      "sha256": "e60c8ec53707503e6ab906e324cff390ba61a43458dcd6e2f202609ed4a6bdd5",
+      "evidence": "ev_2f34353d8a494970894ea582d64f436ce3c5aedaf806ab3c95a56e1b428525f3",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 85,
+      "dependencies_excluding_id": 57,
+      "related_modules": [
+        "CitySample",
+        "WorldPartitionHLODUtilities"
+      ],
+      "observed_imports": 848,
+      "observed_exports": 144,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Plugins/CitySampleMassCrowd/Binaries/Mac/libUnrealEditor-CitySampleMassCrowd.dylib",
+      "sha256": "86056c6d2720979246f7c6cd3f023dcb7ec4956d31385f2676a2d2dbdfaf3a1d",
+      "evidence": "ev_0cf1eb8bb4d032c2a1af465deaa1d579833e41c35730fcbd50e30d5e22c84305",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 88,
+      "dependencies_excluding_id": 51,
+      "related_modules": [
+        "MassAIBehavior",
+        "MassAIDebug",
+        "MassActors",
+        "MassCommon",
+        "MassCore",
+        "MassCrowd",
+        "MassEntity",
+        "MassGameplayDebug",
+        "MassLOD",
+        "MassMovement",
+        "MassNavigation",
+        "MassReplication",
+        "MassRepresentation",
+        "MassSignals",
+        "MassSimulation",
+        "MassSmartObjects",
+        "MassSpawner",
+        "MassTraffic",
+        "MassZoneGraphNavigation",
+        "SmartObjectsModule",
+        "StateTreeModule",
+        "ZoneGraph",
+        "ZoneGraphDebug"
+      ],
+      "observed_imports": 400,
+      "observed_exports": 155,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Plugins/CitySampleSensorGrid/Binaries/Mac/libUnrealEditor-CitySampleSensorGrid.dylib",
+      "sha256": "8733737299a1c33cd7be110d9871e110daf4bab761656c5a66bc401e8b435b61",
+      "evidence": "ev_3903bca7063d524d23de5aeb27d7c1d5664922397a2617bb817751febd09ec15",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 49,
+      "dependencies_excluding_id": 29,
+      "related_modules": [
+        "CitySampleSensorGridShaders"
+      ],
+      "observed_imports": 257,
+      "observed_exports": 24,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Plugins/CitySampleSensorGrid/Binaries/Mac/libUnrealEditor-CitySampleSensorGridShaders.dylib",
+      "sha256": "88bacf07b02e72407a6cfca42609a4ae9eab96757c976dd881a5a2816fde4b95",
+      "evidence": "ev_a6a15023be617409914ccd96a74859731f34ccbbdaed69baa39159784b38a843",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 45,
+      "dependencies_excluding_id": 25,
+      "related_modules": [],
+      "observed_imports": 161,
+      "observed_exports": 38,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Plugins/Crossfader/Binaries/Mac/libUnrealEditor-Crossfader.dylib",
+      "sha256": "b7a24a07287b882c9a86bf4cf45e493dbf8dec7513ebc2d832d70d3bd1f192ee",
+      "evidence": "ev_b06023261a43803e9335b185abb9c3226adb990bd775ae6eeb634723b8d17bda",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 42,
+      "dependencies_excluding_id": 22,
+      "related_modules": [],
+      "observed_imports": 165,
+      "observed_exports": 75,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Plugins/Crossfader/Binaries/Mac/libUnrealEditor-CrossfaderEditor.dylib",
+      "sha256": "29101b0eb99831f8324d3cb464d55841f94ad9ad70f0b221cba788484440ab47",
+      "evidence": "ev_59870f527a81d05cfd4febb0db4575e4f4c4b8b7bf44a0af6ee11f00740aa27c",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 49,
+      "dependencies_excluding_id": 29,
+      "related_modules": [],
+      "observed_imports": 167,
+      "observed_exports": 32,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Plugins/HoverDrone/Binaries/Mac/libUnrealEditor-HoverDrone.dylib",
+      "sha256": "796e733f37c1d6a216f65310545e32bf421f559121d19e090677b2869c69e9d7",
+      "evidence": "ev_aa224b9860b477d97520968c39028b6d5551cb8d83dfabdc6a1739727f213f56",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 41,
+      "dependencies_excluding_id": 21,
+      "related_modules": [],
+      "observed_imports": 739,
+      "observed_exports": 146,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Plugins/RuleProcessor/Binaries/Mac/libUnrealEditor-PointCloud.dylib",
+      "sha256": "5e9cba0f05808775c683266e09b654784a50a57beb45e7f1194230c292cbb21e",
+      "evidence": "ev_fc55c5e3150a60b68a9e5b750911dd06ccf1bfc2831f859154ff20c2956a170a",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 43,
+      "dependencies_excluding_id": 23,
+      "related_modules": [],
+      "observed_imports": 838,
+      "observed_exports": 941,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Plugins/RuleProcessor/Binaries/Mac/libUnrealEditor-PointCloudEditor.dylib",
+      "sha256": "5ae148db7ed10043de869d21efb2e3a12147ae577b999b90a184fed27facbc2a",
+      "evidence": "ev_acfce4fd2ed2fd561641e03ddf3cea37dad21c1fad569fa00c05b8d3d2ae3091",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 63,
+      "dependencies_excluding_id": 41,
+      "related_modules": [
+        "PointCloud"
+      ],
+      "observed_imports": 1335,
+      "observed_exports": 565,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Plugins/Traffic/Binaries/Mac/libUnrealEditor-MassTraffic.dylib",
+      "sha256": "c2e3bd4583e211688ef6873569dedc16b2833dd52da5ffe75c094cfaa4be7f66",
+      "evidence": "ev_b465fda4637c2289371d0e7e33c358686541db14ea2bc0a0a0370d9266ce04de",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 85,
+      "dependencies_excluding_id": 52,
+      "related_modules": [
+        "MassAIBehavior",
+        "MassAIDebug",
+        "MassActors",
+        "MassCommon",
+        "MassCore",
+        "MassCrowd",
+        "MassEntity",
+        "MassGameplayDebug",
+        "MassLOD",
+        "MassMovement",
+        "MassNavigation",
+        "MassNetwork",
+        "MassReplication",
+        "MassRepresentation",
+        "MassSimulation",
+        "MassSpawner",
+        "MassZoneGraphNavigation",
+        "PointCloud",
+        "StateTreeModule",
+        "ZoneGraph"
+      ],
+      "observed_imports": 1424,
+      "observed_exports": 1258,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Plugins/Traffic/Binaries/Mac/libUnrealEditor-MassTrafficEditor.dylib",
+      "sha256": "eac2354ee01bc7b167ce50472000d2a6a7840f8c4ddaadb8240ea5df306c9d1d",
+      "evidence": "ev_6ba9ca1c0a1f331c6c75794cb4e857fdff09df7293445c2cd7346625fc71a9f2",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 54,
+      "dependencies_excluding_id": 31,
+      "related_modules": [
+        "MassCommon",
+        "MassCore",
+        "MassEntity",
+        "MassTraffic",
+        "PointCloud",
+        "ZoneGraph"
+      ],
+      "observed_imports": 485,
+      "observed_exports": 180,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Plugins/WorldAudioDataSystem/Binaries/Mac/libUnrealEditor-WorldAudioDataSystem.dylib",
+      "sha256": "032c840824232aedec4fdcd7087875dc2254f915f2c9d53b36c834c82ec1b438",
+      "evidence": "ev_1fb9ff5174acf30f3580bab262114a7542a140e36a7975c88e20c4f4e70f80f2",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 73,
+      "dependencies_excluding_id": 40,
+      "related_modules": [
+        "MassCommon",
+        "MassCore",
+        "MassCrowd",
+        "MassEntity",
+        "MassLOD",
+        "MassMovement",
+        "MassNavigation",
+        "MassRepresentation",
+        "MassSpawner",
+        "MassTraffic",
+        "PointCloud"
+      ],
+      "observed_imports": 643,
+      "observed_exports": 191,
+      "exhaustive_symbols": false
+    },
+    {
+      "file": "Plugins/WorldAudioDataSystem/Binaries/Mac/libUnrealEditor-WorldAudioDataSystemEditor.dylib",
+      "sha256": "cea0975d3eaf5b575b7f98577e1041ab675b3e1c1181e707a3f3f0aa51bb6afa",
+      "evidence": "ev_22671b6fd9b303bb2e34d1141c50543b8406a1a3debaf5e0ea8a0e5b3ea344b8",
+      "provider": "native-macos",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "architectures_complete": true,
+      "selected_architecture": "arm64",
+      "segments": 4,
+      "commands": 50,
+      "dependencies_excluding_id": 27,
+      "related_modules": [
+        "PointCloud",
+        "PointCloudEditor"
+      ],
+      "observed_imports": 277,
+      "observed_exports": 38,
+      "exhaustive_symbols": false
+    }
+  ]
+}

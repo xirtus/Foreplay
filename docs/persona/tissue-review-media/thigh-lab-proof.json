@@ -1,0 +1,326 @@
+{
+  "schema": "persona.thigh-lab-proof.v1",
+  "generatedAt": "2026-12-21T07:31:29.028Z",
+  "generator": "scripts/review/tissue_lab_web/prove_thighs_lab.cjs",
+  "url": "http://127.0.0.1:8885/docs/persona/tissue-jiggle-lab.html",
+  "page": {
+    "viewport": {
+      "width": 1440,
+      "height": 1100
+    },
+    "rateHz": 120,
+    "mode": "field-only, no tetra cage"
+  },
+  "screenshots": [
+    "jiggle-lab-tina-thighs-rest.png",
+    "jiggle-lab-tina-thighs-bounce-peak.png",
+    "jiggle-lab-tina-thighs-run-peak.png",
+    "jiggle-lab-tina-thighs-bounce-diff.png"
+  ],
+  "consoleErrors": [],
+  "measurements": {
+    "initial": {
+      "body": "thighs",
+      "motion": "bounce",
+      "frequency": 1.8,
+      "amplitude": 30,
+      "parts": 0,
+      "thighBuildMs": 19.59999942779541,
+      "siteCount": 2,
+      "descriptors": [
+        {
+          "id": "thigh_left",
+          "side": 1,
+          "center": [
+            0.08093100041151047,
+            0.7360420227050781,
+            0.07705400139093399
+          ],
+          "seed": 20666,
+          "maskVertexCount": 487,
+          "maskTriangleCount": 883,
+          "maskAreaCm2": 744.2170563821032,
+          "thicknessMinM": 0.03894275799393654,
+          "thicknessMeanM": 0.06883168062941004,
+          "thicknessMaxM": 0.11214074492454529,
+          "rEffMinM": 0.2368070343365429,
+          "rEffMeanM": 0.3126966283913826,
+          "rEffMaxM": 0.4018490670529735,
+          "softness": 1,
+          "frequency": 1.8,
+          "damping": 0.22,
+          "maxJiggleM": 0.015,
+          "yMinM": 0.5109919905662537,
+          "yMaxM": 0.8346440196037292
+        },
+        {
+          "id": "thigh_right",
+          "side": -1,
+          "center": [
+            -0.08095300197601318,
+            0.7360150218009949,
+            0.07702899724245071
+          ],
+          "seed": 4499,
+          "maskVertexCount": 487,
+          "maskTriangleCount": 883,
+          "maskAreaCm2": 744.1944461126164,
+          "thicknessMinM": 0.03894464299082756,
+          "thicknessMeanM": 0.06887134071248267,
+          "thicknessMaxM": 0.11214418709278107,
+          "rEffMinM": 0.23681276550640526,
+          "rEffMeanM": 0.312794844572083,
+          "rEffMaxM": 0.40185523439866344,
+          "softness": 1,
+          "frequency": 1.8,
+          "damping": 0.22,
+          "maxJiggleM": 0.015,
+          "yMinM": 0.5109689831733704,
+          "yMaxM": 0.8346199989318848
+        }
+      ],
+      "visibleMotions": [
+        "bounce",
+        "run"
+      ],
+      "solverSectionHidden": true,
+      "bodyButtons": [
+        "block",
+        "breasts",
+        "glutes",
+        "thighs"
+      ],
+      "summary": "Tina · thighs · field-only 2 sites · 974 skin verts · 1488 cm² · 1.80 Hz · ζ 0.22 · Bounce",
+      "maskVertices": 974,
+      "affectedVertices": 1122,
+      "affectedTriangles": 2050
+    },
+    "bounce": {
+      "best": {
+        "peak": 0.010660899803042412,
+        "mean": 0.004727935201091472,
+        "moved": 792,
+        "count": 974,
+        "movedAreaCm2": 1352.475369858439,
+        "index": 598,
+        "tick": 600,
+        "clampCount": 0,
+        "leftPeak": 0.010660899803042412,
+        "rightPeak": 0.010660899803042412,
+        "leftMean": 0.0047271118564428585,
+        "rightMean": 0.0047287585457400855,
+        "leftMoved": 396,
+        "rightMoved": 396,
+        "leftMovedAreaCm2": 676.2493727001129,
+        "rightMovedAreaCm2": 676.2259971583262
+      },
+      "correlation": 1,
+      "lastTick": 721,
+      "stateRollbacks": 0,
+      "latestRollbacks": 0
+    },
+    "run": {
+      "best": {
+        "peak": 0.010660896077752113,
+        "mean": 0.004727933674363814,
+        "moved": 792,
+        "count": 974,
+        "index": 448,
+        "tick": 450,
+        "leftPeak": 0.010660896077752113,
+        "rightPeak": 0.010660896077752113
+      },
+      "leftRightDot": -0.000054720421767815264,
+      "correlation": -1,
+      "stateRollbacks": 0,
+      "latestRollbacks": 0,
+      "bounceFrequency": 2.8
+    },
+    "ring": {
+      "peaks": [
+        {
+          "t": 0.275,
+          "mm": 5.2485
+        },
+        {
+          "t": 0.85,
+          "mm": 1.2712
+        },
+        {
+          "t": 1.4167,
+          "mm": 0.3085
+        },
+        {
+          "t": 1.9833,
+          "mm": 0.0748
+        },
+        {
+          "t": 2.5583,
+          "mm": 0.0181
+        },
+        {
+          "t": 3.125,
+          "mm": 0.0044
+        },
+        {
+          "t": 3.6917,
+          "mm": 0.0011
+        },
+        {
+          "t": 4.2667,
+          "mm": 0.0003
+        }
+      ],
+      "firstPeakMm": 5.2485,
+      "halfLifeS": 0.2810792626671571,
+      "theoreticalHalfLifeS": 0.2786,
+      "envelopeRatePerS": 2.4823,
+      "expectedEnvelopeRatePerS": 2.4881,
+      "measuredHz": 1.7518,
+      "targetHz": 1.8,
+      "dampedTargetHz": 1.7559,
+      "reboundsAbove10pct": 2,
+      "reboundsAbove1pct": 4
+    },
+    "thicknessSweep": [
+      {
+        "thicknessRefM": 0.02,
+        "rEffMeanMm": 434.9412997619614,
+        "rEffMinMm": 334.8957196240902,
+        "rEffMaxMm": 480,
+        "peakMm": 10.659770108759403,
+        "moved": 850,
+        "count": 974,
+        "movedAreaCm2": 1424.90084603196
+      },
+      {
+        "thicknessRefM": 0.04,
+        "rEffMeanMm": 312.7457364817328,
+        "rEffMinMm": 236.8070343365429,
+        "rEffMaxMm": 401.85523439866347,
+        "peakMm": 10.659770108759403,
+        "moved": 792,
+        "count": 974,
+        "movedAreaCm2": 1352.475369858439
+      },
+      {
+        "thicknessRefM": 0.08,
+        "rEffMeanMm": 221.14463105341395,
+        "rEffMinMm": 167.4478598120451,
+        "rEffMaxMm": 284.15456129860445,
+        "peakMm": 10.659770108759403,
+        "moved": 610,
+        "count": 974,
+        "movedAreaCm2": 1085.9613066713791
+      }
+    ],
+    "final": {
+      "nonFinite": 0,
+      "stateRollbacks": 0,
+      "latestRollbacks": 0,
+      "latestLagMm": 0,
+      "tick": 1,
+      "stateVolume": null,
+      "stateWorstTet": null,
+      "body": "thighs",
+      "motion": "bounce"
+    },
+    "imageDiff": {
+      "width": 926,
+      "height": 520,
+      "changedPixels": 2993,
+      "threshold": 12,
+      "sumAbs": 380812,
+      "bbox": [
+        308,
+        124,
+        635,
+        388
+      ]
+    }
+  },
+  "checks": [
+    {
+      "pass": true,
+      "message": "Tina · thighs loads as a field-only body: 2 sites, 0 tetra parts, no solver section"
+    },
+    {
+      "pass": true,
+      "message": "thigh Motion buttons are Bounce + Run (bounce, run); solver section hidden"
+    },
+    {
+      "pass": true,
+      "message": "summary says field-only thighs (Tina · thighs · field-only 2 sites · 974 skin verts · 1488 cm² · 1.80 Hz · ζ 0.22 · Bounce)"
+    },
+    {
+      "pass": true,
+      "message": "thigh masks: thigh_left 487 verts 744.2 cm² / thigh_right 487 verts 744.2 cm²"
+    },
+    {
+      "pass": true,
+      "message": "descriptor carries mask/weights/thickness/softness/frequency/damping + r_eff spread"
+    },
+    {
+      "pass": true,
+      "message": "no browser console errors or page errors on load (0)"
+    },
+    {
+      "pass": true,
+      "message": "Bounce @ level 30 / 1.8 Hz: peak 10.66 mm (cap 15 mm)"
+    },
+    {
+      "pass": true,
+      "message": "Bounce peak coverage: 792/974 mask verts >= 0.5 mm (1352 cm²)"
+    },
+    {
+      "pass": true,
+      "message": "Bounce peak mean 4.73 mm; left/right in phase (corr 1.000)"
+    },
+    {
+      "pass": true,
+      "message": "Bounce: 0 clamped, 0 rollbacks (state 0, latest 0)"
+    },
+    {
+      "pass": true,
+      "message": "rest vs Bounce peak differ over both thighs: 2993 changed pixels, bbox 308,124,635,388"
+    },
+    {
+      "pass": true,
+      "message": "Run alternates legs: peak 10.66 mm, left/right correlation -1.000"
+    },
+    {
+      "pass": true,
+      "message": "Run: 0 rollbacks"
+    },
+    {
+      "pass": true,
+      "message": "ring half-life 0.2810792626671571 s vs ln2/(zeta*omega) 0.2786 s"
+    },
+    {
+      "pass": true,
+      "message": "ring frequency 1.7518 Hz (damped target 1.7559 Hz), 2 rebounds >= 10 % of first ring peak"
+    },
+    {
+      "pass": true,
+      "message": "thickness response: r_eff 434.9 > 312.7 > 221.1 mm, moved 850 > 792 > 610"
+    },
+    {
+      "pass": true,
+      "message": "0 non-finite position/normal/delta/mode values after the scenario (0)"
+    },
+    {
+      "pass": true,
+      "message": "0 rollbacks after reset + scenario (state 0, latest 0)"
+    },
+    {
+      "pass": true,
+      "message": "no browser console/page errors across the whole thighs run (0)"
+    }
+  ],
+  "summary": {
+    "checks": 19,
+    "passed": 19,
+    "failed": [],
+    "allPassed": true
+  }
+}

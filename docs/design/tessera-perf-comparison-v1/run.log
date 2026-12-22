@@ -1,0 +1,11 @@
+host loadavg at start: { 100.59 75.97 68.09 }
+scene: 1006560 tris / 505421 verts -> DAG 20971 clusters (leaves 7923) -> 7923 work items / 1006560 tris, builder 24958.1 ms, bridge 1026.7 ms
+adapter: Apple M5 backend=Metal type=IntegratedGpu
+visbuf renderer: 7923 work items, raster [7923, 1, 1], build 943.1 ms, compressed 16143232 B
+legacy control: 1 draw item, 505421 verts, 1006560 tris, build 140.0 ms
+parity: visbuf covered 399234 (holes 0), legacy covered 399228 (holes 0), both 399227, IoU 0.999980
+visbuf CPU submit: median 0.688 ms, p95 21.708 ms (n=40); sync frame: median 7.518 ms, p95 59.260 ms; pipelined: median 15.647 ms/frame
+legacy CPU submit: median 50.715 ms, p95 209.147 ms (n=40); sync frame: median 82.283 ms, p95 218.470 ms; pipelined: median 89.529 ms/frame
+gpu timestamps: visbuf=measured legacy=measured aggregate=measured
+host loadavg at end: { 122.23 84.28 71.50 }; total benchmark wall 42508.8 ms
+wrote docs/design/tessera-perf-comparison-v1/receipt.json

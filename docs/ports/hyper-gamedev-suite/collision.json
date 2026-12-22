@@ -1,0 +1,16 @@
+{
+  "bytes": 933301,
+  "complex_as_simple_sha256": "5c02cf7d8e41a26b1f69cea26d9fea2127c969ac48dd256f61fc33fc5680a5b0",
+  "counts": {
+    "BoxElems": 12,
+    "ConvexElems": 447,
+    "SphereElems": 1,
+    "assets": 328,
+    "complex_as_simple": 15,
+    "no_aggregate": 56,
+    "planes": 11869
+  },
+  "local_sha256": "e12a8b639db2df7e30c4b3e3056f7f15d02f68c7887e482dc667905adcef2569",
+  "properties_sha256": "51ffec591f50f4a27cb5975e63e329435f6d5918b8767ff8efdbde83334d7599",
+  "schema": "foreplay.hyper_bodies/1"
+}

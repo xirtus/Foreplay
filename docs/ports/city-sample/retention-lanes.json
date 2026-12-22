@@ -1,0 +1,63 @@
+{
+  "counts": {
+    "Adjacent": 377774,
+    "Incoming": 149977,
+    "Outgoing": 149977,
+    "bilateral_lane_pairs": 149977,
+    "boundary_points": 118732,
+    "bytes": 8307004,
+    "crosswalks": 9406,
+    "crowd": 76619,
+    "graphs": 2,
+    "intersections": 18485,
+    "lane_points": 301298,
+    "lanes": 103567,
+    "links": 677728,
+    "traffic": 26931,
+    "unmatched_lane_pairs": 0,
+    "zones": 20560
+  },
+  "files": {
+    "145095": {
+      "counts": {
+        "Adjacent": 43854,
+        "Incoming": 17605,
+        "Outgoing": 17605,
+        "bilateral_lane_pairs": 17605,
+        "boundary_points": 13984,
+        "crosswalks": 1096,
+        "crowd": 8942,
+        "graphs": 1,
+        "intersections": 2263,
+        "lane_points": 35798,
+        "lanes": 12279,
+        "links": 79064,
+        "traffic": 3337,
+        "unmatched_lane_pairs": 0,
+        "zones": 2457
+      },
+      "sha256": "cf9d2e434a641aea1fb8728764338110ea129f527e6c1cfc183194902b0707b9"
+    },
+    "82252": {
+      "counts": {
+        "Adjacent": 333920,
+        "Incoming": 132372,
+        "Outgoing": 132372,
+        "bilateral_lane_pairs": 132372,
+        "boundary_points": 104748,
+        "crosswalks": 8310,
+        "crowd": 67677,
+        "graphs": 1,
+        "intersections": 16222,
+        "lane_points": 265500,
+        "lanes": 91288,
+        "links": 598664,
+        "traffic": 23594,
+        "unmatched_lane_pairs": 0,
+        "zones": 18103
+      },
+      "sha256": "317e12836958d6083edc6954ac147f85911c17dda008e76deb08d5a9f1537ae9"
+    }
+  },
+  "schema": "foreplay.city-lanes/1"
+}

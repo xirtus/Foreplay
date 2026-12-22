@@ -1,0 +1,32 @@
+{
+  "counts": {
+    "exports": 284,
+    "imports": 66,
+    "names": 397
+  },
+  "database": {
+    "bytes": 57344,
+    "sha256": "5617bfb99fd8bbe49fe6366dfddbceb6b275acada66fc577eb2e96f063c18b3b"
+  },
+  "file_groups": {
+    "assets": 2,
+    "code": 38,
+    "descriptor": 1,
+    "media": 1
+  },
+  "mounted_packages": 2,
+  "name_candidates": 0,
+  "package_imports": {},
+  "package_status": {
+    "tables_verified": 2
+  },
+  "raw_asset_bytes_retained": 0,
+  "schema": "foreplay.ue_port_metadata/1",
+  "tables_sha256": "460e4c3625594b8a51059582d49fcb40217ca6c8df2b5996ae9db961718f2a64",
+  "tree": {
+    "bytes": 317666,
+    "files": 42,
+    "sha256": "0bbf2a3515481b9fb60797ccae548aa013d63aad68c6a42e2949cbf8060208c6"
+  },
+  "type_rows": 98
+}

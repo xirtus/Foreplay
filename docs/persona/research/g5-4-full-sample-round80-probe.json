@@ -1,0 +1,77 @@
+{
+  "schema": "foreplay.persona.g5-4-full-sample-round80/1",
+  "round": 80,
+  "status": "1000 sample + all Head primitives; same contract passes after 0.25mm fit; geometry proxy only; not G5-4 pass",
+  "sample": {
+    "strands": 1000,
+    "hair_control_points": 44838,
+    "cloth_vertices": 11216,
+    "head_primitives_in_surface": 7
+  },
+  "states": {
+    "rest": {
+      "hair_deep_0p5mm": 66,
+      "hair_worst_mm": -5.2817,
+      "root_max_mm": 0.3045,
+      "cloth_deep_0p5mm": 134,
+      "cloth_worst_mm": -1.724,
+      "after": {
+        "hair_deep": 0,
+        "hair_worst_mm": 0.1917,
+        "root_max_mm": 0.0001,
+        "cloth_deep": 0,
+        "cloth_worst_mm": 0.2485
+      },
+      "hair_pushed": 124,
+      "hair_max_push_mm": 5.5317
+    },
+    "pose9": {
+      "hair_deep_0p5mm": 66,
+      "hair_worst_mm": -5.2823,
+      "root_max_mm": 0.3045,
+      "cloth_deep_0p5mm": 134,
+      "cloth_worst_mm": -1.724,
+      "after": {
+        "hair_deep": 0,
+        "hair_worst_mm": 0.1917,
+        "root_max_mm": 0.0001,
+        "cloth_deep": 0,
+        "cloth_worst_mm": 0.2485
+      },
+      "hair_max_push_mm": 5.5323
+    },
+    "neck": {
+      "hair_deep_0p5mm": 66,
+      "hair_worst_mm": -5.2816,
+      "root_max_mm": 0.2909,
+      "cloth_deep_0p5mm": 135,
+      "cloth_worst_mm": -1.724,
+      "after": {
+        "hair_deep": 0,
+        "hair_worst_mm": 0.1916,
+        "root_max_mm": 0.0001,
+        "cloth_deep": 0,
+        "cloth_worst_mm": 0.2485
+      },
+      "hair_max_push_mm": 5.5316
+    }
+  },
+  "root_normal_flip": 11,
+  "test": "3 passed 0 failed, 273 filtered, 139.83s",
+  "not_done": [
+    "persisted/applied correction receipt",
+    "LOD-tier/posed-LOD contact",
+    "watertight parity",
+    "combined hair+cloth pair"
+  ],
+  "persisted_receipt": {
+    "path": "docs/persona/research/g5-4-contact-correction-receipt-round80.json",
+    "bytes": 212710,
+    "sha256": "10401870fc74237099468c8cd80093bba5357995803e1724feee76548efd1fe5",
+    "hair_offsets": 124,
+    "root_offsets": 1000,
+    "cloth_offsets": 459,
+    "reload_checked": true,
+    "consumed_by_runtime": false
+  }
+}

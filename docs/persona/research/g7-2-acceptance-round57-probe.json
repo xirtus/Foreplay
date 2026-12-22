@@ -1,0 +1,79 @@
+{
+  "schema": "foreplay.persona.g7-2-acceptance-round57/1",
+  "round": 57,
+  "status": "FAIL/not G7-2 PASS",
+  "contract": "docs/persona/gates/G7-2-tolerance-contract-round57.json (written before captures; unchanged)",
+  "captures": "port_mounts/persona-g7-2-tiers-round57/ (512\u00b2 Studio full-body preview, FOV35, declared scaled target; NOT actual Player 1280\u00d7720 FOV60 camera)",
+  "budgets": {
+    "hero": 68005,
+    "near": 60000,
+    "crowd": 50000,
+    "impostor": 40000,
+    "baseline": 0
+  },
+  "segments": {
+    "hero": 6094372,
+    "near": 5377016,
+    "crowd": 4480838,
+    "impostor": 3584718
+  },
+  "boundaries": {
+    "6m": {
+      "eval_size": 192,
+      "silhouette_iou": 1.0,
+      "symdiff": 0,
+      "gap": 0,
+      "hole_px": 1,
+      "hole_pct": 0.0238,
+      "largest_hole_bbox": [
+        1,
+        1
+      ],
+      "pop_changed_gt2_px": 43,
+      "largest_pop_bbox": [
+        8,
+        6
+      ],
+      "outside_hair_max_delta": 12,
+      "outside_hair_gt8": 1,
+      "verdict": "FAIL (pop cluster 8x6; outside-hair max 12>8; hole passes)"
+    },
+    "18m": {
+      "eval_size": 64,
+      "silhouette_iou": 1.0,
+      "symdiff": 0,
+      "gap": 0,
+      "hole_px": 6,
+      "hole_pct": 1.1719,
+      "largest_hole_bbox": [
+        2,
+        3
+      ],
+      "pop_changed_gt2_px": 8,
+      "largest_pop_bbox": [
+        3,
+        3
+      ],
+      "outside_hair_max_delta": 14,
+      "outside_hair_gt8": 3,
+      "verdict": "FAIL (hole 1.17%>0.05%; pop 3x3; outside-hair max 14>8)"
+    },
+    "45m": {
+      "eval_size": 26,
+      "silhouette_iou": 1.0,
+      "symdiff": 0,
+      "gap": 0,
+      "hole_px": 0,
+      "largest_pop_bbox": [
+        2,
+        1
+      ],
+      "outside_hair_max_delta": 15,
+      "outside_hair_gt8": 5,
+      "verdict": "FAIL (outside-hair max 15>8)"
+    }
+  },
+  "blocker": "actual Player camera 1280x720 default fov60 after look_at GPU capture not produced; used Studio 512\u00b2 scaled target FOV35",
+  "tier_assignment_evidence": "select_lod_tier lines 64-74 and boundary test 1359-1367 (not rerun this round)",
+  "verdict": "cannot claim G7-2 pass; no post-hoc tolerance changes; contract failed on approximation and actual-camera blocker remains"
+}

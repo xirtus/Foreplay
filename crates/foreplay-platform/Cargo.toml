@@ -14,10 +14,14 @@ webgpu-browser = []
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
-gilrs = { workspace = true }
-winit = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
+
+# SexOS (`x86_64-sex-std`, target_os = "hermit"): windows, input and gamepads come
+# from the host program, not winit/gilrs.
+[target.'cfg(not(target_os = "hermit"))'.dependencies]
+gilrs = { workspace = true }
+winit = { workspace = true }
 
 [lints]
 workspace = true

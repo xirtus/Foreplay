@@ -1,0 +1,118 @@
+[foreplay_scene name="WindwardCircuit" format=1]
+
+[node id="1:1" name="Causeway" type="Node3D" groups=["course"]]
+position = Vec3(0.0, -0.1, -66.0)
+size = Vec3(24.0, 0.2, 154.0)
+
+[node id="2:1" name="Sunrunner" type="VehicleBody3D" parent="1:1" groups=["start"]]
+model = "res://models/caiman.glb"
+alternate_model = "res://models/skylane-taxi.glb"
+position = Vec3(0.0, 0.9, 0.0)
+forward = [Vec3(0.0, 850.0, 1.0)]
+right = [Vec3(166.0, 249.0, 1.0), Vec3(290.0, 460.0, -1.0), Vec3(520.0, 620.0, 1.0)]
+brake = [Vec3(850.0, 1200.0, 1.0)]
+
+[node id="3:1" name="Split" type="StaticBody3D" parent="1:1" groups=["obstacle"]]
+position = Vec3(-1.0, 0.8, -26.0)
+size = Vec3(6.0, 1.6, 1.5)
+
+[node id="4:1" name="OuterMark" type="Area3D" parent="1:1" groups=["gate"]]
+position = Vec3(6.0, 2.0, -36.0)
+size = Vec3(8.0, 4.0, 0.4)
+
+[node id="5:1" name="InnerMark" type="Area3D" parent="1:1" groups=["gate"]]
+position = Vec3(-2.0, 2.0, -73.0)
+size = Vec3(9.0, 4.0, 0.4)
+
+[node id="6:1" name="LastMark" type="Area3D" parent="1:1" groups=["gate"]]
+position = Vec3(2.0, 2.0, -105.0)
+size = Vec3(10.0, 4.0, 0.4)
+
+[node id="7:1" name="StopBox" type="Area3D" parent="1:1" groups=["finish"]]
+position = Vec3(3.0, 0.02, -127.0)
+size = Vec3(12.0, 0.04, 19.0)
+
+[node id="8:1" name="SeaSpray" type="Area3D" parent="1:1" groups=["wet"]]
+position = Vec3(8.8, 0.012, -49.0)
+size = Vec3(4.4, 0.02, 11.0)
+
+[node id="9:1" name="Runoff" type="Area3D" parent="1:1" groups=["wet"]]
+position = Vec3(-7.6, 0.012, -86.0)
+size = Vec3(5.4, 0.02, 9.5)
+
+[node id="31:1" name="CanneryRow" type="Node3D" parent="1:1" groups=["frontage"]]
+street_id = 31
+seed = 9053
+start = Vec3(16.6, 0.48, -24.0)
+end = Vec3(16.6, 0.19, -93.0)
+depth = 16.0
+mean_width = 16.0
+min_storeys = 2
+max_storeys = 4
+detail = "near"
+
+[node id="32:1" name="CooperLane" type="Node3D" parent="1:1" groups=["frontage"]]
+street_id = 32
+seed = 1481
+start = Vec3(-17.5, 0.51, -144.0)
+end = Vec3(-17.5, 0.66, -73.0)
+depth = 16.0
+mean_width = 17.0
+min_storeys = 3
+max_storeys = 6
+detail = "near"
+
+[node id="33:1" name="Terminal" type="Node3D" parent="1:1" groups=["frontage"]]
+street_id = 33
+seed = 2766
+start = Vec3(17.5, 0.4, -103.0)
+end = Vec3(17.5, 0.28, -140.0)
+depth = 17.0
+mean_width = 18.0
+min_storeys = 2
+max_storeys = 4
+detail = "near"
+
+[node id="34:1" name="HighWater" type="Node3D" parent="1:1" groups=["frontage"]]
+street_id = 34
+seed = 7201
+start = Vec3(-131.0, 0.5, -206.0)
+end = Vec3(49.0, 0.5, -206.0)
+depth = 19.0
+mean_width = 16.0
+min_storeys = 2
+max_storeys = 9
+detail = "middle"
+
+[node id="35:1" name="NorthExchange" type="Node3D" parent="1:1" groups=["frontage"]]
+street_id = 35
+seed = 12451
+start = Vec3(-147.0, 0.78, -238.0)
+end = Vec3(104.0, 0.78, -238.0)
+depth = 24.0
+mean_width = 21.0
+min_storeys = 5
+max_storeys = 17
+detail = "far"
+
+[node id="36:1" name="GildedHill" type="Node3D" parent="1:1" groups=["frontage"]]
+street_id = 36
+seed = 2707
+start = Vec3(-92.0, 1.33, -273.0)
+end = Vec3(70.0, 1.33, -273.0)
+depth = 26.0
+mean_width = 24.0
+min_storeys = 7
+max_storeys = 23
+detail = "far"
+
+[node id="37:1" name="GlassWharf" type="Node3D" parent="1:1" groups=["frontage"]]
+street_id = 37
+seed = 2601
+start = Vec3(64.0, 0.45, -84.0)
+end = Vec3(64.0, 0.35, -182.0)
+depth = 22.0
+mean_width = 19.0
+min_storeys = 3
+max_storeys = 9
+detail = "middle"

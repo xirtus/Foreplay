@@ -1,0 +1,53 @@
+{
+  "schema": "foreplay.persona.g5-4-posed-contact-round79/1",
+  "round": 79,
+  "status": "posed probe passes same frozen contract after in-memory fit; still proxy, not G5-4 pass",
+  "contract": "docs/persona/gates/G5-4-tolerance-contract-round77.json unchanged; margin 0.25 mm",
+  "poses": {
+    "pose9": {
+      "behind": 5,
+      "hair_deep_0p5mm": 3,
+      "hair_worst_mm": -1.0262,
+      "root_max_mm": 0.1801,
+      "cloth_deep_0p5mm": 134,
+      "cloth_worst_mm": -1.724,
+      "after": {
+        "hair_deep": 0,
+        "hair_worst_mm": 0.25,
+        "root_max_mm": 0.0001,
+        "cloth_deep": 0,
+        "cloth_worst_mm": 0.2487
+      }
+    },
+    "neck_clip": {
+      "behind": 5,
+      "hair_deep_0p5mm": 3,
+      "hair_worst_mm": -1.0265,
+      "root_max_mm": 0.176,
+      "cloth_deep_0p5mm": 135,
+      "cloth_worst_mm": -1.724,
+      "after": {
+        "hair_deep": 0,
+        "hair_worst_mm": 0.25,
+        "root_max_mm": 0.0001,
+        "cloth_deep": 0,
+        "cloth_worst_mm": 0.2469
+      }
+    }
+  },
+  "fit_cost": {
+    "hair_pushed": 10,
+    "hair_max_push_mm_pose9": 1.2762,
+    "hair_max_push_mm_neck": 1.2765,
+    "roots_snapped": 100
+  },
+  "method": "GLB skinning with posed worlds: TurnRig pose9 (head subtree) / Persona neck check 0.6s (neck_01 rotation); strands_at_pose(posed head mesh,100); 4515 control points; 108820 tris; normal-sign proxy",
+  "test": "mc_tina_posed_contact_correction_pose9_and_neck; 3 passed 0 failed, 273 filtered, 92.78s",
+  "gaps": [
+    "no new LOD continuity (G7-2 LOD is separate)",
+    "normal-sign not parity",
+    "surface excludes eyes/teeth/cartilage",
+    "no combined hair+cloth pair intersection",
+    "authored assets unchanged"
+  ]
+}

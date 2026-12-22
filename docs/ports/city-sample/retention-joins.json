@@ -1,0 +1,18 @@
+{
+  "counts": {
+    "ambiguous_without_user_type": 5630,
+    "crosswalk_flags": 13764,
+    "crosswalks": 9406,
+    "crowd": 76619,
+    "intersections": 18485,
+    "lane_change": 8446,
+    "mutual_nonself_rows": 25842,
+    "resolved_targets": 33063,
+    "self_targets": 0,
+    "signal_flags": 2576,
+    "street_rows": 33063,
+    "traffic": 26931,
+    "trunk": 414
+  },
+  "schema": "foreplay.city-joins/1"
+}

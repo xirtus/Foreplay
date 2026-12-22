@@ -1,0 +1,7 @@
+G5 groom/garment/cloth/material round-40 audit inventory
+Snapshot HEAD 0afa961f8a2a2a3354c147ed2102d82de7633012; clean-tree digest 33b10a124151e41c06d9c2746bb9c390f0ab8bd0ba15bce4368c00c693727495 at23:21:17Z; 4809 files/859582001 B; 8 unrelated dirty files excluded.
+G5-1 FAIL: C++ probe counts 281,867 strands incl3,380 guides/11,475,378 verts verified; guide-only boards/all-MessyWavy 68,005 diagnostic exist; no all-three full-count assembled render; guide board shows right-scalp see-through/cheek curves.
+G5-2 FAIL: round8 width/color mapping only; guide boards exclude cards/textures/physics/dynamic; no reopen for cards,LOD,physics,authored color/no-hole fixed-camera validation.
+G5-3 FAIL: cloth counts 60,196v/106,891tris; CA_Casual_M_Outfit 4 LODs simPatterns=0; original 121/121 one-shape pass, synthetic shoulder still fails (best33/121 fail/33 flips; r22 35/121); no two-body-shape settlement.
+G5-4 FAIL: single groom anchor neck 7.092mm return; Studio LOD1 compact only; no combined attachment pose/intersection tolerance/silhouette LOD continuity evidence.
+No heavy fixture/render rerun.

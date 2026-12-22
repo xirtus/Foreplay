@@ -1,0 +1,73 @@
+# TerrainForge terrain realism
+
+TerrainForge adds metre-scale relief to an authored or surveyed surface. The reference landscape is the target for scale and composition: a readable ridge silhouette, uneven soil in the foreground, broken rock at transitions, and vegetation seated in the ground. The Neural Terrain Paint screenshot is a reference for interactive shaping and layer visualization. Its application labels and controls describe Houdini’s interface. [SideFX Neural Terrain Paint](https://www.sidefx.com/contentlibrary/neural-terrain-paint/)
+
+## Research and design decisions
+
+| Reference | What Foreplay can use |
+| --- | --- |
+| C++ HighMap and SoilMachine | Use contributing area, slope, moisture and substrate resistance to explain where runoff cuts. Keep eroded and deposited material available to materials and vegetation. HighMap’s license file and README describe different licenses. SoilMachine declares MIT. Both were studied as references. [HighMap implementation notes](https://ottolink-dev.github.io/HighMap/md_docs_2content_2dev_2hydraulic__stream__log.html) · [SoilMachine](https://github.com/weigert/SoilMachine) |
+| C++ Desertscapes and SideFX wind examples | Transport loose sand over an independent bed, account for lee shelter, and relax slip faces. The existing Foreplay aeolian solver handles transport. The Desert profile calls it during the cook and adds a separate band of wind-aligned bedforms where the mesh can resolve them. [Desertscapes paper and code](https://aparis69.github.io/public_html/projects/paris2019_Deserts.html) · [SideFX sandpiles](https://www.sidefx.com/docs/houdini/heightfields/sandpilesadvanced.html) |
+| Houdini Terrain Foundations, PEGASUS and the Biome Demo | Establish larger landforms first. Apply erosion and thermal slumping at the intended scale, inspect flow/debris/bedrock layers, then use those layers to drive materials and instance placement. Use localized masks and protected zones when fitting a road or watercourse. [Terrain Foundations](https://www.sidefx.com/tutorials/foundations-terrain/) · [PEGASUS landscape](https://www.sidefx.com/tutorials/project-pegasus-landscape-creation/?collection=884) · [Biome Demo](https://www.sidefx.com/contentlibrary/biome-demo/) · [Erosion workflow](https://www.sidefx.com/docs/houdini/heightfields_cop/erosion) |
+| Blender A.N.T. Landscape, BlenderGIS and The Nature Generator | A.N.T. demonstrates grid generation and erosion. BlenderGIS brings in georeferenced DEMs. The Nature Generator shows how terrain, water, material effects and vegetation can share an authoring workflow with configurable mesh and texture detail. It is a paid add-on. [A.N.T. source](https://github.com/blender/blender-addons/tree/main/ant_landscape) · [BlenderGIS DEM workflow](https://github.com/domlysz/BlenderGIS/wiki/Import-DEM-grid) · [Nature Generator documentation](https://superhivemarket.com/products/the-nature-generator/docs) |
+| Unreal Landscape, Mesh Terrain, Electric Dreams and City Sample PCG | Match border heights across sampled tiles, preserve mesh features such as overhangs separately, and compose terrain, roads, ground cover and asset exclusion rules. Study the creek in `ElectricDreams_PCGCloseRange`, the open spline in `ElectricDreams_PCGDitchAssembly`, and the terrain→road/highway→ground stages in City Sample. [Landscape technical guide](https://dev.epicgames.com/documentation/unreal-engine/landscape-technical-guide-in-unreal-engine) · [Mesh Terrain](https://dev.epicgames.com/documentation/unreal-engine/mesh-terrain-in-unreal-engine) · [Electric Dreams levels](https://dev.epicgames.com/documentation/unreal-engine/electric-dreams-environment-in-unreal-engine) · [City Sample PCG](https://dev.epicgames.com/documentation/unreal-engine/city-sample-pcg-for-unreal-engine) |
+| Three.js and JavaScript terrain tools | Three-geo demonstrates DEM-backed meshes. Martini (ISC) is a reference for adaptive triangulation at a measured vertical error. NASA’s 3D Tiles Renderer (Apache-2.0) shows shared elevation textures with displaced subtiles. Compare adaptive export against Foreplay’s existing sparse clipmap and keep road support on the accepted triangles. [Three-geo](https://github.com/w3reality/three-geo) · [Martini](https://github.com/mapbox/martini) · [TerrainRGBMeshPlugin](https://gkjohnson.github.io/tools/docs/3d-tiles-renderer/three/plugins/TerrainRGBMeshPlugin/) |
+
+These references informed an original implementation. Foreplay’s runtime acquired no external code, assets, sample terrain or dependencies from them.
+
+## Unreal map measurements
+
+Read-only measurements on the existing mounted landscape grids show how little a single roughness target would say about different sites. Slope is the magnitude of the central-difference gradient in degrees. Local relief is the absolute height difference from the mean of the four adjacent samples, which cancels an ideal planar grade. The sample locations are spaced at 3 m and their derivatives use the 1 m native neighbors. These are terrain data measurements across each map, including any water or technical flats.
+
+| Mounted landscape | Grid pitch and extent | Slope median / p95 | Local relief median / p95 |
+| --- | --- | --- | --- |
+| `mst_pro_island` | 505 × 505 at 1 m | 15.96° / 40.64° | 1.91 / 13.88 cm |
+| `Map_Save_WorldPartition` | 2017 × 2017 at 1 m | 9.72° / 28.52° | 0.98 / 5.08 cm |
+| `LI_Save` | 64 × 64 at 0.09 m | 0° | 0 cm |
+
+The source-free Electric Dreams archive verifier independently rechecked **2,064 height tiles**, of which **1,420 were nonflat**, and **510,976 adjacent sample pairs** across 516 proxies. These are geometry references. To compare foot and tire contact, sample the actual supported triangles. The Timber Camp survey demonstrates the need to track the base heightfield, the visible ground and the road/collision surfaces individually. [Electric Dreams elevation receipt](../ports/electric-dreams-env/elevation.json) · [Timber Camp terrain survey](foreplay-road-tool-evidence/oxide-visual-reference/terrain-source-report.json)
+
+The mounted measurements came from `port_mounts/port-archives/hyper-mst/scene`, with extents in `world.json` and `maps_extra.json`. Source identities below tie the measurements to the exact little-endian height grids.
+
+| File | SHA-256 |
+| --- | --- |
+| `landscape_mst_pro_island.f32` | `3f31b05f1f093c6106d11e390ab27c86fb106883522844b85b6269ce53c2a471` |
+| `landscape_map_save_worldpartition.f32` | `77ad50a5d7a185dc3262a396ddd02a0e6871fab7e335764f35540256e8977cd8` |
+| `landscape_li_save.f32` | `395a498b2f2d6a4514000de071764a8588a2f929b8f11e11640e020385b17c60` |
+
+## Authoring a terrain tile
+
+Use `foreplay/terrain_preview` with a metric `source` heightfield (world XZ, Y-up) and a recipe. Pass the same request to `foreplay/terrain_commit` to apply the accepted result as one undoable scene edit. The stored source and recipe allow a deterministic reroll. Fernbank’s paved Causeway route cooks the Meadow profile with existing hillside weathering before it fits the road. The recipe also works with the existing RockForge ridge and cliff placements.
+
+```json
+{
+  "version": 1,
+  "seed": 72,
+  "max_delta_m": 0.9,
+  "max_added_grade": 0.24,
+  "features": [
+    {
+      "kind": "naturalized_ground",
+      "id": "dry-basin",
+      "profile": "desert",
+      "strength": 0.85,
+      "wind_direction_deg": 65
+    }
+  ]
+}
+```
+
+| Profile | Terrain changes |
+| --- | --- |
+| `meadow` | Gentle rolling relief with smaller variations in open soil and sparse burrow-like cuts and spoil on resolved ground. |
+| `forest` | Shorter, stronger floor relief and more pronounced pit-and-spoil features. Loose-soil relief fades on steep faces. |
+| `desert` | Shallow incisions, desert-floor relief, and directional sand redistribution with shorter asymmetric bedforms. The wind angle increases from +X toward +Z. |
+| `maintained_grade` | Centimetre-scale variation for graded ground, verges and lots. Set `max_added_grade` to the allowed change for the site. Causeway supplies street crowns, crossfall, curb and ditch geometry, and the driven surface. |
+
+Use `protected_pad` and `protected_corridor` for surveyed supports, road and river beds, plazas or foundations. `drainage_probes_xz_m` preserves the baseline downhill terminal at each specified location. Use `weathered_hillside` for drainage-connected incision and broad bedding, and explicit RockForge geometry for cliffs with exposed faces or overhangs. Terrain processes fade at the tile perimeter and clip to the editable footprint. Each relief band begins fading below seven source samples per wavelength and turns off at four. The forest and meadow pit features therefore belong to dense near-field geometry or materials at an appropriate viewing scale.
+
+## Benchmarks still needed
+
+- Establish regional fixtures using a bare-earth DEM, its horizontal and vertical datums, source sample spacing, soil and bedrock mapping, and prevailing winds. Preserve measured grades and use a separate layer for features below the survey resolution. [USGS 3DEP](https://www.usgs.gov/3d-elevation-program) · [National Geologic Map Database](https://ngmdb.usgs.gov/nationalgeology/) · [NRCS SSURGO](https://www.nrcs.usda.gov/resources/data-and-reports/soil-survey-geographic-database-ssurgo)
+- Capture one region from the same fixed wide and ground-level cameras in Foreplay and Unreal. Compare slope and local relief distributions by surface class, lee and windward slopes, outlet continuity, triangle-to-contact error, road crossfall, and height/normal agreement at streamed tile edges. A pit-and-spoil model represents displaced soil. Species-specific burrow shapes or an exposed root plate need separate authored or ecology-driven geometry. [UC IPM burrow identification](https://ipm.ucanr.edu/home-and-landscape/pocket-gophers/) · [Forest pit-and-mound study](https://people.geo.msu.edu/schaetzl/PDFs/Valtera-Schaetzl2017.pdf)
+- Compare cook latency, frame and GPU time p50/p95, resident mesh and texture bytes, and streamed bytes on the same hardware and viewing path. Existing clipmap and RockForge mesh paths are the baseline for measuring adaptive LOD. [Foreplay terrain and road verification](foreplay-terrain-trail-system.md) · [CDLOD](https://github.com/fstrugar/CDLOD/blob/master/cdlod_paper_latest.pdf) · [meshoptimizer](https://github.com/zeux/meshoptimizer)

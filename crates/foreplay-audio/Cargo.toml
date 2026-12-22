@@ -7,12 +7,16 @@ license = "MPL-2.0"
 description = "AudioServer bus mixer, real-time cpal hardware output, and symphonia multi-codec audio decoder (WAV, Vorbis, MP3, FLAC, PCM)"
 
 [dependencies]
+foreplay-core = { path = "../foreplay-core" }
 foreplay-ir = { path = "../foreplay-ir" }
 bevy_math = { workspace = true }
-cpal = { workspace = true }
 symphonia = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
+
+# SexOS (`x86_64-sex-std`, target_os = "hermit"): the host program plays the ring.
+[target.'cfg(not(target_os = "hermit"))'.dependencies]
+cpal = { workspace = true }
 
 [lints]
 workspace = true

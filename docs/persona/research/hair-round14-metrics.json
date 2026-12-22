@@ -1,0 +1,1012 @@
+{
+  "schema": "foreplay.hair-metrics.round14/1",
+  "date": "2026-12-21",
+  "new_default": "AuthoredGroomLook::ROUND14 (redness .60, tint 1/.85/.72, otherwise ROUND12)",
+  "round12_baseline": {
+    "mean_lab_l": 22.7712,
+    "mean_lab_a": 8.4959,
+    "mean_lab_b": 12.9355,
+    "mean_chroma_ab": 17.2409,
+    "luma_p50": 0.026212,
+    "luma_p95": 0.221207,
+    "spec_ratio": 8.439159,
+    "hair_mask_px": 35253,
+    "hairline_arc_covered": 63,
+    "hairline_arc_frac": 0.649485,
+    "hf_luma_energy": 0.002418224,
+    "preview_ms": 3186.0,
+    "rendered_curves": 68005,
+    "packed_segments": 6094372,
+    "segment_bytes": 585059712,
+    "segment_capacity_bytes": 805306368
+  },
+  "round14_default": {
+    "mean_lab_l": 22.8959,
+    "mean_lab_a": 10.3555,
+    "mean_lab_b": 13.8042,
+    "mean_chroma_ab": 18.9659,
+    "luma_p50": 0.026382,
+    "luma_p95": 0.221092,
+    "spec_ratio": 8.380324,
+    "hair_mask_px": 35331,
+    "hairline_arc_covered": 63,
+    "hairline_arc_frac": 0.649485,
+    "hf_luma_energy": 0.00240534,
+    "preview_ms": 2959.8,
+    "rendered_curves": 68005,
+    "packed_segments": 6094372,
+    "segment_bytes": 585059712,
+    "segment_capacity_bytes": 805306368
+  },
+  "delta_round14_vs_round12": {
+    "mean_lab_l": 0.0055,
+    "mean_lab_a": 0.2189,
+    "mean_lab_b": 0.0672,
+    "mean_chroma_ab": 0.1001,
+    "luma_p50": 0.0065,
+    "luma_p95": -0.0005,
+    "spec_ratio": -0.007,
+    "hair_mask_px": 0.0022,
+    "hairline_arc_covered": 0.0,
+    "hairline_arc_frac": 0.0,
+    "hf_luma_energy": -0.0053,
+    "preview_ms": -0.071,
+    "rendered_curves": 0.0,
+    "packed_segments": 0.0,
+    "segment_bytes": 0.0,
+    "segment_capacity_bytes": 0.0
+  },
+  "hash_checks": {
+    "round14_default_sha256": "63a83f0e5aaa092395da05538ba0aaa8233290798e0576139f3b43224978ae62",
+    "round14_default_equals_sweep_d6": true,
+    "round12_look_sha256": "f96e6e0300723fca129bdc80c4e401866373e5dd0f7361a230da29d31e2e0917",
+    "round12_look_equals_round12_default": true,
+    "legacy_look_sha256": "5126a90a75df4e48b7aa4b05b58351d6cb2e2c1cc71b39513d973e9d724c452c",
+    "legacy_look_equals_round10_68k": true,
+    "player_round12_env_equals_round13_default": true
+  },
+  "sweeps": {
+    "c1": {
+      "params": {
+        "melanin": 0.7,
+        "redness": 0.6,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.85,
+          0.72
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 25.8688,
+        "mean_lab_a": 10.6455,
+        "mean_lab_b": 16.3982,
+        "mean_chroma_ab": 21.2136,
+        "luma_p50": 0.036668,
+        "luma_p95": 0.2244,
+        "spec_ratio": 6.119789,
+        "hair_mask_px": 35367,
+        "hairline_arc_covered": 61,
+        "hairline_arc_frac": 0.628866,
+        "hf_luma_energy": 0.002675359,
+        "preview_ms": 4797.1,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "c2": {
+      "params": {
+        "melanin": 0.7,
+        "redness": 0.6,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.8,
+          0.65
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 25.6356,
+        "mean_lab_a": 11.1529,
+        "mean_lab_b": 16.3466,
+        "mean_chroma_ab": 21.4395,
+        "luma_p50": 0.035634,
+        "luma_p95": 0.223865,
+        "spec_ratio": 6.282302,
+        "hair_mask_px": 35373,
+        "hairline_arc_covered": 61,
+        "hairline_arc_frac": 0.628866,
+        "hf_luma_energy": 0.002641385,
+        "preview_ms": 4014.5,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "c3": {
+      "params": {
+        "melanin": 0.65,
+        "redness": 0.6,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.8,
+          0.65
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 26.7208,
+        "mean_lab_a": 11.1589,
+        "mean_lab_b": 17.1377,
+        "mean_chroma_ab": 22.0925,
+        "luma_p50": 0.040305,
+        "luma_p95": 0.225588,
+        "spec_ratio": 5.596995,
+        "hair_mask_px": 35382,
+        "hairline_arc_covered": 62,
+        "hairline_arc_frac": 0.639175,
+        "hf_luma_energy": 0.002806305,
+        "preview_ms": 3488.0,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "c4": {
+      "params": {
+        "melanin": 0.7,
+        "redness": 0.45,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.8,
+          0.65
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 25.3632,
+        "mean_lab_a": 10.7792,
+        "mean_lab_b": 15.8835,
+        "mean_chroma_ab": 20.857,
+        "luma_p50": 0.034683,
+        "luma_p95": 0.22351,
+        "spec_ratio": 6.444409,
+        "hair_mask_px": 35352,
+        "hairline_arc_covered": 61,
+        "hairline_arc_frac": 0.628866,
+        "hf_luma_energy": 0.00261211,
+        "preview_ms": 3852.5,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "c5": {
+      "params": {
+        "melanin": 0.7,
+        "redness": 0.6,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.75,
+          0.58
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 25.4049,
+        "mean_lab_a": 11.6681,
+        "mean_lab_b": 16.2958,
+        "mean_chroma_ab": 21.6855,
+        "luma_p50": 0.034805,
+        "luma_p95": 0.223592,
+        "spec_ratio": 6.424204,
+        "hair_mask_px": 35385,
+        "hairline_arc_covered": 61,
+        "hairline_arc_frac": 0.628866,
+        "hf_luma_energy": 0.002601291,
+        "preview_ms": 6635.1,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "c6": {
+      "params": {
+        "melanin": 0.65,
+        "redness": 0.8,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.8,
+          0.65
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 27.0964,
+        "mean_lab_a": 11.6802,
+        "mean_lab_b": 17.7868,
+        "mean_chroma_ab": 22.9033,
+        "luma_p50": 0.042,
+        "luma_p95": 0.225894,
+        "spec_ratio": 5.378403,
+        "hair_mask_px": 35389,
+        "hairline_arc_covered": 61,
+        "hairline_arc_frac": 0.628866,
+        "hf_luma_energy": 0.002868378,
+        "preview_ms": 2347.4,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "d1": {
+      "params": {
+        "melanin": 0.7,
+        "redness": 0.6,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.93,
+          0.86
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 26.2426,
+        "mean_lab_a": 9.8618,
+        "mean_lab_b": 16.3883,
+        "mean_chroma_ab": 20.8169,
+        "luma_p50": 0.038257,
+        "luma_p95": 0.224808,
+        "spec_ratio": 5.876291,
+        "hair_mask_px": 35350,
+        "hairline_arc_covered": 62,
+        "hairline_arc_frac": 0.639175,
+        "hf_luma_energy": 0.002749886,
+        "preview_ms": 3795.5,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "d2": {
+      "params": {
+        "melanin": 0.75,
+        "redness": 0.6,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.9,
+          0.82
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 24.9583,
+        "mean_lab_a": 10.1866,
+        "mean_lab_b": 15.5172,
+        "mean_chroma_ab": 20.2451,
+        "luma_p50": 0.033103,
+        "luma_p95": 0.223287,
+        "spec_ratio": 6.74515,
+        "hair_mask_px": 35346,
+        "hairline_arc_covered": 61,
+        "hairline_arc_frac": 0.628866,
+        "hf_luma_energy": 0.002573687,
+        "preview_ms": 3114.1,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "d3": {
+      "params": {
+        "melanin": 0.78,
+        "redness": 0.7,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.85,
+          0.72
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 24.255,
+        "mean_lab_a": 10.8385,
+        "mean_lab_b": 15.2299,
+        "mean_chroma_ab": 20.3678,
+        "luma_p50": 0.030575,
+        "luma_p95": 0.222323,
+        "spec_ratio": 7.271305,
+        "hair_mask_px": 35356,
+        "hairline_arc_covered": 61,
+        "hairline_arc_frac": 0.628866,
+        "hf_luma_energy": 0.00249433,
+        "preview_ms": 3409.3,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "d4": {
+      "params": {
+        "melanin": 0.83,
+        "redness": 0.9,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.85,
+          0.72
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 23.4647,
+        "mean_lab_a": 11.2775,
+        "mean_lab_b": 14.7059,
+        "mean_chroma_ab": 20.2168,
+        "luma_p50": 0.028074,
+        "luma_p95": 0.221207,
+        "spec_ratio": 7.879345,
+        "hair_mask_px": 35364,
+        "hairline_arc_covered": 61,
+        "hairline_arc_frac": 0.628866,
+        "hf_luma_energy": 0.00243498,
+        "preview_ms": 2736.7,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "d5": {
+      "params": {
+        "melanin": 0.78,
+        "redness": 0.6,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.9,
+          0.82
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 24.2568,
+        "mean_lab_a": 10.1578,
+        "mean_lab_b": 14.9437,
+        "mean_chroma_ab": 19.7604,
+        "luma_p50": 0.030575,
+        "luma_p95": 0.222412,
+        "spec_ratio": 7.274219,
+        "hair_mask_px": 35338,
+        "hairline_arc_covered": 61,
+        "hairline_arc_frac": 0.628866,
+        "hf_luma_energy": 0.002504221,
+        "preview_ms": 2689.9,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "d6": {
+      "params": {
+        "melanin": 0.83,
+        "redness": 0.6,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.85,
+          0.72
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 22.8959,
+        "mean_lab_a": 10.3555,
+        "mean_lab_b": 13.8042,
+        "mean_chroma_ab": 18.9659,
+        "luma_p50": 0.026382,
+        "luma_p95": 0.221092,
+        "spec_ratio": 8.380324,
+        "hair_mask_px": 35331,
+        "hairline_arc_covered": 63,
+        "hairline_arc_frac": 0.649485,
+        "hf_luma_energy": 0.00240534,
+        "preview_ms": 2959.8,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "d7": {
+      "params": {
+        "melanin": 0.83,
+        "redness": 1.0,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 24.1612,
+        "mean_lab_a": 10.5407,
+        "mean_lab_b": 15.2565,
+        "mean_chroma_ab": 20.2286,
+        "luma_p50": 0.030241,
+        "luma_p95": 0.222297,
+        "spec_ratio": 7.3508,
+        "hair_mask_px": 35367,
+        "hairline_arc_covered": 61,
+        "hairline_arc_frac": 0.628866,
+        "hf_luma_energy": 0.002494929,
+        "preview_ms": 3116.2,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "d8": {
+      "params": {
+        "melanin": 0.75,
+        "redness": 1.0,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.9,
+          0.82
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 25.7587,
+        "mean_lab_a": 11.3504,
+        "mean_lab_b": 16.8376,
+        "mean_chroma_ab": 21.9527,
+        "luma_p50": 0.036202,
+        "luma_p95": 0.223833,
+        "spec_ratio": 6.182818,
+        "hair_mask_px": 35399,
+        "hairline_arc_covered": 61,
+        "hairline_arc_frac": 0.628866,
+        "hf_luma_energy": 0.002662155,
+        "preview_ms": 2657.5,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "e1": {
+      "params": {
+        "melanin": 0.83,
+        "redness": 0.75,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.85,
+          0.72
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 23.1686,
+        "mean_lab_a": 10.7939,
+        "mean_lab_b": 14.2431,
+        "mean_chroma_ab": 19.5682,
+        "luma_p50": 0.027201,
+        "luma_p95": 0.221092,
+        "spec_ratio": 8.128172,
+        "hair_mask_px": 35347,
+        "hairline_arc_covered": 62,
+        "hairline_arc_frac": 0.639175,
+        "hf_luma_energy": 0.002417132,
+        "preview_ms": 2757.9,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "e2": {
+      "params": {
+        "melanin": 0.83,
+        "redness": 0.6,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.8,
+          0.65
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 22.7391,
+        "mean_lab_a": 10.7055,
+        "mean_lab_b": 13.7114,
+        "mean_chroma_ab": 19.1059,
+        "luma_p50": 0.026051,
+        "luma_p95": 0.220869,
+        "spec_ratio": 8.478165,
+        "hair_mask_px": 35336,
+        "hairline_arc_covered": 63,
+        "hairline_arc_frac": 0.649485,
+        "hf_luma_energy": 0.002392962,
+        "preview_ms": 2903.8,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "e3": {
+      "params": {
+        "melanin": 0.83,
+        "redness": 0.7,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.9,
+          0.82
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 23.2364,
+        "mean_lab_a": 10.3016,
+        "mean_lab_b": 14.1495,
+        "mean_chroma_ab": 19.2055,
+        "luma_p50": 0.027378,
+        "luma_p95": 0.221159,
+        "spec_ratio": 8.077905,
+        "hair_mask_px": 35335,
+        "hairline_arc_covered": 62,
+        "hairline_arc_frac": 0.639175,
+        "hf_luma_energy": 0.002428455,
+        "preview_ms": 2091.2,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "e4": {
+      "params": {
+        "melanin": 0.8,
+        "redness": 0.6,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.85,
+          0.72
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 23.6039,
+        "mean_lab_a": 10.491,
+        "mean_lab_b": 14.4941,
+        "mean_chroma_ab": 19.5854,
+        "luma_p50": 0.028499,
+        "luma_p95": 0.221858,
+        "spec_ratio": 7.784777,
+        "hair_mask_px": 35341,
+        "hairline_arc_covered": 61,
+        "hairline_arc_frac": 0.628866,
+        "hf_luma_energy": 0.002447012,
+        "preview_ms": 2191.6,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "e5": {
+      "params": {
+        "melanin": 0.85,
+        "redness": 0.75,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.85,
+          0.72
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 22.6803,
+        "mean_lab_a": 10.6787,
+        "mean_lab_b": 13.7335,
+        "mean_chroma_ab": 19.1083,
+        "luma_p50": 0.025914,
+        "luma_p95": 0.220828,
+        "spec_ratio": 8.521556,
+        "hair_mask_px": 35340,
+        "hairline_arc_covered": 63,
+        "hairline_arc_frac": 0.649485,
+        "hf_luma_energy": 0.002391229,
+        "preview_ms": 2403.1,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "e6": {
+      "params": {
+        "melanin": 0.83,
+        "redness": 0.5,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.8,
+          0.65
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 22.5696,
+        "mean_lab_a": 10.4266,
+        "mean_lab_b": 13.4369,
+        "mean_chroma_ab": 18.7247,
+        "luma_p50": 0.02564,
+        "luma_p95": 0.220869,
+        "spec_ratio": 8.61431,
+        "hair_mask_px": 35323,
+        "hairline_arc_covered": 63,
+        "hairline_arc_frac": 0.649485,
+        "hf_luma_energy": 0.002387758,
+        "preview_ms": 2229.6,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "t1": {
+      "params": {
+        "melanin": 0.83,
+        "redness": 0.24,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.93,
+          0.86
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 22.5513,
+        "mean_lab_a": 8.9288,
+        "mean_lab_b": 12.8997,
+        "mean_chroma_ab": 17.4378,
+        "luma_p50": 0.025628,
+        "luma_p95": 0.221043,
+        "spec_ratio": 8.625006,
+        "hair_mask_px": 35266,
+        "hairline_arc_covered": 63,
+        "hairline_arc_frac": 0.649485,
+        "hf_luma_energy": 0.002399197,
+        "preview_ms": 3021.5,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "t2": {
+      "params": {
+        "melanin": 0.83,
+        "redness": 0.24,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.88,
+          0.78
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 22.3985,
+        "mean_lab_a": 9.2521,
+        "mean_lab_b": 12.8415,
+        "mean_chroma_ab": 17.5687,
+        "luma_p50": 0.025293,
+        "luma_p95": 0.220869,
+        "spec_ratio": 8.732347,
+        "hair_mask_px": 35274,
+        "hairline_arc_covered": 63,
+        "hairline_arc_frac": 0.649485,
+        "hf_luma_energy": 0.002387986,
+        "preview_ms": 3292.4,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "t3": {
+      "params": {
+        "melanin": 0.83,
+        "redness": 0.24,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.85,
+          0.72
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 22.3046,
+        "mean_lab_a": 9.4413,
+        "mean_lab_b": 12.8263,
+        "mean_chroma_ab": 17.6651,
+        "luma_p50": 0.025134,
+        "luma_p95": 0.220661,
+        "spec_ratio": 8.779309,
+        "hair_mask_px": 35280,
+        "hairline_arc_covered": 63,
+        "hairline_arc_frac": 0.649485,
+        "hf_luma_energy": 0.002383225,
+        "preview_ms": 5839.6,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "t4": {
+      "params": {
+        "melanin": 0.83,
+        "redness": 0.24,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.8,
+          0.65
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 22.1518,
+        "mean_lab_a": 9.7691,
+        "mean_lab_b": 12.7507,
+        "mean_chroma_ab": 17.7994,
+        "luma_p50": 0.0248,
+        "luma_p95": 0.220172,
+        "spec_ratio": 8.877939,
+        "hair_mask_px": 35284,
+        "hairline_arc_covered": 63,
+        "hairline_arc_frac": 0.649485,
+        "hf_luma_energy": 0.00237407,
+        "preview_ms": 6875.2,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "t5": {
+      "params": {
+        "melanin": 0.83,
+        "redness": 0.24,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.75,
+          0.58
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 22.0012,
+        "mean_lab_a": 10.1003,
+        "mean_lab_b": 12.6752,
+        "mean_chroma_ab": 17.9457,
+        "luma_p50": 0.024419,
+        "luma_p95": 0.220354,
+        "spec_ratio": 9.023968,
+        "hair_mask_px": 35290,
+        "hairline_arc_covered": 63,
+        "hairline_arc_frac": 0.649485,
+        "hf_luma_energy": 0.002365798,
+        "preview_ms": 4717.1,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    },
+    "t6": {
+      "params": {
+        "melanin": 0.83,
+        "redness": 0.24,
+        "rough_long": 0.55,
+        "rough_az": 0.75,
+        "tilt": 0.058,
+        "gain": 1.15,
+        "tint": [
+          1.0,
+          0.85,
+          0.6
+        ]
+      },
+      "metrics": {
+        "mean_lab_l": 22.2974,
+        "mean_lab_a": 9.4027,
+        "mean_lab_b": 13.03,
+        "mean_chroma_ab": 17.8062,
+        "luma_p50": 0.025117,
+        "luma_p95": 0.220661,
+        "spec_ratio": 8.785239,
+        "hair_mask_px": 35284,
+        "hairline_arc_covered": 63,
+        "hairline_arc_frac": 0.649485,
+        "hf_luma_energy": 0.002382378,
+        "preview_ms": 3314.7,
+        "rendered_curves": 68005,
+        "packed_segments": 6094372,
+        "segment_bytes": 585059712,
+        "segment_capacity_bytes": 805306368
+      }
+    }
+  },
+  "sweep_count": 26,
+  "gate_candidate": "d6 = melanin .83, redness .60, tint 1/.85/.72 (rest ROUND12)",
+  "player_round14": {
+    "rendered_curves": 68005,
+    "neutral_groom_coverage": 27649,
+    "posed_groom_coverage": 30086,
+    "pose_change": 98730,
+    "triangles": 12310928,
+    "max_rss_bytes": 1359347712,
+    "peak_memory_footprint": 3496380984,
+    "wall_seconds": 11.87,
+    "changed_px_vs_round12": 15788,
+    "changed_px_fraction": 0.0602
+  },
+  "player_round14_metrics_neutral": {
+    "schema": "foreplay.hair-metrics/1",
+    "groomed": "port_mounts/persona-mc-tina-hair-round14/player-round14/Player - Neutral.png",
+    "baseline": "port_mounts/persona-mc-tina-hair-round14/player-round14/Player - Neutral without groom.png",
+    "width": 512,
+    "height": 512,
+    "hair_mask_px": 27649,
+    "hair_mask_frac": 0.105473,
+    "mean_lab_l": 44.463,
+    "mean_lab_a": 6.8418,
+    "mean_lab_b": 7.7114,
+    "mean_chroma_ab": 13.1169,
+    "luma_p50": 0.150192,
+    "luma_p95": 0.237108,
+    "spec_ratio": 1.578702,
+    "hairline_arc_samples": 97,
+    "hairline_arc_covered": 0,
+    "hairline_arc_frac": 0.0,
+    "hf_luma_samples": 23431,
+    "hf_luma_energy": 0.004913418,
+    "rendered_curves": null,
+    "packed_curves": null,
+    "pinned_roots": null,
+    "packed_segments": null,
+    "segment_bytes": null,
+    "segment_capacity_bytes": null,
+    "preview_ms": null,
+    "capture_wall_ms": null
+  },
+  "player_round12_metrics_neutral": {
+    "schema": "foreplay.hair-metrics/1",
+    "groomed": "port_mounts/persona-mc-tina-hair-round13/player-new/Player - Neutral.png",
+    "baseline": "port_mounts/persona-mc-tina-hair-round13/player-new/Player - Neutral without groom.png",
+    "width": 512,
+    "height": 512,
+    "hair_mask_px": 27583,
+    "hair_mask_frac": 0.105221,
+    "mean_lab_l": 44.4411,
+    "mean_lab_a": 5.5061,
+    "mean_lab_b": 6.68,
+    "mean_chroma_ab": 11.5453,
+    "luma_p50": 0.150092,
+    "luma_p95": 0.236416,
+    "spec_ratio": 1.575139,
+    "hairline_arc_samples": 97,
+    "hairline_arc_covered": 0,
+    "hairline_arc_frac": 0.0,
+    "hf_luma_samples": 23452,
+    "hf_luma_energy": 0.005110001,
+    "rendered_curves": null,
+    "packed_curves": null,
+    "pinned_roots": null,
+    "packed_segments": null,
+    "segment_bytes": null,
+    "segment_capacity_bytes": null,
+    "preview_ms": null,
+    "capture_wall_ms": null
+  },
+  "player_round14_vs_round12": {
+    "mean_lab_l": 0.0005,
+    "mean_lab_a": 0.2426,
+    "mean_lab_b": 0.1544,
+    "mean_chroma_ab": 0.1361,
+    "spec_ratio": 0.0023,
+    "hair_mask_px": 0.0024
+  },
+  "files": {
+    "pinned-hair-r14-round12-vs-hue-board.png": "190f523c7f75e1351c49942f330225df9cb403c9f8601cfb8933bbcef8e69b57",
+    "pinned-hair-r14-hue-sweep-board.png": "e9c040522ee2c719a8a76766e63f8e3449bbf00abaf84c4b2df155f67f4a4e7f"
+  }
+}

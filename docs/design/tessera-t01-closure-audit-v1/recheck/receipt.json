@@ -1,0 +1,481 @@
+{
+  "adapter": {
+    "adapter_summary": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "is_hardware_accelerated_report": true,
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "all_checks_pass": true,
+  "app_view_receipt": true,
+  "board_item": "Wave L G3w",
+  "build_profile": "release",
+  "chosen_view_path": {
+    "app": "foreplay-editor",
+    "draw_path_cpu_selection_uploads": 0,
+    "draw_path_readbacks": 0,
+    "render_fn": "Viewport3dResidentState::render_tessera_gpu_driven_frame -> TesseraGpuDrivenViewState::render_frame -> submit_draw: NaniteClusterHierarchyCullerGpu::encode_cull + HardwareCompressedVisBufRenderer::encode_gpu_driven_frame + composite_into_view in ONE command encoder/submit",
+    "ui": "app.render_ui -> tabs::viewport_3d::show -> sync_scene_into_reusable_input -> draw_tessera_gpu_driven_viewport -> render_tessera_gpu_driven_frame",
+    "view_mode": "ViewMode3D::TesseraVisBufGpuDriven",
+    "view_mode_combo_label": "Tessera VisBuf (GPU-driven hierarchy)"
+  },
+  "date": "2026-12-22",
+  "desktop_window_screenshot": false,
+  "dispatch": {
+    "count_formula": "cull dispatches + produce 1 + clear 1 + indirect raster 1 + finalize 1 + indirect HW fallback 1 + shade 1",
+    "culler_buffer_bytes": 3003968,
+    "culler_buffer_count": 15,
+    "hierarchy_cull": {
+      "actual_indirect_workgroups_per_lod": [
+        68,
+        35,
+        33,
+        65
+      ],
+      "actual_indirect_workgroups_total": 201,
+      "dispatches_per_frame": 4,
+      "grid": "per-LOD frontier capacity dispatch (readback also records the GPU-written indirect counts)",
+      "schedule_top_down": [
+        {
+          "lod_level": 3,
+          "workgroups": 65
+        },
+        {
+          "lod_level": 2,
+          "workgroups": 67
+        },
+        {
+          "lod_level": 1,
+          "workgroups": 73
+        },
+        {
+          "lod_level": 0,
+          "workgroups": 124
+        }
+      ],
+      "total_workgroups_per_cull_static_capacity": 329
+    },
+    "produce": {
+      "dispatches_per_frame": 1,
+      "grid": "static ceil(max_selected_draws/64) capacity grid; threads beyond GPU selected count early-out",
+      "work_item_capacity": 20971,
+      "workgroup_size": 64,
+      "workgroups": [
+        328,
+        1,
+        1
+      ]
+    },
+    "total_compute_dispatches_per_frame": 10,
+    "visbuf": {
+      "clear_workgroups": [
+        2400,
+        1,
+        1
+      ],
+      "composite_instances": 1,
+      "composite_vertices": 3,
+      "finalize_workgroups": [
+        1,
+        1,
+        1
+      ],
+      "hw_fallback_args_readback": [
+        0,
+        0,
+        1
+      ],
+      "hw_fallback_indirect": true,
+      "raster_args_readback": [
+        3787,
+        1,
+        1
+      ],
+      "raster_indirect": true,
+      "raster_workgroups_capacity_grid": [
+        20971,
+        1,
+        1
+      ],
+      "shade_workgroups": [
+        64,
+        38,
+        1
+      ]
+    }
+  },
+  "legacy_control": {
+    "both_pixels": 31027,
+    "coverage_iou_vs_legacy": 0.9999677710455073,
+    "depth_mean_abs_ndc": 4.936925149330466e-8,
+    "depth_p95_abs_ndc": 1.1920929e-7,
+    "note": "the hierarchical cut selects its own LODs (see selected_clusters_by_lod), so coverage/depth vs the flat LOD0 legacy control are reported, not required equal",
+    "only_gpu_driven_pixels": 0,
+    "only_legacy_pixels": 1,
+    "path": "Viewport3dResidentState::render_legacy_control_frame (UnifiedSceneRenderer, uncompressed HardwareDrawItem3D)",
+    "used_hardware_gpu": true,
+    "wall_ms": 1372.661125
+  },
+  "live_ui_gaps": [
+    "The 1M DAG build runs inside the first UI frame that draws the scene node (one-time ~5 s release) and allocates a ~46 MB identity geometry pool; the editor UI blocks during that frame.",
+    "Per-frame gpu_driven_scene_digest hashes all 505,421 vertices and 3,019,680 indices (20 MB); a tick-driven scene sync also regenerates the 1M TriangulatedMesh + HardwareDrawItem3D from the node parameters.",
+    "Only a single shared 1M DAG geometry per view (multi-mesh hierarchy traversal is not implemented by NaniteClusterHierarchyCullerGpu).",
+    "The primitive is resolved by the 3D viewport mesh resolver (selected or not); the Polyamour Model tab's evaluate_active_polyamour_mesh does not know this primitive keyword and would show its Cube fallback if opened on the node.",
+    "Headless egui_wgpu UI capture: no on-screen desktop window was opened/screenshotted.",
+    "Presentation still uses the editor's CPU presentation copy (bridge texture -> ColorImage -> egui TextureHandle), not zero-copy egui present.",
+    "Hierarchy cull dispatches one per LOD level at static frontier capacity; produce grid is static capacity early-out; only the SW raster dispatch is GPU-count indirect. Hi-Z is opt-in and left off by this capture; no streaming, skinning or GPU frame-time measurement."
+  ],
+  "mode": "ENGINE R&D / Track X / Wave L G3w (persistent 1M-triangle scene node through the editor GPU-driven hierarchical visbuf view)",
+  "oracle": {
+    "all_exact": true,
+    "composite_texture_equals_output_frame": true,
+    "covered_fraction_gpu": 0.20199869791666666,
+    "covered_pixels_gpu": 31027,
+    "covered_pixels_oracle": 31027,
+    "cpu_oracle_built_from": "verification-only readbacks: sorted (instance, cluster) keys -> TesseraDagVisBufSelection::from_dag_selection_with_options -> HardwareCompressedVisBufPipeline::execute",
+    "depth_hash_gpu": "0xc476f487d3e112f7",
+    "depth_hash_oracle": "0xc476f487d3e112f7",
+    "depth_mismatch_pixels": 0,
+    "identity_hash_gpu": "0xc89e5f44120e9c1d",
+    "identity_hash_oracle": "0xc89e5f44120e9c1d",
+    "identity_mismatch_pixels": 0,
+    "oracle_clusters_per_lod": [
+      2197,
+      227,
+      77,
+      1286
+    ],
+    "oracle_index_count": 1440258,
+    "oracle_selected_clusters": 3787,
+    "oracle_wall_ms": 75.00925,
+    "raw_payload_equal": false,
+    "raw_work_item_indices_equal": false,
+    "rgba8_hash_gpu": "0x30047b2db2f28cae",
+    "rgba8_hash_oracle": "0x30047b2db2f28cae",
+    "rgba8_mismatch_pixels": 0,
+    "sw_clusters_equal": true,
+    "sw_triangles_equal": true
+  },
+  "scene": {
+    "camera": {
+      "aspect_ratio": 1.7066667,
+      "eye": [
+        -0.0000025370528,
+        0.0,
+        58.041
+      ],
+      "far": 1000.0,
+      "fov_y_radians": 0.2617994,
+      "near": 0.1,
+      "view_proj_cols": [
+        4.450637,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        7.5957537,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0000999,
+        -1.0,
+        0.0000112915,
+        0.0,
+        57.94679,
+        58.041
+      ]
+    },
+    "counts": {
+      "dag_clusters": 20971,
+      "dag_clusters_per_lod": [
+        7923,
+        4647,
+        4276,
+        4125
+      ],
+      "dag_edges": 16846,
+      "dag_leaves": 7923,
+      "dag_lod_count": 4,
+      "dag_roots": 4125,
+      "dag_total_cluster_triangles": 2648750,
+      "dag_triangles_per_lod": [
+        1006560,
+        585608,
+        537980,
+        518602
+      ],
+      "draw_items": 1,
+      "instances": 1,
+      "procedural_1m": {
+        "radius": 5.0,
+        "slices": 720,
+        "stacks": 700
+      },
+      "source_triangles": 1006560,
+      "source_vertices": 505421
+    },
+    "dag": {
+      "builder": "ClusterDagBuilder::try_build_with_diagnostics(ClusterBuildConfig::default(), editor mesh positions/normals/uvs/indices)",
+      "diagnostics": {
+        "groups_attempted": 11904,
+        "groups_simplified": 365,
+        "pair_fallback_groups": 3847,
+        "pair_fallbacks_simplified": 2703,
+        "parent_links": 16846,
+        "pass_through_parents": 9980
+      },
+      "stats_cluster_count": 20971,
+      "stats_edge_count": 16846,
+      "stats_leaf_count": 7923,
+      "stats_leaves_by_lod": [
+        7923,
+        0,
+        0,
+        0
+      ],
+      "stats_max_children_per_parent": 4,
+      "stats_nodes_by_lod": [
+        7923,
+        4647,
+        4276,
+        4125
+      ],
+      "stats_root_count": 4125,
+      "stats_roots_by_lod": [
+        0,
+        0,
+        0,
+        4125
+      ],
+      "validated": true
+    },
+    "draw_only_frames": 19,
+    "frames_rendered": 26,
+    "height": 300,
+    "identity_pool": {
+      "compressed_geometry_bytes": 45884176,
+      "compression_ratio": 3.085233567232416,
+      "equivalent_uncompressed_bytes": 141563400,
+      "global_grid_snap_exponent": -12,
+      "headers": 20971,
+      "index_words": 1987308,
+      "note": "static geometry asset: every DAG cluster at every LOD encoded once (identity indexed); the CPU work-item list returned by the bridge was discarded, never uploaded",
+      "profile": "HighPrecision16B",
+      "uncompressed_vertex_buffer_bytes": 0,
+      "vertex_words": 9148200
+    },
+    "mesh_source": "viewport_3d::resolve_node_tri_mesh -> tessera_gpu_driven_view::tessera_gpu_driven_displaced_sphere_tri_mesh(700, 720, 5.0), regenerated from the node's polyamour_primitive + parameters by sync_scene_into_reusable_input -> resolve_node_hardware_draw_item",
+    "node": "persistent IrScene node (MeshInstance3D) inserted with EditorCommand::InsertNode BEFORE UI frame 0; no frame_input.draw_items injection anywhere in this capture",
+    "persistent_scene_node": {
+      "class_name": "MeshInstance3D",
+      "generated_geometry_index_bytes": 12078720,
+      "generated_geometry_u32_indices": 3019680,
+      "insert_ms": 1.560333,
+      "inserted_through": "ForeplayEditorApp::execute_command(EditorCommand::InsertNode { node })",
+      "mesh_arrays_written_to_disk": 0,
+      "name": "Tessera1MDisplacedSphere",
+      "node_id": {
+        "generation": 1,
+        "index": 1
+      },
+      "parameters": {
+        "radius": 5.0,
+        "slices": 720,
+        "stacks": 700
+      },
+      "persisted_scene_fscn_bytes": 309,
+      "persisted_scene_fscn_sha256": "353fb5c3f112643ba8dbf3971aaeb36cdeec75c8c1f70fd5463bf7079d129956",
+      "persisted_scene_has_no_mesh_payload": true,
+      "persisted_scene_has_primitive_keyword": true,
+      "persisted_scene_round_trips": true,
+      "polyamour_primitive": "tessera_displaced_sphere",
+      "property_count": 4,
+      "property_keys": {
+        "primitive": "polyamour_primitive",
+        "radius": "tessera_displaced_sphere_radius",
+        "slices": "tessera_displaced_sphere_slices",
+        "stacks": "tessera_displaced_sphere_stacks"
+      },
+      "property_text_bytes_estimate": 170,
+      "scene_node_build_ms": 0.119125
+    },
+    "presentation_readbacks": 7,
+    "scene_digest": 556126123361902864,
+    "scene_sync": {
+      "forced_resync": {
+        "draw_items_after_resync": 1,
+        "frames_rendered": 7,
+        "scene_signature": "0x51a76726e5dcb770",
+        "selected_node": true,
+        "signature_changed": true,
+        "tick_count": 6,
+        "ui_frame_ms": 48.193374999999996,
+        "view_builds": 1,
+        "what": "cache wipe plus node selection plus one tick — the operation that dropped the Wave K injected item; the following UI frame must regenerate the 1M draw item from the scene node",
+        "wipe_cached_draw_items": true
+      },
+      "normal_ui_frames": 6,
+      "per_frame_observations": [
+        {
+          "draw_items": 1,
+          "frames_rendered": 1,
+          "scene_signature": "0x2139176c57a0c2a3",
+          "signature_changed_since_previous_frame": true,
+          "tick_count": 0,
+          "ui_frame": 0,
+          "view_builds": 1
+        },
+        {
+          "draw_items": 1,
+          "frames_rendered": 2,
+          "scene_signature": "0x0ce2f22b58411c16",
+          "signature_changed_since_previous_frame": true,
+          "tick_count": 1,
+          "ui_frame": 1,
+          "view_builds": 1
+        },
+        {
+          "draw_items": 1,
+          "frames_rendered": 3,
+          "scene_signature": "0x77d26be4f8db9829",
+          "signature_changed_since_previous_frame": true,
+          "tick_count": 2,
+          "ui_frame": 2,
+          "view_builds": 1
+        },
+        {
+          "draw_items": 1,
+          "frames_rendered": 4,
+          "scene_signature": "0x699b90251484f267",
+          "signature_changed_since_previous_frame": true,
+          "tick_count": 3,
+          "ui_frame": 3,
+          "view_builds": 1
+        },
+        {
+          "draw_items": 1,
+          "frames_rendered": 5,
+          "scene_signature": "0x354db82d08d2d344",
+          "signature_changed_since_previous_frame": true,
+          "tick_count": 4,
+          "ui_frame": 4,
+          "view_builds": 1
+        },
+        {
+          "draw_items": 1,
+          "frames_rendered": 6,
+          "scene_signature": "0x279758490ea39b4a",
+          "signature_changed_since_previous_frame": true,
+          "tick_count": 5,
+          "ui_frame": 5,
+          "view_builds": 1
+        }
+      ],
+      "ticked_before_each_non_first_normal_frame": true,
+      "what": "every later UI frame is preceded by a real SceneTree tick (verify_headless_ticks(1) -> step_frame -> tick_count+1); compute_scene_signature hashes tick_count + the primitive/parameters, so sync_scene_into_reusable_input clears and rebuilds draw_items from the scene node each frame; the regenerated digest is identical so the persistent view is never rebuilt"
+    },
+    "ui_frames_normal": 6,
+    "ui_frames_rendered": 7,
+    "ui_frames_total_including_forced_resync": 7,
+    "ui_frames_with_1m_view": 7,
+    "ui_height": 900,
+    "ui_last_viewport_texture_size": [
+      512,
+      300
+    ],
+    "ui_width": 1440,
+    "view_builds": 1,
+    "viewport_draw_items": 1,
+    "width": 512
+  },
+  "schema": "foreplay.tessera_gpu_driven_mainview_1m_scene.v1",
+  "selection": {
+    "cpu_selected_ids_uploaded": 0,
+    "cull_overflow": 0,
+    "cull_selected_count": 3787,
+    "frontier_len": [
+      4314,
+      2239,
+      2082,
+      4125
+    ],
+    "nodes_visited": 12760,
+    "produce_pass_reads": "culler visible_draws + atomic cull_state buffers directly (GPU)",
+    "produced_count": 3787,
+    "produced_overflow": 0,
+    "produced_work_items_match_readback_visible_records_slot_for_slot": true,
+    "raster_dispatch_args": [
+      3787,
+      1,
+      1
+    ],
+    "selected_clusters_by_lod": [
+      2197,
+      227,
+      77,
+      1286
+    ],
+    "selected_triangles": 480086
+  },
+  "steady_state": {
+    "cpu_encode_submit": {
+      "max_ms": 3.4979999999999998,
+      "median_ms": 0.7152909999999999,
+      "min_ms": 0.315084,
+      "p95_ms": 3.4979999999999998,
+      "samples": 16,
+      "what": "host wall around encode+submit of one GPU-driven frame (cull + produce + clear + indirect raster + finalize + indirect HW fallback + shade + composite); NOT GPU frame time"
+    },
+    "hal_delta": {
+      "bind_group_layouts": 0,
+      "bind_groups": 0,
+      "buffer_memory": 0,
+      "buffers": 0,
+      "command_encoders": 0,
+      "compute_pipelines": 0,
+      "memory_allocations": 0,
+      "pipeline_layouts": 0,
+      "render_pipelines": 0,
+      "shader_modules": 0,
+      "texture_memory": 0,
+      "texture_views": 0,
+      "textures": 0
+    },
+    "measured_frames": 16,
+    "mode": "render_frame_gpu_only (GPU-driven draw path only; no presentation copy, no readbacks)",
+    "readbacks_in_window": 0,
+    "resource_delta_sum": 0,
+    "warmup_frames": 3,
+    "zero_resource_allocations": true
+  },
+  "t01_closed": false,
+  "timing": {
+    "capture_start_to_steady_done_ms": 6995.979958000001,
+    "first_ui_frame_with_1m_ms": 5821.7,
+    "forced_resync_ui_frame_ms": 48.193374999999996,
+    "note": "host wall; first 1M UI frame includes the one-time DAG build + identity pool build + GPU view construction; NOT GPU frame time",
+    "scene_node_build_and_insert_ms": 1.679458,
+    "ui_frames_with_1m_median_ms": 51.69025,
+    "ui_frames_with_1m_ms": [
+      5821.7,
+      68.70079199999999,
+      51.191624999999995,
+      51.69025,
+      39.630458,
+      44.563333
+    ]
+  },
+  "validation": {
+    "creation_error": null,
+    "creation_scope_popped": true,
+    "per_frame_error": null,
+    "per_frame_scopes": 25,
+    "pixel_error_threshold": 1.0,
+    "whole_loop_error": null
+  }
+}

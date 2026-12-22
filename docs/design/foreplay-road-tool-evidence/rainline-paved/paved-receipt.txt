@@ -1,0 +1,4 @@
+adapter=Apple M5 backend=Metal
+road-look 1440x900
+causeway 1440x900
+Rainline Asphalt RoadSpec: 15097 interior render-triangle probes; maximum render-to-support error 0.003305 m; 10 abutment pairs spanning 4 cm max step 0.000260 m; creek bed and bridge deck independently queryable

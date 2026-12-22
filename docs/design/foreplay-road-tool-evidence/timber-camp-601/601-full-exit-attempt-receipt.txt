@@ -1,0 +1,15 @@
+Mounted Timber Camp 601 full-exit attempt
+Result: the driver crossed the stock turnout and reached the authored alignment's stock mountain collider. Full exit was not accepted.
+
+Stock survey length: 176.67 m
+Garage start station: 3.00 m
+Maximum reached station: 103.6969 m
+Final station: 103.6944 m
+Loaded wheel contacts on fitted support: 36,793 of 36,793
+Loaded loose-gravel contacts: 4,487
+Peak speed: 4.80 m/s
+Suspension compression: -0.049 to 0.248 m
+Final engine health: 931.5 / 1,000
+Cumulative slip work: 1,593,369.267 J, including sustained slip during the blocked attempt
+
+Native collider inspection isolates SM_Boulder_05_Boulder_05_Low100, a stock mountain mesh. The exact loaded-map query and the isolated stock collider each rejected 21 tested 601 footprint offsets from -2.50 to +2.50 m at 105.0, 106.0 and 107.0 m. The actor and collider are preserved.

@@ -1,0 +1,1650 @@
+{
+  "coarse_fem": {
+    "dwell_ticks": [
+      300,
+      360
+    ],
+    "foreplay_capture_provenance": {
+      "actor_count": 1,
+      "asset_sha256": "37e331cbadbb019b0b31d4080ae79610e8ba91d0c9406ec29a6c4b62cd76deae",
+      "cage_points": 9,
+      "cells_per_axis": null,
+      "debug_assertions": false,
+      "software": "Foreplay portable Player",
+      "solver": "tetrahedral",
+      "tetrahedra": 12,
+      "version": "1.1.0"
+    },
+    "rim_error_p95_mm": 1.2023255785035383,
+    "rim_error_max_mm": 2.487421833227899
+  },
+  "coarse_foreplay": {
+    "actors": 1,
+    "asset_sha256": "37e331cbadbb019b0b31d4080ae79610e8ba91d0c9406ec29a6c4b62cd76deae",
+    "cage_points": 9,
+    "cells_per_axis": null,
+    "fixture_sha256": "b4956b9bc6dc33169cea4ff0345ff5a258a14e69c7f45cefa117910ab9c13c05",
+    "tetrahedra": 12,
+    "timed_ticks_per_variant": 480,
+    "timings": {
+      "spring": {
+        "advance": {
+          "p50_ms": 0.001959,
+          "p95_ms": 0.002166
+        },
+        "all_actor_counters": {
+          "displacement_rollbacks": 0,
+          "failed_ticks": 0,
+          "inversion_rollbacks": 0,
+          "unsatisfied_contact_ticks": 0
+        },
+        "draw": {
+          "p50_ms": 0.005334,
+          "p95_ms": 0.005625000000000001
+        },
+        "garment_driver_error_max_m": 5.9604645e-08,
+        "geometry": {
+          "contact_penetration_max_mm": 23.99999648332596,
+          "contact_penetration_p99_mm": 23.99999648332596,
+          "inverted_tet_samples": 0,
+          "max_tet_volume_error_p95_percent": 0.6913434853284883,
+          "minimum_tet_volume_ratio": 0.9906703833472577,
+          "pin_error_max_mm": 4.4703484e-05,
+          "volume_drift_max_percent": 1.2417633810102302e-05,
+          "volume_drift_p95_percent": 4.139211262632614e-06
+        },
+        "max_clearance_violation_m": 0.0
+      },
+      "tetrahedral": {
+        "advance": {
+          "p50_ms": 0.006084,
+          "p95_ms": 0.006542
+        },
+        "all_actor_counters": {
+          "displacement_rollbacks": 0,
+          "failed_ticks": 0,
+          "inversion_rollbacks": 0,
+          "unsatisfied_contact_ticks": 0
+        },
+        "draw": {
+          "p50_ms": 0.002875,
+          "p95_ms": 0.0029579999999999997
+        },
+        "garment_driver_error_max_m": 5.9604645e-08,
+        "geometry": {
+          "contact_penetration_max_mm": 0.0,
+          "contact_penetration_p99_mm": 0.0,
+          "inverted_tet_samples": 0,
+          "max_tet_volume_error_p95_percent": 10.325295240110943,
+          "minimum_tet_volume_ratio": 0.892492404251977,
+          "pin_error_max_mm": 4.4703484e-05,
+          "volume_drift_max_percent": 3.3869790363004304,
+          "volume_drift_p95_percent": 3.306800349836936
+        },
+        "max_clearance_violation_m": 0.0
+      }
+    },
+    "tissue_config": {
+      "contact_local_volume_compliance": 1e-08,
+      "damping_per_second": 24.0,
+      "density_kg_m3": 1000.0,
+      "edge_compliance": 0.002,
+      "elastic_material": {
+        "bulk_pa": 100000.0,
+        "shear_pa": 1000.0
+      },
+      "iterations": 4,
+      "max_displacement_m": 0.07,
+      "substeps": 1,
+      "volume_compliance": 1e-15
+    }
+  },
+  "garments": {
+    "fitted_squat": {
+      "clip": {
+        "String": "Planted squat"
+      },
+      "modes": {
+        "auto": {
+          "active_contact_ticks": 296,
+          "advance_cpu_p95_ms": 0.460208,
+          "draw_cpu_p95_ms": 7.01775,
+          "final_cages": [
+            {
+              "cage_points": 25,
+              "displacement_rollbacks": 0,
+              "failed_ticks": 0,
+              "garment": {
+                "active_contacts": 0,
+                "max_garment_displacement_m": 8.948009e-05,
+                "max_pin_error_m": 0.0,
+                "minimum_gap_m": 0.0068055205,
+                "normal_impulse_n_s": 0.0
+              },
+              "inversion_rollbacks": 0,
+              "max_clearance_violation_m": 0.0,
+              "max_relative_volume_error": 3.695488e-06,
+              "minimum_volume_ratio": 0.99999744,
+              "region": "glute_left",
+              "tetrahedra": 31,
+              "unsatisfied_contact_ticks": 0
+            }
+          ],
+          "max_active_contacts": 23,
+          "max_garment_motion_mm": 10.1259575,
+          "max_garment_pin_error_mm": 0.0,
+          "max_material_alias_gap_mm": 0.0,
+          "max_sampled_rendered_penetration_mm": 0.0,
+          "min_sampled_rendered_gap_mm": 5.1488233,
+          "p01_sampled_rendered_gap_mm": 5.26919,
+          "p99_sampled_rendered_penetration_mm": 0.0,
+          "peak_normal_impulse_ns": 0.0036245056,
+          "rendered_body_vertex_projection_samples": 7483,
+          "worst_solver_probe_gap_mm": 6.4645834
+        },
+        "spring": {
+          "active_contact_ticks": 0,
+          "advance_cpu_p95_ms": 0.087334,
+          "draw_cpu_p95_ms": 8.816667,
+          "final_cages": [],
+          "max_active_contacts": 0,
+          "max_garment_motion_mm": 0.0,
+          "max_garment_pin_error_mm": 0.0,
+          "max_material_alias_gap_mm": 0.0,
+          "max_sampled_rendered_penetration_mm": 7.6400123,
+          "min_sampled_rendered_gap_mm": -7.6400123,
+          "p01_sampled_rendered_gap_mm": -4.799798,
+          "p99_sampled_rendered_penetration_mm": 4.96296,
+          "peak_normal_impulse_ns": 0.0,
+          "rendered_body_vertex_projection_samples": 7732,
+          "worst_solver_probe_gap_mm": null
+        }
+      },
+      "revision": 0,
+      "root_pulse": true,
+      "sample_hz": 120,
+      "source_sha256": "628c63d7a0af73948eb6152f683f78da7e0c69d012d04bd4e4943309f5605309",
+      "ticks": 330
+    },
+    "fitted_squeeze": {
+      "clip": {
+        "String": "Forearm flex"
+      },
+      "modes": {
+        "auto": {
+          "active_contact_ticks": 109,
+          "advance_cpu_p95_ms": 0.724291,
+          "draw_cpu_p95_ms": 8.6495,
+          "final_cages": [
+            {
+              "cage_points": 25,
+              "displacement_rollbacks": 0,
+              "failed_ticks": 0,
+              "garment": {
+                "active_contacts": 0,
+                "max_garment_displacement_m": 5.13764e-06,
+                "max_pin_error_m": 0.0,
+                "minimum_gap_m": 0.0066687837,
+                "normal_impulse_n_s": 0.0
+              },
+              "inversion_rollbacks": 0,
+              "max_clearance_violation_m": 0.0,
+              "max_relative_volume_error": 2.2053719e-06,
+              "minimum_volume_ratio": 0.9999978,
+              "region": "glute_left",
+              "tetrahedra": 31,
+              "unsatisfied_contact_ticks": 0
+            }
+          ],
+          "max_active_contacts": 4,
+          "max_garment_motion_mm": 4.644973,
+          "max_garment_pin_error_mm": 0.0,
+          "max_material_alias_gap_mm": 0.0,
+          "max_sampled_rendered_penetration_mm": 0.0,
+          "min_sampled_rendered_gap_mm": 6.37244,
+          "p01_sampled_rendered_gap_mm": 6.3724885,
+          "p99_sampled_rendered_penetration_mm": 0.0,
+          "peak_normal_impulse_ns": 2.4349874e-06,
+          "rendered_body_vertex_projection_samples": 8640,
+          "worst_solver_probe_gap_mm": 6.472976
+        },
+        "spring": {
+          "active_contact_ticks": 0,
+          "advance_cpu_p95_ms": 0.115499996,
+          "draw_cpu_p95_ms": 10.6665,
+          "final_cages": [],
+          "max_active_contacts": 0,
+          "max_garment_motion_mm": 0.0,
+          "max_garment_pin_error_mm": 0.0,
+          "max_material_alias_gap_mm": 0.0,
+          "max_sampled_rendered_penetration_mm": 0.0,
+          "min_sampled_rendered_gap_mm": 2.605494,
+          "p01_sampled_rendered_gap_mm": 2.7660558,
+          "p99_sampled_rendered_penetration_mm": 0.0,
+          "peak_normal_impulse_ns": 0.0,
+          "rendered_body_vertex_projection_samples": 8544,
+          "worst_solver_probe_gap_mm": null
+        }
+      },
+      "revision": 0,
+      "root_pulse": false,
+      "sample_hz": 120,
+      "source_sha256": "a79106512a49a1a744245a474c2b3f2493f5a48027824d122f00e5ab94245e10",
+      "ticks": 360
+    },
+    "loose_reach": {
+      "clip": {
+        "String": "Right reach"
+      },
+      "modes": {
+        "auto": {
+          "active_contact_ticks": 89,
+          "advance_cpu_p95_ms": 1.416417,
+          "draw_cpu_p95_ms": 13.143459,
+          "final_cages": [
+            {
+              "cage_points": 25,
+              "displacement_rollbacks": 0,
+              "failed_ticks": 0,
+              "garment": {
+                "active_contacts": 0,
+                "max_garment_displacement_m": 2.8036368e-07,
+                "max_pin_error_m": 0.0,
+                "minimum_gap_m": 0.015668843,
+                "normal_impulse_n_s": -0.0
+              },
+              "inversion_rollbacks": 0,
+              "max_clearance_violation_m": 0.0,
+              "max_relative_volume_error": 4.529953e-06,
+              "minimum_volume_ratio": 0.9999971,
+              "region": "glute_left",
+              "tetrahedra": 31,
+              "unsatisfied_contact_ticks": 0
+            }
+          ],
+          "max_active_contacts": 1,
+          "max_garment_motion_mm": 7.6660075,
+          "max_garment_pin_error_mm": 0.0,
+          "max_material_alias_gap_mm": 0.0,
+          "max_sampled_rendered_penetration_mm": 0.0,
+          "min_sampled_rendered_gap_mm": 7.872425,
+          "p01_sampled_rendered_gap_mm": 7.8728814,
+          "p99_sampled_rendered_penetration_mm": 0.0,
+          "peak_normal_impulse_ns": 1.3006745e-05,
+          "rendered_body_vertex_projection_samples": 8363,
+          "worst_solver_probe_gap_mm": 7.996613
+        },
+        "spring": {
+          "active_contact_ticks": 0,
+          "advance_cpu_p95_ms": 0.130375,
+          "draw_cpu_p95_ms": 10.609292,
+          "final_cages": [],
+          "max_active_contacts": 0,
+          "max_garment_motion_mm": 0.0,
+          "max_garment_pin_error_mm": 0.0,
+          "max_material_alias_gap_mm": 0.0,
+          "max_sampled_rendered_penetration_mm": 0.0,
+          "min_sampled_rendered_gap_mm": 5.6168594,
+          "p01_sampled_rendered_gap_mm": 5.669215,
+          "p99_sampled_rendered_penetration_mm": 0.0,
+          "peak_normal_impulse_ns": 0.0,
+          "rendered_body_vertex_projection_samples": 7980,
+          "worst_solver_probe_gap_mm": null
+        }
+      },
+      "revision": 0,
+      "root_pulse": false,
+      "sample_hz": 120,
+      "source_sha256": "d507d28564df12fc4170ec4ca10fb5ae803f95ab0d6801f4def276fe47031944",
+      "ticks": 360
+    },
+    "refitted_wrap_squat": {
+      "clip": {
+        "String": "Planted squat"
+      },
+      "modes": {
+        "auto": {
+          "active_contact_ticks": 185,
+          "advance_cpu_p95_ms": 1.201625,
+          "draw_cpu_p95_ms": 13.20675,
+          "final_cages": [
+            {
+              "cage_points": 25,
+              "displacement_rollbacks": 0,
+              "failed_ticks": 0,
+              "garment": {
+                "active_contacts": 0,
+                "max_garment_displacement_m": 5.397944e-07,
+                "max_pin_error_m": 0.0,
+                "minimum_gap_m": 0.016017424,
+                "normal_impulse_n_s": -0.0
+              },
+              "inversion_rollbacks": 0,
+              "max_clearance_violation_m": 0.0,
+              "max_relative_volume_error": 2.2649765e-06,
+              "minimum_volume_ratio": 0.99999815,
+              "region": "glute_left",
+              "tetrahedra": 31,
+              "unsatisfied_contact_ticks": 0
+            }
+          ],
+          "max_active_contacts": 2,
+          "max_garment_motion_mm": 11.698843,
+          "max_garment_pin_error_mm": 0.0,
+          "max_material_alias_gap_mm": 0.0,
+          "max_sampled_rendered_penetration_mm": 0.0,
+          "min_sampled_rendered_gap_mm": 7.832952,
+          "p01_sampled_rendered_gap_mm": 7.870545,
+          "p99_sampled_rendered_penetration_mm": 0.0,
+          "peak_normal_impulse_ns": 0.0005450795,
+          "rendered_body_vertex_projection_samples": 8327,
+          "worst_solver_probe_gap_mm": 7.956516
+        },
+        "spring": {
+          "active_contact_ticks": 0,
+          "advance_cpu_p95_ms": 0.174333,
+          "draw_cpu_p95_ms": 21.811333,
+          "final_cages": [],
+          "max_active_contacts": 0,
+          "max_garment_motion_mm": 0.0,
+          "max_garment_pin_error_mm": 0.0,
+          "max_material_alias_gap_mm": 0.0,
+          "max_sampled_rendered_penetration_mm": 0.6226542,
+          "min_sampled_rendered_gap_mm": -0.6226542,
+          "p01_sampled_rendered_gap_mm": 0.64598787,
+          "p99_sampled_rendered_penetration_mm": 0.0,
+          "peak_normal_impulse_ns": 0.0,
+          "rendered_body_vertex_projection_samples": 8146,
+          "worst_solver_probe_gap_mm": null
+        }
+      },
+      "revision": 0,
+      "root_pulse": false,
+      "sample_hz": 120,
+      "source_sha256": "778164e55d81348826634acbdbc9c28a17ebae651da2d54d0b08ecd062d237f9",
+      "ticks": 360
+    }
+  },
+  "loose_reach_full_garment_fit": {
+    "contact_patch": [
+      {
+        "clip": "Right reach",
+        "poses": 121,
+        "visible_body_samples": 2904,
+        "minimum_visible_clearance_m": 0.016046867287809796,
+        "p01_visible_clearance_m": 0.016046867287809796,
+        "p99_visible_penetration_m": 0.0,
+        "visible_penetrating_samples": 0,
+        "rigid_cage_samples": 6655,
+        "minimum_undeformed_cage_clearance_m": 0.016046867287809796,
+        "undeformed_cage_samples_inside_authored_margin": 0,
+        "maximum_skin_material_alias_error_m": 0.0
+      }
+    ],
+    "whole_garment": [
+      {
+        "clip": "Right reach",
+        "poses": 121,
+        "source_garment_vertices": 912,
+        "minimum_signed_body_gap_m": 0.0002733911642280873,
+        "samples_over_half_mm_inside": 0
+      }
+    ]
+  },
+  "loose_squat_full_garment_fit": {
+    "Right reach": {
+      "poses": 121,
+      "minimum_clearance_m": 0.0002733911642280873,
+      "penetrating_samples_over_half_mm": 0,
+      "poses_with_penetration": 0
+    },
+    "Planted squat": {
+      "poses": 121,
+      "minimum_clearance_m": -0.04352392876171507,
+      "penetrating_samples_over_half_mm": 6038,
+      "poses_with_penetration": 111
+    }
+  },
+  "dense_foreplay": {
+    "grid4-1": {
+      "actors": 1,
+      "asset_sha256": "9013248eb9b473143584c542f29a4caed3f32d561be0c221492431d394bbd256",
+      "cage_points": 125,
+      "cells_per_axis": 4,
+      "fixture_sha256": "b4956b9bc6dc33169cea4ff0345ff5a258a14e69c7f45cefa117910ab9c13c05",
+      "tetrahedra": 384,
+      "timed_ticks_per_variant": 480,
+      "timings": {
+        "spring": {
+          "advance": {
+            "p50_ms": 0.00125,
+            "p95_ms": 0.002125
+          },
+          "all_actor_counters": {
+            "displacement_rollbacks": 0,
+            "failed_ticks": 0,
+            "inversion_rollbacks": 0,
+            "unsatisfied_contact_ticks": 0
+          },
+          "close_up_actors": 0,
+          "combined_cpu": {
+            "p50_ms": 0.019958000000000004,
+            "p95_ms": 0.037125000000000005
+          },
+          "draw": {
+            "p50_ms": 0.018708000000000002,
+            "p95_ms": 0.035083
+          },
+          "garment_driver_error_max_m": 5.9604645e-08,
+          "geometry": {
+            "contact_penetration_max_mm": 23.99999648332596,
+            "contact_penetration_p99_mm": 23.99999648332596,
+            "inverted_tet_samples": 0,
+            "max_tet_volume_error_p95_percent": 3.932250546290206e-05,
+            "minimum_tet_volume_ratio": 0.9999993584222839,
+            "pin_error_max_mm": 4.4703484e-05,
+            "volume_drift_max_percent": 1.2417633543648776e-05,
+            "volume_drift_p95_percent": 4.1392117844374354e-06
+          },
+          "geometry_actors": 1,
+          "max_clearance_violation_m": 0.0,
+          "spring_actors": 1
+        },
+        "tetrahedral": {
+          "advance": {
+            "p50_ms": 0.167708,
+            "p95_ms": 0.356083
+          },
+          "all_actor_counters": {
+            "displacement_rollbacks": 0,
+            "failed_ticks": 0,
+            "inversion_rollbacks": 0,
+            "unsatisfied_contact_ticks": 0
+          },
+          "close_up_actors": 1,
+          "combined_cpu": {
+            "p50_ms": 0.18816699999999997,
+            "p95_ms": 0.397458
+          },
+          "draw": {
+            "p50_ms": 0.020584,
+            "p95_ms": 0.044
+          },
+          "garment_driver_error_max_m": 5.9604645e-08,
+          "geometry": {
+            "contact_penetration_max_mm": 0.0,
+            "contact_penetration_p99_mm": 0.0,
+            "inverted_tet_samples": 0,
+            "max_tet_volume_error_p95_percent": 7.915677058798809,
+            "minimum_tet_volume_ratio": 0.9189273125686889,
+            "pin_error_max_mm": 4.4703484e-05,
+            "volume_drift_max_percent": 0.9271516963499926,
+            "volume_drift_p95_percent": 0.9248788085794657
+          },
+          "geometry_actors": 1,
+          "max_clearance_violation_m": 0.0,
+          "spring_actors": 0
+        }
+      },
+      "tissue_config": {
+        "contact_local_volume_compliance": 1e-08,
+        "damping_per_second": 24.0,
+        "density_kg_m3": 1000.0,
+        "edge_compliance": 0.002,
+        "elastic_material": {
+          "bulk_pa": 100000.0,
+          "shear_pa": 1000.0
+        },
+        "iterations": 4,
+        "max_displacement_m": 0.07,
+        "substeps": 1,
+        "volume_compliance": 1e-15
+      }
+    },
+    "grid6-1": {
+      "actors": 1,
+      "asset_sha256": "d0814bb1602eec13a909e12804869761a23af4564267150d53289f77020e7573",
+      "cage_points": 343,
+      "cells_per_axis": 6,
+      "fixture_sha256": "b4956b9bc6dc33169cea4ff0345ff5a258a14e69c7f45cefa117910ab9c13c05",
+      "tetrahedra": 1296,
+      "timed_ticks_per_variant": 480,
+      "timings": {
+        "spring": {
+          "advance": {
+            "p50_ms": 0.00125,
+            "p95_ms": 0.002042
+          },
+          "all_actor_counters": {
+            "displacement_rollbacks": 0,
+            "failed_ticks": 0,
+            "inversion_rollbacks": 0,
+            "unsatisfied_contact_ticks": 0
+          },
+          "close_up_actors": 0,
+          "combined_cpu": {
+            "p50_ms": 0.04275,
+            "p95_ms": 0.064042
+          },
+          "draw": {
+            "p50_ms": 0.0415,
+            "p95_ms": 0.06166700000000001
+          },
+          "garment_driver_error_max_m": 5.9604645e-08,
+          "geometry": {
+            "contact_penetration_max_mm": 23.99999648332596,
+            "contact_penetration_p99_mm": 23.99999648332596,
+            "inverted_tet_samples": 0,
+            "max_tet_volume_error_p95_percent": 4.346172114422231e-05,
+            "minimum_tet_volume_ratio": 0.9999992549420622,
+            "pin_error_max_mm": 4.4703484e-05,
+            "volume_drift_max_percent": 1.2417633588057697e-05,
+            "volume_drift_p95_percent": 4.139211506881679e-06
+          },
+          "geometry_actors": 1,
+          "max_clearance_violation_m": 0.0,
+          "spring_actors": 1
+        },
+        "tetrahedral": {
+          "advance": {
+            "p50_ms": 0.562667,
+            "p95_ms": 1.264375
+          },
+          "all_actor_counters": {
+            "displacement_rollbacks": 0,
+            "failed_ticks": 0,
+            "inversion_rollbacks": 0,
+            "unsatisfied_contact_ticks": 0
+          },
+          "close_up_actors": 1,
+          "combined_cpu": {
+            "p50_ms": 0.6132920000000001,
+            "p95_ms": 1.3585
+          },
+          "draw": {
+            "p50_ms": 0.044917,
+            "p95_ms": 0.09804199999999999
+          },
+          "garment_driver_error_max_m": 5.9604645e-08,
+          "geometry": {
+            "contact_penetration_max_mm": 0.0,
+            "contact_penetration_p99_mm": 0.0,
+            "inverted_tet_samples": 0,
+            "max_tet_volume_error_p95_percent": 6.76006093830005,
+            "minimum_tet_volume_ratio": 0.870198066631096,
+            "pin_error_max_mm": 4.4703484e-05,
+            "volume_drift_max_percent": 0.9348682869660063,
+            "volume_drift_p95_percent": 0.6619695761959754
+          },
+          "geometry_actors": 1,
+          "max_clearance_violation_m": 0.0,
+          "spring_actors": 0
+        }
+      },
+      "tissue_config": {
+        "contact_local_volume_compliance": 1e-08,
+        "damping_per_second": 24.0,
+        "density_kg_m3": 1000.0,
+        "edge_compliance": 0.002,
+        "elastic_material": {
+          "bulk_pa": 100000.0,
+          "shear_pa": 1000.0
+        },
+        "iterations": 4,
+        "max_displacement_m": 0.07,
+        "substeps": 1,
+        "volume_compliance": 1e-15
+      }
+    },
+    "grid6-16": {
+      "actors": 16,
+      "asset_sha256": "d0814bb1602eec13a909e12804869761a23af4564267150d53289f77020e7573",
+      "cage_points": 343,
+      "cells_per_axis": 6,
+      "fixture_sha256": "b4956b9bc6dc33169cea4ff0345ff5a258a14e69c7f45cefa117910ab9c13c05",
+      "tetrahedra": 1296,
+      "timed_ticks_per_variant": 480,
+      "timings": {
+        "spring": {
+          "advance": {
+            "p50_ms": 0.021124999999999998,
+            "p95_ms": 0.050917000000000004
+          },
+          "all_actor_counters": {
+            "displacement_rollbacks": 0,
+            "failed_ticks": 0,
+            "inversion_rollbacks": 0,
+            "unsatisfied_contact_ticks": 0
+          },
+          "close_up_actors": 0,
+          "combined_cpu": {
+            "p50_ms": 0.8815,
+            "p95_ms": 1.3135
+          },
+          "draw": {
+            "p50_ms": 0.858208,
+            "p95_ms": 1.290166
+          },
+          "garment_driver_error_max_m": 5.9604645e-08,
+          "geometry": {
+            "contact_penetration_max_mm": 23.99999648332596,
+            "contact_penetration_p99_mm": 23.99999648332596,
+            "inverted_tet_samples": 0,
+            "max_tet_volume_error_p95_percent": 4.346172114422231e-05,
+            "minimum_tet_volume_ratio": 0.9999992549420622,
+            "pin_error_max_mm": 4.4703484e-05,
+            "volume_drift_max_percent": 1.2417633588057697e-05,
+            "volume_drift_p95_percent": 4.139211506881679e-06
+          },
+          "geometry_actors": 16,
+          "max_clearance_violation_m": 0.0,
+          "spring_actors": 16
+        },
+        "tetrahedral": {
+          "advance": {
+            "p50_ms": 12.102,
+            "p95_ms": 19.714125
+          },
+          "all_actor_counters": {
+            "displacement_rollbacks": 0,
+            "failed_ticks": 0,
+            "inversion_rollbacks": 0,
+            "unsatisfied_contact_ticks": 0
+          },
+          "close_up_actors": 16,
+          "combined_cpu": {
+            "p50_ms": 13.164375999999999,
+            "p95_ms": 21.282334
+          },
+          "draw": {
+            "p50_ms": 1.037917,
+            "p95_ms": 1.8015830000000002
+          },
+          "garment_driver_error_max_m": 5.9604645e-08,
+          "geometry": {
+            "contact_penetration_max_mm": 0.0,
+            "contact_penetration_p99_mm": 0.0,
+            "inverted_tet_samples": 0,
+            "max_tet_volume_error_p95_percent": 6.76006093830005,
+            "minimum_tet_volume_ratio": 0.870198066631096,
+            "pin_error_max_mm": 4.4703484e-05,
+            "volume_drift_max_percent": 0.9348682869660063,
+            "volume_drift_p95_percent": 0.6619695761959754
+          },
+          "geometry_actors": 16,
+          "max_clearance_violation_m": 0.0,
+          "spring_actors": 0
+        }
+      },
+      "tissue_config": {
+        "contact_local_volume_compliance": 1e-08,
+        "damping_per_second": 24.0,
+        "density_kg_m3": 1000.0,
+        "edge_compliance": 0.002,
+        "elastic_material": {
+          "bulk_pa": 100000.0,
+          "shear_pa": 1000.0
+        },
+        "iterations": 4,
+        "max_displacement_m": 0.07,
+        "substeps": 1,
+        "volume_compliance": 1e-15
+      }
+    },
+    "grid6-64": {
+      "actors": 64,
+      "asset_sha256": "d0814bb1602eec13a909e12804869761a23af4564267150d53289f77020e7573",
+      "cage_points": 343,
+      "cells_per_axis": 6,
+      "fixture_sha256": "b4956b9bc6dc33169cea4ff0345ff5a258a14e69c7f45cefa117910ab9c13c05",
+      "tetrahedra": 1296,
+      "timed_ticks_per_variant": 480,
+      "timings": {
+        "spring": {
+          "advance": {
+            "p50_ms": 0.14825,
+            "p95_ms": 0.354791
+          },
+          "all_actor_counters": {
+            "displacement_rollbacks": 0,
+            "failed_ticks": 0,
+            "inversion_rollbacks": 0,
+            "unsatisfied_contact_ticks": 0
+          },
+          "close_up_actors": 0,
+          "combined_cpu": {
+            "p50_ms": 4.933626,
+            "p95_ms": 8.787041
+          },
+          "draw": {
+            "p50_ms": 4.762542,
+            "p95_ms": 8.595375
+          },
+          "garment_driver_error_max_m": 5.9604645e-08,
+          "geometry": {
+            "contact_penetration_max_mm": 23.99999648332596,
+            "contact_penetration_p99_mm": 23.99999648332596,
+            "inverted_tet_samples": 0,
+            "max_tet_volume_error_p95_percent": 4.346172114422231e-05,
+            "minimum_tet_volume_ratio": 0.9999992549420622,
+            "pin_error_max_mm": 4.4703484e-05,
+            "volume_drift_max_percent": 1.2417633588057697e-05,
+            "volume_drift_p95_percent": 4.139211506881679e-06
+          },
+          "geometry_actors": 64,
+          "max_clearance_violation_m": 0.0,
+          "spring_actors": 64
+        },
+        "tetrahedral": {
+          "advance": {
+            "p50_ms": 57.250334,
+            "p95_ms": 115.41591700000001
+          },
+          "all_actor_counters": {
+            "displacement_rollbacks": 0,
+            "failed_ticks": 0,
+            "inversion_rollbacks": 0,
+            "unsatisfied_contact_ticks": 0
+          },
+          "close_up_actors": 64,
+          "combined_cpu": {
+            "p50_ms": 62.368792,
+            "p95_ms": 127.746792
+          },
+          "draw": {
+            "p50_ms": 5.318708999999999,
+            "p95_ms": 11.382
+          },
+          "garment_driver_error_max_m": 5.9604645e-08,
+          "geometry": {
+            "contact_penetration_max_mm": 0.0,
+            "contact_penetration_p99_mm": 0.0,
+            "inverted_tet_samples": 0,
+            "max_tet_volume_error_p95_percent": 6.76006093830005,
+            "minimum_tet_volume_ratio": 0.870198066631096,
+            "pin_error_max_mm": 4.4703484e-05,
+            "volume_drift_max_percent": 0.9348682869660063,
+            "volume_drift_p95_percent": 0.6619695761959754
+          },
+          "geometry_actors": 64,
+          "max_clearance_violation_m": 0.0,
+          "spring_actors": 0
+        }
+      },
+      "tissue_config": {
+        "contact_local_volume_compliance": 1e-08,
+        "damping_per_second": 24.0,
+        "density_kg_m3": 1000.0,
+        "edge_compliance": 0.002,
+        "elastic_material": {
+          "bulk_pa": 100000.0,
+          "shear_pa": 1000.0
+        },
+        "iterations": 4,
+        "max_displacement_m": 0.07,
+        "substeps": 1,
+        "volume_compliance": 1e-15
+      }
+    },
+    "grid6-detail-1": {
+      "actors": 1,
+      "asset_sha256": "b4abac7beeb2f1329afe29fe96810526f86ac9e758662d9ed17cb0985ebf06c7",
+      "cage_points": 343,
+      "cells_per_axis": 6,
+      "fixture_sha256": "b4956b9bc6dc33169cea4ff0345ff5a258a14e69c7f45cefa117910ab9c13c05",
+      "tetrahedra": 1296,
+      "timed_ticks_per_variant": 480,
+      "timings": {
+        "spring": {
+          "advance": {
+            "p50_ms": 0.002042,
+            "p95_ms": 0.003708
+          },
+          "all_actor_counters": {
+            "displacement_rollbacks": 0,
+            "failed_ticks": 0,
+            "inversion_rollbacks": 0,
+            "unsatisfied_contact_ticks": 0
+          },
+          "close_up_actors": 0,
+          "combined_cpu": {
+            "p50_ms": 0.079208,
+            "p95_ms": 0.089291
+          },
+          "draw": {
+            "p50_ms": 0.077,
+            "p95_ms": 0.084209
+          },
+          "garment_driver_error_max_m": 5.9604645e-08,
+          "geometry": {
+            "contact_penetration_max_mm": 23.99999648332596,
+            "contact_penetration_p99_mm": 23.99999648332596,
+            "inverted_tet_samples": 0,
+            "max_tet_volume_error_p95_percent": 4.346172114422231e-05,
+            "minimum_tet_volume_ratio": 0.9999992549420622,
+            "pin_error_max_mm": 4.4703484e-05,
+            "volume_drift_max_percent": 1.2417633588057697e-05,
+            "volume_drift_p95_percent": 4.139211506881679e-06
+          },
+          "geometry_actors": 1,
+          "max_clearance_violation_m": 0.0,
+          "spring_actors": 1
+        },
+        "tetrahedral": {
+          "advance": {
+            "p50_ms": 2.393583,
+            "p95_ms": 4.380667000000001
+          },
+          "all_actor_counters": {
+            "displacement_rollbacks": 0,
+            "failed_ticks": 0,
+            "inversion_rollbacks": 0,
+            "unsatisfied_contact_ticks": 0
+          },
+          "close_up_actors": 1,
+          "combined_cpu": {
+            "p50_ms": 2.4564999999999997,
+            "p95_ms": 4.530167
+          },
+          "draw": {
+            "p50_ms": 0.05466699999999999,
+            "p95_ms": 0.109667
+          },
+          "garment_driver_error_max_m": 5.9604645e-08,
+          "geometry": {
+            "contact_penetration_max_mm": 0.0,
+            "contact_penetration_p99_mm": 0.0,
+            "inverted_tet_samples": 0,
+            "max_tet_volume_error_p95_percent": 6.481669988073513,
+            "minimum_tet_volume_ratio": 0.9347930759517789,
+            "pin_error_max_mm": 4.4703484e-05,
+            "volume_drift_max_percent": 0.6465471150324364,
+            "volume_drift_p95_percent": 0.6433747506956577
+          },
+          "geometry_actors": 1,
+          "max_clearance_violation_m": 0.0,
+          "spring_actors": 0
+        }
+      },
+      "tissue_config": {
+        "contact_local_volume_compliance": 1e-08,
+        "damping_per_second": 24.0,
+        "density_kg_m3": 1000.0,
+        "edge_compliance": 0.002,
+        "elastic_material": {
+          "bulk_pa": 100000.0,
+          "shear_pa": 1000.0
+        },
+        "iterations": 8,
+        "max_displacement_m": 0.07,
+        "substeps": 2,
+        "volume_compliance": 1e-15
+      }
+    },
+    "grid6-detail-mixed": {
+      "actors": 64,
+      "asset_sha256": "b4abac7beeb2f1329afe29fe96810526f86ac9e758662d9ed17cb0985ebf06c7",
+      "cage_points": 343,
+      "cells_per_axis": 6,
+      "fixture_sha256": "b4956b9bc6dc33169cea4ff0345ff5a258a14e69c7f45cefa117910ab9c13c05",
+      "tetrahedra": 1296,
+      "timed_ticks_per_variant": 480,
+      "timings": {
+        "mixed": {
+          "advance": {
+            "p50_ms": 11.073583999999999,
+            "p95_ms": 17.482917
+          },
+          "all_actor_counters": {
+            "displacement_rollbacks": 0,
+            "failed_ticks": 0,
+            "inversion_rollbacks": 0,
+            "unsatisfied_contact_ticks": 0
+          },
+          "close_up_actors": 4,
+          "combined_cpu": {
+            "p50_ms": 14.885124999999999,
+            "p95_ms": 22.493583
+          },
+          "draw": {
+            "p50_ms": 3.714,
+            "p95_ms": 5.7936250000000005
+          },
+          "garment_driver_error_max_m": 5.9604645e-08,
+          "geometry": {
+            "contact_penetration_max_mm": 0.0,
+            "contact_penetration_p99_mm": 0.0,
+            "inverted_tet_samples": 0,
+            "max_tet_volume_error_p95_percent": 6.481669988073513,
+            "minimum_tet_volume_ratio": 0.9347930759517789,
+            "pin_error_max_mm": 4.4703484e-05,
+            "volume_drift_max_percent": 0.6465471150324364,
+            "volume_drift_p95_percent": 0.6433747506956577
+          },
+          "geometry_actors": 4,
+          "max_clearance_violation_m": 0.0,
+          "spring_actors": 60
+        }
+      },
+      "tissue_config": {
+        "contact_local_volume_compliance": 1e-08,
+        "damping_per_second": 24.0,
+        "density_kg_m3": 1000.0,
+        "edge_compliance": 0.002,
+        "elastic_material": {
+          "bulk_pa": 100000.0,
+          "shear_pa": 1000.0
+        },
+        "iterations": 8,
+        "max_displacement_m": 0.07,
+        "substeps": 2,
+        "volume_compliance": 1e-15
+      }
+    },
+    "grid6-mixed": {
+      "actors": 64,
+      "asset_sha256": "d0814bb1602eec13a909e12804869761a23af4564267150d53289f77020e7573",
+      "cage_points": 343,
+      "cells_per_axis": 6,
+      "fixture_sha256": "b4956b9bc6dc33169cea4ff0345ff5a258a14e69c7f45cefa117910ab9c13c05",
+      "tetrahedra": 1296,
+      "timed_ticks_per_variant": 480,
+      "timings": {
+        "mixed": {
+          "advance": {
+            "p50_ms": 3.064292,
+            "p95_ms": 5.39675
+          },
+          "all_actor_counters": {
+            "displacement_rollbacks": 0,
+            "failed_ticks": 0,
+            "inversion_rollbacks": 0,
+            "unsatisfied_contact_ticks": 0
+          },
+          "close_up_actors": 4,
+          "combined_cpu": {
+            "p50_ms": 7.086083,
+            "p95_ms": 11.243792
+          },
+          "draw": {
+            "p50_ms": 3.973291,
+            "p95_ms": 6.497541
+          },
+          "garment_driver_error_max_m": 5.9604645e-08,
+          "geometry": {
+            "contact_penetration_max_mm": 0.0,
+            "contact_penetration_p99_mm": 0.0,
+            "inverted_tet_samples": 0,
+            "max_tet_volume_error_p95_percent": 6.76006093830005,
+            "minimum_tet_volume_ratio": 0.870198066631096,
+            "pin_error_max_mm": 4.4703484e-05,
+            "volume_drift_max_percent": 0.9348682869660063,
+            "volume_drift_p95_percent": 0.6619695761959754
+          },
+          "geometry_actors": 4,
+          "max_clearance_violation_m": 0.0,
+          "spring_actors": 60
+        }
+      },
+      "tissue_config": {
+        "contact_local_volume_compliance": 1e-08,
+        "damping_per_second": 24.0,
+        "density_kg_m3": 1000.0,
+        "edge_compliance": 0.002,
+        "elastic_material": {
+          "bulk_pa": 100000.0,
+          "shear_pa": 1000.0
+        },
+        "iterations": 4,
+        "max_displacement_m": 0.07,
+        "substeps": 1,
+        "volume_compliance": 1e-15
+      }
+    },
+    "grid6-mixed-repeat": {
+      "actors": 64,
+      "asset_sha256": "d0814bb1602eec13a909e12804869761a23af4564267150d53289f77020e7573",
+      "cage_points": 343,
+      "cells_per_axis": 6,
+      "fixture_sha256": "b4956b9bc6dc33169cea4ff0345ff5a258a14e69c7f45cefa117910ab9c13c05",
+      "tetrahedra": 1296,
+      "timed_ticks_per_variant": 480,
+      "timings": {
+        "mixed": {
+          "advance": {
+            "p50_ms": 3.179,
+            "p95_ms": 5.487666000000001
+          },
+          "all_actor_counters": {
+            "displacement_rollbacks": 0,
+            "failed_ticks": 0,
+            "inversion_rollbacks": 0,
+            "unsatisfied_contact_ticks": 0
+          },
+          "close_up_actors": 4,
+          "combined_cpu": {
+            "p50_ms": 7.196667,
+            "p95_ms": 10.76375
+          },
+          "draw": {
+            "p50_ms": 3.9411669999999996,
+            "p95_ms": 5.983792
+          },
+          "garment_driver_error_max_m": 5.9604645e-08,
+          "geometry": {
+            "contact_penetration_max_mm": 0.0,
+            "contact_penetration_p99_mm": 0.0,
+            "inverted_tet_samples": 0,
+            "max_tet_volume_error_p95_percent": 6.76006093830005,
+            "minimum_tet_volume_ratio": 0.870198066631096,
+            "pin_error_max_mm": 4.4703484e-05,
+            "volume_drift_max_percent": 0.9348682869660063,
+            "volume_drift_p95_percent": 0.6619695761959754
+          },
+          "geometry_actors": 4,
+          "max_clearance_violation_m": 0.0,
+          "spring_actors": 60
+        }
+      },
+      "tissue_config": {
+        "contact_local_volume_compliance": 1e-08,
+        "damping_per_second": 24.0,
+        "density_kg_m3": 1000.0,
+        "edge_compliance": 0.002,
+        "elastic_material": {
+          "bulk_pa": 100000.0,
+          "shear_pa": 1000.0
+        },
+        "iterations": 4,
+        "max_displacement_m": 0.07,
+        "substeps": 1,
+        "volume_compliance": 1e-15
+      }
+    },
+    "grid6-spring64": {
+      "actors": 64,
+      "asset_sha256": "d0814bb1602eec13a909e12804869761a23af4564267150d53289f77020e7573",
+      "cage_points": 343,
+      "cells_per_axis": 6,
+      "fixture_sha256": "b4956b9bc6dc33169cea4ff0345ff5a258a14e69c7f45cefa117910ab9c13c05",
+      "tetrahedra": 1296,
+      "timed_ticks_per_variant": 480,
+      "timings": {
+        "mixed": {
+          "advance": {
+            "p50_ms": 0.1675,
+            "p95_ms": 0.343958
+          },
+          "all_actor_counters": {
+            "displacement_rollbacks": 0,
+            "failed_ticks": 0,
+            "inversion_rollbacks": 0,
+            "unsatisfied_contact_ticks": 0
+          },
+          "close_up_actors": 0,
+          "combined_cpu": {
+            "p50_ms": 5.068541,
+            "p95_ms": 9.881416
+          },
+          "draw": {
+            "p50_ms": 4.886333,
+            "p95_ms": 9.251291
+          },
+          "garment_driver_error_max_m": 5.9604645e-08,
+          "geometry": {
+            "contact_penetration_max_mm": 23.99999648332596,
+            "contact_penetration_p99_mm": 23.99999648332596,
+            "inverted_tet_samples": 0,
+            "max_tet_volume_error_p95_percent": 4.346172114422231e-05,
+            "minimum_tet_volume_ratio": 0.9999992549420622,
+            "pin_error_max_mm": 4.4703484e-05,
+            "volume_drift_max_percent": 1.2417633588057697e-05,
+            "volume_drift_p95_percent": 4.139211506881679e-06
+          },
+          "geometry_actors": 64,
+          "max_clearance_violation_m": 0.0,
+          "spring_actors": 64
+        }
+      },
+      "tissue_config": {
+        "contact_local_volume_compliance": 1e-08,
+        "damping_per_second": 24.0,
+        "density_kg_m3": 1000.0,
+        "edge_compliance": 0.002,
+        "elastic_material": {
+          "bulk_pa": 100000.0,
+          "shear_pa": 1000.0
+        },
+        "iterations": 4,
+        "max_displacement_m": 0.07,
+        "substeps": 1,
+        "volume_compliance": 1e-15
+      }
+    }
+  },
+  "dense_fem": {
+    "schema": "foreplay.persona.tissue-spatial-fem/1",
+    "fixture_sha256": "b4956b9bc6dc33169cea4ff0345ff5a258a14e69c7f45cefa117910ab9c13c05",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "shear_pa": 1000.0,
+    "bulk_pa": 100000.0,
+    "dwell_ticks": [
+      300,
+      360
+    ],
+    "surface_landmarks": "81 common rest points on the positive X cage surface",
+    "grids": [
+      {
+        "cells_per_axis": 4,
+        "points": 125,
+        "tetrahedra": 384,
+        "static": {
+          "plate_x_m": 0.096,
+          "continuation": [
+            {
+              "energy_j": 0.028595109573643775,
+              "iterations": 332,
+              "residual_n": 9.265423114510063e-06,
+              "minimum_tet_volume_ratio": 0.9825150687797019,
+              "total_volume_ratio": 0.9980813874387413
+            },
+            {
+              "energy_j": 0.12039243594815732,
+              "iterations": 352,
+              "residual_n": 9.2238239154524e-06,
+              "minimum_tet_volume_ratio": 0.9642178043157901,
+              "total_volume_ratio": 0.9959342352904806
+            },
+            {
+              "energy_j": 0.28588918994399853,
+              "iterations": 376,
+              "residual_n": 9.690260244887838e-06,
+              "minimum_tet_volume_ratio": 0.9437649409424108,
+              "total_volume_ratio": 0.9935286407636154
+            },
+            {
+              "energy_j": 0.5379071758163793,
+              "iterations": 421,
+              "residual_n": 7.01568632148486e-06,
+              "minimum_tet_volume_ratio": 0.9214272008854927,
+              "total_volume_ratio": 0.9908361467771605
+            }
+          ],
+          "tight_equilibrium": {
+            "energy_j": 0.5379071758139193,
+            "iterations": 53,
+            "residual_n": 1.9156933622754835e-06,
+            "minimum_tet_volume_ratio": 0.9214271624568612,
+            "total_volume_ratio": 0.9908361469698107
+          },
+          "optimizer_refinement": {
+            "p95_mm": 6.956697147987912e-05,
+            "max_mm": 0.00010679019053001684
+          },
+          "gradient_max_finite_difference_error_n": 1.168569685461307e-09
+        },
+        "foreplay": {
+          "fixture_sha256": "9f6f8d8fb907f5c4baf295305f4b633b780c5905a5d962780077222f2258f0c0",
+          "provenance": {
+            "contact_projections": 6248,
+            "contact_source_sha256": "cc128e76aa7205dce493a28487b45c6c527152e3439d395c54c7eea48a8892db",
+            "displacement_rollbacks": 0,
+            "frame_rotation_xyzw": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "frame_translation_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "indenter_outward_anchor_space": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "inversion_rollbacks": 0,
+            "rollback_ticks": [],
+            "software": "Foreplay Persona production tetrahedral XPBD and shared kinematic plane projector",
+            "solve_tick_p50_us": 322.125,
+            "solve_tick_p95_us": 1982.5,
+            "solver_config": {
+              "contact_local_volume_compliance": 1e-08,
+              "damping_per_second": 24.0,
+              "density_kg_m3": 1000.0,
+              "edge_compliance": 0.002,
+              "elastic_material": {
+                "bulk_pa": 100000.0,
+                "shear_pa": 1000.0
+              },
+              "iterations": 4,
+              "max_displacement_m": 0.07,
+              "substeps": 1,
+              "volume_compliance": 1e-15
+            },
+            "tetrahedral_source_sha256": "6b53fe34fd9a5697430b027e1ddbbd9ca4a67cc3056b75b9071d0a0c5d42acd7",
+            "world_pin_error_max_mm": 0.0
+          },
+          "dwell_surface_error": {
+            "p95_mm": 4.431148645655042,
+            "max_mm": 5.865400062507218
+          },
+          "last_dwell_surface_error": {
+            "p95_mm": 2.190153272785185,
+            "max_mm": 2.222816345042946
+          },
+          "last_dwell_energy_j": 0.5386070264210423,
+          "last_dwell_residual_n": 0.03167677133253663,
+          "last_dwell_minimum_tet_volume_ratio": 0.9210244333333332,
+          "max_dwell_penetration_mm": 0.0,
+          "min_path_tet_volume_ratio": 0.9189273000000001,
+          "max_path_penetration_mm": 0.0
+        }
+      },
+      {
+        "cells_per_axis": 6,
+        "points": 343,
+        "tetrahedra": 1296,
+        "static": {
+          "plate_x_m": 0.096,
+          "continuation": [
+            {
+              "energy_j": 0.023468021445749894,
+              "iterations": 450,
+              "residual_n": 9.52953354142565e-06,
+              "minimum_tet_volume_ratio": 0.9858367916261003,
+              "total_volume_ratio": 0.9986233507742217
+            },
+            {
+              "energy_j": 0.09844713625554218,
+              "iterations": 399,
+              "residual_n": 7.424666809737433e-06,
+              "minimum_tet_volume_ratio": 0.970637134905874,
+              "total_volume_ratio": 0.9971137205897691
+            },
+            {
+              "energy_j": 0.23302557620780795,
+              "iterations": 506,
+              "residual_n": 8.90796296119413e-06,
+              "minimum_tet_volume_ratio": 0.9538100601686382,
+              "total_volume_ratio": 0.9954468852436212
+            },
+            {
+              "energy_j": 0.43726742496869975,
+              "iterations": 546,
+              "residual_n": 9.3704530686467e-06,
+              "minimum_tet_volume_ratio": 0.9353073915418949,
+              "total_volume_ratio": 0.9935966733460949
+            }
+          ],
+          "tight_equilibrium": {
+            "energy_j": 0.43726742495487514,
+            "iterations": 86,
+            "residual_n": 1.8160736277340883e-06,
+            "minimum_tet_volume_ratio": 0.9353073988422996,
+            "total_volume_ratio": 0.9935966761757922
+          },
+          "optimizer_refinement": {
+            "p95_mm": 0.0001386332830362724,
+            "max_mm": 0.0002804912959816051
+          },
+          "gradient_max_finite_difference_error_n": 5.847070605469185e-10
+        },
+        "foreplay": {
+          "fixture_sha256": "978dc9e4f1b06cb0b493e917eb3aa391d3c446daec28ebf9d1643a43fa422835",
+          "provenance": {
+            "contact_projections": 12292,
+            "contact_source_sha256": "cc128e76aa7205dce493a28487b45c6c527152e3439d395c54c7eea48a8892db",
+            "displacement_rollbacks": 0,
+            "frame_rotation_xyzw": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "frame_translation_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "indenter_outward_anchor_space": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "inversion_rollbacks": 0,
+            "rollback_ticks": [],
+            "software": "Foreplay Persona production tetrahedral XPBD and shared kinematic plane projector",
+            "solve_tick_p50_us": 1116.9170000000001,
+            "solve_tick_p95_us": 9129.542,
+            "solver_config": {
+              "contact_local_volume_compliance": 1e-08,
+              "damping_per_second": 24.0,
+              "density_kg_m3": 1000.0,
+              "edge_compliance": 0.002,
+              "elastic_material": {
+                "bulk_pa": 100000.0,
+                "shear_pa": 1000.0
+              },
+              "iterations": 4,
+              "max_displacement_m": 0.07,
+              "substeps": 1,
+              "volume_compliance": 1e-15
+            },
+            "tetrahedral_source_sha256": "6b53fe34fd9a5697430b027e1ddbbd9ca4a67cc3056b75b9071d0a0c5d42acd7",
+            "world_pin_error_max_mm": 0.0
+          },
+          "dwell_surface_error": {
+            "p95_mm": 5.429323064361946,
+            "max_mm": 6.905163973608751
+          },
+          "last_dwell_surface_error": {
+            "p95_mm": 3.484705912841039,
+            "max_mm": 3.5186247188179696
+          },
+          "last_dwell_energy_j": 0.43871155888443125,
+          "last_dwell_residual_n": 0.017421046407614483,
+          "last_dwell_minimum_tet_volume_ratio": 0.9349074,
+          "max_dwell_penetration_mm": 0.0,
+          "min_path_tet_volume_ratio": 0.8701988343856554,
+          "max_path_penetration_mm": 0.0
+        },
+        "foreplay_candidates": {
+          "i12": {
+            "fixture_sha256": "978dc9e4f1b06cb0b493e917eb3aa391d3c446daec28ebf9d1643a43fa422835",
+            "provenance": {
+              "contact_projections": 13369,
+              "contact_source_sha256": "cc128e76aa7205dce493a28487b45c6c527152e3439d395c54c7eea48a8892db",
+              "displacement_rollbacks": 0,
+              "frame_rotation_xyzw": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "frame_translation_m": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "indenter_outward_anchor_space": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "inversion_rollbacks": 0,
+              "rollback_ticks": [],
+              "software": "Foreplay Persona production tetrahedral XPBD and shared kinematic plane projector",
+              "solve_tick_p50_us": 1752.542,
+              "solve_tick_p95_us": 4003.833,
+              "solver_config": {
+                "contact_local_volume_compliance": 1e-08,
+                "damping_per_second": 24.0,
+                "density_kg_m3": 1000.0,
+                "edge_compliance": 0.002,
+                "elastic_material": {
+                  "bulk_pa": 100000.0,
+                  "shear_pa": 1000.0
+                },
+                "iterations": 12,
+                "max_displacement_m": 0.07,
+                "substeps": 1,
+                "volume_compliance": 1e-15
+              },
+              "tetrahedral_source_sha256": "6b53fe34fd9a5697430b027e1ddbbd9ca4a67cc3056b75b9071d0a0c5d42acd7",
+              "world_pin_error_max_mm": 0.0
+            },
+            "dwell_surface_error": {
+              "p95_mm": 3.6041045607469067,
+              "max_mm": 4.776534959546832
+            },
+            "last_dwell_surface_error": {
+              "p95_mm": 1.8438490060657047,
+              "max_mm": 1.8590691780191395
+            },
+            "last_dwell_energy_j": 0.4377541343066603,
+            "last_dwell_residual_n": 0.00988353109946917,
+            "last_dwell_minimum_tet_volume_ratio": 0.9351047499999999,
+            "max_dwell_penetration_mm": 0.0,
+            "min_path_tet_volume_ratio": 0.9345257499999996,
+            "max_path_penetration_mm": 0.0
+          },
+          "s2i4": {
+            "fixture_sha256": "978dc9e4f1b06cb0b493e917eb3aa391d3c446daec28ebf9d1643a43fa422835",
+            "provenance": {
+              "contact_projections": 25842,
+              "contact_source_sha256": "cc128e76aa7205dce493a28487b45c6c527152e3439d395c54c7eea48a8892db",
+              "displacement_rollbacks": 0,
+              "frame_rotation_xyzw": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "frame_translation_m": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "indenter_outward_anchor_space": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "inversion_rollbacks": 0,
+              "rollback_ticks": [],
+              "software": "Foreplay Persona production tetrahedral XPBD and shared kinematic plane projector",
+              "solve_tick_p50_us": 1098.417,
+              "solve_tick_p95_us": 2671.125,
+              "solver_config": {
+                "contact_local_volume_compliance": 1e-08,
+                "damping_per_second": 24.0,
+                "density_kg_m3": 1000.0,
+                "edge_compliance": 0.002,
+                "elastic_material": {
+                  "bulk_pa": 100000.0,
+                  "shear_pa": 1000.0
+                },
+                "iterations": 4,
+                "max_displacement_m": 0.07,
+                "substeps": 2,
+                "volume_compliance": 1e-15
+              },
+              "tetrahedral_source_sha256": "6b53fe34fd9a5697430b027e1ddbbd9ca4a67cc3056b75b9071d0a0c5d42acd7",
+              "world_pin_error_max_mm": 0.0
+            },
+            "dwell_surface_error": {
+              "p95_mm": 3.0269935881955425,
+              "max_mm": 3.886681784342257
+            },
+            "last_dwell_surface_error": {
+              "p95_mm": 1.1763019470122558,
+              "max_mm": 1.1805626574438062
+            },
+            "last_dwell_energy_j": 0.4374888804069018,
+            "last_dwell_residual_n": 0.016162678311998566,
+            "last_dwell_minimum_tet_volume_ratio": 0.9351758499999999,
+            "max_dwell_penetration_mm": 0.0,
+            "min_path_tet_volume_ratio": 0.7492017043112548,
+            "max_path_penetration_mm": 0.0
+          },
+          "s2i8": {
+            "fixture_sha256": "978dc9e4f1b06cb0b493e917eb3aa391d3c446daec28ebf9d1643a43fa422835",
+            "provenance": {
+              "contact_projections": 27490,
+              "contact_source_sha256": "cc128e76aa7205dce493a28487b45c6c527152e3439d395c54c7eea48a8892db",
+              "displacement_rollbacks": 0,
+              "frame_rotation_xyzw": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "frame_translation_m": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "indenter_outward_anchor_space": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "inversion_rollbacks": 0,
+              "rollback_ticks": [],
+              "software": "Foreplay Persona production tetrahedral XPBD and shared kinematic plane projector",
+              "solve_tick_p50_us": 2292.5,
+              "solve_tick_p95_us": 5341.7919999999995,
+              "solver_config": {
+                "contact_local_volume_compliance": 1e-08,
+                "damping_per_second": 24.0,
+                "density_kg_m3": 1000.0,
+                "edge_compliance": 0.002,
+                "elastic_material": {
+                  "bulk_pa": 100000.0,
+                  "shear_pa": 1000.0
+                },
+                "iterations": 8,
+                "max_displacement_m": 0.07,
+                "substeps": 2,
+                "volume_compliance": 1e-15
+              },
+              "tetrahedral_source_sha256": "6b53fe34fd9a5697430b027e1ddbbd9ca4a67cc3056b75b9071d0a0c5d42acd7",
+              "world_pin_error_max_mm": 0.0
+            },
+            "dwell_surface_error": {
+              "p95_mm": 2.661228303915293,
+              "max_mm": 3.091239090894732
+            },
+            "last_dwell_surface_error": {
+              "p95_mm": 0.49871878556864396,
+              "max_mm": 0.5021397144237699
+            },
+            "last_dwell_energy_j": 0.4373405286880079,
+            "last_dwell_residual_n": 0.003099750500857937,
+            "last_dwell_minimum_tet_volume_ratio": 0.9352498,
+            "max_dwell_penetration_mm": 0.0,
+            "min_path_tet_volume_ratio": 0.9347883000000005,
+            "max_path_penetration_mm": 0.0
+          }
+        },
+        "surface_delta_from_previous_grid": {
+          "p95_mm": 3.714330380395686,
+          "max_mm": 3.935520334596412
+        }
+      },
+      {
+        "cells_per_axis": 8,
+        "points": 729,
+        "tetrahedra": 3072,
+        "static": {
+          "plate_x_m": 0.096,
+          "continuation": [
+            {
+              "energy_j": 0.02139283650541942,
+              "iterations": 468,
+              "residual_n": 5.890805574196474e-06,
+              "minimum_tet_volume_ratio": 0.9878911292840055,
+              "total_volume_ratio": 0.998843044650789
+            },
+            {
+              "energy_j": 0.08953885676691425,
+              "iterations": 492,
+              "residual_n": 9.235512302626335e-06,
+              "minimum_tet_volume_ratio": 0.9748010426841379,
+              "total_volume_ratio": 0.9975948903646961
+            },
+            {
+              "energy_j": 0.21146162179222808,
+              "iterations": 536,
+              "residual_n": 7.447964929727102e-06,
+              "minimum_tet_volume_ratio": 0.9603621102649175,
+              "total_volume_ratio": 0.9962372147972636
+            },
+            {
+              "energy_j": 0.39592528785344805,
+              "iterations": 672,
+              "residual_n": 8.523428230947094e-06,
+              "minimum_tet_volume_ratio": 0.9442055321926387,
+              "total_volume_ratio": 0.9947498605476723
+            }
+          ],
+          "tight_equilibrium": {
+            "energy_j": 0.39592528782060993,
+            "iterations": 69,
+            "residual_n": 1.8978411634915614e-06,
+            "minimum_tet_volume_ratio": 0.9442052184455644,
+            "total_volume_ratio": 0.9947498626504585
+          },
+          "optimizer_refinement": {
+            "p95_mm": 0.00015043359193778316,
+            "max_mm": 0.00047685676742339377
+          },
+          "gradient_max_finite_difference_error_n": 5.942686343018977e-10
+        },
+        "surface_delta_from_previous_grid": {
+          "p95_mm": 1.8715997046520902,
+          "max_mm": 1.9144762995714986
+        }
+      },
+      {
+        "cells_per_axis": 10,
+        "points": 1331,
+        "tetrahedra": 6000,
+        "static": {
+          "plate_x_m": 0.096,
+          "continuation": [
+            {
+              "energy_j": 0.020318777224794936,
+              "iterations": 548,
+              "residual_n": 8.162695641347132e-06,
+              "minimum_tet_volume_ratio": 0.9888534149495115,
+              "total_volume_ratio": 0.9989567301269807
+            },
+            {
+              "energy_j": 0.08492795558463656,
+              "iterations": 699,
+              "residual_n": 8.850766938756777e-06,
+              "minimum_tet_volume_ratio": 0.9774009051326867,
+              "total_volume_ratio": 0.9978440811862764
+            },
+            {
+              "energy_j": 0.20028637942809027,
+              "iterations": 750,
+              "residual_n": 8.955167966700388e-06,
+              "minimum_tet_volume_ratio": 0.9643785708563285,
+              "total_volume_ratio": 0.9966477433914249
+            },
+            {
+              "energy_j": 0.37444289948173914,
+              "iterations": 804,
+              "residual_n": 7.384232306069383e-06,
+              "minimum_tet_volume_ratio": 0.9498173352332673,
+              "total_volume_ratio": 0.9953519415463656
+            }
+          ],
+          "tight_equilibrium": {
+            "energy_j": 0.37444289941032793,
+            "iterations": 95,
+            "residual_n": 1.598963149835285e-06,
+            "minimum_tet_volume_ratio": 0.949817290250017,
+            "total_volume_ratio": 0.9953519303186457
+          },
+          "optimizer_refinement": {
+            "p95_mm": 0.00022299995485273476,
+            "max_mm": 0.0006605701498410073
+          },
+          "gradient_max_finite_difference_error_n": 5.745394030323703e-10
+        },
+        "surface_delta_from_previous_grid": {
+          "p95_mm": 1.1509755928167156,
+          "max_mm": 1.183971504783048
+        }
+      }
+    ]
+  },
+  "refitted_wrap_whole_fit_receipt": "20:06:43 | INFO: Data are loaded, start creating Blender stuff\n20:06:43 | INFO: Blender create Mesh node mesh\n20:06:44 | INFO: Blender create Mesh node Original loose training wrap\n20:06:44 | INFO: glTF import finished in 1.32s\n{\n  \"Right reach\": {\n    \"poses\": 121,\n    \"minimum_clearance_m\": 0.0037994683020770026,\n    \"penetrating_samples_over_half_mm\": 0,\n    \"poses_with_penetration\": 0\n  },\n  \"Planted squat\": {\n    \"poses\": 121,\n    \"minimum_clearance_m\": 0.0036359804798848927,\n    \"penetrating_samples_over_half_mm\": 0,\n    \"poses_with_penetration\": 0\n  }\n}\nBlender 5.2.0 LTS (hash fbe6228777e7 built 2026-07-14 01:31:22)\n\nBlender quit\n"
+}

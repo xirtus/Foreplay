@@ -1,0 +1,137 @@
+{
+  "schema": "foreplay.persona.tissue-lab-material-proof/1",
+  "generatedAt": "2026-12-21T07:16:40.128Z",
+  "url": "http://127.0.0.1:8883/docs/persona/tissue-jiggle-lab.html",
+  "checks": [
+    {
+      "pass": true,
+      "message": "Block hides the Tina volume-pressure control (canonical block keeps pressure 0)"
+    },
+    {
+      "pass": true,
+      "message": "Block bounce still runs: 32.4 mm, 0 rollbacks"
+    },
+    {
+      "pass": true,
+      "message": "Tina breasts exposes volume pressure at 400 kPa (Tina · breasts · Tetrahedral · implicit Neo-Hookean · 200 tets · 1×4 · 400 kPa volume pressure · Bounce)"
+    },
+    {
+      "pass": true,
+      "message": "Tina breasts exposes the sag calibration slider"
+    },
+    {
+      "pass": true,
+      "message": "Tina bounce at 400 kPa: 31.1 mm peak, worst tet 0.637, 0 rollbacks"
+    },
+    {
+      "pass": true,
+      "message": "Volume pressure halves Tina pinch volume drift: 0.89% -> 0.24%"
+    },
+    {
+      "pass": true,
+      "message": "Tina pinch still deforms with pressure (15.3 mm, 0 rollbacks)"
+    },
+    {
+      "pass": true,
+      "message": "Sag 110 mm → drive cadence 1.51 Hz (expected 1.50 Hz)"
+    },
+    {
+      "pass": true,
+      "message": "Sag 25 mm → drive cadence 3.15 Hz (expected 3.15 Hz)"
+    },
+    {
+      "pass": true,
+      "message": "Sag slider shows the derived frequency (25 mm → 3.15 Hz)"
+    },
+    {
+      "pass": true,
+      "message": "Sag-calibrated 25 mm drive has 0 rollbacks"
+    },
+    {
+      "pass": true,
+      "message": "Maxwell viscoelastic bounce: 37.3 mm, 0 rollbacks"
+    },
+    {
+      "pass": true,
+      "message": "Viscoelastic toggle changes the response"
+    },
+    {
+      "pass": true,
+      "message": "no page errors (0)"
+    }
+  ],
+  "measurements": {
+    "initial": {
+      "body": "block",
+      "pressure": 400000,
+      "visco": false,
+      "sag": 0,
+      "pressureHidden": true
+    },
+    "blockBounce": {
+      "peak": 0.03237529694194214,
+      "driftMax": 0.015521049499511719,
+      "worstTet": 0.9758480191230774,
+      "rollbacks": 0,
+      "skinPeak": 0,
+      "signedHz": 0
+    },
+    "tina": {
+      "summary": "Tina · breasts · Tetrahedral · implicit Neo-Hookean · 200 tets · 1×4 · 400 kPa volume pressure · Bounce",
+      "pressure": 400000,
+      "pressureHidden": false,
+      "sagHidden": false
+    },
+    "breastBounce": {
+      "peak": 0.031113990678521955,
+      "driftMax": 0.7751723498328866,
+      "worstTet": 0.6372486352920532,
+      "rollbacks": 0,
+      "skinPeak": 0.012971118157595352,
+      "signedHz": 1.4939994495959588
+    },
+    "pinch400": {
+      "peak": 0.015318433493282435,
+      "driftMax": 0.24152220480471165,
+      "worstTet": 0.8524361252784729,
+      "rollbacks": 0,
+      "skinPeak": 0.005306623560186041,
+      "signedHz": 4.316342187358037
+    },
+    "pinch0": {
+      "peak": 0.01535996032993376,
+      "driftMax": 0.8904027064899567,
+      "worstTet": 0.8302909135818481,
+      "rollbacks": 0,
+      "skinPeak": 0.005356469537011972,
+      "signedHz": 1.674653423536746
+    },
+    "sag110": {
+      "label": "110 mm → 1.50 Hz",
+      "peak": 0.028386011523875924,
+      "driftMax": 0.4712790444258985,
+      "worstTet": 0.6512040495872498,
+      "rollbacks": 0,
+      "skinPeak": 0.01224311593598828,
+      "signedHz": 1.5062848522454841
+    },
+    "sag25": {
+      "label": "25 mm → 3.15 Hz",
+      "peak": 0.010362642978495696,
+      "driftMax": 0.8147812115903208,
+      "worstTet": 0.866601288318634,
+      "rollbacks": 0,
+      "skinPeak": 0.004509011206551754,
+      "signedHz": 3.1489276033648217
+    },
+    "breastBounceVisco": {
+      "peak": 0.03734330573613067,
+      "driftMax": 0.7160933311319617,
+      "worstTet": 0.7066110372543335,
+      "rollbacks": 0,
+      "skinPeak": 0.014902433903542733,
+      "signedHz": 1.4876423438293078
+    }
+  },
+  "pageErrors": []
+}

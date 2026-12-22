@@ -1,0 +1,44 @@
+{
+  "config_operations": {
+    "assign": 520,
+    "remove": 139,
+    "unique": 304
+  },
+  "config_shapes": {
+    "bool": 137,
+    "cvar": 10,
+    "empty": 16,
+    "numeric": 73,
+    "other": 275,
+    "record": 386,
+    "restricted": 66
+  },
+  "file_kinds": {
+    "config": 20,
+    "project": 1
+  },
+  "houdini": {},
+  "key": "voyager-fps",
+  "metrics": {
+    "declared_modules": 0,
+    "explicit_module_phases": 0,
+    "plugin_refs_true": 14,
+    "profile_edges_external": 0,
+    "profile_edges_local": 0,
+    "tuned_entries": 184
+  },
+  "outside_workflow_scope": {
+    "binary": 36,
+    "image": 2,
+    "localization": 18,
+    "notes": 1,
+    "table": 1
+  },
+  "private_sha256": "47c69ec0907f851c31d0c266cdab65aa4e758c7e1ccf62a8d11fd77ffea34a3f",
+  "python_calls": {},
+  "schema": "foreplay.ue_toolchain/1",
+  "scope": "Static declarations and selected numeric controls. Lexical markers can include inactive branches. No execution, config merge, code bodies or media.",
+  "selected": 21,
+  "source_index_sha256": "6ff0a91afe744cb1e7ea53fdd88b926e7902ceefb493cc92e75d3b4b664542ae",
+  "stage_markers": {}
+}

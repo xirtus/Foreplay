@@ -1,0 +1,41 @@
+{
+  "args": {
+    "backend": "gl",
+    "cpu_selected_fallback": false,
+    "height": 576,
+    "skip_dag": true,
+    "slices": 720,
+    "stacks": 700,
+    "warmup": 1,
+    "width": 1024
+  },
+  "compile_time_backend_features": "Backends(GL | METAL)",
+  "compile_time_has_gl": true,
+  "compile_time_has_metal": true,
+  "compile_time_has_vulkan": false,
+  "created_utc": "2026-12-22T12:43:09Z",
+  "elapsed_ms": 4.720791,
+  "environment": {
+    "DYLD_FALLBACK_LIBRARY_PATH": null,
+    "DYLD_LIBRARY_PATH": null,
+    "VK_DRIVER_FILES": null,
+    "VK_ICD_FILENAMES": null,
+    "WGPU_ADAPTER_NAME": null,
+    "WGPU_BACKEND": null
+  },
+  "label": "angle-no-libegl",
+  "phases": [
+    {
+      "adapter_count": 0,
+      "backend": "gl",
+      "compile_time_backend_features": "Backends(GL | METAL)",
+      "compile_time_enabled": true,
+      "enumerate_adapters": [],
+      "outcome": "no_adapter",
+      "request_adapter_error": "No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl drivers/libraries could not be loaded, webgpu not requested",
+      "request_adapter_ok": false
+    }
+  ],
+  "schema": "foreplay.tessera_second_backend_probe.v1",
+  "wgpu_version": "30.0.2"
+}

@@ -81,7 +81,12 @@ impl DecodedTexture {
         let offset = ((y * self.width + x) * 4) as usize;
         let base = self.base_rgba8();
         if offset + 4 <= base.len() {
-            Some([base[offset], base[offset + 1], base[offset + 2], base[offset + 3]])
+            Some([
+                base[offset],
+                base[offset + 1],
+                base[offset + 2],
+                base[offset + 3],
+            ])
         } else {
             None
         }
@@ -170,16 +175,28 @@ impl TextureAssetLoader {
             let next_h = (curr_h / 2).max(1);
 
             let next_data = match filter {
-                MipFilter::Box => Self::downsample_box_2x2(&curr_data, curr_w, curr_h, next_w, next_h),
+                MipFilter::Box => {
+                    Self::downsample_box_2x2(&curr_data, curr_w, curr_h, next_w, next_h)
+                }
                 MipFilter::Nearest => {
                     Self::downsample_nearest(&curr_data, curr_w, curr_h, next_w, next_h)
                 }
-                MipFilter::Lanczos => {
-                    Self::downsample_imageops(&curr_data, curr_w, curr_h, next_w, next_h, image::imageops::FilterType::Lanczos3)
-                }
-                MipFilter::Bilinear => {
-                    Self::downsample_imageops(&curr_data, curr_w, curr_h, next_w, next_h, image::imageops::FilterType::Triangle)
-                }
+                MipFilter::Lanczos => Self::downsample_imageops(
+                    &curr_data,
+                    curr_w,
+                    curr_h,
+                    next_w,
+                    next_h,
+                    image::imageops::FilterType::Lanczos3,
+                ),
+                MipFilter::Bilinear => Self::downsample_imageops(
+                    &curr_data,
+                    curr_w,
+                    curr_h,
+                    next_w,
+                    next_h,
+                    image::imageops::FilterType::Triangle,
+                ),
             };
 
             mips.push(next_data.clone());
@@ -192,13 +209,7 @@ impl TextureAssetLoader {
     }
 
     /// Fast 2x2 box filter area averaging.
-    fn downsample_box_2x2(
-        src: &[u8],
-        src_w: u32,
-        src_h: u32,
-        dst_w: u32,
-        dst_h: u32,
-    ) -> Vec<u8> {
+    fn downsample_box_2x2(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Vec<u8> {
         let mut dst = vec![0u8; (dst_w * dst_h * 4) as usize];
 
         for dy in 0..dst_h {
@@ -213,10 +224,14 @@ impl TextureAssetLoader {
                 let p01 = Self::sample_pixel(src, src_w, sx0, sy1);
                 let p11 = Self::sample_pixel(src, src_w, sx1, sy1);
 
-                let r = ((p00[0] as u32 + p10[0] as u32 + p01[0] as u32 + p11[0] as u32 + 2) / 4) as u8;
-                let g = ((p00[1] as u32 + p10[1] as u32 + p01[1] as u32 + p11[1] as u32 + 2) / 4) as u8;
-                let b = ((p00[2] as u32 + p10[2] as u32 + p01[2] as u32 + p11[2] as u32 + 2) / 4) as u8;
-                let a = ((p00[3] as u32 + p10[3] as u32 + p01[3] as u32 + p11[3] as u32 + 2) / 4) as u8;
+                let r =
+                    ((p00[0] as u32 + p10[0] as u32 + p01[0] as u32 + p11[0] as u32 + 2) / 4) as u8;
+                let g =
+                    ((p00[1] as u32 + p10[1] as u32 + p01[1] as u32 + p11[1] as u32 + 2) / 4) as u8;
+                let b =
+                    ((p00[2] as u32 + p10[2] as u32 + p01[2] as u32 + p11[2] as u32 + 2) / 4) as u8;
+                let a =
+                    ((p00[3] as u32 + p10[3] as u32 + p01[3] as u32 + p11[3] as u32 + 2) / 4) as u8;
 
                 let dst_offset = ((dy * dst_w + dx) * 4) as usize;
                 dst[dst_offset..dst_offset + 4].copy_from_slice(&[r, g, b, a]);
@@ -227,13 +242,7 @@ impl TextureAssetLoader {
     }
 
     /// Nearest-neighbor downsampling.
-    fn downsample_nearest(
-        src: &[u8],
-        src_w: u32,
-        _src_h: u32,
-        dst_w: u32,
-        dst_h: u32,
-    ) -> Vec<u8> {
+    fn downsample_nearest(src: &[u8], src_w: u32, _src_h: u32, dst_w: u32, dst_h: u32) -> Vec<u8> {
         let mut dst = vec![0u8; (dst_w * dst_h * 4) as usize];
         for dy in 0..dst_h {
             for dx in 0..dst_w {
@@ -268,7 +277,12 @@ impl TextureAssetLoader {
     fn sample_pixel(src: &[u8], stride_w: u32, x: u32, y: u32) -> [u8; 4] {
         let offset = ((y * stride_w + x) * 4) as usize;
         if offset + 4 <= src.len() {
-            [src[offset], src[offset + 1], src[offset + 2], src[offset + 3]]
+            [
+                src[offset],
+                src[offset + 1],
+                src[offset + 2],
+                src[offset + 3],
+            ]
         } else {
             [0, 0, 0, 0]
         }
@@ -513,7 +527,9 @@ mod tests {
         let bmp_encoder = image::codecs::bmp::BmpEncoder::new(&mut bmp_bytes);
         image::ImageEncoder::write_image(
             bmp_encoder,
-            &[255, 128, 0, 255, 0, 255, 128, 255, 128, 0, 255, 255, 255, 255, 255, 255],
+            &[
+                255, 128, 0, 255, 0, 255, 128, 255, 128, 0, 255, 255, 255, 255, 255, 255,
+            ],
             2,
             2,
             image::ExtendedColorType::Rgba8,
@@ -545,7 +561,9 @@ mod tests {
         let tga_encoder = image::codecs::tga::TgaEncoder::new(&mut tga_bytes);
         image::ImageEncoder::write_image(
             tga_encoder,
-            &[10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255],
+            &[
+                10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255,
+            ],
             2,
             2,
             image::ExtendedColorType::Rgba8,
@@ -561,7 +579,9 @@ mod tests {
         let webp_encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut webp_bytes);
         image::ImageEncoder::write_image(
             webp_encoder,
-            &[10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255],
+            &[
+                10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255,
+            ],
             2,
             2,
             image::ExtendedColorType::Rgba8,
@@ -592,8 +612,8 @@ mod tests {
         if let (Some(wgpu_dev), Some(wgpu_queue)) = (device.device(), device.queue()) {
             let png = TextureAssetLoader::create_solid_png(64, 64, [50, 100, 150, 255])
                 .expect("solid png");
-            let decoded = TextureAssetLoader::load_from_memory(&png, true, MipFilter::Box)
-                .expect("decode");
+            let decoded =
+                TextureAssetLoader::load_from_memory(&png, true, MipFilter::Box).expect("decode");
 
             let gpu_tex = TextureAssetLoader::upload_to_wgpu(
                 wgpu_dev,

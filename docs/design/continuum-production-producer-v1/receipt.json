@@ -1,0 +1,693 @@
+{
+  "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+  "adapter_info": {
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "captures": {
+    "off_control_png": "docs/design/continuum-production-producer-v1/capture-off-control.png",
+    "off_png": "docs/design/continuum-production-producer-v1/capture-off.png",
+    "on_minus_off_png": "docs/design/continuum-production-producer-v1/capture-on-minus-off.png",
+    "on_png": "docs/design/continuum-production-producer-v1/capture-on.png",
+    "on_step01_png": "docs/design/continuum-production-producer-v1/capture-on-step01.png"
+  },
+  "checks": [
+    {
+      "detail": "Apple M5 (Metal) - Driver:  [IntegratedGpu]; hardware_accelerated=true",
+      "name": "hardware_adapter",
+      "pass": true
+    },
+    {
+      "detail": "before enabling: particle_residency_metrics=None, particles_output_present=false",
+      "name": "off_frame_has_no_particle_runner",
+      "pass": true
+    },
+    {
+      "detail": "seed frame tick 4: uploads=1 trail=1 resets=1 seeds=1 steps=1 uniform=1 bytes=10240",
+      "name": "seed_frame_uploads_state_once",
+      "pass": true
+    },
+    {
+      "detail": "seed particles_output_present=true draw_calls 2 -> 4; producer frames_emitted=12 last_frame_index=15 (tick 15); path=PlayerRuntime::unified_scene_input -> particles: Some",
+      "name": "runtime_builder_sets_particles_some",
+      "pass": true
+    },
+    {
+      "detail": "11 post-seed frames: particle_state_uploads=0, trail_ring_uploads=0, counter_resets=0, resident_seeds=0, uniform_uploads=1 each",
+      "name": "steady_frames_no_state_upload_or_counter_reset",
+      "pass": true
+    },
+    {
+      "detail": "11 post-seed frames: buffers_created=0, textures_created=0, bind_groups_created=0, buffer_bytes_allocated=0",
+      "name": "steady_frames_zero_gpu_alloc",
+      "pass": true
+    },
+    {
+      "detail": "pipeline cache counts at seed [6, 7, 12]; post-seed counts unchanged across 11 frames",
+      "name": "steady_frames_pipeline_counts_constant",
+      "pass": true
+    },
+    {
+      "detail": "12 enabled frames produced 12 distinct HDR hashes (step1 5ddb2ccbd3e6f340 -> step12 c01405a21542b97a)",
+      "name": "on_frames_progress_statefully",
+      "pass": true
+    },
+    {
+      "detail": "twin disabled runtime at tick 3 reproduces runtime off frame sha 52c542729afa3782",
+      "name": "off_control_matches_runtime_off",
+      "pass": true
+    },
+    {
+      "detail": "aligned tick 15: changed_pixels=12399 / 25600 mean|delta|=0.089441 max|delta|=1.643 on_peak=1.658 off_peak=1.000",
+      "name": "effect_on_visible_pixel_delta",
+      "pass": true
+    },
+    {
+      "detail": "fresh PlayerRuntime + fresh producer replay of the same tick sequence gives the same off hash, per-step hashes and final on HDR/RGBA8 hash",
+      "name": "deterministic_replay",
+      "pass": true
+    },
+    {
+      "detail": "after disabling, 2 off frames: residency unchanged (resident_steps=12 == 12), producer frames_emitted=12 (== steps), particles_output_present=false",
+      "name": "disabled_frames_do_not_step_or_emit_particles",
+      "pass": true
+    },
+    {
+      "detail": "tick 17 after disabling equals the never-enabled twin at the same tick (hdr 1debd864e4852c0c == 1debd864e4852c0c)",
+      "name": "effect_off_again_matches_same_tick_control",
+      "pass": true
+    }
+  ],
+  "deterministic_replay": {
+    "off_hdr_matches": true,
+    "on_hdr_matches": true,
+    "on_rgba8_matches": true,
+    "per_step_hdr_matches": true
+  },
+  "hardware_accelerated": true,
+  "not_claimed": [
+    "100k particles / 60 Hz / p95 GPU sim < 2 ms: NOT_MEASURED (160-particle authored spike)",
+    "alive compaction + indirect draw: not implemented (full-array draw 0..count*6, dead particles degenerate in-shader)",
+    "ContinuumRecipe in foreplay-ir: not added (authored recipe is still a proof-local data document)",
+    "spawn/burst input channel: not implemented (authored initial state uploaded once, then stepped in place)",
+    "persistent sub-emitter: rejected by step_resident (stateless oracle only)",
+    "scene-authored trigger for the producer: no IR scene node property; attached through the public PlayerRuntime API in this slice",
+    "the production game/scene path beyond the player's offscreen unified HDR entry point (windowed zero-copy path shares unified_scene_input but is not captured here)",
+    "Tessera / nanite / ContinuumWorld / Tier 0-2: untouched"
+  ],
+  "off": {
+    "draw_calls": 2,
+    "frame_index": 3,
+    "hdr_sha256": "52c542729afa3782e63b24aef751bb6bbe207407f0a729f50d829c9de6b35a7e",
+    "particle_residency_metrics": null,
+    "particles_output_present": false,
+    "rgba8_sha256": "315b897de6d7e3f3e1827ce9dc8a374b6a11c5531b27863b2ef6c13780e87c2a",
+    "triangles": 24
+  },
+  "off_again": {
+    "frame_index": 17,
+    "hdr_sha256": "1debd864e4852c0c307f0ffc27e9542efcedc9cce71e47807194d65cc8b7be2e",
+    "matches_initial_off_different_tick": false,
+    "matches_same_tick_off_control": true,
+    "note": "same-tick never-enabled twin is the baseline; the after-disable frame matches it (effect off restores the off path; the initial-off hash is at a different tick/frame index)",
+    "particles_output_present": false,
+    "rgba8_sha256": "90b732f44cf3f615934aa50dc0ff236e05af0302dc9615e4b66486a31d576cc5",
+    "same_tick_off_control_hdr_sha256": "1debd864e4852c0c307f0ffc27e9542efcedc9cce71e47807194d65cc8b7be2e"
+  },
+  "off_control": {
+    "draw_calls": 2,
+    "frame_index": 15,
+    "hdr_sha256": "606416ff24a63d44c509d1b5d8e1b414f3b091622ccc9b3627c35d042df21195",
+    "matches_runtime_off": true,
+    "rgba8_sha256": "148450621c6e00a5dbde4b42e1bc0272fd5bf85a851da7f1d6dab8c3cfc97335",
+    "triangles": 24
+  },
+  "on": {
+    "draw_calls": 4,
+    "frame_index": 15,
+    "hdr_sha256": "c01405a21542b97abc15d04175f02390d2770362c53e699bc59bf4aab768e672",
+    "particles_output_present": true,
+    "resident_step": 12,
+    "rgba8_sha256": "4c419b57181b8e6c9801f3b9657e42c8a5f184d14f7fdfcb8aeef61a7de0f990",
+    "triangles": 2264
+  },
+  "on_step_digests": [
+    {
+      "draw_calls": 4,
+      "frame_index": 4,
+      "hdr_sha256": "5ddb2ccbd3e6f340bb849b060e697705858bfd24114e539c7f86b891f389564a",
+      "rgba8_sha256": "cad72262d08ccb3801f590dfb7c94d94df1ad8da9e0d6a715d165e1811473711",
+      "step": 1,
+      "triangles": 2264
+    },
+    {
+      "draw_calls": 4,
+      "frame_index": 5,
+      "hdr_sha256": "617e60992323431499f87ff17c9af9c3bc65fa876c73e9ef2229f2802870453e",
+      "rgba8_sha256": "702386c1191cfad04c741b38c90d983be0a5dcf0ae49eacfb3968537dc013322",
+      "step": 2,
+      "triangles": 2264
+    },
+    {
+      "draw_calls": 4,
+      "frame_index": 6,
+      "hdr_sha256": "5db2554adc7ddcc8daf2511358dc4f9fa1cceec4525c09816b3d9e2fe22d4377",
+      "rgba8_sha256": "40c0beec6dda82f8fafe23892440ca7fb3f7fc533e8ce039b1765f9105d1593f",
+      "step": 3,
+      "triangles": 2264
+    },
+    {
+      "draw_calls": 4,
+      "frame_index": 7,
+      "hdr_sha256": "acccf33ede0a339e1b552d7105f321809028cee449ee842262ec17b385a976f3",
+      "rgba8_sha256": "baf06332570938ceba573d71ce0b8819e524617522588325e0cb67b4d66908b2",
+      "step": 4,
+      "triangles": 2264
+    },
+    {
+      "draw_calls": 4,
+      "frame_index": 8,
+      "hdr_sha256": "55c1ff13bb55921570fb303f580982ae414aede44233ee6932686f29bae8096b",
+      "rgba8_sha256": "0dd256185bed73c4cdb87d574d48fe9b21c293d523466c02fe673db48d68ce6f",
+      "step": 5,
+      "triangles": 2264
+    },
+    {
+      "draw_calls": 4,
+      "frame_index": 9,
+      "hdr_sha256": "702b4abcf87475b0578ad15318b8f16c0165612f61a868d075d09d3cc5f07b2c",
+      "rgba8_sha256": "f2eaf4eea6ee4e5921502aa81bd156dd46523a384574392c997ac4860ced3b47",
+      "step": 6,
+      "triangles": 2264
+    },
+    {
+      "draw_calls": 4,
+      "frame_index": 10,
+      "hdr_sha256": "fb6de2ec077b8ea03f2ab514686838b350c0d454fb20cb6f46f67af1ff9c2cee",
+      "rgba8_sha256": "2e77ce935a3e6347c5a7b423577e50c808eddeab284068164e0cdac20cd073db",
+      "step": 7,
+      "triangles": 2264
+    },
+    {
+      "draw_calls": 4,
+      "frame_index": 11,
+      "hdr_sha256": "7360501e1cfb5d63c1c55d0076519a71abe13a67552288f4df12a47ac98a7393",
+      "rgba8_sha256": "49b7243e31a226367e4bf30e733271887a8d50bfd01062860d8c0e77e204f3df",
+      "step": 8,
+      "triangles": 2264
+    },
+    {
+      "draw_calls": 4,
+      "frame_index": 12,
+      "hdr_sha256": "afb0455ce128c2e54dd46b5cf18263fe1cbf49b70b8798ebbf3c0ccb936dfb82",
+      "rgba8_sha256": "7d2d1250df8a42b434cd41071a09bca999a1ef52fd59ee48b5519bcb20e96177",
+      "step": 9,
+      "triangles": 2264
+    },
+    {
+      "draw_calls": 4,
+      "frame_index": 13,
+      "hdr_sha256": "fa4a65448424268ba1b78c6689d6ce3dd3c14797d449b1ac806a176d2d098bfd",
+      "rgba8_sha256": "38b12168c768713c91d4dabeb0cf47947b7da803596bf5ff88db11b4b455d66b",
+      "step": 10,
+      "triangles": 2264
+    },
+    {
+      "draw_calls": 4,
+      "frame_index": 14,
+      "hdr_sha256": "55f39ad8a65c476b45a0c1e713fa66f3bb8c6b0bb0e1b732518c5bdc61858470",
+      "rgba8_sha256": "ac8ac07c9dd1a88498a5e90761d966a143c0c58e7d1ccb208d12a66f919d0a07",
+      "step": 11,
+      "triangles": 2264
+    },
+    {
+      "draw_calls": 4,
+      "frame_index": 15,
+      "hdr_sha256": "c01405a21542b97abc15d04175f02390d2770362c53e699bc59bf4aab768e672",
+      "rgba8_sha256": "4c419b57181b8e6c9801f3b9657e42c8a5f184d14f7fdfcb8aeef61a7de0f990",
+      "step": 12,
+      "triangles": 2264
+    }
+  ],
+  "pixel_diff": {
+    "attribution": "aligned same-tick off control runtime vs runtime with the Continuum producer enabled",
+    "changed_pixels": 12399,
+    "max_abs_channel_delta": 1.6432031,
+    "mean_abs_channel_delta": 0.08944055133464644,
+    "off_peak_channel": 1.0,
+    "on_peak_channel": 1.6582031,
+    "total_pixels": 25600
+  },
+  "producer": {
+    "attached_once_before_off_warmup": true,
+    "default_disabled": true,
+    "enabled_steps": 12,
+    "enabled_via": "PlayerRuntime::set_continuum_particle_effect_enabled(true)",
+    "frame_emission_via": "PlayerRuntime::unified_scene_input -> ContinuumParticleProducer::frame_input(camera_pos, tick) -> UnifiedRenderFrameInput.particles = Some",
+    "frames_emitted": 12,
+    "last_frame_index": 15,
+    "seed_sha256": "b6095cfaa277465f14e7df425f1b463f1828869921df06fbd478b16166e1552a",
+    "type": "foreplay_player::continuum_producer::ContinuumParticleProducer"
+  },
+  "recipe": {
+    "authored_doc_matches_on_disk": true,
+    "budget_tier": "spike_not_100k",
+    "dt_seconds": 0.016666668,
+    "id": "continuum.ember_shell.resident.v1",
+    "note": "proof-local authored data document; NOT a foreplay-ir ContinuumRecipe",
+    "particle_count": 160,
+    "ribbon_sections": 6,
+    "schema": "continuum.persistent-effect-recipe/v1",
+    "seed": 1337,
+    "sha256": "41454f24a0c7942f0eb835073cd43482889108888aff2c073d2ac97efc7436e9",
+    "source": "embedded: docs/design/continuum-persistent-runtime-v1/authored_effect.json",
+    "trail_capacity": 8
+  },
+  "runtime_residency": {
+    "after_disable_gpu_alloc": {
+      "bind_group_reuses": 273,
+      "bind_groups_created": 18,
+      "buffer_bytes_allocated": 12894384,
+      "buffer_reuses": 840,
+      "buffers_created": 59,
+      "texture_reuses": 155,
+      "textures_created": 10
+    },
+    "final_gpu_alloc": {
+      "bind_group_reuses": 243,
+      "bind_groups_created": 18,
+      "buffer_bytes_allocated": 12894384,
+      "buffer_reuses": 746,
+      "buffers_created": 59,
+      "texture_reuses": 137,
+      "textures_created": 10
+    },
+    "final_residency": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 10240,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 12,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 12
+    },
+    "note": "cumulative counters of the cached UnifiedSceneRenderer's AdvancedParticlesGpuRunner; per-frame rows are deltas",
+    "seed_gpu_alloc_delta": {
+      "bind_group_reuses": 15,
+      "bind_groups_created": 3,
+      "buffer_bytes_allocated": 517728,
+      "buffer_reuses": 47,
+      "buffers_created": 12,
+      "texture_reuses": 9,
+      "textures_created": 1
+    },
+    "seed_residency_delta": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 10240,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 1,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 1
+    },
+    "steady_frames": [
+      {
+        "frame_index": 5,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 18,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 55,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "pipeline_counts": {
+          "compute_pipeline_count": 7,
+          "render_pipeline_count": 6,
+          "shader_module_count": 12
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 2
+      },
+      {
+        "frame_index": 6,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 18,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 55,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "pipeline_counts": {
+          "compute_pipeline_count": 7,
+          "render_pipeline_count": 6,
+          "shader_module_count": 12
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 3
+      },
+      {
+        "frame_index": 7,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 18,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 55,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "pipeline_counts": {
+          "compute_pipeline_count": 7,
+          "render_pipeline_count": 6,
+          "shader_module_count": 12
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 4
+      },
+      {
+        "frame_index": 8,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 18,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 55,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "pipeline_counts": {
+          "compute_pipeline_count": 7,
+          "render_pipeline_count": 6,
+          "shader_module_count": 12
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 5
+      },
+      {
+        "frame_index": 9,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 18,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 55,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "pipeline_counts": {
+          "compute_pipeline_count": 7,
+          "render_pipeline_count": 6,
+          "shader_module_count": 12
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 6
+      },
+      {
+        "frame_index": 10,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 18,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 55,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "pipeline_counts": {
+          "compute_pipeline_count": 7,
+          "render_pipeline_count": 6,
+          "shader_module_count": 12
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 7
+      },
+      {
+        "frame_index": 11,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 18,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 55,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "pipeline_counts": {
+          "compute_pipeline_count": 7,
+          "render_pipeline_count": 6,
+          "shader_module_count": 12
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 8
+      },
+      {
+        "frame_index": 12,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 18,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 55,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "pipeline_counts": {
+          "compute_pipeline_count": 7,
+          "render_pipeline_count": 6,
+          "shader_module_count": 12
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 9
+      },
+      {
+        "frame_index": 13,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 18,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 55,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "pipeline_counts": {
+          "compute_pipeline_count": 7,
+          "render_pipeline_count": 6,
+          "shader_module_count": 12
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 10
+      },
+      {
+        "frame_index": 14,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 18,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 55,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "pipeline_counts": {
+          "compute_pipeline_count": 7,
+          "render_pipeline_count": 6,
+          "shader_module_count": 12
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 11
+      },
+      {
+        "frame_index": 15,
+        "gpu_alloc_delta": {
+          "bind_group_reuses": 18,
+          "bind_groups_created": 0,
+          "buffer_bytes_allocated": 0,
+          "buffer_reuses": 55,
+          "buffers_created": 0,
+          "texture_reuses": 10,
+          "textures_created": 0
+        },
+        "pipeline_counts": {
+          "compute_pipeline_count": 7,
+          "render_pipeline_count": 6,
+          "shader_module_count": 12
+        },
+        "residency_delta": {
+          "counter_resets": 0,
+          "particle_state_bytes_uploaded": 0,
+          "particle_state_uploads": 0,
+          "resident_seeds": 0,
+          "resident_steps": 1,
+          "trail_ring_uploads": 0,
+          "uniform_uploads": 1
+        },
+        "resident_step": 12
+      }
+    ]
+  },
+  "schema": "continuum.production-producer-receipt/v1",
+  "seed": {
+    "draw_calls": 4,
+    "frame_index": 4,
+    "gpu_alloc_delta": {
+      "bind_group_reuses": 15,
+      "bind_groups_created": 3,
+      "buffer_bytes_allocated": 517728,
+      "buffer_reuses": 47,
+      "buffers_created": 12,
+      "texture_reuses": 9,
+      "textures_created": 1
+    },
+    "particles_output_present": true,
+    "residency_delta": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 10240,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 1,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 1
+    },
+    "triangles": 2264
+  },
+  "slice": "G4b — Continuum production producer through PlayerRuntime::unified_scene_input (stateful step_resident)",
+  "status": "pass",
+  "timing": {
+    "gpu_timing": "NOT_MEASURED",
+    "max_ms": 2252.636209,
+    "min_ms": 70.178292,
+    "note": "CPU wall clock around PlayerRuntime::render_offscreen_unified_hdr, which reads pixels back; NOT a GPU sim or 60 Hz claim",
+    "wall_ms_per_render_frame_including_pixel_readback": [
+      2252.636209,
+      70.178292,
+      105.665166,
+      309.581375,
+      102.822,
+      176.919541,
+      78.968083,
+      222.55391699999998,
+      193.040292,
+      73.28825,
+      338.914667,
+      121.335,
+      100.022792,
+      139.097,
+      194.662417,
+      144.847542,
+      198.055167
+    ]
+  },
+  "view": {
+    "camera": {
+      "eye": [
+        0.0,
+        0.55,
+        3.6
+      ],
+      "fov_y_deg": 45.0,
+      "target": [
+        0.0,
+        0.2,
+        0.0
+      ]
+    },
+    "clock": "PlayerRuntime::step_frame(1/60) before every render; config.frame_index = tick_count; config.time_seconds = tick_count / 60",
+    "frame_input_builder": "PlayerRuntime::unified_scene_input",
+    "height": 160,
+    "producer_module": "foreplay_player::continuum_producer",
+    "producer_owner": "PlayerRuntime.continuum_particles: Option<ContinuumParticleProducer>",
+    "runtime_entrypoint": "PlayerRuntime::render_offscreen_unified_hdr",
+    "scene": "IrScene: EffectStage(Node3D), FloorSlab(MeshInstance3D), Key(DirectionalLight3D), ProofCamera(Camera3D)",
+    "width": 160
+  }
+}

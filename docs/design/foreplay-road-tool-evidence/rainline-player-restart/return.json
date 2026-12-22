@@ -1,0 +1,18 @@
+{
+  "process_id": 85502,
+  "ticks": 940,
+  "return_pos_m": [
+    27.90096,
+    5.353331,
+    34.717506
+  ],
+  "wet_loaded_contacts": 1258,
+  "wet_contact_min_dynamic_mu": 0.19002992,
+  "witness_grip_multiplier": 0.41689998,
+  "witness_surface": {
+    "rut_m": 0.0626,
+    "shear": 0.86198217,
+    "pigment": 0.6302281,
+    "retained_water_m": 0.050676
+  }
+}

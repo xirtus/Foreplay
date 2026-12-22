@@ -1,0 +1,76 @@
+{
+  "date": "2026-12-21",
+  "scope": "Rainline shared-field boot compaction/collar plus seasonal snow material; no other runtime owners edited.",
+  "capture_command": "cargo run --locked -p foreplay-player --bin rainline -- --capture-seasons /tmp/rainline-snow-material-contact-20261221-0816",
+  "capture_directory": "/tmp/rainline-snow-material-contact-20261221-0816",
+  "shared_verify_command": "target/debug/rainline --verify-shared-snow /tmp/rainline-shared-snow-contact-20261221-0819",
+  "shared_capture_command": "target/debug/rainline --capture-shared-snow /tmp/rainline-shared-snow-contact-motion-20261221",
+  "shared_verify": {
+    "initial_field_kg": 3082.726770305658,
+    "residual_kg": -2.160295473174756e-05,
+    "truck_field": {
+      "berm_kg": 704.4504800322993,
+      "packed_kg": 178.09483040409174,
+      "powder_kg": 2200.0901375691387,
+      "placed_kg": 0.0,
+      "bow_kg": 0.09134365618228912
+    },
+    "final_field": {
+      "berm_kg": 639.6662905237258,
+      "packed_kg": 188.6279651849991,
+      "powder_kg": 2105.6117337728374,
+      "placed_kg": 30.541343656182303,
+      "bow_kg": 0.0
+    },
+    "comparison_to_published_before": "truck field identical; shared walk added ~2.77 kg to berm, removed ~2.05 kg from packed and ~0.59 kg powder; residual still -2.16e-5 kg; protected road support exact; cold reopen exact"
+  },
+  "material_images": [
+    {
+      "before": "ravine-winter.png",
+      "after": "ravine-winter-material-20261221.png",
+      "after_sha256": "9b2eede7eb8a09f13e659a1dbad53047d58cf7f21f9148bd668fa5d8d1b4bbfd",
+      "before_sha256": "d2cff65b9cd3e3a977b29337083e3b023d28617b99864982aba6daab07ba4895",
+      "psnr_db_against_published_before": 46.03269
+    },
+    {
+      "before": "packed-print.png",
+      "after": "packed-print-material-20261221.png",
+      "after_sha256": "76bf92b1351d34ba01059cc89f5cee2df44604e521ee55a0bd63ba4ed33b6bd0",
+      "before_sha256": "84a81c05c1adc56fc7ac521b98eb9eadb96973482af8c0b2cfe008740f97fc39",
+      "psnr_db_against_published_before": 40.452206
+    },
+    {
+      "before": "snow-rake.png",
+      "after": "snow-rake-material-20261221.png",
+      "after_sha256": "42a7f5df194b80bfc180596db065a6d43aca076094d79b3781f00df76c5361c2",
+      "before_sha256": "697d10cd65b4b8f76974e5d5eec34f4455849a099223d21e64b987d7ffdfdf55",
+      "psnr_db_against_published_before": 30.049096
+    },
+    {
+      "before": "snow-slide.png",
+      "after": "snow-slide-material-20261221.png",
+      "after_sha256": "b8a06906ee4c630bbb40c4271ab28a59813945fe4f6709faeb3f59e980959153",
+      "before_sha256": "a244ffc03c528849cc2b6fe5d00ed2103e27895d056a49cd3583f58fe9d76b5c",
+      "psnr_db_against_published_before": 31.775801
+    },
+    {
+      "before": "open-winter-creek.png",
+      "after": "open-winter-creek-material-20261221.png",
+      "after_sha256": "51f545303c795ee926b58f2004c01cc3ea9199a27ae1f7c0f581c7838434f365",
+      "before_sha256": "ea1d7b98cae49cda377c76f821c64dde22ef7049eeed043b3a4d6d8501838bdc",
+      "psnr_db_against_published_before": 51.191528
+    }
+  ],
+  "extra_images": [
+    "shared-snow-walk-material-20261221.png",
+    "shared-snowman-material-20261221.png",
+    "packed-print-before-after-20261221.png"
+  ],
+  "comparison_caveat": "PSNR compares a fresh current-tree capture with previously published captures, not a controlled revert; concurrent unrelated changes may contribute differences.",
+  "verification": {
+    "shared_field_tests": "3 passed (shared_field::tests)",
+    "snow_filter": "cargo test --locked -p foreplay-player --bin rainline snow -- --test-threads=2: 23 passed, 1 ignored",
+    "shader_validation": "graphics::tests::rainline_environment_shader_is_valid passed",
+    "cargo_check": "cargo check --locked -p foreplay-player --bin rainline passed"
+  }
+}

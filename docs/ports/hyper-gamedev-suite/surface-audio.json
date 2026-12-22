@@ -1,0 +1,12 @@
+{
+  "counts": {
+    "bytes": 15553656,
+    "clips": 18,
+    "cue_links": 5,
+    "frames": 4063995,
+    "stereo": 5,
+    "transformed": 14
+  },
+  "private_sha256": "71a73b7698ea75cd8871db16c97457803ed06c8ae4679feb83e7eaa394cf5a3f",
+  "schema": "foreplay.hyper_audio/1"
+}

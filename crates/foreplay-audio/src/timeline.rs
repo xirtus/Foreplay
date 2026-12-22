@@ -175,7 +175,10 @@ impl AudioTimelineTrack {
             let total_gain_l = track_gain * trk_pan_l * clip_gain * clip_pan_l;
             let total_gain_r = track_gain * trk_pan_r * clip_gain * clip_pan_r;
 
-            for (bi, out_frame) in out_stereo_f32[block_offset_start..block_offset_end].iter_mut().enumerate() {
+            for (bi, out_frame) in out_stereo_f32[block_offset_start..block_offset_end]
+                .iter_mut()
+                .enumerate()
+            {
                 let timeline_f = start_frame + (block_offset_start + bi) as u64;
                 let clip_f = timeline_f - clip.timeline_start_frame;
                 let src_f = (clip.source_offset_frames + clip_f) as usize;
@@ -338,8 +341,14 @@ mod tests {
 
         // Compare: must be bit-identical across chunk sizes
         for i in 0..total_frames {
-            assert_eq!(render_large[i][0], render_chunked[i][0], "Frame {i} left mismatch");
-            assert_eq!(render_large[i][1], render_chunked[i][1], "Frame {i} right mismatch");
+            assert_eq!(
+                render_large[i][0], render_chunked[i][0],
+                "Frame {i} left mismatch"
+            );
+            assert_eq!(
+                render_large[i][1], render_chunked[i][1],
+                "Frame {i} right mismatch"
+            );
         }
     }
 }

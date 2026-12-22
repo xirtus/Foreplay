@@ -1,0 +1,59 @@
+{
+  "schema": "foreplay.persona.g5-4-geometry-proxy-round77/1",
+  "round": 77,
+  "status": "rest-pose geometry proxy; tolerances FAIL; no G5-4 pass",
+  "contract": "docs/persona/gates/G5-4-tolerance-contract-round77.json",
+  "test": "foreplay-editor hair_contact_probe::tests::mc_tina_rest_pose_hair_and_cloth_surface_proximity_proxy (1 passed, 273 filtered, 36.31s)",
+  "surface_triangles": 108820,
+  "sampled_strands": 100,
+  "sampled_control_points": 4515,
+  "hair": {
+    "behind": 5,
+    "deep_0p5mm": 3,
+    "worst_mm": -1.0257,
+    "root_anchor_max_mm": 0.1801,
+    "root_normal_flip": 2
+  },
+  "cloth": {
+    "vertices": 11216,
+    "deep_0p5mm": 134,
+    "worst_mm": -1.724,
+    "deep_pct": 1.195
+  },
+  "tolerance_checks": {
+    "hair_deep_pct": {
+      "value": 0.0664,
+      "limit_pct": 0.5,
+      "pass": true
+    },
+    "hair_worst_mm": {
+      "value": -1.0257,
+      "limit": -1.0,
+      "pass": false
+    },
+    "root_max_mm": {
+      "value": 0.1801,
+      "limit": 0.05,
+      "pass": false
+    },
+    "cloth_deep_pct": {
+      "value": 1.195,
+      "limit_pct": 0.5,
+      "pass": false
+    },
+    "cloth_worst_mm": {
+      "value": -1.724,
+      "limit": -1.0,
+      "pass": false
+    }
+  },
+  "limits": [
+    "rest pose only, raw accessor positions (no skinning/morph)",
+    "signed side via nearest triangle normal not watertight parity",
+    "surface excludes eyes/teeth/cartilage",
+    "no combined hair+cloth pair intersection",
+    "no posed attachment stability/LOD measurement",
+    "sampling 100 vs 1000 in contract (thresholds unchanged)"
+  ],
+  "verdict": "G5-4 FAIL: proxy tolerances fail at hair worst, root anchor, cloth deep fraction and cloth worst"
+}

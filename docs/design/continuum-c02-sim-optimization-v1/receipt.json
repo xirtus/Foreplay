@@ -1,0 +1,863 @@
+{
+  "adapter_info": {
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "enabled_backend_features": "Backends(METAL)",
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "adapter_summary": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+  "aggregate": {
+    "alive": {
+      "first": 100000,
+      "last": 47420,
+      "max": 100000.0,
+      "min": 47420.0,
+      "p50": 81913.0,
+      "stats": {
+        "max": 100000.0,
+        "mean": 80532.25,
+        "min": 47420.0,
+        "n": 72,
+        "p50": 81913.0,
+        "p95": 100000.0
+      }
+    },
+    "alive_vs_particle_step_busy_pearson_r": 0.248008,
+    "alive_vs_surface_overlay_busy_pearson_r": 0.947642,
+    "all_frames_total_gpu_busy_union_under_60hz_budget": true,
+    "cpu_wall_ms": {
+      "max": 817.837,
+      "mean": 104.156728,
+      "min": 53.829833,
+      "n": 72,
+      "p50": 80.730209,
+      "p95": 122.841125
+    },
+    "cpu_wall_ms_steady": {
+      "max": 122.841125,
+      "mean": 81.547479,
+      "min": 53.829833,
+      "n": 69,
+      "p50": 79.450875,
+      "p95": 113.974
+    },
+    "frames_with_overlapping_stage_bundles": 27,
+    "headline": {
+      "cpu_wall_ms": {
+        "max": 817.837,
+        "mean": 104.156728,
+        "min": 53.829833,
+        "n": 72,
+        "p50": 80.730209,
+        "p95": 122.841125
+      },
+      "particle_step_busy_ms": {
+        "max": 4.844416,
+        "mean": 1.540374,
+        "min": 1.153958,
+        "n": 72,
+        "p50": 1.40671,
+        "p95": 1.596292
+      },
+      "surface_overlay_busy_ms": {
+        "max": 8.485625,
+        "mean": 6.038001,
+        "min": 3.848542,
+        "n": 72,
+        "p50": 6.473918,
+        "p95": 7.503749
+      },
+      "total_gpu_busy_union_ms": {
+        "max": 14.498585,
+        "mean": 8.799668,
+        "min": 6.514541,
+        "n": 72,
+        "p50": 9.184579,
+        "p95": 10.199417
+      }
+    },
+    "measured_enabled_frames": 72,
+    "particle_step_busy_ms": {
+      "max": 4.844416,
+      "mean": 1.540374,
+      "min": 1.153958,
+      "n": 72,
+      "p50": 1.40671,
+      "p95": 1.596292
+    },
+    "particle_step_busy_ms_steady": {
+      "max": 1.596292,
+      "mean": 1.410793,
+      "min": 1.153958,
+      "n": 69,
+      "p50": 1.406125,
+      "p95": 1.485874
+    },
+    "particle_step_busy_p50_per_round_ms": [
+      1.411959,
+      1.400541,
+      1.399625
+    ],
+    "particle_step_busy_p95_per_round_ms": [
+      1.596292,
+      1.485874,
+      1.476583
+    ],
+    "particle_step_p50_spread_max_over_min": 1.008812,
+    "particle_step_p95_spread_max_over_min": 1.081072,
+    "particle_step_plus_surface_overlay_busy_ms": {
+      "max": 13.330041,
+      "mean": 7.578375,
+      "min": 5.210875,
+      "n": 72,
+      "p50": 7.905832,
+      "p95": 8.995916
+    },
+    "particle_step_plus_surface_overlay_busy_ms_steady": {
+      "max": 9.059917,
+      "mean": 7.398429,
+      "min": 5.210875,
+      "n": 69,
+      "p50": 7.876208,
+      "p95": 8.912626
+    },
+    "percentile_method": "nearest-rank over the pooled sorted samples: p50=sorted[ceil(0.5*n)-1], p95=sorted[ceil(0.95*n)-1]",
+    "rounds": 3,
+    "stage_bundles_non_overlapping_all_frames": false,
+    "stage_busy_union_ms_all_steps": {
+      "deferred_lighting": {
+        "max": 0.13175,
+        "mean": 0.125032,
+        "min": 0.079459,
+        "n": 72,
+        "p50": 0.126291,
+        "p95": 0.130584
+      },
+      "geometry_shadows": {
+        "max": 1.420625,
+        "mean": 0.531617,
+        "min": 0.240749,
+        "n": 72,
+        "p50": 0.313417,
+        "p95": 1.093333
+      },
+      "hdr_resolve_and_tonemap": {
+        "max": 0.0705,
+        "mean": 0.058218,
+        "min": 0.037125,
+        "n": 72,
+        "p50": 0.059459,
+        "p95": 0.061416
+      },
+      "particle_step": {
+        "max": 4.844416,
+        "mean": 1.540374,
+        "min": 1.153958,
+        "n": 72,
+        "p50": 1.40671,
+        "p95": 1.596292
+      },
+      "screen_space_gi_ssr": {
+        "max": 0.878374,
+        "mean": 0.789943,
+        "min": 0.410418,
+        "n": 72,
+        "p50": 0.804833,
+        "p95": 0.854375
+      },
+      "surface_overlay": {
+        "max": 8.485625,
+        "mean": 6.038001,
+        "min": 3.848542,
+        "n": 72,
+        "p50": 6.473918,
+        "p95": 7.503749
+      }
+    },
+    "stage_busy_union_ms_steady_steps_2_to_n": {
+      "deferred_lighting": {
+        "max": 0.13175,
+        "mean": 0.125606,
+        "min": 0.098623,
+        "n": 69,
+        "p50": 0.126292,
+        "p95": 0.130584
+      },
+      "geometry_shadows": {
+        "max": 1.420625,
+        "mean": 0.49859,
+        "min": 0.240749,
+        "n": 69,
+        "p50": 0.313041,
+        "p95": 1.072334
+      },
+      "hdr_resolve_and_tonemap": {
+        "max": 0.0705,
+        "mean": 0.058868,
+        "min": 0.053582,
+        "n": 69,
+        "p50": 0.0595,
+        "p95": 0.061416
+      },
+      "particle_step": {
+        "max": 1.596292,
+        "mean": 1.410793,
+        "min": 1.153958,
+        "n": 69,
+        "p50": 1.406125,
+        "p95": 1.485874
+      },
+      "screen_space_gi_ssr": {
+        "max": 0.878374,
+        "mean": 0.800284,
+        "min": 0.731708,
+        "n": 69,
+        "p50": 0.807625,
+        "p95": 0.854375
+      },
+      "surface_overlay": {
+        "max": 7.560667,
+        "mean": 5.987636,
+        "min": 3.848542,
+        "n": 69,
+        "p50": 6.473918,
+        "p95": 7.498668
+      }
+    },
+    "stage_overlap_note": "The PlayerRuntime path does not insert a blocking readback between every stage submit the way the G4i direct-renderer capture did, so some stage GPU windows overlap. Each stage figure is still its own busy union (the union of its command buffers' GPUStartTime..GPUEndTime windows); total_gpu_busy_union_ms is the union across ALL command buffers and is therefore not the sum of stage busy unions. Stage starts/ends per frame are in series.json.",
+    "steps_per_round": 24,
+    "sum_record_durations_ms": {
+      "max": 18.125333,
+      "mean": 11.137937,
+      "min": 8.574623,
+      "n": 72,
+      "p50": 11.319499,
+      "p95": 12.708624
+    },
+    "surface_overlay_busy_ms": {
+      "max": 8.485625,
+      "mean": 6.038001,
+      "min": 3.848542,
+      "n": 72,
+      "p50": 6.473918,
+      "p95": 7.503749
+    },
+    "surface_overlay_pass_only_ms": {
+      "max": 8.449,
+      "mean": 5.998292,
+      "min": 3.810417,
+      "n": 72,
+      "p50": 6.435834,
+      "p95": 7.465124
+    },
+    "total_gpu_busy_union_ms": {
+      "max": 14.498585,
+      "mean": 8.799668,
+      "min": 6.514541,
+      "n": 72,
+      "p50": 9.184579,
+      "p95": 10.199417
+    },
+    "total_gpu_busy_union_ms_steady": {
+      "max": 10.331708,
+      "mean": 8.635616,
+      "min": 6.514541,
+      "n": 69,
+      "p50": 9.006247,
+      "p95": 10.168249
+    },
+    "total_gpu_envelope_ms": {
+      "max": 145.055,
+      "mean": 61.396358,
+      "min": 33.500084,
+      "n": 72,
+      "p50": 57.600542,
+      "p95": 90.006875
+    }
+  },
+  "base_commit": "6e4aef31eb76fb34b11e3a1dac417792e2e6cb6a",
+  "board_item": "Wave L G4m — C-02 exact-production timing",
+  "checks": {
+    "all_pass": true,
+    "entries": [
+      {
+        "detail": "schema=foreplay.ir.continuum-recipe/v1 asset=continuum.ember_shell.runtime_100k.v1 particle_count=100000 budget_cap=100000 tier=Target100k60hz trail_capacity=8 ribbon_sections=6 seed=1337 dt=0.016666668 recipe_sha=8e8b1c6e27529bc3 matches_on_disk=true",
+        "name": "exact_production_100k_recipe",
+        "ok": true
+      },
+      {
+        "detail": "adapter=Apple M5 (Metal) - Driver:  [IntegratedGpu] hardware=true backend=Metal",
+        "name": "metal_backend_and_hardware_adapter",
+        "ok": true
+      },
+      {
+        "detail": "class=AGXG17GFamilyCommandQueue commandBuffer IMP 0x2257d2aa8->0x100b4ae38 commandBufferWithUnretainedReferences IMP 0x2257d2af0->0x100b4b268; selectors=-[MTLCommandQueue commandBuffer] , -[MTLCommandQueue commandBufferWithUnretainedReferences]",
+        "name": "native_metal_command_buffer_hook_installed",
+        "ok": true
+      },
+      {
+        "detail": "no QuerySet / write_timestamp is constructed by this proof; every frame is timed from Metal MTLCommandBuffer.GPUStartTime/GPUEndTime via the proof-local interposition only",
+        "name": "no_wgpu_timestamp_queries_used",
+        "ok": true
+      },
+      {
+        "detail": "PlayerRuntime::new -> attach_continuum_particle_effect -> set_continuum_particle_effect_enabled(true) -> step_frame(1/60) -> render_offscreen_unified_hdr; all 72 measured frames have particles_output present and draw_calls == off + 2; producer frames_emitted=24 last_frame_index matches tick; off control has no particle stage labels=true",
+        "name": "runtime_path_is_production_player_runtime",
+        "ok": true
+      },
+      {
+        "detail": "alive first=100000 (expected 100000), last=47420 (expected 47420); all 72 frames equal the independent seed-lifetime predicate",
+        "name": "alive_first_is_100000_and_matches_seed_predicate",
+        "ok": true
+      },
+      {
+        "detail": "GPU-written indirect args consistent on every frame; alive and trail index lists strictly ascending and in range",
+        "name": "alive_compaction_and_args_consistent",
+        "ok": true
+      },
+      {
+        "detail": "step 1 delta: state uploads=1 (6400000 bytes = 100000x64), trail uploads=1, counter resets=1, resident seeds=1, resident steps=1, uniform uploads=1",
+        "name": "seed_frame_uploads_100k_state_once",
+        "ok": true
+      },
+      {
+        "detail": "steps 2..N: 0 state/trail upload bytes, 0 counter resets, 0 resident seeds, 1 resident step + 1 uniform upload; frame-path compaction_readbacks=0 and indirect_arg_cpu_uploads=0 (the alive readback is after the timing boundary)",
+        "name": "steady_frames_no_state_upload_or_counter_reset",
+        "ok": true
+      },
+      {
+        "detail": "steps 2..N: 0 buffers/textures/bind groups/buffer bytes created after the seed frame",
+        "name": "steady_frames_zero_gpu_allocations",
+        "ok": true
+      },
+      {
+        "detail": "every record in every measured frame: completion handler fired, final status MTLCommandBufferStatus(4), GPUStartTime>0, GPUEndTime>=GPUStartTime (includes wgpu-internal bookkeeping command buffers)",
+        "name": "all_command_buffers_completed_successfully",
+        "ok": true
+      },
+      {
+        "detail": "every record's GPUStartTime/GPUEndTime read at creation was 0.0 (Metal's 'not started' value); values became nonzero only in the completion handler",
+        "name": "gpu_times_are_fresh_not_stale",
+        "ok": true
+      },
+      {
+        "detail": "per stage: union of GPU windows <= sum of command durations and envelope >= union; total busy union <= total envelope; each stage busy <= total busy union",
+        "name": "stage_union_and_envelope_are_consistent",
+        "ok": true
+      },
+      {
+        "detail": "every command buffer label in every measured frame mapped to one of the six stages or a wgpu-internal bookkeeping CB; labels seen=[\"(wgpu internal) PendingWrites\", \"(wgpu internal) Pre Pass\", \"(wgpu internal) Signal\", \"(wgpu internal) Transit\", \"cs_compact_block_counts_pass\", \"cs_compact_scan_blocks_pass\", \"cs_compact_scatter_pass\", \"cs_consume_sub_emitters_pass\", \"cs_hiz_downsample_pass\", \"cs_hiz_init_pass\", \"cs_hiz_ssr_pass\", \"cs_particles_step_pass\", \"cs_ssr_temporal_resolve_pass\", \"cs_visibility_bitmask_gi_pass\", \"unified_cluster_bin_pass\", \"unified_direct_pbr_pass\", \"unified_gbuffer_mrt_pass\", \"unified_gbuffer_unpack_pass\", \"unified_gdshader_particle_pass\", \"unified_probe_gi_pass\", \"unified_shadow_layer_pass\", \"unified_tonemap_resolve_pass\"]",
+        "name": "all_labels_classified",
+        "ok": true
+      },
+      {
+        "detail": "the GPU timing includes both the particle_step bundle and the surface_overlay stage on every measured frame",
+        "name": "every_measured_frame_has_particle_step_and_overlay_stages",
+        "ok": true
+      },
+      {
+        "detail": "for every consecutive pair of measured frames within a round: next frame's earliest GPUStartTime > previous frame's latest GPUEndTime",
+        "name": "gpu_clock_advances_between_frames",
+        "ok": true
+      },
+      {
+        "detail": "whole-frame GPU envelope (last GPUEndTime - first GPUStartTime) <= cpu_wall_ms of the same render_offscreen_unified_hdr call on every frame",
+        "name": "gpu_envelope_within_cpu_wall",
+        "ok": true
+      },
+      {
+        "detail": "min over frames of the fraction with kernelEndTime <= GPUStartTime: 0.9873. kernel* fields are CPU scheduling times (Apple docs) and are recorded only as ordering evidence, never used for GPU timing numbers.",
+        "name": "kernel_scheduling_fields_are_distinct_from_gpu_window",
+        "ok": true
+      },
+      {
+        "detail": "rounds=3 particle_step busy p50 spread max/min=Some(1.008812) (gate <=2.0), p95 spread=Some(1.081072) (gate <=3.0); per-round p50=[1.411959, 1.400541, 1.399625] p95=[1.596292, 1.485874, 1.476583]",
+        "name": "multi_round_stability_bounded_spread",
+        "ok": true
+      },
+      {
+        "detail": "3 independent fresh-PlayerRuntime rounds all reproduce the same alive series and the same final HDR hash 15359df131510a7ec732bdbbace9d09f82d06e436b6a51c267a462e2b9d5e174 (distinct final hashes=1); deterministic replay across rounds",
+        "name": "independent_rounds_reproduce_identical_state_and_frame",
+        "ok": true
+      }
+    ],
+    "passed": 20,
+    "total": 20
+  },
+  "config": {
+    "busy_union_definition": "measure of the union of the [GPUStartTime, GPUEndTime] windows of all command buffers assigned to the stage (ms); does NOT count GPU-idle gaps caused by CPU readback stalls",
+    "dt_seconds": 0.016666668,
+    "envelope_definition": "max(GPUEndTime) - min(GPUStartTime) over the stage's command buffers (ms); includes any GPU-idle gap inside the stage window",
+    "frame_total_busy_union_definition": "union of the [GPUStartTime, GPUEndTime] windows of every command buffer in the frame boundary (all stages + wgpu-internal)",
+    "particle_count": 100000,
+    "percentiles": "nearest-rank, pooled over all measured enabled frames of all rounds",
+    "render_radius_scale": 0.16,
+    "ribbon_sections": 6,
+    "rounds": 3,
+    "seed": 1337,
+    "size_px": 192,
+    "stage_bundle_definition": "all command buffers of one wgpu encoder submit assigned to a stage: the labelled pass CBs plus the wgpu-internal Pre Pass/Transit/PendingWrites/Signal CBs around them (sequence-order assignment)",
+    "steps": 24,
+    "trail_capacity": 8,
+    "warmup_off_frames": 3
+  },
+  "date": "2026-12-22",
+  "gate_evaluation": {
+    "G2_100k_60hz": {
+      "alive_first": 100000,
+      "alive_last": 47420,
+      "all_frames_total_gpu_busy_union_under_budget": true,
+      "cpu_wall_ms": {
+        "max": 817.837,
+        "mean": 104.156728,
+        "min": 53.829833,
+        "n": 72,
+        "p50": 80.730209,
+        "p95": 122.841125
+      },
+      "cpu_wall_ms_steady": {
+        "max": 122.841125,
+        "mean": 81.547479,
+        "min": 53.829833,
+        "n": 69,
+        "p50": 79.450875,
+        "p95": 113.974
+      },
+      "dt_seconds": 0.016666668,
+      "frame_api": "PlayerRuntime::render_offscreen_unified_hdr (BlockingCapture pixel readback); render_windowed_raster / zero-copy present not measured here",
+      "frame_budget_ms": 16.666668,
+      "pass": false,
+      "presentation_or_swapchain_measured": false,
+      "reason": "100k-alive exact recipe and dt=1/60 are confirmed, but this is the 192x192 PlayerRuntime::render_offscreen_unified_hdr BlockingCapture path: measured cpu_wall p50=80.730209 ms / p95=122.841125 ms vs the 16.666668 ms 60 Hz budget, and no presented/swapchain frame was measured. total GPU busy union p95=10.199417 ms is below the budget, but the delivered frame wall is not: G2 still fails on the measured path.",
+      "requirement": "100,000 particles at 60 Hz (100k alive seed at dt = 1/60 s and a real 60 Hz frame).",
+      "total_gpu_busy_union_ms": {
+        "max": 14.498585,
+        "mean": 8.799668,
+        "min": 6.514541,
+        "n": 72,
+        "p50": 9.184579,
+        "p95": 10.199417
+      },
+      "verdict": "FAIL"
+    },
+    "G3_p95_gpu_sim_lt_2ms": {
+      "alternative_including_particle_draw": {
+        "metric": "per-frame particle_step_busy_union + surface_overlay_busy_union (sim + particle draw)",
+        "p50_ms": 7.905832,
+        "p95_ms": 8.995916,
+        "pass": false,
+        "threshold_ms": 2.0
+      },
+      "metric": "particle_step stage bundle busy union (union of [GPUStartTime, GPUEndTime] windows of its command buffers; cs_particles_step + consume_sub_emitters + compact_block_counts + compact_scan_blocks + compact_scatter + build_trail_geometry + reset_sub_step_counters)",
+      "n": 72,
+      "p50_ms": 1.40671,
+      "p95_ms": 1.596292,
+      "pass": true,
+      "reason": "particle_step stage bundle (step + sub-emitters + compaction + trail geometry + counter reset; union of GPUStartTime..GPUEndTime windows) pooled p95=1.596292 ms over 72 measured enabled frames (all rounds): threshold < 2 ms -> PASS",
+      "requirement": "p95 GPU simulation cost < 2 ms, exact production 100k recipe on the production PlayerRuntime path.",
+      "surface_overlay_p95_ms": 7.503749,
+      "threshold_ms": 2.0,
+      "total_gpu_busy_union_p95_ms": 10.199417,
+      "verdict": "PASS"
+    }
+  },
+  "hardware_accelerated": true,
+  "mode": "ENGINE R&D, Track X convergence",
+  "native_timing": {
+    "acquisition": "the interposed factory installs an addCompletedHandler: block that reads the fields when Metal reports completion; the original IMP's return value is passed through unchanged",
+    "command_buffer_granularity": "wgpu 30 emits each compute/render pass as its own hal command buffer and wraps them in wgpu-internal Pre Pass/Transit/PendingWrites/relabelled-Signal CBs; the proof assigns internal CBs to a stage by sequence order, exactly as the G4i native proof",
+    "command_buffer_imp_after": "0x100b4ae38",
+    "command_buffer_imp_before": "0x2257d2aa8",
+    "entry_point": "foreplay_player::continuum_metal_timing::install_metal_command_buffer_timing",
+    "hooked_selectors": [
+      "-[MTLCommandQueue commandBuffer]",
+      "-[MTLCommandQueue commandBufferWithUnretainedReferences]"
+    ],
+    "installed_once_on": "the production PlayerRuntime's wgpu Queue (wgpu::Queue::as_hal::<wgpu::hal::api::Metal>() -> wgpu::hal::metal::Queue::as_raw() -> MTLCommandQueue); class method interposition covers the fresh PlayerRuntime of every round",
+    "labels_seen": [
+      "(wgpu internal) PendingWrites",
+      "(wgpu internal) Pre Pass",
+      "(wgpu internal) Signal",
+      "(wgpu internal) Transit",
+      "cs_compact_block_counts_pass",
+      "cs_compact_scan_blocks_pass",
+      "cs_compact_scatter_pass",
+      "cs_consume_sub_emitters_pass",
+      "cs_hiz_downsample_pass",
+      "cs_hiz_init_pass",
+      "cs_hiz_ssr_pass",
+      "cs_particles_step_pass",
+      "cs_ssr_temporal_resolve_pass",
+      "cs_visibility_bitmask_gi_pass",
+      "unified_cluster_bin_pass",
+      "unified_direct_pbr_pass",
+      "unified_gbuffer_mrt_pass",
+      "unified_gbuffer_unpack_pass",
+      "unified_gdshader_particle_pass",
+      "unified_probe_gi_pass",
+      "unified_shadow_layer_pass",
+      "unified_tonemap_resolve_pass"
+    ],
+    "measured_fields": [
+      "MTLCommandBuffer.label",
+      "MTLCommandBuffer.status",
+      "MTLCommandBuffer.error",
+      "MTLCommandBuffer.GPUStartTime",
+      "MTLCommandBuffer.GPUEndTime",
+      "MTLCommandBuffer.kernelStartTime",
+      "MTLCommandBuffer.kernelEndTime"
+    ],
+    "queue_class": "AGXG17GFamilyCommandQueue",
+    "semantics_note": "GPUStartTime/GPUEndTime are the GPU execution window (host seconds). kernelStartTime/kernelEndTime are CPU scheduling times and are recorded only as supporting ordering evidence, never as GPU kernel time",
+    "unretained_imp_after": "0x100b4b268",
+    "unretained_imp_before": "0x2257d2af0"
+  },
+  "not_claimed": [
+    "C-02 is not declared closed by this receipt; no C-02 gate dossier, scorecard or closure board was edited",
+    "this is one host (Apple M5 / Metal / macOS 27.0.1), one process; no cross-GPU or cross-backend claim",
+    "the particle_step stage bundle is a GPU-busy union of Metal command-buffer windows, not a CPU wall time and not a presented-frame time",
+    "surface_overlay is the whole overlay encoder submit (unified_gdshader_particle_pass + internal CBs + copy-out); the pass-only figure is reported separately",
+    "a stage bundle includes the wgpu-internal bookkeeping CBs submitted with that encoder; those are part of the GPU work of the stage"
+  ],
+  "not_measured": [
+    "presentation / swapchain / zero-copy viewport composition: no present command buffer is recorded by this proof; render_windowed_raster and render_scene_unified_zero_copy were not exercised",
+    "cross-backend comparison: this is Apple M5 / Metal only (wgpu 30.0.2 on this host exposes METAL only)",
+    "per-pass internal breakdown inside a command buffer (e.g. individual compute dispatches inside particle_step): command buffer is the granularity",
+    "true GPU occupancy / frequency / power: not measured",
+    "the BlockingCapture pixel readback cost is included in cpu_wall_ms but is not GPU time; the harness alive readback happens after the timing boundary and is excluded",
+    "an editor viewport or scene-node/cook trigger for the effect: not part of this timing proof (the effect is attached by the production PlayerRuntime API, as in the 100k runtime proof)"
+  ],
+  "path": {
+    "alive_readback": "verification-only particle_compaction_readback_with_device after the boundary/take; its command buffers are drained and never counted in the timed frame (same harness readback as the 100k runtime proof)",
+    "effect_attach": "PlayerRuntime::attach_continuum_particle_effect(ContinuumParticleProducer::from_json_str(recipe)) then set_continuum_particle_effect_enabled(true); exactly the 100k runtime proof's setup",
+    "entry_point": "PlayerRuntime::render_offscreen_unified_hdr -> PlayerRuntime::unified_scene_input -> ContinuumParticleProducer::frame_input -> WgpuRenderDevice::render_scene_unified_hdr -> cached UnifiedSceneRenderer -> cached AdvancedParticlesGpuRunner::step_resident",
+    "frame_api": "PlayerRuntime::render_offscreen_unified_hdr(192,192) with the production runtime's default UnifiedPipelineConfig (BlockingCapture); the same API as the C-02 100k runtime receipt",
+    "scene": "same IrScene as continuum_100k_runtime_proof.rs: EffectStage, FloorSlab MeshInstance3D, Key DirectionalLight3D (shadow_enabled=false), ProofCamera Camera3D at (0,0.55,3.6) looking at (0,0.2,0), fov 45",
+    "timed_region": "mark() immediately before render_offscreen_unified_hdr (after step_frame), wait for all intercepted command buffers to complete, take_since(boundary). cpu_wall_ms is Instant around render_offscreen_unified_hdr only, matching the runtime receipt's wall measurement; step_frame(1/60) is outside it.",
+    "warmup": "3 effect-off frames through PlayerRuntime::step_frame + render_offscreen_unified_hdr before enabling, as in the 100k runtime proof"
+  },
+  "recipe": {
+    "asset_id": "continuum.ember_shell.runtime_100k.v1",
+    "budget_particle_cap": 100000,
+    "budget_tier": "Target100k60hz",
+    "dt_seconds": 0.016666668,
+    "matches_on_disk": true,
+    "particle_count": 100000,
+    "path": "docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+    "render_radius_scale": 0.16,
+    "ribbon_sections": 6,
+    "ribbon_size_m": 0.06,
+    "seed": 1337,
+    "seed_input_particles": 100000,
+    "seed_input_trail_ring": 800000,
+    "sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+    "source_revision": "continuum-100k-runtime-v1",
+    "target_frame_time_ms": 16.666668,
+    "trail_capacity": 8
+  },
+  "rounds": [
+    {
+      "adapter_summary": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+      "alive_first": 100000,
+      "alive_last": 47420,
+      "alive_predicate_all_frames": true,
+      "alive_series": [
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        97547,
+        94358,
+        91218,
+        88146,
+        85049,
+        81913,
+        78817,
+        75600,
+        72389,
+        69344,
+        66323,
+        63148,
+        60018,
+        56937,
+        53842,
+        50705,
+        47420
+      ],
+      "args_consistent_all_frames": true,
+      "cpu_wall_ms": {
+        "max": 817.837,
+        "mean": 121.458941,
+        "min": 53.829833,
+        "n": 24,
+        "p50": 87.635333,
+        "p95": 119.059167
+      },
+      "expected_alive_series": [
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        97547,
+        94358,
+        91218,
+        88146,
+        85049,
+        81913,
+        78817,
+        75600,
+        72389,
+        69344,
+        66323,
+        63148,
+        60018,
+        56937,
+        53842,
+        50705,
+        47420
+      ],
+      "final_hdr_sha256": "15359df131510a7ec732bdbbace9d09f82d06e436b6a51c267a462e2b9d5e174",
+      "final_tick": 27,
+      "frames_measured": 24,
+      "off_draw_calls": 2,
+      "off_last_wall_ms": 39.150084,
+      "particle_step_busy_ms": {
+        "max": 4.844416,
+        "mean": 1.571906,
+        "min": 1.377084,
+        "n": 24,
+        "p50": 1.411959,
+        "p95": 1.596292
+      },
+      "producer_frames_emitted": 24,
+      "producer_last_frame_index": 27,
+      "round": 0,
+      "surface_overlay_busy_ms": {
+        "max": 8.485625,
+        "mean": 6.100358,
+        "min": 3.860834,
+        "n": 24,
+        "p50": 6.506001,
+        "p95": 7.503749
+      },
+      "total_gpu_busy_union_ms": {
+        "max": 14.498585,
+        "mean": 8.913002,
+        "min": 6.55317,
+        "n": 24,
+        "p50": 9.263709,
+        "p95": 10.331708
+      }
+    },
+    {
+      "adapter_summary": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+      "alive_first": 100000,
+      "alive_last": 47420,
+      "alive_predicate_all_frames": true,
+      "alive_series": [
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        97547,
+        94358,
+        91218,
+        88146,
+        85049,
+        81913,
+        78817,
+        75600,
+        72389,
+        69344,
+        66323,
+        63148,
+        60018,
+        56937,
+        53842,
+        50705,
+        47420
+      ],
+      "args_consistent_all_frames": true,
+      "cpu_wall_ms": {
+        "max": 519.602291,
+        "mean": 92.798298,
+        "min": 61.460583,
+        "n": 24,
+        "p50": 72.267583,
+        "p95": 94.078958
+      },
+      "expected_alive_series": [
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        97547,
+        94358,
+        91218,
+        88146,
+        85049,
+        81913,
+        78817,
+        75600,
+        72389,
+        69344,
+        66323,
+        63148,
+        60018,
+        56937,
+        53842,
+        50705,
+        47420
+      ],
+      "final_hdr_sha256": "15359df131510a7ec732bdbbace9d09f82d06e436b6a51c267a462e2b9d5e174",
+      "final_tick": 27,
+      "frames_measured": 24,
+      "off_draw_calls": 2,
+      "off_last_wall_ms": 23.958416,
+      "particle_step_busy_ms": {
+        "max": 4.821708,
+        "mean": 1.542802,
+        "min": 1.153958,
+        "n": 24,
+        "p50": 1.400541,
+        "p95": 1.485874
+      },
+      "producer_frames_emitted": 24,
+      "producer_last_frame_index": 27,
+      "round": 1,
+      "surface_overlay_busy_ms": {
+        "max": 8.192167,
+        "mean": 6.078653,
+        "min": 3.849583,
+        "n": 24,
+        "p50": 6.450499,
+        "p95": 7.480625
+      },
+      "total_gpu_busy_union_ms": {
+        "max": 13.760166,
+        "mean": 8.822872,
+        "min": 6.53825,
+        "n": 24,
+        "p50": 8.981582,
+        "p95": 10.168249
+      }
+    },
+    {
+      "adapter_summary": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+      "alive_first": 100000,
+      "alive_last": 47420,
+      "alive_predicate_all_frames": true,
+      "alive_series": [
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        97547,
+        94358,
+        91218,
+        88146,
+        85049,
+        81913,
+        78817,
+        75600,
+        72389,
+        69344,
+        66323,
+        63148,
+        60018,
+        56937,
+        53842,
+        50705,
+        47420
+      ],
+      "args_consistent_all_frames": true,
+      "cpu_wall_ms": {
+        "max": 535.069083,
+        "mean": 98.212944,
+        "min": 62.038333,
+        "n": 24,
+        "p50": 75.813375,
+        "p95": 122.841125
+      },
+      "expected_alive_series": [
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        100000,
+        97547,
+        94358,
+        91218,
+        88146,
+        85049,
+        81913,
+        78817,
+        75600,
+        72389,
+        69344,
+        66323,
+        63148,
+        60018,
+        56937,
+        53842,
+        50705,
+        47420
+      ],
+      "final_hdr_sha256": "15359df131510a7ec732bdbbace9d09f82d06e436b6a51c267a462e2b9d5e174",
+      "final_tick": 27,
+      "frames_measured": 24,
+      "off_draw_calls": 2,
+      "off_last_wall_ms": 61.77975,
+      "particle_step_busy_ms": {
+        "max": 3.896127,
+        "mean": 1.506415,
+        "min": 1.362333,
+        "n": 24,
+        "p50": 1.399625,
+        "p95": 1.476583
+      },
+      "producer_frames_emitted": 24,
+      "producer_last_frame_index": 27,
+      "round": 2,
+      "surface_overlay_busy_ms": {
+        "max": 7.560667,
+        "mean": 5.934991,
+        "min": 3.848542,
+        "n": 24,
+        "p50": 5.724375,
+        "p95": 7.502
+      },
+      "total_gpu_busy_union_ms": {
+        "max": 10.199417,
+        "mean": 8.66313,
+        "min": 6.514541,
+        "n": 24,
+        "p50": 9.184579,
+        "p95": 10.136127
+      }
+    }
+  ],
+  "schema": "continuum.c02-exact-timing-receipt/v1",
+  "status": "pass"
+}

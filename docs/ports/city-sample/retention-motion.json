@@ -1,0 +1,16 @@
+{
+  "counts": {
+    "bytes": 6389458,
+    "excluded_links": 9,
+    "links": 149947,
+    "points": 301258,
+    "unclassified_lanes": 17,
+    "vehicles": 26931,
+    "walkers": 76619
+  },
+  "files": {
+    "145095": "c28d91085e9104d90fe6b473af950d9a68af0d4e1899ed266f710ec7e789eb8a",
+    "82252": "1ed9824a7aedf57ba001104e93f27737c1113447446a25ddb07d257ee5419643"
+  },
+  "schema": "foreplay.city-route-fixture/1"
+}
