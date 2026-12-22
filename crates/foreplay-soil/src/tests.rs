@@ -1,0 +1,139 @@
+use crate::*;
+
+fn patch() -> Soil {
+    Soil::forest(200, 0.01, 7, true)
+}
+
+fn close(a: [f64; LAYERS], b: [f64; LAYERS], rel: f64) {
+    for q in 0..LAYERS {
+        let tol = rel * a[q].abs().max(1e-3);
+        assert!(
+            (a[q] - b[q]).abs() <= tol,
+            "layer {q}: {} vs {}",
+            a[q],
+            b[q]
+        );
+    }
+}
+
+#[test]
+fn layers_lie_in_order() {
+    let s = patch();
+    let tx = s.texels();
+    let nn = s.n * s.n;
+    for k in 0..nn {
+        let [_, b1, b2, b3] = tx[k];
+        let [b4, bed, it, _] = tx[nn + k];
+        assert!(
+            it >= b1 - 1e-5 && b1 >= b2 && b2 >= b3 && b3 >= b4 && b4 >= bed,
+            "column {k}: {it} {b1} {b2} {b3} {b4} {bed}"
+        );
+        assert!(s.top[k] >= it - 1e-6);
+    }
+    // somewhere moss, somewhere bare litter, and the path shows humus
+    let moss = (0..nn)
+        .filter(|&k| s.surface_horizon(k) == Horizon::Moss)
+        .count();
+    let litter = (0..nn)
+        .filter(|&k| s.surface_horizon(k) == Horizon::Litter)
+        .count();
+    assert!(
+        moss > nn / 20 && litter > nn / 20,
+        "moss {moss} litter {litter}"
+    );
+}
+
+#[test]
+fn digging_and_spilling_keep_the_books() {
+    let mut s = patch();
+    let before = s.mass();
+    let got = s.dig(0.2, 0.1, 0.18, 0.30);
+    // a 30 cm pit goes through moss/litter, humus, into the topsoil
+    assert!(got.kg[Horizon::Humus.index()] > 0.0);
+    assert!(got.kg[Horizon::Topsoil.index()] > 1.0, "{:?}", got.kg);
+    let mut mid = s.mass();
+    for q in 0..LAYERS {
+        mid[q] += got.kg[q] as f64;
+    }
+    close(before, mid, 1e-4);
+    s.spill(-0.4, -0.3, 0.12, &got);
+    close(before, s.mass(), 1e-4);
+    // the heap stands but not steeper than damp loam holds
+    let (i, j) = s.at(-0.4, -0.3).unwrap();
+    let k = s.idx(i, j);
+    assert!(s.turned_depth(k) > 0.02, "heap {}", s.turned_depth(k));
+}
+
+#[test]
+fn the_pit_shows_its_walls() {
+    let mut s = patch();
+    let rim = s.height(0.0, 0.0);
+    s.dig(0.0, 0.0, 0.2, 0.35);
+    let floor = s.height(0.0, 0.0);
+    assert!(rim - floor > 0.3, "pit only {} deep", rim - floor);
+    // just outside, the column is whole
+    let (i, j) = s.at(0.26, 0.0).unwrap();
+    assert!(s.t[s.idx(i, j)][Horizon::Humus.index()] > 0.01);
+}
+
+#[test]
+fn a_step_crushes_moss_and_squeezes_water() {
+    let mut s = patch();
+    let nn = s.n * s.n;
+    let k = (0..nn)
+        .filter(|&k| s.surface_horizon(k) == Horizon::Moss)
+        .max_by(|&a, &b| s.t[a][0].total_cmp(&s.t[b][0]))
+        .unwrap();
+    s.wet[k].sat = 0.8;
+    let (x, z) = s.centre(k % s.n, k / s.n);
+    let before = s.mass();
+    let t0 = s.t[k][0];
+    let sink = s.press(x, z, 0.13, 0.05, 0.3, 80.0);
+    assert!(sink > 0.005, "sank {sink}");
+    assert!(s.t[k][0] < 0.7 * t0, "moss only {} of {}", s.t[k][0], t0);
+    assert!(s.wet[k].film > 0.0, "no water squeezed out");
+    close(before, s.mass(), 1e-6);
+    // ten minutes on, the moss has sprung most of the way back
+    for _ in 0..60 {
+        s.step(10.0, 0.0);
+    }
+    assert!(s.t[k][0] > 0.7 * t0, "moss {} of {}", s.t[k][0], t0);
+}
+
+#[test]
+fn rain_soaks_and_pools_without_losing_water() {
+    let mut s = patch();
+    s.dig(0.0, 0.0, 0.15, 0.12);
+    let w0 = s.water();
+    let mm_h = 25.0;
+    let dt = 5.0;
+    let steps = 120;
+    for _ in 0..steps {
+        s.step(dt, mm_h);
+    }
+    let fell = foreplay_wetness::rain_m_per_s(mm_h) as f64
+        * (dt * steps as f32) as f64
+        * (s.size() as f64).powi(2);
+    // some drains down and runs off the edges; most is still here
+    let w1 = s.water();
+    assert!(w1 > w0, "no water held");
+    assert!(
+        w1 - w0 <= fell * 1.001,
+        "made water: {} > {}",
+        w1 - w0,
+        fell
+    );
+    let sat: f32 = s.wet.iter().map(|w| w.sat).sum::<f32>() / s.wet.len() as f32;
+    assert!(sat > 0.5, "mean saturation {sat}");
+}
+
+#[test]
+fn shader_is_valid_wgsl() {
+    let module = naga::front::wgsl::parse_str(SOIL_LOOK_WGSL).expect("soil_look.wgsl parses");
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .expect("soil_look.wgsl validates");
+}
