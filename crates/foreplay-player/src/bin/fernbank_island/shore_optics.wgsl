@@ -14,8 +14,10 @@ const LACE_RANGE: f32 = 3.0;
 /// The lace once more, this much smaller, with this share of the thickness.
 const LACE_CRUMB_SCALE: f32 = 4.5;
 const LACE_CRUMB: f32 = 0.46;
-/// Two drift phases carry the lace with the swash current; each lives this long.
-const LACE_PHASE_S: f32 = 1.6;
+/// Displacement of both drift phases (shore_drift.rs), one texel per band cell.
+@group(2) @binding(4) var shore_drift: texture_2d<f32>;
+/// xy = world centre of texel (0, 0), z = texels per metre, w = weight of phase B.
+@group(2) @binding(5) var<uniform> shore_drift_params: vec4f;
 
 @fragment
 fn fs_shore_opaque(in: SkyOut) -> @location(0) vec4<f32> {
@@ -123,23 +125,92 @@ fn shore_lace_tap(p: vec2f, gx: vec2f, gy: vec2f) -> f32 {
     return sqrt(1.0 - LACE_CRUMB * LACE_CRUMB) * g_main + LACE_CRUMB * g_crumb;
 }
 
-/// Lace rank G (about normal, mean 0) carried by `current` (m/s) in two
-/// overlapping drift phases. Squared-sum weights keep the spread at 1, so
-/// thresholds keep meaning "share of area" through every phase change.
-fn shore_lace_g(xz: vec2f, current: vec2f, t: f32) -> f32 {
-    let gx = dpdx(xz);
-    let gy = dpdy(xz);
-    let phase = t / LACE_PHASE_S;
-    let a = fract(phase);
-    let b = fract(phase + 0.5);
-    let wa = 1.0 - abs(2.0 * a - 1.0);
-    let wb = 1.0 - abs(2.0 * b - 1.0);
-    let travel = current * LACE_PHASE_S;
-    let pa = xz - travel * a + 3.7 * fract(floor(phase) * 0.618034) * vec2f(1.0, 1.7);
-    let pb = xz - travel * b + 5.3 * fract(floor(phase + 0.5) * 0.414214) * vec2f(1.3, 0.9) + 2.9;
-    let ga = shore_lace_tap(pa + shore_lace_warp(pa), gx, gy);
-    let gb = shore_lace_tap(pb + shore_lace_warp(pb), gx, gy);
-    return (ga * wa + gb * wb) / max(0.001, sqrt(wa * wa + wb * wb));
+/// Both displacements at a place; the border value carries on outside the band.
+fn shore_drift_at(xz: vec2f) -> vec4f {
+    let last = vec2f(textureDimensions(shore_drift)) - 1.0;
+    let at = clamp((xz - shore_drift_params.xy) * shore_drift_params.z, vec2f(0.0), last);
+    let cell = vec2i(at);
+    let next = min(cell + 1, vec2i(last));
+    let f = at - floor(at);
+    let top = mix(textureLoad(shore_drift, cell, 0),
+        textureLoad(shore_drift, vec2i(next.x, cell.y), 0), f.x);
+    let low = mix(textureLoad(shore_drift, vec2i(cell.x, next.y), 0),
+        textureLoad(shore_drift, next, 0), f.x);
+    return mix(top, low, f.y);
+}
+
+/// Patches of the beach change phase one after the other, never in step
+/// (foam.wgsl `foam_phase_weight`).
+fn shore_phase_weight(xz: vec2f) -> f32 {
+    let s = 0.5 * (sin(xz.x * 5.1 + 2.0 * sin(xz.y * 2.3)) + sin(xz.y * 4.3 + 2.0 * sin(xz.x * 1.9 + 1.7)));
+    let even = 0.5 + 0.5 * s * (1.5 - 0.5 * s * s);
+    return smoothstep(0.0, 1.0, clamp((shore_drift_params.w - 0.04 - 0.52 * even) / 0.4, 0.0, 1.0));
+}
+
+struct ShoreFoamCoord {
+    a: vec2f,
+    b: vec2f,
+    wb: f32,
+    // Keeps the spread of the blended lace at 1.
+    scale: f32,
+    ax: vec2f,
+    ay: vec2f,
+    bx: vec2f,
+    by: vec2f,
+}
+
+fn shore_foam_coord(xz: vec2f) -> ShoreFoamCoord {
+    var c: ShoreFoamCoord;
+    let drift = shore_drift_at(xz);
+    c.a = xz - drift.xy;
+    c.b = xz - drift.zw;
+    c.wb = shore_phase_weight(xz);
+    // Calm water carries the same pattern in both phases; count it once.
+    let apart = c.a - c.b;
+    let same = exp(-dot(apart, apart) / 0.02);
+    let wa = 1.0 - c.wb;
+    c.scale = 1.0 / sqrt(wa * wa + c.wb * c.wb + 2.0 * wa * c.wb * same);
+    c.ax = dpdx(c.a);
+    c.ay = dpdy(c.a);
+    c.bx = dpdx(c.b);
+    c.by = dpdy(c.b);
+    return c;
+}
+
+/// Lace rank G (about normal, mean 0) at `offset` metres from the pixel.
+fn shore_lace_g(c: ShoreFoamCoord, offset: vec2f) -> f32 {
+    let pa = c.a + offset;
+    let pb = c.b + offset;
+    let ga = shore_lace_tap(pa + shore_lace_warp(pa), c.ax, c.ay);
+    let gb = shore_lace_tap(pb + shore_lace_warp(pb), c.bx, c.by);
+    return mix(ga, gb, c.wb) * c.scale;
+}
+
+/// Bubbles of one size: x = inside, y = bright rim, z = sun glint. `share`
+/// of the cells hold one, each with its own size and place.
+fn shore_bubbles(p: vec2f, cell_m: f32, share: f32, pixel_m: f32, sun_xz: vec2f) -> vec3f {
+    let q = p / cell_m;
+    let base = floor(q);
+    let aa = clamp(pixel_m / cell_m, 0.02, 0.5);
+    var found = vec3f(0.0);
+    for (var j = -1; j <= 1; j += 1) {
+        for (var i = -1; i <= 1; i += 1) {
+            let id = base + vec2f(f32(i), f32(j));
+            if hash21(id + 17.3) > share {
+                continue;
+            }
+            let place = id + 0.5 + 0.7 * (vec2f(hash21(id + 3.1), hash21(id + 71.7)) - 0.5);
+            let radius = 0.20 + 0.28 * hash21(id + 41.9);
+            let d = (q - place) / radius;
+            let r = length(d);
+            let edge = aa / radius;
+            let inside = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, r);
+            let rim = inside * smoothstep(0.62 - edge, 0.95, r);
+            let glint = 1.0 - smoothstep(0.10, 0.26 + edge, length(d - sun_xz * 0.52));
+            found = max(found, vec3f(inside, rim, glint));
+        }
+    }
+    return found;
 }
 
 fn shade_shore_water(in: TransVertOut) -> vec4f {
@@ -170,7 +241,10 @@ fn shade_shore_water(in: TransVertOut) -> vec4f {
     // 40 cm). The receiver is display encoded, so attenuate it in linear
     // light: x^2.2 * exp(-a d), encoded again, is x * exp(-a d / 2.2).
     let absorb = vec3f(1.25, 0.50, 0.42);
-    let beam = exp(-receiver.path * absorb / 2.2);
+    // Stirred-up sand and bubbles veil the bed beyond the first half metre,
+    // equally in all colours, so deep water turns grey-blue instead of teal.
+    let veil_beam = exp(-0.42 * max(receiver.path - 0.35, 0.0));
+    let beam = exp(-receiver.path * absorb / 2.2) * veil_beam;
     let surface_length = smoothstep(0.027, 0.29, receiver.path);
     let fresnel = 0.0204 + 0.9796 * pow(1.0 - max(dot(n, v), 0.002), 5.0)
         * mix(1.0, surface_length, receiver.direct);
@@ -194,7 +268,7 @@ fn shade_shore_water(in: TransVertOut) -> vec4f {
     let half_cos = max(dot(n, half_vector), 0.0);
     let sparkle = (pow(half_cos, 240.0) * 2.60 + pow(half_cos, 64.0) * 0.24)
         * shadow * (1.0 - storm * 0.77) * frame.sun_color.rgb;
-    let scatter = vec3f(0.022, 0.060, 0.076) * (1.0 - beam) * (0.69 + ndotl * 0.40);
+    let scatter = vec3f(0.026, 0.050, 0.064) * (1.0 - beam) * (0.69 + ndotl * 0.40);
     let forward = pow(max(dot(v, -sun), 0.0), 4.0);
     let lit = sky * (fresnel * 0.56) + scatter + sparkle;
     let clear_water = transmission + agx_tonemap(lit) * (0.54 + fresnel * 0.46);
@@ -204,14 +278,11 @@ fn shade_shore_water(in: TransVertOut) -> vec4f {
     // lace of holes (foam.wgsl `foam_pattern`/`foam_profile`), so the density
     // sets the share of area that is foam and the lace decides where: holes
     // of every size open, threads and knots survive, thick foam leads the
-    // run-up with a crisp edge. The lace drifts with the swash current in
-    // two overlapping phases so it never smears.
-    let velocity_z = (in.uv.y - 0.5) / 0.22;
-    // Velocity varies vertex to vertex; carrying the lace the full distance
-    // would shear it into chevrons, so the drift follows the swash gently.
-    let current = vec2f(-0.05, clamp(velocity_z, -1.5, 1.5) * 0.04 - 0.07);
+    // run-up with a crisp edge. The lace rides on the water itself: its
+    // coordinates are carried by the solver's current (shore_drift.rs).
     let density = clamp(in.foam, 0.0, 1.0);
-    let lace_g = shore_lace_g(wp.xz, current, t);
+    let coord = shore_foam_coord(wp.xz);
+    let lace_g = shore_lace_g(coord, vec2f(0.0));
     let lacing = mix(1.12, 1.0, smoothstep(0.004, 0.05, depth));
     // Neptune foam density 0..1 -> Swash bulk amount: 0.5 leaves about half
     // of the area open water between the lace threads.
@@ -226,18 +297,41 @@ fn shade_shore_water(in: TransVertOut) -> vec4f {
     let fine = smoothstep(0.25 - aa, 0.95 + aa, T);
     let tau = 3.2 * max(T - 0.25, 0.0);
     let scatter_cover = min(1.0, 1.2 * tau / (1.0 + tau));
-    // Below the closed raft: single bubbles and clusters, each with its own
-    // threshold, read at this scale as a grainy veil inside the lace.
-    let grain = noise2(wp.xz * 61.0 + lace_g * 3.1);
-    let bubbles = smoothstep(-0.02 - aa, 0.5 + aa, T) * smoothstep(0.30, 0.78, grain + 0.35 * T);
-    let veil = bubbles * 0.42 * (1.0 - fine);
+    // Below the closed raft: single bubbles and clusters, floating on the
+    // same carried coordinates. They dissolve into their mean cover before
+    // they get smaller than a pixel.
+    let pixel_m = max(length(dpdx(wp.xz)), length(dpdy(wp.xz)));
+    let to_sun = normalize(sun.xz + vec2f(1e-4, 0.0));
+    let share = smoothstep(-0.32, 0.50, T) * smoothstep(0.02, 0.12, density);
+    let small_fade = 1.0 - smoothstep(0.0025, 0.0065, pixel_m);
+    var pops = vec3f(0.0);
+    if share > 0.01 && small_fade > 0.0 {
+        // Only the leading phase shows bubbles; they pop where phases swap.
+        let at = select(coord.a, coord.b, coord.wb > 0.5);
+        let small = shore_bubbles(at, 0.008, share, pixel_m, to_sun);
+        let large = shore_bubbles(at + 0.37, 0.021, share * share * 0.30, pixel_m, to_sun);
+        pops = max(small, large) * small_fade * smoothstep(0.0, 0.18, abs(coord.wb - 0.5) * 2.0);
+    }
+    let mean_bubbles = share * 0.20 * (1.0 - small_fade);
+    let veil = (pops.x * 0.14 + pops.y * 0.36 + mean_bubbles) * (1.0 - fine);
     // A thin bright lip where the run-up front meets dry sand.
     let depth_edge = 1.0 - smoothstep(0.012, 0.09, depth);
     let lip = depth_edge * smoothstep(0.12, 0.45, density) * smoothstep(-0.35, 0.2, T) * 0.55;
     let cover = clamp(max(max(scatter_cover, veil), lip), 0.0, 0.97);
-    let tone = 0.80 + 0.20 * smoothstep(0.2, 1.4, T);
-    let white = agx_tonemap(vec3f(1.52, 1.56, 1.52)
-        * (0.52 + 0.30 * ndotl + 0.36 * forward) * tone);
+    // Foam is a body with height: its sunward flank is lit and the far one
+    // lies in blue sky shade. Height follows T; two spacings give the broad
+    // mounds and the crumbs. Both fade before a pixel outgrows them.
+    let height = smoothstep(0.0, 1.5, T);
+    let near_t = mean_t - spread_t * shore_lace_g(coord, to_sun * 0.022);
+    let far_t = mean_t - spread_t * shore_lace_g(coord, to_sun * 0.075);
+    let slope = (height - smoothstep(0.0, 1.5, near_t)) * 1.5 * (1.0 - smoothstep(0.01, 0.04, pixel_m))
+        + (height - smoothstep(0.0, 1.5, far_t)) * 1.1 * (1.0 - smoothstep(0.03, 0.12, pixel_m));
+    let relief = clamp(slope, -0.55, 0.40);
+    let tone = (0.80 + 0.20 * smoothstep(0.2, 1.4, T)) * (1.0 + relief);
+    let shade_tint = mix(vec3f(1.0), vec3f(0.80, 0.92, 1.12), clamp(-relief * 1.8, 0.0, 1.0));
+    let white = agx_tonemap(vec3f(1.52, 1.56, 1.52) * shade_tint
+        * (0.52 + 0.30 * ndotl + 0.36 * forward) * tone
+        + frame.sun_color.rgb * pops.z * (1.0 - fine) * 0.8);
     let contact_m = 0.030 + 0.039 * noise2(wp.xz * 2.9);
     let wet_edge = smoothstep(0.003, contact_m + min(fwidth(in.uv.x), 0.046), depth);
     return vec4f(mix(clear_water, white, cover), wet_edge);

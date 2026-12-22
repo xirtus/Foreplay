@@ -15,7 +15,8 @@ The blocker below is fixed; the rest of this manual is kept as history.
 - **Foam:** `shore_foam_lace.rs` ports the rank-equalised lace bake of Zicore/swash (MIT, see `neptune-swash-shoreline-review/SWASH-LICENSE.txt`); `shore_optics.wgsl` ports its density-to-thickness rule. The `swash_lace` web is gone from Surf Cove water.
 - **Light, water, sand:** low clear sun, absorption fitted to Swash's depth colours, wet sand that turns orange.
 - **Checked** (lavapipe, 1600x900): `--rocky-shore-verify` passes with the band on and off; 112 tests pass; `13-runup-0..5.png` cover one wave period. Sheets: [Swash, before, now](neptune-shoreline-implementation-proof/swash-look/swash_vs_before_vs_now.jpg), [run-up sequence](neptune-shoreline-implementation-proof/swash-look/runup_sequence.jpg).
-- **Not at parity yet:** foam moves with a gentle drift instead of coordinates carried by the solver; no single bubbles or foam relief; water further out is still too teal; rocks are coarser than Swash's scans; the ragged damp border is missing. No frame time was measured on Metal; `--rocky-shore-verify` takes about 25 % longer with the band on.
+- **Second pass, same day:** foam coordinates are carried by the band's own current (`shore_drift.rs`, two displacement fields restarting 1.8 s / 2 apart, visual only); single bubbles and sun-lit foam relief; a neutral veil in deeper water and a sky fitted to look-targets 3.3 (far less teal); damp and saturated sand in two steps with a ragged border. [Sheet](neptune-shoreline-implementation-proof/swash-look/swash_second_pass.jpg).
+- **Not at parity yet:** rocks are coarser than Swash's scans and their silhouettes are serrated; eelgrass blades are flat cards; there is no screen-space reflection of rocks in the wet film; foam texture softens within about a metre of the eye. No frame time was measured on Metal.
 
 ## Start here — read in this order
 

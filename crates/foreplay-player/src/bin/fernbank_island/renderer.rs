@@ -118,6 +118,15 @@ struct ShoreLace {
     sampler: wgpu::Sampler,
 }
 
+/// Foam pattern coordinates of the fine swash band (see `shore_drift`).
+struct ShoreDriftGpu {
+    width: u32,
+    height: u32,
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    params: wgpu::Buffer,
+}
+
 /// Intermediate world-color target sampled by the lens post pass. Only created
 /// while `LensState::is_active()`; released on resize and recreated lazily.
 struct LensSource {
@@ -156,6 +165,7 @@ pub struct IslandRenderer {
     shore_input_layout: wgpu::BindGroupLayout,
     shore_optics: Option<ShoreOptics>,
     shore_lace: Option<ShoreLace>,
+    shore_drift: Option<ShoreDriftGpu>,
 
     // Surf Cove wet-lens post pass (dry by default: pass and intermediate skipped)
     lens_pipeline: wgpu::RenderPipeline,
@@ -813,6 +823,26 @@ impl IslandRenderer {
                         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
                 ],
             });
         let shore_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -997,6 +1027,7 @@ impl IslandRenderer {
             shore_input_layout,
             shore_optics: None,
             shore_lace: None,
+            shore_drift: None,
             lens_pipeline,
             lens_layout,
             lens_uniform_buf,
@@ -1136,8 +1167,103 @@ impl IslandRenderer {
         self.shore_lace.as_ref().expect("shore lace baked")
     }
 
+    fn ensure_shore_drift(&mut self, width: u32, height: u32) {
+        if self
+            .shore_drift
+            .as_ref()
+            .is_some_and(|drift| drift.width == width && drift.height == height)
+        {
+            return;
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shore foam drift"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let params = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("shore foam drift params"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.shore_drift = Some(ShoreDriftGpu {
+            width,
+            height,
+            texture,
+            view,
+            params,
+        });
+    }
+
+    /// Upload the foam drift of the fine band. `None` leaves the foam pattern
+    /// at rest (coarse-only comparison sheet).
+    pub(super) fn set_shore_drift(
+        &mut self,
+        drift: Option<&super::shore_drift::ShoreDrift>,
+        world_offset: [f32; 2],
+        dt: f32,
+    ) {
+        let (width, height) =
+            drift.map_or((1, 1), |drift| (drift.width as u32, drift.height as u32));
+        let resized = self
+            .shore_drift
+            .as_ref()
+            .is_none_or(|gpu| gpu.width != width || gpu.height != height);
+        self.ensure_shore_drift(width, height);
+        if resized && self.shore_optics.is_some() {
+            // The bind group holds the old texture.
+            self.create_shore_inputs();
+        }
+        let gpu = self.shore_drift.as_ref().expect("shore drift texture");
+        let rest = [[0.0_f32; 4]];
+        let (cells, params) = match drift {
+            Some(drift) => {
+                let origin = drift.origin();
+                (
+                    drift.cells(),
+                    [
+                        origin[0] + world_offset[0],
+                        origin[1] + world_offset[1],
+                        1.0 / drift.cell_size(),
+                        drift.weight_b(dt),
+                    ],
+                )
+            }
+            None => (&rest[..], [0.0, 0.0, 1.0, 0.0]),
+        };
+        self.queue
+            .write_buffer(&gpu.params, 0, bytemuck::cast_slice(&params));
+        self.queue.write_texture(
+            gpu.texture.as_image_copy(),
+            bytemuck::cast_slice(cells),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 16),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
     fn create_shore_inputs(&mut self) {
         self.shore_lace();
+        if self.shore_drift.is_none() {
+            self.ensure_shore_drift(1, 1);
+        }
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("shore opaque color"),
             size: wgpu::Extent3d {
@@ -1154,6 +1280,7 @@ impl IslandRenderer {
         });
         let color = texture.create_view(&Default::default());
         let lace = self.shore_lace.as_ref().expect("shore lace baked");
+        let drift = self.shore_drift.as_ref().expect("shore drift texture");
         let inputs = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("shore opaque inputs"),
             layout: &self.shore_input_layout,
@@ -1173,6 +1300,14 @@ impl IslandRenderer {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::Sampler(&lace.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&drift.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: drift.params.as_entire_binding(),
                 },
             ],
         });
@@ -1601,8 +1736,10 @@ impl IslandRenderer {
                     Vec3::new(-0.61, 0.21, -0.77).normalize(),
                     0.0,
                     [1.0, 0.83, 0.60, 5.6],
-                    [0.070, 0.195, 0.47, 1.0],
-                    [0.36, 0.55, 0.66, 1.0],
+                    // Look-targets, section 3.3: deep blue overhead falling
+                    // to a pale green-yellow horizon.
+                    [0.068, 0.158, 0.340, 1.0],
+                    [0.50, 0.55, 0.49, 1.0],
                 )
             } else if self.shore_light && weather == WeatherPreset::GoldenHour {
                 (

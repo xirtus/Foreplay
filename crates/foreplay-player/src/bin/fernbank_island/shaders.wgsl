@@ -203,7 +203,8 @@ fn evaluate_sky(dir_in: vec3<f32>) -> vec3<f32> {
     let time_s = frame.camera_pos.w;
 
     let up = clamp(dir.y, 0.0, 1.0);
-    let horizon_curve = pow(1.0 - up, 3.2);
+    // Surf Cove: the pale band stays within about ten degrees of the horizon.
+    let horizon_curve = pow(1.0 - up, mix(3.2, 6.0, frame.sky_horizon.w));
     var sky = mix(frame.sky_zenith.rgb, frame.sky_horizon.rgb, horizon_curve);
 
     // Rayleigh / Mie sun scattering halo
@@ -509,14 +510,24 @@ fn decode_material(
             // `wetness` carries the persistent pore layer: matte, broad albedo
             // darkening. `film` is the fast surface film: low roughness, a
             // flattened micro-normal and a narrow sun sheen (see shade_solid).
-            let pore_wet = clamp(wetness + frame.sun_dir.w * 0.22 * clamp(n.y, 0.0, 1.0), 0.0, 1.0);
+            // Moisture comes in steps, after Zicore/swash (MIT, sand.wgsl):
+            // capillarity draws an uneven, fairly narrow border between dry
+            // and damp sand, and only nearly full pores read as saturated.
+            let uneven = (noise2(wp.xz * 2.3) - 0.5) * 0.36 + (noise2(wp.xz * 8.7) - 0.5) * 0.24
+                + (noise2(wp.xz * 34.0) - 0.5) * 0.14 * fine;
+            let pore = clamp(wetness + uneven * smoothstep(0.02, 0.16, wetness) * (1.0 - wetness * 0.6),
+                0.0, 1.0);
+            let rain_damp = frame.sun_dir.w * 0.22 * clamp(n.y, 0.0, 1.0);
+            let damp = max(smoothstep(0.17, 0.25, pore), rain_damp);
             let film_wet = clamp(film, 0.0, 1.0);
+            let soaked = max(smoothstep(0.66, 0.82, pore), film_wet);
             m.albedo = mix(sand, vec3f(0.105, 0.088, 0.071) + shell_grain * 0.19, ash)
                 * grain
-                // Wet sand turns more orange, not only darker.
-                * mix(vec3f(1.0), vec3f(0.62, 0.48, 0.33), pore_wet)
-                * mix(1.0, 0.82, film_wet);
-            let matte_rough = mix(0.87, 0.55 + n_hi * 0.12, pore_wet);
+                // Look-targets, section 3.1: damp 0.72 and saturated 0.50 of
+                // dry, and more orange, not only darker.
+                * mix(vec3f(1.0), vec3f(0.80, 0.71, 0.60), damp)
+                * mix(vec3f(1.0), vec3f(0.78, 0.68, 0.55), soaked);
+            let matte_rough = mix(mix(0.87, 0.80, damp), 0.52 + n_hi * 0.10, soaked);
             m.roughness = mix(matte_rough, 0.052 + n_hi * 0.045, film_wet);
             let film_flatten = 1.0 - 0.62 * film_wet;
             m.normal_perturb = vec3<f32>(n_fine_dx * 0.24 * film_flatten, 0.0,

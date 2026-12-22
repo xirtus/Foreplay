@@ -17,6 +17,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
+use super::shore_drift::ShoreDrift;
 use super::{
     pcg_flora::GrassInstance,
     renderer::{IslandRenderer, shore_lens::LensFilm},
@@ -99,6 +100,8 @@ struct Study {
     /// sheet keeps the original coarse topology so its look is unchanged.)
     water_base_y: Vec<f32>,
     ocean: OceanWaveField,
+    /// Foam pattern coordinates carried by the fine band (visual only).
+    drift: Option<ShoreDrift>,
     spray: Vec<Droplet>,
     breakers: ShoreBreakers,
     /// Dedicated stranded-foam residue patch mesh, rebuilt from
@@ -371,6 +374,7 @@ impl Study {
             water_index_count,
             water_base_y,
             ocean: OceanWaveField::default(),
+            drift: None,
             spray: Vec::with_capacity(MAX_SPRAY),
             breakers: ShoreBreakers::default(),
             residue_mesh: ResidueMesh::default(),
@@ -394,6 +398,13 @@ impl Study {
 
     fn step(&mut self) {
         self.sim.step();
+        if let Some(band) = self.sim.micro_band() {
+            self.drift
+                .get_or_insert_with(|| ShoreDrift::new(band))
+                .step(band, DT);
+        } else {
+            self.drift = None;
+        }
         // Lens film: a close wave impact throws water onto the camera glass;
         // the film tears and drains in about two deterministic seconds. This
         // is the same splash stream that feeds the spray/scene contacts.
@@ -638,6 +649,7 @@ impl Study {
         let grid = band_view.as_ref().unwrap_or(&self.sim.grid);
         let pitch = grid.cell_size;
         let time = self.sim.tick as f32 * DT;
+        renderer.set_shore_drift(self.drift.as_ref(), [SURF_COVE_POS.x, SURF_COVE_POS.z], DT);
         let hearth = self
             .hearths
             .iter()
