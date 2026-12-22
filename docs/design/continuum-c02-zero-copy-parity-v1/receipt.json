@@ -59,9 +59,9 @@
       "pass": true
     },
     {
-      "detail": "all 29 frames of both shared-content runs byte-identical RGBA8: false (max changed pixels/frame 2)",
+      "detail": "all 29 frames of both shared-content runs byte-identical RGBA8: true (max changed pixels/frame 0)",
       "name": "shared_content_zero_copy_vs_blocking_pixel_exact",
-      "pass": false
+      "pass": true
     },
     {
       "detail": "ZeroCopyGpuOnly default vs shared-content policy all frames identical: true",
@@ -110,7 +110,7 @@
         "changed_pixels": 9275,
         "exact_bytes_equal": false,
         "max_abs_channel_delta": 57,
-        "mean_abs_channel_delta": 3.261264377170139,
+        "mean_abs_channel_delta": 3.2612711588541665,
         "per_pixel_peak_rgb_delta_p50": 0.0,
         "per_pixel_peak_rgb_delta_p95": 40.0,
         "per_pixel_peak_rgb_delta_p99": 51.0,
@@ -153,7 +153,7 @@
       "hdr_f16_all_frames_equal": false,
       "hdr_f16_capture_step": {
         "differing_pixels": 11911,
-        "differing_values": 35702,
+        "differing_values": 35708,
         "exact": false,
         "first_example": {
           "a_bits": 16736,
@@ -166,7 +166,7 @@
         "values": 147456
       },
       "hdr_f16_differing_frames": 29,
-      "hdr_f16_max_differing_values_per_frame": 35730,
+      "hdr_f16_max_differing_values_per_frame": 35732,
       "off_again": {
         "changed_percent": 24.6337890625,
         "changed_pixels": 9081,
@@ -204,9 +204,9 @@
           "changed_pixels": 9110,
           "equal": false,
           "max_abs_channel_delta": 57,
-          "mean_abs_channel_delta": 3.682712131076389,
+          "mean_abs_channel_delta": 3.6827256944444446,
           "sha256_a": "abd516227bff3c7fd39e8e8c2630b9af1d064aac4b2abafa68bfa55c8cc33812",
-          "sha256_b": "85da024a7b1d2d7f81b952621b2ffb975e8f0744b1d956a427d4e9b120df9ffd",
+          "sha256_b": "01cf0b190e60f8f6d1d24a6ab9d71045aaa8e6a04cbf94d9469be26ebd3e03b2",
           "step": 2,
           "total_pixels": 36864
         },
@@ -294,9 +294,9 @@
           "changed_pixels": 9166,
           "equal": false,
           "max_abs_channel_delta": 57,
-          "mean_abs_channel_delta": 3.515231662326389,
+          "mean_abs_channel_delta": 3.5152384440104165,
           "sha256_a": "70a3ce8b43040f47d9953ee0a767f26b373be90584e1abf13562211ec9469d8b",
-          "sha256_b": "7e14ee291893c8a02f5fd3314f37ac254908142100bc5c3e0bb4cf7de3b5024b",
+          "sha256_b": "2fe062078f03fbc31c743c57fca1ef4e53629477ddaa97428de90f8d85c5ae5f",
           "step": 11,
           "total_pixels": 36864
         },
@@ -304,9 +304,9 @@
           "changed_pixels": 9193,
           "equal": false,
           "max_abs_channel_delta": 57,
-          "mean_abs_channel_delta": 3.5258246527777777,
+          "mean_abs_channel_delta": 3.5258314344618054,
           "sha256_a": "639402167835c5892b03d5382b4c966b2ad07c7a38e4a4efe5636d1c38fbe538",
-          "sha256_b": "47bbf54601ca1bfc75a9b2016a5cd7006b062c04c22df5bc88f714e563ee6dbe",
+          "sha256_b": "4f173559a2cc266ac94cd3041ec7fa5e8d8b51f2ad928fe1da3617eea58c3334",
           "step": 12,
           "total_pixels": 36864
         },
@@ -314,9 +314,9 @@
           "changed_pixels": 9202,
           "equal": false,
           "max_abs_channel_delta": 57,
-          "mean_abs_channel_delta": 3.4426812065972223,
+          "mean_abs_channel_delta": 3.4426947699652777,
           "sha256_a": "e0e3ecb3a91447310c38c169a0c34e408878f981e6cf7102185293850a56b21c",
-          "sha256_b": "53b2eea0dc20f84da253543fa2b3bfa20ccf1f54d5220ee4673ff93e0d960554",
+          "sha256_b": "898a13f80270a3dab7b4fb89e36e00cc8434e93a8bea4b13bc8dcea8903b23ea",
           "step": 13,
           "total_pixels": 36864
         },
@@ -334,9 +334,9 @@
           "changed_pixels": 9219,
           "equal": false,
           "max_abs_channel_delta": 57,
-          "mean_abs_channel_delta": 3.422512478298611,
+          "mean_abs_channel_delta": 3.422519259982639,
           "sha256_a": "e2301b8047f34349f99d4df861b3c8a26bb9d032e291127fe56be55f0b990e0e",
-          "sha256_b": "a23c5ac7b32de5f6fc4527979e28f210d72a1cf36479dc3e8636643fce01a9c5",
+          "sha256_b": "8f352b744ece268e10bd5e6f007240cb78c60fb8bb228fc7e6940deea6357ce0",
           "step": 15,
           "total_pixels": 36864
         },
@@ -344,9 +344,9 @@
           "changed_pixels": 9209,
           "equal": false,
           "max_abs_channel_delta": 57,
-          "mean_abs_channel_delta": 3.3855658637152777,
+          "mean_abs_channel_delta": 3.3855726453993054,
           "sha256_a": "899786ba91e4280436ec51c67ffc527a767ff6f9f60504708f9621f7ec691740",
-          "sha256_b": "c54174c1a6e6b2700b61c9a6c777cc9a7ac494eb18755358ebbe96ddabbd521e",
+          "sha256_b": "33aa704b017e9c51826159284e3c841ae7fc26365feaf72b00861207d52e1a32",
           "step": 16,
           "total_pixels": 36864
         },
@@ -354,9 +354,9 @@
           "changed_pixels": 9181,
           "equal": false,
           "max_abs_channel_delta": 57,
-          "mean_abs_channel_delta": 3.3858778211805554,
+          "mean_abs_channel_delta": 3.3858846028645835,
           "sha256_a": "7c20c6aaa62a6400d066a6ca00ec33f01700612a10de959723ef2e8341618559",
-          "sha256_b": "cfe4365e3ff9488d15221918cc58cc2f96dd38ec8c0e9a66761dc991f2b27051",
+          "sha256_b": "971c2290c8ad86512e304948091ae1c36ba04c9f5fb4b35e81453ebfa0b1c99d",
           "step": 17,
           "total_pixels": 36864
         },
@@ -374,9 +374,9 @@
           "changed_pixels": 9232,
           "equal": false,
           "max_abs_channel_delta": 57,
-          "mean_abs_channel_delta": 3.3017645941840277,
+          "mean_abs_channel_delta": 3.3017713758680554,
           "sha256_a": "1b014e64ca329d442517ec281181c3a9d0c3fd80aa4401c3718ac1a6306e67f2",
-          "sha256_b": "6761ddb054e79a8c1356bc7bc439c06671b3a6e7327df8c85b297513ff6bd985",
+          "sha256_b": "16166cc82fe6dd5c8de0646437997c2a0a523f6bf5db345932a93f961cce8d23",
           "step": 19,
           "total_pixels": 36864
         },
@@ -384,9 +384,9 @@
           "changed_pixels": 9280,
           "equal": false,
           "max_abs_channel_delta": 57,
-          "mean_abs_channel_delta": 3.297207302517361,
+          "mean_abs_channel_delta": 3.297214084201389,
           "sha256_a": "da4a3d9d19d55667b8c60454c3f5af3e0a14a03bed3c6ff0a9584d1c34782edb",
-          "sha256_b": "9c778f69426e2aa7a895efb94aaef75445e943b60f107b43167bbbd4819bb0a5",
+          "sha256_b": "6c5cfbf7e3ea27f79149ed4a89000cade5e8d3684166fda947dbcd0692f17e58",
           "step": 20,
           "total_pixels": 36864
         },
@@ -404,9 +404,9 @@
           "changed_pixels": 9253,
           "equal": false,
           "max_abs_channel_delta": 57,
-          "mean_abs_channel_delta": 3.2626139322916665,
+          "mean_abs_channel_delta": 3.2626207139756946,
           "sha256_a": "ea025d7e6f7d5bf159810abd14bc83cc2a9a62dce84a61d2f953a8ecf748c585",
-          "sha256_b": "47612083dedf9a4b253985ace2f0551ede27fffe002e4e7ee49e960fcf21c6a8",
+          "sha256_b": "31197c7773db8e35b54b83e5900954f43e44a2e69eba03d0165c4546e5a8a955",
           "step": 22,
           "total_pixels": 36864
         },
@@ -414,9 +414,9 @@
           "changed_pixels": 9263,
           "equal": false,
           "max_abs_channel_delta": 57,
-          "mean_abs_channel_delta": 3.2383829752604165,
+          "mean_abs_channel_delta": 3.2383897569444446,
           "sha256_a": "74fb5bd747299adc0617d47412ae32bfd35032de817f94644ae504bd23e964a7",
-          "sha256_b": "b1fcbeba95d226597478dcdc92aeab3c1404e08a96e706ea8a1a40fbb92558c2",
+          "sha256_b": "8be1ea1f179962dd8538bbde6999b60cab4bbe49e2617c8c679477ae88d9497b",
           "step": 23,
           "total_pixels": 36864
         },
@@ -424,9 +424,9 @@
           "changed_pixels": 9275,
           "equal": false,
           "max_abs_channel_delta": 57,
-          "mean_abs_channel_delta": 3.261264377170139,
+          "mean_abs_channel_delta": 3.2612711588541665,
           "sha256_a": "65608ef8a6696794866fb6c9b62a8872a76cd99fb7cfcf37ea36f2acf622bd68",
-          "sha256_b": "1e0e132e3f61b44f7dc42f3091391617eccdd6f2268a538595e41d9d84b346ed",
+          "sha256_b": "7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3",
           "step": 24,
           "total_pixels": 36864
         }
@@ -1127,14 +1127,14 @@
     },
     "zero_copy_shared_vs_blocking_shared": {
       "a": "zero_copy_shared_content",
-      "all_frames_bitwise_equal": false,
+      "all_frames_bitwise_equal": true,
       "b": "blocking_capture_shared_content",
       "capture_step": {
-        "changed_percent": 0.002712673611111111,
-        "changed_pixels": 1,
-        "exact_bytes_equal": false,
-        "max_abs_channel_delta": 1,
-        "mean_abs_channel_delta": 6.781684027777777e-6,
+        "changed_percent": 0.0,
+        "changed_pixels": 0,
+        "exact_bytes_equal": true,
+        "max_abs_channel_delta": 0,
+        "mean_abs_channel_delta": 0.0,
         "per_pixel_peak_rgb_delta_p50": 0.0,
         "per_pixel_peak_rgb_delta_p95": 0.0,
         "per_pixel_peak_rgb_delta_p99": 0.0,
@@ -1145,7 +1145,6 @@
         0,
         0,
         0,
-        2,
         0,
         0,
         0,
@@ -1154,43 +1153,31 @@
         0,
         0,
         0,
-        1,
-        1,
-        2,
         0,
-        1,
-        1,
-        1,
         0,
-        1,
-        1,
         0,
-        1,
-        1,
-        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
         0,
         0
       ],
-      "changed_pixels_max": 2,
+      "changed_pixels_max": 0,
       "changed_pixels_min": 0,
       "frames_compared": 29,
-      "hdr_f16_all_frames_equal": false,
-      "hdr_f16_capture_step": {
-        "differing_pixels": 96,
-        "differing_values": 97,
-        "exact": false,
-        "first_example": {
-          "a_bits": 16389,
-          "b_bits": 16388,
-          "channel": 0,
-          "pixel": 16021
-        },
-        "max_f16_word_delta": 1,
-        "total_pixels": 36864,
-        "values": 147456
-      },
-      "hdr_f16_differing_frames": 24,
-      "hdr_f16_max_differing_values_per_frame": 97,
+      "hdr_f16_all_frames_equal": true,
+      "hdr_f16_capture_step": null,
+      "hdr_f16_differing_frames": 0,
+      "hdr_f16_max_differing_values_per_frame": 0,
       "off_again": {
         "changed_percent": 0.0,
         "changed_pixels": 0,
@@ -1225,12 +1212,12 @@
           "total_pixels": 36864
         },
         {
-          "changed_pixels": 2,
-          "equal": false,
-          "max_abs_channel_delta": 1,
-          "mean_abs_channel_delta": 0.000013563368055555555,
+          "changed_pixels": 0,
+          "equal": true,
+          "max_abs_channel_delta": 0,
+          "mean_abs_channel_delta": 0.0,
           "sha256_a": "01cf0b190e60f8f6d1d24a6ab9d71045aaa8e6a04cbf94d9469be26ebd3e03b2",
-          "sha256_b": "85da024a7b1d2d7f81b952621b2ffb975e8f0744b1d956a427d4e9b120df9ffd",
+          "sha256_b": "01cf0b190e60f8f6d1d24a6ab9d71045aaa8e6a04cbf94d9469be26ebd3e03b2",
           "step": 2,
           "total_pixels": 36864
         },
@@ -1315,32 +1302,32 @@
           "total_pixels": 36864
         },
         {
-          "changed_pixels": 1,
-          "equal": false,
-          "max_abs_channel_delta": 1,
-          "mean_abs_channel_delta": 6.781684027777777e-6,
+          "changed_pixels": 0,
+          "equal": true,
+          "max_abs_channel_delta": 0,
+          "mean_abs_channel_delta": 0.0,
           "sha256_a": "2fe062078f03fbc31c743c57fca1ef4e53629477ddaa97428de90f8d85c5ae5f",
-          "sha256_b": "7e14ee291893c8a02f5fd3314f37ac254908142100bc5c3e0bb4cf7de3b5024b",
+          "sha256_b": "2fe062078f03fbc31c743c57fca1ef4e53629477ddaa97428de90f8d85c5ae5f",
           "step": 11,
           "total_pixels": 36864
         },
         {
-          "changed_pixels": 1,
-          "equal": false,
-          "max_abs_channel_delta": 1,
-          "mean_abs_channel_delta": 6.781684027777777e-6,
+          "changed_pixels": 0,
+          "equal": true,
+          "max_abs_channel_delta": 0,
+          "mean_abs_channel_delta": 0.0,
           "sha256_a": "4f173559a2cc266ac94cd3041ec7fa5e8d8b51f2ad928fe1da3617eea58c3334",
-          "sha256_b": "47bbf54601ca1bfc75a9b2016a5cd7006b062c04c22df5bc88f714e563ee6dbe",
+          "sha256_b": "4f173559a2cc266ac94cd3041ec7fa5e8d8b51f2ad928fe1da3617eea58c3334",
           "step": 12,
           "total_pixels": 36864
         },
         {
-          "changed_pixels": 2,
-          "equal": false,
-          "max_abs_channel_delta": 1,
-          "mean_abs_channel_delta": 0.000013563368055555555,
+          "changed_pixels": 0,
+          "equal": true,
+          "max_abs_channel_delta": 0,
+          "mean_abs_channel_delta": 0.0,
           "sha256_a": "898a13f80270a3dab7b4fb89e36e00cc8434e93a8bea4b13bc8dcea8903b23ea",
-          "sha256_b": "53b2eea0dc20f84da253543fa2b3bfa20ccf1f54d5220ee4673ff93e0d960554",
+          "sha256_b": "898a13f80270a3dab7b4fb89e36e00cc8434e93a8bea4b13bc8dcea8903b23ea",
           "step": 13,
           "total_pixels": 36864
         },
@@ -1355,32 +1342,32 @@
           "total_pixels": 36864
         },
         {
-          "changed_pixels": 1,
-          "equal": false,
-          "max_abs_channel_delta": 1,
-          "mean_abs_channel_delta": 6.781684027777777e-6,
+          "changed_pixels": 0,
+          "equal": true,
+          "max_abs_channel_delta": 0,
+          "mean_abs_channel_delta": 0.0,
           "sha256_a": "8f352b744ece268e10bd5e6f007240cb78c60fb8bb228fc7e6940deea6357ce0",
-          "sha256_b": "a23c5ac7b32de5f6fc4527979e28f210d72a1cf36479dc3e8636643fce01a9c5",
+          "sha256_b": "8f352b744ece268e10bd5e6f007240cb78c60fb8bb228fc7e6940deea6357ce0",
           "step": 15,
           "total_pixels": 36864
         },
         {
-          "changed_pixels": 1,
-          "equal": false,
-          "max_abs_channel_delta": 1,
-          "mean_abs_channel_delta": 6.781684027777777e-6,
+          "changed_pixels": 0,
+          "equal": true,
+          "max_abs_channel_delta": 0,
+          "mean_abs_channel_delta": 0.0,
           "sha256_a": "33aa704b017e9c51826159284e3c841ae7fc26365feaf72b00861207d52e1a32",
-          "sha256_b": "c54174c1a6e6b2700b61c9a6c777cc9a7ac494eb18755358ebbe96ddabbd521e",
+          "sha256_b": "33aa704b017e9c51826159284e3c841ae7fc26365feaf72b00861207d52e1a32",
           "step": 16,
           "total_pixels": 36864
         },
         {
-          "changed_pixels": 1,
-          "equal": false,
-          "max_abs_channel_delta": 1,
-          "mean_abs_channel_delta": 6.781684027777777e-6,
+          "changed_pixels": 0,
+          "equal": true,
+          "max_abs_channel_delta": 0,
+          "mean_abs_channel_delta": 0.0,
           "sha256_a": "971c2290c8ad86512e304948091ae1c36ba04c9f5fb4b35e81453ebfa0b1c99d",
-          "sha256_b": "cfe4365e3ff9488d15221918cc58cc2f96dd38ec8c0e9a66761dc991f2b27051",
+          "sha256_b": "971c2290c8ad86512e304948091ae1c36ba04c9f5fb4b35e81453ebfa0b1c99d",
           "step": 17,
           "total_pixels": 36864
         },
@@ -1395,22 +1382,22 @@
           "total_pixels": 36864
         },
         {
-          "changed_pixels": 1,
-          "equal": false,
-          "max_abs_channel_delta": 1,
-          "mean_abs_channel_delta": 6.781684027777777e-6,
+          "changed_pixels": 0,
+          "equal": true,
+          "max_abs_channel_delta": 0,
+          "mean_abs_channel_delta": 0.0,
           "sha256_a": "16166cc82fe6dd5c8de0646437997c2a0a523f6bf5db345932a93f961cce8d23",
-          "sha256_b": "6761ddb054e79a8c1356bc7bc439c06671b3a6e7327df8c85b297513ff6bd985",
+          "sha256_b": "16166cc82fe6dd5c8de0646437997c2a0a523f6bf5db345932a93f961cce8d23",
           "step": 19,
           "total_pixels": 36864
         },
         {
-          "changed_pixels": 1,
-          "equal": false,
-          "max_abs_channel_delta": 1,
-          "mean_abs_channel_delta": 6.781684027777777e-6,
+          "changed_pixels": 0,
+          "equal": true,
+          "max_abs_channel_delta": 0,
+          "mean_abs_channel_delta": 0.0,
           "sha256_a": "6c5cfbf7e3ea27f79149ed4a89000cade5e8d3684166fda947dbcd0692f17e58",
-          "sha256_b": "9c778f69426e2aa7a895efb94aaef75445e943b60f107b43167bbbd4819bb0a5",
+          "sha256_b": "6c5cfbf7e3ea27f79149ed4a89000cade5e8d3684166fda947dbcd0692f17e58",
           "step": 20,
           "total_pixels": 36864
         },
@@ -1425,32 +1412,32 @@
           "total_pixels": 36864
         },
         {
-          "changed_pixels": 1,
-          "equal": false,
-          "max_abs_channel_delta": 1,
-          "mean_abs_channel_delta": 6.781684027777777e-6,
+          "changed_pixels": 0,
+          "equal": true,
+          "max_abs_channel_delta": 0,
+          "mean_abs_channel_delta": 0.0,
           "sha256_a": "31197c7773db8e35b54b83e5900954f43e44a2e69eba03d0165c4546e5a8a955",
-          "sha256_b": "47612083dedf9a4b253985ace2f0551ede27fffe002e4e7ee49e960fcf21c6a8",
+          "sha256_b": "31197c7773db8e35b54b83e5900954f43e44a2e69eba03d0165c4546e5a8a955",
           "step": 22,
           "total_pixels": 36864
         },
         {
-          "changed_pixels": 1,
-          "equal": false,
-          "max_abs_channel_delta": 1,
-          "mean_abs_channel_delta": 6.781684027777777e-6,
+          "changed_pixels": 0,
+          "equal": true,
+          "max_abs_channel_delta": 0,
+          "mean_abs_channel_delta": 0.0,
           "sha256_a": "8be1ea1f179962dd8538bbde6999b60cab4bbe49e2617c8c679477ae88d9497b",
-          "sha256_b": "b1fcbeba95d226597478dcdc92aeab3c1404e08a96e706ea8a1a40fbb92558c2",
+          "sha256_b": "8be1ea1f179962dd8538bbde6999b60cab4bbe49e2617c8c679477ae88d9497b",
           "step": 23,
           "total_pixels": 36864
         },
         {
-          "changed_pixels": 1,
-          "equal": false,
-          "max_abs_channel_delta": 1,
-          "mean_abs_channel_delta": 6.781684027777777e-6,
+          "changed_pixels": 0,
+          "equal": true,
+          "max_abs_channel_delta": 0,
+          "mean_abs_channel_delta": 0.0,
           "sha256_a": "7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3",
-          "sha256_b": "1e0e132e3f61b44f7dc42f3091391617eccdd6f2268a538595e41d9d84b346ed",
+          "sha256_b": "7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3",
           "step": 24,
           "total_pixels": 36864
         }
@@ -1490,7 +1477,7 @@
     "warmup_off_frames": 3
   },
   "date": "2026-12-22",
-  "failed": 1,
+  "failed": 0,
   "hardware_accelerated": true,
   "limits": [
     "RGBA8 (Rgba8Unorm) post-tonemap pixels only; zero-copy does not materialize HDR/depth for comparison.",
@@ -1507,7 +1494,7 @@
     "SSGI/SSR/SSS/fog/TAA/decals/gdshader parity (they are disabled in the shared-content comparison)",
     "Global renderer parity beyond the measured 192x192 24-step production scene"
   ],
-  "passed": 16,
+  "passed": 17,
   "recipe": {
     "dt_seconds": 0.016666668,
     "id": "continuum.ember_shell.runtime_100k.v1",
@@ -1593,7 +1580,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 586.081,
+          "wall_ms": 648.7772080000001,
           "zero_copy_output_empty": false
         },
         {
@@ -1615,7 +1602,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 55.226458,
+          "wall_ms": 99.068834,
           "zero_copy_output_empty": false
         },
         {
@@ -1637,7 +1624,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 60.476417,
+          "wall_ms": 72.69275,
           "zero_copy_output_empty": false
         },
         {
@@ -1659,7 +1646,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 116.6335,
+          "wall_ms": 94.86687500000001,
           "zero_copy_output_empty": false
         },
         {
@@ -1681,7 +1668,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 113.87391600000001,
+          "wall_ms": 97.792709,
           "zero_copy_output_empty": false
         },
         {
@@ -1703,7 +1690,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 69.215542,
+          "wall_ms": 76.97870900000001,
           "zero_copy_output_empty": false
         },
         {
@@ -1725,7 +1712,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 67.266167,
+          "wall_ms": 75.9845,
           "zero_copy_output_empty": false
         },
         {
@@ -1747,7 +1734,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 78.590541,
+          "wall_ms": 91.729375,
           "zero_copy_output_empty": false
         },
         {
@@ -1769,7 +1756,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 66.026375,
+          "wall_ms": 72.28591700000001,
           "zero_copy_output_empty": false
         },
         {
@@ -1791,7 +1778,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 62.927042,
+          "wall_ms": 70.08558400000001,
           "zero_copy_output_empty": false
         },
         {
@@ -1813,7 +1800,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 58.590999999999994,
+          "wall_ms": 85.868125,
           "zero_copy_output_empty": false
         },
         {
@@ -1835,7 +1822,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 61.225084,
+          "wall_ms": 102.180959,
           "zero_copy_output_empty": false
         },
         {
@@ -1857,7 +1844,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 95.984083,
+          "wall_ms": 74.325625,
           "zero_copy_output_empty": false
         },
         {
@@ -1879,7 +1866,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 64.61975000000001,
+          "wall_ms": 62.176666999999995,
           "zero_copy_output_empty": false
         },
         {
@@ -1901,7 +1888,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 63.337041,
+          "wall_ms": 79.44291700000001,
           "zero_copy_output_empty": false
         },
         {
@@ -1923,7 +1910,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 292.513708,
+          "wall_ms": 92.05825,
           "zero_copy_output_empty": false
         },
         {
@@ -1945,7 +1932,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 56.300208999999995,
+          "wall_ms": 134.772125,
           "zero_copy_output_empty": false
         },
         {
@@ -1967,7 +1954,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 63.19412500000001,
+          "wall_ms": 169.158667,
           "zero_copy_output_empty": false
         },
         {
@@ -1989,7 +1976,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 55.002333,
+          "wall_ms": 75.8655,
           "zero_copy_output_empty": false
         },
         {
@@ -2011,7 +1998,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 59.798958,
+          "wall_ms": 91.897958,
           "zero_copy_output_empty": false
         },
         {
@@ -2033,7 +2020,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 92.186958,
+          "wall_ms": 83.453333,
           "zero_copy_output_empty": false
         },
         {
@@ -2055,7 +2042,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 104.146625,
+          "wall_ms": 144.188792,
           "zero_copy_output_empty": false
         },
         {
@@ -2077,7 +2064,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 50.564334,
+          "wall_ms": 99.000333,
           "zero_copy_output_empty": false
         },
         {
@@ -2099,17 +2086,17 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 90.591916,
+          "wall_ms": 102.032459,
           "zero_copy_output_empty": false
         }
       ],
       "step_wall_ms": {
         "count": 24,
-        "max_ms": 586.081,
-        "mean_ms": 103.51554508333334,
-        "min_ms": 50.564334,
-        "p50_ms": 66.026375,
-        "p95_ms": 292.513708
+        "max_ms": 648.7772080000001,
+        "mean_ms": 116.52850712499999,
+        "min_ms": 62.176666999999995,
+        "p50_ms": 91.897958,
+        "p95_ms": 169.158667
       },
       "total_verification_map_batches": 0,
       "zero_copy_outputs_all_empty": true
@@ -2124,7 +2111,7 @@
         "fog_output_present": false,
         "gdshader_draws_executed": 0,
         "particles_output_present": true,
-        "sha256": "1e0e132e3f61b44f7dc42f3091391617eccdd6f2268a538595e41d9d84b346ed",
+        "sha256": "7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3",
         "ssgi_output_present": false,
         "sss_output_present": false,
         "step": 24,
@@ -2187,7 +2174,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 634.2055829999999,
+          "wall_ms": 679.95575,
           "zero_copy_output_empty": false
         },
         {
@@ -2200,7 +2187,7 @@
           "map_batches": 4,
           "mapped_buffers": 9,
           "particles_output_present": true,
-          "sha256": "85da024a7b1d2d7f81b952621b2ffb975e8f0744b1d956a427d4e9b120df9ffd",
+          "sha256": "01cf0b190e60f8f6d1d24a6ab9d71045aaa8e6a04cbf94d9469be26ebd3e03b2",
           "ssgi_output_present": false,
           "sss_output_present": false,
           "step": 2,
@@ -2209,7 +2196,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 47.431916,
+          "wall_ms": 102.613834,
           "zero_copy_output_empty": false
         },
         {
@@ -2231,7 +2218,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 96.076333,
+          "wall_ms": 83.07566700000001,
           "zero_copy_output_empty": false
         },
         {
@@ -2253,7 +2240,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 57.779125,
+          "wall_ms": 129.916833,
           "zero_copy_output_empty": false
         },
         {
@@ -2275,7 +2262,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 64.17904200000001,
+          "wall_ms": 99.274584,
           "zero_copy_output_empty": false
         },
         {
@@ -2297,7 +2284,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 88.98412499999999,
+          "wall_ms": 62.587709000000004,
           "zero_copy_output_empty": false
         },
         {
@@ -2319,7 +2306,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 94.655292,
+          "wall_ms": 128.20304099999998,
           "zero_copy_output_empty": false
         },
         {
@@ -2341,7 +2328,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 75.47475,
+          "wall_ms": 39.747417,
           "zero_copy_output_empty": false
         },
         {
@@ -2363,7 +2350,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 54.54725,
+          "wall_ms": 45.146667,
           "zero_copy_output_empty": false
         },
         {
@@ -2385,7 +2372,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 92.642708,
+          "wall_ms": 168.343625,
           "zero_copy_output_empty": false
         },
         {
@@ -2398,7 +2385,7 @@
           "map_batches": 4,
           "mapped_buffers": 9,
           "particles_output_present": true,
-          "sha256": "7e14ee291893c8a02f5fd3314f37ac254908142100bc5c3e0bb4cf7de3b5024b",
+          "sha256": "2fe062078f03fbc31c743c57fca1ef4e53629477ddaa97428de90f8d85c5ae5f",
           "ssgi_output_present": false,
           "sss_output_present": false,
           "step": 11,
@@ -2407,7 +2394,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 71.203792,
+          "wall_ms": 60.908208,
           "zero_copy_output_empty": false
         },
         {
@@ -2420,7 +2407,7 @@
           "map_batches": 4,
           "mapped_buffers": 9,
           "particles_output_present": true,
-          "sha256": "47bbf54601ca1bfc75a9b2016a5cd7006b062c04c22df5bc88f714e563ee6dbe",
+          "sha256": "4f173559a2cc266ac94cd3041ec7fa5e8d8b51f2ad928fe1da3617eea58c3334",
           "ssgi_output_present": false,
           "sss_output_present": false,
           "step": 12,
@@ -2429,7 +2416,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 74.652125,
+          "wall_ms": 58.080792,
           "zero_copy_output_empty": false
         },
         {
@@ -2442,7 +2429,7 @@
           "map_batches": 4,
           "mapped_buffers": 9,
           "particles_output_present": true,
-          "sha256": "53b2eea0dc20f84da253543fa2b3bfa20ccf1f54d5220ee4673ff93e0d960554",
+          "sha256": "898a13f80270a3dab7b4fb89e36e00cc8434e93a8bea4b13bc8dcea8903b23ea",
           "ssgi_output_present": false,
           "sss_output_present": false,
           "step": 13,
@@ -2451,7 +2438,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 93.168834,
+          "wall_ms": 73.420625,
           "zero_copy_output_empty": false
         },
         {
@@ -2473,7 +2460,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 104.021375,
+          "wall_ms": 78.690709,
           "zero_copy_output_empty": false
         },
         {
@@ -2486,7 +2473,7 @@
           "map_batches": 4,
           "mapped_buffers": 9,
           "particles_output_present": true,
-          "sha256": "a23c5ac7b32de5f6fc4527979e28f210d72a1cf36479dc3e8636643fce01a9c5",
+          "sha256": "8f352b744ece268e10bd5e6f007240cb78c60fb8bb228fc7e6940deea6357ce0",
           "ssgi_output_present": false,
           "sss_output_present": false,
           "step": 15,
@@ -2495,7 +2482,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 59.676624999999994,
+          "wall_ms": 130.123667,
           "zero_copy_output_empty": false
         },
         {
@@ -2508,7 +2495,7 @@
           "map_batches": 4,
           "mapped_buffers": 9,
           "particles_output_present": true,
-          "sha256": "c54174c1a6e6b2700b61c9a6c777cc9a7ac494eb18755358ebbe96ddabbd521e",
+          "sha256": "33aa704b017e9c51826159284e3c841ae7fc26365feaf72b00861207d52e1a32",
           "ssgi_output_present": false,
           "sss_output_present": false,
           "step": 16,
@@ -2517,7 +2504,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 63.010916,
+          "wall_ms": 44.95025,
           "zero_copy_output_empty": false
         },
         {
@@ -2530,7 +2517,7 @@
           "map_batches": 4,
           "mapped_buffers": 9,
           "particles_output_present": true,
-          "sha256": "cfe4365e3ff9488d15221918cc58cc2f96dd38ec8c0e9a66761dc991f2b27051",
+          "sha256": "971c2290c8ad86512e304948091ae1c36ba04c9f5fb4b35e81453ebfa0b1c99d",
           "ssgi_output_present": false,
           "sss_output_present": false,
           "step": 17,
@@ -2539,7 +2526,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 93.27933300000001,
+          "wall_ms": 72.968334,
           "zero_copy_output_empty": false
         },
         {
@@ -2561,7 +2548,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 67.53,
+          "wall_ms": 98.542542,
           "zero_copy_output_empty": false
         },
         {
@@ -2574,7 +2561,7 @@
           "map_batches": 4,
           "mapped_buffers": 9,
           "particles_output_present": true,
-          "sha256": "6761ddb054e79a8c1356bc7bc439c06671b3a6e7327df8c85b297513ff6bd985",
+          "sha256": "16166cc82fe6dd5c8de0646437997c2a0a523f6bf5db345932a93f961cce8d23",
           "ssgi_output_present": false,
           "sss_output_present": false,
           "step": 19,
@@ -2583,7 +2570,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 62.305541,
+          "wall_ms": 156.29125,
           "zero_copy_output_empty": false
         },
         {
@@ -2596,7 +2583,7 @@
           "map_batches": 4,
           "mapped_buffers": 9,
           "particles_output_present": true,
-          "sha256": "9c778f69426e2aa7a895efb94aaef75445e943b60f107b43167bbbd4819bb0a5",
+          "sha256": "6c5cfbf7e3ea27f79149ed4a89000cade5e8d3684166fda947dbcd0692f17e58",
           "ssgi_output_present": false,
           "sss_output_present": false,
           "step": 20,
@@ -2605,7 +2592,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 72.062875,
+          "wall_ms": 69.666958,
           "zero_copy_output_empty": false
         },
         {
@@ -2627,7 +2614,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 78.143708,
+          "wall_ms": 97.309166,
           "zero_copy_output_empty": false
         },
         {
@@ -2640,7 +2627,7 @@
           "map_batches": 4,
           "mapped_buffers": 9,
           "particles_output_present": true,
-          "sha256": "47612083dedf9a4b253985ace2f0551ede27fffe002e4e7ee49e960fcf21c6a8",
+          "sha256": "31197c7773db8e35b54b83e5900954f43e44a2e69eba03d0165c4546e5a8a955",
           "ssgi_output_present": false,
           "sss_output_present": false,
           "step": 22,
@@ -2649,7 +2636,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 44.494834,
+          "wall_ms": 176.53375,
           "zero_copy_output_empty": false
         },
         {
@@ -2662,7 +2649,7 @@
           "map_batches": 4,
           "mapped_buffers": 9,
           "particles_output_present": true,
-          "sha256": "b1fcbeba95d226597478dcdc92aeab3c1404e08a96e706ea8a1a40fbb92558c2",
+          "sha256": "8be1ea1f179962dd8538bbde6999b60cab4bbe49e2617c8c679477ae88d9497b",
           "ssgi_output_present": false,
           "sss_output_present": false,
           "step": 23,
@@ -2671,7 +2658,7 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 57.209708,
+          "wall_ms": 100.45470800000001,
           "zero_copy_output_empty": false
         },
         {
@@ -2684,7 +2671,7 @@
           "map_batches": 4,
           "mapped_buffers": 9,
           "particles_output_present": true,
-          "sha256": "1e0e132e3f61b44f7dc42f3091391617eccdd6f2268a538595e41d9d84b346ed",
+          "sha256": "7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3",
           "ssgi_output_present": false,
           "sss_output_present": false,
           "step": 24,
@@ -2693,17 +2680,17 @@
           "triangles": 24,
           "verification_map_batches": 0,
           "verification_mapped_buffers": 0,
-          "wall_ms": 51.085875,
+          "wall_ms": 132.100041,
           "zero_copy_output_empty": false
         }
       ],
       "step_wall_ms": {
         "count": 24,
-        "max_ms": 634.2055829999999,
-        "mean_ms": 95.742569375,
-        "min_ms": 44.494834,
-        "p50_ms": 72.062875,
-        "p95_ms": 104.021375
+        "max_ms": 679.95575,
+        "mean_ms": 120.37108862500001,
+        "min_ms": 39.747417,
+        "p50_ms": 98.542542,
+        "p95_ms": 176.53375
       },
       "total_verification_map_batches": 0,
       "zero_copy_outputs_all_empty": true
@@ -2781,7 +2768,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 521.841083,
+          "wall_ms": 555.987125,
           "zero_copy_output_empty": true
         },
         {
@@ -2803,7 +2790,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 8.944083000000001,
+          "wall_ms": 10.838958,
           "zero_copy_output_empty": true
         },
         {
@@ -2825,7 +2812,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 8.943249999999999,
+          "wall_ms": 8.777792,
           "zero_copy_output_empty": true
         },
         {
@@ -2847,7 +2834,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 16.492666,
+          "wall_ms": 17.149917000000002,
           "zero_copy_output_empty": true
         },
         {
@@ -2869,7 +2856,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 13.738125,
+          "wall_ms": 21.370083,
           "zero_copy_output_empty": true
         },
         {
@@ -2891,7 +2878,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 9.500791999999999,
+          "wall_ms": 11.777667000000001,
           "zero_copy_output_empty": true
         },
         {
@@ -2913,7 +2900,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 6.760042,
+          "wall_ms": 16.259249999999998,
           "zero_copy_output_empty": true
         },
         {
@@ -2935,7 +2922,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 79.05924999999999,
+          "wall_ms": 24.5695,
           "zero_copy_output_empty": true
         },
         {
@@ -2957,7 +2944,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 29.998916,
+          "wall_ms": 31.0615,
           "zero_copy_output_empty": true
         },
         {
@@ -2979,7 +2966,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 10.824292,
+          "wall_ms": 19.721666999999997,
           "zero_copy_output_empty": true
         },
         {
@@ -3001,7 +2988,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 22.588167,
+          "wall_ms": 14.902125,
           "zero_copy_output_empty": true
         },
         {
@@ -3023,7 +3010,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 16.993125000000003,
+          "wall_ms": 10.75375,
           "zero_copy_output_empty": true
         },
         {
@@ -3045,7 +3032,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 22.920375,
+          "wall_ms": 15.037916000000001,
           "zero_copy_output_empty": true
         },
         {
@@ -3067,7 +3054,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 13.253875,
+          "wall_ms": 13.023083,
           "zero_copy_output_empty": true
         },
         {
@@ -3089,7 +3076,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 11.222458,
+          "wall_ms": 16.602709,
           "zero_copy_output_empty": true
         },
         {
@@ -3111,7 +3098,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 13.655084,
+          "wall_ms": 12.980625000000002,
           "zero_copy_output_empty": true
         },
         {
@@ -3133,7 +3120,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 23.262916,
+          "wall_ms": 28.841209,
           "zero_copy_output_empty": true
         },
         {
@@ -3155,7 +3142,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 23.241083999999997,
+          "wall_ms": 23.067041,
           "zero_copy_output_empty": true
         },
         {
@@ -3177,7 +3164,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 17.236749999999997,
+          "wall_ms": 15.241249999999999,
           "zero_copy_output_empty": true
         },
         {
@@ -3199,7 +3186,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 9.375333,
+          "wall_ms": 14.747542000000001,
           "zero_copy_output_empty": true
         },
         {
@@ -3221,7 +3208,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 10.4995,
+          "wall_ms": 23.795666999999998,
           "zero_copy_output_empty": true
         },
         {
@@ -3243,7 +3230,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 17.519582999999997,
+          "wall_ms": 12.641042,
           "zero_copy_output_empty": true
         },
         {
@@ -3265,7 +3252,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 9.618125,
+          "wall_ms": 9.363583,
           "zero_copy_output_empty": true
         },
         {
@@ -3287,17 +3274,17 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 24.034333,
+          "wall_ms": 12.707583999999999,
           "zero_copy_output_empty": true
         }
       ],
       "step_wall_ms": {
         "count": 24,
-        "max_ms": 521.841083,
-        "mean_ms": 39.230133625,
-        "min_ms": 6.760042,
-        "p50_ms": 16.492666,
-        "p95_ms": 79.05924999999999
+        "max_ms": 555.987125,
+        "mean_ms": 39.21744104166667,
+        "min_ms": 8.777792,
+        "p50_ms": 15.241249999999999,
+        "p95_ms": 31.0615
       },
       "total_verification_map_batches": 29,
       "zero_copy_outputs_all_empty": true
@@ -3375,7 +3362,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 601.7591249999999,
+          "wall_ms": 525.919833,
           "zero_copy_output_empty": true
         },
         {
@@ -3397,7 +3384,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 14.299417,
+          "wall_ms": 13.939166,
           "zero_copy_output_empty": true
         },
         {
@@ -3419,7 +3406,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 24.726333,
+          "wall_ms": 15.06175,
           "zero_copy_output_empty": true
         },
         {
@@ -3441,7 +3428,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 10.034292,
+          "wall_ms": 18.307833,
           "zero_copy_output_empty": true
         },
         {
@@ -3463,7 +3450,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 7.328792,
+          "wall_ms": 11.001917,
           "zero_copy_output_empty": true
         },
         {
@@ -3485,7 +3472,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 16.1885,
+          "wall_ms": 18.03675,
           "zero_copy_output_empty": true
         },
         {
@@ -3507,7 +3494,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 16.069166,
+          "wall_ms": 13.571333,
           "zero_copy_output_empty": true
         },
         {
@@ -3529,7 +3516,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 15.282167,
+          "wall_ms": 13.616,
           "zero_copy_output_empty": true
         },
         {
@@ -3551,7 +3538,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 19.377541,
+          "wall_ms": 9.111167,
           "zero_copy_output_empty": true
         },
         {
@@ -3573,7 +3560,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 22.741457999999998,
+          "wall_ms": 15.007542,
           "zero_copy_output_empty": true
         },
         {
@@ -3595,7 +3582,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 22.432167,
+          "wall_ms": 15.879332999999999,
           "zero_copy_output_empty": true
         },
         {
@@ -3617,7 +3604,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 12.587458,
+          "wall_ms": 36.029083,
           "zero_copy_output_empty": true
         },
         {
@@ -3639,7 +3626,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 6.58225,
+          "wall_ms": 10.924415999999999,
           "zero_copy_output_empty": true
         },
         {
@@ -3661,7 +3648,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 10.993958999999998,
+          "wall_ms": 9.214,
           "zero_copy_output_empty": true
         },
         {
@@ -3683,7 +3670,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 13.502416,
+          "wall_ms": 13.666625,
           "zero_copy_output_empty": true
         },
         {
@@ -3705,7 +3692,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 16.02175,
+          "wall_ms": 12.408791,
           "zero_copy_output_empty": true
         },
         {
@@ -3727,7 +3714,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 15.32,
+          "wall_ms": 16.861749999999997,
           "zero_copy_output_empty": true
         },
         {
@@ -3749,7 +3736,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 13.448084000000001,
+          "wall_ms": 10.292667,
           "zero_copy_output_empty": true
         },
         {
@@ -3771,7 +3758,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 15.435832999999999,
+          "wall_ms": 9.79275,
           "zero_copy_output_empty": true
         },
         {
@@ -3793,7 +3780,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 17.430083,
+          "wall_ms": 9.122917,
           "zero_copy_output_empty": true
         },
         {
@@ -3815,7 +3802,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 12.756083,
+          "wall_ms": 11.203709,
           "zero_copy_output_empty": true
         },
         {
@@ -3837,7 +3824,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 14.056083000000001,
+          "wall_ms": 14.396374999999999,
           "zero_copy_output_empty": true
         },
         {
@@ -3859,7 +3846,7 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 8.686582999999999,
+          "wall_ms": 16.418,
           "zero_copy_output_empty": true
         },
         {
@@ -3881,17 +3868,17 @@
           "triangles": 24,
           "verification_map_batches": 1,
           "verification_mapped_buffers": 1,
-          "wall_ms": 15.729959000000001,
+          "wall_ms": 13.967125000000001,
           "zero_copy_output_empty": true
         }
       ],
       "step_wall_ms": {
         "count": 24,
-        "max_ms": 601.7591249999999,
-        "mean_ms": 39.28289579166667,
-        "min_ms": 6.58225,
-        "p50_ms": 15.32,
-        "p95_ms": 24.726333
+        "max_ms": 525.919833,
+        "mean_ms": 35.57295133333334,
+        "min_ms": 9.111167,
+        "p50_ms": 13.939166,
+        "p95_ms": 36.029083
       },
       "total_verification_map_batches": 29,
       "zero_copy_outputs_all_empty": true
@@ -4088,5 +4075,5 @@
       "zero_copy": "runs"
     }
   ],
-  "status": "fail"
+  "status": "pass"
 }

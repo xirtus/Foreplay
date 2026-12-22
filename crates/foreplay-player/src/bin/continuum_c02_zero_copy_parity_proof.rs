@@ -1566,6 +1566,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     let linked_inputs: Vec<PathBuf> = vec![PathBuf::from(RUNTIME_RECIPE_PATH)];
     let mut evidence_files: Vec<PathBuf> = vec![out_dir.join("receipt.json")];
     evidence_files.extend(capture_files.iter().cloned());
+    // README (written alongside the receipt) is evidence too when it is already present.
+    let readme_path = out_dir.join("README.md");
+    if readme_path.exists() {
+        evidence_files.push(readme_path);
+    }
     let manifest = write_manifest(&out_dir, &repo_root, &evidence_files, &source_files, &linked_inputs);
     // Write manifest after receipt is final; the manifest does not hash itself.
     manifest?;

@@ -126,6 +126,12 @@ pub struct GroomCardsReceipt {
     /// (per-cell alpha from real follower strands) vs the earlier procedural atlas.
     #[serde(default)]
     pub atlas_provenance: String,
+    /// Round-68 chosen strand-atlas max-dilation radius in texels (0 = raw).
+    #[serde(default)]
+    pub atlas_dilation_radius: u32,
+    /// Round-68 chosen baked card full width in millimetres (0 = unknown).
+    #[serde(default)]
+    pub card_width_mm: f32,
 }
 
 impl GroomCardsReceipt {

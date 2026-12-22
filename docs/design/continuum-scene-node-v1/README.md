@@ -167,14 +167,15 @@ Recorded results (same isolated target): proof **PASS 11/11**; foreplay-ir conti
 **9 passed** (2 new); foreplay-player `continuum` filter **13 passed** (3 new runtime + 2 new
 scene + 8 existing producer); proof compile check OK.
 
-Optional editor-side test (not part of the proof receipt):
+Editor-side test (not part of the proof receipt):
 
 ```bash
 cargo test -p foreplay-editor --lib continuum_scene_node
 ```
 
-(The editor helper only adds the `EditorCommand::InsertNode` call; the IR test already covers
-the command's reversible round-trip.)
+Recorded: **1 passed, 0 failed** (271 filtered out; editor lib test compile incl. this module).
+The editor helper only adds the `EditorCommand::InsertNode` call; the IR test already covers
+the command's reversible round-trip.
 
 ## Gaps (explicit, not claimed)
 

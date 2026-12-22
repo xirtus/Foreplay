@@ -92,6 +92,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         factors[gi] = (target_w / 0.002).clamp(0.05, 1.0);
     }
     if std::env::var("G5_STUDIO_NO_NARROW").is_ok() { for f in &mut factors { *f = 1.0; } }
+    let width_mult: f32 = std::env::var("G5_STUDIO_WIDTH_MULT").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
+    for f in &mut factors { *f *= width_mult; }
+    println!("width multiplier {width_mult}");
     for q in &mut atlas.quads {
         let f = factors[q.lock_id as usize];
         let c0 = (q.positions[0] + q.positions[1]) * 0.5;

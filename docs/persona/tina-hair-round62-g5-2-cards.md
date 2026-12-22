@@ -255,3 +255,33 @@ not beat the procedural+mel0.55 variant on coverage. **Bounded stop: not a
 pass**; candidate look remains R66's 25,591-mask variant with a persistence
 gap (R66 melanin env is now expressible in receipt). Dilated atlases were
 env-supplied (not persisted in the receipt). No fake.
+
+---
+
+## Round 68 — larger strand-atlas dilation + wider cards (bounded)
+
+Persisted chosen setting fields in `GroomCardsReceipt`: `atlas_dilation_radius:
+u32` and `card_width_mm: f32` (serde default). Final receipt/doc:
+geometry `130d13d1…` (3.0 mm width), atlas = strand atlas dilated radius 20
+(sha `8962f7d0…`, file studio-seat-cards.strand.dil20.atlas.rgba),
+atlas_dilation_radius 20, card_width_mm 3.0, card_melanin 0.55,
+provenance strand_to_card_baker_derived. Tests: 4 passed.
+
+| config | mask | hairline | spec | L* | a* | chroma |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| strand atlas r12 (R67) | 21,116 | 36/97 | 9.56 | 25.71 | 9.05 | 22.87 |
+| strand atlas r16 | 22,786 | 37/97 | 9.25 | 24.64 | 8.79 | 22.51 |
+| strand atlas r20 | 23,915 | 37/97 | 8.70 | 23.98 | 8.66 | 22.35 |
+| 2.5 mm + r20 | 25,682 | 45/97 | 8.57 | 22.86 | 8.33 | 21.70 |
+| **3.0 mm + r20 (chosen)** | **26,890** | **47/97** | **8.27** | 22.28 | 8.09 | 21.35 |
+| procedural + melanin 0.55 (R66) | 25,591 | 40/97 | 7.64 | 23.42 | 7.61 | 21.14 |
+| strand target | 35,459 | 63/97 | 7.58 | 23.42 | 13.81 | 23.69 |
+
+Image `studio-cards-strandatlas-30mm-dilx20.png` (sha 0bc14eaf…): natural
+brown hair, thin wisps, **no broad face strips**. 3.0 mm + r20 beats the
+procedural+mel0.55 variant on mask (+1.3 k) and hairline (+7) with spec 8.27,
+but is still well short of strand targets (mask 76 %, hairline 57 %, a* 59 %,
+chroma −10 %). **Not accepted; G5-2 not closed** (bounded stop). Dilation was
+computed by an external Python max-filter and the pre-dilated atlas is loaded
+via the env attach path — the receipt now records the radius/width but Studio
+does not yet re-dilate from that field.
