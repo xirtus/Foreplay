@@ -2152,6 +2152,7 @@ dependencies = [
  "foreplay-script",
  "foreplay-sim",
  "foreplay-terrain",
+ "foreplay-wetness",
  "getrandom 0.4.3",
  "gltf",
  "image",
@@ -2206,6 +2207,7 @@ name = "foreplay-raindrops"
 version = "1.1.0"
 dependencies = [
  "bytemuck",
+ "foreplay-wetness",
  "image",
  "naga",
  "pollster",
@@ -2417,6 +2419,14 @@ dependencies = [
  "proptest",
  "serde_json",
  "wgpu",
+]
+
+[[package]]
+name = "foreplay-wetness"
+version = "1.1.0"
+dependencies = [
+ "libm",
+ "naga",
 ]
 
 [[package]]
