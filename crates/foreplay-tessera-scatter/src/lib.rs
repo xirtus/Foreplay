@@ -24,6 +24,8 @@
 //! * [`ScatterRenderer::set_ground`] ties the scatter to a [`GroundMap`]: dig, step or pile up
 //!   soil there and the floor, plants and litter answer on the GPU, with only the changed tiles
 //!   sent.
+//! * [`ScatterRenderer::set_sway`] and [`ScatterRenderer::set_wind`] let plants bend in a gusty
+//!   wind, with their shadows. Trodden plants lie still.
 //!
 //! Layouts are `repr(C)` and renderer-neutral: [`ScatterInstance`] is 64 bytes, [`ScatterVertex`] 36 bytes, indices are `u32`.
 
@@ -33,11 +35,13 @@ use bytemuck::{Pod, Zeroable};
 
 mod gpu;
 mod ground;
+mod wind;
 pub mod camera;
 #[cfg(any(test, feature = "demo"))]
 pub mod demo_scene;
 pub use foreplay_ground::{Cell as GroundCell, GroundMap};
 pub use ground::{respond, GroundResponse};
+pub use wind::{Sway, Wind};
 pub use gpu::{ScatterOptions, ScatterOutput, ScatterRenderer, ScatterStats, SHADOW_FORMAT};
 
 /// One placed copy of a prototype. 64 bytes.
@@ -248,25 +252,39 @@ pub fn select_cpu(
     instances: &[ScatterInstance],
     camera: &ScatterCamera,
 ) -> Vec<Option<u8>> {
-    pick(protos, instances, camera, &vec![0.0; protos.len()])
+    pick(protos, instances, camera, |_, _| 0.0)
 }
 
-/// [`select_cpu`] for a scatter that answers a [`GroundMap`], with one response per prototype.
+/// What the scatter answers to, for [`select_cpu_in`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Surroundings<'a> {
+    /// The ground map and one response per prototype.
+    pub ground: Option<(&'a GroundMap, &'a [GroundResponse])>,
+    /// One sway per prototype, if there is any wind.
+    pub sway: Option<&'a [Sway]>,
+}
+
+/// [`select_cpu`] for a scatter with a ground map or wind.
 #[must_use]
-pub fn select_cpu_on_ground(
+pub fn select_cpu_in(
     protos: &[ScatterPrototype],
     instances: &[ScatterInstance],
     camera: &ScatterCamera,
-    map: &GroundMap,
-    responses: &[GroundResponse],
+    around: &Surroundings<'_>,
 ) -> Vec<Option<u8>> {
-    let slack: Vec<f32> = responses.iter().map(|&how| ground::slack(how, map)).collect();
-    let stand: Vec<_> = instances.iter().map(|i| respond(i, *responses.get(i.proto as usize)?, map)).collect();
+    let how = |proto: usize| around.ground.map_or(GroundResponse::Ignore, |(_, r)| r[proto]);
+    let moved = around.ground.map_or(0.0, |(map, _)| ground::moved(map.cells()));
+    let stand = |i: &ScatterInstance| match around.ground {
+        Some((map, r)) => respond(i, *r.get(i.proto as usize)?, map),
+        None => Some(*i),
+    };
+    let stand: Vec<_> = instances.iter().map(stand).collect();
     let placed: Vec<ScatterInstance> = stand.iter().zip(instances).map(|(s, i)| s.unwrap_or(*i)).collect();
-    pick(protos, &placed, camera, &slack).into_iter().zip(stand).map(|(l, s)| s.and(l)).collect()
+    let slack = |proto: usize, r: f32| ground::slack(how(proto), moved, r) + around.sway.map_or(0.0, |s| s[proto].slack(r));
+    pick(protos, &placed, camera, slack).into_iter().zip(stand).map(|(l, s)| s.and(l)).collect()
 }
 
-fn pick(protos: &[ScatterPrototype], instances: &[ScatterInstance], camera: &ScatterCamera, slack: &[f32]) -> Vec<Option<u8>> {
+fn pick(protos: &[ScatterPrototype], instances: &[ScatterInstance], camera: &ScatterCamera, slack: impl Fn(usize, f32) -> f32) -> Vec<Option<u8>> {
     let bounds: Vec<([f32; 3], f32)> = protos.iter().map(prototype_bounds).collect();
     let planes = frustum_planes(&camera.view_proj);
     instances
@@ -282,8 +300,9 @@ fn pick(protos: &[ScatterPrototype], instances: &[ScatterInstance], camera: &Sca
             ];
             let col = |j: usize| m[0][j] * m[0][j] + m[1][j] * m[1][j] + m[2][j] * m[2][j];
             let r = r0 * col(0).max(col(1)).max(col(2)).sqrt();
+            let reach = r + slack(inst.proto as usize, r);
             for pl in &planes {
-                if pl[0] * c[0] + pl[1] * c[1] + pl[2] * c[2] + pl[3] < -(r + slack[inst.proto as usize]) {
+                if pl[0] * c[0] + pl[1] * c[1] + pl[2] * c[2] + pl[3] < -reach {
                     return None;
                 }
             }

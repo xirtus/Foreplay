@@ -2,18 +2,19 @@
 //! Walks a camera through the demo forest and writes pictures plus a report.
 //!
 //! `scatter_demo [--instances N] [--size WxH] [--frames F] [--at T] [--view picture|detail|objects]
-//!               [--samples S] [--visit STEPS] [--look EYE,TARGET] [--out DIR]`
+//!               [--samples S] [--visit STEPS] [--look EYE,TARGET] [--wind SPEED] [--out DIR]`
 //!
 //! `--frames 1` renders one picture at `--at` (0 = close to the moss, 1 = the whole clearing);
 //! more frames fly from 0 to 1. The report holds the GPU's choices, checked against the CPU.
 //! `--visit` 1 to 7 leaves boot prints; 8 also digs a hole, and with more frames the visit happens
 //! before your eyes. `--look` puts the camera at six
-//! numbers, x,y,z,x,y,z, with heights above the ground.
+//! numbers, x,y,z,x,y,z, with heights above the ground. `--wind` is in m/s; the frames are then a
+//! fifteenth of a second apart, and the visit is over before the first.
 
 use std::path::PathBuf;
 use std::time::Instant;
 
-use foreplay_tessera_scatter::{camera, demo_scene, select_cpu_on_ground, ScatterCamera, ScatterLight, ScatterRenderer, SunShadow};
+use foreplay_tessera_scatter::{camera, demo_scene, select_cpu_in, ScatterCamera, ScatterLight, ScatterRenderer, SunShadow, Surroundings, Wind};
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -32,11 +33,12 @@ struct Args {
     samples: u32,
     visit: usize,
     look: Option<[f32; 6]>,
+    wind: f32,
     out: PathBuf,
 }
 
 fn args() -> Res<Args> {
-    let mut a = Args { instances: 1_000_000, size: (1280, 720), frames: 1, at: 1.0, view: 0, samples: 2, visit: 0, look: None, out: "scatter-demo".into() };
+    let mut a = Args { instances: 1_000_000, size: (1280, 720), frames: 1, at: 1.0, view: 0, samples: 2, visit: 0, look: None, wind: 0.0, out: "scatter-demo".into() };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let v = it.next().ok_or_else(|| format!("{k} needs a value"))?;
@@ -51,6 +53,7 @@ fn args() -> Res<Args> {
             "--view" => a.view = ["picture", "detail", "objects"].iter().position(|n| *n == v).ok_or("unknown --view")? as u32,
             "--samples" => a.samples = v.parse::<u32>()?.clamp(1, 4),
             "--visit" => a.visit = v.parse()?,
+            "--wind" => a.wind = v.parse()?,
             "--look" => {
                 let n = v.split(',').map(str::parse).collect::<Result<Vec<f32>, _>>()?;
                 a.look = Some(n.try_into().map_err(|_| "--look needs six numbers")?);
@@ -145,6 +148,8 @@ fn main() -> Res<()> {
     sc.set_instances(&device, insts)?;
     let (mut map, how) = (demo_scene::clearing_map(), demo_scene::responses());
     sc.set_ground(&device, &queue, &map, &how)?;
+    let sway = demo_scene::sways();
+    sc.set_sway(&queue, &sway)?;
     let light = ScatterLight {
         sun_dir: [-0.66, 0.72, -0.40],
         sun_color: [7.6, 6.1, 4.1],
@@ -265,10 +270,11 @@ fn main() -> Res<()> {
         queue.write_buffer(&post_buf, 0, bytemuck::cast_slice(&u));
 
         // the last boot print is followed by a slower dig
-        let done = if a.frames == 1 { 1.0 } else { t };
+        let done = if a.frames == 1 || a.wind > 0.0 { 1.0 } else { t };
         let (steps, dug) = if a.visit > 7 { (done * 11.0, (done * 11.0 - 7.0) / 4.0) } else { (done * a.visit as f32, 0.0) };
         demo_scene::visit(&mut map, steps as usize, dug.clamp(0.0, 1.0));
         let sent = sc.update_ground(&queue, &map);
+        sc.set_wind(Wind { velocity: [0.8 * a.wind, -0.6 * a.wind], time: f as f32 / 15.0, gusts: 0.9 });
 
         let start = Instant::now();
         let mut enc = device.create_command_encoder(&Default::default());
@@ -334,7 +340,8 @@ fn main() -> Res<()> {
 
         let gpu = sc.read_lod_counts(&device, &queue);
         let mut cpu: Vec<Vec<u32>> = protos.iter().map(|p| vec![0; p.lods.len()]).collect();
-        for (i, l) in select_cpu_on_ground(&protos, insts, &cam, &map, &how).iter().enumerate() {
+        let around = Surroundings { ground: Some((&map, &how)), sway: (a.wind > 0.0).then_some(&sway) };
+        for (i, l) in select_cpu_in(&protos, insts, &cam, &around).iter().enumerate() {
             if let Some(l) = l {
                 cpu[insts[i].proto as usize][*l as usize] += 1;
             }
