@@ -6,7 +6,7 @@
 //! its box section and a flange stays a flange while the element size grows to what the time
 //! budget allows.
 
-use bevy_math::Vec3;
+use bevy_math::{Mat3, Quat, Vec3};
 use rayon::prelude::*;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -353,9 +353,53 @@ pub fn coarsen(fine: &Sheets, size: impl Fn(u32) -> f32 + Sync) -> Coarse {
 }
 
 impl Coarse {
-    /// The fine points, moved with the coarse ones.
+    /// The fine points, moved with the coarse ones. Each coarse point carries the turn and
+    /// stretch of the sheet round it, and a fine point blends its three, so a dent stays round
+    /// where flat triangles would show facets, and small detail rides along undistorted.
     #[must_use]
-    pub fn carry(&self, points: &[Vec3], fine: &[Vec3]) -> Vec<Vec3> {
+    pub fn carry(&self, fine: &[Vec3], now: &[Vec3]) -> Vec<Vec3> {
+        let rest = &self.sheets.points;
+        let mut before = vec![Vec3::ZERO; rest.len()];
+        let mut after = vec![Vec3::ZERO; rest.len()];
+        let mut size = vec![(0.0f32, 0.0f32); rest.len()];
+        for t in &self.sheets.tris {
+            for (p, n) in [(rest.as_slice(), &mut before), (now, &mut after)] {
+                let c = t.map(|i| p[i as usize]);
+                let m = (c[1] - c[0]).cross(c[2] - c[0]);
+                for &i in t {
+                    n[i as usize] += m;
+                }
+            }
+        }
+        let mut a = vec![Mat3::ZERO; rest.len()];
+        let mut b = vec![Mat3::ZERO; rest.len()];
+        let outer = |p: Vec3, q: Vec3| Mat3::from_cols(p * q.x, p * q.y, p * q.z);
+        for t in &self.sheets.tris {
+            for k in 0..3 {
+                let (i, j) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                let (d, e) = (rest[j] - rest[i], now[j] - now[i]);
+                let w = 1.0 / d.length_squared().max(1e-12);
+                for i in [i, j] {
+                    a[i] += outer(e, d) * w;
+                    b[i] += outer(d, d) * w;
+                    size[i].0 += 1.0;
+                    size[i].1 += e.length_squared() * w;
+                }
+            }
+        }
+        let turn: Vec<Mat3> = (0..rest.len())
+            .into_par_iter()
+            .map(|i| {
+                let (n, m) = (before[i].normalize_or_zero(), after[i].normalize_or_zero());
+                if n == Vec3::ZERO || m == Vec3::ZERO {
+                    return Mat3::IDENTITY;
+                }
+                let w = size[i].0;
+                let q = b[i] + outer(n, n) * w + Mat3::IDENTITY * (1e-4 * w);
+                let f = (a[i] + outer(m, n) * w + Mat3::IDENTITY * (1e-4 * w)) * q.inverse();
+                if f.is_finite() && f.col(0).length() < 3.0 && f.col(1).length() < 3.0 && f.col(2).length() < 3.0 { f } else { Mat3::from_quat(Quat::from_rotation_arc(n, m)) }
+            })
+            .collect();
         self.seats
             .par_iter()
             .zip(fine)
@@ -363,11 +407,34 @@ impl Coarse {
                 if s.tri == u32::MAX {
                     return p;
                 }
-                let t = self.sheets.tris[s.tri as usize];
-                let c = t.map(|i| points[i as usize]);
-                let flat = (c[1] - c[0]).cross(c[2] - c[0]).normalize_or_zero();
-                c[0] * s.bary.x + c[1] * s.bary.y + c[2] * s.bary.z + flat * s.lift
+                let t = self.sheets.tris[s.tri as usize].map(|i| i as usize);
+                (0..3).map(|k| (now[t[k]] + turn[t[k]] * (p - rest[t[k]])) * s.bary[k]).sum()
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shape::Mesh;
+
+    #[test]
+    fn a_coarse_dome_keeps_its_shape_and_carries_the_fine_one() {
+        let f = |a: f32, b: f32| {
+            let (x, z) = (a - 0.5, b - 0.5);
+            Vec3::new(x, 0.3 * (1.0 - x * x - z * z), z)
+        };
+        let m = Mesh::grid(80, 80, f);
+        let fine = Sheets { part: vec![0; m.tris.len()], points: m.points, tris: m.tris };
+        let c = coarsen(&fine, |_| 0.08);
+        assert!(c.sheets.tris.len() < 900 && c.sheets.tris.len() > 150, "{}", c.sheets.tris.len());
+        assert!(c.seats.iter().all(|s| s.tri != u32::MAX && s.lift.abs() < 0.004));
+        // turning and moving the coarse sheet turns and moves the fine one exactly
+        let q = Quat::from_rotation_y(0.7) * Quat::from_rotation_x(1.1);
+        let now: Vec<Vec3> = c.sheets.points.iter().map(|p| q * *p + Vec3::X).collect();
+        for (p, r) in c.carry(&fine.points, &now).iter().zip(&fine.points) {
+            assert!(p.distance(q * *r + Vec3::X) < 1e-3, "{p} {r}");
+        }
     }
 }

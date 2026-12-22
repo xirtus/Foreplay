@@ -5,7 +5,9 @@
 //! The skin is one lofted shape. Its lines are read off as a small table of stations; every
 //! panel is then cut from that skin, so neighbours always agree.
 
+use crate::rig::{Fix, Item, Role};
 use crate::shape::{Curve, Mesh, ease, path, polygon};
+use crate::vehicle::{Matter, MatterKind};
 use bevy_math::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -656,7 +658,7 @@ fn cabin(s: &mut Shop<'_>, skin: &Skin) {
     s.put("bulkhead", wall(0.93, 0.745, 0.700), Finish::Paint, 0.0011, 21.0, 1);
     s.put("rear bulkhead", wall(2.06, 0.740, 0.690), Finish::Carpet, 0.0009, 8.0, 1);
     let sill = [[0.62, 0.20], [0.735, 0.20], [0.742, 0.23], [0.742, 0.345], [0.62, 0.345]];
-    s.pair("inner sill", Mesh::sweep(&path(&[at(0.90, 0.0, 0.0), at(2.06, 0.0, 0.0)], 0.03), &sill.map(|p| Vec2::new(-p[0], p[1])), true, false, |_| Vec3::Y, |_| 1.0), Finish::Under, 0.0010, 10.5, 1);
+    s.pair("inner sill", Mesh::sweep(&path(&[at(0.90, 0.0, 0.0), at(2.06, 0.0, 0.0)], 0.03), &sill.map(|p| Vec2::new(-p[0], p[1])), true, false, |_| Vec3::Y, |_| 1.0).mirrored(), Finish::Under, 0.0010, 10.5, 1);
     s.pair("hinge post", boxed(at(1.045, 0.690, 0.475), [0.055, 0.265, 0.050], 0.012), Finish::Under, 0.0012, 5.0, 1);
     s.pair("lock post", boxed(at(1.985, 0.690, 0.470), [0.055, 0.265, 0.045], 0.012), Finish::Under, 0.0012, 3.0, 1);
     // door casings, trimmed inside
@@ -765,7 +767,7 @@ fn cabin(s: &mut Shop<'_>, skin: &Skin) {
 fn works(s: &mut Shop<'_>, skin: &Skin) {
     let tube = |a: Vec3, b: Vec3| {
         let r = 0.0143;
-        Mesh::sweep(&[a, b], &[Vec2::new(-r, -r), Vec2::new(r, -r), Vec2::new(r, r), Vec2::new(-r, r)], true, false, |_| if (b - a).normalize().y.abs() > 0.9 { Vec3::Z } else { Vec3::Y }, |_| 1.0)
+        Mesh::sweep(&path(&[a, b], 0.025), &[Vec2::new(-r, -r), Vec2::new(r, -r), Vec2::new(r, r), Vec2::new(-r, r)], true, false, |_| if (b - a).normalize().y.abs() > 0.9 { Vec3::Z } else { Vec3::Y }, |_| 1.0)
     };
     // side frames run from the bulkhead to an upright picture frame; the lid's hinge frame goes on that
     let (a, b, c, d, e, f, g) = (at(0.93, 0.42, 0.66), at(0.93, 0.36, 0.235), at(0.33, 0.37, 0.57), at(0.33, 0.34, 0.215), at(-0.17, 0.36, 0.56), at(-0.17, 0.34, 0.200), at(0.93, 0.66, 0.58));
@@ -887,6 +889,242 @@ pub fn build() -> Vec<Piece> {
     cabin(&mut shop, &skin);
     works(&mut shop, &skin);
     wheels(&mut shop);
+    for p in &mut out {
+        if p.sheet > 0.0 {
+            p.mesh = std::mem::take(&mut p.mesh).refine(0.03);
+        }
+    }
     debug_assert!(out.iter().all(|p| p.mesh.points.iter().all(|p| p.is_finite())));
     out
+}
+
+fn metal(low: f32, high: f32, tears: f32) -> Matter {
+    // mild sheet: hardens as it is worked, and answers harder the faster it is struck
+    Matter {
+        kind: MatterKind::Metal,
+        density: 7850.0,
+        young: 2.05e11,
+        poisson: 0.3,
+        yield_curve: vec![[0.0, low], [0.05, low + 0.45 * (high - low)], [0.15, low + 0.75 * (high - low)], [0.4, high], [1.5, high * 1.15]],
+        fail_strain: tears,
+        rate_c: 802.0,
+        rate_p: 3.585,
+        ..Matter::default()
+    }
+}
+
+fn role(p: &Piece) -> Role {
+    let n = p.name.as_str();
+    let side = if n.ends_with("right") { "right" } else { "left" };
+    let has = |l: &[&str]| l.iter().any(|s| n.contains(s));
+    let glass = |strength: f32| Role::Sheet(Matter { kind: MatterKind::Glass, density: 2500.0, young: 7.0e10, poisson: 0.23, yield_curve: vec![[0.0, strength]], ..Matter::default() });
+    if has(&["front tyre", "front wheel rim", "front wheel spokes", "front spinner", "front brake", "front caliper", "wishbone", "upright", "front damper"]) {
+        return Role::Lump(if side == "left" { "front left corner" } else { "front right corner" }, has(&["tyre", "wishbone"]));
+    }
+    if has(&["rear tyre", "rear wheel rim", "rear wheel spokes", "rear spinner", "rear brake", "rear axle cage", "final drive", "half shaft", "lower link", "hub carrier", "rear spring", "rear damper", "radius arm"]) {
+        return Role::Lump("rear axle", has(&["tyre", "cage", "final drive", "radius arm"]));
+    }
+    if has(&["engine block", "cylinder head", "cam cover", "exhaust manifold", "carburettors", "gearbox", "dynamo", "propeller", "fan", "air drum"]) {
+        return Role::Lump("engine", has(&["block", "head", "gearbox", "air drum", "dynamo"]));
+    }
+    match n {
+        "spare wheel" => return Role::Lump("spare wheel", true),
+        "battery" => return Role::Lump("battery", true),
+        "fuel tank" => return Role::Lump("fuel tank", true),
+        "steering rack" => return Role::Lump("steering rack", true),
+        _ => {}
+    }
+    if has(&["silencer", "exhaust pipe"]) {
+        return Role::Lump(if side == "left" { "exhaust left" } else { "exhaust right" }, true);
+    }
+    if has(&["seat cushion", "seat back"]) {
+        return Role::Lump(if side == "left" { "seat left" } else { "seat right" }, true);
+    }
+    if has(&["steering wheel", "steering column"]) {
+        return Role::Lump("steering wheel", n != "steering wheel spokes");
+    }
+    let rides = |on: &str| Role::Rides(on.into());
+    match n {
+        "nose seam bead left" | "nose seam bead right" => return rides("bonnet"),
+        "mouth bar" | "mouth medallion" => return rides("intake duct"),
+        "fuel flap" | "reversing lamp" | "plate" | "plate frame" => return rides(if n == "fuel flap" { "body" } else { "tail panel" }),
+        "wipers" | "screen seal" | "folded hood" => return rides("body"),
+        "mirror" => return rides("screen top rail"),
+        "dash roll" | "dash centre" | "dial rims and switches" | "dials" => return rides("dash panel"),
+        "gear lever" | "handbrake" | "console" => return rides("tunnel"),
+        "header tank" | "radiator hoses" => return rides("radiator"),
+        _ => {}
+    }
+    let pair = |a: &str| Role::Rides(format!("{a} {side}"));
+    if has(&["door handle", "door top strip"]) {
+        return pair("door");
+    }
+    if has(&["headlamp", "lamp bowl"]) {
+        return pair("lamp scoop");
+    }
+    if has(&["lamp cover rim", "side lamp"]) {
+        return rides("bonnet");
+    }
+    if has(&["tail lamp"]) {
+        return rides("body");
+    }
+    if has(&["torsion bar"]) {
+        return pair("engine frame");
+    }
+    if n == "windscreen" {
+        return glass(5.5e7);
+    }
+    if n.starts_with("lamp cover") {
+        return glass(9.0e7);
+    }
+    if has(&["engine frame", "picture frame", "bonnet frame"]) {
+        return Role::Sheet(metal(5.2e8, 7.0e8, 0.30));
+    }
+    if has(&["bumper", "overrider", "pillar", "rail"]) {
+        return Role::Sheet(metal(2.4e8, 4.0e8, 0.6));
+    }
+    Role::Sheet(metal(1.9e8, 3.6e8, 0.75))
+}
+
+/// Plain shapes that crash in place of the finely drawn ones.
+fn cage(p: &Piece) -> Option<Mesh> {
+    if p.name == "radiator" {
+        return Some(boxed(at(-0.285, 0.0, 0.415), [0.250, 0.200, 0.022], 0.02));
+    }
+    if p.name == "tail panel" {
+        // the recess for the plate: four walls and a back
+        return Some(Mesh::grid(10, 48, |a, b| {
+            let w = std::f32::consts::TAU * b;
+            let (c, s) = (w.cos(), w.sin());
+            let r = 1.0 / c.abs().max(s.abs());
+            let (deep, k) = if a < 0.3 { (a / 0.3 * 0.05, 1.0) } else { (0.05, (1.0 - a) / 0.7) };
+            at(3.430 - deep, 0.405 * c * r * k, 0.47 + 0.085 * s * r * k)
+        }).weld(1e-4));
+    }
+    if p.name.contains("tyre") {
+        let (lo, hi) = p.mesh.points.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+        let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+        let fat = 0.062;
+        return Some(Mesh::grid(36, 12, |a, b| {
+            let (a, b) = (std::f32::consts::TAU * a, std::f32::consts::TAU * b);
+            // rounder than a circle would be: the tread is nearly flat
+            let r = half.y - fat + fat * b.cos().signum() * b.cos().abs().powf(0.7);
+            mid + Vec3::new(half.x * b.sin(), r * a.cos(), r * a.sin())
+        }).weld(1e-4));
+    }
+    None
+}
+
+/// The car ready to be crashed: every part with its part to play, and everything that holds it
+/// together.
+#[must_use]
+pub fn ready() -> (Vec<Item>, Vec<Fix>) {
+    let items: Vec<Item> = build().into_iter().map(|p| Item { cage: cage(&p), role: role(&p), sheet: if p.name == "radiator" { 0.0012 } else { p.sheet }, name: p.name, mesh: p.mesh, mass: p.mass }).collect();
+    let mut f = vec![];
+    let mut seam = |a: &str, b: &str, reach: f32, pitch: f32, kn: f32| f.push(Fix::Seam { a: a.into(), b: b.into(), reach, pitch, strength: kn * 1e3 });
+    seam("intake duct", "bonnet", 0.02, 0.05, 5.0);
+    // the shell
+    for (a, b, reach) in [
+        ("bulkhead", "body", 0.05), ("rear bulkhead", "body", 0.06), ("floor", "bulkhead", 0.06), ("floor", "rear bulkhead", 0.06), ("tunnel", "floor", 0.03), ("tunnel", "bulkhead", 0.05),
+        ("boot floor", "rear bulkhead", 0.05), ("tail panel", "body", 0.03), ("boot floor", "tail panel", 0.12), ("dash panel", "body", 0.09),
+    ] {
+        seam(a, b, reach, 0.045, 7.0);
+    }
+    for s in ["left", "right"] {
+        let n = |a: &str| format!("{a} {s}");
+        for (a, b, reach, pitch, kn) in [
+            ("bonnet louvres", "bonnet", 0.02, 0.045, 5.0), ("lamp scoop", "bonnet", 0.025, 0.05, 4.0), ("lamp cover", "bonnet", 0.02, 0.06, 1.2), ("front splash panel", "bonnet", 0.03, 0.06, 4.0),
+            ("inner sill", "body", 0.05, 0.045, 7.0), ("inner sill", "floor", 0.04, 0.045, 7.0), ("inner sill", "bulkhead", 0.05, 0.045, 7.0), ("inner sill", "rear bulkhead", 0.05, 0.045, 7.0),
+            ("hinge post", "body", 0.05, 0.05, 8.0), ("hinge post", "inner sill", 0.05, 0.04, 9.0), ("hinge post", "bulkhead", 0.07, 0.05, 8.0),
+            ("lock post", "body", 0.05, 0.05, 8.0), ("lock post", "inner sill", 0.05, 0.04, 9.0), ("lock post", "rear bulkhead", 0.05, 0.05, 8.0),
+            ("rear leg", "boot floor", 0.09, 0.05, 8.0), ("rear leg", "rear bulkhead", 0.08, 0.05, 8.0), ("rear wheel arch", "body", 0.03, 0.045, 7.0), ("rear wheel arch", "boot floor", 0.09, 0.05, 6.0),
+            ("rear leg", "tail panel", 0.08, 0.05, 7.0),
+        ] {
+            seam(&n(a), if ["bonnet", "body", "floor", "bulkhead", "rear bulkhead", "boot floor", "tail panel"].contains(&b) { b } else { "" }.to_owned().as_str().is_empty().then(|| n(b)).as_deref().unwrap_or(b), reach, pitch, kn);
+        }
+        seam(&n("door casing"), &n("door"), 0.09, 0.07, 5.0);
+        seam(&n("screen pillar"), "screen top rail", 0.03, 0.02, 9.0);
+        seam("windscreen", &n("screen pillar"), 0.03, 0.05, 2.5);
+    }
+    seam("windscreen", "screen top rail", 0.02, 0.05, 2.5);
+    seam("windscreen", "body", 0.03, 0.05, 2.5);
+    let mut pin = |a: &str, b: &str, at: Vec3, kn: f32| f.push(Fix::Pin { a: a.into(), b: b.into(), at, strength: kn * 1e3 });
+    for (s, y) in [("left", 1.0f32), ("right", -1.0)] {
+        let n = |a: &str| format!("{a} {s}");
+        let q = |u: f32, w: f32, h: f32| at(u, w * y, h);
+        // the lid pivots at the nose and latches at the scuttle
+        pin("bonnet frame", "bonnet", q(-0.62, 0.27, 0.345), 14.0);
+        pin("bonnet frame", "bonnet", q(-0.62, 0.20, 0.345), 14.0);
+        pin("bonnet", "body", q(0.875, 0.80, 0.60), 6.0);
+        pin("bonnet", "body", q(0.875, 0.45, 0.80), 3.0);
+        for (u, w) in [(-0.90, 0.33), (-0.80, 0.50), (-0.60, 0.64)] {
+            pin(&n("front bumper"), "bonnet", q(u, w, 0.436), 9.0);
+        }
+        for h in [0.40, 0.47] {
+            pin(&n("front overrider"), &n("front bumper"), q(-0.93, 0.295, h), 8.0);
+            pin(&n("front overrider"), "bonnet", q(-0.90, 0.295, h), 5.0);
+            pin(&n("rear overrider"), &n("rear bumper"), q(3.46, 0.30, h + 0.07), 8.0);
+            pin(&n("rear overrider"), "body", q(3.42, 0.30, h + 0.07), 5.0);
+        }
+        for (u, w) in [(3.40, 0.40), (3.20, 0.62), (2.90, 0.74), (2.72, 0.78)] {
+            pin(&n("rear bumper"), "body", q(u, w, 0.52), 9.0);
+        }
+        // frames bolt to the bulkhead and to each other
+        for (u, w, h) in [(0.93, 0.42, 0.66), (0.93, 0.36, 0.235), (0.93, 0.66, 0.58)] {
+            for d in [-0.014, 0.014] {
+                pin(&n("engine frame"), "bulkhead", q(u, w + d, h + d), 28.0);
+            }
+        }
+        for h in [0.56, 0.20] {
+            for d in [-0.014, 0.014] {
+                pin(&n("engine frame"), "picture frame", q(-0.17, 0.35, h + d), 30.0);
+                pin("bonnet frame", "picture frame", q(-0.19, 0.35, h + d), 16.0);
+            }
+        }
+        // engine on its rubber feet
+        for u in [0.30, 0.38] {
+            pin("engine block", &n("engine frame"), q(u, 0.13, 0.36), 16.0);
+        }
+        pin("gearbox", "tunnel", q(1.20, 0.10, 0.33), 10.0);
+        // front legs
+        for (a, u, w, h) in [("upper wishbone", -0.10, 0.37, 0.47), ("upper wishbone", 0.11, 0.37, 0.46), ("lower wishbone", -0.13, 0.33, 0.215), ("lower wishbone", 0.16, 0.33, 0.215)] {
+            pin(&n(a), if u < 0.0 { "picture frame" } else { "" }.is_empty().then(|| n("engine frame")).as_deref().unwrap_or("picture frame"), q(u, w, h), 26.0);
+        }
+        pin("steering rack", "picture frame", q(-0.12, 0.25, 0.265), 12.0);
+        pin("radiator", "bonnet frame", q(-0.285, 0.22, 0.24), 5.0);
+        pin("radiator", "bonnet frame", q(-0.285, 0.22, 0.52), 4.0);
+        // rear axle cage in its four rubber mounts, arms to the floor
+        for u in [-0.12, 0.12] {
+            pin("rear axle cage", &n("rear leg"), q(WHEELBASE + u, 0.21, 0.44), 22.0);
+        }
+        pin(&n("radius arm"), "floor", q(1.98, 0.50, 0.215), 14.0);
+        // doors: two hinges and a latch
+        for h in [0.50, 0.68] {
+            pin(&n("door"), &n("hinge post"), q(1.125, 0.80, h), 20.0);
+        }
+        pin(&n("door"), &n("lock post"), q(1.84, 0.80, 0.62), 11.0);
+        // lid
+        pin("boot lid", "body", q(2.43, 0.26, 0.79), 8.0);
+        for (h, on) in [(0.78, "hinge post"), (0.80, "hinge post"), (0.79, "dash panel")] {
+            pin(&n("screen pillar"), &if on == "dash panel" { on.to_owned() } else { n(on) }, q(1.41, 0.67, h), 12.0);
+        }
+        for (u, w) in [(1.45, 0.20), (1.45, 0.47), (1.78, 0.20), (1.78, 0.47)] {
+            pin(&n("seat cushion"), "floor", q(u, w, 0.23), 7.0);
+        }
+        for u in [1.3, 1.9] {
+            pin(&n("silencer"), "floor", q(u, 0.13, 0.20), 2.5);
+        }
+        pin(&n("tail pipe"), &n("exhaust pipe"), q(2.55, 0.09, 0.185), 4.0);
+        pin(&n("tail pipe"), "tail panel", q(3.35, 0.045, 0.32), 1.5);
+        pin("spare wheel", "boot floor", q(2.98, 0.20, 0.42), 6.0);
+    }
+    pin("boot lid", "body", at(3.29, 0.0, 0.63), 5.0);
+    pin("battery", "bulkhead", at(0.90, -0.44, 0.45), 4.0);
+    pin("battery", "bulkhead", at(0.90, -0.40, 0.60), 4.0);
+    for (u, y) in [(2.85, 0.10), (3.12, 0.10), (3.0, 0.30)] {
+        pin("fuel tank", "boot floor", at(u, y, 0.46), 6.0);
+    }
+    pin("steering column", "dash panel", at(1.20, 0.33, 0.62), 5.0);
+    pin("steering column", "bulkhead", at(0.93, 0.33, 0.52), 5.0);
+    (items, f)
 }

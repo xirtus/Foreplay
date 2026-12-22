@@ -48,6 +48,7 @@ fn main() {
     let opt = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].as_str());
     let v3 = |s: &str| { let v: Vec<f32> = s.split(',').map(|x| x.parse().unwrap()).collect(); Vec3::new(v[0], v[1], v[2]) };
     if a[0] == "car" { return car(&a); }
+    if a[0] == "crash" { return crash(&a); }
     let v = deck::read_deck(std::fs::File::open(&a[1]).unwrap()).unwrap();
     let t0 = std::time::Instant::now();
     let dress = opt("--dress").map(|f| Dress::read(&std::fs::read_to_string(f).unwrap()));
@@ -123,7 +124,17 @@ fn car(a: &[String]) {
     let f = |k: &str, d: f32| opt(k).map_or(d, |s| s.parse().unwrap());
     let t0 = std::time::Instant::now();
     let v3 = |s: &str| { let v: Vec<f32> = s.split(',').map(|x| x.parse().unwrap()).collect(); Vec3::new(v[0], v[1], v[2]) };
-    let pieces = roadster::build();
+    let mut pieces = roadster::build();
+    if let Some(p) = opt("--pose") {
+        let b = std::fs::read(p).unwrap();
+        let mut w = b.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]);
+        for q in &mut pieces {
+            let (n, m) = (u32::from_le_bytes(w.next().unwrap()), u32::from_le_bytes(w.next().unwrap()));
+            let mut g = || f32::from_le_bytes(w.next().unwrap());
+            q.mesh.points = (0..n).map(|_| Vec3::new(g(), g(), g())).collect();
+            q.mesh.tris = (0..m).map(|_| std::array::from_fn(|_| u32::from_le_bytes(w.next().unwrap()))).collect();
+        }
+    }
     let mut scene = Scene::default();
     for p in &pieces {
         if p.mesh.points.iter().any(|p| !p.is_finite()) { eprintln!("bad points in {}", p.name); continue; }
@@ -150,6 +161,80 @@ fn car(a: &[String]) {
         let px = st.shoot(&cam, size.0, size.1, f("--spp", 16.0) as u32);
         image::save_buffer(q[3], &develop(&px), size.0 as u32, size.1 as u32, image::ColorType::Rgb8).unwrap();
         eprintln!("{} {:?}", q[3], t.elapsed());
+    }
+}
+/// `crumple crash OUTDIR --speed M/S --cell M --dt S --until S --every S`: the roadster into a wall.
+fn crash(a: &[String]) {
+    use foreplay_crumple::{rig::Rig, roadster, solver::Wall};
+    use std::io::Write;
+    let opt = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].as_str());
+    let f = |k: &str, d: f32| opt(k).map_or(d, |s| s.parse().unwrap());
+    let t0 = std::time::Instant::now();
+    let (items, fixes) = roadster::ready();
+    eprintln!("built {:?}", t0.elapsed());
+    if opt("--boxes").is_some() {
+        for p in &items {
+            let (lo, hi) = p.mesh.points.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+            println!("{:28} u {:.2}..{:.2}  y {:.2}..{:.2}  h {:.2}..{:.2}  {:.1} kg", p.name, -hi.z, -lo.z, lo.x, hi.x, lo.y, hi.y, p.mass);
+        }
+    }
+    let still = f32::INFINITY;
+    let front = items.iter().flat_map(|p| &p.mesh.points).map(|p| p.z).fold(f32::MIN, f32::max);
+    let low = items.iter().flat_map(|p| &p.mesh.points).map(|p| p.y).fold(f32::MAX, f32::min);
+    let walls = vec![
+        Wall { at: Vec3::new(0.0, low - 0.001, 0.0), normal: Vec3::Y, half: None, velocity: Vec3::ZERO, mass: still, friction: 0.7 },
+        Wall { at: Vec3::new(0.0, 0.0, front + 0.02), normal: Vec3::NEG_Z, half: None, velocity: Vec3::ZERO, mass: still, friction: 0.4 },
+    ];
+    let mut r = Rig::new(items, &fixes, walls, Vec3::Z * f("--speed", 15.65), f("--cell", 0.035), f("--dt", 2.0e-6));
+    let c = &r.crash;
+    let e0 = c.energy().moving;
+    eprintln!("ready {:?}: {:.0} kg, {} nodes, {} triangles", t0.elapsed(), c.mass(), c.x.len(), c.state().count());
+    let ties = r.joints.len();
+    if opt("--still").is_some() {
+        // nothing pushes on the car: nothing may move
+        for w in &mut r.crash.walls { w.at -= w.normal * 9.0; }
+        for _ in 0..6 {
+            r.crash.run(f64::from(f("--every", 0.0001)));
+            let mut l: Vec<(f32, &str, u32)> = r.speeds();
+            l.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+            l.truncate(7);
+            println!("{:.2} ms crushed {:.0} J, torn {}, {l:.1?}", r.crash.time * 1e3, r.crash.energy().crushed, r.crash.state().filter(|s| !s.0).count());
+        }
+        return;
+    }
+    if opt("--joints").is_some() {
+        r.crash.run(f64::from(f("--every", 0.005)));
+        let mut lost: HashMap<(&str, &str), (u32, u32)> = HashMap::new();
+        for (i, (a, b)) in r.joints.iter().enumerate() {
+            let l = lost.entry((&r.items()[*a as usize].name, &r.items()[*b as usize].name)).or_default();
+            l.1 += 1;
+            l.0 += u32::from(!r.crash.tie_holds(i));
+        }
+        let mut l: Vec<_> = lost.into_iter().filter(|l| l.1.0 > 0).collect();
+        l.sort_unstable_by_key(|l| std::cmp::Reverse(l.1.0));
+        eprintln!("{ties} joints; broken: {l:?}");
+        return;
+    }
+    let (every, until) = (f64::from(f("--every", 0.005)), f64::from(f("--until", 0.1)));
+    let mut n = 0;
+    let mut was = r.crash.drift().z;
+    loop {
+        if opt("--save").is_some() {
+            let mut o = std::io::BufWriter::new(std::fs::File::create(format!("{}/{n:03}.pose", a[1])).unwrap());
+            for p in r.pose() {
+                o.write_all(&(p.points.len() as u32).to_le_bytes()).unwrap();
+                o.write_all(&(p.tris.len() as u32).to_le_bytes()).unwrap();
+                for x in p.points.iter().flat_map(|p| p.to_array()) { o.write_all(&x.to_le_bytes()).unwrap(); }
+                for x in p.tris.iter().flatten() { o.write_all(&x.to_le_bytes()).unwrap(); }
+            }
+        }
+        if r.crash.time >= until { break; }
+        r.crash.run(every);
+        n += 1;
+        let e = r.crash.energy();
+        let v = r.crash.drift().z;
+        println!("{:5.1} ms  v {v:6.2}  force {:6.0} kN  energy {:.3} (crushed {:.0} kJ)  broken {}  torn {}  {:?}", r.crash.time * 1e3, (was - v) / every * r.crash.mass() * 1e-3, (e.moving + e.crushed + e.rubbed) / e0, e.crushed * 1e-3, r.crash.broken_ties(), r.crash.state().filter(|s| !s.0).count(), t0.elapsed());
+        was = v;
     }
 }
 fn look(f: foreplay_crumple::roadster::Finish) -> Look {

@@ -186,6 +186,49 @@ impl Mesh {
         out
     }
 
+    /// Split long edges until none is over `long`; the shape does not change.
+    #[must_use]
+    pub fn refine(mut self, long: f32) -> Self {
+        for _ in 0..12 {
+            let mut mid: HashMap<(u32, u32), u32> = HashMap::new();
+            let mut tris = Vec::with_capacity(self.tris.len());
+            for t in std::mem::take(&mut self.tris) {
+                let m: [Option<u32>; 3] = std::array::from_fn(|k| {
+                    let (a, b) = (t[k], t[(k + 1) % 3]);
+                    let (p, q) = (self.points[a as usize], self.points[b as usize]);
+                    (p.distance_squared(q) > long * long).then(|| {
+                        *mid.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                            self.points.push((p + q) * 0.5);
+                            self.points.len() as u32 - 1
+                        })
+                    })
+                });
+                match m {
+                    [None, None, None] => tris.push(t),
+                    [Some(a), Some(b), Some(c)] => tris.extend([[t[0], a, c], [a, t[1], b], [c, b, t[2]], [a, b, c]]),
+                    _ => {
+                        // walk the rim with the new points in it and fan from a new point's corner
+                        let mut rim = vec![];
+                        for k in 0..3 {
+                            rim.push(t[k]);
+                            rim.extend(m[k]);
+                        }
+                        let from = rim.iter().position(|i| m.contains(&Some(*i))).unwrap_or(0);
+                        rim.rotate_left(from);
+                        for k in 1..rim.len() - 1 {
+                            tris.push([rim[0], rim[k], rim[k + 1]]);
+                        }
+                    }
+                }
+            }
+            self.tris = tris;
+            if mid.is_empty() {
+                break;
+            }
+        }
+        self
+    }
+
     /// Forget points no triangle uses.
     #[must_use]
     pub fn tidy(self) -> Self {
