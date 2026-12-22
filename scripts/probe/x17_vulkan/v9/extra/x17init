@@ -32,9 +32,11 @@ while [ $i -lt 60 ] && [ $ok = no ]; do
   for d in /dev/sd?1 /dev/sd?2 /dev/nvme*n*p* /dev/mmcblk*p*; do
     [ -b "$d" ] || continue
     case $d in /dev/nvme*) continue;; esac           # never the NVMe
-    mount -t exfat -o rw "$d" /stick 2>/dev/null || continue
-    if [ -f /stick/x17vk/marker ]; then ok=yes; say "stick is $d"; break; fi
-    umount /stick
+    # Read-only first: Andreas's SD card may sit in the reader and must never be mounted rw.
+    mount -t exfat -o ro "$d" /stick 2>/dev/null || continue
+    if [ -f /stick/x17vk/marker ] && umount /stick && mount -t exfat -o rw "$d" /stick; then
+      ok=yes; say "stick is $d"; break; fi
+    umount /stick 2>/dev/null
   done
   [ $ok = yes ] || { i=$((i+1)); sleep 1; }
 done
