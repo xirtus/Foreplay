@@ -124,7 +124,8 @@ impl IfftOceanCpuField {
                     let theta_rel = kz.atan2(kx) - wind_dir;
                     let d_dir = cpu_hasselmann_spread(theta_rel, omega, omega_p, wind_u, swell, g);
                     let s_2d = (s_1d * d_dir * (d_omega_dk / k_len)).max(0.0);
-                    let amp = amp_scale * (0.5 * s_2d).sqrt() * dk;
+                    // E|h0|^2 = S dk^2 / 2 (neptune cs_init_h0_spectrum); amp_scale carries wave_height_scale.
+                    let amp = amp_scale * (0.25 * s_2d).sqrt() * dk;
                     let gauss = cpu_box_muller(gx, gy, ci as u32, seed_offset);
                     let (hr, hi) = (gauss[0] * amp, gauss[1] * amp);
                     if hr == 0.0 && hi == 0.0 {
@@ -301,6 +302,8 @@ mod tests {
             fetch_km,
             swell_factor: 0.0,
             depth_m: 4000.0,
+            // The physical sea: height variance = spectrum integral.
+            wave_height_scale: 1.0,
             ..IfftOceanConfig::default()
         };
         for (i, c) in cfg.cascades.iter_mut().enumerate() {
