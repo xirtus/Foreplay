@@ -66,6 +66,7 @@ That combination is the aim.
 ```
 cargo run --release -p foreplay-motion --example clip_study -- BVH_DIR > study.tsv
 cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR
+cargo run --release -p foreplay-motion --example walk_turn_stop -- own OUT_DIR
 ```
 
 `clip_study` prints speed, cadence, stride, contact share, the source's own
@@ -96,6 +97,32 @@ directions, turns up to 180 degrees on either foot, bends, stops, slow and
 fast), 132 with mirrors. Grown clips belong to the clip they grew from: same
 licence, never committed.
 
+Grown starts, stops and turns carry a small extra cost in the search
+(`Database::prefer_steady`): the first second of a stop looks just like a
+steady walk, and without the cost a long walk keeps slipping into one.
+
+### Our own motion (`own.rs`)
+
+`own::database(&Style)` needs no motion files: a stand, a walk and a run
+written as footsteps (heel strike, flat, roll over the ball, swing), hips
+riding over them, spine, arms and head answering, then grown into starts,
+stops and turns. `Style` sets pace, bounce, hip sway, arm swing, lean and more;
+default, relaxed, confident and tired are ready made. A library builds in
+under 0.1 s and is shared by any number of people. The numbers are hand-set,
+not fitted to anyone's clips, so this motion is free to ship.
+
+### In a game
+
+```rust
+let library = MotionLibrary::own(&Style::confident()); // once, on a worker
+let mut mover = Mover::new(&library, &person, pos, yaw).unwrap();
+// every frame, after the game moved the person:
+mover.follow(pos, yaw, velocity, dt);
+let skin = person.pose(&mover.pose(ground_height))?;
+```
+
+The island's passers-by (`foreplay-showcase`, plugin `persona-people`) use it.
+
 ### Any body (`body.rs`)
 
 `BodyDriver` puts the pose on another skeleton each frame. `GENNY` maps it to
@@ -121,4 +148,4 @@ tree or the learned stage 2 is needed before crowds use it.
 
 Missing: slopes and stairs, stepping when the body turns on the spot over
 planted feet, relaxed fingers (Genny's hand skin follows one bone), motion
-that differs by mass and age, and wiring to the game avatar.
+that differs by mass and age, and wiring to the playable character.
