@@ -834,8 +834,29 @@ impl foreplay_lattice::ground::Ground for Snow {
     fn depth(&self, x: f32, z: f32) -> f32 {
         self.f.depth(x, z)
     }
+    fn base(&self, x: f32, z: f32) -> f32 {
+        self.f.ground_h(x, z)
+    }
     fn packs(&self, _x: f32, _z: f32) -> f32 {
         props(self.f.temp).cohesion
+    }
+    fn burst(&mut self, p: V3, v: V3, kg: f32, r: f32, spread: f32, rho: f32, n: V3) {
+        Snow::burst(self, p, v, kg, r, spread, rho, n)
+    }
+    fn build_blob(&mut self, b: &Blob, k: f32, kg: f32) -> f32 {
+        self.world_add(b, k, Some(kg))
+    }
+    fn dig_built(&mut self, b: &Blob, k: f32) -> f32 {
+        self.world_sub(b, k)
+    }
+    fn built_rho(&self) -> f32 {
+        self.w.rho
+    }
+    fn mpm_wake(&mut self, c: V3, dx: f32) -> usize {
+        Snow::mpm_wake(self, c, dx)
+    }
+    fn mpm_ball(&mut self, b: usize, c: V3, r: f32, kg: f32, v: V3, pack: f32) {
+        Snow::mpm_ball(self, b, c, r, kg, v, pack)
     }
     fn carve(
         &mut self,
@@ -858,9 +879,10 @@ impl foreplay_lattice::ground::Ground for Snow {
         hw: f32,
         hl: f32,
         ybot: f32,
+        clear: f32,
         wander: f32,
     ) -> f32 {
-        self.f.carve_quad(x, z, yaw, hw, hl, ybot, 0.004, wander)
+        self.f.carve_quad(x, z, yaw, hw, hl, ybot, clear, wander)
     }
     fn spill(&mut self, x: f32, z: f32, kg: f32, sx: f32, sz: f32) {
         self.f.deposit(x, z, kg, sx, sz, 0.0, 200.0, 1.0, 0.5);
