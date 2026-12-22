@@ -7,6 +7,7 @@
 //! Plain vertices and indices, so any renderer can draw them many times over
 //! ([`crate::scatter`] says where).
 use foreplay_lattice::util::{Rng, V3, clamp, fbm3, lerp, smooth, v3, vn2, vn3};
+use foreplay_quarry::{GroundGrid, Lithology, NO_ROCK, StoneSpec, quarry};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
@@ -211,36 +212,97 @@ pub fn clod(seed: u32, crumb: f32) -> Prototype {
     Prototype::new(Kind::Clod, lods)
 }
 
-/// A field stone: worn, faceted, with a few chipped faces. Radius about 1.
-pub fn stone(seed: u32) -> Prototype {
-    let mut r = Rng(seed.wrapping_mul(1597334677) | 1);
-    let planes: Vec<(V3, f32)> = (0..8).map(|_| (r.dir(), 0.62 + 0.36 * r.f())).collect();
-    let off = v3(r.f(), r.f(), r.f()) * 50.0;
-    let lods = [5u32, 4, 3, 2]
+/// How a field stone fills its place: its real top, so moss and leaves lie on the rock itself.
+#[derive(Clone, Debug)]
+pub struct Seat {
+    /// Height of the stone over its own origin, [`foreplay_quarry::NO_ROCK`] beside it.
+    pub top: GroundGrid,
+    /// Its highest point.
+    pub rise: f32,
+}
+
+/// A RockForge rock brought to unit radius along the ground; its origin is at its foot.
+/// `cm` is its usual size, which sets how coarse the rock's own marks are on it. The number of
+/// the rock kind is packed into `uv.x`, whole part.
+fn rock(kind: Lithology, seed: u32, cm: [f32; 3], wear: f32, cells: u32) -> (Prototype, Seat) {
+    let mut spec = StoneSpec::new(
+        kind,
+        (cm[0] * 0.01, cm[1] * 0.01, cm[2] * 0.01).into(),
+        u64::from(seed),
+    );
+    spec.wear = wear;
+    spec.buried = 0.04;
+    spec.cells = cells;
+    spec.relief = 1.2;
+    let r = quarry(&spec).expect("the sizes above are in range");
+    let wide = r.lods[0]
+        .vertices
         .iter()
-        .map(|&l| {
-            let (v, i) = ball(l);
-            let mut m = Mesh {
-                v: Vec::with_capacity(v.len()),
-                i,
-            };
-            for d in v {
-                let mut inv = 0.0f32;
-                for (n, h) in &planes {
-                    inv += (d.dot(*n) / h).max(0.0).powi(22);
-                }
-                let rad = inv.powf(-1.0 / 22.0).min(1.12);
-                let q = d * rad;
-                let pit = smooth(0.25, 0.7, vn3(q * 9.0 + off));
-                let rr = rad + 0.07 * fbm3(q * 1.7 + off, 4) + 0.022 * fbm3(q * 11.0 + off, 3)
-                    - 0.018 * pit;
-                m.vert(d * rr, d, [d.x, d.z], pit);
-            }
-            m.smooth_normals();
-            m
+        .fold(1e-6f32, |m, v| m.max(v.pos[0].abs()).max(v.pos[2].abs()));
+    let k = 1.0 / wide;
+    let lods = r
+        .lods
+        .iter()
+        .take(4)
+        .map(|l| Mesh {
+            v: l.vertices
+                .iter()
+                .map(|v| Vertex {
+                    pos: v.pos.map(|a| a * k),
+                    normal: v.normal,
+                    uv: [kind as u32 as f32 + v.uv[0].min(0.99), v.uv[1]],
+                    aux: v.aux,
+                })
+                .collect(),
+            i: l.indices.clone(),
         })
         .collect();
-    Prototype::new(Kind::Stone, lods)
+    let mut top = r.top;
+    top.cell *= k;
+    top.origin_xz = top.origin_xz.map(|a| a * k);
+    let mut rise = 0.0f32;
+    for h in &mut top.values {
+        if *h > NO_ROCK {
+            *h *= k;
+            rise = rise.max(*h);
+        }
+    }
+    (Prototype::new(Kind::Stone, lods), Seat { top, rise })
+}
+
+/// The stones of one wood come from the same few hills.
+fn field_stone(k: u32, seed: u32) -> (Prototype, Seat) {
+    let (kind, cm, wear) = match k % 5 {
+        0 => (Lithology::Granite, [40.0, 27.0, 33.0], 0.50),
+        1 => (Lithology::Gneiss, [42.0, 22.0, 31.0], 0.40),
+        2 => (Lithology::Sandstone, [38.0, 23.0, 34.0], 0.35),
+        3 => (Lithology::Granite, [36.0, 29.0, 34.0], 0.62),
+        _ => (Lithology::Limestone, [40.0, 25.0, 32.0], 0.55),
+    };
+    rock(kind, seed, cm, wear, 112)
+}
+
+/// A small stone, turned over many times: any side may be up, so its origin is its middle.
+fn pebble(k: u32, seed: u32) -> Prototype {
+    let (kind, wear) = match k % 5 {
+        0 => (Lithology::Granite, 0.8),
+        1 => (Lithology::Sandstone, 0.6),
+        2 => (Lithology::Slate, 0.5),
+        3 => (Lithology::Limestone, 0.9),
+        _ => (Lithology::Gneiss, 0.7),
+    };
+    let (mut p, _) = rock(kind, seed, [3.0, 2.0, 2.5], wear, 40);
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    for v in &p.lods[0].v {
+        lo = lo.min(v.pos[1]);
+        hi = hi.max(v.pos[1]);
+    }
+    for l in &mut p.lods {
+        for v in &mut l.v {
+            v.pos[1] -= 0.5 * (lo + hi);
+        }
+    }
+    Prototype::new(Kind::Stone, p.lods)
 }
 
 /// Kinds of broad leaf that make the litter here.
@@ -756,7 +818,11 @@ pub fn sorrel(seed: u32) -> Prototype {
 pub struct Shapes {
     pub all: Vec<Prototype>,
     pub clods: std::ops::Range<u32>,
+    /// Field stones, half sunk in the ground.
     pub stones: std::ops::Range<u32>,
+    /// How each of the field stones sits, in the same order.
+    pub seats: Vec<Seat>,
+    pub pebbles: std::ops::Range<u32>,
     /// Crisp curled leaves on top of the litter.
     pub crisp: std::ops::Range<u32>,
     /// Older leaves, pressed flat.
@@ -792,9 +858,32 @@ impl Shapes {
         };
         let mut v = Vec::new();
         let s = seed.wrapping_mul(977);
+        // each rock is its own job
+        let (rocks, small) = std::thread::scope(|t| {
+            let rocks: Vec<_> = (0..5)
+                .map(|k| t.spawn(move || field_stone(k, s.wrapping_add(k * 11 + 3))))
+                .collect();
+            let small: Vec<_> = (0..5)
+                .map(|k| t.spawn(move || pebble(k, s.wrapping_add(k * 11 + 4))))
+                .collect();
+            let done = "a rock cooks to the end";
+            (
+                rocks
+                    .into_iter()
+                    .map(|j| j.join().expect(done))
+                    .collect::<Vec<_>>(),
+                small
+                    .into_iter()
+                    .map(|j| j.join().expect(done))
+                    .collect::<Vec<_>>(),
+            )
+        });
+        let (rocks, seats): (Vec<_>, Vec<_>) = rocks.into_iter().unzip();
         Shapes {
             clods: put(&mut v, 10, |k| clod(s + k * 7 + 1, (k % 3) as f32 * 0.5)),
-            stones: put(&mut v, 5, |k| stone(s + k * 11 + 3)),
+            stones: put(&mut v, 5, |k| rocks[k as usize].clone()),
+            seats,
+            pebbles: put(&mut v, 5, |k| small[k as usize].clone()),
             crisp: put(&mut v, 16, |k| {
                 leaf(
                     leaf_kind(k),

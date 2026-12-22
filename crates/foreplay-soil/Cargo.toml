@@ -38,6 +38,7 @@ required-features = ["show"]
 [dependencies]
 libm = "0.2.16"
 foreplay-lattice = { path = "../foreplay-lattice" }
+foreplay-quarry = { path = "../foreplay-quarry" }
 foreplay-wetness = { path = "../foreplay-wetness" }
 foreplay-sand = { path = "../foreplay-sand", features = ["play"], optional = true }
 bevy_math = { workspace = true, optional = true }
