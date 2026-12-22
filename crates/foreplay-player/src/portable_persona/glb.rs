@@ -37,6 +37,9 @@ struct AnimatedPart {
     skin: Option<(usize, SkinWeights)>,
     local_positions: Vec<Vec3>,
     local_normals: Option<Vec<[f32; 3]>>,
+    /// Procedural eyeballs keep the authored cornea normals on the
+    /// recessed iris, so the highlight stays on the clear dome.
+    keep_normals: bool,
     take_morphs: Vec<TakeMorph>,
 }
 
@@ -229,7 +232,9 @@ impl Playback {
             .secondary_motion
             .as_ref()
             .and_then(|motion| motion.apply_to_draw(index, item));
-        if waist != 0.0 || part.local_normals.is_none() || morphed.is_some() {
+        if !part.keep_normals
+            && (waist != 0.0 || part.local_normals.is_none() || morphed.is_some())
+        {
             recompute_normals(item);
         } else if let Some(affected) = secondary_normals {
             affected.recompute(item);
@@ -655,13 +660,28 @@ pub(super) fn stage_with_quality(
                     part_morphs.push(morph);
                 }
             }
+            // Shared procedural eyes: the imported eyeball's iris is pushed
+            // back behind the cornea, see eyes::recess_iris.
+            let procedural_eyeball = super::eyes::procedural_eyes_enabled()
+                && source_primitive
+                    .extras()
+                    .as_ref()
+                    .and_then(|extras| serde_json::from_str::<serde_json::Value>(extras.get()).ok())
+                    .and_then(|extras| extras["sourceMeshName"].as_str().and_then(super::eyes::eyeball_side))
+                    .is_some();
+            if procedural_eyeball {
+                // Normals stay the authored ones (the cornea's), so the
+                // light and its highlight still read as on the clear dome.
+                super::eyes::recess_iris(&mut positions, &mut rest, &primitive.uvs);
+            }
             let transforms =
                 if let Some((weights, palette)) = weights.as_ref().zip(palette.as_ref()) {
                     weights.transforms(palette, mesh_world)
                 } else {
                     vec![mesh_world; positions.len()]
                 };
-            let has_authored_normals = !deformed && primitive.normals.len() == positions.len();
+            let has_authored_normals =
+                (!deformed || procedural_eyeball) && primitive.normals.len() == positions.len();
             let can_deform = selected_clip.is_some()
                 || !part_morphs.is_empty()
                 || take.is_some_and(|frame| frame.contains_key("body/waist"))
@@ -671,6 +691,7 @@ pub(super) fn stage_with_quality(
                 skin: node.skin_index.zip(weights),
                 local_positions: positions.clone(),
                 local_normals: has_authored_normals.then(|| primitive.normals.clone()),
+                keep_normals: procedural_eyeball && has_authored_normals,
                 take_morphs: part_morphs,
             });
             let mut rest_bounds = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
@@ -696,7 +717,7 @@ pub(super) fn stage_with_quality(
                 .read_colors(0)
                 .map(|colors| colors.into_rgba_f32().collect::<Vec<_>>())
                 .unwrap_or_default();
-            let vertices = positions
+            let vertices: Vec<HardwareVertex3D> = positions
                 .into_iter()
                 .enumerate()
                 .map(|(i, position)| HardwareVertex3D {
@@ -755,7 +776,7 @@ pub(super) fn stage_with_quality(
                     continue;
                 }
             }
-            let maps = imported.and_then(|material| material.pbr.clone());
+            let mut maps = imported.and_then(|material| material.pbr.clone());
             let source_mesh_name = source_primitive
                 .extras()
                 .as_ref()
@@ -770,6 +791,15 @@ pub(super) fn stage_with_quality(
             let eye_edge = source_mesh_name
                 .as_deref()
                 .is_some_and(|name| name.starts_with("eyeEdge"));
+            // Eyeballs get the shared procedural eyes (foreplay-eyes) in
+            // place of the imported painted iris.
+            let eyeball = source_mesh_name
+                .as_deref()
+                .and_then(super::eyes::eyeball_side)
+                .filter(|_| super::eyes::procedural_eyes_enabled());
+            if let Some(left) = eyeball {
+                maps = Some(super::eyes::eyeball_maps(left));
+            }
             // Head parts exported with no material fall back to glTF's
             // default (white, metallic 1.0), which mirrors the sky: the eye
             // corner cartilage then shows as broken white-blue slivers and
@@ -803,9 +833,12 @@ pub(super) fn stage_with_quality(
                         model_matrix: Mat4::IDENTITY,
                         albedo_color: unmaterialled
                             .map_or(pbr.base_color_factor(), |(albedo, _)| albedo),
-                        roughness: unmaterialled
-                            .map_or(pbr.roughness_factor(), |(_, roughness)| roughness),
-                        metallic: if eye_edge || unmaterialled.is_some() {
+                        roughness: if eyeball.is_some() {
+                            1.0
+                        } else {
+                            unmaterialled.map_or(pbr.roughness_factor(), |(_, roughness)| roughness)
+                        },
+                        metallic: if eye_edge || eyeball.is_some() || unmaterialled.is_some() {
                             0.0
                         } else {
                             pbr.metallic_factor()

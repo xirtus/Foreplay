@@ -1928,6 +1928,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-eyes"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "image",
+ "naga",
+]
+
+[[package]]
 name = "foreplay-flora"
 version = "1.1.0"
 dependencies = [
@@ -2081,6 +2090,7 @@ dependencies = [
  "bevy_math",
  "bytemuck",
  "foreplay-core",
+ "foreplay-eyes",
  "foreplay-people",
  "gltf",
  "image",
@@ -2137,6 +2147,7 @@ dependencies = [
  "foreplay-assets",
  "foreplay-audio",
  "foreplay-core",
+ "foreplay-eyes",
  "foreplay-flora",
  "foreplay-fps",
  "foreplay-gameplay",

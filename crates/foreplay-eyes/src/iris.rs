@@ -1,0 +1,398 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! A grown iris: the stroma is built the way it forms, in layers, on a polar
+//! grid (angle x rho, rho 0 at the pupil margin and 1 at the root):
+//!
+//! 1. pigment fields: pupillary zone inside the collarette, ciliary zone
+//!    outside it, with a wavy border, blotches and a darker root ring;
+//! 2. trabeculae: hundreds of explicit fibre strands, fine and straight in the
+//!    pupillary zone, coarser and wavier outside, splatted as raised ridges;
+//! 3. the collarette: a raised zig-zag ridge about a third of the way out;
+//! 4. crypts of Fuchs: lozenge pits beside the collarette and in the
+//!    periphery that show the dark posterior layer through thin stroma;
+//! 5. contraction furrows: broken concentric grooves in the outer zone;
+//! 6. the pupillary ruff: the dark crenellated frill at the pupil margin;
+//! 7. iris freckles and (light eyes) pale peripheral spots.
+//!
+//! The result is height (mm), albedo (linear) and a cavity term, sampled with
+//! [`IrisMaps::sample`] by (rho, theta). Because features live in rho, pupil
+//! dilation stretches the stroma instead of scaling the picture.
+
+use bevy_math::Vec3;
+
+use crate::noise::{Rng, fbm, smoothstep};
+use crate::pigment::{IrisPreset, POSTERIOR_EPITHELIUM, Pigment, stroma_albedo};
+
+/// Recipe for one iris.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IrisRecipe {
+    /// Pupillary-zone pigment (inside the collarette).
+    pub inner: Pigment,
+    /// Ciliary-zone pigment (outside the collarette).
+    pub outer: Pigment,
+    /// Collarette position in rho (0 pupil .. 1 root), about 0.3.
+    pub collarette: f32,
+    /// Number of trabecula strands.
+    pub fibres: u32,
+    /// Number of crypts of Fuchs.
+    pub crypts: u32,
+    /// Number of contraction furrows.
+    pub furrows: u32,
+    /// Number of iris freckles.
+    pub freckles: u32,
+    /// Darkening of the outer rim of the iris (0..1).
+    pub root_ring: f32,
+    /// Overall stroma relief (1 = typical).
+    pub relief: f32,
+    /// Random seed (each eye of a person: same seed with a small offset).
+    pub seed: u32,
+}
+
+impl IrisRecipe {
+    /// Recipe from a named colour.
+    #[must_use]
+    pub fn preset(p: IrisPreset, seed: u32) -> Self {
+        let (inner, outer) = p.pigments();
+        let light = outer.eumelanin < 1.0;
+        Self {
+            inner,
+            outer,
+            collarette: 0.32,
+            fibres: 2600,
+            // Light irises show more open crypts; dark ones a smoother velvet.
+            crypts: if light { 18 } else { 12 },
+            furrows: if light { 4 } else { 6 },
+            freckles: if light { 2 } else { 1 },
+            root_ring: if light { 0.6 } else { 0.35 },
+            relief: 1.0,
+            seed,
+        }
+    }
+}
+
+/// Baked iris layers on a polar grid.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IrisMaps {
+    /// Angular samples (wraps).
+    pub n_theta: usize,
+    /// Radial samples from rho 0 to 1.
+    pub n_rho: usize,
+    /// Stroma height in mm (positive = toward the cornea).
+    pub height: Vec<f32>,
+    /// Linear albedo.
+    pub albedo: Vec<Vec3>,
+    /// Cavity / local occlusion 0..1 (1 = open).
+    pub cavity: Vec<f32>,
+}
+
+/// One sample of the iris.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IrisSample {
+    /// Height in mm.
+    pub height: f32,
+    /// Linear albedo.
+    pub albedo: Vec3,
+    /// Cavity 0..1.
+    pub cavity: f32,
+}
+
+impl IrisMaps {
+    /// Grow an iris. `n_theta` x `n_rho` grid (2048 x 384 is plenty for 4K).
+    #[must_use]
+    pub fn grow(r: &IrisRecipe, n_theta: usize, n_rho: usize) -> Self {
+        let n = n_theta * n_rho;
+        let tau = std::f32::consts::TAU;
+        let mut height = vec![0.0f32; n];
+        let mut fibre = vec![0.0f32; n];
+        let mut posterior = vec![0.0f32; n];
+        let mut mel = vec![1.0f32; n];
+        let mut pigment = vec![Pigment::new(0.0, 0.0); n];
+        let mut rng = Rng::new(r.seed ^ 0x1215);
+        let seed = r.seed;
+        let idx = |i: usize, j: usize| j * n_theta + i;
+        let drho = 1.0 / (n_rho - 1) as f32;
+        let dth = tau / n_theta as f32;
+
+        // Collarette radius per angle: wavy with sharper zig-zag teeth.
+        let teeth = 9.0 + (rng.f() * 6.0).floor();
+        let coll = |th: f32| -> f32 {
+            let a = th / tau;
+            r.collarette
+                + 0.045 * fbm(a * 7.0, 0.3, 0.0, 7, 3, seed ^ 0xc011)
+                + 0.018 * (th * teeth + 1.7 * fbm(a * 5.0, 1.0, 0.0, 5, 2, seed)).sin().abs()
+        };
+
+        // 1. Pigment fields.
+        for j in 0..n_rho {
+            let rho = j as f32 * drho;
+            for i in 0..n_theta {
+                let th = i as f32 * dth;
+                let a = th / tau;
+                let c = coll(th);
+                let inner_t = smoothstep(c + 0.05, c - 0.03, rho);
+                let mut p = r.outer.lerp(r.inner, inner_t);
+                // Blotches and radial streaks of pigment.
+                let blot = fbm(a * 9.0, rho * 3.0, 0.5, 9, 4, seed ^ 0xb107);
+                let streak = fbm(a * 60.0, rho * 1.2, 2.0, 60, 2, seed ^ 0x57e4);
+                p = p.scaled((1.0 + 0.28 * blot + 0.18 * streak).max(0.3));
+                // Darker ring at the root.
+                let ring = smoothstep(0.82, 1.0, rho) * r.root_ring;
+                p.eumelanin += ring * (0.6 + p.eumelanin * 0.5);
+                pigment[idx(i, j)] = p;
+            }
+        }
+
+        // 2. Trabeculae: explicit strands splatted as ridges.
+        let splat = |height: &mut [f32], fibre: &mut [f32], rho: f32, th: f32, w: f32, h: f32| {
+            let j = (rho / drho).round() as isize;
+            if j < 0 || j >= n_rho as isize {
+                return;
+            }
+            let ci = th / dth;
+            let rad = (w * 2.5 / dth).ceil() as isize;
+            for di in -rad..=rad {
+                let ii = (ci.floor() as isize + di).rem_euclid(n_theta as isize) as usize;
+                let d = ((ci.floor() + di as f32) - ci) * dth / w;
+                let g = (-d * d).exp();
+                let k = idx(ii, j as usize);
+                // Max-blend so crossing fibres stack like bundles, not sums.
+                height[k] = height[k].max(h * g) + h * g * 0.15;
+                fibre[k] = (fibre[k] + g * 0.6).min(1.5);
+            }
+        };
+        for s in 0..r.fibres {
+            let pupillary = s % 3 == 0;
+            let th0 = rng.f() * tau;
+            let c0 = coll(th0);
+            let (start, end) = if pupillary {
+                (rng.range(0.0, 0.04), c0 + rng.range(-0.02, 0.05))
+            } else {
+                (c0 + rng.range(-0.05, 0.08), rng.range(0.7, 1.0))
+            };
+            let wiggle = if pupillary { 0.012 } else { 0.03 };
+            let mut w = if pupillary { rng.range(0.004, 0.008) } else { rng.range(0.006, 0.016) };
+            let h0 = if pupillary { rng.range(0.012, 0.028) } else { rng.range(0.03, 0.08) };
+            let sid = rng.next_u32();
+            let mut rho = start;
+            while rho < end {
+                let wob = fbm(rho * 3.5, sid as f32 * 0.001, 0.0, 0, 2, sid) * wiggle
+                    + fbm(rho * 9.0, sid as f32 * 0.002, 3.0, 0, 1, sid ^ 9) * wiggle * 0.15;
+                // Angular width shrinks toward the pupil (same mm, smaller radius).
+                let th = th0 + wob / (0.35 + rho);
+                let taper = smoothstep(start, start + 0.05, rho) * smoothstep(end, end - 0.06, rho);
+                splat(&mut height, &mut fibre, rho, th, w, h0 * (0.4 + 0.6 * taper) * r.relief);
+                rho += drho;
+                w *= 1.0 - 0.3 * drho;
+            }
+        }
+
+        // 3. Collarette ridge, 6. pupillary ruff.
+        for j in 0..n_rho {
+            let rho = j as f32 * drho;
+            for i in 0..n_theta {
+                let th = i as f32 * dth;
+                let a = th / tau;
+                let k = idx(i, j);
+                let c = coll(th);
+                let ridge = (-((rho - c) / 0.03).powi(2)).exp();
+                height[k] += ridge * 0.09 * r.relief;
+                fibre[k] += ridge * 0.5;
+                let ruff_edge = 0.03 + 0.012 * fbm(a * 80.0, 0.0, 1.0, 80, 2, seed ^ 0x2ff);
+                let ruff = smoothstep(ruff_edge, ruff_edge - 0.012, rho);
+                posterior[k] = posterior[k].max(ruff);
+                height[k] += ruff * 0.04;
+                // Fine micro-texture.
+                height[k] += 0.003 * fbm(a * 300.0, rho * 40.0, 7.0, 300, 2, seed ^ 0x3c3);
+            }
+        }
+
+        // 4. Crypts of Fuchs.
+        for _ in 0..r.crypts {
+            let th = rng.f() * tau;
+            let near_coll = rng.f() < 0.72;
+            let rc = if near_coll {
+                coll(th) + rng.normal() * 0.07
+            } else {
+                rng.range(0.5, 0.88)
+            };
+            let len = rng.range(0.04, if near_coll { 0.12 } else { 0.08 }); // in rho
+            let wid = rng.range(0.4, 1.1); // in mm along the arc
+            let depth = rng.range(0.06, 0.16) * r.relief;
+            let ri = (rc / drho).round() as isize;
+            let rj = (len * 1.5 / drho).ceil() as isize;
+            for dj in -rj..=rj {
+                let j = ri + dj;
+                if j < 0 || j >= n_rho as isize {
+                    continue;
+                }
+                let rho = j as f32 * drho;
+                let arc_mm_per_rad = 1.9 + 4.0 * rho; // radius in mm, roughly
+                let span = wid * 1.6 / arc_mm_per_rad;
+                let ci = th / dth;
+                let ri2 = (span / dth).ceil() as isize;
+                for di in -ri2..=ri2 {
+                    let i = (ci.floor() as isize + di).rem_euclid(n_theta as isize) as usize;
+                    let dthv = ((ci.floor() + di as f32) - ci) * dth * arc_mm_per_rad / wid;
+                    let dr = (rho - rc) / len;
+                    // Lozenge: |x|+|y| norm blended with round.
+                    let q = 0.45 * (dthv.abs() + dr.abs()) + 0.55 * (dthv * dthv + dr * dr).sqrt();
+                    let wob = fbm(dthv * 2.2 + rc * 31.0, dr * 2.2, th, 0, 2, seed ^ 0xc7);
+                    let q = q * (1.0 + 0.35 * wob);
+                    let k = idx(i, j as usize);
+                    let pit = smoothstep(1.0, 0.35, q);
+                    let rim = smoothstep(1.3, 1.0, q) * (1.0 - pit);
+                    // Fibres still bridge the pit: keep some of their relief.
+                    height[k] = height[k] * (1.0 - pit * 0.55) - pit * depth + rim * depth * 0.15;
+                    posterior[k] = posterior[k].max(pit * pit * 0.22);
+                    fibre[k] *= 1.0 - pit * 0.45;
+                }
+            }
+        }
+
+        // 5. Contraction furrows: broken concentric grooves.
+        for f in 0..r.furrows {
+            let rf = 0.62 + 0.33 * (f as f32 + rng.f() * 0.6) / r.furrows.max(1) as f32;
+            let off = rng.f();
+            let fid = rng.next_u32();
+            for i in 0..n_theta {
+                let th = i as f32 * dth;
+                let a = th / tau;
+                let on = smoothstep(0.05, 0.35, fbm(a * 6.0 + off, 0.0, 4.0, 6, 2, fid));
+                if on <= 0.0 {
+                    continue;
+                }
+                let rr = rf + 0.012 * fbm(a * 20.0, 1.0, 0.0, 20, 2, fid ^ 5);
+                let j0 = ((rr - 0.03) / drho).floor().max(0.0) as usize;
+                let j1 = (((rr + 0.03) / drho).ceil() as usize).min(n_rho - 1);
+                for j in j0..=j1 {
+                    let rho = j as f32 * drho;
+                    let g = (-((rho - rr) / 0.014).powi(2)).exp() * on;
+                    let k = idx(i, j);
+                    height[k] -= g * 0.03 * r.relief;
+                    mel[k] *= 1.0 + 0.18 * g;
+                }
+            }
+        }
+
+        // 7. Freckles (dense eumelanin) and pale peripheral spots on light eyes.
+        let light = r.outer.eumelanin < 1.0;
+        let spots = r.freckles + if light { 14 } else { 0 };
+        for s in 0..spots {
+            let freckle = s < r.freckles;
+            let th = rng.f() * tau;
+            let rc = if freckle { rng.range(0.35, 0.9) } else { rng.range(0.78, 0.93) };
+            let rad = if freckle { rng.range(0.03, 0.07) } else { rng.range(0.012, 0.022) };
+            let ri = (rc / drho).round() as isize;
+            let rr = (rad * 1.6 / drho).ceil() as isize;
+            for dj in -rr..=rr {
+                let j = ri + dj;
+                if j < 0 || j >= n_rho as isize {
+                    continue;
+                }
+                let rho = j as f32 * drho;
+                let mm = 1.9 + 4.0 * rho;
+                let ci = th / dth;
+                let span = (rad * 4.0 * 1.6 / mm / dth).ceil() as isize;
+                for di in -span..=span {
+                    let i = (ci.floor() as isize + di).rem_euclid(n_theta as isize) as usize;
+                    let dx = ((ci.floor() + di as f32) - ci) * dth * mm / 4.0;
+                    let d = ((dx * dx + (rho - rc).powi(2)).sqrt() / rad).min(2.0);
+                    let g = smoothstep(1.0, 0.6, d);
+                    let k = idx(i, j as usize);
+                    if freckle {
+                        mel[k] *= 1.0 + g * 2.5;
+                        pigment[k].eumelanin += g * 2.0;
+                    } else {
+                        fibre[k] += g * 0.8;
+                        height[k] += g * 0.02;
+                    }
+                }
+            }
+        }
+
+        // Cavity from height relative to a local average (radial+angular box).
+        let mut cavity = vec![1.0f32; n];
+        let blur = blur_polar(&height, n_theta, n_rho, 6, 3);
+        for k in 0..n {
+            cavity[k] = (1.0 - (blur[k] - height[k]).max(0.0) * 9.0).clamp(0.25, 1.0);
+        }
+
+        // Final albedo.
+        let mut albedo = vec![Vec3::ZERO; n];
+        for k in 0..n {
+            let mut p = pigment[k];
+            p.eumelanin *= mel[k];
+            let f = (0.35 + fibre[k]).min(1.5);
+            // Between trabeculae the stroma is thin and reads darker.
+            let base = stroma_albedo(p, f) * (0.62 + 0.42 * f.min(1.2));
+            albedo[k] = base.lerp(POSTERIOR_EPITHELIUM, posterior[k].clamp(0.0, 1.0));
+        }
+        Self { n_theta, n_rho, height, albedo, cavity }
+    }
+
+    /// Bilinear sample by (rho 0..1, theta radians).
+    #[must_use]
+    pub fn sample(&self, rho: f32, theta: f32) -> IrisSample {
+        let x = theta.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * self.n_theta as f32 - 0.5;
+        let y = rho.clamp(0.0, 1.0) * (self.n_rho - 1) as f32;
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        let i0 = (x0 as isize).rem_euclid(self.n_theta as isize) as usize;
+        let i1 = (i0 + 1) % self.n_theta;
+        let j0 = (y0 as usize).min(self.n_rho - 1);
+        let j1 = (j0 + 1).min(self.n_rho - 1);
+        let at = |i: usize, j: usize| j * self.n_theta + i;
+        let mix = |a: f32, b: f32, c: f32, d: f32| {
+            (a * (1.0 - fx) + b * fx) * (1.0 - fy) + (c * (1.0 - fx) + d * fx) * fy
+        };
+        let (a, b, c, d) = (at(i0, j0), at(i1, j0), at(i0, j1), at(i1, j1));
+        let albedo = (self.albedo[a] * (1.0 - fx) + self.albedo[b] * fx) * (1.0 - fy)
+            + (self.albedo[c] * (1.0 - fx) + self.albedo[d] * fx) * fy;
+        IrisSample {
+            height: mix(self.height[a], self.height[b], self.height[c], self.height[d]),
+            albedo,
+            cavity: mix(self.cavity[a], self.cavity[b], self.cavity[c], self.cavity[d]),
+        }
+    }
+}
+
+fn blur_polar(src: &[f32], nt: usize, nr: usize, rt: usize, rr: usize) -> Vec<f32> {
+    let mut tmp = vec![0.0f32; src.len()];
+    for j in 0..nr {
+        let row = &src[j * nt..(j + 1) * nt];
+        let mut acc: f32 = (0..=2 * rt).map(|d| row[(d + nt - rt) % nt]).sum();
+        for i in 0..nt {
+            tmp[j * nt + i] = acc / (2 * rt + 1) as f32;
+            acc += row[(i + rt + 1) % nt] - row[(i + nt - rt) % nt];
+        }
+    }
+    let mut out = vec![0.0f32; src.len()];
+    for i in 0..nt {
+        for j in 0..nr {
+            let (a, b) = (j.saturating_sub(rr), (j + rr).min(nr - 1));
+            let s: f32 = (a..=b).map(|jj| tmp[jj * nt + i]).sum();
+            out[j * nt + i] = s / (b - a + 1) as f32;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grows_deterministically_with_crypts_and_dark_ruff() {
+        let r = IrisRecipe::preset(IrisPreset::Blue, 7);
+        let a = IrisMaps::grow(&r, 512, 96);
+        let b = IrisMaps::grow(&r, 512, 96);
+        assert_eq!(a, b);
+        let ruff = a.sample(0.0, 1.0).albedo;
+        let mid = a.sample(0.6, 1.0).albedo;
+        assert!(ruff.length() < mid.length() * 0.5, "{ruff} {mid}");
+        let min_h = a.height.iter().copied().fold(f32::MAX, f32::min);
+        assert!(min_h < -0.03, "crypts carve pits: {min_h}");
+    }
+}

@@ -450,16 +450,12 @@ pub fn shade_eye(
     iris: IrisColour,
     seed: u32,
 ) -> Vec3 {
-    shade_eye_with(
-        eye,
-        p,
-        v,
-        &eye_lid_distances(eye, p),
-        lights,
-        sky,
-        iris,
-        seed,
-    )
+    let lids = eye_lid_distances(eye, p);
+    // The shared grown eye unless the classic one is asked for.
+    if std::env::var("FOREPLAY_PERSONA_EYES").as_deref() == Ok("classic") {
+        return shade_eye_with(eye, p, v, &lids, lights, sky, iris, seed);
+    }
+    shade_eye_grown(eye, p, v, &lids, lights, sky, iris, seed)
 }
 
 /// Distances (metres) from a point on the eyeball to the lid margins and
@@ -743,4 +739,138 @@ mod tests {
         assert!(m.visibility(Vec3::ZERO, 0.01, 0) < 0.5);
         assert!(m.visibility(Vec3::new(0.0, 0.0, 1.5), 0.01, 0) > 0.5);
     }
+}
+
+/// The shared procedural eye ([`foreplay_eyes`]) for an [`IrisColour`] and
+/// seed, grown once and cached.
+#[must_use]
+pub fn grown_eye(eye: &EyeGlobe, iris: IrisColour, seed: u32) -> std::sync::Arc<foreplay_eyes::Eye> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+    type Key = (u8, u32, u32, u32, u32);
+    static CACHE: OnceLock<Mutex<HashMap<Key, Arc<foreplay_eyes::Eye>>>> = OnceLock::new();
+    let preset = match iris {
+        IrisColour::Brown => foreplay_eyes::IrisPreset::Brown,
+        IrisColour::Hazel => foreplay_eyes::IrisPreset::Hazel,
+        IrisColour::Green => foreplay_eyes::IrisPreset::Green,
+        IrisColour::Blue => foreplay_eyes::IrisPreset::Blue,
+    };
+    let mm = |m: f32| (m * 1000.0 * 64.0).round() as u32;
+    let key = (iris as u8, seed, mm(eye.radius), mm(eye.iris_radius), mm(eye.pupil_radius));
+    let mut map = CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock().expect("eye cache");
+    map.entry(key)
+        .or_insert_with(|| {
+            let mut r = foreplay_eyes::EyeRecipe::preset(preset, seed);
+            let mut a = r.anatomy.scaled_to(eye.radius * 1000.0);
+            a.limbus_radius = eye.iris_radius * 1000.0;
+            a.pupil_radius = eye.pupil_radius * 1000.0;
+            r.anatomy = a;
+            Arc::new(foreplay_eyes::Eye::new(a, &r.iris, &r.sclera))
+        })
+        .clone()
+}
+
+/// Lights a point on an eyeball with the shared procedural eye
+/// ([`foreplay_eyes`]): grown iris relief seen through a two-surface cornea,
+/// caustics, limbal ring, vessels, tear film. The face supplies the lid
+/// shadow (from [`EyeLidDistances`]), light shadows and the sky; the
+/// caruncle and tear meniscus stay as in [`shade_eye_with`].
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn shade_eye_grown(
+    eye: &EyeGlobe,
+    p: Vec3,
+    v: Vec3,
+    lids: &EyeLidDistances,
+    lights: &[SkinLight],
+    sky: impl Fn(Vec3) -> Vec3,
+    iris: IrisColour,
+    seed: u32,
+) -> Vec3 {
+    let grown = grown_eye(eye, iris, seed);
+    let g = eye.gaze;
+    let ax = Vec3::Y.cross(g).normalize_or(Vec3::X);
+    let ay = g.cross(ax);
+    let to_local = |w: Vec3| Vec3::new(w.dot(ax), w.dot(ay), w.dot(g));
+    let to_world = |l: Vec3| ax * l.x + ay * l.y + g * l.z;
+    let d = (p - eye.centre).normalize_or(g);
+    let (du, dl) = (lids.upper, lids.lower);
+    let lid = (0.18 + 0.82 * (du / 0.0032).clamp(0.0, 1.0).powf(0.8))
+        * (0.55 + 0.45 * (dl / 0.0012).clamp(0.0, 1.0));
+    let (inner, outer) = (lids.inner, lids.outer);
+    let corner_ao = 0.45 + 0.55 * (inner.min(outer) / 0.005).clamp(0.0, 1.0).sqrt();
+    let lid = lid * corner_ao;
+    struct Around<'a, F: Fn(Vec3) -> Vec3> {
+        sky: &'a F,
+        to_world: &'a dyn Fn(Vec3) -> Vec3,
+        lights: Vec<(Vec3, f32)>,
+        lid: f32,
+    }
+    impl<F: Fn(Vec3) -> Vec3> foreplay_eyes::Surroundings for Around<'_, F> {
+        fn sky(&self, dir: Vec3) -> Vec3 {
+            (self.sky)((self.to_world)(dir))
+        }
+        fn visibility(&self, _p: Vec3, dir: Vec3) -> f32 {
+            for (ld, vis) in &self.lights {
+                if ld.dot(dir) > 0.97 {
+                    return vis * (0.35 + 0.65 * self.lid);
+                }
+            }
+            // Reflections: the face hides most of the sky around the eye.
+            0.55 * self.lid
+        }
+        fn irradiance(&self, _p: Vec3, n: Vec3) -> Vec3 {
+            (self.sky)((self.to_world)(n)) * 0.8 * self.lid
+        }
+    }
+    let local_lights: Vec<foreplay_eyes::EyeLight> = lights
+        .iter()
+        .map(|l| foreplay_eyes::EyeLight { dir: to_local(l.dir), colour: l.colour, size: 0.12 })
+        .collect();
+    let around = Around {
+        sky: &sky,
+        to_world: &to_world,
+        lights: lights
+            .iter()
+            .map(|l| {
+                let (sn, sw) = l.visibility(p, d);
+                (to_local(l.dir), sn * 0.6 + sw * 0.4)
+            })
+            .collect(),
+        lid,
+    };
+    let s = 1000.0;
+    let pl = to_local(p - eye.centre) * s;
+    let vl = to_local(v);
+    // The face's eye surface bulges a little off the sphere near the lid
+    // margins; aim at the matching point on the true globe first.
+    let on_globe = to_local(d) * (eye.radius * s);
+    let Some(hit) = grown
+        .trace(on_globe + vl * 40.0, -vl, &around, &local_lights)
+        .or_else(|| grown.trace(pl + vl * 40.0, -vl, &around, &local_lights))
+    else {
+        return shade_eye_with(eye, p, v, lids, lights, sky, iris, seed);
+    };
+    let mut c = hit.radiance;
+    // Inner corner caruncle (pink, wet) as in the classic shader.
+    let caruncle = 1.0 - (inner / 0.003).clamp(0.0, 1.0);
+    let k = caruncle * caruncle * (3.0 - 2.0 * caruncle);
+    if k > 0.0 {
+        let mut lit = Vec3::ZERO;
+        for l in lights {
+            lit += l.colour * ((d.dot(l.dir) + 0.25) / 1.25).max(0.0);
+        }
+        c = c.lerp(Vec3::new(0.55, 0.26, 0.24) * (lit + sky(d) * 0.8) * lid, k);
+    }
+    // Tear meniscus along the lower lid.
+    if dl < 0.0006 {
+        let w = 1.0 - dl / 0.0006;
+        let nm = (d * 0.5 + Vec3::Y * 0.8 + v * 0.3).normalize();
+        let mut m = 0.04 * w;
+        for l in lights {
+            m += l.colour.max_element() * ggx(nm, v, l.dir, 0.08, 0.025) * w * 0.25;
+        }
+        c += Vec3::splat(m.min(4.0));
+    }
+    c
 }
