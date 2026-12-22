@@ -847,6 +847,31 @@ struct SoftTissueParams {
     torso_span_y: f32,
     s_hand: f32,
     s_foot: f32,
+    /// Radius change implied by the chest/waist/hip tape (meters, `dC / 2pi`).
+    d_chest_r: f32,
+    d_waist_r: f32,
+    d_hips_r: f32,
+    /// Trunk capsule radius (meters) that scales fat/muscle-only thickness.
+    torso_r: f32,
+    /// Which soft-tissue model the evaluator applies.
+    model: SoftTissueModel,
+}
+
+/// How [`AnatomicalBodySegmentDeformer`] grows soft tissue (fat and muscle).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SoftTissueModel {
+    /// Original model: every segment scales its cross-section about its own
+    /// bone axis. Neighbouring segments scale about different centre lines,
+    /// so where they blend (pelvis to thigh, chest to arm) the surface bulges
+    /// or shelves on heavy builds. Kept for comparison renders.
+    LegacyRadialScale,
+    /// One continuous subcutaneous layer: fat and muscle are a thickness in
+    /// meters added along the surface normal. Tape-measure changes map exactly
+    /// to thickness (`dC / 2pi`), depots (belly, flanks, hips, glutes, arms,
+    /// thighs, bust) redistribute that thickness around the body, and limb
+    /// roots inherit the torso layer so joints stay smooth.
+    #[default]
+    SurfaceLayer,
 }
 
 #[inline]
@@ -961,10 +986,23 @@ impl AnatomicalBodySegmentDeformer {
         params: &AnatomicalPhenotypeParams,
         meas: &BodyMeasurements,
     ) -> (Vec<Vec3>, Vec<Vec3>) {
+        self.deform_mesh_with_model(positions, normals, params, meas, SoftTissueModel::default())
+    }
+
+    /// [`Self::deform_mesh`] with an explicit [`SoftTissueModel`].
+    #[must_use]
+    pub fn deform_mesh_with_model(
+        &self,
+        positions: &[Vec3],
+        normals: &[Vec3],
+        params: &AnatomicalPhenotypeParams,
+        meas: &BodyMeasurements,
+        model: SoftTissueModel,
+    ) -> (Vec<Vec3>, Vec<Vec3>) {
         if positions.is_empty() {
             return (Vec::new(), Vec::new());
         }
-        let (frames, tissue) = self.build_runtime_frames(params, meas);
+        let (frames, tissue) = self.build_runtime_frames(params, meas, model);
         let mut out_pos = Vec::with_capacity(positions.len());
         let mut out_nrm = Vec::with_capacity(positions.len());
 
@@ -979,6 +1017,12 @@ impl AnatomicalBodySegmentDeformer {
                 .unwrap_or(Vec3::Y);
 
             let weights = self.compute_top4_weights(p, &frames);
+            let layer = if model == SoftTissueModel::SurfaceLayer {
+                n_in * layer_thickness(p, n_in, &weights, &frames, &tissue)
+            } else {
+                Vec3::ZERO
+            };
+            let p = p + layer;
             let p_out = eval_weighted_point(p, &weights, &frames, &tissue);
             let safe_p = if p_out.is_finite() { p_out } else { p };
 
@@ -1018,16 +1062,55 @@ impl AnatomicalBodySegmentDeformer {
         params: &AnatomicalPhenotypeParams,
         meas: &BodyMeasurements,
     ) -> (Vec<Vec3>, Vec<Vec3>) {
+        self.deform_indexed_mesh_with_model(positions, indices, params, meas, SoftTissueModel::default())
+    }
+
+    /// [`Self::deform_indexed_mesh`] with an explicit [`SoftTissueModel`].
+    ///
+    /// With [`SoftTissueModel::SurfaceLayer`] the layer thickness is also
+    /// smoothed over the mesh (three Laplacian passes), so depots fade into
+    /// each other without ridges even on coarse meshes.
+    #[must_use]
+    pub fn deform_indexed_mesh_with_model(
+        &self,
+        positions: &[Vec3],
+        indices: &[u32],
+        params: &AnatomicalPhenotypeParams,
+        meas: &BodyMeasurements,
+        model: SoftTissueModel,
+    ) -> (Vec<Vec3>, Vec<Vec3>) {
         if positions.is_empty() {
             return (Vec::new(), Vec::new());
         }
-        let (frames, tissue) = self.build_runtime_frames(params, meas);
+        let (frames, tissue) = self.build_runtime_frames(params, meas, model);
+        let clean: Vec<Vec3> = positions
+            .iter()
+            .map(|p| if p.is_finite() { *p } else { Vec3::ZERO })
+            .collect();
+        let weights: Vec<[(usize, f32); 4]> = clean
+            .iter()
+            .map(|&p| self.compute_top4_weights(p, &frames))
+            .collect();
         let mut out_pos = Vec::with_capacity(positions.len());
-        for &p_raw in positions {
-            let p = if p_raw.is_finite() { p_raw } else { Vec3::ZERO };
-            let weights = self.compute_top4_weights(p, &frames);
-            let p_out = eval_weighted_point(p, &weights, &frames, &tissue);
-            out_pos.push(if p_out.is_finite() { p_out } else { p });
+        if model == SoftTissueModel::SurfaceLayer {
+            let ref_n = area_weighted_normals(&clean, indices);
+            let mut thick: Vec<f32> = clean
+                .iter()
+                .zip(ref_n.iter())
+                .zip(weights.iter())
+                .map(|((&p, &n), w)| layer_thickness(p, n, w, &frames, &tissue))
+                .collect();
+            smooth_scalar_on_mesh(&mut thick, indices, 3);
+            for (i, &p) in clean.iter().enumerate() {
+                let q = p + ref_n[i] * thick[i];
+                let p_out = eval_weighted_point(q, &weights[i], &frames, &tissue);
+                out_pos.push(if p_out.is_finite() { p_out } else { p });
+            }
+        } else {
+            for (i, &p) in clean.iter().enumerate() {
+                let p_out = eval_weighted_point(p, &weights[i], &frames, &tissue);
+                out_pos.push(if p_out.is_finite() { p_out } else { p });
+            }
         }
 
         let mut accum = vec![Vec3::ZERO; out_pos.len()];
@@ -1061,10 +1144,8 @@ impl AnatomicalBodySegmentDeformer {
         &self,
         params: &AnatomicalPhenotypeParams,
         meas: &BodyMeasurements,
-    ) -> (
-        [DeformSegmentFrame; BodyBoneSegment::COUNT],
-        SoftTissueParams,
-    ) {
+        model: SoftTissueModel,
+    ) -> ([DeformSegmentFrame; BodyBoneSegment::COUNT], SoftTissueParams) {
         let p = params.clamped();
         let ref_p = self.reference_phenotype.clamped();
         let ref_m = sanitize_measurements(&self.reference_measurements);
@@ -1224,6 +1305,11 @@ impl AnatomicalBodySegmentDeformer {
             torso_span_y,
             s_hand,
             s_foot,
+            d_chest_r: (m.chest_cm - ref_m.chest_cm) * 0.01 / std::f32::consts::TAU,
+            d_waist_r: (m.waist_cm - ref_m.waist_cm) * 0.01 / std::f32::consts::TAU,
+            d_hips_r: (m.hips_cm - ref_m.hips_cm) * 0.01 / std::f32::consts::TAU,
+            torso_r: self.segments[BodyBoneSegment::Pelvis.index()].radius_m,
+            model,
         };
 
         (frames, tissue)
@@ -2027,6 +2113,24 @@ fn eval_segment_point(p: Vec3, f: &DeformSegmentFrame, t_p: &SoftTissueParams) -
 
             scale_fwd = scale_fwd.clamp(0.55, 1.90);
             scale_lat = scale_lat.clamp(0.55, 1.90);
+            if t_p.model == SoftTissueModel::SurfaceLayer {
+                // Soft tissue comes from the surface layer; keep the skeleton map rigid
+                // across the section (the male pectoral plate above is shape, not scale),
+                // except where a limb hands over to a rigid hand or foot scale.
+                let end_scale = match f.id {
+                    BodyBoneSegment::ForearmL | BodyBoneSegment::ForearmR => {
+                        let k = smoothstep01((t - 0.55) / 0.45);
+                        1.0 + (t_p.s_hand - 1.0) * k
+                    }
+                    BodyBoneSegment::CalfL | BodyBoneSegment::CalfR => {
+                        let k = smoothstep01((t - 0.58) / 0.42);
+                        1.0 + (t_p.s_foot - 1.0) * k
+                    }
+                    _ => 1.0,
+                };
+                scale_fwd = end_scale;
+                scale_lat = end_scale;
+            }
 
             let axial_mapped =
                 if matches!(f.id, BodyBoneSegment::CalfL | BodyBoneSegment::CalfR) && t_raw > 1.0 {
@@ -2041,6 +2145,253 @@ fn eval_segment_point(p: Vec3, f: &DeformSegmentFrame, t_p: &SoftTissueParams) -
                 + f.tgt_lat * (c_lat * scale_lat)
         }
     }
+}
+
+fn area_weighted_normals(pos: &[Vec3], indices: &[u32]) -> Vec<Vec3> {
+    let mut acc = vec![Vec3::ZERO; pos.len()];
+    for tri in indices.chunks_exact(3) {
+        let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        if a < pos.len() && b < pos.len() && c < pos.len() {
+            let n = (pos[b] - pos[a]).cross(pos[c] - pos[a]);
+            if n.is_finite() {
+                acc[a] += n;
+                acc[b] += n;
+                acc[c] += n;
+            }
+        }
+    }
+    acc.into_iter().map(|n| n.normalize_or(Vec3::Y)).collect()
+}
+
+fn smooth_scalar_on_mesh(values: &mut [f32], indices: &[u32], passes: usize) {
+    let n = values.len();
+    for _ in 0..passes {
+        let mut sum = vec![0.0_f32; n];
+        let mut cnt = vec![0.0_f32; n];
+        for tri in indices.chunks_exact(3) {
+            let t = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+            if t.iter().any(|&i| i >= n) {
+                continue;
+            }
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                sum[a] += values[b];
+                cnt[a] += 1.0;
+                sum[b] += values[a];
+                cnt[b] += 1.0;
+            }
+        }
+        for i in 0..n {
+            if cnt[i] > 0.0 {
+                values[i] = 0.5 * values[i] + 0.5 * sum[i] / cnt[i];
+            }
+        }
+    }
+}
+
+/// Segment-local coordinates used by the surface layer.
+struct LayerCoords {
+    t: f32,
+    ant: f32,
+    post: f32,
+    lat_abs: f32,
+}
+
+fn layer_coords(p: Vec3, f: &DeformSegmentFrame) -> LayerCoords {
+    let rel = p - f.ref_start;
+    let s_along = rel.dot(f.ref_axis);
+    let t = (s_along / f.ref_len).clamp(0.0, 1.0);
+    let r_vec = rel - f.ref_axis * s_along;
+    let c_fwd = r_vec.dot(f.ref_fwd);
+    let c_lat = r_vec.dot(f.ref_lat);
+    let r = (c_fwd * c_fwd + c_lat * c_lat).sqrt();
+    let env = smoothstep01(r / 0.006);
+    let fwd_frac = if r > 1e-6 { (c_fwd / r).clamp(-1.0, 1.0) * env } else { 0.0 };
+    let lat_abs = if r > 1e-6 { (c_lat.abs() / r).clamp(0.0, 1.0) * env } else { 0.0 };
+    LayerCoords {
+        t,
+        ant: fwd_frac.max(0.0),
+        post: (-fwd_frac).max(0.0),
+        lat_abs,
+    }
+}
+
+/// Torso layer thickness (meters) as one continuous function of height and
+/// direction around the trunk: tape changes set the mean, depots shape it.
+fn torso_layer(p: Vec3, t_p: &SoftTissueParams) -> f32 {
+    let u = ((p.y - t_p.torso_hip_y) / t_p.torso_span_y).clamp(-0.35, 1.25);
+    let r = (p.x * p.x + p.z * p.z).sqrt();
+    let env = smoothstep01(r / 0.01);
+    let fwd = if r > 1e-6 { (p.z / r) * env } else { 0.0 };
+    let lat_abs = if r > 1e-6 { (p.x.abs() / r) * env } else { 0.0 };
+    let ant = fwd.max(0.0);
+    let post = (-fwd).max(0.0);
+
+    let hip_to_waist = smootherstep01((u - 0.06) / 0.30);
+    let waist_to_chest = smootherstep01((u - 0.32) / 0.44);
+    let mean = (t_p.d_hips_r * (1.0 - hip_to_waist) + t_p.d_waist_r * hip_to_waist)
+        * (1.0 - waist_to_chest)
+        + t_p.d_chest_r * waist_to_chest;
+    // Above the chest the trunk narrows into shoulders and neck; the tape there
+    // says nothing, so the layer relaxes toward the fat/muscle-only term.
+    let shoulder_fade = 1.0 - smootherstep01((u - 0.80) / 0.22);
+
+    let gyn = 1.0 - t_p.sex_spectrum;
+    let andr = t_p.sex_spectrum;
+    let fat = t_p.fat_pos;
+    let md = t_p.muscle_delta;
+    let belly_env = gaussian_c2(u, 0.30, 0.20);
+    let flank_env = gaussian_c2(u, 0.22 + 0.10 * andr, 0.18);
+    let hip_env = gaussian_c2(u, 0.0, 0.16);
+    let glute_env = gaussian_c2(u, 0.02, 0.15);
+    // A gynoid chest tape passes over the bust: most of its growth goes to the
+    // ribcage sides and back, not onto the breasts themselves.
+    let bust_band = gaussian_c2(u, 0.68, 0.12) * gyn;
+    let a_ant = belly_env * (1.4 * fat * (0.55 + 0.6 * andr) + 2.2 * t_p.abdominal_distension.max(0.0))
+        - 0.75 * bust_band;
+    let a_lat = flank_env * (0.9 + 0.5 * andr) * fat + hip_env * 0.7 * fat * gyn;
+    let a_post = glute_env * 1.2 * fat * (0.5 + gyn) + gaussian_c2(u, 0.45, 0.25) * 0.3 * fat;
+    let shape = (1.0 + a_ant.max(-0.9) * ant * ant + a_lat * lat_abs * lat_abs + a_post * post * post)
+        / (1.0 + 0.25 * a_ant.max(-0.9) + 0.5 * a_lat + 0.25 * a_post);
+
+    let pecs = ant * gaussian_c2(u, 0.74, 0.12) * (0.018 * md);
+    let lats = lat_abs * gaussian_c2(u, 0.66, 0.16) * (0.012 * md);
+    let upper_back = post * gaussian_c2(u, 0.82, 0.14) * (0.012 * md + 0.010 * fat);
+    let bust = ant
+        * gaussian_c2(u, 0.66, 0.10)
+        * gaussian_c2(lat_abs, 0.45, 0.30)
+        * (0.008 * fat * (1.0 - smootherstep01((t_p.sex_spectrum - 0.25) / 0.35)));
+
+    // Body fat and muscle also thicken the trunk on their own (a fat slider
+    // with unchanged tape values still has to read as fuller).
+    let tr = t_p.torso_r;
+    let own = tr * (0.10 * t_p.fat_delta * (1.0 - 0.5 * waist_to_chest)
+        + 0.03 * md * waist_to_chest
+        + 0.02 * t_p.bone_delta);
+    (mean + own) * shape * shoulder_fade + pecs + lats + upper_back + bust
+}
+
+fn limb_layer(c: &LayerCoords, f: &DeformSegmentFrame, t_p: &SoftTissueParams) -> f32 {
+    let r = f.radius_m;
+    let (md, fd, fat, bd) = (t_p.muscle_delta, t_p.fat_delta, t_p.fat_pos, t_p.bone_delta);
+    let t = c.t;
+    match f.id {
+        BodyBoneSegment::ThighL | BodyBoneSegment::ThighR => {
+            let gyn = 1.0 - t_p.sex_spectrum;
+            let base = 0.40 * (t_p.hips_ratio - 1.0) + 0.22 * md + 0.24 * fd + 0.06 * bd;
+            let quads = c.ant * gaussian_c2(t, 0.48, 0.24) * 0.16 * md;
+            let saddle = c.lat_abs * gaussian_c2(t, 0.18, 0.20) * 0.08 * fat * gyn;
+            let inner = gaussian_c2(t, 0.30, 0.22) * 0.10 * fat;
+            let knee = 1.0 - 0.45 * smootherstep01((t - 0.72) / 0.28);
+            r * (base + quads + saddle + inner) * knee
+        }
+        BodyBoneSegment::CalfL | BodyBoneSegment::CalfR => {
+            let base = 0.22 * (t_p.hips_ratio - 1.0) + 0.20 * md + 0.16 * fd + 0.08 * bd;
+            let gastroc = c.post * gaussian_c2(t, 0.30, 0.20) * 0.18 * md;
+            let ankle = 1.0 - smootherstep01((t - 0.55) / 0.45);
+            r * (base + gastroc) * ankle
+        }
+        BodyBoneSegment::UpperArmL | BodyBoneSegment::UpperArmR => {
+            let base = 0.28 * (t_p.chest_ratio - 1.0) + 0.26 * md + 0.24 * fd + 0.08 * bd;
+            let deltoid = gaussian_c2(t, 0.15, 0.16) * 0.16 * md;
+            let biceps = c.ant * gaussian_c2(t, 0.50, 0.22) * 0.14 * md;
+            let triceps_fat = (0.6 + 0.8 * c.post) * gaussian_c2(t, 0.45, 0.26) * 0.14 * fat;
+            let elbow = 1.0 - 0.35 * smootherstep01((t - 0.72) / 0.28);
+            r * (base + deltoid + biceps + triceps_fat) * elbow
+        }
+        BodyBoneSegment::ForearmL | BodyBoneSegment::ForearmR => {
+            let base = 0.16 * (t_p.chest_ratio - 1.0) + 0.20 * md + 0.14 * fd + 0.10 * bd;
+            let brach = gaussian_c2(t, 0.25, 0.20) * 0.10 * md;
+            let wrist = 1.0 - smootherstep01((t - 0.50) / 0.50);
+            r * (base + brach) * wrist
+        }
+        BodyBoneSegment::ClavicleL | BodyBoneSegment::ClavicleR => {
+            r * (0.14 * md + 0.09 * fd + 0.08 * bd + 0.08 * md * c.lat_abs)
+        }
+        BodyBoneSegment::Neck => {
+            let taper = smootherstep01((t - 0.70) / 0.30);
+            let scm = t_p.male_sculpt_delta
+                * (0.11 + 0.09 * t_p.muscle_mass + 0.04 * t_p.bone_robustness)
+                * gaussian_c2(c.lat_abs, 0.62, 0.34);
+            r * ((t_p.neck_scale - 1.0) * (1.0 - 0.35 * taper) + scm * (1.0 - 0.3 * taper))
+        }
+        _ => 0.0,
+    }
+}
+
+/// Soft-tissue layer thickness (meters) at a reference-space vertex, blended
+/// with the vertex's skin weights. Limb roots fade from the torso layer into
+/// their own so hips, shoulders and neck have no seam.
+fn layer_thickness(
+    p: Vec3,
+    n: Vec3,
+    weights: &[(usize, f32); 4],
+    frames: &[DeformSegmentFrame; BodyBoneSegment::COUNT],
+    t_p: &SoftTissueParams,
+) -> f32 {
+    let mut torso_cache: Option<f32> = None;
+    let mut torso = || *torso_cache.get_or_insert_with(|| torso_layer(p, t_p));
+    let mut acc = 0.0_f32;
+    let mut rigid_w = 0.0_f32;
+    for &(i, w) in weights {
+        if w <= 1e-7 {
+            continue;
+        }
+        let f = &frames[i];
+        if f.id.is_rigid_extremity() && f.id != BodyBoneSegment::Head {
+            rigid_w += w;
+        }
+        let c = layer_coords(p, f);
+        let v = match f.id {
+            BodyBoneSegment::Pelvis | BodyBoneSegment::LowerSpine | BodyBoneSegment::UpperSpine => {
+                torso()
+            }
+            BodyBoneSegment::ThighL | BodyBoneSegment::ThighR => {
+                let k = smootherstep01((c.t - 0.04) / 0.36);
+                torso() * (1.0 - k) + limb_layer(&c, f, t_p) * k
+            }
+            BodyBoneSegment::UpperArmL | BodyBoneSegment::UpperArmR => {
+                let k = smootherstep01((c.t - 0.02) / 0.22);
+                torso() * (1.0 - k) + limb_layer(&c, f, t_p) * k
+            }
+            BodyBoneSegment::Head
+            | BodyBoneSegment::HandL
+            | BodyBoneSegment::HandR
+            | BodyBoneSegment::FootL
+            | BodyBoneSegment::FootR => 0.0,
+            _ => limb_layer(&c, f, t_p),
+        };
+        acc += v * w;
+    }
+    // Where two surfaces face each other (inner thighs at the crotch, inner
+    // arm against the ribs) a full layer would push skin through skin.
+    let hip_y = t_p.torso_hip_y;
+    let crotch = gaussian_c2((p.y - hip_y) / t_p.torso_span_y, -0.08, 0.14);
+    let medial = if p.x.abs() > 1e-4 {
+        (-n.x * p.x.signum()).max(0.0)
+    } else {
+        0.0
+    };
+    let squeeze = 1.0 - 0.55 * crotch * medial * smoothstep01(p.x.abs() / 0.03);
+    // The neck is thin next to the trunk capsule, so skin weights rarely give it
+    // ownership; blend its layer in by height instead so the neck (SCM columns,
+    // fat under the jaw) reads correctly.
+    let nf = &frames[BodyBoneSegment::Neck.index()];
+    let rel = p - nf.ref_start;
+    let along = rel.dot(nf.ref_axis) / nf.ref_len;
+    let radial = (rel - nf.ref_axis * (along * nf.ref_len)).length();
+    let neck_w = smootherstep01((along + 0.15) / 0.30)
+        * (1.0 - smootherstep01((along - 0.85) / 0.30))
+        * (1.0 - smootherstep01((radial - 1.3 * nf.radius_m) / (0.8 * nf.radius_m)));
+    if neck_w > 1e-5 {
+        let c = layer_coords(p, nf);
+        acc = acc * (1.0 - neck_w) + limb_layer(&c, nf, t_p) * neck_w;
+    }
+    // Hands, feet and head keep their exact shape; the layer fades out at the
+    // wrist, ankle and jaw line instead of swelling the extremity.
+    let keep = smootherstep01((0.85 - rigid_w) / 0.55);
+    let out = acc * keep * if acc > 0.0 { squeeze } else { 1.0 };
+    out.clamp(-0.08, 0.22)
 }
 
 /// Stateless adapter translating [`AnatomicalPhenotypeParams`] into Foreplay's
@@ -3135,25 +3486,15 @@ mod tests {
         let (p_neutral, _) = deformer.deform_mesh(&positions, &normals, &neutral_p, &base_m);
         let (p_male, _) = deformer.deform_mesh(&positions, &normals, &male_p, &base_m);
 
-        assert!(
-            p_male[0].z > p_neutral[0].z + 0.003,
-            "male brow ridge must project forward"
-        );
-        assert!(
-            p_male[1].x > p_neutral[1].x + 0.003,
-            "male mandibular jaw must widen"
-        );
-        assert!(
-            p_male[2].x > p_neutral[2].x + 0.001,
-            "male chin must broaden"
-        );
-        assert!(
-            p_male[2].z > p_neutral[2].z + 0.002,
-            "male chin must project slightly"
-        );
+        assert!(p_male[0].z > p_neutral[0].z + 0.003, "male brow ridge must project forward");
+        assert!(p_male[1].x > p_neutral[1].x + 0.003, "male mandibular jaw must widen");
+        assert!(p_male[2].x > p_neutral[2].x + 0.001, "male chin must broaden");
+        assert!(p_male[2].z > p_neutral[2].z + 0.002, "male chin must project slightly");
         assert!(
             p_male[3].x > p_neutral[3].x + 0.003,
-            "male SCM neck must thicken"
+            "male SCM neck must thicken: {} -> {}",
+            p_neutral[3].x,
+            p_male[3].x
         );
     }
 }

@@ -12,10 +12,16 @@ pub mod arms;
 pub mod balls;
 pub mod body;
 mod build;
+pub mod cat;
 pub mod env;
+pub mod foley;
 pub mod glove;
 pub mod ground;
+pub mod human;
+pub mod igloo;
 pub mod roller;
+mod shapes;
+pub mod shovel;
 #[cfg(test)]
 mod tests;
 
@@ -23,10 +29,13 @@ use arms::{Act, Arms, Eye, Moving};
 use balls::Balls;
 use body::Body;
 use build::Dice;
+use cat::Cat;
 use env::Env;
 use foreplay_gameplay::avatar::{Avatar, AvatarInput};
 use ground::SnowGround;
+use igloo::Igloo;
 use roller::Roller;
+use shovel::Shovel;
 
 pub(crate) fn c3(v: Vec3) -> V3 {
     v3(v.x, v.y, v.z)
@@ -52,6 +61,14 @@ pub struct Input {
     /// press: start rolling a big ball from the snow ahead; press again to leave it there, or on
     /// top of the built snow you look at (a snowman's next ball)
     pub roll: bool,
+    /// press: take the shovel out, or put it away. With it, fire cuts and heaves, scoop lays a block
+    pub shovel: bool,
+    /// press: start an igloo in front of you (or go on with the one there), or put it aside. Fire
+    /// sends the block in hand to where its outline shows
+    pub igloo: bool,
+    /// press: bring the snowcat and climb in, or climb out. Walk drives (forward and back, left and
+    /// right steer), crouch lifts the blade
+    pub cat: bool,
 }
 /// Something to hear, or to answer to.
 #[derive(Clone, Copy, Debug)]
@@ -63,6 +80,8 @@ pub enum Event {
     Scoop(f32),
     Pat(f32),
     Throw(f32),
+    /// an ice block set in its place
+    Ice(f32),
     Hit {
         p: Vec3,
         speed: f32,
@@ -81,6 +100,13 @@ struct Shown {
     ball_seen: u32,
     roller: MeshId,
     roller_seen: u32,
+    shovel: MeshId,
+    heaps: Vec<MeshId>,
+    ice_seated: MeshId,
+    ice_moving: MeshId,
+    ice_seen: (u32, u32),
+    /// the snowcat: body, blade, track cleats
+    cat: [MeshId; 4],
     bricks: HashMap<usize, MeshId>,
     flying: HashMap<u32, MeshId>,
     spare: Vec<MeshId>,
@@ -93,6 +119,12 @@ pub struct Play {
     pub body: Body,
     pub balls: Balls,
     pub roller: Roller,
+    pub shovel: Shovel,
+    pub igloo: Option<Igloo>,
+    pub cat: Cat,
+    /// laying igloo blocks
+    pub icing: bool,
+    igloo_gen: u32,
     pub avatar: Avatar,
     /// where the eyes look
     pub yaw: f32,
@@ -101,6 +133,9 @@ pub struct Play {
     /// what happened in the last update
     pub events: Vec<Event>,
     pub fov: f32,
+    /// A camera outside the walker, for pictures of the whole figure: distance and turn from
+    /// straight in front. The walker still looks with its own eyes.
+    pub watch: Option<(f32, f32)>,
     rng: Rng,
     eye_y: Option<f32>,
     kick: Vec3,
@@ -120,7 +155,13 @@ impl Play {
         snow.reset(temp);
         let env = Env::new(&mut snow);
         let arms = Arms::new(&mut snow);
+        let shovel = Shovel::new(&mut snow);
         let mut p = Play {
+            shovel,
+            igloo: None,
+            cat: Cat::new(),
+            icing: false,
+            igloo_gen: 0,
             env,
             arms,
             body: Body::new(),
@@ -132,6 +173,7 @@ impl Play {
             time: 0.0,
             events: vec![],
             fov: 74f32.to_radians(),
+            watch: None,
             rng: Rng(77),
             eye_y: None,
             kick: Vec3::ZERO,
@@ -228,6 +270,16 @@ impl Play {
         self.snow.set_temp(t);
     }
     pub fn eye(&self) -> Eye {
+        if self.cat.on {
+            // a chase camera behind and above the machine; the mouse looks up and down
+            let yaw = self.cat.yaw + std::f32::consts::PI;
+            let q = Quat::from_euler(EulerRot::YXZ, yaw, self.pitch * 0.5 - 0.32, 0.0);
+            let at = self.cat.p + Vec3::Y * 1.3;
+            return Eye {
+                p: at - q * Vec3::NEG_Z * 6.5,
+                q,
+            };
+        }
         let f = self.ahead();
         let go = clamp(self.body.vel.length() / 4.0, 0.0, 1.0);
         let p = Vec3::new(
@@ -275,13 +327,25 @@ impl Play {
         self.time += dt;
         self.events.clear();
         self.snow.caps.clear();
-        self.locomotion(dt, i);
-        self.hands(dt, i);
+        if i.cat {
+            self.toggle_cat();
+        }
+        if self.cat.on {
+            self.drive_cat(dt, i);
+        } else {
+            self.locomotion(dt, i);
+            self.hands(dt, i);
+        }
         let eye = self.eye();
         self.balls
             .step(&mut self.snow, &mut self.env, eye.p, dt, &mut self.events);
         self.snow.d.spheres.clear();
-        self.body.spheres(&mut self.snow);
+        if self.cat.here {
+            self.cat.spheres(&mut self.snow);
+        }
+        if !self.cat.on {
+            self.body.spheres(&mut self.snow);
+        }
         let t = self.time;
         self.snow.d.wind = v3(
             0.55 + 0.35 * (t * 0.23).sin(),
@@ -321,7 +385,10 @@ impl Play {
             self.avatar.step_120hz(&input, &ground, self.time);
         }
         let mut to = Vec2::new(self.avatar.pos.x, self.avatar.pos.z);
-        let out = self.env.push(to, 0.28) + ground.wall_push(to, 0.27);
+        let out = self.env.push(to, 0.28)
+            + ground.wall_push(to, 0.27)
+            + self.igloo.as_ref().map_or(Vec2::ZERO, |g| g.push(to, 0.28))
+            + self.cat.push(to, 0.28);
         to += out;
         let floor = ground.stand(to.x, to.y);
         (self.avatar.pos.x, self.avatar.pos.z) = (to.x, to.y);
@@ -387,8 +454,38 @@ impl Play {
             stride: self.stride,
             hold: None,
             hold_right: None,
+            clasp: false,
         };
         let free = !self.arms.busy();
+        if i.shovel {
+            if self.shovel.out {
+                self.shovel.stow(&mut self.snow);
+            } else if free && !self.arms.has() && !self.roller.on {
+                self.shovel.out = true;
+            }
+        }
+        if i.igloo {
+            self.toggle_igloo(free);
+        }
+        if self.icing {
+            let f2 = self.ahead_flat();
+            let (eye, f) = (self.eye().p, Vec3::new(f2.x, 0.0, f2.y));
+            if let Some(g) = self.igloo.as_mut()
+                && let Some((h, seated)) = g.carry(dt, i.fire, eye, f)
+            {
+                if seated {
+                    self.events.push(Event::Ice(1.0));
+                }
+                (m.hold_right, m.hold) = (Some(h[0]), Some(h[1]));
+                return self.hands_follow(dt, m);
+            }
+            self.icing = false;
+        }
+        if self.shovel.out {
+            let g = self.dig_with_shovel(dt, i);
+            (m.hold_right, m.hold, m.clasp) = (Some(g.right), Some(g.left), true);
+            return self.hands_follow(dt, m);
+        }
         if i.roll && free {
             self.toggle_roll();
         }
@@ -501,6 +598,105 @@ impl Play {
         let a = Vec3::new(f.x, 0.0, f.y);
         self.roller.hands(a)
     }
+    fn toggle_cat(&mut self) {
+        if self.cat.on {
+            // climb out on the left of the cab
+            let (p, yaw) = (self.cat.p, self.cat.yaw);
+            let f = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+            let at = p + Vec3::new(f.z, 0.0, -f.x) * 1.1 + f * 0.3;
+            self.cat.on = false;
+            self.cat.v = 0.0;
+            self.yaw = yaw + std::f32::consts::PI;
+            self.place_walker(Vec2::new(at.x, at.z));
+            return;
+        }
+        if self.arms.busy() || self.arms.has() || self.roller.on {
+            return;
+        }
+        if self.shovel.out {
+            self.shovel.stow(&mut self.snow);
+        }
+        self.icing = false;
+        let f = self.ahead_flat();
+        if !self.cat.here || Vec2::new(self.cat.p.x, self.cat.p.z).distance(self.body.pos) > 4.0 {
+            let p = self.body.pos + f * 1.2;
+            self.cat.warp(
+                clamp(p.x, -17.0, 17.0),
+                clamp(p.y, -17.0, 17.0),
+                f.x.atan2(f.y),
+            );
+        }
+        self.cat.on = true;
+        self.pitch = 0.0;
+    }
+    fn place_walker(&mut self, at: Vec2) {
+        let y = SnowGround::new(&self.snow, &self.env).stand(at.x, at.y);
+        self.avatar.pos = Vec3::new(at.x, y, at.y);
+        self.body.pos = at;
+        self.body.vel = Vec2::ZERO;
+        self.eye_y = None;
+    }
+    fn drive_cat(&mut self, dt: f32, i: &Input) {
+        let env = &self.env;
+        let up = if i.crouch { 1.0 } else { 0.0 };
+        self.cat
+            .drive(&mut self.snow, i.walk.x, -i.walk.y, up, dt, |q| {
+                env.push(q, 1.15)
+            });
+        self.body.pos = Vec2::new(self.cat.p.x, self.cat.p.z);
+        self.avatar.pos = self.cat.p;
+        self.body.vel = Vec2::ZERO;
+    }
+    fn toggle_igloo(&mut self, free: bool) {
+        if self.icing {
+            self.icing = false;
+            if let Some(g) = self.igloo.as_mut() {
+                g.drop_held();
+            }
+            return;
+        }
+        if !free || self.arms.has() || self.roller.on || self.shovel.out {
+            return;
+        }
+        if self.igloo.as_ref().is_none_or(|g| g.done()) {
+            let f = self.ahead_flat();
+            let p = self.body.pos + f * 2.6;
+            let (x, z) = (clamp(p.x, -16.0, 16.0), clamp(p.y, -16.0, 16.0));
+            self.igloo = Some(Igloo::new(&mut self.snow, x, z, (-f.x).atan2(-f.y)));
+            self.igloo_gen = self.igloo_gen.wrapping_add(1);
+        }
+        self.icing = true;
+    }
+    fn dig_with_shovel(&mut self, dt: f32, i: &Input) -> shovel::Grip {
+        let eye = self.eye();
+        let f2 = self.ahead_flat();
+        let f = Vec3::new(f2.x, 0.0, f2.y);
+        let dir = eye.q * Vec3::NEG_Z;
+        let vel = Vec3::new(self.body.vel.x, 0.0, self.body.vel.y);
+        let looks = [2.3f32, 3.6].map(|d| self.look(d).map(|h| (g3(h.p), h.built)));
+        let look = |d: f32| if d < 2.5 { looks[0] } else { looks[1] };
+        let mut heard = vec![];
+        let g = self.shovel.work(
+            &mut self.snow,
+            dt,
+            i.fire,
+            i.scoop,
+            eye.p,
+            f,
+            look,
+            dir,
+            vel,
+            &mut heard,
+        );
+        for h in heard {
+            self.events.push(match h {
+                shovel::Sound::Cut(a) => Event::Scoop(a),
+                shovel::Sound::Heave(a) => Event::Throw(a),
+                shovel::Sound::Lay(a) => Event::Pat(a),
+            });
+        }
+        g
+    }
     /// Straight ahead along the ground, as (x, z).
     fn ahead_flat(&self) -> Vec2 {
         let a = self.ahead();
@@ -564,6 +760,25 @@ impl Play {
             ball_seen: u32::MAX,
             roller: r.mesh(&none),
             roller_seen: u32::MAX,
+            shovel: r.mesh(&self.shovel.mesh),
+            heaps: self.shovel.heaps.iter().map(|m| r.mesh(m)).collect(),
+            ice_seated: {
+                let id = r.mesh(&none);
+                r.hang_ice(id);
+                id
+            },
+            ice_moving: {
+                let id = r.mesh(&none);
+                r.hang_ice(id);
+                id
+            },
+            ice_seen: (u32::MAX, u32::MAX),
+            cat: [
+                r.mesh(&self.cat.body),
+                r.mesh(&self.cat.blade),
+                r.mesh(&none),
+                r.mesh(&self.cat.cabin),
+            ],
             bricks: HashMap::new(),
             flying: HashMap::new(),
             spare: vec![],
@@ -575,7 +790,16 @@ impl Play {
             Some(s) => s,
             None => self.show(r),
         };
-        let eye = self.eye();
+        let own = self.eye();
+        let eye = self.watch.map_or(own, |(d, turn)| {
+            let yaw = self.yaw + std::f32::consts::PI + turn;
+            let at = Vec3::new(self.body.pos.x, 0.95, self.body.pos.y);
+            let q = Quat::from_euler(EulerRot::YXZ, yaw, -0.06, 0.0);
+            Eye {
+                p: at - q * Vec3::NEG_Z * d + Vec3::Y * 0.1,
+                q,
+            }
+        });
         let ahead = eye.q * Vec3::NEG_Z;
         let flicker = 0.92 + 0.08 * (self.time * 7.3).sin() * (self.time * 3.1).sin();
         let mut f = Frame {
@@ -646,6 +870,55 @@ impl Play {
                 show: true,
             });
         }
+        // the shovel and its load
+        if self.shovel.out {
+            let sv = &self.shovel;
+            f.draws.push(Draw {
+                mesh: sh.shovel,
+                paint: Paint::Stuff,
+                mat: Mat::stuff(
+                    -1.0,
+                    Vec3::new(0.32, 0.34, 0.37),
+                    Vec3::new(0.36, 0.23, 0.12),
+                )
+                .at(sv.p, sv.q, 1.0),
+                cast: true,
+                show: true,
+            });
+            if let Some(k) = sv.heap {
+                f.draws.push(Draw {
+                    mesh: sh.heaps[k],
+                    paint: Paint::Snow,
+                    mat: Mat::snow(0.27, 0.2, 1.0, 0.0).at(sv.load_at(), sv.q, 1.0),
+                    cast: true,
+                    show: true,
+                });
+            }
+        }
+        // the igloo: blocks set, and the one in hand with the outline of its place
+        let ice_gen =
+            self.igloo.as_ref().map_or(0, |g| g.changes) ^ self.igloo_gen.wrapping_mul(7919);
+        if sh.ice_seen.0 != ice_gen {
+            sh.ice_seen.0 = ice_gen;
+            let m = self
+                .igloo
+                .as_ref()
+                .map(|g| g.seated_mesh())
+                .unwrap_or_default();
+            r.refill(sh.ice_seated, &m.v, &m.i);
+        }
+        match self.igloo.as_ref().filter(|_| self.icing) {
+            Some(g) => {
+                let m = g.moving_mesh();
+                r.refill(sh.ice_moving, &m.v, &m.i);
+                sh.ice_seen.1 = 1;
+            }
+            None if sh.ice_seen.1 != 0 => {
+                r.refill(sh.ice_moving, &[], &[]);
+                sh.ice_seen.1 = 0;
+            }
+            None => {}
+        }
         // a big ball being rolled
         if self.roller.on {
             if sh.roller_seen != self.roller.changes {
@@ -685,51 +958,95 @@ impl Play {
                 show: true,
             });
         }
-        let coat = Vec3::new(0.05, 0.16, 0.30);
-        let wool = Vec3::new(0.52, 0.035, 0.035);
-        for (mesh, h) in sh.gloves.iter().zip([&a.right, &a.left]) {
-            let mut mat = Mat::stuff(0.0, wool, wool);
-            mat.cake = Vec4::new(h.cake, 1.0, h.side * 3.0 + 5.0, 0.0);
-            mat.tint.z = f.bones.len() as f32;
-            f.bones.extend_from_slice(&h.bones);
+        // the snowcat
+        if self.cat.here {
+            let (c, q) = (&self.cat, self.cat.turn());
+            let red = Mat::stuff(
+                -1.0,
+                Vec3::new(0.40, 0.030, 0.014),
+                Vec3::new(0.03, 0.032, 0.036),
+            );
+            let orange = Mat::stuff(
+                -1.0,
+                Vec3::new(0.55, 0.27, 0.02),
+                Vec3::new(0.05, 0.05, 0.055),
+            );
+            for (mesh, mat, show) in [
+                (sh.cat[0], red.at(c.p, q, 1.0), true),
+                (sh.cat[1], orange.at(c.blade_at(), q, 1.0), true),
+                (sh.cat[3], red.at(c.p, q, 1.0), true),
+            ] {
+                f.draws.push(Draw {
+                    mesh,
+                    paint: Paint::Stuff,
+                    mat,
+                    cast: true,
+                    show,
+                });
+            }
+            let m = c.cleats();
+            r.refill(sh.cat[2], &m.v, &m.i);
             f.draws.push(Draw {
-                mesh: *mesh,
+                mesh: sh.cat[2],
+                paint: Paint::Stuff,
+                mat: Mat::stuff(
+                    -1.0,
+                    Vec3::new(0.04, 0.042, 0.046),
+                    Vec3::new(0.04, 0.042, 0.046),
+                ),
+                cast: true,
+                show: true,
+            });
+        }
+        // the walker, unless in the cab
+        if !self.cat.on {
+            let coat = Vec3::new(0.05, 0.16, 0.30);
+            let wool = Vec3::new(0.52, 0.035, 0.035);
+            for (mesh, h) in sh.gloves.iter().zip([&a.right, &a.left]) {
+                let mut mat = Mat::stuff(0.0, wool, wool);
+                mat.cake = Vec4::new(h.cake, 1.0, h.side * 3.0 + 5.0, 0.0);
+                mat.tint.z = f.bones.len() as f32;
+                f.bones.extend_from_slice(&h.bones);
+                f.draws.push(Draw {
+                    mesh: *mesh,
+                    paint: Paint::Skin,
+                    mat,
+                    cast: true,
+                    show: self.watch.is_none(),
+                });
+            }
+            for (p, q) in a.sleeves(&own) {
+                // the long sleeve is only for the eye; its shadow ends at the elbow like an arm's
+                let mat = Mat::stuff(1.0, coat, coat).at(p, q, 1.0);
+                f.draws.push(Draw {
+                    mesh: sh.sleeves[0],
+                    paint: Paint::Stuff,
+                    mat,
+                    cast: false,
+                    show: self.watch.is_none(),
+                });
+                f.draws.push(Draw {
+                    mesh: sh.sleeves[1],
+                    paint: Paint::Stuff,
+                    mat,
+                    cast: true,
+                    show: false,
+                });
+            }
+            let mut mat = Mat::stuff(-2.0, coat, Vec3::new(0.50, 0.03, 0.03));
+            // the arms and head are the eye's own
+            mat.col2.w = self.watch.is_none() as u32 as f32;
+            mat.cake.w = 0.5;
+            mat.tint.z = f.bones.len() as f32;
+            f.bones.extend_from_slice(&self.body.bones);
+            f.draws.push(Draw {
+                mesh: sh.body,
                 paint: Paint::Skin,
                 mat,
                 cast: true,
                 show: true,
             });
         }
-        for (p, q) in a.sleeves(&eye) {
-            // the long sleeve is only for the eye; its shadow ends at the elbow like an arm's
-            let mat = Mat::stuff(1.0, coat, coat).at(p, q, 1.0);
-            f.draws.push(Draw {
-                mesh: sh.sleeves[0],
-                paint: Paint::Stuff,
-                mat,
-                cast: false,
-                show: true,
-            });
-            f.draws.push(Draw {
-                mesh: sh.sleeves[1],
-                paint: Paint::Stuff,
-                mat,
-                cast: true,
-                show: false,
-            });
-        }
-        let mut mat = Mat::stuff(-2.0, coat, Vec3::new(0.50, 0.03, 0.03));
-        mat.col2.w = 1.0; // the arms and head are the eye's own
-        mat.cake.w = 0.5;
-        mat.tint.z = f.bones.len() as f32;
-        f.bones.extend_from_slice(&self.body.bones);
-        f.draws.push(Draw {
-            mesh: sh.body,
-            paint: Paint::Skin,
-            mat,
-            cast: true,
-            show: true,
-        });
         self.shown = Some(sh);
         f
     }

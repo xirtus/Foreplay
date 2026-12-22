@@ -313,7 +313,7 @@ fn replace_look_with_unresolved_texture_ref_is_typed_and_atomic() {
         reference_file("port_mounts/persona-mc-tina-inspection.json"),
         reference_file("port_mounts/persona-mc-tina-look.json"),
     ) else {
-        eprintln!("skipping unresolved look precondition test: port_mounts fixtures are absent");
+        foreplay_persona::fixtures::skip_or_fail(&format!("skipping unresolved look precondition test: port_mounts fixtures are absent"));
         return;
     };
     let inspection: MhpkgInspection = serde_json::from_str(&inspection_text).unwrap();
@@ -402,7 +402,7 @@ fn identity_sculpt_topology_mismatch_is_typed() {
 #[test]
 fn look_unsupported_setting_is_typed_unsupported_capability() {
     let Some(look_text) = reference_file("port_mounts/persona-mc-tina-look.json") else {
-        eprintln!("skipping look capability precondition test: fixture is absent");
+        foreplay_persona::fixtures::skip_or_fail(&format!("skipping look capability precondition test: fixture is absent"));
         return;
     };
     let look = MhpkgLookSpec::from_json_str(&look_text).unwrap();
@@ -428,7 +428,7 @@ fn source_scope_rejection_is_typed_unsupported_capability_and_atomic() {
     let Some(document_text) =
         reference_file("port_mounts/persona-tina-g1-runtime/Tina.persona.json")
     else {
-        eprintln!("skipping source scope precondition test: fixture is absent");
+        foreplay_persona::fixtures::skip_or_fail(&format!("skipping source scope precondition test: fixture is absent"));
         return;
     };
     let mut value: serde_json::Value = serde_json::from_str(&document_text).unwrap();

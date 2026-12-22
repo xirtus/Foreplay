@@ -12,24 +12,37 @@ use foreplay_persona::body_controls::{
     BodyControlBase, BodyControlState, evaluate_body_controls_with_attachment,
 };
 use foreplay_persona::body_mhr::BodyMeasurements;
+use bevy_math::Vec3;
 
-const ROOT: &str = "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/port_mounts/persona-tina-g5-3-second-shape";
+/// Fixture folder. Tina fixtures live in the git-ignored `port_mounts/` tree on
+/// the Mac, so this test is `#[ignore]`d and FAILS (never skips) when run with
+/// `--ignored` and the fixture is missing.
+fn root() -> String {
+    let base = std::env::var("FOREPLAY_PORT_MOUNTS").unwrap_or_else(|_| {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../port_mounts").to_string()
+    });
+    format!("{base}/persona-tina-g5-3-second-shape")
+}
 
-fn read_positions(path: &str, mesh_index: usize) -> Vec<[f32; 3]> {
-    let (doc, buffers, _images) = gltf::import(path).unwrap();
-    let mesh = doc.meshes().nth(mesh_index).unwrap();
+fn read_positions(path: &str, mesh_index: usize) -> Vec<Vec3> {
+    let bytes = std::fs::read(path)
+        .unwrap_or_else(|error| panic!("G5-3 fixture missing: {path}: {error}"));
+    let gltf = gltf::Gltf::from_slice(&bytes).unwrap();
+    let blob = gltf.blob.as_deref().expect("GLB binary chunk");
+    let mesh = gltf.document.meshes().nth(mesh_index).unwrap();
     let primitive = mesh.primitives().next().unwrap();
     primitive
-        .reader(|buffer| Some(&buffers[buffer.index()].0))
+        .reader(|buffer| (buffer.index() == 0).then_some(blob))
         .read_positions()
         .unwrap()
+        .map(Vec3::from)
         .collect()
 }
 
-fn write_f32(path: &str, values: &[[f32; 3]]) {
+fn write_f32(path: &str, values: &[Vec3]) {
     let mut bytes = Vec::with_capacity(values.len() * 12);
     for v in values {
-        for c in v {
+        for c in v.to_array() {
             bytes.extend_from_slice(&c.to_le_bytes());
         }
     }
@@ -37,9 +50,12 @@ fn write_f32(path: &str, values: &[[f32; 3]]) {
 }
 
 #[test]
+#[ignore = "needs Tina fixtures in port_mounts/ (Mac); run with --ignored"]
 fn g5_3_evaluate_muscle_shape_on_tina() {
-    let base_path = format!("{ROOT}/Character-baseline.glb");
-    let g1_path = format!("{ROOT}/Character-g1.glb");
+    let root = root();
+    let root = root.as_str();
+    let base_path = format!("{root}/Character-baseline.glb");
+    let g1_path = format!("{root}/Character-g1.glb");
     let baseline_body = read_positions(&base_path, 1);
     let g1_body = read_positions(&g1_path, 1);
     assert_eq!(baseline_body.len(), 32334);
@@ -64,12 +80,10 @@ fn g5_3_evaluate_muscle_shape_on_tina() {
     let (_, g1_top_after) = evaluate_body_controls_with_attachment(&base, &state, &g1_top).unwrap();
     assert_eq!(body_eval.vertices.len(), 32334);
 
-    let max_shift = |a: &[[f32; 3]], b: &[[f32; 3]]| {
+    let max_shift = |a: &[Vec3], b: &[Vec3]| {
         a.iter()
             .zip(b)
-            .map(|(x, y)| {
-                ((x[0] - y[0]).powi(2) + (x[1] - y[1]).powi(2) + (x[2] - y[2]).powi(2)).sqrt()
-            })
+            .map(|(x, y)| x.distance(*y))
             .fold(0.0_f32, f32::max)
     };
     let body_shift = max_shift(&baseline_body, &body_eval.vertices);
@@ -83,12 +97,12 @@ fn g5_3_evaluate_muscle_shape_on_tina() {
     assert!(top_shift > 0.001);
     assert!(g1_shift > 0.001);
 
-    write_f32(&format!("{ROOT}/shape2_body_f32.bin"), &body_eval.vertices);
+    write_f32(&format!("{root}/shape2_body_f32.bin"), &body_eval.vertices);
     write_f32(
-        &format!("{ROOT}/shape2_baseline_top_f32.bin"),
+        &format!("{root}/shape2_baseline_top_f32.bin"),
         &baseline_top_after,
     );
-    write_f32(&format!("{ROOT}/shape2_g1_top_f32.bin"), &g1_top_after);
+    write_f32(&format!("{root}/shape2_g1_top_f32.bin"), &g1_top_after);
     let metrics = serde_json::json!({
         "schema": "foreplay.persona.g5-3-shape2-evaluation/1",
         "state": {"schema":"foreplay.persona.body-controls/1","symmetry":"linked","values":{"build.muscle_mass":1.0}},
@@ -102,7 +116,7 @@ fn g5_3_evaluate_muscle_shape_on_tina() {
         "warning": "direct public evaluator on Tina mesh; Player body_controls branch rejects this GLB because its body is not the canonical MHR starter digest"
     });
     std::fs::write(
-        format!("{ROOT}/shape2_evaluation.json"),
+        format!("{root}/shape2_evaluation.json"),
         serde_json::to_vec_pretty(&metrics).unwrap(),
     )
     .unwrap();

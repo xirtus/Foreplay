@@ -2055,11 +2055,14 @@ dependencies = [
  "foreplay-core",
  "gltf",
  "matsynth",
+ "naga",
+ "pollster",
  "proptest",
  "serde",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
+ "wgpu",
  "zip",
 ]
 
@@ -2276,6 +2279,7 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "cpal",
  "foreplay-gameplay",
  "glam 0.33.12",
  "image",

@@ -146,13 +146,8 @@ impl AuthoredGroomPass {
             .as_ref()
             .is_none_or(|uploaded| !Arc::ptr_eq(uploaded, &groom.segments))
         {
-            let bytes = groom.segments.len().next_power_of_two().max(16)
-                * std::mem::size_of::<HeroStrandSegmentGpu>();
-            if bytes > device.limits().max_storage_buffer_binding_size as usize {
-                return Err(RenderHardwareError::Execution(
-                    "Authored groom exceeds the GPU strand budget".into(),
-                ));
-            }
+            // Grooms larger than one storage binding are split into chunks by
+            // `PersonaHeroStrandPass::upload_segments`.
             self.pass.upload_segments(device, queue, &groom.segments);
             self.uploaded = Some(groom.segments.clone());
         }
