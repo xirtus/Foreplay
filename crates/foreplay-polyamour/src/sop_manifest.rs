@@ -78,6 +78,17 @@ pub const SOP_OP_KINDS: &[&str] = &[
     "AutoSeam",
     "UvFlatten",
     "UvLayout",
+    "CornerNormals",
+    "AttrPromote",
+    "SurfaceTransfer",
+    "GroupConvert",
+    "Fuse",
+    "Clean",
+    "Measure",
+    "FitAlign",
+    "RestoreFit",
+    "InstanceCopy",
+    "ScatterAlign",
 ];
 
 /// One input or output port.
@@ -441,6 +452,17 @@ impl SopOp {
             SopOp::AutoSeam(_) => "AutoSeam",
             SopOp::UvFlatten(_) => "UvFlatten",
             SopOp::UvLayout(_) => "UvLayout",
+            SopOp::CornerNormals(_) => "CornerNormals",
+            SopOp::AttrPromote(_) => "AttrPromote",
+            SopOp::SurfaceTransfer(_) => "SurfaceTransfer",
+            SopOp::GroupConvert(_) => "GroupConvert",
+            SopOp::Fuse(_) => "Fuse",
+            SopOp::Clean(_) => "Clean",
+            SopOp::Measure(_) => "Measure",
+            SopOp::FitAlign(_) => "FitAlign",
+            SopOp::RestoreFit(_) => "RestoreFit",
+            SopOp::InstanceCopy(_) => "InstanceCopy",
+            SopOp::ScatterAlign(_) => "ScatterAlign",
         }
     }
 
@@ -456,6 +478,8 @@ impl SopOp {
             SopOp::BooleanCsg { .. }
             | SopOp::CopyToPoints { .. }
             | SopOp::VdbCombine { .. }
+            | SopOp::SurfaceTransfer(_)
+            | SopOp::InstanceCopy(_)
             | SopOp::AttrTransfer { .. } => 2,
             _ => 1,
         }
@@ -470,6 +494,8 @@ impl SopOp {
             }
             | SopOp::VoronoiFracture { .. }
             | SopOp::Sweep(_)
+            | SopOp::FitAlign(_)
+            | SopOp::ScatterAlign(_)
             | SopOp::SurfaceWalk(_) => Some(2),
             _ => Some(self.required_inputs()),
         }
@@ -547,6 +573,17 @@ impl SopOp {
             SopOp::SurfaceWalk(_) => vec![detail(), vec![]],
             // Hull faces are new surface; ids and detail data are what still has meaning.
             SopOp::ConvexDecompose(_) => vec![detail()],
+            SopOp::CornerNormals(_)
+            | SopOp::AttrPromote(_)
+            | SopOp::SurfaceTransfer(_)
+            | SopOp::GroupConvert(_)
+            | SopOp::Fuse(_)
+            | SopOp::Clean(_)
+            | SopOp::Measure(_)
+            | SopOp::FitAlign(_)
+            | SopOp::RestoreFit(_)
+            | SopOp::InstanceCopy(_)
+            | SopOp::ScatterAlign(_) => crate::sop_layout_ops::carries(self),
         }
     }
 
@@ -1399,6 +1436,17 @@ impl SopOp {
                         C::Linear,
                     )
                 }
+                SopOp::CornerNormals(_)
+                | SopOp::AttrPromote(_)
+                | SopOp::SurfaceTransfer(_)
+                | SopOp::GroupConvert(_)
+                | SopOp::Fuse(_)
+                | SopOp::Clean(_)
+                | SopOp::Measure(_)
+                | SopOp::FitAlign(_)
+                | SopOp::RestoreFit(_)
+                | SopOp::InstanceCopy(_)
+                | SopOp::ScatterAlign(_) => crate::sop_layout_ops::manifest_parts(self),
             };
 
         SopOpManifest {
@@ -1589,6 +1637,26 @@ pub(crate) mod tests {
             SopOp::AutoSeam(crate::uv_chain::AutoSeamNode::default()),
             SopOp::UvFlatten(crate::uv_chain::UvFlattenNode::default()),
             SopOp::UvLayout(crate::uv_chain::UvLayoutNode::default()),
+            SopOp::CornerNormals(crate::sop_normals::CornerNormalsParams::default()),
+            SopOp::AttrPromote(crate::sop_attr_ops::PromoteParams {
+                attr: "mask".into(),
+                ..Default::default()
+            }),
+            SopOp::SurfaceTransfer(crate::sop_attr_ops::SurfaceTransferParams {
+                point_attrs: vec!["moisture".into()],
+                ..Default::default()
+            }),
+            SopOp::GroupConvert(crate::sop_attr_ops::GroupConvertParams::default()),
+            SopOp::Fuse(crate::sop_cleanup::FuseParams::default()),
+            SopOp::Clean(crate::sop_cleanup::CleanParams::default()),
+            SopOp::Measure(crate::sop_cleanup::MeasureParams::default()),
+            SopOp::FitAlign(crate::sop_match_size::FitAlignParams::default()),
+            SopOp::RestoreFit(crate::sop_match_size::RestoreFitParams::default()),
+            SopOp::InstanceCopy(crate::sop_instance_copy::InstanceCopyParams::default()),
+            SopOp::ScatterAlign(crate::scatter::ScatterAlignParams {
+                amount: crate::scatter::ScatterAmount::Count(20),
+                ..Default::default()
+            }),
         ]
     }
 
@@ -1694,6 +1762,8 @@ pub(crate) mod tests {
                     | "Knife"
                     | "Bevel"
                     | "Extrude"
+                    | "Fuse"
+                    | "Clean"
             );
             assert_eq!(m.emits_topo_delta, modelling, "{kind}");
         }

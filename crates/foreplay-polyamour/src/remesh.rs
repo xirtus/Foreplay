@@ -210,7 +210,7 @@ fn safe_div(a: f32, b: f32) -> f32 {
 }
 
 /// Closest point on triangle `abc` to `p`, with barycentric weights.
-fn closest_on_tri(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (Vec3, [f32; 3]) {
+pub(crate) fn closest_on_tri(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (Vec3, [f32; 3]) {
     let ab = b - a;
     let ac = c - a;
     let ap = p - a;
@@ -275,22 +275,22 @@ fn quantise(p: Vec3, q: f32) -> Vec3 {
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
-struct BvhNode {
-    min: Vec3,
-    max: Vec3,
-    start: u32,
-    count: u32,
-    right: u32,
+pub(crate) struct BvhNode {
+    pub(crate) min: Vec3,
+    pub(crate) max: Vec3,
+    pub(crate) start: u32,
+    pub(crate) count: u32,
+    pub(crate) right: u32,
 }
 
 #[derive(Debug, Clone, Default)]
-struct Bvh {
-    nodes: Vec<BvhNode>,
-    items: Vec<u32>,
+pub(crate) struct Bvh {
+    pub(crate) nodes: Vec<BvhNode>,
+    pub(crate) items: Vec<u32>,
 }
 
 impl Bvh {
-    fn build(boxes: &[(Vec3, Vec3)]) -> Self {
+    pub(crate) fn build(boxes: &[(Vec3, Vec3)]) -> Self {
         let mut items: Vec<u32> = (0..boxes.len() as u32).collect();
         let cents: Vec<Vec3> = boxes.iter().map(|(a, b)| (*a + *b) * 0.5).collect();
         let nodes = if boxes.is_empty() {
@@ -430,7 +430,7 @@ impl Bvh {
     }
 
     #[inline]
-    fn box_d2(n: &BvhNode, p: Vec3) -> f32 {
+    pub(crate) fn box_d2(n: &BvhNode, p: Vec3) -> f32 {
         let d = (n.min - p).max(p - n.max).max(Vec3::ZERO);
         d.length_squared()
     }
