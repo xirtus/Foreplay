@@ -454,9 +454,10 @@ fn skin_cavity(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
     return max(smoothstep_r(rad, rad * 0.25, w.x) * (0.2 + 0.1 * r.nose) * min(amt, 1.5), folds);
 }
 
-fn skin_roughness(r: Region) -> f32 {
+fn skin_roughness(r: Region, look: SkinLook) -> f32 {
     let t_zone = min(r.forehead * 0.8 + r.nose, 1.0);
-    return 0.4 - 0.14 * t_zone - 0.11 * r.nose - 0.17 * r.lids - 0.2 * r.lips;
+    let dry = 0.12 * clamp((look.age_years - 20.0) / 50.0, 0.0, 1.2) * (1.0 - r.lids) * (1.0 - r.lips);
+    return 0.4 + dry - 0.14 * t_zone - 0.11 * r.nose - 0.17 * r.lids - 0.2 * r.lips;
 }
 
 fn face_spot(q: vec3<f32>, x: f32, y: f32, rx: f32, ry: f32) -> f32 {
