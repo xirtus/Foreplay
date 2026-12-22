@@ -61,14 +61,19 @@ pub enum ViewMode3D {
 /// Unset (the default) or any other value keeps the G3j `ComputeFallback` consumer, so a plain
 /// editor launch is unchanged. A caller can also set the public field directly.
 pub fn tessera_hw_consumer_from_env() -> HwQueueConsumerMode {
-    match std::env::var("FOREPLAY_TESSERA_HW_RENDER_PASS") {
-        Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
-            "1" | "true" | "on" | "yes" | "renderpass" | "render-pass" | "render_pass" => {
-                HwQueueConsumerMode::RenderPass
-            }
-            _ => HwQueueConsumerMode::ComputeFallback,
-        },
-        Err(_) => HwQueueConsumerMode::ComputeFallback,
+    std::env::var("FOREPLAY_TESSERA_HW_RENDER_PASS")
+        .map(|value| parse_tessera_hw_consumer_flag(&value))
+        .unwrap_or(HwQueueConsumerMode::ComputeFallback)
+}
+
+/// Parse a `FOREPLAY_TESSERA_HW_RENDER_PASS` value: the documented truthy spellings select the
+/// opt-in `RenderPass` consumer; anything else keeps the default `ComputeFallback`.
+pub fn parse_tessera_hw_consumer_flag(value: &str) -> HwQueueConsumerMode {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" | "yes" | "renderpass" | "render-pass" | "render_pass" => {
+            HwQueueConsumerMode::RenderPass
+        }
+        _ => HwQueueConsumerMode::ComputeFallback,
     }
 }
 
@@ -3710,5 +3715,183 @@ mod tests {
             snapshot.routing_counters.hw_clusters_count, 0,
             "this capture has no mode-2 hardware-queue clusters"
         );
+    }
+
+    /// Wave K G3v: the opt-in env-flag parser only turns the documented truthy spellings into
+    /// `RenderPass`; everything else (including unset) stays on the default `ComputeFallback`.
+    #[test]
+    fn tessera_hw_render_pass_flag_is_opt_in() {
+        for truthy in ["1", "true", "TRUE", "on", "yes", "renderpass", " RenderPass "] {
+            assert_eq!(
+                parse_tessera_hw_consumer_flag(truthy),
+                HwQueueConsumerMode::RenderPass,
+                "{truthy:?}"
+            );
+        }
+        for falsy in ["", "0", "false", "off", "no", "compute-fallback", "2"] {
+            assert_eq!(
+                parse_tessera_hw_consumer_flag(falsy),
+                HwQueueConsumerMode::ComputeFallback,
+                "{falsy:?}"
+            );
+        }
+    }
+
+    /// Wave K G3v: the real editor `TesseraVisBuf` view applies
+    /// `Viewport3dResidentState::tessera_hw_consumer` on its next frame, uses the graphics
+    /// RenderPass consumer for the mode-2 `hw_cluster_queue` (a large ground-plane node's
+    /// triangles exceed the SW extent limit), keeps one persistent view, and toggles back to the
+    /// default compute fallback without a rebuild.
+    #[test]
+    fn tessera_visbuf_view_mode_applies_opt_in_render_pass_consumer() {
+        let mut app = ForeplayEditorApp::new("TesseraRenderPassViewportTest");
+        if !app
+            .render_device
+            .as_ref()
+            .is_some_and(|d| d.is_hardware_accelerated())
+        {
+            eprintln!(
+                "skipping: no hardware wgpu adapter for the Tessera RenderPass view-mode test"
+            );
+            return;
+        }
+        app.set_workspace(crate::EditorWorkspace::Workspace3D);
+        for (name, primitive, position, scale) in [
+            (
+                "TesseraRenderPassViewModeSphere",
+                "Sphere",
+                [0.0f32; 3],
+                [1.0f32; 3],
+            ),
+            (
+                "TesseraRenderPassViewModeGroundPlane",
+                "Plane",
+                [0.0f32, -1.05, 0.0],
+                [3.0f32, 1.0, 3.0],
+            ),
+        ] {
+            let id = foreplay_ir::NodeId {
+                index: app
+                    .session
+                    .tree
+                    .active_scene
+                    .nodes
+                    .keys()
+                    .map(|id| id.index)
+                    .max()
+                    .unwrap_or(0)
+                    + 1,
+                generation: std::num::NonZeroU32::MIN,
+            };
+            let mut node = foreplay_ir::IrNode {
+                id,
+                name: name.into(),
+                class_name: "MeshInstance3D".into(),
+                parent: None,
+                instance_scene: None,
+                properties: std::collections::BTreeMap::new(),
+                groups: Vec::new(),
+            };
+            node.properties.insert(
+                "polyamour_primitive".into(),
+                IrValue::String(primitive.into()),
+            );
+            node.properties
+                .insert("position".into(), IrValue::Vec3(position));
+            node.properties.insert("scale".into(), IrValue::Vec3(scale));
+            app.execute_command(EditorCommand::InsertNode { node });
+        }
+        app.camera_3d = crate::camera::Camera3D {
+            yaw: -0.62,
+            pitch: 0.30,
+            distance: 3.5,
+            target: Vec3::new(0.0, 0.0, 0.0),
+            fov_y: 52.0_f32.to_radians(),
+        };
+        app.view_mode_3d = ViewMode3D::TesseraVisBuf;
+
+        let ctx = egui::Context::default();
+        // Opt in BEFORE the first frame: the view is built inside that frame's viewport draw.
+        with_viewport_resident_state(&ctx, app.render_device.as_ref(), |state| {
+            state.tessera_hw_consumer = HwQueueConsumerMode::RenderPass;
+        });
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let mut run_frame = |app: &mut ForeplayEditorApp, step: u32| {
+            let input = egui::RawInput {
+                screen_rect: Some(rect),
+                time: Some(f64::from(step) / 60.0),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.render_ui(ui));
+            output.textures_delta.clear();
+        };
+        for step in 0..3u32 {
+            run_frame(&mut app, step);
+        }
+
+        let device = app.render_device.as_ref().expect("hw device");
+        let (consumer, dispatch, snapshot, builds) =
+            with_resident_viewport_state(&ctx, Some(device), |state| {
+                let view = state.tessera_view.as_ref()?;
+                let snapshot = view.verification_snapshot(device).ok()?;
+                Some((
+                    view.hw_queue_consumer(),
+                    view.dispatch_counts(),
+                    snapshot,
+                    state.tessera_view_builds,
+                ))
+            })
+            .expect("editor viewport must render a Tessera VisBuf frame");
+        assert_eq!(builds, 1, "one persistent view across frames");
+        assert_eq!(consumer, HwQueueConsumerMode::RenderPass);
+        assert!(dispatch.hw_render_pass_indirect);
+        assert_eq!(dispatch.hw_render_pass_draw_indirect_calls, 1);
+        assert!(!dispatch.hw_fallback_indirect);
+        assert!(dispatch.raster_workgroups[0] >= 1);
+        assert_eq!(snapshot.hw_consumer, HwQueueConsumerMode::RenderPass);
+        assert!(
+            snapshot.routing_counters.hw_clusters_count > 0,
+            "the ground-plane triangles should be routed to the mode-2 queue"
+        );
+        assert!(
+            snapshot.hw_queue_counters.clusters_consumed > 0,
+            "the RenderPass consumer must consume the queue"
+        );
+        assert!(snapshot.hw_queue_counters.triangles_rasterized > 0);
+        assert!(snapshot.hw_indirect_args.instance_count > 0);
+        assert_eq!(
+            snapshot.hw_fallback_dispatch, [0, 0, 0],
+            "no compute fallback dispatch when RenderPass is selected"
+        );
+
+        // Toggle back to the default consumer through the same per-state flag: the persistent
+        // view (same build count) must now dispatch the compute fallback instead.
+        with_viewport_resident_state(&ctx, Some(device), |state| {
+            state.tessera_hw_consumer = HwQueueConsumerMode::ComputeFallback;
+        });
+        run_frame(&mut app, 3);
+        let device = app.render_device.as_ref().expect("hw device");
+        let (consumer, dispatch, snapshot, builds) =
+            with_resident_viewport_state(&ctx, Some(device), |state| {
+                let view = state.tessera_view.as_ref()?;
+                let snapshot = view.verification_snapshot(device).ok()?;
+                Some((
+                    view.hw_queue_consumer(),
+                    view.dispatch_counts(),
+                    snapshot,
+                    state.tessera_view_builds,
+                ))
+            })
+            .expect("editor viewport must render a Tessera VisBuf frame");
+        assert_eq!(
+            builds, 1,
+            "consumer toggle must not rebuild the persistent view"
+        );
+        assert_eq!(consumer, HwQueueConsumerMode::ComputeFallback);
+        assert!(dispatch.hw_fallback_indirect);
+        assert!(!dispatch.hw_render_pass_indirect);
+        assert_eq!(snapshot.hw_consumer, HwQueueConsumerMode::ComputeFallback);
+        assert!(snapshot.hw_queue_counters.clusters_consumed > 0);
+        assert!(snapshot.hw_fallback_dispatch[0] > 0);
     }
 }

@@ -2,7 +2,7 @@
   "schema": "foreplay.continuum.c02-closure-gates/v1",
   "date": "2026-12-22",
   "board_item": "Wave K G4k",
-  "base_commit": "7bd19e50bf86e0abec7fd88318fe0997f96b2a22",
+  "base_commit": "af4f52d6f114e0db314a86b86df704ce72282d80",
   "mode": "ENGINE R&D, Track X convergence",
   "gate_source": {
     "path": "docs/design/continuum-tessera-rea-completion-report.md",
@@ -32,7 +32,7 @@
       "what_is_established": [
         "The 100k runtime receipt drives PlayerRuntime::render_offscreen_unified_hdr -> PlayerRuntime::unified_scene_input -> ContinuumParticleProducer::frame_input -> UnifiedRenderFrameInput.particles = Some -> cached UnifiedSceneRenderer -> AdvancedParticlesGpuRunner::step_resident, on a real IrScene, for 24 enabled frames (ticks 4..27).",
         "receipt checks runtime_builder_sets_particles_some and two_indirect_particle_draw_calls pass; the off/on/off sequence, aligned never-enabled control and deterministic replay pass.",
-        "Current source still has the hook: runtime.rs `input.particles = producer.frame_input(camera_position, self.tick_count as u32)` inside unified_scene_input, and unified_pipeline.rs calls `runner.step_resident(device, queue, part_in)` when resident_state is true."
+        "Current source still has the hook: runtime.rs `input.particles = producer.frame_input(camera_position, self.tick_count as u32)` inside unified_scene_input. A resident_state input calls step_resident when debug_readback is false (Producer default; the 100k receipt sets debug_readback=false), and step_resident_with_readback only for the explicit debug_readback opt-in added at Round 59."
       ],
       "gaps": [
         "The effect is attached and enabled through public PlayerRuntime methods by a proof binary; no IrScene/cook/node property triggers it (100k-runtime README, Limits; source has no scene-node binding for Continuum).",
@@ -103,7 +103,7 @@
       "what_is_established": [
         "The production particle frame path calls step_resident (readback=false); every step row has compaction_metrics_delta.compaction_readbacks = 0 and indirect_arg_cpu_uploads = 0, and the total frame-path readback count over 24 steps is 0.",
         "Alive counts / indirect args are read back by a separate harness-only call after the per-step metrics snapshot: 1 compaction readback per step, 24 total. Its 4 staging buffers (800032 B) are allocated once on the seed step and reused (0 new buffers on later steps). This count is a harness verification readback, not the production frame path.",
-        "The producer sets debug_readback = false and produces particles = Some(seed clone with resident_state = true) each frame (continuum_producer.rs frame_input)."
+        "At the 100k receipt snapshot the producer sets debug_readback = false and produces particles = Some(seed clone with resident_state = true) each frame (continuum_producer.rs frame_input). Current source defaults debug_readback to false and exposes an explicit set_debug_readback_enabled(true) opt-in; the opt-in path was not used by this receipt."
       ],
       "gaps": [
         "The 100k run actually executed one copy + map + wait verification readback after every step. It is outside the timed render call (wall_ms is measured around render only) and is excluded from the frame-path counters, but the executed 100k sequence as a whole is not map-free: 24 readbacks / 24 steps.",

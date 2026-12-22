@@ -1,8 +1,8 @@
 # Super Persona status
 
-**Snapshot:** 2026-12-22 **02:54 CST**, round-59 status refresh (round58 actual
-Player1280×720/FOV60 GPU captures:4 of5 contract checks pass,G7-2 fails only
-boundary pop;no new gate receipt;G7 unchanged FAIL3 PASS/1FAIL;G4 3/4,G5 1/4,G6 2/4). [super-persona.md](super-persona.md) is the target specification;
+**Snapshot:** 2026-12-22 **03:03 CST**, round-60 status refresh (round59 G7
+candidate PASS 4/4 unsigned;L2 ladder passes all boundaries;G4 3/4,G5 1/4,
+G6 2/4;no G8). [super-persona.md](super-persona.md) is the target specification;
 [super-persona-gap-audit.md](super-persona-gap-audit.md) is the gap register.
 Counts are reported evidence; this docs-only refresh did not re-run suites.
 Gate receipts were not modified. “Verified” is component evidence, not a
@@ -15,9 +15,9 @@ signed gate.
 round-44 re-audit remains FAIL — 1 PASS / 3 FAIL: G5-1 PASS; G5-2 FAIL, G5-3
 FAIL, G5-4 FAIL; no candidate. G6 round-49 re-audit remains FAIL — 2 PASS / 2
 FAIL: G6-3 PASS, G6-4 PASS; G6-1 FAIL, G6-2 FAIL; no candidate. G7
-round-57 receipt (criterion/source clarification;gate unchanged): FAIL — 3 PASS / 1 FAIL:
-G7-1 PASS,G7-3 PASS,G7-4 PASS;G7-2 FAIL; no candidate; no G8.** No G8 receipt; no signed gate, parity or release-clearance claim.
-**Keep current gate states; no G4/G5/G6/G7 pass.**
+round-59 re-audit: candidate PASS — 4 PASS / 0 FAIL, unsigned; no G8.** No
+signed gate, parity or release-clearance claim. **G7 is candidate PASS unsigned;
+G4/G5/G6 remain FAIL; no G7 signature; no G8.** No G8 receipt.
 
 **Round-49 result:** the round-48 material digest + cooked FPPERS01 work is
 re-audited and G6 stays **2 PASS /2 FAIL**. G6-3/G6-4 PASS retained; G6-1/G6-2
@@ -105,6 +105,26 @@ L3 68,005/67,505/67,005/66,505;run L1 then L2 if fail then L3 if fail,report
 first passing all3;thresholds never change. No round59 capture result yet;
 G7 gate remains round57 FAIL3 PASS/1FAIL;no candidate/no G8.
 
+**Round59 G7 candidate PASS — 4/4 unsigned (current G7 gate record):** attempted
+08:59:06Z,recorded09:05:00Z;HEAD`7bd19e50…`/digest`42fd8371…` at09:01:11Z
+(5,438 files/944,989,415 B);six unrelated dirty excluded;prior round57. Result
+**G7 candidate PASS — 4 PASS / 0 FAIL, unsigned; no G8. G6 from round49 remains
+FAIL2/4 (G4 3/4,G5 1/3), so this is not an overall release candidate.**
+**G7-2 PASS** on predeclared contract(thresholds identical round57),L2 ladder
+68,005/67,005/66,005/65,005:19 actual Player1280×720/FOV60 Metal hardware
+captures each candidate. L1 68,005/66,005/64,005/62,005 failed only6m pop3×4
+(area6);L2 passes:6m IoU.999769,symdiff1,hair291,gap0,hole1px.0231%,pop1×2,
+outsideδ1;18m IoU1.0,gap0,hole0,pop1×1,δ0;45m IoU1.0,gap0,hole0,pop0,δ0.
+Tier assignment both directions exact;state rev0,skins2,clips3,controls{},
+no-bodied control,cloth covered by retained test. Real delta:triangles
+12,328,232/12,148,976/11,969,860/11,790,576(deltas179,256/179,116/179,284);
+groom budgets fall1,000 curves/tier;shared body/skin/cloth draws invariant.
+0.1m camera-step pixel changes are descriptive,not tier pop. G7-1/G7-3/G7-4
+retained PASS. Residual:small groom-only LOD,no alternate body/cloth LOD.
+Capture receipt metadata still says round58/contract-round57 while metrics
+cite round59(thresholds identical);contract+probes one commit,ordering rests
+on committed contract/commit note. **G8 not attempted;no signed gate.**
+
 **Round-55 G4 re-audit:** FAIL — 3 PASS /1 FAIL;G4-1/G4-2/G4-3 PASS,G4-4 FAIL;
 attempted08:08:57Z,recorded08:15:00Z;HEAD`a869d58b…`/digest`562d1f74…` at
 08:10:01Z (5,391 files/941,152,291 B). Local DCC 2048² eye basecolour L/R
@@ -166,7 +186,41 @@ G6-1 render rerun. Round48 export_package **3 tests passed** in the round48
 worktree run (101.60s;after dependency fix);`reference_bytes`6 passed. No
 round49 tests rerun. No candidate;no G7.
 
-## G7 round-57 criterion/source clarification receipt (current G7 gate record)
+## G7 round-59 candidate PASS receipt (current G7 gate record)
+
+[G7-scene-player-agent-receipt.md](gates/G7-scene-player-agent-receipt.md) /
+[JSON](gates/G7-scene-player-agent-receipt.json) ·
+[round59 contract](gates/G7-2-tolerance-contract-round59.json) ·
+[Player capture report](research/g7-2-player-round59.md) ·
+[digest](gates/logs/G7-scene-player-agent-r59-tree-digest.txt):
+**G7 candidate PASS — 4 PASS / 0 FAIL, unsigned. G7-1,G7-2,G7-3,G7-4 PASS;
+no G8.** Attempted2026-12-22T08:59:06Z;recorded09:05:00Z;HEAD`7bd19e50…`,
+clean-tree digest`42fd8371…` at09:01:11Z (5,438 files/944,989,415 B);six
+unrelated dirty excluded;prior round57.
+
+**G7-2 PASS (round59 contract,L2).** Thresholds identical to round57:IoU≥.99,
+gap≤2×2,hole≤.05%,outside-hair δ≤8,pop≤2×2,AA1px. Only budget ladder replaced
+after round58 failure. **L1** 68,005/66,005/64,005/62,005 failed only6m pop
+3×4(area6);**L2** 68,005/67,005/66,005/65,005 passes all three boundaries
+(19 actual Player captures per candidate;1280×720,FOV60,scene Camera3D,generic
+PortablePersonaScene,Tina rev0,Metal hardware all used_hardware_gpu=true).
+L2 at6m Hero→Near:IoU.999769,symdiff1,hair291,gap0,hole1px.0231%,pop1×2,
+outside-hairδ1;18m Near→Crowd:IoU1.0,symdiff0,gap0,hole0,pop1×1,δ0;45m
+Crowd→Impostor:IoU1.0,symdiff0,gap0,hole0,pop0,δ0. All ascending/descending
+tier assignments match;state rev0,skins2,clips3,controls{},no body control,
+cloth covered by retained test. Real delta:triangles12,328,232/12,148,976/
+11,969,860/11,790,576(deltas179,256/179,116/179,284),groom budget −1,000/tier;
+shared body/skin/cloth draws explicitly invariant,no alt mesh required.0.1m
+camera-step differences are descriptive(projection),not tier pop. Residual:
+small groom-only LOD/no alternate body/cloth LOD;capture receipt metadata says
+round58/contract-round57 while metrics cite round59(thresholds identical);
+contract+probe in one commit,ordering rests on committed contract/commit note.
+**G7-1/G7-3/G7-4 PASS retained. Gate-order:** an individual gate candidate is
+not forbidden while prior gates are open;but program/release candidate requires
+G0–G7 pass and G8 runs only after. G6 still round49 FAIL2/4 (G4 3/4,G5 1/3):
+not an overall release candidate,no G8 attempt,no signed gate.
+
+## G7 round-57 criterion/source clarification receipt (prior G7 record)
 
 [G7-scene-player-agent-receipt.md](gates/G7-scene-player-agent-receipt.md) /
 [JSON](gates/G7-scene-player-agent-receipt.json) ·
@@ -632,11 +686,13 @@ rerun;before final tiny strength revert reports13 passed;not a gate rerun.
 | G5 round46 clip:neck/forearm | 0.977844/0.976214 | masks38,812/38,763 and35,362/35,260;front |
 | G6-1 round49 partial matrix | **PARTIAL;not final;G6-1 FAIL** |12 cells(3 views×4 states),boardsha28e54db3…;no teeth/cartilage material assignment,no channel readout/no cloth/light audit |
 | G5-2 round49 cards attempt | **blocked before compile;EXIT6** |UE5Rules.dll missing;no card dump/no GroomCardsAsset;cards placeholder;G5-2 FAIL |
+| G7 round59 candidate PASS | **4 PASS /0 FAIL,unsigned** | [receipt](gates/G7-scene-player-agent-receipt.md):HEAD7bd19e50…/digest42fd8371… at09:01:11Z(5,438 files/944,989,415 B);G7-1/G7-2/G7-3/G7-4 PASS;L2 68005/67005/66005/65005,IoU.999769/1.0/1.0,pop1×2/1×1/0,all checks pass;L1 failed only6m pop3×4;no G8 |
+| G7 round59 capture/L2 | **PASS all3 boundaries** | 1280×720 FOV60 Metal hardware19 captures;triangles12,328,232/12,148,976/11,969,860/11,790,576;groom budgets-1000/tier;hole6m1px.0231%,others0;outsideδ1/0/0;0.1m camera steps descriptive only |
 | G7 round57 receipt | **FAIL 3 PASS /1 FAIL (gate unchanged)** | G7-1/G7-3/G7-4 PASS;G7-2 FAIL;HEAD`e0fb57b2…`/digest`2f0008ce…` at08:22:57Z;5,395 files/941,463,964 B |
 | G7 round57 contract/ladder | **FAIL attempt;G7-2 FAIL** | predeclared IoU≥.99/gap2×2/hole.05%/δ8/pop2×2;Studio512²/FOV35 not Player:budgets68005/60000/50000/40000,segments6,094,372/5,377,016/4,480,838/3,584,718;IoU1.0 all,hole18m1.1719% fail,pop6m8×6 fail,outside δ12/14/15 fail |
 | G7 round57 shipping source | **authoritative clarification** | Player default1280×720,fov60°;scene Camera3D authoritative;Studio512²/FOV35 not authoritative;round56 hair IoU≥.98+symdiff1% not qualifying |
 | Round58 actual Player capture | **4/5 PASS;G7-2 FAIL only boundary-pop** | 1280×720 FOV60 hardware Metal19 captures;Hero/Near/Crowd/Impostor budgets68,005/60,000/50,000/40,000;IoU.998386/.997984/1;hole PASS;outside-hair max1;pop FAIL5×3/3×3/4×4;0.1m crosses worse;no new receipt |
-| Round59 predeclared contract | **contract only;no new receipt** | thresholds/metrics identical to round57;supersedes only budget ladder after round58 pop failure;L1 68005/66005/64005/62005,L2 68005/67005/66005/65005,L3 68005/67505/67005/66505;no round59 capture result yet |
+| Round59 predeclared contract | **contract;later fulfilled by candidate PASS** | thresholds/metrics identical to round57;supersedes only budget ladder after round58 pop failure;L1 68005/66005/64005/62005,L2 68005/67005/66005/65005,L3 68005/67505/67005/66505;L1 fail only6m pop3×4→L2 pass |
 | G7 round56 clarification | **FAIL 3 PASS /1 FAIL (gate unchanged)** | G7-1 PASS,G7-3 PASS,G7-4 PASS;G7-2 FAIL;no candidate;no G8;criterion clarified |
 | G7 round56 snapshot | HEAD`1aedb582…`;digest`ca13976c…` at08:12:52Z | 5,392 files/941,235,697 B;6 unrelated dirty excluded |
 | G7 round56 G7-2 criteria | **clarified;G7-2 FAIL** | [G7-2-acceptance-criteria.md](gates/G7-2-acceptance-criteria.md):distance-scaled tolerance may suffice;shared non-groom draws allowed;alt mesh not required;needs predeclared contract+actual-distance GPU receipts;current close-view insufficient |
@@ -677,12 +733,11 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
 - **G5:** **FAIL — 1 PASS / 3 FAIL** (round44 receipt, HEAD`8b0c1cfa…`):
   G5-1 PASS;G5-2,G5-3,G5-4 FAIL. No candidate.
 - **G6:** **FAIL — 2 PASS / 2 FAIL** (round49 receipt,HEAD`363617bc…`/
-  digest`9bb54660…`): G6-3 PASS,G6-4 PASS;G6-1 FAIL,G6-2 FAIL. No candidate;
-  no G7.
-- **G7:** **FAIL — 3 PASS / 1 FAIL** (round57 criterion/source receipt,
-  HEAD`e0fb57b2…`/digest`2f0008ce…` at08:22:57Z;5,395 files/941,463,964 B):
-  G7-1 PASS,G7-3 PASS,G7-4 PASS;G7-2 FAIL;no candidate;no G8.
-- **G8:** no receipt. No G7/G8 claim; no signed gate/release clearance.
+  digest`9bb54660…`): G6-3 PASS,G6-4 PASS;G6-1 FAIL,G6-2 FAIL. No candidate.
+- **G7:** **candidate PASS — 4 PASS / 0 FAIL, unsigned** (round59 receipt,
+  HEAD`7bd19e50…`/digest`42fd8371…` at09:01:11Z;5,438 files/944,989,415 B):
+  G7-1,G7-2,G7-3,G7-4 PASS;no G8. No signed gate.
+- **G8:** no receipt; not attempted because G0–G7 do not all pass. No signed gate/release clearance.
 
 ## Top remaining gates / latest priorities
 
@@ -691,12 +746,11 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
    proof covering reference-derived/partial bytes rather than exact whole-file
    SHA-256, resolve `byte_level_zero_ue_eula_verified=false`, owner/legal
    acceptance; cooked FPPERS01/material digest now tested but not enough
-   (G6-2). No G6 candidate;no G7.
-2. **G7 at FAIL 3 PASS /1 FAIL (round57 receipt;gate unchanged):G7-1/G7-3/
-   G7-4 PASS;G7-2 FAIL;no candidate;no G8.** Round58 actual Player1280×720/FOV60
-   hardware captures pass4 of5 contract checks;IoU.998/.998/1,gap0,hole pass,
-   outside-hair max1;only boundary-pop≤2×2 fails at all3(5×3/3×3/4×4;0.1m
-   crossing larger). G7-2 remains FAIL;next fix boundary pop. G6 round49 2/4.
+   (G6-2). No G6 candidate;G7 is candidate PASS unsigned separately.
+2. **G7 candidate PASS 4/4 unsigned (round59 receipt); no G8.** L2
+   68,005/67,005/66,005/65,005 passes all boundaries:IoU.999769/1.0/1.0,
+   hole pass,pop1×2/1×1/0,outsideδ1/0/0;L1 failed only6m pop3×4. G7-1/G7-3/
+   G7-4 retained PASS. G4 3/4,G5 1/3,G6 round49 2/4 still block release/G8.
 3. **G5-1 PASS;G5-2/G5-3/G5-4 remain FAIL.** Round46 persisted LOD verified,
    5 poses×2LOD×3views where available;round48 clip:wardrobe adds front/profile/
    studio,front hair unchanged;captures include static cloth geometry;still no
@@ -714,10 +768,14 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
 6. **Cloth generality / MHR-ANSUR / hair / face:** cloth best35/121 fail/
    35flips,no adopted solver;ANSUR A3 fails;H06 opt-in;LOD1 Studio-only;iris
    opt-in/procedural;no authored maps/parity.
-7. **Release:** G7 3/4;no G8 receipt;no legal clearance.
+7. **Release:** G7 candidate PASS4/4 unsigned;G4/G5/G6 still FAIL → not release candidate,no G8;no legal clearance.
 
 ## Stale claims still in other docs (not rewritten here)
 
+- Pre-round60 G7 text says FAIL3/4 pending boundary-pop fix;round59 re-audit
+  is candidate PASS4 PASS/0FAIL unsigned,L2 passes all3;HEAD7bd19e50…/
+  digest42fd8371… at09:01:11Z (5,438 files/944,989,415 B);G4/G5/G6 still
+  FAIL so not release candidate/no G8.
 - Pre-round59 G7 text says round57 actual-distance capture still missing;
   round58 delivers actual Player1280×720/FOV60 Metal hardware19 captures,4/5
   checks pass,only boundary-pop fails all3;gate unchanged3/4,no new receipt.

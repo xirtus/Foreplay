@@ -4396,6 +4396,22 @@ impl NaniteHiZPyramid {
         }
         Ok((mw, mh, out))
     }
+
+    /// Read every mip of this pyramid into a CPU [`CpuHiZPyramid`] for the Hi-Z traversal oracle.
+    pub fn readback_cpu_pyramid(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<CpuHiZPyramid, NaniteClusterError> {
+        let mut mips = Vec::with_capacity(self.mip_count as usize);
+        for mip in 0..self.mip_count {
+            let (mw, mh, data) = self.readback_mip(device, queue, mip)?;
+            debug_assert_eq!(mw, (self.width >> mip).max(1));
+            debug_assert_eq!(mh, (self.height >> mip).max(1));
+            mips.push(data);
+        }
+        Ok(CpuHiZPyramid::from_mips(self.width, self.height, mips))
+    }
 }
 
 /// Reusable hardware `wgpu 30` GPU compute culler for Nanite meshlet cluster DAGs.
@@ -7285,6 +7301,391 @@ mod tests {
             .encode_cull(&queue, &mut enc, &params)
             .expect_err("Hi-Z flag must be rejected by the hierarchy kernel");
         assert!(matches!(err, NaniteClusterError::InvalidInput(_)), "{err}");
+    }
+
+    /// Rasterize a Depth32Float occluder: clear to `1.0` (sky), then draw the normalised screen
+    /// rectangles `[u0,u1] x [v0,v1]` at constant NDC depth `z_occ` via a depth-only pipeline.
+    /// (`Queue::write_texture` cannot write Depth32Float, so tests go through a real render pass.)
+    fn upload_hiz_occluder_depth(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+        rects: &[(f32, f32, f32, f32)],
+        z_occ: f32,
+    ) -> wgpu::Texture {
+        const VS: &str = r#"
+@vertex
+fn vs_depth(@location(0) p: vec3<f32>) -> @builtin(position) vec4<f32> {
+    return vec4<f32>(p, 1.0);
+}
+"#;
+        let mut verts: Vec<[f32; 3]> = Vec::with_capacity(rects.len() * 6);
+        for &(u0, v0, u1, v1) in rects {
+            let x0 = u0 * 2.0 - 1.0;
+            let x1 = u1 * 2.0 - 1.0;
+            let y0 = 1.0 - v0 * 2.0;
+            let y1 = 1.0 - v1 * 2.0;
+            verts.extend_from_slice(&[
+                [x0, y1, z_occ],
+                [x1, y1, z_occ],
+                [x1, y0, z_occ],
+                [x0, y1, z_occ],
+                [x1, y0, z_occ],
+                [x0, y0, z_occ],
+            ]);
+        }
+        let vertex_buffer = if verts.is_empty() {
+            None
+        } else {
+            Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("hierarchy_hiz_occluder_vb"),
+                contents: bytemuck::cast_slice(&verts),
+                usage: wgpu::BufferUsages::VERTEX,
+            }))
+        };
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("hierarchy_hiz_occluder_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(VS.into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("hierarchy_hiz_occluder_pl"),
+            bind_group_layouts: &[],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("hierarchy_hiz_occluder_pipe"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_depth"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 12,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &[wgpu::VertexAttribute {
+                        offset: 0,
+                        shader_location: 0,
+                        format: wgpu::VertexFormat::Float32x3,
+                    }],
+                })],
+                compilation_options: Default::default(),
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hierarchy_hiz_depth"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hierarchy_hiz_occluder_enc"),
+        });
+        {
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("hierarchy_hiz_occluder_pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if let Some(vb) = &vertex_buffer {
+                rp.set_pipeline(&pipeline);
+                rp.set_vertex_buffer(0, vb.slice(..));
+                rp.draw(0..verts.len() as u32, 0..1);
+            }
+        }
+        queue.submit(Some(enc.finish()));
+        texture
+    }
+
+    #[test]
+    fn hierarchy_gpu_hiz_occluder_is_a_conservative_subset_and_reduces_work() {
+        let Some((device, queue)) = request_hardware_device(false) else {
+            assert!(
+                !cfg!(target_os = "macos"),
+                "macOS Metal adapter must be available"
+            );
+            return;
+        };
+        let (pos, nrm, uv, idx) = make_rock_mesh_20k(5.0);
+        let mesh = ClusterDagBuilder::build(&pos, &nrm, &uv, &idx);
+        let placements = [(0usize, Mat4::IDENTITY, [1.0; 4], 0u32)];
+        let scene = pack_combined_cluster_scene(&[&mesh], &placements);
+        let hier = NaniteClusterHierarchyCullerGpu::new(&device, &mesh, &scene.instances)
+            .expect("hierarchy culler");
+
+        let params = sweep_params(
+            Vec3::new(0.0, 0.0, 22.0),
+            Vec3::ZERO,
+            0.2,
+            500.0,
+            60.0,
+            1.0,
+            DEFAULT_CULL_FLAGS,
+        );
+
+        // Baseline: no Hi-Z (the existing path must stay untouched).
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hiz_base_enc"),
+        });
+        hier.encode_cull(&queue, &mut enc, &params)
+            .expect("baseline encode");
+        queue.submit(Some(enc.finish()));
+        let base = hier.readback(&device, &queue).expect("baseline readback");
+        assert_eq!(base.hiz_tested, 0);
+        assert_eq!(base.hiz_culled, 0);
+        let cpu = hierarchical_cull_clusters_top_down(&mesh, &scene.instances, &params)
+            .expect("CPU baseline oracle");
+        let base_keys = base.sorted_selection_keys();
+        assert_eq!(base_keys, sorted_cpu_keys(&cpu));
+
+        let aspect = params.viewport_width as f32 / params.viewport_height as f32;
+        let _ = aspect;
+        let (dw, dh) = (1024u32, 576u32);
+        let z_occ = 0.98f32; // in front of the whole rock at near=0.2, far=500
+
+        // 1. Left-60% occluder: must cull some roots/subtrees, keep the right side, never invent
+        // a selected node that the baseline cut did not contain.
+        let depth_tex =
+            upload_hiz_occluder_depth(&device, &queue, dw, dh, &[(0.0, 0.0, 0.6, 1.0)], z_occ);
+        let depth_view = depth_tex.create_view(&Default::default());
+        let hiz = NaniteHiZPyramid::new(&device, dw, dh);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hiz_build_enc"),
+        });
+        hiz.encode_build(&device, &mut enc, &depth_view);
+        queue.submit(Some(enc.finish()));
+        let cpu_hiz_pyramid = hiz
+            .readback_cpu_pyramid(&device, &queue)
+            .expect("CPU pyramid readback");
+        assert_eq!(cpu_hiz_pyramid.mip_count(), hiz.mip_count());
+
+        let mut hiz_params = params;
+        hiz_params.cull_flags |= CULL_FLAG_HIZ_OCCLUSION;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hiz_cull_enc"),
+        });
+        hier.encode_cull_with_hiz(
+            &device,
+            &queue,
+            &mut enc,
+            &hiz_params,
+            &hiz,
+            params.view_proj,
+            DEFAULT_HIZ_DEPTH_BIAS,
+        )
+        .expect("encode Hi-Z cull");
+        queue.submit(Some(enc.finish()));
+        let hi = hier.readback(&device, &queue).expect("Hi-Z readback");
+        if let Some(validation_error) = pollster::block_on(scope.pop()) {
+            panic!("wgpu validation error during Hi-Z cull: {validation_error}");
+        }
+
+        let hi_keys = hi.sorted_selection_keys();
+        let baseline_set: std::collections::HashSet<(u32, u32)> =
+            base_keys.iter().copied().collect();
+        assert!(
+            hi_keys.iter().all(|k| baseline_set.contains(k)),
+            "Hi-Z selection invented a node absent from the no-Hi-Z cut"
+        );
+        assert!(hi.hiz_tested > 0, "Hi-Z must test nodes when enabled");
+        assert!(hi.hiz_culled > 0, "left-60% occluder must reject some nodes");
+        assert_eq!(hi.hiz_culled, hi.hiz_culled_by_lod_total() as u32);
+        assert!(hi.overflow == 0, "Hi-Z cull overflow");
+        assert!(
+            hi.nodes_visited() < base.nodes_visited(),
+            "Hi-Z must prune traversal work: hi {} vs base {}",
+            hi.nodes_visited(),
+            base.nodes_visited()
+        );
+        assert!(hi.selected_count < base.selected_count);
+        assert!(hi.selected_triangles() < base.selected_triangles());
+        // The 408-cluster test mesh is below one workgroup per level at these frontiers, so its
+        // dispatched-workgroup count does not change even though visited nodes and the cut do
+        // (the 1M-DAG proof example shows the workgroup reduction).
+        println!(
+            "hierarchy Hi-Z workgroups: base {:?} -> hi {:?}",
+            base.dispatched_workgroups, hi.dispatched_workgroups
+        );
+
+        // The surviving cut still has no ancestor/descendant overlap.
+        let hi_cluster_set: std::collections::HashSet<u32> =
+            hi_keys.iter().map(|&(_, c)| c).collect();
+        let mut overlaps = 0usize;
+        for &(_, cid) in &hi_keys {
+            let mut cur = mesh.clusters[cid as usize].parent_cluster;
+            while let Some(parent) = cur {
+                if hi_cluster_set.contains(&parent) {
+                    overlaps += 1;
+                    break;
+                }
+                cur = mesh.clusters[parent as usize].parent_cluster;
+            }
+        }
+        assert_eq!(overlaps, 0);
+
+        // Exact CPU mirror of the same conservative Hi-Z predicate must reproduce the GPU cut,
+        // the visited work and the per-level Hi-Z counts.
+        let cpu_hi = hierarchical_cull_clusters_top_down_hiz(
+            &mesh,
+            &scene.instances,
+            &hiz_params,
+            &cpu_hiz_pyramid,
+            &params.view_proj,
+            DEFAULT_HIZ_DEPTH_BIAS,
+        )
+        .expect("CPU Hi-Z oracle");
+        assert_eq!(hi_keys, sorted_cpu_keys(&cpu_hi));
+        assert_eq!(hi.selected_count, cpu_hi.selected_clusters);
+        assert_eq!(hi.nodes_visited(), cpu_hi.nodes_visited);
+        for (level, gs) in hi.level_stats.iter().enumerate() {
+            let cs = &cpu_hi.level_stats[level];
+            assert_eq!(gs.hiz_culled, cs.hiz_culled, "Hi-Z culled mismatch at LOD {level}");
+            assert_eq!(gs.visited, cs.visited, "Hi-Z visited mismatch at LOD {level}");
+            assert_eq!(gs.selected, cs.selected, "Hi-Z selected mismatch at LOD {level}");
+            assert_eq!(gs.dead_end, 0, "Hi-Z dead end at LOD {level}");
+        }
+
+        // Deterministic repeat of the same Hi-Z GPU cull.
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hiz_cull_repeat_enc"),
+        });
+        hier.encode_cull_with_hiz(
+            &device,
+            &queue,
+            &mut enc,
+            &hiz_params,
+            &hiz,
+            params.view_proj,
+            DEFAULT_HIZ_DEPTH_BIAS,
+        )
+        .expect("encode Hi-Z cull repeat");
+        queue.submit(Some(enc.finish()));
+        let hi2 = hier.readback(&device, &queue).expect("Hi-Z repeat readback");
+        assert_eq!(hi2.sorted_selection_keys(), hi_keys);
+        assert_eq!(hi2.hiz_culled, hi.hiz_culled);
+        assert_eq!(hi2.hiz_tested, hi.hiz_tested);
+
+        // 2. Full-screen occluder at the same depth removes the whole cut at the top LOD
+        // (all roots are rejected -> no lower-level work at all).
+        let depth_tex_full = upload_hiz_occluder_depth(
+            &device,
+            &queue,
+            dw,
+            dh,
+            &[(0.0, 0.0, 1.0, 1.0)],
+            z_occ,
+        );
+        let full_view = depth_tex_full.create_view(&Default::default());
+        let hiz_full = NaniteHiZPyramid::new(&device, dw, dh);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hiz_full_build_enc"),
+        });
+        hiz_full.encode_build(&device, &mut enc, &full_view);
+        queue.submit(Some(enc.finish()));
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hiz_full_cull_enc"),
+        });
+        hier.encode_cull_with_hiz(
+            &device,
+            &queue,
+            &mut enc,
+            &hiz_params,
+            &hiz_full,
+            params.view_proj,
+            DEFAULT_HIZ_DEPTH_BIAS,
+        )
+        .expect("encode full-screen Hi-Z cull");
+        queue.submit(Some(enc.finish()));
+        let full = hier.readback(&device, &queue).expect("full occluder readback");
+        assert_eq!(full.selected_count, 0);
+        assert_eq!(full.hiz_culled, hier.root_count());
+        assert_eq!(full.nodes_visited(), u64::from(hier.root_count()));
+        assert!(full.level_stats[..(hier.lod_count() as usize - 1)]
+            .iter()
+            .all(|s| s.visited == 0));
+
+        // 3. All-far (1.0) depth pyramid: no Hi-Z rejection and the selection equals baseline.
+        let depth_tex_sky = upload_hiz_occluder_depth(&device, &queue, dw, dh, &[], 1.0);
+        let sky_view = depth_tex_sky.create_view(&Default::default());
+        let hiz_sky = NaniteHiZPyramid::new(&device, dw, dh);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hiz_sky_build_enc"),
+        });
+        hiz_sky.encode_build(&device, &mut enc, &sky_view);
+        queue.submit(Some(enc.finish()));
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hiz_sky_cull_enc"),
+        });
+        hier.encode_cull_with_hiz(
+            &device,
+            &queue,
+            &mut enc,
+            &hiz_params,
+            &hiz_sky,
+            params.view_proj,
+            DEFAULT_HIZ_DEPTH_BIAS,
+        )
+        .expect("encode sky Hi-Z cull");
+        queue.submit(Some(enc.finish()));
+        let sky = hier.readback(&device, &queue).expect("sky readback");
+        assert_eq!(sky.sorted_selection_keys(), base_keys);
+        assert_eq!(sky.hiz_culled, 0);
+        assert_eq!(sky.selected_count, base.selected_count);
+        assert_eq!(sky.nodes_visited(), base.nodes_visited());
+        assert_eq!(
+            sky.level_stats.iter().map(|s| s.visited).collect::<Vec<_>>(),
+            base.level_stats.iter().map(|s| s.visited).collect::<Vec<_>>()
+        );
+
+        println!(
+            "hierarchy Hi-Z: base selected={} tris={} visited={} wg={} -> hi selected={} tris={} visited={} wg={} (tested={} culled={} skipped={})",
+            base.selected_count,
+            base.selected_triangles(),
+            base.nodes_visited(),
+            base.total_dispatched_workgroups(),
+            hi.selected_count,
+            hi.selected_triangles(),
+            hi.nodes_visited(),
+            hi.total_dispatched_workgroups(),
+            hi.hiz_tested,
+            hi.hiz_culled,
+            hi.hiz_skipped,
+        );
     }
 
     #[test]

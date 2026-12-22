@@ -116,6 +116,15 @@ def verify(root: Path = ROOT) -> dict:
         _check(p.stat().st_size == e["bytes"], f"evidence byte size changed: {e['path']}")
         _check(_sha(p) == e["sha256"], f"evidence sha256 changed: {e['path']}")
 
+    # ---- dossier manifest (hashes of this dossier's README/gates/scripts) -------------
+    manifest = _load(root / "docs/design/continuum-c02-closure-v1/manifest.json")
+    _check(manifest.get("schema") == "foreplay.continuum.c02-closure-manifest/v1", "manifest schema")
+    _check(manifest.get("base_commit") == doc.get("base_commit"), "manifest base_commit != gate table")
+    _check(manifest.get("gate_table_sha256") == _sha(root / GATE_DOC), "manifest gate_table_sha256 stale")
+    for f in manifest.get("files", []):
+        _check(_sha(root / f["path"]) == f["sha256"], f"dossier file hash stale: {f['path']}")
+        _check((root / f["path"]).stat().st_size == f["bytes"], f"dossier file size stale: {f['path']}")
+
     # ---- source anchors -------------------------------------------------------------
     for a in doc["source_anchors"]:
         text = (root / a["path"]).read_text()

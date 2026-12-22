@@ -1029,3 +1029,17 @@ collapses on authored pink sclera; catchlight 606, lid 18.3/1.00, HF
 unchanged) → fail, not promoted. Normal effect only 1 px >6 at strength .35.
 No eye SRMF/roughness map exists; maps are local-only, not committed. See
 [Round 55 authored eye maps](research/face-skin-round55-authored-eye-maps.md).
+
+
+## Round 60 — eye roughness/metal/fuzz/SRMF absence + fail-closed hero gate
+
+Re-inspected DCC bake README/receipts, `PersonaEyeBake.cpp`, both GLBs and
+the Iris006 raw set: none of eye roughness, metallic, fuzz, SRMF exists as an
+authored map or source scalar. `Character.glb` roughnessFactor 0.22 /
+metallicFactor 0 is hardcoded by our own `scripts/attach_persona_dcc_eyes.py`
+(lines 85–86), so it is a preview fallback, not authored. The look JSON has
+no eye roughness/metal/fuzz fields. Added pure fail-closed
+`authored_hero_output_allowed(&warnings)`; the example prints
+`authored-optics HERO GATE: FAIL (8 missing-channel blockers…)` and the
+round60 test passes. G4-4 remains FAIL; no assets changed. Detail:
+[Round 60 absence audit](research/face-skin-round60-eye-channel-absence.md).

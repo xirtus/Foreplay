@@ -1,0 +1,4689 @@
+{
+  "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+  "adapter_info": {
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "after_disable_residency": {
+    "counter_resets": 1,
+    "particle_state_bytes_uploaded": 3456,
+    "particle_state_uploads": 1,
+    "resident_seeds": 1,
+    "resident_steps": 24,
+    "trail_ring_uploads": 1,
+    "uniform_uploads": 24
+  },
+  "alive_checkpoint_series": [
+    {
+      "generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "next_child_cursor": 0,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 1
+    },
+    {
+      "generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "next_child_cursor": 0,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 2
+    },
+    {
+      "generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "next_child_cursor": 0,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 3
+    },
+    {
+      "generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "next_child_cursor": 0,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 4
+    },
+    {
+      "generation_alive": [
+        5,
+        2,
+        0
+      ],
+      "next_child_cursor": 2,
+      "overflow_children": 0,
+      "queued_spawn_events": 1,
+      "spawned_children": 2,
+      "step": 5
+    },
+    {
+      "generation_alive": [
+        5,
+        2,
+        0
+      ],
+      "next_child_cursor": 2,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 6
+    },
+    {
+      "generation_alive": [
+        3,
+        6,
+        0
+      ],
+      "next_child_cursor": 6,
+      "overflow_children": 0,
+      "queued_spawn_events": 2,
+      "spawned_children": 4,
+      "step": 7
+    },
+    {
+      "generation_alive": [
+        3,
+        6,
+        0
+      ],
+      "next_child_cursor": 6,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 8
+    },
+    {
+      "generation_alive": [
+        1,
+        10,
+        0
+      ],
+      "next_child_cursor": 10,
+      "overflow_children": 0,
+      "queued_spawn_events": 2,
+      "spawned_children": 4,
+      "step": 9
+    },
+    {
+      "generation_alive": [
+        1,
+        8,
+        4
+      ],
+      "next_child_cursor": 14,
+      "overflow_children": 0,
+      "queued_spawn_events": 2,
+      "spawned_children": 4,
+      "step": 10
+    },
+    {
+      "generation_alive": [
+        1,
+        8,
+        4
+      ],
+      "next_child_cursor": 14,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 11
+    },
+    {
+      "generation_alive": [
+        1,
+        4,
+        12
+      ],
+      "next_child_cursor": 22,
+      "overflow_children": 0,
+      "queued_spawn_events": 4,
+      "spawned_children": 8,
+      "step": 12
+    },
+    {
+      "generation_alive": [
+        1,
+        4,
+        12
+      ],
+      "next_child_cursor": 22,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 13
+    },
+    {
+      "generation_alive": [
+        0,
+        2,
+        20
+      ],
+      "next_child_cursor": 32,
+      "overflow_children": 0,
+      "queued_spawn_events": 5,
+      "spawned_children": 10,
+      "step": 14
+    },
+    {
+      "generation_alive": [
+        0,
+        2,
+        16
+      ],
+      "next_child_cursor": 32,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 15
+    },
+    {
+      "generation_alive": [
+        0,
+        2,
+        16
+      ],
+      "next_child_cursor": 32,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 16
+    },
+    {
+      "generation_alive": [
+        0,
+        2,
+        8
+      ],
+      "next_child_cursor": 32,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 17
+    },
+    {
+      "generation_alive": [
+        0,
+        2,
+        8
+      ],
+      "next_child_cursor": 32,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 18
+    },
+    {
+      "generation_alive": [
+        0,
+        0,
+        4
+      ],
+      "next_child_cursor": 36,
+      "overflow_children": 0,
+      "queued_spawn_events": 2,
+      "spawned_children": 4,
+      "step": 19
+    },
+    {
+      "generation_alive": [
+        0,
+        0,
+        4
+      ],
+      "next_child_cursor": 36,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 20
+    },
+    {
+      "generation_alive": [
+        0,
+        0,
+        4
+      ],
+      "next_child_cursor": 36,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 21
+    },
+    {
+      "generation_alive": [
+        0,
+        0,
+        4
+      ],
+      "next_child_cursor": 36,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 22
+    },
+    {
+      "generation_alive": [
+        0,
+        0,
+        4
+      ],
+      "next_child_cursor": 36,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 23
+    },
+    {
+      "generation_alive": [
+        0,
+        0,
+        0
+      ],
+      "next_child_cursor": 36,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 24
+    }
+  ],
+  "captures": {
+    "coexist_control_maxgen1_png": "docs/design/continuum-cascade-unified-pixels-v1/capture-step10-control-maxgen1.png",
+    "coexist_gen2_diff_png": "docs/design/continuum-cascade-unified-pixels-v1/capture-step10-gen2-diff.png",
+    "coexist_png": "docs/design/continuum-cascade-unified-pixels-v1/capture-step10-coexist.png",
+    "exhausted_png": "docs/design/continuum-cascade-unified-pixels-v1/capture-step24-exhausted.png",
+    "gen2_only_control_maxgen1_png": "docs/design/continuum-cascade-unified-pixels-v1/capture-step23-control-maxgen1.png",
+    "gen2_only_minus_off_png": "docs/design/continuum-cascade-unified-pixels-v1/capture-step23-gen2-minus-off.png",
+    "gen2_only_off_control_png": "docs/design/continuum-cascade-unified-pixels-v1/capture-step23-off-control.png",
+    "gen2_only_png": "docs/design/continuum-cascade-unified-pixels-v1/capture-step23-gen2-only.png",
+    "off_png": "docs/design/continuum-cascade-unified-pixels-v1/capture-off.png",
+    "parents_png": "docs/design/continuum-cascade-unified-pixels-v1/capture-step01-parents.png"
+  },
+  "cascade": {
+    "child_color": [
+      0.18,
+      0.85,
+      0.35
+    ],
+    "child_lifetime": 0.075,
+    "child_lifetime_steps": 4.5,
+    "child_pool_len": 48,
+    "child_pool_offset": 6,
+    "child_radius": 0.055,
+    "child_ring_wrap": false,
+    "control_max_generation": 1,
+    "expected_total_children": 36,
+    "expected_total_queued_events": 18,
+    "inherit_velocity": 0.35,
+    "max_generation": 2,
+    "note": "gen0 -> gen1 -> gen2 only via the resident sub-emitter; no host spawn/burst, no extra particle records",
+    "resident_capacity": 54,
+    "source": "Wave H G4h resident sub-emitter cascade (gpu_particles_advanced.rs), now through the unified renderer",
+    "spawn_count": 2,
+    "speed_spread": 2.0,
+    "trigger": "OnDeath"
+  },
+  "cascade_final_compaction_metrics": {
+    "alive_compaction_steps": 24,
+    "compaction_dispatches": 72,
+    "compaction_readbacks": 24,
+    "indirect_arg_cpu_uploads": 0
+  },
+  "cascade_final_gpu_alloc": {
+    "bind_group_reuses": 505,
+    "bind_groups_created": 20,
+    "buffer_bytes_allocated": 30604480,
+    "buffer_reuses": 1705,
+    "buffers_created": 72,
+    "texture_reuses": 257,
+    "textures_created": 10
+  },
+  "cascade_final_residency": {
+    "counter_resets": 1,
+    "particle_state_bytes_uploaded": 3456,
+    "particle_state_uploads": 1,
+    "resident_seeds": 1,
+    "resident_steps": 24,
+    "trail_ring_uploads": 1,
+    "uniform_uploads": 24
+  },
+  "cascade_final_spawn_metrics": {
+    "append_state_bytes_uploaded": 0,
+    "append_state_uploads": 0,
+    "append_trail_bytes_uploaded": 0,
+    "append_trail_uploads": 0,
+    "burst_descriptor_bytes_uploaded": 0,
+    "burst_descriptor_uploads": 0,
+    "burst_dispatches": 0,
+    "spawn_rejections": 0,
+    "spawn_requests": 0,
+    "spawn_slots_appended": 0
+  },
+  "cascade_step_rows": [
+    {
+      "alive_compaction": 6,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 6,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          36,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 4,
+      "generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        6,
+        0,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 15,
+        "bind_groups_created": 5,
+        "buffer_bytes_allocated": 569536,
+        "buffer_reuses": 47,
+        "buffers_created": 21,
+        "texture_reuses": 9,
+        "textures_created": 1
+      },
+      "hdr_sha256": "d6b36aaacf1169105e33f877ef573755e44b2f229b0143fcb03fb81a674ef36e",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 10.131041999999999,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 1,
+        "particle_state_bytes_uploaded": 3456,
+        "particle_state_uploads": 1,
+        "resident_seeds": 1,
+        "resident_steps": 1,
+        "trail_ring_uploads": 1,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "b472560dc60f2a7e1eca641b8f58d97f8dc8a2fe246670ebaf35ec7ee3d3cf19",
+      "step": 1,
+      "sub_emitter_counters": {
+        "next_child_cursor": 0,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 1081.485375
+    },
+    {
+      "alive_compaction": 6,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 6,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          36,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 5,
+      "generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        6,
+        0,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "a929a0f7ac5f44fe908bcf748f856d2609e65f591e94619b2e62b2e5573372c1",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 5.59225,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "5d3f477cc75f8f399d2b3680a4069aaf221b3df2676fa8f3c24840617ce718bb",
+      "step": 2,
+      "sub_emitter_counters": {
+        "next_child_cursor": 0,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 417.31295800000004
+    },
+    {
+      "alive_compaction": 6,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 6,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          36,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 6,
+      "generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        6,
+        0,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "9eb5d2c3907d3127f83b3738ef72b01c66cd75981cc0ca3c24ae3247d7f33800",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 4.7347079999999995,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "14c039bc6626091c42d4f2c54f64df527abc00b41a45f039fa742d2088e6087a",
+      "step": 3,
+      "sub_emitter_counters": {
+        "next_child_cursor": 0,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 320.383708
+    },
+    {
+      "alive_compaction": 6,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 6,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          36,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 7,
+      "generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        6,
+        0,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "4f7e86036ce3ec7329f2fb429130c2964a8d70f322dc49a14a8e322a12e39c37",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 39.932375,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "3072840a5fe4ce85acaaac2c70d924b3116d39ca0973d8ac9362cf36e98d4383",
+      "step": 4,
+      "sub_emitter_counters": {
+        "next_child_cursor": 0,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 337.030834
+    },
+    {
+      "alive_compaction": 7,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 7,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          42,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 8,
+      "generation_alive": [
+        5,
+        2,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        5,
+        2,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "76139a53463036b65ac5c3ab66f8d307eb65dc0a372e768ae3d688a71734998f",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 3.4802079999999997,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "13959a5501a326bd4857fdcdfb3bf8ce5580155cf4f06cbca6f7702e45d79a4e",
+      "step": 5,
+      "sub_emitter_counters": {
+        "next_child_cursor": 2,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 1,
+        "queued_spawn_events": 1,
+        "spawned_children": 2
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 404.378334
+    },
+    {
+      "alive_compaction": 7,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 7,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          42,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 9,
+      "generation_alive": [
+        5,
+        2,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        5,
+        2,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "f6800b6b69aec0705afdfefb49e4dba12fdcb72ce305661c05f8569f7c415a62",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 14.877417000000001,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "07fbc269d9de62bc01c2c589442542260775cddd4e16cae3d8a673883248c289",
+      "step": 6,
+      "sub_emitter_counters": {
+        "next_child_cursor": 2,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 291.799834
+    },
+    {
+      "alive_compaction": 9,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 9,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          54,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 10,
+      "generation_alive": [
+        3,
+        6,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        3,
+        6,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "bc4b7159eda2232a6eafd8b4dfadc75064a15057bf30d9e8a3502252438ad64b",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 2.9965,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "4ddb2b612aa90b69c65e3c9b63dd79f6e74f050e843650e27008d5f466d95f69",
+      "step": 7,
+      "sub_emitter_counters": {
+        "next_child_cursor": 6,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 2,
+        "queued_spawn_events": 2,
+        "spawned_children": 4
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 178.247875
+    },
+    {
+      "alive_compaction": 9,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 9,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          54,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 11,
+      "generation_alive": [
+        3,
+        6,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        3,
+        6,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "5594e1897bde9d56c4f72ef5504d7cdb4a5492a7e1e90aa1bf044199e3c3d86a",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 5.349875,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "4d64b5d014befd9f2cefa2c3beb85aaafc9e502e3e5e0878069404fd027bf029",
+      "step": 8,
+      "sub_emitter_counters": {
+        "next_child_cursor": 6,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 222.899416
+    },
+    {
+      "alive_compaction": 11,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 11,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          66,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 12,
+      "generation_alive": [
+        1,
+        10,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        1,
+        10,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "467dd0baeba3b9cd6846244d0e9a398610c40fd63b5380534d618a647dc8bbe6",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 29.695083,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "4df4de545538a5c1a96b4e008760c6a3e159022c9d37ceee137cc1eed7f87fa2",
+      "step": 9,
+      "sub_emitter_counters": {
+        "next_child_cursor": 10,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 2,
+        "queued_spawn_events": 2,
+        "spawned_children": 4
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 209.060125
+    },
+    {
+      "alive_compaction": 13,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 13,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          78,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 13,
+      "generation_alive": [
+        1,
+        8,
+        4
+      ],
+      "generation_alive_from_compaction": [
+        1,
+        8,
+        4
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "754a8d02a2f5289d13889b2796103ee9d4a36d626da2860d8e583c6fe88a0f80",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 4.015083,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "452e6ec6539de4e343710a80c13dbc375b8a407b1b7a3c9ff4051443ac2bf615",
+      "step": 10,
+      "sub_emitter_counters": {
+        "next_child_cursor": 14,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 2,
+        "queued_spawn_events": 2,
+        "spawned_children": 4
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 307.67279199999996
+    },
+    {
+      "alive_compaction": 13,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 13,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          78,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 14,
+      "generation_alive": [
+        1,
+        8,
+        4
+      ],
+      "generation_alive_from_compaction": [
+        1,
+        8,
+        4
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "1245e70640ae428ce41748371b0442c13446e3025a27e576c09de8092d20f062",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 61.210792,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "6796ab06ed275ddab55509578f930935a177313d7fd795db7a9445367d978bf2",
+      "step": 11,
+      "sub_emitter_counters": {
+        "next_child_cursor": 14,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 448.888625
+    },
+    {
+      "alive_compaction": 17,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 17,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          102,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 15,
+      "generation_alive": [
+        1,
+        4,
+        12
+      ],
+      "generation_alive_from_compaction": [
+        1,
+        4,
+        12
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "38d991b11583bc6429e78c76b798851c4efbb1faf4266a90589ec7cb82e68d45",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 3.678041,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "4b7aabdcce184605ebba36cc5f829a198d34f2e5cc2890464262bdf9e5886172",
+      "step": 12,
+      "sub_emitter_counters": {
+        "next_child_cursor": 22,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 4,
+        "queued_spawn_events": 4,
+        "spawned_children": 8
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 391.711959
+    },
+    {
+      "alive_compaction": 17,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 17,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          102,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 16,
+      "generation_alive": [
+        1,
+        4,
+        12
+      ],
+      "generation_alive_from_compaction": [
+        1,
+        4,
+        12
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "8db6dd1b1c9e9a3f3e5d406b1b4fd4c22a471dc349f63f0dee8994f7ea57df09",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 78.86737500000001,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "2a3c9a266e570e3ac2080e28ed9239cc15a18429f62ae120f6f62e3ff33c9f3b",
+      "step": 13,
+      "sub_emitter_counters": {
+        "next_child_cursor": 22,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 301.56624999999997
+    },
+    {
+      "alive_compaction": 22,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 22,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          132,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 17,
+      "generation_alive": [
+        0,
+        2,
+        20
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        2,
+        20
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "053fa4d0ae5bc03aad51c552323ee568447ee8c31ee807a660a5f1e5a7affa1a",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 3.223125,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "f92b1f27b4897ab051e85f78e51f01e62aba5f7fd520e09a3d45f25940a83aa1",
+      "step": 14,
+      "sub_emitter_counters": {
+        "next_child_cursor": 32,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 5,
+        "queued_spawn_events": 5,
+        "spawned_children": 10
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 363.405583
+    },
+    {
+      "alive_compaction": 18,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 18,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          108,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 18,
+      "generation_alive": [
+        0,
+        2,
+        16
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        2,
+        16
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "931e9131beee5f8a12bc2666ccd2d8d9665cd2b16269589e6f7c8f3f2c7ebcc6",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 18.736375,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "b8a49095ac6e7062e9cec8d3b28a91f113f4f2dcdeb0c9aa0ea6d94d27daf213",
+      "step": 15,
+      "sub_emitter_counters": {
+        "next_child_cursor": 32,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 4,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 202.125125
+    },
+    {
+      "alive_compaction": 18,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 18,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          108,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 19,
+      "generation_alive": [
+        0,
+        2,
+        16
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        2,
+        16
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "33dae594c9d3011814af3c5d48f783f42b13249455700d9ac05bebed53a89024",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 7.982417000000001,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "67c69872af05e415f8bdeaec328aa60332983997d24e7bdbf620ab6a66213fba",
+      "step": 16,
+      "sub_emitter_counters": {
+        "next_child_cursor": 32,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 273.37458399999997
+    },
+    {
+      "alive_compaction": 10,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 10,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          60,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 20,
+      "generation_alive": [
+        0,
+        2,
+        8
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        2,
+        8
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "46f042b90ada21f7c234818786e08de2a6e92df1126099fce35514fec7025a04",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 4.622417,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "fb1020b2f181eed0fd76c2202a01c75403988a9aac2f626e76cdcad18e5f789f",
+      "step": 17,
+      "sub_emitter_counters": {
+        "next_child_cursor": 32,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 8,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 259.51925
+    },
+    {
+      "alive_compaction": 10,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 10,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          60,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 21,
+      "generation_alive": [
+        0,
+        2,
+        8
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        2,
+        8
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "ccf9d5be507a982ef6f0e00d19c041078ded3f37355287837172a01686aca85e",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 46.5195,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "c783f9d67aa6b1b9fc3273f78297ddefb81c48776521289661db631001944df7",
+      "step": 18,
+      "sub_emitter_counters": {
+        "next_child_cursor": 32,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 353.07425
+    },
+    {
+      "alive_compaction": 4,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 4,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          24,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 22,
+      "generation_alive": [
+        0,
+        0,
+        4
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        0,
+        4
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "341a54e8e90a5d9f16a46c0e247c231d2a13c79f65b344b8ac0052e810d7a5aa",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 3.306875,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "695e4bd3c3a4c5140831624bc393b0171bded94c079a37b86065a0497a3b4310",
+      "step": 19,
+      "sub_emitter_counters": {
+        "next_child_cursor": 36,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 10,
+        "queued_spawn_events": 2,
+        "spawned_children": 4
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 296.05925
+    },
+    {
+      "alive_compaction": 4,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 4,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          24,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 23,
+      "generation_alive": [
+        0,
+        0,
+        4
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        0,
+        4
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "b285dbc721023dd35a076375a5cc472f8b0bdbe0d9983c00da26957bb8ab3b57",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 3.036625,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "9add9172efbb8ea3e45b60a260a38c09abdbbf770364efec3fc91b7c70bddf97",
+      "step": 20,
+      "sub_emitter_counters": {
+        "next_child_cursor": 36,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 258.261833
+    },
+    {
+      "alive_compaction": 4,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 4,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          24,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 24,
+      "generation_alive": [
+        0,
+        0,
+        4
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        0,
+        4
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "3a2eff2b44cd1bcdb2a2f85a61bf369b2d554d8133a4c56668e7da5596485173",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 64.589209,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "ab199b406e9cbd9a1e475223455d123ce790fb40f5e34db3d6eaa328cf7474cf",
+      "step": 21,
+      "sub_emitter_counters": {
+        "next_child_cursor": 36,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 291.721792
+    },
+    {
+      "alive_compaction": 4,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 4,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          24,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 25,
+      "generation_alive": [
+        0,
+        0,
+        4
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        0,
+        4
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "526005352ad8e61c063c3c1c32566387e7f11ff6cb0a885d4cacffc7cd594185",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 20.114916,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "04aaebe6ca3aed43bfe4a03e8b8da2cfd414a5250087262cede185e36cbd7cf6",
+      "step": 22,
+      "sub_emitter_counters": {
+        "next_child_cursor": 36,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 280.661125
+    },
+    {
+      "alive_compaction": 4,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 4,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          24,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 26,
+      "generation_alive": [
+        0,
+        0,
+        4
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        0,
+        4
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "af1ecd6ac1038fb947e5ca03014e8209a8017070337478eb83905dd45ee55589",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 3.409333,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "b7fd8a3c68032d74145f7f9e35ad7d969cec7bc0448fb3d8a75e760dcd7a1057",
+      "step": 23,
+      "sub_emitter_counters": {
+        "next_child_cursor": 36,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 232.90466700000002
+    },
+    {
+      "alive_compaction": 0,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 27,
+      "generation_alive": [
+        0,
+        0,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        0,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "dda33d771435af3ace6ade4e95f1b8b90779d8564e0abae5934bef5f15eb0a55",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 15.546416,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "c89bd48c6c9b342f64201ccf4bf93675b9966958624587c5750ba7929cd0ae7b",
+      "step": 24,
+      "sub_emitter_counters": {
+        "next_child_cursor": 36,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 4,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 329.501
+    }
+  ],
+  "checks": [
+    {
+      "detail": "Apple M5 (Metal) - Driver:  [IntegratedGpu]; hardware_accelerated=true",
+      "name": "hardware_adapter",
+      "pass": true
+    },
+    {
+      "detail": "asset=continuum.cascade_pixels.v1 count=6 budget_cap=54 trail_capacity=2 emit_trail=false ir_sha=f029586dc23daf82 matches_on_disk=true",
+      "name": "recipe_is_the_validated_cascade_recipe",
+      "pass": true
+    },
+    {
+      "detail": "seed_sha256 unchanged by set_sub_emitter=true recipe_sha unchanged=true sub_emitter max_generation=2 spawn_count=2 pool=[6..54) resident_capacity=54 resident_spawns/bursts empty",
+      "name": "producer_seed_identity_and_cascade_config",
+      "pass": true
+    },
+    {
+      "detail": "step 1 delta: state_uploads=1 state_bytes=3456 (capacity 54 x 64) trail_uploads=1 counter_resets=1 resident_seeds=1",
+      "name": "seed_frame_uploads_cascade_layout_once",
+      "pass": true
+    },
+    {
+      "detail": "steps 2..24: state_uploads=0 trail_uploads=0 counter_resets=0 resident_seeds=0; uniform_uploads=1 resident_steps=1 per step",
+      "name": "resident_steps_after_seed_upload_no_state",
+      "pass": true
+    },
+    {
+      "detail": "spawn_requests=0 spawn_slots_appended=0 burst_dispatches=0; sum(queued_events)=18 sum(spawned_children)=36 final_cursor=36 overflow=0 sum(parent_deaths)=42; producer frame input resident_spawns=0 resident_bursts=0",
+      "name": "spawn_channel_unused_children_are_sub_emitter_only",
+      "pass": true
+    },
+    {
+      "detail": "all 24 steps: GPU generation_alive / queued_events / spawned_children / overflow / child_cursor equal step_advanced_particles_cpu on the same capacity-54 input",
+      "name": "cascade_generation_series_matches_cpu_oracle",
+      "pass": true
+    },
+    {
+      "detail": "step 10: gen0=1 gen1=8 gen2=4 alive (total 13)",
+      "name": "three_generations_alive_together_at_stage",
+      "pass": true
+    },
+    {
+      "detail": "step 23: generation_alive=[0, 0, 4] alive_state=4 alive_compaction=4",
+      "name": "gen2_only_stage_has_only_gen2_tags",
+      "pass": true
+    },
+    {
+      "detail": "all 24 steps: state generation counts == generation counts over GPU-compacted alive_indices; alive_indices strictly ascending in range; billboard_args=[alive*6,1,0,0] consistent",
+      "name": "gpu_generation_tags_match_alive_compaction_indices",
+      "pass": true
+    },
+    {
+      "detail": "control max_generation=1 every step: gen0/gen1 equal cascade, gen2=0; step 1 both [6, 0, 0] and HDR equal (changed pixels 0); step 10 control [1, 8, 0] vs cascade [1, 8, 4]; step 23 control [0, 0, 0]",
+      "name": "max_generation_1_control_shares_gen0_gen1_counts",
+      "pass": true
+    },
+    {
+      "detail": "step 10 cascade [1, 8, 4] vs max_generation=1 control [1, 8, 0] (same gen0/gen1, +4 gen2): changed_pixels=481/65536 mean|delta|=0.005061 max|delta|=1.699 on_peak=3.691 off_peak=3.691; hdr 754a8d02a2f5289d vs 865052125d5d5033",
+      "name": "gen2_pixel_contribution_at_matched_gen0_gen1_counts",
+      "pass": true
+    },
+    {
+      "detail": "step 23 aligned tick 26: cascade gen2-only (4 alive) vs never-enabled off control: changed_pixels=1426/65536 mean|delta|=0.019733 max|delta|=3.398 on_peak=3.418 off_peak=1.000",
+      "name": "gen2_only_frame_visible_pixel_delta_vs_aligned_off",
+      "pass": true
+    },
+    {
+      "detail": "step 23 max_generation=1 control alive=0 and HDR equals aligned off control (changed pixels 0)",
+      "name": "max_generation_1_control_at_gen2_only_tick_is_empty_and_matches_off",
+      "pass": true
+    },
+    {
+      "detail": "step 24: generation_alive=[0, 0, 0] queued_events=0 spawned_children=0; zero alive through step 24 (gen2 deaths gated by max_generation)",
+      "name": "exhausted_stage_zero_alive_and_gen2_deaths_do_not_emit",
+      "pass": true
+    },
+    {
+      "detail": "never-enabled twin at tick 3 reproduces runtime off frame hdr 29d6284f9964f37e",
+      "name": "off_control_matches_runtime_off",
+      "pass": true
+    },
+    {
+      "detail": "fresh PlayerRuntime + fresh producer: per-step HDR/RGBA8 match=true generation counts match=true counters match=true off match=true",
+      "name": "deterministic_replay",
+      "pass": true
+    },
+    {
+      "detail": "after disabling: 2 off frames, residency unchanged (resident_steps=24), producer frames_emitted=24, off-again tick 29 equals never-enabled twin at tick 29, particles_output_present=false",
+      "name": "effect_off_again_matches_same_tick_control",
+      "pass": true
+    },
+    {
+      "detail": "draw_calls off 2 -> coexist 4 -> gen2-only 4 (off at gen2 tick 2); exhausted hdr dda33d771435af3a != gen2 hdr af1ecd6ac1038fb9",
+      "name": "off_on_draw_call_increase_and_all_stages_clean",
+      "pass": true
+    }
+  ],
+  "control_max_generation_1_step_rows": [
+    {
+      "alive_compaction": 6,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 6,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          36,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 4,
+      "generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        6,
+        0,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 15,
+        "bind_groups_created": 5,
+        "buffer_bytes_allocated": 569536,
+        "buffer_reuses": 47,
+        "buffers_created": 21,
+        "texture_reuses": 9,
+        "textures_created": 1
+      },
+      "hdr_sha256": "d6b36aaacf1169105e33f877ef573755e44b2f229b0143fcb03fb81a674ef36e",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 7.154584000000001,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 1,
+        "particle_state_bytes_uploaded": 3456,
+        "particle_state_uploads": 1,
+        "resident_seeds": 1,
+        "resident_steps": 1,
+        "trail_ring_uploads": 1,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "b472560dc60f2a7e1eca641b8f58d97f8dc8a2fe246670ebaf35ec7ee3d3cf19",
+      "step": 1,
+      "sub_emitter_counters": {
+        "next_child_cursor": 0,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 937.400208
+    },
+    {
+      "alive_compaction": 6,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 6,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          36,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 5,
+      "generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        6,
+        0,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "a929a0f7ac5f44fe908bcf748f856d2609e65f591e94619b2e62b2e5573372c1",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 1.9032499999999999,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "5d3f477cc75f8f399d2b3680a4069aaf221b3df2676fa8f3c24840617ce718bb",
+      "step": 2,
+      "sub_emitter_counters": {
+        "next_child_cursor": 0,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 265.098208
+    },
+    {
+      "alive_compaction": 6,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 6,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          36,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 6,
+      "generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        6,
+        0,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "9eb5d2c3907d3127f83b3738ef72b01c66cd75981cc0ca3c24ae3247d7f33800",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 9.475792,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "14c039bc6626091c42d4f2c54f64df527abc00b41a45f039fa742d2088e6087a",
+      "step": 3,
+      "sub_emitter_counters": {
+        "next_child_cursor": 0,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 266.950375
+    },
+    {
+      "alive_compaction": 6,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 6,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          36,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 7,
+      "generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        6,
+        0,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "4f7e86036ce3ec7329f2fb429130c2964a8d70f322dc49a14a8e322a12e39c37",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 26.314500000000002,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "3072840a5fe4ce85acaaac2c70d924b3116d39ca0973d8ac9362cf36e98d4383",
+      "step": 4,
+      "sub_emitter_counters": {
+        "next_child_cursor": 0,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 297.552958
+    },
+    {
+      "alive_compaction": 7,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 7,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          42,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 8,
+      "generation_alive": [
+        5,
+        2,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        5,
+        2,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "76139a53463036b65ac5c3ab66f8d307eb65dc0a372e768ae3d688a71734998f",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 26.158417,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "13959a5501a326bd4857fdcdfb3bf8ce5580155cf4f06cbca6f7702e45d79a4e",
+      "step": 5,
+      "sub_emitter_counters": {
+        "next_child_cursor": 2,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 1,
+        "queued_spawn_events": 1,
+        "spawned_children": 2
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 315.87683300000003
+    },
+    {
+      "alive_compaction": 7,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 7,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          42,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 9,
+      "generation_alive": [
+        5,
+        2,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        5,
+        2,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "f6800b6b69aec0705afdfefb49e4dba12fdcb72ce305661c05f8569f7c415a62",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 2.604042,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "07fbc269d9de62bc01c2c589442542260775cddd4e16cae3d8a673883248c289",
+      "step": 6,
+      "sub_emitter_counters": {
+        "next_child_cursor": 2,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 226.561916
+    },
+    {
+      "alive_compaction": 9,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 9,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          54,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 10,
+      "generation_alive": [
+        3,
+        6,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        3,
+        6,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "bc4b7159eda2232a6eafd8b4dfadc75064a15057bf30d9e8a3502252438ad64b",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 4.6982919999999995,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "4ddb2b612aa90b69c65e3c9b63dd79f6e74f050e843650e27008d5f466d95f69",
+      "step": 7,
+      "sub_emitter_counters": {
+        "next_child_cursor": 6,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 2,
+        "queued_spawn_events": 2,
+        "spawned_children": 4
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 273.84799999999996
+    },
+    {
+      "alive_compaction": 9,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 9,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          54,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 11,
+      "generation_alive": [
+        3,
+        6,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        3,
+        6,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "5594e1897bde9d56c4f72ef5504d7cdb4a5492a7e1e90aa1bf044199e3c3d86a",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 3.392792,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "4d64b5d014befd9f2cefa2c3beb85aaafc9e502e3e5e0878069404fd027bf029",
+      "step": 8,
+      "sub_emitter_counters": {
+        "next_child_cursor": 6,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 352.68375000000003
+    },
+    {
+      "alive_compaction": 11,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 11,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          66,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 12,
+      "generation_alive": [
+        1,
+        10,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        1,
+        10,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "467dd0baeba3b9cd6846244d0e9a398610c40fd63b5380534d618a647dc8bbe6",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 56.125041,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "4df4de545538a5c1a96b4e008760c6a3e159022c9d37ceee137cc1eed7f87fa2",
+      "step": 9,
+      "sub_emitter_counters": {
+        "next_child_cursor": 10,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 2,
+        "queued_spawn_events": 2,
+        "spawned_children": 4
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 336.84083300000003
+    },
+    {
+      "alive_compaction": 9,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 9,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          54,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 13,
+      "generation_alive": [
+        1,
+        8,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        1,
+        8,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "865052125d5d50339b7c5af2bbdd1a1a5e893c8355937773e7262e601fe0af13",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 30.050542,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "4ac03a6c6ec996cef898737d026b9e7b1e1bbc3801898cff92722b6ede2d4d2d",
+      "step": 10,
+      "sub_emitter_counters": {
+        "next_child_cursor": 10,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 196.04429100000002
+    },
+    {
+      "alive_compaction": 9,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 9,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          54,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 14,
+      "generation_alive": [
+        1,
+        8,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        1,
+        8,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "bd627e048e894fe3f9dfaf7133e93f7ac25b2fa00e8af0e5a28587573837fae0",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 2.854208,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "28c421e80b12988141734412d92c9c22cffbe8be8d3ebc2a28dc254a9fef0cd8",
+      "step": 11,
+      "sub_emitter_counters": {
+        "next_child_cursor": 10,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 299.522459
+    },
+    {
+      "alive_compaction": 5,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 5,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          30,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 15,
+      "generation_alive": [
+        1,
+        4,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        1,
+        4,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "12872cdd6587b506eef187a675be58b0c8dcb41e2d4d6d463c4831f651dff88a",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 3.039084,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "57837d9618b625bc9904348fcda9eb20bb94416ff9b634aa03387b41786916a6",
+      "step": 12,
+      "sub_emitter_counters": {
+        "next_child_cursor": 10,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 306.434875
+    },
+    {
+      "alive_compaction": 5,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 5,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          30,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 16,
+      "generation_alive": [
+        1,
+        4,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        1,
+        4,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "81e312f43bd8d8d746cac29170aab93e3f84c473250944940b64dddfa743429c",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 3.931542,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "13cafcd7683ef9f09b8b2654eb2c6bed33142cf671221493fd1abed70e15285f",
+      "step": 13,
+      "sub_emitter_counters": {
+        "next_child_cursor": 10,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 265.082459
+    },
+    {
+      "alive_compaction": 2,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 2,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          12,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 17,
+      "generation_alive": [
+        0,
+        2,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        2,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "6d567f53941d0182585d82b1a7608cbabdfb617c8a80279d50fae36b761f76a4",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 3.3495,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "1245ebdf757d1636d16d8c37c267676deeb2b3d8ed1bd066b3cae59e0ada2905",
+      "step": 14,
+      "sub_emitter_counters": {
+        "next_child_cursor": 12,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 1,
+        "queued_spawn_events": 1,
+        "spawned_children": 2
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 258.85841700000003
+    },
+    {
+      "alive_compaction": 2,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 2,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          12,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 18,
+      "generation_alive": [
+        0,
+        2,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        2,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "9751c096ef44f1c6bb7056288f693233f3fc6eae302f3508fbad09150e978bf5",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 11.961083,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "362666b91b9acf6186feb0975d5bf645791a66a0bef89ddebb130842c80ead5f",
+      "step": 15,
+      "sub_emitter_counters": {
+        "next_child_cursor": 12,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 335.994334
+    },
+    {
+      "alive_compaction": 2,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 2,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          12,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 19,
+      "generation_alive": [
+        0,
+        2,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        2,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "f980641758263f091100f10301a4e7063bd85c2201dead6b6045df52225bef12",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 9.477375,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "fc275e93ad2c61e368ef7eaec5e62b89ef8fc2cebee7afe9fbf239ac29eb36c6",
+      "step": 16,
+      "sub_emitter_counters": {
+        "next_child_cursor": 12,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 356.93704199999996
+    },
+    {
+      "alive_compaction": 2,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 2,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          12,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 20,
+      "generation_alive": [
+        0,
+        2,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        2,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "f2add23bb47dd920086b8b2f04993c6d70cb89c986101cf9e5bed886bb6d0c8e",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 34.992291,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "6e564eb223f208512833701b8eef50432dab76194a2597a54b19a212c2628c0a",
+      "step": 17,
+      "sub_emitter_counters": {
+        "next_child_cursor": 12,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 321.101958
+    },
+    {
+      "alive_compaction": 2,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 2,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          12,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 21,
+      "generation_alive": [
+        0,
+        2,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        2,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "8fc4538a98b693bdad4e41aaa7ae0db1a91d0fcf10f94715194064147bf0498a",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 11.130083,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "9f9a60c6bbd0757f29b5ed6346960e9b751dbd782c5008a40014bcc0837f6b3f",
+      "step": 18,
+      "sub_emitter_counters": {
+        "next_child_cursor": 12,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 314.60900000000004
+    },
+    {
+      "alive_compaction": 0,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 22,
+      "generation_alive": [
+        0,
+        0,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        0,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "5166fd72b1f43b1a966ee9929c29d6bbd6453da2441179fda8e29ecb0f192c4a",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 4.606125,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "d549970f0f9558ba760028b350079944e3fdbdc2ede82703a49e8e56c943f1d1",
+      "step": 19,
+      "sub_emitter_counters": {
+        "next_child_cursor": 12,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 389.3635
+    },
+    {
+      "alive_compaction": 0,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 23,
+      "generation_alive": [
+        0,
+        0,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        0,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "385c3c4a399bcd49671dfa5c019b691703efc3dc2b811520b94a221478c64286",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 2.7898340000000004,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "87b64ab29e4c7d5835004b638440381de636020cc86769405de7241a9ce70ed9",
+      "step": 20,
+      "sub_emitter_counters": {
+        "next_child_cursor": 12,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 284.719542
+    },
+    {
+      "alive_compaction": 0,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 24,
+      "generation_alive": [
+        0,
+        0,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        0,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "bbd4dfc3d72ff3335b6fee01aecac0ad1911f51bf8580d090a24e9cd02a0758a",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 3.676833,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "7bab96612ee6f07f222e21a8c20b90357773eb8d4399a40bec380dd5e5e76f65",
+      "step": 21,
+      "sub_emitter_counters": {
+        "next_child_cursor": 12,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 311.190625
+    },
+    {
+      "alive_compaction": 0,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 25,
+      "generation_alive": [
+        0,
+        0,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        0,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "dae93046f0010b45bdce5c59b394d7a861f9fe156a86801741df41d5e10e3575",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 2.944375,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "9a6d52f3fb80e19259b5c51c5a5546ba2ba7f81310294aead715f3fad76b6a21",
+      "step": 22,
+      "sub_emitter_counters": {
+        "next_child_cursor": 12,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 360.111333
+    },
+    {
+      "alive_compaction": 0,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 26,
+      "generation_alive": [
+        0,
+        0,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        0,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "79fc2e9866fd4a6aae5dacf4de09884f35df1e48c921bd9f8acb714c5bc06d21",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 2.982291,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "4861c82e842fbbc01db6ddf10818a441f63344dd7684b9c36f932e8d4be474bb",
+      "step": 23,
+      "sub_emitter_counters": {
+        "next_child_cursor": 12,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 262.46500000000003
+    },
+    {
+      "alive_compaction": 0,
+      "alive_indices_consistent": true,
+      "alive_indices_strictly_ascending_in_range": true,
+      "alive_state": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "compaction_readback": {
+        "args_consistent": true,
+        "billboard_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "particle_slots": 54,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "sections": 1
+      },
+      "draw_calls": 4,
+      "frame_index": 27,
+      "generation_alive": [
+        0,
+        0,
+        0
+      ],
+      "generation_alive_from_compaction": [
+        0,
+        0,
+        0
+      ],
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 20,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 64,
+        "buffers_created": 0,
+        "texture_reuses": 10,
+        "textures_created": 0
+      },
+      "hdr_sha256": "dda33d771435af3ace6ade4e95f1b8b90779d8564e0abae5934bef5f15eb0a55",
+      "other_generation_alive": 0,
+      "particle_step_encode_cpu_ms": 3.53775,
+      "particles_output_present": true,
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "rgba8_sha256": "c89bd48c6c9b342f64201ccf4bf93675b9966958624587c5750ba7929cd0ae7b",
+      "step": 24,
+      "sub_emitter_counters": {
+        "next_child_cursor": 12,
+        "overflow_children": 0,
+        "parent_collisions": 0,
+        "parent_deaths": 0,
+        "queued_spawn_events": 0,
+        "spawned_children": 0
+      },
+      "triangles_cpu_telemetry": 24,
+      "wall_ms_render_including_pixel_readback": 271.485416
+    }
+  ],
+  "cpu_oracle_step_rows": [
+    {
+      "generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "next_child_cursor": 0,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 1
+    },
+    {
+      "generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "next_child_cursor": 0,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 2
+    },
+    {
+      "generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "next_child_cursor": 0,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 3
+    },
+    {
+      "generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "next_child_cursor": 0,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 4
+    },
+    {
+      "generation_alive": [
+        5,
+        2,
+        0
+      ],
+      "next_child_cursor": 2,
+      "overflow_children": 0,
+      "queued_spawn_events": 1,
+      "spawned_children": 2,
+      "step": 5
+    },
+    {
+      "generation_alive": [
+        5,
+        2,
+        0
+      ],
+      "next_child_cursor": 2,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 6
+    },
+    {
+      "generation_alive": [
+        3,
+        6,
+        0
+      ],
+      "next_child_cursor": 6,
+      "overflow_children": 0,
+      "queued_spawn_events": 2,
+      "spawned_children": 4,
+      "step": 7
+    },
+    {
+      "generation_alive": [
+        3,
+        6,
+        0
+      ],
+      "next_child_cursor": 6,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 8
+    },
+    {
+      "generation_alive": [
+        1,
+        10,
+        0
+      ],
+      "next_child_cursor": 10,
+      "overflow_children": 0,
+      "queued_spawn_events": 2,
+      "spawned_children": 4,
+      "step": 9
+    },
+    {
+      "generation_alive": [
+        1,
+        8,
+        4
+      ],
+      "next_child_cursor": 14,
+      "overflow_children": 0,
+      "queued_spawn_events": 2,
+      "spawned_children": 4,
+      "step": 10
+    },
+    {
+      "generation_alive": [
+        1,
+        8,
+        4
+      ],
+      "next_child_cursor": 14,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 11
+    },
+    {
+      "generation_alive": [
+        1,
+        4,
+        12
+      ],
+      "next_child_cursor": 22,
+      "overflow_children": 0,
+      "queued_spawn_events": 4,
+      "spawned_children": 8,
+      "step": 12
+    },
+    {
+      "generation_alive": [
+        1,
+        4,
+        12
+      ],
+      "next_child_cursor": 22,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 13
+    },
+    {
+      "generation_alive": [
+        0,
+        2,
+        20
+      ],
+      "next_child_cursor": 32,
+      "overflow_children": 0,
+      "queued_spawn_events": 5,
+      "spawned_children": 10,
+      "step": 14
+    },
+    {
+      "generation_alive": [
+        0,
+        2,
+        16
+      ],
+      "next_child_cursor": 32,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 15
+    },
+    {
+      "generation_alive": [
+        0,
+        2,
+        16
+      ],
+      "next_child_cursor": 32,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 16
+    },
+    {
+      "generation_alive": [
+        0,
+        2,
+        8
+      ],
+      "next_child_cursor": 32,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 17
+    },
+    {
+      "generation_alive": [
+        0,
+        2,
+        8
+      ],
+      "next_child_cursor": 32,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 18
+    },
+    {
+      "generation_alive": [
+        0,
+        0,
+        4
+      ],
+      "next_child_cursor": 36,
+      "overflow_children": 0,
+      "queued_spawn_events": 2,
+      "spawned_children": 4,
+      "step": 19
+    },
+    {
+      "generation_alive": [
+        0,
+        0,
+        4
+      ],
+      "next_child_cursor": 36,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 20
+    },
+    {
+      "generation_alive": [
+        0,
+        0,
+        4
+      ],
+      "next_child_cursor": 36,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 21
+    },
+    {
+      "generation_alive": [
+        0,
+        0,
+        4
+      ],
+      "next_child_cursor": 36,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 22
+    },
+    {
+      "generation_alive": [
+        0,
+        0,
+        4
+      ],
+      "next_child_cursor": 36,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 23
+    },
+    {
+      "generation_alive": [
+        0,
+        0,
+        0
+      ],
+      "next_child_cursor": 36,
+      "overflow_children": 0,
+      "queued_spawn_events": 0,
+      "spawned_children": 0,
+      "step": 24
+    }
+  ],
+  "deterministic_replay": {
+    "fresh_runtime_fresh_producer": true,
+    "off_again_hdr_matches": true,
+    "off_hdr_matches": true,
+    "per_step_generation_counts_and_cursor_match": true,
+    "per_step_hdr_and_rgba8_match": true,
+    "per_step_sub_emitter_counters_match": true
+  },
+  "hardware_accelerated": true,
+  "not_claimed": [
+    "GPU timing: no GPU timestamp or full-frame timing is recorded or claimed (harness CPU wall clock only)",
+    "no C-02 closure / 60 Hz gate: this is a small 6-parent pixel-capture proof, not the 100k timing gate",
+    "Apple M5 Metal only (hardware adapter); no cross-backend validation",
+    "forces consumed by this resident producer path are gravity + drag only (AdvancedParticleSimInput); curl/bounce/fluid/SDF fields convert but are not consumed",
+    "no editor/catalog/cook/scene-node binding: attached/enabled through the public PlayerRuntime API",
+    "no trails: recipe emit_trail=false (trail_capacity 2, ribbon_sections 1); particle billboards are the only visual channel",
+    "debug readback (step_resident_with_readback) is an opt-in harness path; frame-path default stays zero-readback step_resident",
+    "sub-emitter configuration is an additive producer runtime setter (the IR recipe schema has no sub-emitter fields); IR recipe data, particle seed hash and recipe hash are unchanged",
+    "Tessera / nanite / ContinuumWorld / Tier 0-2: untouched"
+  ],
+  "off": {
+    "draw_calls": 2,
+    "frame_index": 3,
+    "hdr_sha256": "29d6284f9964f37e78baffc484cf7b297a590457e7558ceb3ff557cbb966935a",
+    "matches_never_enabled_twin": true,
+    "particles_output_present": false,
+    "rgba8_sha256": "dbd8ea187ea1de838083d3a11a018fd71a276ec964e3a9242a20c22af927f9f0"
+  },
+  "off_again": {
+    "frame_index": 29,
+    "hdr_sha256": "572a5f7dec7b6eb3df3c44ff855c992ecce95225325a4ca3aabca8c358999586",
+    "particles_output_present": false,
+    "rgba8_sha256": "58f0c3246430d2738d33bc5c0427bed4bcddc58444de53ff25dac40c7fc4bdd5"
+  },
+  "off_control_aligned": {
+    "draw_calls": 2,
+    "frame_index": 26,
+    "hdr_sha256": "79fc2e9866fd4a6aae5dacf4de09884f35df1e48c921bd9f8acb714c5bc06d21",
+    "rgba8_sha256": "4861c82e842fbbc01db6ddf10818a441f63344dd7684b9c36f932e8d4be474bb"
+  },
+  "pixel_diffs": {
+    "coexist_cascade_minus_aligned_off_control": {
+      "diff": {
+        "changed_fraction": 0.0565032958984375,
+        "changed_pixels": 3703,
+        "max_abs_channel_delta": 3.6714063,
+        "mean_abs_channel_delta": 0.03391576635308269,
+        "off_peak_channel": 1.0,
+        "on_peak_channel": 3.6914062,
+        "total_pixels": 65536
+      },
+      "step": 10
+    },
+    "coexist_cascade_minus_max_generation_1_control": {
+      "attribution": "same tick, same scene, cascade has the same gen0+gen1 counts as the max_generation=1 control plus exactly 4 gen2 particles",
+      "diff": {
+        "changed_fraction": 0.0073394775390625,
+        "changed_pixels": 481,
+        "max_abs_channel_delta": 1.6992188,
+        "mean_abs_channel_delta": 0.005060569069428311,
+        "off_peak_channel": 3.6914062,
+        "on_peak_channel": 3.6914062,
+        "total_pixels": 65536
+      },
+      "step": 10
+    },
+    "gen2_only_cascade_minus_aligned_off_control": {
+      "attribution": "aligned same-tick never-enabled runtime; the cascade frame has only 4 gen2 particles alive (gen0=gen1=0)",
+      "diff": {
+        "changed_fraction": 0.021759033203125,
+        "changed_pixels": 1426,
+        "max_abs_channel_delta": 3.3979688,
+        "mean_abs_channel_delta": 0.01973275846398792,
+        "off_peak_channel": 1.0,
+        "on_peak_channel": 3.4179688,
+        "total_pixels": 65536
+      },
+      "step": 23
+    },
+    "gen2_only_max_generation_1_control_minus_aligned_off_control": {
+      "diff": {
+        "changed_fraction": 0.0,
+        "changed_pixels": 0,
+        "max_abs_channel_delta": 0.0,
+        "mean_abs_channel_delta": 0.0,
+        "off_peak_channel": 1.0,
+        "on_peak_channel": 1.0,
+        "total_pixels": 65536
+      },
+      "step": 23
+    },
+    "parents_only_cascade_minus_max_generation_1_control": {
+      "diff": {
+        "changed_fraction": 0.0,
+        "changed_pixels": 0,
+        "max_abs_channel_delta": 0.0,
+        "mean_abs_channel_delta": 0.0,
+        "off_peak_channel": 2.640625,
+        "on_peak_channel": 2.640625,
+        "total_pixels": 65536
+      },
+      "step": 1
+    }
+  },
+  "producer": {
+    "attached_once_before_off_warmup": true,
+    "debug_readback_enabled": true,
+    "default_disabled": true,
+    "enabled_steps": 24,
+    "enabled_via": "PlayerRuntime::set_continuum_particle_effect_enabled(true)",
+    "frame_emission_via": "PlayerRuntime::unified_scene_input -> ContinuumParticleProducer::frame_input(camera_pos, tick) -> UnifiedRenderFrameInput.particles = Some",
+    "frames_emitted": 24,
+    "last_frame_index": 27,
+    "note": "the IR recipe is still the particle-state source; set_sub_emitter is an additive runtime opt-in that reserves child-ring capacity and never changes seed_sha256; debug_readback is an opt-in harness path (the default frame path still calls step_resident zero-readback)",
+    "recipe_sha256_unchanged_by_set_sub_emitter": true,
+    "render_radius_scale": 1.0,
+    "resident_capacity": 54,
+    "seed_sha256": "f711e5cc10f560cf6a8b4c7e1a53ae740310f24a30769f6d41ca9fcb01665a8a",
+    "seed_sha256_unchanged_by_set_sub_emitter": true,
+    "seed_state_bytes": 3456,
+    "type": "foreplay_player::continuum_producer::ContinuumParticleProducer"
+  },
+  "recipe": {
+    "budget_particle_cap": 54,
+    "budget_tier": "spike_not_100k",
+    "color_linear": [
+      0.9,
+      0.3,
+      0.08
+    ],
+    "data_only_differences_from_ember_json_paths": [
+      "asset_id",
+      "budget.particle_cap",
+      "budget.trail_capacity",
+      "emitter.center_m",
+      "emitter.color_jitter",
+      "emitter.color_linear",
+      "emitter.emit_trail",
+      "emitter.lifetime_s",
+      "emitter.radial_speed_mps",
+      "emitter.radius_m",
+      "emitter.shell_jitter",
+      "emitter.shell_radius_m",
+      "emitter.tangential_speed_mps",
+      "particle_count",
+      "ribbon.sections",
+      "ribbon.size_m",
+      "source_revision",
+      "trail_capacity"
+    ],
+    "derived_from": "ContinuumRecipe::ember() (160-particle spike)",
+    "dt_seconds": 0.016666668,
+    "emit_trail": false,
+    "format_version": 1,
+    "id": "continuum.cascade_pixels.v1",
+    "ir_recipe_matches_on_disk": true,
+    "lifetime_s": [
+      0.04,
+      0.24
+    ],
+    "note": "validated foreplay_ir::ContinuumRecipe v1 document; no schema fork; no sub-emitter fields exist in the IR schema (cascade wiring is the additive producer setter)",
+    "particle_count": 6,
+    "path": "docs/design/continuum-cascade-unified-pixels-v1/continuum.cascade_pixels.v1.json",
+    "radius_m": [
+      0.06,
+      0.09
+    ],
+    "ribbon_sections": 1,
+    "schema": "foreplay.ir.continuum-recipe/v1",
+    "seed": 1337,
+    "sha256": "f029586dc23daf82800ce6cafd93525649ce958fdfe295d18ed37c9907acc350",
+    "source_revision": "continuum-cascade-unified-pixels-v1",
+    "trail_capacity": 2
+  },
+  "schema": "continuum.cascade-unified-pixels-receipt/v1",
+  "slice": "Wave K G4l — unified-renderer pixel proof of cascade-generated gen2 particles (PlayerRuntime -> ContinuumParticleProducer -> unified_scene_input -> UnifiedSceneRenderer)",
+  "stages": {
+    "exhausted": {
+      "cascade_generation_alive": [
+        0,
+        0,
+        0
+      ],
+      "cascade_hdr_sha256": "dda33d771435af3ace6ade4e95f1b8b90779d8564e0abae5934bef5f15eb0a55",
+      "cascade_rgba8_sha256": "c89bd48c6c9b342f64201ccf4bf93675b9966958624587c5750ba7929cd0ae7b",
+      "frame_index": 27,
+      "step": 24
+    },
+    "gen2_only": {
+      "cascade_draw_calls": 4,
+      "cascade_generation_alive": [
+        0,
+        0,
+        4
+      ],
+      "cascade_hdr_sha256": "af1ecd6ac1038fb947e5ca03014e8209a8017070337478eb83905dd45ee55589",
+      "cascade_rgba8_sha256": "b7fd8a3c68032d74145f7f9e35ad7d969cec7bc0448fb3d8a75e760dcd7a1057",
+      "control_draw_calls": 4,
+      "control_hdr_sha256": "79fc2e9866fd4a6aae5dacf4de09884f35df1e48c921bd9f8acb714c5bc06d21",
+      "control_max_generation_1_generation_alive": [
+        0,
+        0,
+        0
+      ],
+      "control_rgba8_sha256": "4861c82e842fbbc01db6ddf10818a441f63344dd7684b9c36f932e8d4be474bb",
+      "frame_index": 26,
+      "step": 23
+    },
+    "parents_only": {
+      "cascade_draw_calls": 4,
+      "cascade_generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "cascade_hdr_sha256": "d6b36aaacf1169105e33f877ef573755e44b2f229b0143fcb03fb81a674ef36e",
+      "cascade_rgba8_sha256": "b472560dc60f2a7e1eca641b8f58d97f8dc8a2fe246670ebaf35ec7ee3d3cf19",
+      "control_draw_calls": 4,
+      "control_hdr_sha256": "d6b36aaacf1169105e33f877ef573755e44b2f229b0143fcb03fb81a674ef36e",
+      "control_max_generation_1_generation_alive": [
+        6,
+        0,
+        0
+      ],
+      "control_rgba8_sha256": "b472560dc60f2a7e1eca641b8f58d97f8dc8a2fe246670ebaf35ec7ee3d3cf19",
+      "frame_index": 4,
+      "step": 1
+    },
+    "three_generation_coexistence": {
+      "cascade_draw_calls": 4,
+      "cascade_generation_alive": [
+        1,
+        8,
+        4
+      ],
+      "cascade_hdr_sha256": "754a8d02a2f5289d13889b2796103ee9d4a36d626da2860d8e583c6fe88a0f80",
+      "cascade_rgba8_sha256": "452e6ec6539de4e343710a80c13dbc375b8a407b1b7a3c9ff4051443ac2bf615",
+      "control_draw_calls": 4,
+      "control_hdr_sha256": "865052125d5d50339b7c5af2bbdd1a1a5e893c8355937773e7262e601fe0af13",
+      "control_max_generation_1_generation_alive": [
+        1,
+        8,
+        0
+      ],
+      "control_rgba8_sha256": "4ac03a6c6ec996cef898737d026b9e7b1e1bbc3801898cff92722b6ede2d4d2d",
+      "frame_index": 13,
+      "step": 10
+    }
+  },
+  "status": "pass",
+  "timing": {
+    "note": "CPU wall clock around PlayerRuntime::render_offscreen_unified_hdr (includes the normal pixel readback, the opt-in debug readback and the per-frame producer seed clone). NOT a GPU timing claim.",
+    "wall_ms_per_render_frame_including_pixel_readback": [
+      2190.870416,
+      377.02975,
+      383.885833,
+      1081.485375,
+      417.31295800000004,
+      320.383708,
+      337.030834,
+      404.378334,
+      291.799834,
+      178.247875,
+      222.899416,
+      209.060125,
+      307.67279199999996,
+      448.888625,
+      391.711959,
+      301.56624999999997,
+      363.405583,
+      202.125125,
+      273.37458399999997,
+      259.51925,
+      353.07425,
+      296.05925,
+      258.261833,
+      291.721792,
+      280.661125,
+      232.90466700000002,
+      329.501,
+      207.618,
+      181.671209
+    ],
+    "wall_summary_ms": {
+      "count": 29,
+      "max_ms": 2190.870416,
+      "mean_ms": 392.90075006896546,
+      "min_ms": 178.247875,
+      "p50_ms": 301.56624999999997,
+      "p95_ms": 1081.485375
+    }
+  },
+  "view": {
+    "camera": {
+      "eye": [
+        0.0,
+        0.55,
+        3.6
+      ],
+      "fov_y_deg": 45.0,
+      "target": [
+        0.0,
+        0.2,
+        0.0
+      ]
+    },
+    "clock": "PlayerRuntime::step_frame(1/60) before every render; config.frame_index = tick_count; config.time_seconds = tick_count / 60",
+    "frame_input_builder": "PlayerRuntime::unified_scene_input",
+    "height": 256,
+    "producer_module": "foreplay_player::continuum_producer",
+    "producer_owner": "PlayerRuntime.continuum_particles: Option<ContinuumParticleProducer>",
+    "runtime_entrypoint": "PlayerRuntime::render_offscreen_unified_hdr",
+    "scene": "IrScene: EffectStage(Node3D), FloorSlab(MeshInstance3D), Key(DirectionalLight3D), ProofCamera(Camera3D)",
+    "width": 256
+  }
+}

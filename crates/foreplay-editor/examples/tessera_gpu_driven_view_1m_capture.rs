@@ -738,13 +738,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     // ---- UI frame 0: empty scene. This primes `last_scene_signature` so the 1M draw item can
     // be injected into `frame_input.draw_items` and survive the next frame's scene sync.
     let started = std::time::Instant::now();
-    let mut last_ui_png = ui.frame(
-        &ctx,
-        &mut app,
-        &editor_wgpu_device,
-        &editor_wgpu_queue,
-        0,
-    )?;
+    let mut last_ui_png = ui.frame(&ctx, &mut app, &editor_wgpu_device, &editor_wgpu_queue, 0)?;
     let prime_ui_frame_ms = started.elapsed().as_secs_f64() * 1000.0;
     let (prime_draw_items, prime_builds) =
         with_viewport_resident_state(&ctx, app.render_device.as_ref(), |state| {
@@ -765,10 +759,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     let injected_triangles = item.indices.len() / 3;
     let injected_vertices = item.vertices.len();
     if injected_triangles != 1_006_560 {
-        return Err(format!(
-            "1M scene has {injected_triangles} triangles, expected 1,006,560"
-        )
-        .into());
+        return Err(
+            format!("1M scene has {injected_triangles} triangles, expected 1,006,560").into(),
+        );
     }
     let inject_started = std::time::Instant::now();
     with_viewport_resident_state(&ctx, app.render_device.as_ref(), |state| {
@@ -842,10 +835,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 state.tessera_gpu_driven_last_camera.clone(),
                 state.frame_input.lights.clone(),
                 state.frame_input.draw_items.len(),
-                state
-                    .tessera_gpu_driven_view_tex
-                    .as_ref()
-                    .map(|t| t.size()),
+                state.tessera_gpu_driven_view_tex.as_ref().map(|t| t.size()),
             )
         });
     let mut view = view
@@ -1000,7 +990,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
 
     // ---- optional legacy control (the editor viewport's UnifiedSceneRenderer path) ------
-    let mut legacy_json = serde_json::Value::Null;
+    let legacy_json;
     let mut legacy_ui_note = String::new();
     if args.legacy_control {
         let legacy_started = std::time::Instant::now();
@@ -1340,7 +1330,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     let receipt_text = serde_json::to_string_pretty(&receipt)?;
     fs::write(&receipt_path, &receipt_text)?;
     let receipt_sha = sha256_file(&receipt_path)?;
-    fs::write(args.out.join("receipt.sha256"), format!("{receipt_sha}  receipt.json\n"))?;
+    fs::write(
+        args.out.join("receipt.sha256"),
+        format!("{receipt_sha}  receipt.json\n"),
+    )?;
 
     println!(
         "adapter: {} ({:?}/{:?})",
@@ -1397,7 +1390,11 @@ fn run() -> Result<(), Box<dyn Error>> {
         total_build_and_start_ms
     );
     println!("receipt: {} (sha256 {receipt_sha})", receipt_path.display());
-    println!("ui captures: {} / {}", file_editor_ui.display(), file_view.display());
+    println!(
+        "ui captures: {} / {}",
+        file_editor_ui.display(),
+        file_view.display()
+    );
     let _ = (file_oracle, file_depth);
     Ok(())
 }

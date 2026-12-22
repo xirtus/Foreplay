@@ -671,9 +671,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // round-14/18 geometry/detail settings. Previous tiles keep their
     // calibrated (non-authored) values and hashes.
     let eye_look_v37_authored = authored_eye_look(&look, measured_aperture);
-    for warning in authored_channel_warnings(&look, spec_mean, rough_mean) {
+    let authored_warnings = authored_channel_warnings(&look, spec_mean, rough_mean);
+    for warning in &authored_warnings {
         println!("authored-optics WARN: {warning}");
     }
+    println!(
+        "authored-optics HERO GATE: {} ({} missing-channel blockers; hero/final output is blocked while any authored channel falls back)",
+        if authored_hero_output_allowed(&authored_warnings) {
+            "PASS"
+        } else {
+            "FAIL"
+        },
+        authored_warnings.len()
+    );
 
     // Round 38 bounded calibration. Isolation: change only authored pupil or
     // only authored sclera. Candidate: authored pupil + authored sclera
@@ -3992,6 +4002,13 @@ fn authored_eye_look(look: &MhpkgLookSpec, measured_aperture: [f32; 4]) -> Perso
     }
 }
 
+/// Round 60: fail-closed hero-output gate. A non-empty authored missing-channel
+/// warning list must not be treated as a final/hero surface. This is a pure
+/// decision function (no default invents a missing source channel).
+fn authored_hero_output_allowed(warnings: &[String]) -> bool {
+    warnings.is_empty()
+}
+
 /// Round 37 G4-4: explicit missing-channel fallback warnings for MC Tina's
 /// authored look. The values stay carried by the typed spec; the shader uses
 /// the named fallback instead of inventing an authored map.
@@ -4799,5 +4816,29 @@ mod tests {
         assert!((iris.global_tint[0] - 0.995_59).abs() < 1e-4);
         assert!((iris.global_tint[2] - 0.366_984).abs() < 1e-4);
         assert_eq!(iris.global_tint[3], 1.0);
+    }
+    #[test]
+    fn round60_missing_channel_warnings_fail_closed_hero_gate() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../port_mounts/persona-mc-tina-look.json");
+        let Ok(text) = fs::read_to_string(&path) else {
+            eprintln!("skipping round60 hero gate test: local MC Tina look JSON is absent");
+            return;
+        };
+        let look = MhpkgLookSpec::from_json_str(&text).expect("MC Tina look JSON parses");
+        let warnings = authored_channel_warnings(&look, 0.602, 0.718);
+        assert!(!warnings.is_empty());
+        assert!(!authored_hero_output_allowed(&warnings));
+        assert!(authored_hero_output_allowed(&[]));
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("missing authored iris pattern"))
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("missing authored teeth normal/SRMF"))
+        );
     }
 }
