@@ -482,16 +482,32 @@ fn decode_material(
                 * smoothstep(0.15, 0.75, n.y) * (1.0 - rain_wet * 0.68);
             let granite = mix(vec3f(0.15, 0.157, 0.157), vec3f(0.29, 0.271, 0.231), shelf);
             let sharpness = 1.0 - smoothstep(0.012, 0.059, surface_pixel_m);
-            let facing = wp.y * 8.2 + wp.x * 2.05 - wp.z * 1.7 + n_mid * 2.6 + n_hi * 0.45;
-            let cracks = (1.0 - smoothstep(0.035, 0.14 + fwidth(facing) * 0.6, abs(sin(facing))))
-                * smoothstep(0.45, 0.70, fracture + 0.18 * n_hi) * sharpness;
-            let feldspar = smoothstep(0.54, 0.82, noise3(wp * 36.0)) * sharpness;
+            // Two joint sets split the worn granite into blocks, as on the
+            // Swash boulders: long, slightly wandering, a few centimetres
+            // wide, dark inside. A third, finer set only shows in patches.
+            let wander = vec3f(n_mid, n_hi, n_low) - 0.5;
+            let j1 = dot(wp, vec3f(0.80, 0.22, -0.55)) / 1.37 + wander.x * 0.55 + wander.y * 0.07;
+            let j2 = dot(wp, vec3f(-0.21, 0.93, 0.30)) / 0.83 + wander.z * 0.60 + wander.y * 0.09;
+            let j3 = dot(wp, vec3f(0.46, 0.35, 0.82)) / 0.41 + wander.x * 1.10 + wander.y * 0.20;
+            let d1 = abs(j1 - round(j1)) * 1.37;
+            let d2 = abs(j2 - round(j2)) * 0.83;
+            let d3 = abs(j3 - round(j3)) * 0.41;
+            let px = surface_pixel_m;
+            let open2 = smoothstep(0.40, 0.56, noise3(wp * 0.9 + 7.0));
+            let open3 = smoothstep(0.56, 0.72, noise3(wp * 1.6 + 19.0)) * sharpness;
+            let cracks = max(max(1.0 - smoothstep(0.010, 0.040 + px, d1),
+                (1.0 - smoothstep(0.006, 0.026 + px, d2)) * open2),
+                (1.0 - smoothstep(0.002, 0.010 + px, d3)) * open3 * 0.7);
+            // The rims of an open joint are worn back and paler.
+            let rims = (1.0 - smoothstep(0.03, 0.14, d1)) * (1.0 - cracks);
+            let feldspar = 0.45 * smoothstep(0.50, 0.85, noise3(wp * 95.0))
+                * (1.0 - smoothstep(0.004, 0.012, px));
             let porous_darkening = mix(1.0, 0.46, rain_wet * (0.72 + 0.28 * crevice));
             m.albedo = mix(granite, vec3<f32>(0.22, 0.205, 0.11), patina * 0.62)
-                * (0.83 + n_hi * 0.22 + n_micro * 0.14 - 0.41 * cracks)
+                * (0.83 + n_hi * 0.22 + n_micro * 0.14 + rims * 0.10) * (1.0 - 0.80 * cracks)
                 * porous_darkening + vec3f(0.14, 0.133, 0.119) * feldspar * (1.0 - rain_wet * 0.54);
             m.roughness = mix(0.86 - n_hi * 0.17, 0.23 + crevice * 0.17, rain_wet);
-            let relief = vec3<f32>(n_dx, (n_hi - 0.5) * 0.4, n_dz) * 0.39;
+            let relief = vec3<f32>(n_dx, (n_hi - 0.5) * 0.4, n_dz) * 0.30;
             let micro = vec3<f32>(n_fine_dx, (n_micro - 0.5) * 0.4, n_fine_dz) * 0.62;
             m.normal_perturb = relief + micro * (1.0 - rain_wet * 0.52);
         }
