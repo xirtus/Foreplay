@@ -29,6 +29,7 @@ pub mod qem_impostor_baker;
 pub mod rainline_link;
 pub mod remesh;
 pub mod rock_authoring;
+pub mod scatter;
 pub mod scene_cow;
 pub mod sculpt_rig;
 pub mod sdf_brick_kernels;
