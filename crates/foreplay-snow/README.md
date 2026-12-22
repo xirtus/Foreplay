@@ -17,7 +17,7 @@ cargo run --release -p foreplay-snow --features app --bin snowfield
 | B | start rolling a big ball from the snow ahead; walk to roll it bigger; B again leaves it, on top of the ball you look at if it is small enough (a snowman) |
 | V | take the shovel out or put it away; left mouse cuts a load, left again heaves it, right mouse lays it as a block |
 | I | start an igloo in front of you (or go on with it); left mouse sends the block in hand to where its outline shows; I again puts it aside |
-| C | climb into the snowcat (or out); W/S drive, A/D steer, Ctrl raises the blade, which ploughs the snow ahead into a heap and breaks walls |
+| C | climb into the snowcat (or out); W/S drive, A/D steer, Q raises the blade, which ploughs the snow ahead into a heap and breaks walls |
 | M | sound on or off |
 | T, 1 2 3 | slow motion, evening / noon / blue light |
 | Esc | let go of the mouse |
