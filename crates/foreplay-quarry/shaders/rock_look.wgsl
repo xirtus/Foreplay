@@ -170,7 +170,7 @@ fn rock_look(a: RockAt) -> RockSkin {
             if (g.y > share.x + share.y) { one = mica * (0.6 + 1.2 * g.z); }
             c = mix(mean, one, k * mix(0.38, 0.55, a.fresh));
         }
-        skin = mix(c * 0.62, mean * vec3f(0.52, 0.42, 0.33), 0.72);
+        skin = mix(c * 0.38, mean * vec3f(0.315, 0.255, 0.20), 0.70);
         bump_mm = 0.80;
         bump_w = 0.0055;
     } else if (a.kind == 1u) {

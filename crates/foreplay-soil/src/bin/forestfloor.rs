@@ -130,7 +130,8 @@ fn main() {
     for (st, name) in big.iter().zip(["8-stone", "9-stone", "10-stone"]) {
         let y = st.y + st.r * st.flat;
         let shot = Shot {
-            eye: [st.x + 0.34, y + 0.24, st.z + 0.62],
+            // from the sunny side
+            eye: [st.x - 0.60, y + 0.22, st.z + 0.32],
             target: [st.x, y - 0.05, st.z],
             canopy: 0.75,
             ..base
