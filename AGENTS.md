@@ -1,10 +1,5 @@
 # Multi-Agent Operating Instructions (`AGENTS.md`)
 
-> **Agents: the current engine is on branch [`super-persona-wip-2026-12-21`](https://github.com/xirtus/Foreplay/tree/super-persona-wip-2026-12-21), not `master`.**
-> `master` is out of date and lacks fpkit, the plugin catalog and our tools (Neptune, Oxide, Sisko, Genny, Persona, Flora, RockForge, TerrainForge, Continuum, Tessera).
-> Run `git checkout super-persona-wip-2026-12-21`, then start a game with `cargo run -p foreplay-kit --bin fpkit -- new "Game Name"` (see `docs/MAKING_A_GAME.md` there).
-> This branch will be moved up to that trunk later; this note goes away then.
-
 Auto-loaded context for Gemini (Carbon / Hydrogen), Claude, and Codex threads working in `/Users/xmacbookm5/Projects/sexlife/Foreplay`.
 
 ## 1. Ground Rules
