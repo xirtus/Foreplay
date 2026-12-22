@@ -2786,10 +2786,22 @@ impl AdvancedParticlesGpuRunner {
                 .write_pod(device, queue, "pt_cnt", &seed_counters, rw_src);
             self.residency.counter_resets += 1;
         }
+        // The full 48-byte TrailVertex buffer is written only on readback steps (`cascade.y`);
+        // frame steps write the 16-byte draw payload alone. Sizing `pt_ribbon` for every step
+        // put 1,728 B per slot in one storage binding (172.8 MB at 100k), above the 128 MiB
+        // `max_storage_buffer_binding_size` of many Vulkan drivers (lavapipe rejects it).
+        let draw_bytes = (ribbon_bytes / 3).max(16);
+        let max_binding = u64::from(device.limits().max_storage_buffer_binding_size);
+        if draw_bytes > max_binding || (readback && ribbon_bytes > max_binding) {
+            return Err(RenderHardwareError::Execution(format!(
+                "particle ribbon buffer of {} bytes for {p_count} slot(s) exceeds this device's storage binding limit of {max_binding} bytes",
+                if readback { ribbon_bytes } else { draw_bytes }
+            )));
+        }
         self.pool.ensure_storage(
             device,
             "pt_ribbon",
-            ribbon_bytes,
+            if readback { ribbon_bytes } else { std::mem::size_of::<TrailVertex>() as u64 },
             wgpu::BufferUsages::COPY_SRC,
         );
         // Compact draw-only ribbon payload: one 16-byte vec4 per vertex (position + alpha).
@@ -2797,7 +2809,7 @@ impl AdvancedParticlesGpuRunner {
         self.pool.ensure_storage(
             device,
             "pt_ribbon_draw",
-            (ribbon_bytes / 3).max(16),
+            draw_bytes,
             wgpu::BufferUsages::COPY_SRC,
         );
         // GPU-side alive compaction outputs. These are never written from the CPU: the

@@ -20,12 +20,17 @@ Program: `crates/foreplay-player/src/bin/continuum_c02_contract.rs`. Mac runner:
 whose storage-binding limit is 128 MiB (see below). Runs using it or any other off-contract
 setting are marked `contract_shape: false` and can never pass.
 
-## Known gap found while building this
-The ribbon trail vertex buffer is 1,728 bytes per particle slot (6 sections x 6 vertices x
-48 B). At 100k slots that is 172.8 MB in one storage binding, and 291.7 MB at the 168,832-slot
-sustained ring. Devices with a 128 MiB `max_storage_buffer_binding_size` reject it at bind
-time. That includes lavapipe, and possibly NVK on the x17 (not checked yet). Apple Metal allows
-1 GiB. Fix: split the binding, or size the ribbon buffer to the alive list.
+## Gap found while building this, now fixed
+The full 48-byte ribbon vertex buffer (`pt_ribbon`, 1,728 B per slot) was allocated on
+every step, although frame steps only write the 16-byte draw payload. At 100k slots that
+was 172.8 MB in one storage binding (291.7 MB at the 168,832-slot sustained ring), above the
+128 MiB `max_storage_buffer_binding_size` of many Vulkan drivers, so lavapipe rejected the
+100k recipe at bind time. `pt_ribbon` is now sized for readback steps only. The draw payload
+is 97 MB at the sustained ring. An over-limit buffer now returns a clear error instead of a
+validation panic. The 100k recipe now runs on lavapipe: in a 320x180 smoke run, 112,085
+particles were alive.
+Still open: the draw payload passes 128 MiB at about 230k slots, so a larger effect would
+need the binding split.
 
 ## Cloud smoke run (lavapipe, software, 320x180, 20k): harness works
 Sustained alive 20,495 and then 19,871 (floor 19,000). Timings are software-rendered and
