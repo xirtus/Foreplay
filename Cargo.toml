@@ -18,6 +18,7 @@ members = [
     "crates/foreplay-anatomy",
     "crates/foreplay-people",
     "crates/foreplay-terrain",
+    "crates/foreplay-snow",
     "crates/foreplay-physics",
     "crates/foreplay-audio",
     "crates/foreplay-net",
@@ -33,7 +34,13 @@ members = [
     "crates/foreplay-player",
     "crates/foreplay-editor",
     "crates/foreplay-verifier",
+    "crates/foreplay-showcase",
+    "crates/foreplay-gameplay",
+    "crates/foreplay-kit",
+    "crates/foreplay-flora",
 ]
+# Games made with `fpkit new` live in games/<name> as their own workspaces.
+exclude = ["games"]
 
 [workspace.package]
 version = "1.1.0"
@@ -48,6 +55,11 @@ foreplay-matsynth = { package = "matsynth", git = "https://github.com/xirtus/Mat
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std", "bevy_reflect"] }
 bevy_reflect = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_math = { version = "0.20.1", default-features = false, features = ["std", "alloc"] }
+
+# Our standalone engines (pin the same tag/rev everywhere; bump together, see issue #6)
+# neptune main 33c80a9 = v0.4.2 (ray-traced ocean) + Monahan whitecaps (PR 2); move to a tag once one exists
+neptune = { git = "https://github.com/xirtus/neptune", rev = "33c80a93", default-features = false }
+oxide-mst = { git = "https://github.com/xirtus/oxide", tag = "v0.1.0" }
 
 # Serialization & Errors
 serde = { version = "1.0", features = ["derive"] }

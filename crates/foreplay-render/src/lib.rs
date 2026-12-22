@@ -1,5 +1,5 @@
-pub mod arbor_nanite_gpu;
 pub mod anatomy;
+pub mod arbor_nanite_gpu;
 pub mod atmosphere;
 pub mod benchmark;
 pub mod bobbin_jit;
@@ -22,6 +22,15 @@ pub mod fluid_houdini_upgrade;
 pub mod fluid_particles_gpu;
 pub mod fluid_ssfr_gpu;
 pub mod fluid_surface;
+pub use neptune;
+pub use neptune::acoustics as fluid_acoustics;
+pub use neptune::lip_extractor as fluid_lip_extractor;
+pub mod ifft_ocean;
+pub mod ifft_ocean_cpu;
+pub use neptune::ocean_render;
+pub use neptune::vapor as fluid_spray_volume;
+pub use neptune::waterfall as fluid_waterfall_streaks;
+pub use neptune::world as neptune_world;
 pub mod flux_swarm;
 pub mod frame_pipeline_1000fps;
 pub mod gaussian_causal_splats;
@@ -36,7 +45,6 @@ pub mod gpu_scratch;
 pub mod gpu_visbuf_3dgs_sr;
 pub mod hybrid_rt_gi;
 pub mod hybrid_visbuf_sdf;
-pub mod ifft_ocean;
 pub mod late_frame_warp;
 pub mod lightmapper_bake;
 pub mod lumen_vsm_hair_volumes;
@@ -49,6 +57,7 @@ pub mod multimesh_indirect;
 pub mod nanite_breakthroughs;
 pub mod nanite_bvh_tile;
 pub mod nanite_cluster_codec;
+pub mod mst_ground_system;
 pub mod nanite_cluster_gpu;
 pub mod nanite_cluster_pages;
 pub mod nanite_compressed_visbuf;
@@ -59,6 +68,8 @@ pub mod nanite_sw_raster;
 pub mod nanite_virtual_stream;
 pub mod nanite_vsm_sparse_sdf;
 pub mod neural_cloth_gpu;
+pub mod neptune_plugin;
+pub mod water;
 pub mod neural_microframe;
 pub mod neural_wavelet_gi;
 pub mod noir_atmosphere;
@@ -91,7 +102,6 @@ pub mod velo_cluster;
 pub mod visbuf_pipeline;
 pub mod volumetric_fog;
 pub mod vram_lean;
-pub mod water;
 pub mod wavefront_restir;
 pub mod weather_surface;
 pub mod wgpu_backend;
@@ -231,6 +241,12 @@ pub use meshlet::{
     cull_meshlets, depth_f32_to_u32, depth_u32_to_f32, pack_gpu_meshlets, pack_meshlet_indices,
     pack_vis_pixel, unpack_vis_pixel,
 };
+pub use neptune::{
+    InfiniteOceanCamera, InfiniteOceanConfig, InfiniteOceanRenderer, NeptuneAcousticRing,
+    NeptuneAcousticTelemetry, NeptuneCameraView, NeptunePreset, NeptuneRenderTargets, NeptuneWorld,
+    NeptuneWorldConfig,
+};
+pub use neptune_plugin::{NeptuneAudioMix, NeptunePlugin, NeptunePluginConfig, NeptunePresetKind};
 pub use neural_microframe::{
     CoResidentViewKind, CoResidentVramBridge, CoResidentVramView, DynamicWearLatents,
     InlineFntcMaterialEvaluator, InlinePbrSample, MicroFrameMultiplier, MicroFrameReceipt,

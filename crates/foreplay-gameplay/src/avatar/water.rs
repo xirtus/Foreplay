@@ -71,9 +71,9 @@ impl Avatar {
 
         let sprint = inp.sprint && self.stamina > 0.05 && inp.mv.length_squared() > 0.04;
         if sprint {
-            self.stamina = (self.stamina - 0.12 * dt).max(0.0);
+            self.stamina_over_time(-0.12, dt);
         } else {
-            self.stamina = (self.stamina + 0.2 * dt).min(1.0);
+            self.stamina_over_time(0.2, dt);
         }
 
         if self.mode == AvatarMode::Swim {
@@ -149,7 +149,7 @@ impl Avatar {
                 && !world.blocked(Vec3::new(p.x, top + 0.1, p.y), tu.radius * 0.8)
             {
                 self.turn_towards(dir, 100.0, 1.0);
-                self.start_mantle(Vec3::new(p.x, top, p.y), 0.6, 1.0);
+                self.start_mantle(world, Vec3::new(p.x, top, p.y), 0.6, 1.0);
                 self.set_mode(AvatarMode::Walk);
                 self.emit(AvatarEvent::LedgeMantle);
             }

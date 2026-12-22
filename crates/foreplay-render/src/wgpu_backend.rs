@@ -59,6 +59,20 @@ pub enum RenderHardwareError {
     Execution(String),
 }
 
+impl From<neptune::NeptuneError> for RenderHardwareError {
+    fn from(err: neptune::NeptuneError) -> Self {
+        match err {
+            neptune::NeptuneError::DeviceLost(msg) => Self::DeviceLost(msg),
+            neptune::NeptuneError::BufferMap(e) => Self::BufferMap(e),
+            neptune::NeptuneError::Poll(e) => Self::Poll(e),
+            neptune::NeptuneError::TextureCreation(msg) => Self::TextureCreation(msg),
+            neptune::NeptuneError::ShaderCompilation(msg) => Self::ShaderCompilation(msg),
+            neptune::NeptuneError::InvalidDimensions(w, h) => Self::InvalidDimensions(w, h),
+            neptune::NeptuneError::Execution(msg) => Self::Execution(msg),
+        }
+    }
+}
+
 /// Standard 3D hardware vertex layout with positions, normals, uvs, vertex color,
 /// and 4-joint skeletal skinning indices and blend weights.
 #[repr(C)]

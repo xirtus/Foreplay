@@ -1,0 +1,24 @@
+{
+  "id": "fernbank-vehicles-legacy",
+  "name": "Fernbank vehicles (source of `vehicles`)",
+  "category": "gameplay",
+  "summary": "CitySample-style driving and demolition world mode in foreplay-player; the `vehicles` plugin was ported from it.",
+  "status": "experimental",
+  "crate": "foreplay-player",
+  "paths": [
+    "crates/foreplay-player/src/fernbank_vehicles.rs"
+  ],
+  "entry": [
+    "VehicleArchetypeSpec"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "vehicles"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

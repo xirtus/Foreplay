@@ -1,0 +1,31 @@
+{
+  "id": "smash-props",
+  "name": "Reactive props and explosions",
+  "category": "gameplay",
+  "summary": "Props that topple, break, scatter and explode (crates, stalls, barrels, lamp posts), with fire and blast impulses.",
+  "status": "experimental",
+  "crate": "foreplay-showcase",
+  "paths": [
+    "crates/foreplay-showcase/src/play/smash.rs"
+  ],
+  "entry": [
+    "Prop",
+    "PropClass",
+    "SmashFx"
+  ],
+  "used_by": [
+    "crates/foreplay-showcase/src/play/game.rs"
+  ],
+  "controls": {},
+  "depends": [
+    "vehicles"
+  ],
+  "tags": [
+    "sandbox",
+    "destruction"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

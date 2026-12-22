@@ -1,5 +1,7 @@
 # Foreplay Convergence — pure-Rust futuristic alternative (Track X)
 
+**Standalone Fluid Engine — Neptune (`MPL-2.0`):** Our unified pure-Rust real-time GPU water, waterfall, and ocean simulation engine lives in its own standalone repository at [github.com/xirtus/neptune](https://github.com/xirtus/neptune) (`neptune` crate on `wgpu 30`, zero engine lock-in: 2.5D SWE + caustics/normal/inverse masks, 3-cascade IFFT ocean, narrow-band 3D APIC/FLIP, anisotropic SSFR, live GPU cliff-lip extraction, detached poured-glass 3D lens waterfalls + 262k stateless streaks, 65k Weber/entrained-air particles, curl-swirled elemental vapor, and rigid-body buoyancy).
+
 **Status (2026-12-15):** Direction and roadmap only; no implementation started.
 Per the current plan, the full Convergence track begins after the
 source-faithful Hyper port (Track H) reaches its baseline. Fernbank (Track F)

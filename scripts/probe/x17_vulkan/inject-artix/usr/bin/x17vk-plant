@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Runs from udev inside Artix's mkinitcpio initramfs (injected by Ventoy). Waits in the
+# background until the live root is mounted at /new_root, then writes one runit local.d hook
+# into the live RAM overlay. Nothing outside the live overlay is written.
+[ -e /run/x17vk-plant.started ] && exit 0
+: > /run/x17vk-plant.started
+setsid sh -c '
+  i=0
+  while [ $i -lt 1200 ]; do
+    if [ -d /new_root/etc/runit ] && [ -d /new_root/usr/bin ]; then
+      mkdir -p /new_root/etc/local.d
+      cat > /new_root/etc/local.d/x17vk.start <<"HOOK"
+#!/bin/sh
+# x17 Vulkan run: no desktop; find the Ventoy stick and run /x17vk/autorun.sh from it.
+rm -f /etc/runit/runsvdir/default/sddm
+printf "x17vk: starting unattended Vulkan run\n" >/dev/console
+mkdir -p /run/x17vk
+/usr/bin/setsid -f /usr/bin/nohup /bin/bash -c "
+  t=/mnt/x17stick; mkdir -p \$t; ok=no
+  for i in \$(seq 1 60); do
+    mount -L Ventoy \$t 2>/dev/null && { ok=yes; break; }
+    for m in /dev/mapper/*; do
+      [ -b \"\$m\" ] || continue
+      [ \"\$(blkid -s LABEL -o value \"\$m\" 2>/dev/null)\" = Ventoy ] || continue
+      ex=\$(findmnt -rn -S \"\$m\" -o TARGET | head -1)
+      if [ -n \"\$ex\" ] && mount -o remount,rw \"\$m\" \"\$ex\"; then t=\$ex; ok=yes; break 2; fi
+      mount -o rw \"\$m\" \$t 2>/dev/null && { ok=yes; break 2; }
+    done
+    sleep 2
+  done
+  if [ \$ok = yes ] && [ -f \$t/x17vk/autorun.sh ]; then exec /bin/bash \$t/x17vk/autorun.sh \$t; fi
+  echo \"x17vk: stick not found\" >/dev/console; sleep 600; reboot -f
+" </dev/null >/run/x17vk/start.log 2>&1
+exit 0
+HOOK
+      chmod +x /new_root/etc/local.d/x17vk.start
+      exit 0
+    fi
+    i=$((i+1)); sleep 0.25
+  done
+' </dev/null >/dev/null 2>&1 &
+exit 0

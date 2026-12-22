@@ -1,0 +1,29 @@
+{
+  "id": "causal-fields",
+  "name": "Gaussian causal fields",
+  "category": "render",
+  "summary": "Gaussian splat field for mist, wind, dust and impact puffs that reacts to the player, cars and water.",
+  "status": "shipping",
+  "crate": "foreplay-showcase",
+  "paths": [
+    "crates/foreplay-showcase/src/play/causal.rs",
+    "crates/foreplay-render/src/gaussian_causal_splats.rs"
+  ],
+  "entry": [
+    "CausalFields",
+    "ImpulseKind"
+  ],
+  "used_by": [
+    "crates/foreplay-showcase/src/play/game.rs"
+  ],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "vfx"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

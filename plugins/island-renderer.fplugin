@@ -1,0 +1,28 @@
+{
+  "id": "island-renderer",
+  "name": "Showcase renderer",
+  "category": "render",
+  "summary": "The wgpu renderer the sandbox runs on: PBR, GTAO, sky and fog, Fernbank grade, dynamic resolution, per-frame dynamic draws and overlays.",
+  "status": "shipping",
+  "crate": "foreplay-showcase",
+  "paths": [
+    "crates/foreplay-showcase/src/render.rs",
+    "crates/foreplay-showcase/src/shaders"
+  ],
+  "entry": [
+    "Renderer",
+    "View",
+    "PlayStats"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "core"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-use std::f32::consts::TAU;
+use std::{f32::consts::TAU, sync::OnceLock};
 
 use bevy_math::{Vec2, Vec3};
 use foreplay_player::rock_water::{RockWaterMesh, RockWaterObstacles};
@@ -32,6 +32,25 @@ pub(super) fn bed_height(x: f32, z: f32) -> f32 {
     (0.15 * (z + shore_shift) + swash_bars).max(-2.57)
 }
 
+/// `--calm` (or `FOREPLAY_SHORE_CALM=1`): the low, lazy swell of the Swash
+/// reference pictures instead of Surf Cove's breakers. Fixed for the process,
+/// so one run never mixes two seas.
+pub(super) fn calm_sea() -> bool {
+    static CALM: OnceLock<bool> = OnceLock::new();
+    *CALM.get_or_init(|| {
+        std::env::args().any(|arg| arg == "--calm")
+            || matches!(
+                std::env::var("FOREPLAY_SHORE_CALM").ok().as_deref(),
+                Some("1") | Some("true") | Some("on")
+            )
+    })
+}
+
+/// Wave height of the chosen sea as a share of the surf's.
+pub(super) fn sea_height() -> f32 {
+    if calm_sea() { 0.24 } else { 1.0 }
+}
+
 /// The incoming long wave, in metres above still water. Its phase matches the
 /// Neptune relaxation strip. The x term breaks up the crest along the beach.
 pub(super) fn offshore_wave(x: f32, z: f32, time_s: f32) -> f32 {
@@ -39,8 +58,9 @@ pub(super) fn offshore_wave(x: f32, z: f32, time_s: f32) -> f32 {
         + 0.17 * (x * 0.27).sin()
         + 0.062 * x;
     let envelope = 0.94 + 0.09 * (x * 0.19).cos();
-    envelope * (0.61 * phase.cos() + 0.17 * (2.0 * phase - 0.35).cos())
-        + 0.10 * (0.55 * phase + x * 0.27 + 0.4).cos()
+    sea_height()
+        * (envelope * (0.61 * phase.cos() + 0.17 * (2.0 * phase - 0.35).cos())
+            + 0.10 * (0.55 * phase + x * 0.27 + 0.4).cos())
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -4,7 +4,7 @@
 //! existing RockForge obstacle cook remains the Neptune collision proxy
 //! while the visible cook adds finer bedding, weathering and fragments.
 
-use std::sync::OnceLock;
+use std::{collections::HashMap, sync::OnceLock};
 
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_core::rock_forge::{FracturedRockPiece, cook_rock_recipe};
@@ -17,6 +17,8 @@ use super::rocky_shore_sim::bed_height;
 use super::types::{IslandVertex, SURF_COVE_POS};
 
 const INTERTIDAL_ROCK: u32 = 20;
+/// Smoothing passes that round the cooked edges over about two mesh cells.
+const WEAR_PASSES: usize = 7;
 
 #[derive(Clone, Copy)]
 struct Crag {
@@ -311,16 +313,28 @@ fn append_render(
     hi: Vec3,
     scale: f32,
 ) {
-    let (source_lo, source_hi) = transformed_bounds(pieces, frame);
+    let worn: Vec<_> = pieces
+        .iter()
+        .map(|piece| {
+            let positions: Vec<Vec3> = piece
+                .mesh
+                .vertices
+                .iter()
+                .map(|vertex| frame * (vertex.position + piece.world_offset))
+                .collect();
+            wear_smooth(&positions, &piece.mesh.indices)
+        })
+        .collect();
+    let (source_lo, source_hi) = bounds(worn.iter().flat_map(|(p, _)| p.iter().copied()));
     let stretch = (hi - lo) / (source_hi - source_lo).max(Vec3::splat(0.001));
-    for piece in pieces {
+    for (piece, (positions, normals)) in pieces.iter().zip(&worn) {
         let first = out.vertices.len() as u32;
-        for vertex in &piece.mesh.vertices {
-            let point = lo + (frame * (vertex.position + piece.world_offset) - source_lo) * stretch;
-            let flat = ((frame * vertex.normal) / stretch).normalize_or(Vec3::Y);
+        for (at, vertex) in piece.mesh.vertices.iter().enumerate() {
+            let point = lo + (positions[at] - source_lo) * stretch;
+            let flat = (normals[at] / stretch).normalize_or(Vec3::Y);
             let cut = rock_relief(point) * scale;
             let local = (point + flat * cut).clamp(lo, hi);
-            let h = 0.025 * scale;
+            let h = 0.05;
             let difference = |axis: Vec3| {
                 (rock_relief(point + h * axis) - rock_relief(point - h * axis)) * (0.5 / h)
             };
@@ -358,23 +372,68 @@ fn append_render(
     }
 }
 
-/// Two discontinuous seam families share a single cove-local geology
-/// frame. Centimetre displacement accentuates actual Cook geometry where
-/// bedding and the oblique cooling joints cross exposed faces.
+/// Wave-worn shape of a cooked piece. The cook leaves razor edges that a mesh
+/// of 10 to 15 cm triangles can only draw as a saw blade, while sea-worn
+/// granite is rounded over decimetres. Coincident vertices move together, so
+/// hard-edge splits never open; returns positions and their smooth normals.
+fn wear_smooth(positions: &[Vec3], indices: &[u32]) -> (Vec<Vec3>, Vec<Vec3>) {
+    let mut ids = HashMap::new();
+    let mut welded: Vec<Vec3> = Vec::new();
+    let weld: Vec<usize> = positions
+        .iter()
+        .map(|p| {
+            let key = (*p * 2000.0).round().as_ivec3().to_array();
+            *ids.entry(key).or_insert_with(|| {
+                welded.push(*p);
+                welded.len() - 1
+            })
+        })
+        .collect();
+    let faces: Vec<[usize; 3]> = indices
+        .chunks_exact(3)
+        .map(|f| [weld[f[0] as usize], weld[f[1] as usize], weld[f[2] as usize]])
+        .filter(|f| f[0] != f[1] && f[1] != f[2] && f[2] != f[0])
+        .collect();
+    for _ in 0..WEAR_PASSES {
+        let mut sum = vec![(Vec3::ZERO, 0.0_f32); welded.len()];
+        for f in &faces {
+            for k in 0..3 {
+                let next = f[(k + 1) % 3];
+                sum[f[k]].0 += welded[next];
+                sum[f[k]].1 += 1.0;
+                sum[next].0 += welded[f[k]];
+                sum[next].1 += 1.0;
+            }
+        }
+        for (p, (total, count)) in welded.iter_mut().zip(sum) {
+            if count > 0.0 {
+                *p = p.lerp(total / count, 0.5);
+            }
+        }
+    }
+    let mut normals = vec![Vec3::ZERO; welded.len()];
+    for f in &faces {
+        let area = (welded[f[1]] - welded[f[0]]).cross(welded[f[2]] - welded[f[0]]);
+        for &corner in f {
+            normals[corner] += area;
+        }
+    }
+    (
+        weld.iter().map(|&at| welded[at]).collect(),
+        weld.iter()
+            .map(|&at| normals[at].normalize_or(Vec3::Y))
+            .collect(),
+    )
+}
+
+/// Broad weathering hollows and swells, no wavelength shorter than about four
+/// mesh cells. Joints, cracks and grain are drawn per pixel in the shader.
 fn rock_relief(point: Vec3) -> f32 {
-    let shifting = 0.10 * (point.x * 1.84 + point.z * 1.22).sin()
-        + 0.035 * (point.z * 8.4 - point.y * 5.4).sin();
-    let bedding = (point.y * 0.945 - point.x * 0.142 + point.z * 0.293) / 0.28 + shifting;
-    let bedding_seam = 1.0 - ((bedding - bedding.round()).abs() * 6.8).min(1.0);
     let along = point.x * 0.44 + point.z * 0.89;
-    let lift = (along * 2.3 - point.y * 1.8).sin() * 0.5 + 0.5;
-    let joint = (point.x * 0.85 + point.y * 0.18 - point.z * 0.52) / 0.79
-        + 0.075 * (point.y * 2.2 + point.z * 0.8).sin();
-    let joint_seam = 1.0 - ((joint - joint.round()).abs() * 12.9).min(1.0);
-    let grain = (13.7 * point.y + 12.6 * along).sin()
-        * (19.4 * point.x - 6.9 * point.y + point.z * 14.8).sin();
-    -0.032 * bedding_seam.powi(3) * (0.25 + 0.75 * lift) - 0.043 * joint_seam.powi(3) * lift.powi(2)
-        + 0.0055 * grain
+    let across = point.x * 0.85 - point.z * 0.52;
+    let broad = (along * 2.3 - point.y * 1.8).sin() * (across * 1.9 + point.y * 2.6 + 0.7).sin();
+    let mid = (across * 4.7 + (along * 2.1).sin()).sin() * (point.y * 5.1 - along * 3.3).sin();
+    0.026 * broad + 0.010 * mid
 }
 
 fn append_apron(rock: &mut Rock, crag: Crag, index: usize) -> Result<(), String> {
