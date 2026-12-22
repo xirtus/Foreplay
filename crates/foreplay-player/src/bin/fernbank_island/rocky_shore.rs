@@ -21,7 +21,7 @@ use super::shore_drift::ShoreDrift;
 use super::{
     pcg_flora::GrassInstance,
     renderer::{IslandRenderer, shore_lens::LensFilm},
-    rocky_shore_sim::{DT, ShoreSim, bed_height, offshore_wave},
+    rocky_shore_sim::{DT, ShoreSim, bed_height, offshore_wave, sea_height},
     shore_bed::{self, ShoreBed},
     shore_breakers::ShoreBreakers,
     shore_camps::{
@@ -698,7 +698,7 @@ impl Study {
                 let blend = ((offshore - 0.35) * 0.048).clamp(0.0, 1.0);
                 let wave = self.ocean.sample_surface(p.x, p.z, time);
                 let incident = offshore_wave(p.x, p.z, time);
-                let height = incident * (1.0 - blend) + wave.height * blend * 0.85;
+                let height = incident * (1.0 - blend) + wave.height * blend * 0.85 * sea_height();
                 let side_shore = ((p.z + 10.0) / 10.0).clamp(0.0, 1.0);
                 // Sparse outer triangles converge to the horizon plane.
                 let far = (1.0 - (offshore - 30.0) / 95.0).clamp(0.0, 1.0);
@@ -706,7 +706,7 @@ impl Study {
                 (
                     height * (1.0 - side_shore) * displacement,
                     Vec3::Y.lerp(wave.normal, blend * displacement).normalize(),
-                    wave.foam * blend * displacement * 0.50,
+                    wave.foam * blend * displacement * 0.50 * sea_height(),
                     0.5,
                 )
             };
@@ -1429,6 +1429,13 @@ fn camera(view: usize) -> CameraFrame {
             57.0,
         ),
         2 => return camp_camera(CAMP_ANCHORS[0]),
+        // Along the shore with the sun behind the left shoulder, framed like
+        // the Swash overview picture.
+        5 => (
+            Vec3::new(-1.0, 1.70, -0.4),
+            Vec3::new(6.2, -0.45, -4.0),
+            58.0,
+        ),
         4 => (
             Vec3::new(-1.9, 1.68, -1.0),
             Vec3::new(1.1, -0.32, -6.4),
@@ -2489,6 +2496,32 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
     fs::write(out.join("receipt.json"), receipt).map_err(|e| e.to_string())?;
     if recession_tick.is_none() {
         return Err("capture found no sufficiently receded frame for the wet/dry pair".into());
+    }
+    Ok(())
+}
+
+/// A few fixed views over one wave, for a side-by-side with the Swash
+/// pictures. Add `--calm` for the comparable sea.
+pub(super) fn capture_compare(out: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(out).map_err(|err| err.to_string())?;
+    let mut renderer = IslandRenderer::new_headless(1600, 900)?;
+    let mut study = Study::new(true)?;
+    study.set_bed_feedback(false);
+    study.upload(&mut renderer);
+    for tick in 1..=672_u32 {
+        study.step();
+        if tick >= 504 && (tick - 504) % 56 == 0 {
+            for (name, view) in [("along", 5), ("shallows", 4)] {
+                capture_frame(
+                    out,
+                    &format!("{name}-{}.png", (tick - 504) / 56),
+                    &mut study,
+                    &mut renderer,
+                    camera(view),
+                    WeatherPreset::CoastalSun,
+                )?;
+            }
+        }
     }
     Ok(())
 }

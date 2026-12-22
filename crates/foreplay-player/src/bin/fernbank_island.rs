@@ -18,6 +18,7 @@
 //!   fernbank_island --terrain-live <FSCN>     # Follow accepted Polyamour terrain edits
 //!   fernbank_island --terrain-live-review <DIR> # Capture matched brush and runoff evidence
 //!   fernbank_island --smoke           # 5-frame windowed smoke test
+//!   fernbank_island --rocky-shore --calm            # The same shore with a calm sea
 //!   fernbank_island --rocky-shore     # Live Surf Cove wave, rock and hearth study
 
 #![forbid(unsafe_code)]
@@ -908,6 +909,12 @@ fn main() {
             "--rocky-shore" => Some(rocky_shore::windowed(
                 args.iter().any(|arg| arg == "--smoke"),
             )),
+            "--rocky-shore-compare" => Some(
+                args.get(1)
+                    .filter(|path| !path.starts_with("--"))
+                    .ok_or_else(|| format!("Usage: fernbank_island {mode} <DIR> [--calm]"))
+                    .and_then(|path| rocky_shore::capture_compare(Path::new(path))),
+            ),
             "--rocky-shore-verify" => Some(rocky_shore::verify()),
             "--rocky-shore-capture" | "--rocky-shore-frames" => Some(
                 args.get(1)
