@@ -6,10 +6,13 @@
 //! - `--until 200`: stop that scene after so many frames
 //! - `--browser`: resolve everything as coarsely as the browser version does
 //! - `--size 1920x1080` in real pixels, `--temp -3`, `--light golden|noon|blue`
+//! - `--sound FILE.wav`: with the fixed scene, write what it sounds like
 use bevy_math::Vec2;
 use foreplay_snow::Detail;
+use foreplay_snow::play::foley::{self, Foley};
 use foreplay_snow::play::{Input, Play};
 use foreplay_snow::render::{Light, Look, Renderer};
+use std::sync::Mutex;
 use std::{collections::VecDeque, sync::Arc, time::Instant};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, ElementState, MouseButton, WindowEvent};
@@ -30,6 +33,7 @@ struct Options {
     bench: bool,
     until: u32,
     watch: Option<(f32, f32)>,
+    sound: Option<String>,
 }
 fn options() -> Result<Options, Failure> {
     let mut o = Options {
@@ -43,6 +47,7 @@ fn options() -> Result<Options, Failure> {
         bench: false,
         until: 690,
         watch: None,
+        sound: None,
     };
     let mut a = std::env::args().skip(1);
     while let Some(k) = a.next() {
@@ -57,6 +62,7 @@ fn options() -> Result<Options, Failure> {
                 let (d, t) = v.split_once(',').unwrap_or((&v, "0"));
                 o.watch = Some((d.parse()?, t.parse::<f32>()?.to_radians()));
             }
+            "--sound" => o.sound = Some(value()?),
             "--until" => o.until = value()?.parse()?,
             "--temp" => o.temp = value()?.parse()?,
             "--size" => {
@@ -246,6 +252,7 @@ fn scene(o: &Options) -> Result<(), Failure> {
     let view = t.create_view(&Default::default());
     let mut i = Input::default();
     let (mut sim, mut hand, mut draw) = (vec![], vec![], vec![]);
+    let (mut heard, mut tape) = (Foley::new(48000.0), vec![]);
     for n in 0..=o.until {
         for (_, f) in CUES.iter().filter(|c| c.0 == n) {
             f(&mut p, &mut i);
@@ -253,6 +260,14 @@ fn scene(o: &Options) -> Result<(), Failure> {
         let t0 = Instant::now();
         p.update(1.0 / 60.0, &i);
         sim.push(t0.elapsed().as_secs_f32() * 1e3);
+        if o.sound.is_some() {
+            let e = p.eye();
+            heard.temp = p.snow.f.temp;
+            heard.hear(&p.events, e.p, e.q);
+            let at = tape.len();
+            tape.resize(at + 1600, 0.0);
+            heard.mix(&mut tape[at..]);
+        }
         let shot = SHOTS.iter().find(|s| {
             s.0 == n
                 && o.only
@@ -299,6 +314,10 @@ fn scene(o: &Options) -> Result<(), Failure> {
             );
         }
     }
+    if let Some(f) = &o.sound {
+        std::fs::write(f, foley::wav(&tape, 48000))?;
+        println!("sound: {f}, {:.1} s", tape.len() as f32 / 96000.0);
+    }
     if o.bench {
         println!("setting up the picture: {:.0} ms, once", hand.remove(0));
         draw.remove(0);
@@ -333,6 +352,9 @@ struct Run {
     times: VecDeque<f32>,
     titled: Instant,
     sim: f32,
+    /// sounds are started here and played by the audio thread's own mixer
+    foley: Foley,
+    ears: Option<(Arc<Mutex<Foley>>, cpal::Stream)>,
 }
 struct App {
     o: Options,
@@ -373,7 +395,7 @@ impl App {
         let mut r = Renderer::new(dev, queue, view_format, self.o.look, &mut p.snow);
         r.light = self.o.light;
         println!(
-            "{}: WASD walk, Shift run, Space jump, Q crouch. Right mouse or R scoops, left mouse or E winds up and throws, F packs, N sets the ball down, G smooths a wall, B rolls a big ball, V takes the shovel (left cuts and heaves, right lays a block), I builds an igloo (left sets each block). T slow motion, 1 2 3 light, Esc lets go of the mouse.",
+            "{}: WASD walk, Shift run, Space jump, Q crouch. Right mouse or R scoops, left mouse or E winds up and throws, F packs, N sets the ball down, G smooths a wall, B rolls a big ball, V takes the shovel (left cuts and heaves, right lays a block), I builds an igloo (left sets each block). T slow motion, M sound, 1 2 3 light, Esc lets go of the mouse.",
             adapter.get_info().name
         );
         Ok(Run {
@@ -387,6 +409,8 @@ impl App {
             times: VecDeque::new(),
             titled: Instant::now(),
             sim: 0.0,
+            foley: Foley::new(48000.0),
+            ears: ears(),
         })
     }
     fn hold(&mut self, on: bool) {
@@ -421,6 +445,16 @@ impl App {
             self.input.igloo,
         ) = (false, false, false, false, false, false);
         run.sim += (run.last.elapsed().as_secs_f32() * 1e3 - run.sim) * 0.1;
+        if let Some((mix, _)) = &run.ears {
+            let e = run.p.eye();
+            run.foley.temp = run.p.snow.f.temp;
+            run.foley.hear(&run.p.events, e.p, e.q);
+            let started = run.foley.take();
+            if let Ok(mut m) = mix.lock() {
+                m.give(started);
+                m.on = run.foley.on;
+            }
+        }
         use wgpu::CurrentSurfaceTexture as C;
         let out = match run.surface.get_current_texture() {
             C::Success(t) | C::Suboptimal(t) => t,
@@ -487,6 +521,11 @@ impl App {
             KeyCode::KeyV => i.shovel = true,
             KeyCode::KeyI => i.igloo = true,
             KeyCode::KeyT => self.slow = !self.slow,
+            KeyCode::KeyM => {
+                if let Some(run) = &mut self.run {
+                    run.foley.on = !run.foley.on;
+                }
+            }
             KeyCode::Escape => self.hold(false),
             KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 => {
                 if let Some(r) = &mut self.run {
@@ -555,4 +594,53 @@ impl ApplicationHandler for App {
             r.window.request_redraw();
         }
     }
+}
+
+/// The default speakers, playing what the window's `Foley` starts. None without any.
+fn ears() -> Option<(Arc<Mutex<Foley>>, cpal::Stream)> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    let device = cpal::default_host().default_output_device()?;
+    let def = device.default_output_config().ok()?;
+    let rate = def.sample_rate();
+    let config = cpal::StreamConfig {
+        channels: 2,
+        sample_rate: rate,
+        buffer_size: cpal::BufferSize::Default,
+    };
+    let mix = Arc::new(Mutex::new(Foley::new(rate as f32)));
+    let m = mix.clone();
+    let err = |e| eprintln!("sound: {e}");
+    let stream = match def.sample_format() {
+        cpal::SampleFormat::F32 => device.build_output_stream(
+            config,
+            move |d: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                if let Ok(mut f) = m.lock() {
+                    f.mix(d);
+                }
+            },
+            err,
+            None,
+        ),
+        cpal::SampleFormat::I16 => {
+            let mut buf = vec![];
+            device.build_output_stream(
+                config,
+                move |d: &mut [i16], _: &cpal::OutputCallbackInfo| {
+                    buf.resize(d.len(), 0.0);
+                    if let Ok(mut f) = m.lock() {
+                        f.mix(&mut buf);
+                    }
+                    for (o, s) in d.iter_mut().zip(&buf) {
+                        *o = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
+                    }
+                },
+                err,
+                None,
+            )
+        }
+        _ => return None,
+    }
+    .ok()?;
+    stream.play().ok()?;
+    Some((mix, stream))
 }

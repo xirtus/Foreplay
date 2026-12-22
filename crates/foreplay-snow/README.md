@@ -17,6 +17,7 @@ cargo run --release -p foreplay-snow --features app --bin snowfield
 | B | start rolling a big ball from the snow ahead; walk to roll it bigger; B again leaves it, on top of the ball you look at if it is small enough (a snowman) |
 | V | take the shovel out or put it away; left mouse cuts a load, left again heaves it, right mouse lays it as a block |
 | I | start an igloo in front of you (or go on with it); left mouse sends the block in hand to where its outline shows; I again puts it aside |
+| M | sound on or off |
 | T, 1 2 3 | slow motion, evening / noon / blue light |
 | Esc | let go of the mouse |
 
@@ -28,6 +29,7 @@ snowfield --bench                # times a fixed scene: snow, hand-over, finishe
 snowfield --shots out            # saves pictures of the same scene
 snowfield --size 1280x720        # in real pixels; also sizes the window
 snowfield --browser              # as coarse as the browser version, to compare
+snowfield --shots out --sound out.wav   # what the fixed scene sounds like
 snowfield --shots out --watch 2.3,40   # pictures from 2.3 m away, 40° round from the front
 ```
 
@@ -98,6 +100,5 @@ setting). Snow alone over the same scene, same four cores, one run each, without
 
 ## Not here
 
-The browser page's rivals, snowcat, showcase and
-sound. No other Foreplay scene uses this crate yet; one that does must hand over its
+The browser page's rivals, snowcat and showcase. No other Foreplay scene uses this crate yet; one that does must hand over its
 depth to `Field` rather than keep a second pack beside it.

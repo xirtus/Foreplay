@@ -13,6 +13,7 @@ pub mod balls;
 pub mod body;
 mod build;
 pub mod env;
+pub mod foley;
 pub mod glove;
 pub mod ground;
 pub mod human;

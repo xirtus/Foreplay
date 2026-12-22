@@ -15,7 +15,7 @@ render = ["dep:wgpu", "dep:bytemuck", "dep:bevy_math", "dep:glam"]
 # Hands, snowballs, a walker and the forest clearing.
 play = ["render", "dep:foreplay-gameplay"]
 # The window: `cargo run --release -p foreplay-snow --features app --bin snowfield`
-app = ["play", "parallel", "dep:winit", "dep:pollster", "dep:image"]
+app = ["play", "parallel", "dep:winit", "dep:pollster", "dep:image", "dep:cpal"]
 
 [[bin]]
 name = "snowfield"
@@ -33,6 +33,7 @@ foreplay-gameplay = { path = "../foreplay-gameplay", optional = true }
 winit = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
+cpal = { workspace = true, optional = true }
 
 [dev-dependencies]
 naga = { version = "30.0.2", features = ["wgsl-in", "msl-out"] }
