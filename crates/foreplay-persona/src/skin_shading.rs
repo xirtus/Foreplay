@@ -452,12 +452,34 @@ pub fn shade_eye(
     iris: IrisColour,
     seed: u32,
 ) -> Vec3 {
+    let p = eye_surface_point(eye, p, v);
     let lids = eye_lid_distances(eye, p);
     // The shared grown eye unless the classic one is asked for.
     if std::env::var("FOREPLAY_PERSONA_EYES").as_deref() == Ok("classic") {
         return shade_eye_with(eye, p, v, &lids, lights, sky, iris, seed);
     }
     shade_eye_grown(eye, p, v, &lids, lights, sky, iris, seed)
+}
+
+/// The point of the true globe seen through mesh point `p` (view direction
+/// `v`, toward the camera). Toward the lids the eyeball mesh bulges off the
+/// sphere and, seen at an angle, its rings fold into terraces; shading from
+/// the mesh point would print those folds as bands on the white.
+#[must_use]
+pub fn eye_surface_point(eye: &EyeGlobe, p: Vec3, v: Vec3) -> Vec3 {
+    let c = eye.centre;
+    let r = eye.radius;
+    // Ray p - v t; nearest approach to the centre.
+    let t0 = (c - p).dot(-v);
+    let q = p - v * t0;
+    let h2 = (q - c).length_squared();
+    // Past the silhouette (the mesh's bulge into the corners) the mesh
+    // point is all there is; fade to it over the last 0.3 mm so there is
+    // no seam.
+    let h = h2.sqrt();
+    let on = if h < r { p - v * (t0 - (r * r - h2).sqrt()) } else { c + (q - c) / h.max(1e-9) * r };
+    let k = ((r - h) / 0.0003).clamp(0.0, 1.0);
+    p + (on - p) * k
 }
 
 /// Distances (metres) from a point on the eyeball to the lid margins and
@@ -781,13 +803,15 @@ pub fn shade_eye_grown(
     eye: &EyeGlobe,
     p: Vec3,
     v: Vec3,
-    lids: &EyeLidDistances,
+    _lids: &EyeLidDistances,
     lights: &[SkinLight],
     sky: impl Fn(Vec3) -> Vec3,
     iris: IrisColour,
     seed: u32,
 ) -> Vec3 {
     let grown = grown_eye(eye, iris, seed);
+    let p = eye_surface_point(eye, p, v);
+    let lids = &eye_lid_distances(eye, p);
     let g = eye.gaze;
     let ax = Vec3::Y.cross(g).normalize_or(Vec3::X);
     let ay = g.cross(ax);
