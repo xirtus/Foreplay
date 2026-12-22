@@ -19,6 +19,7 @@
 use std::io::Write as _;
 
 use bevy_math::{Mat3, Vec3};
+use foreplay_people::basis::head_size_offset;
 use foreplay_people::{Expression, Motion, Person, PersonRecipe};
 use foreplay_persona::face_cast::{CastMember, cast_member};
 use foreplay_persona::people_bridge::{FACE_LOOKS, lash_length, look_sculpt, people_params, persona_person, shape_space};
@@ -695,11 +696,12 @@ fn main() {
             p.set_face(&expression.muscles());
             let skin = p.animate(Motion::Idle, 0.0).expect("pose");
             head = skin.into_iter().map(Vec3::from).collect();
-        } else if cc0 != 0.0 {
-            let k = cc0 * height * 100.0 / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM;
+        } else {
+            let k = height * 100.0 / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM;
             let off = foreplay_persona::people_bridge::cc0_head_offsets(&sp.mean, &sp.faces, params.sex_spectrum);
-            for (p, o) in head.iter_mut().zip(off) {
-                *p += o * k;
+            for ((p, o), m) in head.iter_mut().zip(off).zip(&sp.mean) {
+                let size = head_size_offset(m.to_array(), params.sex_spectrum);
+                *p += (o * cc0 + Vec3::from(size)) * k;
             }
         }
         let face_n = head.len();

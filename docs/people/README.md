@@ -24,6 +24,8 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
   starts from Blender Studio's CC0 realistic female/male sculpts (Human Base Meshes, by Dan Ulrich)
   wrapped onto the MHR mesh (`data/cc0_heads.bin`, `PersonRecipe::sculpted_head`, default 1), and the
   MHR head components then vary it per person.
+- **Head size**: the scan mean is about 8.4 heads tall because its skull is low. `head_size_offset`
+  brings every person to an adult's 7.2 to 8 heads (`PersonRecipe::head_size`, default 1).
 - **Persona layer** (`foreplay_persona::people_bridge`): `persona_person` adds Persona's face sculpt
   sliders (straighter, finer noses; softer jaws and fuller lips for women, firmer jaws and brows for
   men); `shapely_person(recipe, 1.0)` also slims a wider waist toward the CC0 sculpts' waist-to-hip
