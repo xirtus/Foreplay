@@ -734,6 +734,12 @@ const BARE: Groom = Groom {
     ..PLAIN
 };
 
+/// [`BARE`] for men: a flatter, calmer opening.
+const BARE_MAN: Groom = Groom {
+    eyes: EyeShape::Level,
+    ..BARE
+};
+
 /// Brows from height, arch, drop, thickness and density.
 const fn brows(
     height: f32,
@@ -937,7 +943,7 @@ pub const REAL: [CastMember; 9] = [
         top: [0.95, 0.1, 0.02],
         groom: Groom {
             brow_shape: brows(0.95, 0.20, 0.25, 0.85, 0.9),
-            ..BARE
+            ..BARE_MAN
         },
     },
     CastMember {
@@ -967,7 +973,7 @@ pub const REAL: [CastMember; 9] = [
             freckles: 0.8,
             age: 26.0,
             brow_shape: brows(1.05, 0.25, 0.3, 0.65, 0.65),
-            ..BARE
+            ..BARE_MAN
         },
     },
     CastMember {
@@ -1000,7 +1006,7 @@ pub const REAL: [CastMember; 9] = [
         groom: Groom {
             freckles: 0.0,
             brow_shape: brows(1.05, 0.20, 0.3, 0.75, 0.85),
-            ..BARE
+            ..BARE_MAN
         },
     },
     CastMember {
@@ -1036,7 +1042,7 @@ pub const REAL: [CastMember; 9] = [
             freckles: 0.0,
             age: 29.0,
             brow_shape: brows(1.10, 0.12, 0.25, 0.75, 0.75),
-            ..BARE
+            ..BARE_MAN
         },
     },
 ];

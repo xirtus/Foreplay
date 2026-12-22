@@ -132,7 +132,7 @@ impl Default for Relief {
 }
 
 /// Number of [`RELIEF`] controls.
-const RELIEF_COUNT: usize = 47;
+const RELIEF_COUNT: usize = 68;
 
 /// Controls that each push one soft patch of the face or skull: name, centre,
 /// radii and move in centimetres on the mean head's left half (x is mirrored).
@@ -231,10 +231,52 @@ const RELIEF: [(&str, Vec3, Vec3, Vec3); RELIEF_COUNT] = [
     ("lip_corner_full", Vec3::new(2.05, 155.35, 13.2), Vec3::new(0.8, 0.62, 1.3), Vec3::new(0.0, 0.0, 0.24)),
     // Hollow above the inner eye corner vs full.
     ("socket_inner", Vec3::new(1.95, 163.0, 12.0), Vec3::new(0.8, 0.9, 1.5), Vec3::new(0.0, 0.0, -0.3)),
+    // Wider sides of the nose root vs pinched.
+    ("nose_root_side", Vec3::new(0.7, 162.1, 12.9), Vec3::new(0.6, 1.1, 1.2), Vec3::new(0.16, 0.0, 0.08)),
+    // Wider bridge, halfway down vs narrower.
+    ("nose_bridge_side", Vec3::new(0.75, 160.5, 13.9), Vec3::new(0.55, 1.0, 1.1), Vec3::new(0.16, 0.0, 0.06)),
+    // Fuller just above the tip vs a dip that sets the tip off.
+    ("nose_supratip", Vec3::new(0.0, 160.25, 15.0), Vec3::new(0.8, 0.6, 1.1), Vec3::new(0.0, 0.0, 0.2)),
+    // Underside of the tip hangs lower vs lifted.
+    ("nose_tip_low", Vec3::new(0.0, 158.55, 15.1), Vec3::new(0.75, 0.5, 0.9), Vec3::new(0.0, -0.2, 0.06)),
+    // Tip is broad at its lower corners vs drawn to a point.
+    ("nose_tip_corner", Vec3::new(0.62, 158.75, 14.9), Vec3::new(0.45, 0.5, 0.8), Vec3::new(0.12, -0.04, 0.1)),
+    // Nostril wings curve further out vs lie flat.
+    ("nose_wing_out", Vec3::new(1.95, 158.65, 12.8), Vec3::new(0.55, 0.75, 1.1), Vec3::new(0.18, 0.0, 0.0)),
+    // Rim of the nostril wing sits lower vs lifted.
+    ("nose_wing_low", Vec3::new(1.7, 158.2, 13.2), Vec3::new(0.55, 0.5, 1.0), Vec3::new(0.0, -0.18, 0.02)),
+    // Deeper crease where the wing meets the cheek vs smooth.
+    ("nose_wing_crease", Vec3::new(2.25, 158.75, 12.2), Vec3::new(0.45, 0.9, 1.0), Vec3::new(0.0, 0.0, -0.24)),
+    // Nostril opening arches higher vs a level rim.
+    ("nostril_rim", Vec3::new(1.0, 158.35, 14.2), Vec3::new(0.45, 0.45, 0.8), Vec3::new(0.0, 0.18, 0.0)),
+    // Skin between the nostrils stands forward vs back.
+    ("columella", Vec3::new(0.0, 158.05, 14.5), Vec3::new(0.4, 0.5, 0.9), Vec3::new(0.0, -0.05, 0.2)),
+    // The two peaks of the upper lip stand forward vs flat.
+    ("lip_peak", Vec3::new(0.6, 156.35, 14.6), Vec3::new(0.5, 0.4, 1.0), Vec3::new(0.0, 0.0, 0.16)),
+    // The dip between the peaks sits lower vs level.
+    ("lip_dip", Vec3::new(0.0, 156.45, 14.6), Vec3::new(0.4, 0.45, 1.0), Vec3::new(0.0, -0.16, 0.0)),
+    // Fuller body of the upper lip vs flat.
+    ("lip_upper_mid", Vec3::new(0.9, 156.0, 14.3), Vec3::new(0.9, 0.36, 1.0), Vec3::new(0.0, 0.0, 0.18)),
+    // Fuller body of the lower lip vs flat.
+    ("lip_lower_mid", Vec3::new(0.0, 155.05, 14.3), Vec3::new(1.6, 0.42, 1.0), Vec3::new(0.0, 0.0, 0.18)),
+    // Border of the lower lip sits lower vs higher.
+    ("lip_lower_edge", Vec3::new(0.0, 154.75, 14.0), Vec3::new(1.9, 0.45, 1.1), Vec3::new(0.0, -0.18, 0.03)),
+    // Lower lip stays full to the sides vs thinning.
+    ("lip_lower_side", Vec3::new(1.75, 155.0, 13.4), Vec3::new(0.7, 0.45, 1.1), Vec3::new(0.0, -0.1, 0.16)),
+    // Skin just above the upper lip stands forward vs falls in, for a crisp border.
+    ("lip_ledge", Vec3::new(1.2, 156.8, 14.0), Vec3::new(1.0, 0.38, 1.0), Vec3::new(0.0, 0.0, 0.16)),
+    // Skin just below the lower lip vs falling in.
+    ("lip_ledge_low", Vec3::new(0.0, 154.4, 13.8), Vec3::new(1.8, 0.45, 1.1), Vec3::new(0.0, 0.0, 0.26)),
+    // Deeper flank just above the nostril wing vs full.
+    ("nose_flank", Vec3::new(1.12, 160.35, 13.7), Vec3::new(0.5, 0.75, 1.1), Vec3::new(-0.04, 0.0, -0.28)),
+    // Fuller cheek right beside the nostril vs flat.
+    ("cheek_apple", Vec3::new(3.5, 158.9, 12.0), Vec3::new(1.4, 1.15, 2.0), Vec3::new(0.0, 0.0, 0.32)),
+    // Skin beside the upper lip stands forward vs falls in.
+    ("lip_beside", Vec3::new(2.7, 157.0, 13.0), Vec3::new(1.0, 0.9, 1.6), Vec3::new(0.0, 0.0, 0.26)),
 ];
 
 /// Every control's name, for menus and command lines (same order as the fields).
-pub const SCULPT_CONTROLS: [&str; 94] = [
+pub const SCULPT_CONTROLS: [&str; 115] = [
     "nose_length",
     "nose_width",
     "nose_bridge",
@@ -323,6 +365,27 @@ pub const SCULPT_CONTROLS: [&str; 94] = [
     "lip_under",
     "lip_corner_full",
     "socket_inner",
+    "nose_root_side",
+    "nose_bridge_side",
+    "nose_supratip",
+    "nose_tip_low",
+    "nose_tip_corner",
+    "nose_wing_out",
+    "nose_wing_low",
+    "nose_wing_crease",
+    "nostril_rim",
+    "columella",
+    "lip_peak",
+    "lip_dip",
+    "lip_upper_mid",
+    "lip_lower_mid",
+    "lip_lower_edge",
+    "lip_lower_side",
+    "lip_ledge",
+    "lip_ledge_low",
+    "nose_flank",
+    "cheek_apple",
+    "lip_beside",
     "neck_front",
     "ear_height",
     "ear_size",
@@ -446,13 +509,15 @@ impl FaceSculpt {
         let i = (x as usize).min(5);
         let rim = RIM[i] + (RIM[i + 1] - RIM[i]) * (x - i as f32);
         let behind = r - rim;
-        let w = smooth01((angle - 48.0) / 30.0)
+        let w = smooth01((angle - 56.0) / 34.0)
             * smooth01((222.0 - angle) / 70.0)
             * smooth01((behind + 0.02) / 0.22)
             * smooth01((1.5 - behind) / 1.2)
             * smooth01((8.75 - q.x) / 0.35)
             * smooth01(q.x - 4.0);
-        Vec3::new(-0.32, -0.62 * up / r, -0.62 * ahead / r) * w * self.ear_free
+        // Over the top the rim stays level with the head; it frees itself behind.
+        let pull = 0.62 * (1.0 - 0.62 * smooth01((130.0 - angle) / 50.0));
+        Vec3::new(-0.32, -pull * up / r, -pull * ahead / r) * w * self.ear_free
     }
 
     /// Displacement in centimetres for a vertex at mean-mesh point `p` (cm).

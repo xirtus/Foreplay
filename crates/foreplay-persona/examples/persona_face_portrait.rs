@@ -935,7 +935,7 @@ fn main() {
         let key = at(-45.0, 0.61);
         let (kx, ky) = (Vec3::Y.cross(key).normalize(), key.cross(Vec3::Y.cross(key)).normalize());
         let n = 9;
-        let fill = SkinLight { dir: at(60.0, 0.11), colour: Vec3::splat(0.12), soft: 6, shadow: None };
+        let fill = SkinLight { dir: at(60.0, 0.11), colour: Vec3::splat(0.24), soft: 6, shadow: None };
         let rim = SkinLight { dir: at(165.0, 0.55), colour: Vec3::splat(0.3), soft: 3, shadow: None };
         scene.ambient = 0.4;
         lights = (0..n)

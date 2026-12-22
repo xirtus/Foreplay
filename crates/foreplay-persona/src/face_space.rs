@@ -646,11 +646,11 @@ fn regions_for(rest_cm: &[Vec3], eyes: &[EyeOpening; 2]) -> FaceRegions {
         r.lips[i] = lip_weight(p);
         let mut lid: f32 = 0.0;
         for c in &eye_c {
-            let q = Vec3::new((p.x - c.x) / 1.75, (p.y - c.y) / 1.05, 0.0);
+            let q = Vec3::new((p.x - c.x) / 1.75, (p.y - c.y) / 1.3, 0.0);
             lid = lid.max(smoothstep(1.0, 0.6, q.length()) * smoothstep(9.0, 10.5, p.z));
         }
         r.lids[i] = lid;
-        r.nose[i] = (blob(p, Vec3::new(0.0, 158.6, 14.6), Vec3::new(1.3, 2.4, 2.2))
+        r.nose[i] = (blob(p, Vec3::new(0.0, 159.4, 14.4), Vec3::new(1.3, 3.2, 2.6))
             * smoothstep(1.6, 0.6, ax))
         .min(1.0);
         r.cheeks[i] = blob(
@@ -1067,7 +1067,7 @@ impl FaceRig {
                         }
                         out.push(HairStrand {
                             points,
-                            root_width: 0.00012,
+                            root_width: 0.00016,
                             tip_width: 0.000015,
                         });
                     }
@@ -1178,7 +1178,7 @@ impl FaceRig {
                     // rise, the upper ones lie flat, and the tail points down.
                     let body = 0.75 - 0.8 * r.across;
                     // Shaped brows start softer, so the inner end has no spikes.
-                    let head = if shaped.is_some() { 1.05 } else { 1.35 };
+                    let head = if shaped.is_some() { 0.85 } else { 1.35 };
                     let angle = body + (head - body) * (1.0 - smoothstep(0.02, 0.3, t))
                         - 0.55 * smoothstep(0.62, 1.0, t)
                         + 0.35 * jitter;
@@ -1193,7 +1193,7 @@ impl FaceRig {
                     // Short hairs at the inner end and in the tail, so the brow
                     // ends where its shape does.
                     l *= 0.8
-                        * (0.6 + 0.4 * smoothstep(0.0, 0.3, t))
+                        * (0.75 + 0.25 * smoothstep(0.0, 0.3, t))
                         * (1.0 - 0.5 * smoothstep(0.5, 0.95, t));
                 }
                 let mut pts = Vec::with_capacity(5);
@@ -1209,7 +1209,7 @@ impl FaceRig {
                 }
                 out.push(HairStrand {
                     points: pts,
-                    root_width: if is_full { 0.00011 } else { 0.00007 }
+                    root_width: if shaped.is_some() { 0.00014 - 0.00004 * params.sex_spectrum.clamp(0.0, 1.0) } else if is_full { 0.00011 } else { 0.00007 }
                         * (0.9 + 0.3 * params.sex_spectrum),
                     tip_width: 0.00002,
                 });

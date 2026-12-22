@@ -333,7 +333,7 @@ fn skin_height(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
         let w = worley(p / cell, look.seed ^ 0x9071u);
         let rad = 0.18 + 0.16 * w.y + 0.1 * r.nose;
         let pit = smoothstep_r(rad, rad * 0.25, w.x);
-        h -= pit * 0.1 * pore_amt;
+        h -= pit * (0.1 + 0.08 * r.nose) * pore_amt;
         h += smoothstep_r(rad * 1.9, rad, w.x) * (1.0 - pit) * 0.006 * pore_amt;
     }
 
@@ -348,7 +348,11 @@ fn skin_height(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
         let edge = smoothstep_r(0.12, 0.0, a.y - a.x);
         let b = worley2(p / 0.012, look.seed ^ 0x4d4du);
         let fine = smoothstep_r(0.1, 0.0, b.y - b.x);
-        h -= (edge * 0.012 + fine * 0.003) * micro * (1.0 + 0.8 * age);
+        h -= (edge * 0.02 * (1.0 + 0.8 * r.lids) + fine * 0.004) * micro * (1.0 + 0.8 * age);
+        if (r.lids > 0.01) {
+            let c = worley2(p * vec3<f32>(0.8, 1.25, 1.0) / 0.075, look.seed ^ 0x5e5eu);
+            h -= smoothstep_r(0.22, 0.0, c.y - c.x) * 0.04 * r.lids * micro;
+        }
     }
 
     if (r.lips > 0.01) {
@@ -445,12 +449,12 @@ fn skin_cavity(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
     let cell = 0.055 - 0.013 * r.nose;
     let w = worley(p / cell, look.seed ^ 0x9071u);
     let rad = 0.18 + 0.16 * w.y + 0.1 * r.nose;
-    return max(smoothstep_r(rad, rad * 0.25, w.x) * 0.2 * min(amt, 1.5), folds);
+    return max(smoothstep_r(rad, rad * 0.25, w.x) * (0.2 + 0.1 * r.nose) * min(amt, 1.5), folds);
 }
 
 fn skin_roughness(r: Region) -> f32 {
     let t_zone = min(r.forehead * 0.8 + r.nose, 1.0);
-    return 0.5 - 0.13 * t_zone - 0.04 * r.lids - 0.2 * r.lips + 0.05 * r.cheeks;
+    return 0.48 - 0.17 * t_zone - 0.09 * r.nose - 0.17 * r.lids - 0.23 * r.lips + 0.05 * r.cheeks;
 }
 
 fn face_spot(q: vec3<f32>, x: f32, y: f32, rx: f32, ry: f32) -> f32 {
@@ -469,9 +473,9 @@ fn face_colour_map(p: vec3<f32>, seed: u32, bare: f32) -> vec3<f32> {
     let ex = (q.x - 3.35) / 2.35;
     let ey = (q.y - 162.35) / ry;
     var c = face_tint(mix(vec3<f32>(0.56, 0.42, 0.5), vec3<f32>(0.86, 0.76, 0.76), bare), smoothstep_r(1.0, 0.12, ex * ex + ey * ey));
-    c *= face_tint(vec3<f32>(0.78, 0.78, 0.74), face_spot(q, 1.35, 162.9, 0.6, 0.9));
+    c *= face_tint(vec3<f32>(0.5, 0.47, 0.46), face_spot(q, 1.55, 163.2, 0.7, 1.1));
     let patchy = 0.8 + 0.4 * value_noise(p * 1.7, seed ^ 0xc0u);
-    c *= face_tint(vec3<f32>(0.86, 0.55, 0.62), patchy * face_spot(q, 0.0, 161.6, 0.85, 1.5));
+    c *= face_tint(vec3<f32>(0.9, 0.42, 0.44), patchy * face_spot(q, 0.0, 161.1, 0.7, 1.6));
     c *= vec3<f32>(1.0) + vec3<f32>(0.12, 0.04, 0.09) * face_spot(q, 0.0, 159.3, 0.8, 0.7);
     c *= face_tint(vec3<f32>(0.66, 0.5, 0.5), face_spot(q, 1.95, 158.6, 0.3, 0.7));
     c *= face_tint(vec3<f32>(0.6, 0.54, 0.52), face_spot(q, 2.75, 155.42, 0.5, 0.26));
@@ -482,6 +486,12 @@ fn face_colour_map(p: vec3<f32>, seed: u32, bare: f32) -> vec3<f32> {
     c *= face_tint(vec3<f32>(1.0, 0.9, 0.93), blotch * face_spot(q, 0.0, 152.4, 1.6, 0.9));
     let fine = fbm(p * 4.5, 3u, seed ^ 0xf2u);
     return c * (vec3<f32>(1.0) + vec3<f32>(0.07, 0.13, 0.14) * fine);
+}
+
+fn lash_line(x: f32, y: f32) -> f32 {
+    let u = clamp((x - 3.25) / 1.4, -1.0, 1.0);
+    let edge = 162.06 + 0.69 * (1.0 - u * u);
+    return smoothstep_r(edge - 0.1, edge, y) * smoothstep_r(edge + 0.3, edge + 0.1, y);
 }
 
 fn eye_shade_map(p: vec3<f32>) -> vec3<f32> {
@@ -495,9 +505,10 @@ fn eye_shade_map(p: vec3<f32>) -> vec3<f32> {
     let dy = (p.y - 162.7) / 0.9;
     let corner = exp(-(dx * dx + dy * dy));
     return mix(vec3<f32>(1.0), vec3<f32>(0.97, 0.79, 0.83), lid)
-        * mix(vec3<f32>(1.0), vec3<f32>(0.71, 0.58, 0.63), above)
+        * mix(vec3<f32>(1.0), vec3<f32>(0.62, 0.52, 0.59), above)
         * mix(vec3<f32>(1.0), vec3<f32>(0.9, 0.79, 0.81), below)
-        * mix(vec3<f32>(1.0), vec3<f32>(0.72, 0.62, 0.62), corner);
+        * mix(vec3<f32>(1.0), vec3<f32>(0.72, 0.62, 0.62), corner)
+        * mix(vec3<f32>(1.0), vec3<f32>(0.42, 0.3, 0.3), 0.8 * wide * lash_line(x, p.y));
 }
 
 fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
@@ -524,7 +535,7 @@ fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
     }
     {
         let w = worley(p / 1.7, look.seed ^ 0x301eu);
-        if (w.y > 0.93 && r.lips < 0.1 && r.lids < 0.3) {
+        if (w.y > 0.93 && r.lips < 0.1 && r.lids < 0.3 && r.nose < 0.1) {
             mel += smoothstep_r(0.06, 0.025, w.x) * 0.9;
         }
     }
@@ -539,7 +550,8 @@ fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
         c *= mix(vec3<f32>(1.0), eye_shade_map(p), look.eye_shade);
     }
     if (look.flush > 0.0 && r.face > 0.0) {
-        c *= mix(vec3<f32>(1.0), face_colour_map(p, look.seed, look.bare), look.flush * r.face);
+        c *= mix(vec3<f32>(1.0), face_colour_map(p, look.seed, look.bare), look.flush * r.face)
+            * mix(vec3<f32>(1.0), vec3<f32>(1.0, 0.92, 1.0), look.flush * r.face);
     }
     let stubble = r.beard * smoothstep_r(0.55, 1.0, look.sex_spectrum);
     if (stubble > 0.0) {
@@ -618,8 +630,8 @@ fn shade_skin(s: SkinPoint, v: vec3<f32>, lights: Lights) -> vec3<f32> {
         let term = max(max((nl + 0.3) / 1.3, 0.0) - max(nl, 0.0), 0.0) * sw;
         diffuse += l.colour * vec3<f32>(0.12, 0.05, 0.03) * term * select(0.5, 1.0, li == 0u);
         diffuse += l.colour * vec3<f32>(0.45, 0.15, 0.08) * max(-nl, 0.0) * s.thin * sw;
-        let lobe = 0.85 * ggx(s.nd, v, l.dir, s.roughness, 0.028)
-            + 0.15 * ggx(s.nd, v, l.dir, s.roughness * 0.55, 0.028);
+        let lobe = 0.8 * ggx(s.nd, v, l.dir, s.roughness, 0.028)
+            + 0.35 * ggx(s.nd, v, l.dir, s.roughness * 0.55, 0.028);
         spec_col += l.colour * lobe * sn;
     }
     let a = s.ao;

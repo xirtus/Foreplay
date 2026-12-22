@@ -326,7 +326,7 @@ pub fn skin_height(p: Vec3, r: &RegionSample, look: &SkinLook, lm: &FaceLandmark
         let (d, id) = worley(p / cell, look.seed ^ 0x9071);
         let rad = 0.18 + 0.16 * id + 0.1 * r.nose;
         let pit = smoothstep(rad, rad * 0.25, d);
-        h -= pit * 0.1 * pore_amt;
+        h -= pit * (0.1 + 0.08 * r.nose) * pore_amt;
         // Pores sit in a faint raised rim (sebaceous mounds).
         h += smoothstep(rad * 1.9, rad, d) * (1.0 - pit) * 0.006 * pore_amt;
     }
@@ -346,7 +346,12 @@ pub fn skin_height(p: Vec3, r: &RegionSample, look: &SkinLook, lm: &FaceLandmark
         let edge = smoothstep(0.12, 0.0, f2 - f1);
         let (g1, g2) = worley2(p / 0.012, look.seed ^ 0x4d4d);
         let fine = smoothstep(0.1, 0.0, g2 - g1);
-        h -= (edge * 0.012 + fine * 0.003) * micro * (1.0 + 0.8 * age);
+        h -= (edge * 0.02 * (1.0 + 0.8 * r.lids) + fine * 0.004) * micro * (1.0 + 0.8 * age);
+        // Thin lid skin creases into larger, flatter plates.
+        if r.lids > 0.01 {
+            let (c1, c2) = worley2(p * Vec3::new(0.8, 1.25, 1.0) / 0.075, look.seed ^ 0x5e5e);
+            h -= smoothstep(0.22, 0.0, c2 - c1) * 0.04 * r.lids * micro;
+        }
     }
 
     // Lips: vertical lines across the vermilion, slightly wavy.
@@ -492,10 +497,10 @@ pub fn face_colour_map(p: Vec3, seed: u32, bare: f32) -> Vec3 {
     let ry = if q.y > 162.35 { 1.7 } else { 1.55 };
     let e = ((q.x - 3.35) / 2.35).powi(2) + ((q.y - 162.35) / ry).powi(2);
     tint(&mut c, Vec3::new(0.56, 0.42, 0.5).lerp(Vec3::new(0.86, 0.76, 0.76), bare), smoothstep(1.0, 0.12, e));
-    tint(&mut c, Vec3::new(0.78, 0.78, 0.74), spot(1.35, 162.9, 0.6, 0.9));
+    tint(&mut c, Vec3::new(0.5, 0.47, 0.46), spot(1.55, 163.2, 0.7, 1.1));
     // Nose.
     let patchy = 0.8 + 0.4 * value_noise(p * 1.7, seed ^ 0xc0);
-    tint(&mut c, Vec3::new(0.86, 0.55, 0.62), patchy * spot(0.0, 161.6, 0.85, 1.5));
+    tint(&mut c, Vec3::new(0.9, 0.42, 0.44), patchy * spot(0.0, 161.1, 0.7, 1.6));
     c *= Vec3::ONE + Vec3::new(0.12, 0.04, 0.09) * spot(0.0, 159.3, 0.8, 0.7);
     tint(&mut c, Vec3::new(0.66, 0.5, 0.5), spot(1.95, 158.6, 0.3, 0.7));
     // Mouth corners, the hollow under the lip, and the paler ring around them.
@@ -522,9 +527,17 @@ pub fn eye_shade_map(p: Vec3) -> Vec3 {
     let (dx, dy) = ((x - 1.75) / 0.55, (p.y - 162.7) / 0.9);
     let corner = (-(dx * dx + dy * dy)).exp();
     Vec3::ONE.lerp(Vec3::new(0.97, 0.79, 0.83), lid)
-        * Vec3::ONE.lerp(Vec3::new(0.71, 0.58, 0.63), above)
+        * Vec3::ONE.lerp(Vec3::new(0.62, 0.52, 0.59), above)
         * Vec3::ONE.lerp(Vec3::new(0.9, 0.79, 0.81), below)
         * Vec3::ONE.lerp(Vec3::new(0.72, 0.62, 0.62), corner)
+        * Vec3::ONE.lerp(Vec3::new(0.42, 0.3, 0.3), 0.8 * wide * lash_line(x, p.y))
+}
+
+/// Where the upper lashes grow, 0 .. 1: a dark line along the lid's edge.
+fn lash_line(x: f32, y: f32) -> f32 {
+    let u = ((x - 3.25) / 1.4).clamp(-1.0, 1.0);
+    let edge = 162.06 + 0.69 * (1.0 - u * u);
+    smoothstep(edge - 0.1, edge, y) * smoothstep(edge + 0.3, edge + 0.1, y)
 }
 
 /// Linear skin albedo at rest point `p` (cm), from melanin and blood
@@ -572,7 +585,7 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
     // A few moles.
     {
         let (d, id) = worley(p / 1.7, look.seed ^ 0x301e);
-        if id > 0.93 && r.lips < 0.1 && r.lids < 0.3 {
+        if id > 0.93 && r.lips < 0.1 && r.lids < 0.3 && r.nose < 0.1 {
             mel += smoothstep(0.06, 0.025, d) * 0.9;
         }
     }
@@ -587,7 +600,8 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
         c *= Vec3::ONE.lerp(eye_shade_map(p), look.eye_shade);
     }
     if look.flush > 0.0 && r.face > 0.0 {
-        c *= Vec3::ONE.lerp(face_colour_map(p, look.seed, look.bare), look.flush * r.face);
+        c *= Vec3::ONE.lerp(face_colour_map(p, look.seed, look.bare), look.flush * r.face)
+            * Vec3::ONE.lerp(Vec3::new(1.0, 0.92, 1.0), look.flush * r.face);
     }
     // Beard shadow (men), stubble under the skin.
     let stubble = r.beard * smoothstep(0.55, 1.0, look.sex_spectrum);
@@ -621,7 +635,7 @@ pub fn skin_cavity(p: Vec3, r: &RegionSample, look: &SkinLook) -> f32 {
     let cell = 0.055 - 0.013 * r.nose;
     let (d, id) = worley(p / cell, look.seed ^ 0x9071);
     let rad = 0.18 + 0.16 * id + 0.1 * r.nose;
-    (smoothstep(rad, rad * 0.25, d) * 0.2 * amt.min(1.5)).max(folds)
+    (smoothstep(rad, rad * 0.25, d) * (0.2 + 0.1 * r.nose) * amt.min(1.5)).max(folds)
 }
 
 /// Vertical axis of the head atlas projection, z in cm on the MHR mean.
@@ -655,7 +669,7 @@ pub fn head_atlas_uv(p: Vec3) -> Option<[f32; 2]> {
 #[must_use]
 pub fn skin_roughness(r: &RegionSample) -> f32 {
     let t_zone = (r.forehead * 0.8 + r.nose).min(1.0);
-    0.5 - 0.13 * t_zone - 0.04 * r.lids - 0.2 * r.lips + 0.05 * r.cheeks
+    0.48 - 0.17 * t_zone - 0.09 * r.nose - 0.17 * r.lids - 0.23 * r.lips + 0.05 * r.cheeks
 }
 
 /// Iris colour at `rho` (0 pupil edge .. 1 limbus) and angle `theta`.
