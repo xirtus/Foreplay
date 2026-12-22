@@ -124,7 +124,9 @@ fn the_hero_jumps_and_lands_on_his_feet() {
             if f == 60 {
                 (vy, up) = (6.35, true);
             }
-            pos.z += speed * dt;
+            // The avatar picks up speed at 30 m/s^2.
+            let v = speed.min(30.0 * t);
+            pos.z += v * dt;
             if up {
                 vy -= 19.0 * dt;
                 pos.y += vy * dt;
@@ -133,7 +135,7 @@ fn the_hero_jumps_and_lands_on_his_feet() {
                 }
             }
             let mode = if up { AvatarMode::Air } else { AvatarMode::Walk };
-            let a = AnimState { mode, pos, velocity: Vec3::new(0.0, vy, speed), speed, grounded: !up, action: -1.0, ..Default::default() };
+            let a = AnimState { mode, pos, velocity: Vec3::new(0.0, vy, v), speed: v, grounded: !up, action: -1.0, ..Default::default() };
             let (pose, model) = an.evaluate(&sk, &a, &world, t);
             let g = Globals::solve(&sk, &pose);
             let feet = [(rig::L_FOOT, rig::L_TOE), (rig::R_FOOT, rig::R_TOE)].map(|(f, b)| [f, b].map(|j| model.transform_point3(g.pos[j])));

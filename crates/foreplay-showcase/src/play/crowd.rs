@@ -12,12 +12,12 @@
 
 use super::hero::build::Detail;
 use super::hero::Hero;
+use super::people::{GamePerson, TOWN};
 use super::rpg::content::{roster, Place};
 use super::rpg::nav::NavGraph;
 use super::rpg::npc::Places;
 use super::{DynDraw, TexturedDraw};
 use crate::layout::Layout;
-use crate::mesh::{mat, Mesh, Vertex};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_people::{MotionLibrary, Mover, Person, Style};
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
@@ -164,9 +164,13 @@ impl Crowd {
                 // A few ways of walking, shared between people.
                 let styles = [Style::default(), Style::confident(), Style::relaxed()].map(|s| MotionLibrary::own(&s));
                 for i in 0..n {
-                    let Ok(person) = Person::random(seed.wrapping_mul(1_000_003).wrapping_add(i as u64)) else { continue };
-                    let Some(mover) = Mover::new(&styles[i % styles.len()], &person, [0.0; 3], 0.0) else { continue };
-                    if tx.send((i, PersonBody { person, mover, last_t: None })).is_err() {
+                    let body = match TOWN.get(i) {
+                        Some(name) => GamePerson::named(name),
+                        None => Person::random(seed.wrapping_mul(1_000_003).wrapping_add(i as u64)).ok().and_then(GamePerson::new),
+                    };
+                    let Some(body) = body else { continue };
+                    let Some(mover) = Mover::new(&styles[i % styles.len()], &body.person, [0.0; 3], 0.0) else { continue };
+                    if tx.send((i, PersonBody { body, mover, last_t: None })).is_err() {
                         break;
                     }
                 }
@@ -314,9 +318,9 @@ impl Crowd {
                     let mut pose = pb.mover.pose(0.0);
                     pose.root_translation[0] -= a.pos.x;
                     pose.root_translation[2] -= a.pos.z;
-                    let Ok(skin) = pb.person.pose(&pose) else { continue };
-                    let mesh = Arc::new(person_mesh(&pb.person, &skin));
-                    let draws = vec![DynDraw { mesh, model: Mat4::from_translation(a.pos) }];
+                    let Ok(skin) = pb.body.person.pose(&pose) else { continue };
+                    let (skull, turn) = pb.mover.skull();
+                    let draws = pb.body.draws(&skin, skull - Vec3::new(a.pos.x, 0.0, a.pos.z), turn, Mat4::from_translation(a.pos)).to_vec();
                     out.extend(draws.iter().cloned());
                     self.lods[i] = Some(Lod { draws, textured: Vec::new(), at: (a.pos, a.yaw) });
                 } else if let Some(l) = &self.lods[i] {
@@ -351,21 +355,9 @@ impl Crowd {
 }
 
 struct PersonBody {
-    person: Person,
+    body: GamePerson,
     mover: Mover,
     last_t: Option<f32>,
-}
-
-/// Island mesh for a posed person (vertex colours = skin, clothes, hair).
-fn person_mesh(p: &Person, skin: &[[f32; 3]]) -> Mesh {
-    let m = p.mesh(skin);
-    let vertices = (0..m.positions.len())
-        .map(|i| {
-            let c = m.colors[i];
-            Vertex { pos: m.positions[i], normal: m.normals[i], uv: m.uvs[i], color: [c[0], c[1], c[2], 1.0], mat: mat::FABRIC, aux: 0.0, wind: 0.0, ao: 1.0 }
-        })
-        .collect();
-    Mesh { vertices, indices: m.indices }
 }
 
 #[cfg(test)]
@@ -411,8 +403,8 @@ mod tests {
         let (d0, _) = c.draws(eye, &world, 1.0);
         let (d1, _) = c.draws(eye, &world, 1.1);
         assert!(!d0.is_empty() && !d1.is_empty());
+        assert!(d1.iter().filter(|d| d.mesh.vertices.len() > 18_000).count() >= d1.len() / 2);
         for d in &d1 {
-            assert!(d.mesh.vertices.len() > 18_000);
             assert!(d.mesh.vertices.iter().all(|v| v.pos.iter().all(|x| x.is_finite())));
         }
     }

@@ -15,7 +15,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 
 /// The last part of a leg's reach that is eased into.
-const EASE: f32 = 0.03;
+const EASE: f32 = 0.01;
 /// Faster than this (for a 1.75 m body) is a run, m/s.
 const RUN_FROM: f32 = 1.95;
 
@@ -41,6 +41,7 @@ const NAMES: BodyNames<'static> = BodyNames {
         ("ToeBase", "ToeBase", ""),
     ],
     leg: ["UpLeg", "Leg", "Foot", "ToeBase", "Heel"],
+    arm: ["Arm", "ForeArm", "", "Hand"],
     sides: [".L", ".R"],
 };
 

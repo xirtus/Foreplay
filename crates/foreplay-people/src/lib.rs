@@ -47,7 +47,7 @@ pub mod outfit;
 pub mod person;
 
 pub use face::{Expression, FaceMuscles};
-pub use foreplay_anatomy::pose::PoseSpec;
+pub use foreplay_anatomy::pose::{PoseSpec, Side};
 pub use foreplay_motion::own::Style;
 pub use motion::Motion;
 pub use mover::{MotionLibrary, Mover};

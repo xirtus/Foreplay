@@ -56,7 +56,7 @@ impl Default for Style {
         Self {
             walk_speed: 1.35,
             stride_s: 1.06,
-            bounce: 0.019,
+            bounce: 0.023,
             sway: 0.022,
             hip_drop: 4.0,
             hip_turn: 5.0,
@@ -86,7 +86,7 @@ impl Style {
         Self {
             walk_speed: 1.45,
             stride_s: 1.04,
-            bounce: 0.021,
+            bounce: 0.025,
             sway: 0.030,
             hip_drop: 6.0,
             hip_turn: 7.0,
@@ -102,7 +102,7 @@ impl Style {
         Self {
             walk_speed: 0.95,
             stride_s: 1.25,
-            bounce: 0.012,
+            bounce: 0.015,
             sway: 0.030,
             hip_drop: 3.0,
             hip_turn: 3.0,
@@ -637,7 +637,7 @@ pub fn stand(style: &Style) -> Clip {
         let shift = (TAU * t / seconds).sin();
         let root = Vec3::new(
             0.018 * shift,
-            0.960 + 0.002 * breath - 0.004 * shift * shift,
+            0.967 + 0.002 * breath - 0.004 * shift * shift,
             0.0,
         );
         let mut rot = vec![Quat::IDENTITY; sk.len()];
