@@ -2810,15 +2810,11 @@ struct AdvancedGpuParticle {
     state_meta: vec4<u32>,
 };
 
-struct TrailVertex {
-    position_u: vec4<f32>,
-    normal_v: vec4<f32>,
-    color: vec4<f32>,
-};
-
 @group(0) @binding(0) var<uniform> u_pcam: ParticleCam;
 @group(0) @binding(1) var<storage, read> pt_particles: array<AdvancedGpuParticle>;
-@group(0) @binding(2) var<storage, read> pt_ribbons: array<TrailVertex>;
+// Compact draw-only ribbon payload written by cs_build_trail_geometry: position.xyz plus the
+// section colour alpha. The ribbon vertex shader takes rgb from the particle storage.
+@group(0) @binding(2) var<storage, read> pt_ribbons: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> pt_alive: array<u32>;
 @group(0) @binding(4) var<storage, read> pt_trail_alive: array<u32>;
 
@@ -2888,8 +2884,8 @@ fn vs_particle_ribbon_hdr(@builtin(vertex_index) vid: u32) -> VOut {
         return out;
     }
     let tv = pt_ribbons[vertex];
-    out.clip_pos = u_pcam.view_proj * vec4<f32>(tv.position_u.xyz, 1.0);
-    out.color = tv.color;
+    out.clip_pos = u_pcam.view_proj * vec4<f32>(tv.xyz, 1.0);
+    out.color = vec4<f32>(pt_particles[pi].color_size.xyz, tv.w);
     return out;
 }
 
@@ -3456,7 +3452,7 @@ fn ensure_unified_particle_overlay_bindings(
     );
     let runner = gpu.particles_runner.as_ref().expect("particles_runner");
     let pt_p = runner.particle_buffer().expect("pt_p");
-    let pt_ribbon = runner.ribbon_buffer().expect("pt_ribbon");
+    let pt_ribbon = runner.ribbon_draw_buffer().expect("pt_ribbon_draw");
     let pt_alive = runner.alive_index_buffer().expect("pt_alive");
     let pt_trail_alive = runner.trail_index_buffer().expect("pt_trail_alive");
     let pt_gen = gpu.pool.generation_hash(

@@ -400,6 +400,15 @@ pub(super) fn inspect_with_hair(
                 "G5 card shading · card_melanin {m} (persisted GroomCardsReceipt)"
             ));
         }
+        if hair_look.pheomelanin_redness.is_none()
+            && let Some(cards) = document.authored_groom().and_then(|r| r.cards())
+            && let Some(r) = cards.card_redness
+        {
+            hair_look.pheomelanin_redness = Some(r);
+            report.details.push(format!(
+                "G5 card shading · card_redness {r} (persisted GroomCardsReceipt)"
+            ));
+        }
         let nodes = if document.controls().is_empty() {
             None
         } else {

@@ -132,6 +132,9 @@ pub struct GroomCardsReceipt {
     /// Round-68 chosen baked card full width in millimetres (0 = unknown).
     #[serde(default)]
     pub card_width_mm: f32,
+    /// Round-69 persisted authored card redness (pheomelanin) 0..=1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_redness: Option<f32>,
 }
 
 impl GroomCardsReceipt {
@@ -144,6 +147,11 @@ impl GroomCardsReceipt {
         if let Some(m) = self.card_melanin {
             if !m.is_finite() || !(0.0..=1.0).contains(&m) {
                 return Err(groom_error("card_melanin must be finite in 0..=1"));
+            }
+        }
+        if let Some(r) = self.card_redness {
+            if !r.is_finite() || !(0.0..=1.0).contains(&r) {
+                return Err(groom_error("card_redness must be finite in 0..=1"));
             }
         }
         for digest in [Some(self.geometry_sha256.as_str()), self.atlas_sha256.as_deref()] {

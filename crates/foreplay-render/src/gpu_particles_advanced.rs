@@ -2067,7 +2067,13 @@ impl AdvancedParticlesGpuRunner {
         let trail_bgl = create_compute_bgl(
             device,
             "gpu_trail_bgl",
-            &[B::Uniform, B::StorageRo, B::StorageRo, B::StorageRw],
+            &[
+                B::Uniform,
+                B::StorageRo,
+                B::StorageRo,
+                B::StorageRw,
+                B::StorageRw,
+            ],
         );
         let compact_bgl = create_compute_bgl(
             device,
@@ -2278,6 +2284,17 @@ impl AdvancedParticlesGpuRunner {
         self.has_dispatched.then(|| self.pool.buffer("pt_ribbon"))
     }
 
+    /// Direct read-only access to the compact draw-only ribbon payload (`pt_ribbon_draw`):
+    /// one `vec4<f32>` per vertex = position.xyz + the section's colour alpha. The ribbon
+    /// vertex shader takes rgb from the particle; `normal_v` and the per-vertex u coordinate
+    /// are only produced on the explicit readback path.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) fn ribbon_draw_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.has_dispatched
+            .then(|| self.pool.buffer("pt_ribbon_draw"))
+    }
+
     /// Direct read-only access to the GPU simulation counters buffer (`pt_cnt`).
     #[allow(dead_code)]
     #[must_use]
@@ -2324,7 +2341,13 @@ impl AdvancedParticlesGpuRunner {
     #[must_use]
     pub(crate) fn draw_resource_generation(&self) -> u64 {
         self.pool.generation_hash(
-            &["pt_p", "pt_ribbon", "pt_alive", "pt_trail_alive"],
+            &[
+                "pt_p",
+                "pt_ribbon",
+                "pt_ribbon_draw",
+                "pt_alive",
+                "pt_trail_alive",
+            ],
             &[],
             &[],
         )
@@ -2607,6 +2630,9 @@ impl AdvancedParticlesGpuRunner {
             None => (input.particles.len(), input.particles.len()),
         };
         let mut u = input.to_uniforms();
+        // `cascade.y` is unused outside the trail shader: 1 = write the full 48-byte TrailVertex
+        // for the explicit readback/parity path; 0 = drawer-only compact 16-byte payload.
+        u.cascade[1] = u32::from(readback);
         if resident.is_some() {
             // The step range is the active slot count (seed + appends + the child pool). With a
             // legacy single-generation sub-emitter the parent limit is the child-pool offset
@@ -2737,6 +2763,14 @@ impl AdvancedParticlesGpuRunner {
             ribbon_bytes,
             wgpu::BufferUsages::COPY_SRC,
         );
+        // Compact draw-only ribbon payload: one 16-byte vec4 per vertex (position + alpha).
+        // 3x less write traffic than the 48-byte TrailVertex; readback still copies pt_ribbon.
+        self.pool.ensure_storage(
+            device,
+            "pt_ribbon_draw",
+            (ribbon_bytes / 3).max(16),
+            wgpu::BufferUsages::COPY_SRC,
+        );
         // GPU-side alive compaction outputs. These are never written from the CPU: the
         // deterministic block-count -> block-scan -> stable-scatter passes fill the index lists
         // and write both indirect argument blocks on the GPU.
@@ -2781,7 +2815,7 @@ impl AdvancedParticlesGpuRunner {
             device,
             "pt_trail_bg",
             &self.trail_bgl,
-            &["pt_u", "pt_p", "pt_tr", "pt_ribbon"],
+            &["pt_u", "pt_p", "pt_tr", "pt_ribbon", "pt_ribbon_draw"],
         );
         let _ = self.pool.ensure_buffer_bind_group(
             device,
@@ -2968,12 +3002,21 @@ impl AdvancedParticlesGpuRunner {
         self.compaction.compaction_dispatches += 3;
         self.last_particle_count = p_count;
         self.last_sections = sections;
+        // Vertex-major trail geometry: one invocation per (particle, vertex) so consecutive
+        // lanes write consecutive 48-byte vertices (coalesced) instead of one invocation per
+        // particle writing a 1728-byte slice. `cs_build_trail_geometry` derives the same
+        // vertices in the same order; the 2D workgroup split only guards the 65535-workgroup
+        // per-dimension limit for large capacities / many sections.
+        let trail_threads = (active_count as u64) * (sections as u64);
+        let trail_wgs = trail_threads.div_ceil(64).max(1);
+        let trail_wg_x = trail_wgs.min(65_535) as u32;
+        let trail_wg_y = trail_wgs.div_ceil(u64::from(trail_wg_x)) as u32;
         encode_particle_pass(
             enc.encoder_mut(),
             "cs_build_trail_geometry_pass",
             &self.trail_pipe,
             self.pool.bind_group("pt_trail_bg"),
-            [wg_p, 1, 1],
+            [trail_wg_x, trail_wg_y, 1],
             pass_window(10, 11),
         );
         if let Some(q) = queries {
@@ -4495,6 +4538,9 @@ struct TrailVertex {
 @group(0) @binding(1) var<storage, read> particles: array<AdvancedGpuParticle>;
 @group(0) @binding(2) var<storage, read> trail_ring: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> ribbon_verts: array<TrailVertex>;
+// Draw-only compact payload: position.xyz + the section colour alpha (see the ribbon vertex
+// shader). Always written; `ribbon_verts` is only written on the explicit readback path.
+@group(0) @binding(4) var<storage, read_write> ribbon_pos: array<vec4<f32>>;
 
 const FLAG_ALIVE: u32 = 1u;
 const FLAG_EMIT_TRAIL: u32 = 8u;
@@ -4508,22 +4554,35 @@ fn safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn cs_build_trail_geometry(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let pi = gid.x;
-    if pi >= u.counts.x {
-        return;
-    }
-
+fn cs_build_trail_geometry(
+    @builtin(local_invocation_id) lid: vec3<u32>,
+    @builtin(workgroup_id) wid: vec3<u32>,
+) {
     let cap = u.trail_and_sub.x;
     let sections = u.trail_and_sub.y;
-    let verts_per_p = sections * 6u;
-    let base_v = pi * verts_per_p;
+    let total = u.counts.x * sections;
+    // Same workgroup split the host dispatches: ceil(total/64) workgroups, at most 65535 in x.
+    let wg_x = min((total + 63u) / 64u, 65535u);
+    let linear = (wid.y * wg_x + wid.x) * 64u + lid.x;
+    if linear >= total {
+        return;
+    }
+    // Section-major: one invocation per (particle, section). Consecutive lanes are consecutive
+    // sections of the same particle and write six adjacent 16-byte records each, so a workgroup
+    // still covers contiguous output. The section geometry (ring points, tangents, side) is
+    // computed once for its six vertices instead of once per vertex.
+    let pi = linear / sections;
+    let s = linear % sections;
+    let base_v = linear * 6u;
 
     let p = particles[pi];
     if (p.state_meta.x & FLAG_ALIVE) == 0u || (p.state_meta.x & FLAG_EMIT_TRAIL) == 0u {
         let zero_v = TrailVertex(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
-        for (var vi = 0u; vi < verts_per_p; vi = vi + 1u) {
-            ribbon_verts[base_v + vi] = zero_v;
+        for (var k = 0u; k < 6u; k = k + 1u) {
+            ribbon_pos[base_v + k] = vec4<f32>(0.0);
+            if (u.cascade.y == 1u) {
+                ribbon_verts[base_v + k] = zero_v;
+            }
         }
         return;
     }
@@ -4533,35 +4592,43 @@ fn cs_build_trail_geometry(@builtin(global_invocation_id) gid: vec3<u32>) {
     let cam_pos = u.camera_and_damping.xyz;
     let half_w = u.sub_color_and_ribbon.w * 0.5;
 
-    for (var s = 0u; s < sections; s = s + 1u) {
-        let idx0 = (head - s) % cap;
-        let idx1 = (head - s - 1u) % cap;
-        let p0 = trail_ring[base_ring + idx0].xyz;
-        let p1 = trail_ring[base_ring + idx1].xyz;
+    let idx0 = (head - s) % cap;
+    let idx1 = (head - s - 1u) % cap;
+    let p0 = trail_ring[base_ring + idx0].xyz;
+    let p1 = trail_ring[base_ring + idx1].xyz;
 
-        let tang = safe_normalize(p0 - p1, vec3<f32>(0.0, 1.0, 0.0));
-        let to_cam = safe_normalize(cam_pos - p0, vec3<f32>(0.0, 0.0, 1.0));
-        let side = safe_normalize(cross(tang, to_cam), vec3<f32>(1.0, 0.0, 0.0));
-        let norm = safe_normalize(cross(side, tang), vec3<f32>(0.0, 1.0, 0.0));
+    let tang = safe_normalize(p0 - p1, vec3<f32>(0.0, 1.0, 0.0));
+    let to_cam = safe_normalize(cam_pos - p0, vec3<f32>(0.0, 0.0, 1.0));
+    let side = safe_normalize(cross(tang, to_cam), vec3<f32>(1.0, 0.0, 0.0));
+    let norm = safe_normalize(cross(side, tang), vec3<f32>(0.0, 1.0, 0.0));
 
-        let u0 = f32(s) / f32(sections);
-        let u1 = f32(s + 1u) / f32(sections);
-        let w0 = half_w * (1.0 - u0);
-        let w1 = half_w * (1.0 - u1);
+    let u0 = f32(s) / f32(sections);
+    let u1 = f32(s + 1u) / f32(sections);
+    let w0 = half_w * (1.0 - u0);
+    let w1 = half_w * (1.0 - u1);
 
-        let a = p0 - side * w0;
-        let b = p0 + side * w0;
-        let c = p1 + side * w1;
-        let d = p1 - side * w1;
-        let col = vec4<f32>(p.color_size.xyz, 1.0 - u0);
+    let a = p0 - side * w0;
+    let b = p0 + side * w0;
+    let c = p1 + side * w1;
+    let d = p1 - side * w1;
+    let col = vec4<f32>(p.color_size.xyz, 1.0 - u0);
 
-        let off = base_v + s * 6u;
-        ribbon_verts[off] = TrailVertex(vec4<f32>(a, u0), vec4<f32>(norm, 0.0), col);
-        ribbon_verts[off + 1u] = TrailVertex(vec4<f32>(b, u0), vec4<f32>(norm, 1.0), col);
-        ribbon_verts[off + 2u] = TrailVertex(vec4<f32>(c, u1), vec4<f32>(norm, 1.0), col);
-        ribbon_verts[off + 3u] = TrailVertex(vec4<f32>(a, u0), vec4<f32>(norm, 0.0), col);
-        ribbon_verts[off + 4u] = TrailVertex(vec4<f32>(c, u1), vec4<f32>(norm, 1.0), col);
-        ribbon_verts[off + 5u] = TrailVertex(vec4<f32>(d, u1), vec4<f32>(norm, 0.0), col);
+    // Compact draw payload: position.xyz + the section colour alpha (same for all six).
+    ribbon_pos[base_v] = vec4<f32>(a, col.w);
+    ribbon_pos[base_v + 1u] = vec4<f32>(b, col.w);
+    ribbon_pos[base_v + 2u] = vec4<f32>(c, col.w);
+    ribbon_pos[base_v + 3u] = vec4<f32>(a, col.w);
+    ribbon_pos[base_v + 4u] = vec4<f32>(c, col.w);
+    ribbon_pos[base_v + 5u] = vec4<f32>(d, col.w);
+
+    if (u.cascade.y == 1u) {
+        // Explicit readback/parity path only: the full 48-byte TrailVertex.
+        ribbon_verts[base_v] = TrailVertex(vec4<f32>(a, u0), vec4<f32>(norm, 0.0), col);
+        ribbon_verts[base_v + 1u] = TrailVertex(vec4<f32>(b, u0), vec4<f32>(norm, 1.0), col);
+        ribbon_verts[base_v + 2u] = TrailVertex(vec4<f32>(c, u1), vec4<f32>(norm, 1.0), col);
+        ribbon_verts[base_v + 3u] = TrailVertex(vec4<f32>(a, u0), vec4<f32>(norm, 0.0), col);
+        ribbon_verts[base_v + 4u] = TrailVertex(vec4<f32>(c, u1), vec4<f32>(norm, 1.0), col);
+        ribbon_verts[base_v + 5u] = TrailVertex(vec4<f32>(d, u1), vec4<f32>(norm, 0.0), col);
     }
 }
 "#;

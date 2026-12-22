@@ -285,3 +285,31 @@ chroma −10 %). **Not accepted; G5-2 not closed** (bounded stop). Dilation was
 computed by an external Python max-filter and the pre-dilated atlas is loaded
 via the env attach path — the receipt now records the radius/width but Studio
 does not yet re-dilate from that field.
+
+---
+
+## Round 69 — redness + wider cards (final bounded attempt)
+
+**Source-derived colour unavailable:** Studio-authored strand `tint` is
+constant (0.5, 0.5, 0.5) for all 68,005 strands, and the C++ source vertex
+colour mean is uniform (~0.4805 grey) — no authored colour variation to
+derive from. So the colour lever used is a persisted authored look parameter.
+
+**Persisted `card_redness: Option<f32>`** (→ hair_look.pheomelanin_redness
+when CLI has none; log `G5 card shading · card_redness 1.0 (persisted
+GroomCardsReceipt)`); validated 0..=1. Tests 4 passed. Tried: 0.5 → a 7.79
+(lower, default is 0.60), 0.85 → a 8.94/chroma 22.85/spec 7.64, **1.0 →
+a 9.51/chroma 23.79/spec 7.27/L 23.44** at 3 mm. Then widened cards
+(geometry regenerated, r20 strand atlas, redness 1.0):
+- 4.0 mm: mask 29,004, hairline 58/97, spec 6.98, L 22.61, a 9.21, chroma 23.29.
+- **5.0 mm (chosen): mask 30,497, hairline 67/97, spec 6.74, L 21.93, a 8.90,
+  chroma 22.78**; image sha 644707e0… (`studio-cards-strandatlas-50mm-dil20-red10.png`),
+  natural brown, no broad face strips.
+- target: mask 35,459, hairline 63/97, spec 7.58, L 23.42, a 13.81, chroma 23.69.
+
+Chosen receipt: geometry sha f2f5b33f… (5.0 mm), atlas sha 8962f7d0… (strand
+atlas dilated r20), atlas_dilation_radius 20, card_width_mm 5.0, card_melanin
+0.55, card_redness 1.0. Candidate: mask 86 % and hairline EXCEEDS target
+(67/97), chroma ≈ target (22.78); but spec −11 %, L −6 %, and **a* 8.90 vs
+13.81 (64 %)** stays short — redness max 1.0 cannot reach the strand a*.
+Verdict: best card candidate so far; G5-2 not fully matched, so not closed.
