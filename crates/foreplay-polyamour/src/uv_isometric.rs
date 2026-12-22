@@ -106,8 +106,11 @@ pub(crate) fn flatten_isometric(c: &IsoChart, iterations: u32) -> Option<IsoResu
     if let Some(uv) = unfold(c, &rests, &twins, 2e-5 * size) {
         return Some(IsoResult { uv });
     }
+    let mut clock = crate::phase_clock::Phases::start("isometric");
     let mut uv = project(c, &rests).or_else(|| tutte(c, &rests, &twins))?;
+    clock.lap("start map");
     descend(c, &rests, &mut uv, iterations);
+    clock.lap("descend");
     let ok = uv.iter().flatten().all(|x| x.is_finite());
     ok.then_some(IsoResult { uv })
 }
@@ -284,11 +287,10 @@ fn tutte(c: &IsoChart, rests: &[Rest], twins: &[usize]) -> Option<Vec<V2>> {
             return [0.0; 2];
         }
         let mut s = [deg[v] * x[v][0], deg[v] * x[v][1]];
+        // Fixed vertices are 0 in every vector of the solve.
         for &n in &g.nbr[g.start[v]..g.start[v + 1]] {
-            if !fixed[n as usize] {
-                s[0] -= x[n as usize][0];
-                s[1] -= x[n as usize][1];
-            }
+            s[0] -= x[n as usize][0];
+            s[1] -= x[n as usize][1];
         }
         s
     };

@@ -20,11 +20,13 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
+use std::hash::BuildHasherDefault;
 use std::f64::consts::{PI, TAU};
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::bevel::{PairHash, PairMap};
 use crate::uv_quality::{UvQuality, measure};
 use crate::uv_seams::{
     StableEdgeId, UvFlattenOptions, UvFlattenResult, UvSeamError, UvSeamGraph, UvSeamMesh,
@@ -270,6 +272,25 @@ impl Patch {
     }
 }
 
+type Quick = BuildHasherDefault<PairHash>;
+
+/// Neighbours of one edge in a run of common edges, with the missing angle between.
+#[derive(Clone, Copy, Default)]
+struct Links {
+    to: [(usize, f64); 2],
+    len: usize,
+}
+
+impl Links {
+    fn push(&mut self, to: usize, missing: f64) {
+        self.to[self.len] = (to, missing);
+        self.len += 1;
+    }
+    fn of(&self) -> &[(usize, f64)] {
+        &self.to[..self.len]
+    }
+}
+
 #[derive(Default)]
 struct Shared {
     len: f64,
@@ -365,8 +386,8 @@ impl Gluer<'_> {
             tris.iter().copied().collect()
         };
         let all = inside.is_empty();
-        let mut patches: HashMap<u32, Patch> = HashMap::new();
-        let mut shared: HashMap<(u32, u32), Shared> = HashMap::new();
+        let mut patches: HashMap<u32, Patch, Quick> = HashMap::default();
+        let mut shared: PairMap<Shared> = PairMap::default();
         let mut total = 0.0;
         for &t in tris {
             total += topo.tri_area[t];
@@ -534,13 +555,14 @@ impl Gluer<'_> {
         }
         ends.sort_unstable();
         // Links between consecutive edges, with the missing angle there.
-        let mut links: Vec<Vec<(usize, f64)>> = vec![Vec::new(); s.edges.len()];
+        // Each end of an edge is in one run, so an edge has two links at most.
+        let mut links = vec![Links::default(); s.edges.len()];
         for run in ends.chunk_by(|x, y| x.0 == y.0) {
             if let [((x, y), i), (_, j)] = run {
                 let missing = TAU - self.angle[*x] - self.angle[*y];
                 if i != j && missing.abs() <= POINT_LIMIT {
-                    links[*i].push((*j, missing));
-                    links[*j].push((*i, missing));
+                    links[*i].push(*j, missing);
+                    links[*j].push(*i, missing);
                 }
             }
         }
@@ -548,10 +570,10 @@ impl Gluer<'_> {
         let mut best: Option<(Vec<u32>, f64, f64, f64)> = None;
         // Open runs start at an end; what is left are closed loops, which are
         // opened at the edge that is best kept as a seam.
-        let mut starts: Vec<usize> = (0..s.edges.len()).filter(|i| links[*i].len() < 2).collect();
+        let mut starts: Vec<usize> = (0..s.edges.len()).filter(|i| links[*i].of().len() < 2).collect();
         let open = starts.len();
         let mut rest: Vec<usize> = (0..s.edges.len())
-            .filter(|i| links[*i].len() == 2)
+            .filter(|i| links[*i].of().len() == 2)
             .collect();
         rest.sort_by(|x, y| {
             let k = |i: &usize| topo.edges[s.edges[*i] as usize].keep_cut;
@@ -569,7 +591,7 @@ impl Gluer<'_> {
                 run.push(s.edges[at]);
                 len += topo.edges[s.edges[at] as usize].len;
             } else {
-                match links[start].first() {
+                match links[start].of().first() {
                     Some((first, _)) if !seen[*first] => {
                         at = *first;
                         seen[at] = true;
@@ -579,7 +601,7 @@ impl Gluer<'_> {
                     _ => continue,
                 }
             }
-            while let Some((to, missing)) = links[at].iter().find(|l| !seen[l.0]).copied() {
+            while let Some((to, missing)) = links[at].of().iter().find(|l| !seen[l.0]).copied() {
                 seen[to] = true;
                 run.push(s.edges[to]);
                 k += missing;
@@ -693,7 +715,9 @@ pub fn propose_seams(
             }
         }
     }
+    let mut clock = crate::phase_clock::Phases::start("seams");
     let topo = Topology::new(mesh, poly, want, params);
+    clock.lap("topology");
     let corners = 3 * mesh.triangles.len();
     let polys = poly.iter().max().map_or(0, |m| *m as usize + 1);
     let mut gluer = Gluer {
@@ -730,11 +754,15 @@ pub fn propose_seams(
         pins: Vec::new(),
     };
     let mut graph = graph_of(&gluer.glued);
+    clock.lap("glue");
     let mut flat = flatten_seam_graph(mesh, &graph, None, options)?;
+    clock.lap("flatten");
     let mut recut = 0;
     for round in 1..=ROUNDS {
         let mut any = false;
-        for (_, tris, q) in chart_quality(mesh, &flat) {
+        let judged = chart_quality(mesh, &flat);
+        clock.lap("quality");
+        for (_, tris, q) in judged {
             let single = tris.iter().all(|t| poly[*t] == poly[tris[0]]);
             if is_good(&q, params) || (single && (q.flipped == 0 || round < ROUNDS)) {
                 continue;
@@ -756,8 +784,10 @@ pub fn propose_seams(
         if !any {
             break;
         }
+        clock.lap("glue");
         graph = graph_of(&gluer.glued);
         flat = flatten_seam_graph(mesh, &graph, Some(&flat.charts), options)?;
+        clock.lap("flatten");
     }
 
     // A slit whose two sides landed on each other is no seam at all: drop it.
@@ -801,6 +831,7 @@ pub fn propose_seams(
             flat = r;
         }
     }
+    clock.lap("close slits");
     // Start the ids again from zero: they name charts, not rounds.
     let remap: BTreeMap<u32, u32> = flat
         .charts
