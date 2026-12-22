@@ -332,3 +332,14 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 | G4n C-02 readback-free frame path | **Delivered at proof level; content-parity gaps** | `PlayerRuntime::render_offscreen_unified_zero_copy` + GPU-only particle/ribbon overlay onto u_final_hdr; 100k/192×192/24 steps, 29 timed zero-copy frames (3 off+24 on+2 off-again): blocking map batches delta 0, mapped-buffer delta 0, empty hdr/rgba/depth vectors; 6 verification maps (4 bridge readback_rgba8 +2 compaction) all after timed window; alive 100k→47,420, args consistent, 0 allocs, pipelines6/7/12; deterministic off/step1/step24/off-again hashes; off→on 19,612/36,864 px (53.20%) changed. 20/20 proof. BUT zero-copy skips blocking-only stages (SSGI/SSR/SSS/fog/TAA/decals/.gdshader/transparent/grooms/rays overlay), so its HDR differs from BlockingCapture (7f81… vs 65608…). No windowed present/60Hz/GPU timing. [README](continuum-c02-readback-free-v1/README.md) |
 
 **Lead verification:** artifacts present. C-02 verdict remains NOT CLOSED; exact-recipe `particle_step` p95 3.592 ms fails the <2 ms gate; readback-free path exists but is feature-incomplete vs BlockingCapture. C02 dossier v1 still reflects pre-Wave-L snapshot (G3 PARTIAL); do not quote it as current.
+
+---
+
+## Wave M — push C-02 performance and close the evidence gap
+
+| Gap | Work package | Agent scope | Closure condition |
+|---|---|---|---|
+| G4o C-02 particle-step optimization | Optimize the exact 100k/trail8/sections6 native particle_step p95 below 2 ms, preserving outputs/determinism. | gpu_particles_advanced.rs/unified if needed + timing proof/docs | exact-recipe p95<2ms or profiling identifies blocker |
+| G4p Continuum scene node | Persistent scene node/cook-backed producer replaces proof-only attach API for the 100k recipe. | IR/editor/player scene integration + docs | scene-defined effect active in PlayerRuntime path, capture/tests |
+| G3y T-01 closure audit | Re-evaluate all T-01 criteria against Wave K/L evidence, run missing confirmations; list what actually remains. | docs/verifier/script + small checks | verdict per T-01 clause; no claim if window/zero-copy missing |
+| G4q Zero-copy parity | Reduce feature gap between zero-copy and BlockingCapture path so C-02 visible path is production content, or quantify exact differences. | render zero-copy pass + proof/docs | shared content receipt or precise remaining stage list |

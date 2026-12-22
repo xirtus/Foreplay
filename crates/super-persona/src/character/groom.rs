@@ -109,6 +109,15 @@ pub struct GroomCardsReceipt {
     pub atlas_height: u32,
     /// Must be `strand_to_card_baker_derived` (these cards are not source data).
     pub provenance: String,
+    /// Round-66: real guide source ids recovered from the authored pgdraw
+    /// source_id mapping (identity 0..68004 == C++ dump strand index; the
+    /// source guide_flag set is the 715 ids in `guide_source_ids`).
+    #[serde(default)]
+    pub guide_source_ids: Vec<u32>,
+    /// Provenance basis for `guide_source_ids`, e.g.
+    /// `pgdraw_source_id_identity_cpp_guide_flag`.
+    #[serde(default)]
+    pub guide_source_id_basis: String,
 }
 
 impl GroomCardsReceipt {

@@ -111,6 +111,11 @@ pub struct PlayerRuntime {
     /// `unified_scene_input` sets `UnifiedRenderFrameInput.particles = Some(seed_state)` every
     /// frame; the cached unified runner seeds once and then steps its GPU-resident buffers.
     continuum_particles: Option<crate::continuum_producer::ContinuumParticleProducer>,
+    /// Scene-sync provenance for the producer when it came from a persistent
+    /// `ContinuumEffect3D` scene node (`None` for an explicit `attach_continuum_particle_effect`).
+    continuum_scene_binding: Option<crate::continuum_scene::ContinuumSceneBinding>,
+    /// Last failure of `sync_continuum_effect_from_scene` (fail closed: no producer attached).
+    continuum_scene_error: Option<String>,
     /// Persistent owner of a loaded MatSynth trim-sheet material set. When attached with a
     /// selected region and enabled, `unified_scene_input` appends one quad bound to the set's
     /// cached `Arc<ImportedPbrTextures>` (no loader call, hash, decode or rebuild per frame).
@@ -183,6 +188,7 @@ impl PlayerRuntime {
                         foreplay_ir::road::ROAD_CLASS
                             | foreplay_ir::road::ROAD_CROSSING_CLASS
                             | foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS
+                            | foreplay_ir::CONTINUUM_EFFECT_NODE_CLASS
                     )
             })
             .map(|node| node.id)
@@ -308,7 +314,7 @@ impl PlayerRuntime {
             eprintln!("Foreplay RockForge: {diagnostic}");
         }
 
-        Self {
+        let mut runtime = Self {
             scene_tree,
             class_db,
             render_device,
@@ -326,6 +332,8 @@ impl PlayerRuntime {
             live_polyamour_meshes: BTreeMap::new(),
             ray_config: UnifiedRayConfig::default(),
             continuum_particles: None,
+            continuum_scene_binding: None,
+            continuum_scene_error: None,
             trim_mip_tail_materials: None,
             roads,
             rocks,
@@ -338,7 +346,12 @@ impl PlayerRuntime {
             should_exit: false,
             fps_estimate: 60.0,
             last_frame_time: std::time::Instant::now(),
-        }
+        };
+        // Scene sync: a persistent `ContinuumEffect3D` node in the loaded scene is resolved here
+        // (recipe path -> validated producer). This is the only automatic producer source; the
+        // explicit `attach_continuum_particle_effect` API is unchanged and can still override.
+        runtime.sync_continuum_effect_from_scene();
+        runtime
     }
 
     /// Attaches an inline GDScript source string to a specific node by ID.
@@ -745,6 +758,7 @@ impl PlayerRuntime {
                 foreplay_ir::road::ROAD_CLASS
                     | foreplay_ir::road::ROAD_CROSSING_CLASS
                     | foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS
+                    | foreplay_ir::CONTINUUM_EFFECT_NODE_CLASS
             ) {
                 continue;
             }
@@ -817,12 +831,15 @@ impl PlayerRuntime {
         producer: crate::continuum_producer::ContinuumParticleProducer,
     ) {
         self.continuum_particles = Some(producer);
+        // An explicit attach is now the producer's authority, not the scene node.
+        self.continuum_scene_binding = None;
     }
 
     /// Detach and return the persistent Continuum particle producer (`None` if not attached).
     pub fn detach_continuum_particle_effect(
         &mut self,
     ) -> Option<crate::continuum_producer::ContinuumParticleProducer> {
+        self.continuum_scene_binding = None;
         self.continuum_particles.take()
     }
 
@@ -854,6 +871,82 @@ impl PlayerRuntime {
             }
             None => false,
         }
+    }
+
+    /// Resolve the scene's persistent `ContinuumEffect3D` node into the runtime producer.
+    ///
+    /// This is the **scene/cook-data** source of the Continuum effect (the explicit
+    /// [`Self::attach_continuum_particle_effect`] proof API is preserved and still works). It is
+    /// called once at the end of [`Self::new`] using the process current directory as the asset
+    /// root; call [`Self::sync_continuum_effect_from_scene_at`] after replacing
+    /// `scene_tree.active_scene` (scene reload / editor handoff) to re-read the recipe.
+    ///
+    /// The node's `continuum_recipe` property is a `ResourcePath`/path string resolved against
+    /// the asset root (`res://` and relative paths; absolute paths as-is) to a validated
+    /// `foreplay.ir.continuum-recipe/v1` JSON document, or an inline recipe JSON string. Its
+    /// optional `continuum_enabled` (default `true`) and `continuum_render_radius_scale`
+    /// properties are applied to the producer. A malformed or ambiguous scene binding fails
+    /// closed: no producer is attached and the message is available from
+    /// [`Self::continuum_scene_error`].
+    ///
+    /// Returns `true` when a scene-defined producer was installed.
+    pub fn sync_continuum_effect_from_scene(&mut self) -> bool {
+        let asset_root =
+            std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        self.sync_continuum_effect_from_scene_at(&asset_root)
+    }
+
+    /// [`Self::sync_continuum_effect_from_scene`] with an explicit asset root for `res://` and
+    /// relative `continuum_recipe` paths.
+    ///
+    /// Semantics when the scene declares no `ContinuumEffect3D` node: an explicitly attached
+    /// producer is left untouched; a producer that came from an earlier scene sync is dropped
+    /// (the authored effect node was removed). On a resolution error any producer is dropped.
+    pub fn sync_continuum_effect_from_scene_at(&mut self, asset_root: &std::path::Path) -> bool {
+        match crate::continuum_scene::resolve_scene_continuum_effect(
+            &self.scene_tree.active_scene,
+            asset_root,
+        ) {
+            Ok(Some((producer, binding))) => {
+                self.continuum_particles = Some(producer);
+                self.continuum_scene_binding = Some(binding);
+                self.continuum_scene_error = None;
+                true
+            }
+            Ok(None) => {
+                if self.continuum_scene_binding.is_some() {
+                    // The scene-defined node was removed: its producer goes with it.
+                    self.continuum_particles = None;
+                }
+                self.continuum_scene_binding = None;
+                self.continuum_scene_error = None;
+                false
+            }
+            Err(error) => {
+                // Fail closed: a scene that declares a ContinuumEffect3D but cannot resolve it
+                // gets no producer (never silently keep a previous producer, never a fallback).
+                eprintln!("Foreplay continuum scene effect: {error}");
+                self.continuum_particles = None;
+                self.continuum_scene_binding = None;
+                self.continuum_scene_error = Some(error);
+                false
+            }
+        }
+    }
+
+    /// Provenance of the producer when it came from a persistent `ContinuumEffect3D` scene node.
+    ///
+    /// `None` before scene sync resolved a node, after an explicit
+    /// [`Self::attach_continuum_particle_effect`], or after detach.
+    #[must_use]
+    pub fn continuum_scene_binding(&self) -> Option<&crate::continuum_scene::ContinuumSceneBinding> {
+        self.continuum_scene_binding.as_ref()
+    }
+
+    /// The last scene-sync error for the persistent `ContinuumEffect3D` node, if any.
+    #[must_use]
+    pub fn continuum_scene_error(&self) -> Option<&str> {
+        self.continuum_scene_error.as_deref()
     }
 
     /// Attach a validated MatSynth trim-sheet material set to the runtime.
@@ -1130,7 +1223,8 @@ impl PlayerRuntime {
             match node.class_name.as_str() {
                 foreplay_ir::road::ROAD_CLASS
                 | foreplay_ir::road::ROAD_CROSSING_CLASS
-                | foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS => continue,
+                | foreplay_ir::terrain_recipe::TERRAIN_RECIPE_CLASS
+                | foreplay_ir::CONTINUUM_EFFECT_NODE_CLASS => continue,
                 "Camera3D" => continue,
                 "DirectionalLight3D" => {
                     let dir = extract_vec3_prop(node, "direction")

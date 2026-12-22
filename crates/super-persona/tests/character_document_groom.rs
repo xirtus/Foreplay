@@ -586,6 +586,8 @@ fn round62_cards_receipt_and_physics_defaults_survive_reopen() {
         atlas_width: 1024,
         atlas_height: 1024,
         provenance: "strand_to_card_baker_derived".to_string(),
+        guide_source_ids: vec![60025, 60026, 60027],
+        guide_source_id_basis: "pgdraw_source_id_identity_cpp_guide_flag".to_string(),
     };
     let receipt = receipt.with_cards(Some(cards.clone())).unwrap();
     assert_eq!(receipt.cards(), Some(&cards));
@@ -605,6 +607,8 @@ fn round62_cards_receipt_and_physics_defaults_survive_reopen() {
     assert_eq!(reparsed, groom_doc);
     let rc = reparsed.authored_groom().unwrap();
     assert_eq!(rc.cards(), Some(&cards));
+    assert_eq!(rc.cards().unwrap().guide_source_ids, vec![60025, 60026, 60027]);
+    assert_eq!(rc.cards().unwrap().guide_source_id_basis, "pgdraw_source_id_identity_cpp_guide_flag");
     assert_eq!(rc.render_config().physics_damping, 0.25);
     assert_eq!(rc.render_config().physics_collision_radius_m, 0.02);
     assert_eq!(rc.render_config().physics_gravity_scale, 0.5);

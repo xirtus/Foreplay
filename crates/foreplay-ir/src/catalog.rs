@@ -2,6 +2,10 @@
 
 use crate::{
     IrValue,
+    continuum_recipe::{
+        CONTINUUM_EFFECT_ENABLED_PROPERTY, CONTINUUM_EFFECT_NODE_CLASS,
+        CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY,
+    },
     flora_recipe::{FLORA_RECIPE_PROPERTY, FLORA_TREE_CLASS, FloraRecipe},
 };
 use serde::{Deserialize, Serialize};
@@ -255,6 +259,20 @@ fn build_catalog_specs() -> Vec<NodeClassSpec> {
         .with_property(
             FLORA_RECIPE_PROPERTY,
             FloraRecipe::default().to_value().expect("the default Flora recipe is valid"),
+        ),
+
+        NodeClassSpec::new(
+            CONTINUUM_EFFECT_NODE_CLASS,
+            Some("Node3D"),
+            NodeCategory::Node3D,
+            "Persistent Continuum particle effect. The `continuum_recipe` property holds a \
+             ResourcePath to a foreplay.ir.continuum-recipe/v1 document (or the inline recipe JSON); \
+             PlayerRuntime resolves it at scene sync into the runtime's resident producer.",
+        )
+        .with_property(CONTINUUM_EFFECT_ENABLED_PROPERTY, IrValue::Bool(true))
+        .with_property(
+            CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY,
+            IrValue::F64(1.0),
         ),
 
         NodeClassSpec::new("CSGBox3D", Some("Node3D"), NodeCategory::Node3D, "Constructive Solid Geometry box primitive.")

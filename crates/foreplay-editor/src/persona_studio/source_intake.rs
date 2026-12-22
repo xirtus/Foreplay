@@ -2306,6 +2306,16 @@ fn inspect_glb_geometry(
                 dispatch.hero_strand_vertex_tints = None;
                 dispatch.hero_groom = None;
             }
+            if let Ok(v) = std::env::var("FOREPLAY_G5_CARDS_SPEC")
+                && let Ok(v) = v.parse::<f32>()
+            {
+                dispatch.hair_sheen.dual_lobe_gain = v.max(0.0);
+            }
+            if let Ok(v) = std::env::var("FOREPLAY_G5_CARDS_MELANIN")
+                && let Ok(v) = v.parse::<f32>()
+            {
+                dispatch.hair_sheen.melanin = v.clamp(0.0, 1.0);
+            }
             report.details.push(format!(
                 "G5 derived cards attached · {} quads · atlas {}x{} (env FOREPLAY_G5_CARDS_GEOMETRY)",
                 atlas.quads.len(), atlas.atlas_cols, atlas.atlas_rows
@@ -2334,6 +2344,19 @@ fn inspect_glb_geometry(
         }
         if let Some(v) = hair_look.dual_lobe_gain {
             dispatch.hair_sheen.dual_lobe_gain = v.max(0.0);
+        }
+        // Round-66 G5-2: card-only shading env overrides (after H19 so they win).
+        if std::env::var("FOREPLAY_G5_CARDS_GEOMETRY").is_ok() {
+            if let Ok(v) = std::env::var("FOREPLAY_G5_CARDS_SPEC")
+                && let Ok(v) = v.parse::<f32>()
+            {
+                dispatch.hair_sheen.dual_lobe_gain = v.max(0.0);
+            }
+            if let Ok(v) = std::env::var("FOREPLAY_G5_CARDS_MELANIN")
+                && let Ok(v) = v.parse::<f32>()
+            {
+                dispatch.hair_sheen.melanin = v.clamp(0.0, 1.0);
+            }
         }
         dispatch.hair_dual_scatter_scale = hair_look
             .dual_scatter_scale

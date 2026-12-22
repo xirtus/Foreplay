@@ -10,8 +10,9 @@
 //! [`ContinuumRecipe::waterfall`], and [`ContinuumRecipe::pollen`]). They are
 //! authoring examples, not measured runtime claims.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::{IrNode, IrValue, NodeId};
 use serde::{Deserialize, Serialize};
 
 /// Version of the serialized Continuum recipe document.
@@ -1069,9 +1070,235 @@ fn check_vec3(
     Ok(())
 }
 
+// ---------------------------------------------------------------------------------------------
+// Persistent scene-node binding: an `IrScene` node that carries a Continuum recipe asset
+// ---------------------------------------------------------------------------------------------
+
+/// Node class of a persistent, scene-authored Continuum effect.
+///
+/// Mirrors the `FloraTree3D` + `flora_recipe` idiom: one ordinary `IrNode` carries the
+/// authored recipe reference in its properties, so it survives `.fscn` save/load, editor edits
+/// through [`crate::EditorCommand`], and `PlayerRuntime` scene sync without any side-channel.
+pub const CONTINUUM_EFFECT_NODE_CLASS: &str = "ContinuumEffect3D";
+/// Node property holding the recipe source.
+///
+/// Use [`IrValue::ResourcePath`] for an asset reference (`res://` project-root-relative or an
+/// absolute filesystem path) to a `foreplay.ir.continuum-recipe/v1` JSON document, or
+/// [`IrValue::String`] for the inline recipe JSON document (the `FloraRecipe` idiom).
+/// A plain `IrValue::String` whose first non-whitespace byte is not `{` is treated as a path too.
+pub const CONTINUUM_EFFECT_RECIPE_PROPERTY: &str = "continuum_recipe";
+/// Optional `IrValue::Bool`: load the scene-defined effect enabled. Defaults to `true`.
+pub const CONTINUUM_EFFECT_ENABLED_PROPERTY: &str = "continuum_enabled";
+/// Optional `IrValue::F64`: renderer-only billboard radius multiplier, finite and positive.
+///
+/// This is the same visual knob as `AdvancedParticleSimInput::with_render_radius_scale`; it is
+/// **not** an IR recipe field and never changes the recipe digest or the particle seed.
+pub const CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY: &str = "continuum_render_radius_scale";
+/// Default of [`CONTINUUM_EFFECT_ENABLED_PROPERTY`] when the property is absent.
+pub const CONTINUUM_EFFECT_DEFAULT_ENABLED: bool = true;
+
+/// Where a `ContinuumEffect3D` node's recipe comes from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ContinuumEffectRecipeSource {
+    /// Project-root-relative (`res://...`), cwd-relative or absolute path to a recipe document.
+    Path(String),
+    /// Inline `foreplay.ir.continuum-recipe/v1` JSON document.
+    Document(String),
+}
+
+impl ContinuumEffectRecipeSource {
+    /// The authored reference exactly as stored (path text, or the inline document itself).
+    #[must_use]
+    pub fn authored(&self) -> &str {
+        match self {
+            Self::Path(path) => path,
+            Self::Document(document) => document,
+        }
+    }
+}
+
+/// Decoded `ContinuumEffect3D` node properties: the persistent, authored effect binding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContinuumEffectNode {
+    pub recipe: ContinuumEffectRecipeSource,
+    /// Whether the runtime loads the scene-defined producer enabled (default `true`).
+    pub enabled: bool,
+    /// Optional renderer-only billboard radius multiplier (default `None` = producer default 1.0).
+    pub render_radius_scale: Option<f32>,
+}
+
+impl ContinuumEffectNode {
+    /// Decode the binding from an `IrNode`.
+    ///
+    /// Returns `Ok(None)` for any other class (unless it wrongly carries the recipe property),
+    /// and an `Err` for an effect node without a usable recipe, a non-bool `enabled` or a
+    /// non-positive/non-finite radius scale. An inline document is parsed and validated here so
+    /// a malformed inline recipe cannot reach a runtime producer.
+    pub fn from_node(node: &IrNode) -> Result<Option<Self>, String> {
+        let recipe_value = node.properties.get(CONTINUUM_EFFECT_RECIPE_PROPERTY);
+        if node.class_name != CONTINUUM_EFFECT_NODE_CLASS {
+            if recipe_value.is_some() {
+                return Err(format!(
+                    "Continuum recipes are attached to {CONTINUUM_EFFECT_NODE_CLASS} nodes; \
+                     `{}` is a {}",
+                    node.name, node.class_name
+                ));
+            }
+            return Ok(None);
+        }
+        let Some(value) = recipe_value else {
+            return Err(format!(
+                "{CONTINUUM_EFFECT_NODE_CLASS} `{}` has no `{CONTINUUM_EFFECT_RECIPE_PROPERTY}` \
+                 property (a recipe resource path or inline recipe JSON)",
+                node.name
+            ));
+        };
+        let recipe = match value {
+            IrValue::ResourcePath(path) => {
+                let trimmed = path.trim();
+                if trimmed.is_empty() {
+                    return Err(format!(
+                        "{CONTINUUM_EFFECT_NODE_CLASS} `{}`: empty `{CONTINUUM_EFFECT_RECIPE_PROPERTY}` \
+                         resource path",
+                        node.name
+                    ));
+                }
+                ContinuumEffectRecipeSource::Path(trimmed.to_string())
+            }
+            IrValue::String(text) if text.trim_start().starts_with('{') => {
+                // The inline document must be a valid continuum recipe before it is admitted to
+                // the scene; the runtime then re-validates on load too.
+                ContinuumRecipe::from_json(text).map_err(|error| {
+                    format!(
+                        "{CONTINUUM_EFFECT_NODE_CLASS} `{}` inline `{CONTINUUM_EFFECT_RECIPE_PROPERTY}`: \
+                         {error}",
+                        node.name
+                    )
+                })?;
+                ContinuumEffectRecipeSource::Document(text.clone())
+            }
+            IrValue::String(path) => {
+                let trimmed = path.trim();
+                if trimmed.is_empty() {
+                    return Err(format!(
+                        "{CONTINUUM_EFFECT_NODE_CLASS} `{}`: empty `{CONTINUUM_EFFECT_RECIPE_PROPERTY}` \
+                         path",
+                        node.name
+                    ));
+                }
+                ContinuumEffectRecipeSource::Path(trimmed.to_string())
+            }
+            other => {
+                return Err(format!(
+                    "{CONTINUUM_EFFECT_NODE_CLASS} `{}`: `{CONTINUUM_EFFECT_RECIPE_PROPERTY}` must be \
+                     a ResourcePath or a recipe JSON String, got {other:?}",
+                    node.name
+                ));
+            }
+        };
+        let enabled = match node.properties.get(CONTINUUM_EFFECT_ENABLED_PROPERTY) {
+            None => CONTINUUM_EFFECT_DEFAULT_ENABLED,
+            Some(IrValue::Bool(enabled)) => *enabled,
+            Some(other) => {
+                return Err(format!(
+                    "{CONTINUUM_EFFECT_NODE_CLASS} `{}`: `{CONTINUUM_EFFECT_ENABLED_PROPERTY}` must be \
+                     a Bool, got {other:?}",
+                    node.name
+                ));
+            }
+        };
+        let render_radius_scale =
+            match node.properties.get(CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY) {
+                None => None,
+                Some(IrValue::F64(scale)) => {
+                    Some(validated_radius_scale(*scale as f32, &node.name)?)
+                }
+                Some(IrValue::I64(scale)) => {
+                    Some(validated_radius_scale(*scale as f32, &node.name)?)
+                }
+                Some(other) => {
+                    return Err(format!(
+                        "{CONTINUUM_EFFECT_NODE_CLASS} `{}`: \
+                         `{CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY}` must be a finite positive \
+                         number, got {other:?}",
+                        node.name
+                    ));
+                }
+            };
+        Ok(Some(Self {
+            recipe,
+            enabled,
+            render_radius_scale,
+        }))
+    }
+
+    /// Build the binding that embeds a recipe document inline (the `FloraRecipe` idiom).
+    pub fn from_inline_recipe(recipe: &ContinuumRecipe) -> Result<Self, ContinuumRecipeError> {
+        Ok(Self {
+            recipe: ContinuumEffectRecipeSource::Document(recipe.to_json()?),
+            enabled: CONTINUUM_EFFECT_DEFAULT_ENABLED,
+            render_radius_scale: None,
+        })
+    }
+
+    /// Build the persistent `IrNode` for this binding.
+    #[must_use]
+    pub fn to_ir_node(&self, id: NodeId, name: impl Into<String>) -> IrNode {
+        let mut properties = BTreeMap::new();
+        properties.insert(
+            CONTINUUM_EFFECT_RECIPE_PROPERTY.to_string(),
+            match &self.recipe {
+                ContinuumEffectRecipeSource::Path(path) => IrValue::ResourcePath(path.clone()),
+                ContinuumEffectRecipeSource::Document(document) => {
+                    IrValue::String(document.clone())
+                }
+            },
+        );
+        properties.insert(
+            CONTINUUM_EFFECT_ENABLED_PROPERTY.to_string(),
+            IrValue::Bool(self.enabled),
+        );
+        if let Some(scale) = self.render_radius_scale {
+            properties.insert(
+                CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY.to_string(),
+                IrValue::F64(f64::from(scale)),
+            );
+        }
+        IrNode {
+            id,
+            name: name.into(),
+            class_name: CONTINUUM_EFFECT_NODE_CLASS.to_string(),
+            parent: None,
+            instance_scene: None,
+            properties,
+            groups: Vec::new(),
+        }
+    }
+
+    /// The reversible editor command that inserts this node (the same `EditorCommand::InsertNode`
+    /// path every editor/harness scene mutation uses). Its inverse is `RemoveNode`.
+    #[must_use]
+    pub fn insert_command(&self, id: NodeId, name: impl Into<String>) -> crate::EditorCommand {
+        crate::EditorCommand::InsertNode {
+            node: self.to_ir_node(id, name),
+        }
+    }
+}
+
+fn validated_radius_scale(scale: f32, node_name: &str) -> Result<f32, String> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err(format!(
+            "{CONTINUUM_EFFECT_NODE_CLASS} `{node_name}`: \
+             `{CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY}` must be finite and positive, got {scale}"
+        ));
+    }
+    Ok(scale)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::IrScene;
 
     const PROOF_AUTHORED_EFFECT: &str =
         include_str!("../../../docs/design/continuum-persistent-runtime-v1/authored_effect.json");
@@ -1413,5 +1640,122 @@ mod tests {
         let capabilities = canonical_capabilities(false);
         assert!(!capabilities.contains(&ContinuumCapability::TrailRibbonMeshesV1));
         assert!(capabilities.contains(&ContinuumCapability::ResidentParticlesV1));
+    }
+
+    #[test]
+    fn continuum_effect_node_is_a_persistent_editor_command_scene_property() {
+        use crate::EditorCommand;
+
+        let id = NodeId::new(7, 1).unwrap();
+        let binding = ContinuumEffectNode {
+            recipe: ContinuumEffectRecipeSource::Path(
+                "res://docs/design/continuum-100k-runtime-v1/\
+                 continuum.ember_shell.runtime_100k.v1.json"
+                    .into(),
+            ),
+            enabled: false,
+            render_radius_scale: Some(0.16),
+        };
+        let mut scene = IrScene::new("ContinuumSceneNode");
+        let insert = binding.insert_command(id, "EmberShell");
+        assert!(matches!(insert, EditorCommand::InsertNode { .. }));
+        insert.apply(&mut scene).unwrap();
+
+        let node = &scene.nodes[&id];
+        assert_eq!(node.class_name, CONTINUUM_EFFECT_NODE_CLASS);
+        assert_eq!(
+            node.properties.get(CONTINUUM_EFFECT_RECIPE_PROPERTY),
+            Some(&IrValue::ResourcePath(
+                "res://docs/design/continuum-100k-runtime-v1/\
+                 continuum.ember_shell.runtime_100k.v1.json"
+                    .into()
+            ))
+        );
+        assert_eq!(
+            node.properties.get(CONTINUUM_EFFECT_ENABLED_PROPERTY),
+            Some(&IrValue::Bool(false))
+        );
+        assert_eq!(
+            node.properties.get(CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY),
+            Some(&IrValue::F64(0.16))
+        );
+
+        // The whole binding survives `.fscn` text round-trip; nothing is side-channel state.
+        let text = scene.to_fscn_string();
+        assert!(text.contains("type=\"ContinuumEffect3D\""));
+        assert!(text.contains("continuum_recipe = ResourcePath(\"res://docs/design/"));
+        let loaded = IrScene::from_fscn_str(&text).unwrap();
+        assert_eq!(
+            ContinuumEffectNode::from_node(&loaded.nodes[&id]).unwrap(),
+            Some(binding.clone())
+        );
+
+        // Reversible through the shared command bus.
+        insert.inverse().apply(&mut scene).unwrap();
+        assert!(!scene.nodes.contains_key(&id));
+    }
+
+    #[test]
+    fn continuum_effect_node_accepts_inline_recipe_and_rejects_bad_properties() {
+        let id = NodeId::new(1, 1).unwrap();
+        let recipe = ContinuumRecipe::ember();
+        let inline = ContinuumEffectNode::from_inline_recipe(&recipe).unwrap();
+        let node = inline.to_ir_node(id, "InlineEmber");
+        let parsed = ContinuumEffectNode::from_node(&node).unwrap().unwrap();
+        assert_eq!(parsed.recipe, ContinuumEffectRecipeSource::Document(recipe.to_json().unwrap()));
+        assert!(parsed.enabled, "a scene effect node is enabled by default");
+        assert_eq!(parsed.render_radius_scale, None);
+        let scene = IrScene {
+            name: "Inline".into(),
+            nodes: BTreeMap::from([(id, node.clone())]),
+            ..IrScene::default()
+        };
+        let loaded = IrScene::from_fscn_str(&scene.to_fscn_string()).unwrap();
+        assert_eq!(
+            ContinuumEffectNode::from_node(&loaded.nodes[&id]).unwrap(),
+            Some(parsed)
+        );
+
+        // A missing recipe or a misplaced recipe property is an error, not a silent skip.
+        let mut missing = node.clone();
+        missing.properties.remove(CONTINUUM_EFFECT_RECIPE_PROPERTY);
+        assert!(ContinuumEffectNode::from_node(&missing).unwrap_err().contains("continuum_recipe"));
+
+        let mut misplaced = node.clone();
+        misplaced.class_name = "Node3D".into();
+        assert!(
+            ContinuumEffectNode::from_node(&misplaced)
+                .unwrap_err()
+                .contains("ContinuumEffect3D")
+        );
+        let mut plain = node.clone();
+        plain.class_name = "Node3D".into();
+        plain.properties.remove(CONTINUUM_EFFECT_RECIPE_PROPERTY);
+        assert_eq!(ContinuumEffectNode::from_node(&plain).unwrap(), None);
+
+        let mut bad_enabled = node.clone();
+        bad_enabled
+            .properties
+            .insert(CONTINUUM_EFFECT_ENABLED_PROPERTY.into(), IrValue::F64(1.0));
+        assert!(ContinuumEffectNode::from_node(&bad_enabled).is_err());
+
+        for bad_scale in [0.0_f64, -0.16, f64::NAN] {
+            let mut bad_radius = node.clone();
+            bad_radius.properties.insert(
+                CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY.into(),
+                IrValue::F64(bad_scale),
+            );
+            assert!(
+                ContinuumEffectNode::from_node(&bad_radius).is_err(),
+                "scale {bad_scale} must be rejected"
+            );
+        }
+
+        let mut bad_doc = node;
+        bad_doc.properties.insert(
+            CONTINUUM_EFFECT_RECIPE_PROPERTY.into(),
+            IrValue::String("{\"format_version\": 999}".into()),
+        );
+        assert!(ContinuumEffectNode::from_node(&bad_doc).is_err());
     }
 }

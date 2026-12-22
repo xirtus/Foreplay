@@ -6,6 +6,7 @@ pub mod character_motion;
 #[cfg(target_os = "macos")]
 pub mod continuum_metal_timing;
 pub mod continuum_producer;
+pub mod continuum_scene;
 pub mod debug_ipc;
 pub mod embedded_pack;
 pub mod fernbank_brand;

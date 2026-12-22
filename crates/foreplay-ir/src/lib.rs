@@ -33,10 +33,13 @@ pub use catalog::{
 pub use continuum_recipe::{
     AUTHORED_EFFECT_SCHEMA, CONTINUUM_CANONICAL_SOURCE_REVISION, CONTINUUM_PROOF_SOURCE_REVISION,
     CONTINUUM_RECIPE_FORMAT_VERSION, CONTINUUM_RECIPE_KIND, CONTINUUM_RECIPE_SCHEMA,
-    ContinuumBudget, ContinuumBudgetTier, ContinuumCapability, ContinuumEmitterConfigValues,
-    ContinuumEmitterRecipe, ContinuumEmitterShape, ContinuumFallback, ContinuumForces,
-    ContinuumLengthUnit, ContinuumRecipe, ContinuumRecipeError, ContinuumRibbonRecipe,
-    ContinuumTimeUnit, ContinuumUnits,
+    CONTINUUM_EFFECT_DEFAULT_ENABLED, CONTINUUM_EFFECT_ENABLED_PROPERTY,
+    CONTINUUM_EFFECT_NODE_CLASS, CONTINUUM_EFFECT_RECIPE_PROPERTY,
+    CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY, ContinuumBudget, ContinuumBudgetTier,
+    ContinuumCapability, ContinuumEffectNode, ContinuumEffectRecipeSource,
+    ContinuumEmitterConfigValues, ContinuumEmitterRecipe, ContinuumEmitterShape, ContinuumFallback,
+    ContinuumForces, ContinuumLengthUnit, ContinuumRecipe, ContinuumRecipeError,
+    ContinuumRibbonRecipe, ContinuumTimeUnit, ContinuumUnits,
 };
 pub use curves_noise::{
     CellularDistanceFunction, CellularReturnType, Curve, Curve2D, Curve2DSample, Curve3D,

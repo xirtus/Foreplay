@@ -1917,6 +1917,12 @@ pub struct ParticleGpuStepTimings {
     pub sub_emitter_ms: f64,
     /// `cs_reset_draw_args` + `cs_compact_alive`.
     pub alive_compaction_ms: f64,
+    /// Sub-pass breakdown of `alive_compaction_ms`: `cs_compact_block_counts_pass`.
+    pub compaction_block_counts_ms: f64,
+    /// Sub-pass breakdown of `alive_compaction_ms`: `cs_compact_scan_blocks_pass`.
+    pub compaction_scan_ms: f64,
+    /// Sub-pass breakdown of `alive_compaction_ms`: `cs_compact_scatter_pass`.
+    pub compaction_scatter_ms: f64,
     pub trail_geometry_ms: f64,
     /// Sum of all four compute stages.
     pub total_ms: f64,
@@ -3043,6 +3049,9 @@ impl AdvancedParticlesGpuRunner {
                         particle_step_ms: span_ms(ticks[0], ticks[1]),
                         sub_emitter_ms: span_ms(ticks[2], ticks[3]),
                         alive_compaction_ms: span_ms(ticks[4], ticks[9]),
+                        compaction_block_counts_ms: span_ms(ticks[4], ticks[5]),
+                        compaction_scan_ms: span_ms(ticks[6], ticks[7]),
+                        compaction_scatter_ms: span_ms(ticks[8], ticks[9]),
                         trail_geometry_ms: span_ms(ticks[10], ticks[11]),
                         total_ms: span_ms(ticks[0], ticks[11]),
                     })

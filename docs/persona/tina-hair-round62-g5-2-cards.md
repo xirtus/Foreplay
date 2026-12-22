@@ -181,3 +181,36 @@ fixed). Coverage is 72 % of strand mask and hairline 40/97 (still short).
 Spec ratio 48 and dark L* 12.1 remain far from the strand target →
 **card quality still NO-GO**; guide mapping itself is solved. (doc receipt
 points at the last geometry sha e11a5c37… = studio-seat real guides 2 mm.)
+
+---
+
+## Round 66 — guide ids persisted + one card shading repair (candidate)
+
+**Guide ids persisted (real metadata).** `GroomCardsReceipt` gained
+`guide_source_ids: Vec<u32>` (the 715 real ids, first 60025…) and
+`guide_source_id_basis = "pgdraw_source_id_identity_cpp_guide_flag"`.
+Bake receipts include them; `Tina.g5-cards.persona.json` contains them along
+with the 2 mm Studio-real-guide geometry (sha e11a5c37…). Test
+`cargo test -p super-persona --test character_document_groom` → 4 passed
+(round62 test now also round-trips `guide_source_ids` + basis). Reopen prints
+guide ids OK.
+
+**Shading attempt.** GPU binary unchanged geometry: Studio seat, real 715
+guides, 2 mm width (mask 25,607, hairline 40/97). Tried lowering the card
+specular (`hair_sheen.dual_lobe_gain` env `FOREPLAY_G5_CARDS_SPEC`, needs to be
+applied after H19 look override): spec 0 → spec ratio **100.7**, L* 10.3
+(worse — the metric is p95/p50 luminance contrast, specular gain was not the
+cause of the 48). Then lightened melanin via env (`FOREPLAY_G5_CARDS_MELANIN`):
+- melanin 0.40 → spec 4.42, L* 28.78, chroma 22.0, a* 6.22.
+- **melanin 0.55 → spec 7.636 (strand 7.583), L* 23.418 (23.42), chroma 21.14
+  (23.69), a* 7.61 (13.81), mask 25,591 (35,459), hairline 40/97 (63/97)**.
+  Image sha 442245099… (`studio-cards-realguides-2mm-mel055.png`): natural brown
+  hairline, thin wisps only, no broad black face strips → a **G5-2 candidate
+  look**, not a pass: mask 72 %/hairline 40 of strand target, a* (redness) is
+  about half, and the melanin 0.55 is a tuned env override (not persisted, not
+  strand-derived colour).
+This was not the requested strand-derived alpha/color atlas — only a tuned
+melanin override on the procedural atlas. A strand-derived atlas is still
+unbuilt. (During this round `cargo` started failing in foreplay-ir from a
+concurrent edit: `validated_radius_scale` E0308; used the already-built
+editor and metrics binaries directly.)

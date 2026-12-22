@@ -132,6 +132,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "source_vertices": local,
         "baker": "foreplay_persona::StrandToCardBaker::bake_cards(strands, stride_guide_clusters, 4, 4)",
         "note": "derived cards from full source strands; NOT source card geometry",
+        "guide_source_ids": guide_indices.iter().map(|&i| i as u32).collect::<Vec<u32>>(),
+        "guide_source_id_basis": "pgdraw_source_id_identity_cpp_guide_flag",
         "width_rule": "per-lock full width = clamp(0.25 * mean follower-root spread, 0.2mm, 2mm); quads narrowed about centreline"
     });
     fs::write(root.join(OUT).join("studio-seat-cards-receipt.json"), serde_json::to_vec_pretty(&receipt)?)?;
