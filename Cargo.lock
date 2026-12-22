@@ -2350,6 +2350,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-soil"
+version = "1.1.0"
+dependencies = [
+ "bytemuck",
+ "foreplay-lattice",
+ "foreplay-wetness",
+ "image",
+ "libm",
+ "naga",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-terrain"
 version = "1.1.0"
 dependencies = [
