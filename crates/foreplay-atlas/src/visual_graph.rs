@@ -1836,6 +1836,13 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::Remesh { .. } => "Remesh",
         SopOp::SdfMorph { .. } => "SdfMorph",
         SopOp::ConvertVdbAdaptive { .. } => "ConvertVdbAdaptive",
+        SopOp::Resample(_) => "Resample",
+        SopOp::Sweep(_) => "Sweep",
+        SopOp::Loft(_) => "Loft",
+        SopOp::LoopCut(_) => "LoopCut",
+        SopOp::Knife(_) => "Knife",
+        SopOp::SurfaceWalk(_) => "SurfaceWalk",
+        SopOp::CurveAnimate(_) => "CurveAnimate",
     }
 }
 
