@@ -52,6 +52,117 @@ struct TakeMorph {
     deltas: Vec<(usize, Vec3)>,
 }
 
+/// How far the lids rest toward a blink (0 open, 1 shut). A relaxed upper lid
+/// covers the top 1 to 2 mm of the iris. `FOREPLAY_PERSONA_LID_REST` overrides.
+fn lid_rest() -> f32 {
+    std::env::var("FOREPLAY_PERSONA_LID_REST")
+        .ok()
+        .and_then(|value| value.parse::<f32>().ok())
+        .filter(|value| value.is_finite())
+        .map_or(LID_REST, |value| value.clamp(0.0, 1.0))
+}
+
+const LID_REST: f32 = 0.16;
+/// Rest of the jaw shape: closes the 0.4 mm gap between Tina's resting lips.
+const JAW_REST: f32 = -0.02;
+/// Wet pink flesh of the lid margin and the inner corner.
+const LID_FLESH: [f32; 3] = [0.46, 0.15, 0.13];
+/// The tear line and corner cartilage lie in the skin's own surface; this far
+/// behind it they only show where the skin is open.
+const STRIP_DEPTH_M: f32 = 0.0008;
+/// Skin this close to the tear line is margin; it is skin again at the outer
+/// distance.
+const MARGIN_INNER_M: f32 = 0.0004;
+const MARGIN_OUTER_M: f32 = 0.0018;
+
+/// Pink the head skin along the tear line and in the inner eye corner. The
+/// head texture is plain skin colour there, so the corner read as a hole
+/// patched with cheek.
+fn wet_lid_margins(parts: &mut [Part]) {
+    let edge: Vec<Vec3> = parts
+        .iter()
+        .filter(|part| part.eye_edge)
+        .flat_map(|part| part.draw.item.vertices.iter())
+        .map(|vertex| Vec3::from_array(vertex.position))
+        .collect();
+    let Some(&first) = edge.first() else { return };
+    let (min, max) = edge.iter().fold((first, first), |(min, max), &p| (min.min(p), max.max(p)));
+    let reach = Vec3::splat(MARGIN_OUTER_M);
+    for part in parts.iter_mut().filter(|part| part.authored_scalp) {
+        for vertex in &mut part.draw.item.vertices {
+            let point = Vec3::from_array(vertex.position);
+            if point.cmplt(min - reach).any() || point.cmpgt(max + reach).any() {
+                continue;
+            }
+            let near = edge.iter().map(|p| p.distance(point)).fold(f32::INFINITY, f32::min);
+            let t = ((MARGIN_OUTER_M - near) / (MARGIN_OUTER_M - MARGIN_INNER_M)).clamp(0.0, 1.0);
+            let amount = t * t * (3.0 - 2.0 * t);
+            for (channel, flesh) in vertex.color.iter_mut().zip(LID_FLESH) {
+                *channel *= 1.0 + (flesh / LID_FLESH[0] - 1.0) * amount * 0.5;
+            }
+        }
+    }
+}
+
+/// Left and right mouth corners: the outermost places where points that touch
+/// at rest part when the jaw opens.
+fn find_mouth_corners(positions: &[Vec3], jaw: &[[f32; 3]]) -> Vec<Vec3> {
+    let moved = |index: usize| Vec3::from_array(jaw[index]).length();
+    let most = (0..positions.len()).map(moved).fold(0.0, f32::max);
+    if most <= 0.0 {
+        return Vec::new();
+    }
+    let cell = |p: Vec3| (p / 0.001).round().as_ivec3();
+    let mut cells: std::collections::HashMap<_, (f32, f32)> = std::collections::HashMap::new();
+    for (index, &point) in positions.iter().enumerate() {
+        let amount = moved(index);
+        let range = cells.entry(cell(point)).or_insert((amount, amount));
+        *range = (range.0.min(amount), range.1.max(amount));
+    }
+    let lips = || {
+        positions.iter().copied().filter(|&point| {
+            cells.get(&cell(point)).is_some_and(|range| range.1 - range.0 > most * 0.2)
+        })
+    };
+    let left = lips().min_by(|a, b| a.x.total_cmp(&b.x));
+    let right = lips().max_by(|a, b| a.x.total_cmp(&b.x));
+    left.into_iter().chain(right).collect()
+}
+
+/// Evens out the shading around `centres`. The mouth corners carry small
+/// bumps that a fine normal map hides; without one they read as lumps.
+fn soften_normals(positions: &[Vec3], normals: &mut [[f32; 3]], centres: &[Vec3]) {
+    const REACH_M: f32 = 0.014;
+    const BLUR_M: f32 = 0.004;
+    for &centre in centres {
+        let near: Vec<usize> = (0..positions.len())
+            .filter(|&i| positions[i].distance(centre) < REACH_M + 2.0 * BLUR_M && normals[i][2] > 0.0)
+            .collect();
+        let softened: Vec<(usize, Vec3)> = near
+            .iter()
+            .filter(|&&i| positions[i].distance(centre) < REACH_M)
+            .map(|&i| {
+                let sum: Vec3 = near
+                    .iter()
+                    .map(|&k| {
+                        let d = positions[i].distance(positions[k]) / BLUR_M;
+                        Vec3::from_array(normals[k]) * (-d * d).exp()
+                    })
+                    .sum();
+                let t = 1.0 - positions[i].distance(centre) / REACH_M;
+                // Only the skin outside the corner; the lips keep their edge.
+                let outside = positions[i].x.abs() - centre.x.abs();
+                let amount = (t * 2.0).min(1.0) * ((outside + 0.003) / 0.004).clamp(0.0, 1.0);
+                let own = Vec3::from_array(normals[i]);
+                (i, own.lerp(sum.normalize_or(own), amount).normalize_or(own))
+            })
+            .collect();
+        for (i, normal) in softened {
+            normals[i] = normal.to_array();
+        }
+    }
+}
+
 fn garment_driver(
     part: &Part,
     skins: &[GlbSkin],
@@ -617,6 +728,7 @@ pub(super) fn stage_with_quality(
                 }
             }
             let mut part_morphs = Vec::new();
+            let mut mouth_corners = Vec::new();
             for (index, (deltas, _, _)) in reader.read_morph_targets().enumerate() {
                 let Some(deltas) = deltas else { continue };
                 if deltas.len() != positions.len() {
@@ -634,6 +746,17 @@ pub(super) fn stage_with_quality(
                     *weight
                 });
                 deformed |= weight != default;
+                // A character made with wide-open lids looks startled, so the
+                // blink shape starts a little way down. The jaw starts a
+                // touch closed, or teeth show between resting lips.
+                let shape_rest = match key.as_str() {
+                    "face/blink_both" if default == 0.0 => lid_rest(),
+                    "face/jaw_open" if default == 0.0 => JAW_REST,
+                    _ => 0.0,
+                };
+                if key == "face/jaw_open" {
+                    mouth_corners = find_mouth_corners(&positions, &deltas.clone().collect::<Vec<_>>());
+                }
                 let mut take_morph = take.filter(|frame| frame.contains_key(&key)).map(|_| {
                     take_morphs.insert(key.clone());
                     TakeMorph {
@@ -648,6 +771,8 @@ pub(super) fn stage_with_quality(
                     positions.iter_mut().zip(&mut rest).zip(deltas).enumerate()
                 {
                     let delta = Vec3::from_array(delta);
+                    *point += delta * shape_rest;
+                    let delta = delta * (1.0 - shape_rest);
                     *point += delta * weight;
                     *rest += delta * default;
                     if delta != Vec3::ZERO
@@ -669,6 +794,18 @@ pub(super) fn stage_with_quality(
                     .and_then(|extras| serde_json::from_str::<serde_json::Value>(extras.get()).ok())
                     .and_then(|extras| extras["sourceMeshName"].as_str().and_then(super::eyes::eyeball_side))
                     .is_some();
+            let strip = super::eyes::procedural_eyes_enabled()
+                && source_primitive
+                    .extras()
+                    .as_ref()
+                    .is_some_and(|extras| {
+                        extras.get().contains("\"eyeEdge") || extras.get().contains("\"cartilage")
+                    });
+            if strip {
+                for point in positions.iter_mut().chain(&mut rest) {
+                    point.z -= STRIP_DEPTH_M;
+                }
+            }
             if procedural_eyeball {
                 // Normals stay the authored ones (the cornea's), so the
                 // light and its highlight still read as on the clear dome.
@@ -686,11 +823,15 @@ pub(super) fn stage_with_quality(
                 || !part_morphs.is_empty()
                 || take.is_some_and(|frame| frame.contains_key("body/waist"))
                 || coupled_parts.contains(&(node.index, source_primitive.index()));
+            let mut authored_normals = primitive.normals.clone();
+            if has_authored_normals {
+                soften_normals(&positions, &mut authored_normals, &mouth_corners);
+            }
             let animated = can_deform.then(|| AnimatedPart {
                 node: node.index,
                 skin: node.skin_index.zip(weights),
                 local_positions: positions.clone(),
-                local_normals: has_authored_normals.then(|| primitive.normals.clone()),
+                local_normals: has_authored_normals.then(|| authored_normals.clone()),
                 keep_normals: procedural_eyeball && has_authored_normals,
                 take_morphs: part_morphs,
             });
@@ -706,8 +847,7 @@ pub(super) fn stage_with_quality(
             let normals = if !has_authored_normals {
                 foreplay_persona::face_library::mesh_normals(&positions, &indices)
             } else {
-                primitive
-                    .normals
+                authored_normals
                     .iter()
                     .zip(transforms)
                     .map(|(&normal, transform)| world_normal(normal, transform))
@@ -806,15 +946,24 @@ pub(super) fn stage_with_quality(
             if let Some(left) = eyeball {
                 maps = Some(super::eyes::eyeball_maps(left));
             }
+            // The tear line is a see-through film in the source. Drawn solid
+            // it cut in and out of the skin as broken lavender slivers, so it
+            // takes the wet pink of the lid margin it lies on.
+            let tear_flesh = eye_edge && super::eyes::procedural_eyes_enabled();
+            if tear_flesh {
+                maps = None;
+            }
             // Head parts exported with no material fall back to glTF's
             // default (white, metallic 1.0), which mirrors the sky: the eye
             // corner cartilage then shows as broken white-blue slivers and
             // the teeth as chrome. Give them their real surfaces.
-            let unmaterialled: Option<([f32; 4], f32)> = (material.index().is_none())
+            let [r, g, b] = LID_FLESH;
+            let unmaterialled: Option<([f32; 4], f32)> = (material.index().is_none() || tear_flesh)
                 .then(|| match source_mesh_name.as_deref() {
                     Some(name) if name.starts_with("cartilage") => {
-                        Some(([0.55, 0.30, 0.28, 1.0], 0.35))
+                        Some(([r, g, b, 1.0], 0.35))
                     }
+                    Some(_) if tear_flesh => Some(([r, g, b, 1.0], 0.35)),
                     Some(name) if name.starts_with("teeth") => {
                         Some(([0.80, 0.75, 0.66, 1.0], 0.30))
                     }
@@ -936,6 +1085,9 @@ pub(super) fn stage_with_quality(
     } else {
         None
     };
+    if super::eyes::procedural_eyes_enabled() {
+        wet_lid_margins(&mut parts);
+    }
     let draw_sources = parts.iter().map(|part| part.source).collect();
     let cloth_draws = parts
         .iter()
@@ -1304,4 +1456,53 @@ fn texture(texture: gltf::Texture<'_>, bin: &[u8]) -> Option<image::RgbaImage> {
     limits.max_alloc = Some(96 * 1024 * 1024);
     reader.limits(limits);
     Some(reader.decode().ok()?.to_rgba8())
+}
+
+#[cfg(test)]
+mod mouth_tests {
+    use super::*;
+
+    /// Two lip rows touching along x from -2 to 2 cm; the lower one drops
+    /// when the jaw opens.
+    fn lips() -> (Vec<Vec3>, Vec<[f32; 3]>) {
+        let mut positions = Vec::new();
+        let mut jaw = Vec::new();
+        for i in -30_i32..=30 {
+            let x = i as f32 * 0.001;
+            for (y, open) in [(0.0001, 0.0), (-0.0001, if i.abs() <= 20 { -0.025 } else { 0.0 })] {
+                positions.push(Vec3::new(x, y, 0.0));
+                jaw.push([0.0, open, 0.0]);
+            }
+        }
+        (positions, jaw)
+    }
+
+    #[test]
+    fn mouth_corners_are_where_the_lips_stop_parting() {
+        let (positions, jaw) = lips();
+        let corners = find_mouth_corners(&positions, &jaw);
+        assert_eq!(corners.len(), 2);
+        assert!((corners[0].x + 0.020).abs() < 0.0011, "{corners:?}");
+        assert!((corners[1].x - 0.020).abs() < 0.0011, "{corners:?}");
+        assert!(find_mouth_corners(&positions, &vec![[0.0; 3]; positions.len()]).is_empty());
+    }
+
+    #[test]
+    fn softening_flattens_the_corner_and_leaves_the_lips() {
+        let (positions, jaw) = lips();
+        let corners = find_mouth_corners(&positions, &jaw);
+        let bumpy = |i: usize| Vec3::new(if i % 4 < 2 { 0.5 } else { -0.5 }, 0.0, 1.0).normalize();
+        let mut normals: Vec<[f32; 3]> =
+            (0..positions.len()).map(|i| bumpy(i).to_array()).collect();
+        let before = normals.clone();
+        soften_normals(&positions, &mut normals, &corners);
+        for (i, point) in positions.iter().enumerate() {
+            if point.x.abs() < 0.015 {
+                let change = Vec3::from_array(normals[i]) - Vec3::from_array(before[i]);
+                assert!(change.length() < 1e-5);
+            } else if (point.x.abs() - 0.022).abs() < 0.001 {
+                assert!(normals[i][0].abs() < before[i][0].abs() * 0.5);
+            }
+        }
+    }
 }

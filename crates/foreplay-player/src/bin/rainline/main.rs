@@ -134,7 +134,7 @@ impl Mesh {
             return Err("mesh index exceeds vertex count".into());
         }
         if self.vertices.iter().any(|v| {
-            (v.surface > interchange::SURFACE_MAX && !matches!(v.surface, 38..=39 | 60..=75))
+            (v.surface > interchange::SURFACE_MAX && !matches!(v.surface, 38..=39 | 60..=76))
                 || v.position
                     .iter()
                     .chain(&v.normal)
@@ -304,6 +304,8 @@ impl World {
         patch: Option<&FloraPatchRecipe>,
     ) -> Result<Self, String> {
         let start = Instant::now();
+        // The granite boulder takes a few seconds to cook: do it beside everything else.
+        let granite = std::thread::spawn(ground::granite_boulder);
         let woodland = scans::Woodland::load()?;
         let cave_patches = cave.as_ref().map_or(&[][..], |cave| cave.patches());
         let live = cave.is_some();
@@ -346,6 +348,7 @@ impl World {
         );
         solid.append(forest);
         solid.append(road);
+        solid.append(granite.join().map_err(|_| "the granite boulder did not cook")??);
         let mud = mud_trail::build()?;
         mud.solid.validate()?;
         mud.water.validate()?;

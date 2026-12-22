@@ -14,6 +14,10 @@ use egui::{
     Ui, Vec2,
 };
 use foreplay_terrain::graph::{ColorizePreset, default_ridged_noise};
+use foreplay_terrain::landform::{
+    CarveConfig, DistortConfig, FeatureMaskConfig, GroundConfig, GroundLook, LandRoute,
+    RouteCarveConfig, TerraceConfig,
+};
 use foreplay_terrain::roads::corridor::{RoadCorridorStyle, RoadEdge, RoadMaterial};
 use foreplay_terrain::{
     AeolianDunesConfig, Cliff27DConfig, ColorizeConfig, CombineConfig, CombineOp,
@@ -591,6 +595,40 @@ fn draw_node_list_section(ui: &mut Ui, state: &mut TerrainGraphPanelState) {
                         .color(CHROMA_CYAN_2D),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if quick_mini_pill(ui, "+ Ground", CHROMA_EMERALD_THREEJS).clicked() {
+                        let _ = state.insert_node_before_output(
+                            TerrainNodeKind::PaintGround(GroundConfig::default()),
+                            "Ground Colour",
+                        );
+                    }
+                    if quick_mini_pill(ui, "+ Terrace", CHROMA_GOLD_POLYAMOUR).clicked() {
+                        let _ = state.insert_node_before_output(
+                            TerrainNodeKind::Terrace(TerraceConfig::default()),
+                            "Terraces",
+                        );
+                    }
+                    if quick_mini_pill(ui, "+ Canyon", CHROMA_CORAL_3D).clicked() {
+                        let _ = state.insert_node_before_output(
+                            TerrainNodeKind::CarveBedrock(CarveConfig::default()),
+                            "Rock Layers",
+                        );
+                    }
+                    for (label, trail) in [("+ Road", false), ("+ BMX Trail", true)] {
+                        if quick_mini_pill(ui, label, CHROMA_AMBER_AUDIO).clicked() {
+                            let route = route_across(
+                                state.graph.bounds_min,
+                                state.graph.world_size_m,
+                                trail,
+                            );
+                            let _ = state.insert_node_before_output(
+                                TerrainNodeKind::CarveWithRoutes(RouteCarveConfig {
+                                    routes: vec![route],
+                                    ..Default::default()
+                                }),
+                                &label[2..],
+                            );
+                        }
+                    }
                     if quick_mini_pill(ui, "+ Cliff 2.7D", CHROMA_CORAL_3D).clicked() {
                         let _ = state.insert_node_before_output(
                             TerrainNodeKind::Cliff27D(Cliff27DConfig::default()),
@@ -812,6 +850,12 @@ fn draw_selected_node_inspector(ui: &mut Ui, state: &mut TerrainGraphPanelState)
                 TerrainNodeKind::Colorize(cfg) => draw_colorize_params(ui, cfg),
                 TerrainNodeKind::Combine(cfg) => draw_combine_params(ui, cfg),
                 TerrainNodeKind::Output(cfg) => draw_output_params(ui, cfg),
+                TerrainNodeKind::CarveBedrock(cfg) => draw_carve_params(ui, cfg),
+                TerrainNodeKind::CarveWithRoutes(cfg) => draw_route_params(ui, cfg),
+                TerrainNodeKind::Terrace(cfg) => draw_terrace_params(ui, cfg),
+                TerrainNodeKind::Distort(cfg) => draw_distort_params(ui, cfg),
+                TerrainNodeKind::FeatureMask(cfg) => draw_feature_mask_params(ui, cfg),
+                TerrainNodeKind::PaintGround(cfg) => draw_ground_params(ui, cfg),
             }
         });
 }
@@ -1009,7 +1053,10 @@ fn draw_layered_erosion_params(
         for p in ErosionPreset::ALL {
             if ui.button(p.label()).clicked() {
                 let seed = cfg.seed;
-                *cfg = LayeredErosionConfig { seed, ..LayeredErosionConfig::preset(p) };
+                *cfg = LayeredErosionConfig {
+                    seed,
+                    ..LayeredErosionConfig::preset(p)
+                };
             }
         }
     });
@@ -1503,6 +1550,344 @@ fn draw_cliff_params(ui: &mut Ui, cfg: &mut Cliff27DConfig) {
     });
 }
 
+/// A first route from one side of the tile to the other; its pins can be moved.
+fn route_across(origin: BevyVec2, size_m: f32, trail: bool) -> LandRoute {
+    let pin = |x: f32, z: f32| [origin.x + x * size_m, 0.0, origin.y + z * size_m];
+    let mut route = LandRoute::default();
+    route.spec.points_m = vec![pin(0.05, 0.4), pin(0.95, 0.6)];
+    if trail {
+        route.max_grade = 0.18;
+        route.spec.material = foreplay_ir::road::RoadMaterial::Dirt;
+        route.spec.half_width_m = 0.9;
+        route.spec.bmx = Some(foreplay_ir::road::BmxTrailProfile::default());
+    }
+    route
+}
+
+fn draw_route_params(ui: &mut Ui, cfg: &mut RouteCarveConfig) {
+    let normal = LandRoute::default();
+    for (i, route) in cfg.routes.iter_mut().enumerate() {
+        let widest = if route.spec.bmx.is_some() { 2.0 } else { 8.0 };
+        ui.push_id(i, |ui| {
+            scrub_f32(
+                ui,
+                "Half Width",
+                &mut route.spec.half_width_m,
+                0.5..=widest,
+                f64::from(normal.spec.half_width_m),
+                " m",
+                CHROMA_AMBER_AUDIO,
+            );
+            scrub_f32(
+                ui,
+                "Steepest Climb",
+                &mut route.max_grade,
+                0.03..=0.3,
+                f64::from(normal.max_grade),
+                "",
+                CHROMA_AMBER_AUDIO,
+            );
+            ui.checkbox(&mut route.follow_land, "Follow the land between pins");
+            for (k, pin) in route.spec.points_m.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(format!("Pin {}", k + 1));
+                    ui.add(egui::DragValue::new(&mut pin[0]).suffix(" m x"));
+                    ui.add(egui::DragValue::new(&mut pin[2]).suffix(" m z"));
+                });
+            }
+        });
+    }
+    let shaping = foreplay_terrain::landform::RouteShaping::default();
+    scrub_f32(
+        ui,
+        "Ditch Depth",
+        &mut cfg.shaping.ditch_depth_m,
+        0.0..=2.0,
+        f64::from(shaping.ditch_depth_m),
+        " m",
+        CHROMA_CYAN_2D,
+    );
+    scrub_f32(
+        ui,
+        "Culvert Spacing",
+        &mut cfg.shaping.culvert_spacing_m,
+        20.0..=400.0,
+        f64::from(shaping.culvert_spacing_m),
+        " m",
+        CHROMA_CYAN_2D,
+    );
+    scrub_f32(
+        ui,
+        "Washouts",
+        &mut cfg.shaping.washout,
+        0.0..=3.0,
+        f64::from(shaping.washout),
+        "",
+        CHROMA_CYAN_2D,
+    );
+    draw_carve_params(ui, &mut cfg.carve);
+}
+
+fn draw_carve_params(ui: &mut Ui, cfg: &mut CarveConfig) {
+    let normal = CarveConfig::default();
+    scrub_f32(
+        ui,
+        "Outlet Drop",
+        &mut cfg.outlet_drop_m,
+        0.0..=600.0,
+        f64::from(normal.outlet_drop_m),
+        " m",
+        CHROMA_CORAL_3D,
+    );
+    scrub_f32(
+        ui,
+        "Channel Area",
+        &mut cfg.channel_area_m2,
+        200.0..=200000.0,
+        f64::from(normal.channel_area_m2),
+        " m²",
+        CHROMA_AMBER_AUDIO,
+    );
+    scrub_f32(
+        ui,
+        "Cut Back",
+        &mut cfg.headward_reach_m,
+        0.0..=16000.0,
+        f64::from(normal.headward_reach_m),
+        " m",
+        CHROMA_CORAL_3D,
+    );
+    scrub_f32(
+        ui,
+        "Bed Half Width",
+        &mut cfg.channel_half_width_m,
+        0.0..=60.0,
+        f64::from(normal.channel_half_width_m),
+        " m",
+        CHROMA_AMBER_AUDIO,
+    );
+    scrub_f32(
+        ui,
+        "Wall Variation",
+        &mut cfg.wall_variation,
+        0.0..=1.0,
+        f64::from(normal.wall_variation),
+        "",
+        CHROMA_VIOLET_ANIM,
+    );
+    scrub_f32(
+        ui,
+        "Scree",
+        &mut cfg.scree,
+        0.0..=1.0,
+        f64::from(normal.scree),
+        "",
+        CHROMA_GOLD_POLYAMOUR,
+    );
+    scrub_f32(
+        ui,
+        "Repose",
+        &mut cfg.repose_deg,
+        20.0..=45.0,
+        f64::from(normal.repose_deg),
+        "°",
+        CHROMA_GOLD_POLYAMOUR,
+    );
+    scrub_f32(
+        ui,
+        "Bed Thickness",
+        &mut cfg.bedrock.formation_m,
+        2.0..=150.0,
+        f64::from(normal.bedrock.formation_m),
+        " m",
+        CHROMA_CORAL_3D,
+    );
+    scrub_f32(
+        ui,
+        "Bed Unevenness",
+        &mut cfg.bedrock.variation,
+        0.0..=1.0,
+        f64::from(normal.bedrock.variation),
+        "",
+        CHROMA_VIOLET_ANIM,
+    );
+    scrub_f32(
+        ui,
+        "Dip",
+        &mut cfg.bedrock.dip_deg,
+        0.0..=60.0,
+        f64::from(normal.bedrock.dip_deg),
+        "°",
+        CHROMA_AMBER_AUDIO,
+    );
+    scrub_f32(
+        ui,
+        "Dip Direction",
+        &mut cfg.bedrock.dip_azimuth_deg,
+        0.0..=360.0,
+        f64::from(normal.bedrock.dip_azimuth_deg),
+        "°",
+        CHROMA_AMBER_AUDIO,
+    );
+    scrub_f32(
+        ui,
+        "Fold Height",
+        &mut cfg.bedrock.fold_amplitude_m,
+        0.0..=120.0,
+        f64::from(normal.bedrock.fold_amplitude_m),
+        " m",
+        CHROMA_VIOLET_ANIM,
+    );
+    scrub_f32(
+        ui,
+        "Strong Bed Angle",
+        &mut cfg.bedrock.hard_angle_deg,
+        35.0..=85.0,
+        f64::from(normal.bedrock.hard_angle_deg),
+        "°",
+        CHROMA_CORAL_3D,
+    );
+    scrub_f32(
+        ui,
+        "Weak Bed Angle",
+        &mut cfg.bedrock.soft_angle_deg,
+        10.0..=60.0,
+        f64::from(normal.bedrock.soft_angle_deg),
+        "°",
+        CHROMA_GOLD_POLYAMOUR,
+    );
+    ui.horizontal(|ui| {
+        ui.label("Seed");
+        ui.add(DragValue::new(&mut cfg.bedrock.seed).speed(1));
+    });
+}
+
+fn draw_terrace_params(ui: &mut Ui, cfg: &mut TerraceConfig) {
+    scrub_f32(
+        ui,
+        "Step",
+        &mut cfg.step_m,
+        0.5..=80.0,
+        20.0,
+        " m",
+        CHROMA_CORAL_3D,
+    );
+    scrub_f32(
+        ui,
+        "Unevenness",
+        &mut cfg.variation,
+        0.0..=1.0,
+        0.3,
+        "",
+        CHROMA_VIOLET_ANIM,
+    );
+    scrub_f32(
+        ui,
+        "Edge",
+        &mut cfg.edge,
+        0.01..=0.5,
+        0.12,
+        "",
+        CHROMA_AMBER_AUDIO,
+    );
+    scrub_f32(
+        ui,
+        "Bench Fall",
+        &mut cfg.bench_fall,
+        0.0..=0.5,
+        0.04,
+        "",
+        CHROMA_GOLD_POLYAMOUR,
+    );
+}
+
+fn draw_distort_params(ui: &mut Ui, cfg: &mut DistortConfig) {
+    scrub_f32(
+        ui,
+        "Amount",
+        &mut cfg.amount_m,
+        0.0..=80.0,
+        14.0,
+        " m",
+        CHROMA_VIOLET_ANIM,
+    );
+    scrub_f32(
+        ui,
+        "Size",
+        &mut cfg.size_m,
+        10.0..=600.0,
+        110.0,
+        " m",
+        CHROMA_AMBER_AUDIO,
+    );
+    ui.horizontal(|ui| {
+        ui.label("Seed");
+        ui.add(DragValue::new(&mut cfg.seed).speed(1));
+    });
+}
+
+fn draw_feature_mask_params(ui: &mut Ui, cfg: &mut FeatureMaskConfig) {
+    ui.horizontal(|ui| {
+        ui.label("Name");
+        ui.text_edit_singleline(&mut cfg.name);
+    });
+    let mut range = |label: &str, value: &mut Option<[f32; 2]>, start: [f32; 2], speed: f32| {
+        ui.horizontal(|ui| {
+            let mut on = value.is_some();
+            if ui.checkbox(&mut on, label).changed() {
+                *value = on.then_some(start);
+            }
+            if let Some([low, high]) = value {
+                ui.add(DragValue::new(low).speed(speed));
+                ui.add(DragValue::new(high).speed(speed));
+            }
+        });
+    };
+    range("Slope °", &mut cfg.slope_deg, [20.0, 70.0], 0.5);
+    range("Height m", &mut cfg.height_m, [0.0, 100.0], 1.0);
+    range("Facing ° / spread", &mut cfg.facing_deg, [90.0, 60.0], 1.0);
+    range("Openness", &mut cfg.openness, [0.0, 0.6], 0.01);
+    range("Hollows", &mut cfg.concavity, [0.55, 1.0], 0.01);
+    ui.checkbox(&mut cfg.invert, "Invert");
+}
+
+fn draw_ground_params(ui: &mut Ui, cfg: &mut GroundConfig) {
+    ui.horizontal_wrapped(|ui| {
+        for (look, name) in [
+            (GroundLook::RedCanyon, "Red canyon"),
+            (GroundLook::Alpine, "Alpine"),
+            (GroundLook::Badlands, "Badlands"),
+            (GroundLook::Highland, "Highland"),
+        ] {
+            ui.selectable_value(&mut cfg.look, look, name);
+        }
+    });
+    scrub_f32(
+        ui,
+        "Plants",
+        &mut cfg.plants,
+        0.0..=2.0,
+        1.0,
+        "",
+        CHROMA_EMERALD_THREEJS,
+    );
+    let mut snow = cfg.snow_line_m.is_some();
+    if ui.checkbox(&mut snow, "Snow").changed() {
+        cfg.snow_line_m = snow.then_some(400.0);
+    }
+    if let Some(line) = &mut cfg.snow_line_m {
+        scrub_f32(
+            ui,
+            "Snow Line",
+            line,
+            0.0..=2000.0,
+            400.0,
+            " m",
+            CHROMA_CYAN_2D,
+        );
+    }
+}
+
 fn draw_colorize_params(ui: &mut Ui, cfg: &mut ColorizeConfig) {
     ui.horizontal_wrapped(|ui| {
         ui.label(
@@ -1822,6 +2207,12 @@ fn kind_display_name(kind: &TerrainNodeKind) -> &'static str {
         TerrainNodeKind::Colorize(_) => "Colorize",
         TerrainNodeKind::Combine(_) => "Combine",
         TerrainNodeKind::Output(_) => "Output",
+        TerrainNodeKind::CarveBedrock(_) => "Rock Layers",
+        TerrainNodeKind::CarveWithRoutes(_) => "Rock Layers + Routes",
+        TerrainNodeKind::Terrace(_) => "Terrace",
+        TerrainNodeKind::Distort(_) => "Distort",
+        TerrainNodeKind::FeatureMask(_) => "Feature Mask",
+        TerrainNodeKind::PaintGround(_) => "Ground Colour",
     }
 }
 
@@ -1839,6 +2230,11 @@ fn kind_accent(kind: &TerrainNodeKind) -> Color32 {
         | TerrainNodeKind::ThermalErosion(_)
         | TerrainNodeKind::StochasticTransport(_)
         | TerrainNodeKind::Combine(_) => CHROMA_VIOLET_ANIM,
+        TerrainNodeKind::CarveBedrock(_)
+        | TerrainNodeKind::CarveWithRoutes(_)
+        | TerrainNodeKind::Terrace(_) => CHROMA_CORAL_3D,
+        TerrainNodeKind::Distort(_) | TerrainNodeKind::FeatureMask(_) => CHROMA_VIOLET_ANIM,
+        TerrainNodeKind::PaintGround(_) => CHROMA_EMERALD_THREEJS,
         TerrainNodeKind::VectorReshape(_) => CHROMA_MAGENTA_AI,
         TerrainNodeKind::Colorize(_) => CHROMA_EMERALD_THREEJS,
         TerrainNodeKind::Output(_) => CHROMA_MINT_UI,

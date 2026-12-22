@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Tessera scatter: GPU cull + LOD pick (cs_cull) and instanced draw (vs_main / fs_main).
-// The caller's material function is appended after this file, then sun.wgsl and lit.wgsl, or
-// gbuffer.wgsl.
+// foreplay-ground's ground.wgsl comes before this file; the caller's material function comes
+// after it, then sun.wgsl and lit.wgsl, or gbuffer.wgsl.
 
 struct Instance {
     r0: vec4f, r1: vec4f, r2: vec4f,   // rows of the 3x4 object-to-world matrix
@@ -11,6 +11,7 @@ struct Instance {
 struct Proto {
     center_radius: vec4f,               // object-space bounding sphere
     first_bucket: u32, lod_count: u32, material: u32, flags: u32,
+    sway: vec4f,                        // x = bend (1/m), y = shake (m), both in a 5 m/s wind
 };
 
 struct Bucket {
@@ -26,7 +27,9 @@ struct Frame {
     sun_color: vec4f,                   // rgb, w = wrap for two-sided back lighting
     sky_color: vec4f,                   // rgb ambient from above
     ground_color: vec4f,                // rgb ambient from below
-    counts: vec4u,                      // x = instance count, y = bucket count
+    counts: vec4u,                      // x = instance count, y = bucket count, zw = ground cells
+    ground: vec4f,                      // ground map: xy = corner, z = cell size, w = largest rise or fall
+    wind: vec4f,                        // xy = velocity (m/s, world x and z), z = time (s), w = gustiness
     shadow_vp: mat4x4f,                 // world to the sun's clip space
     shadow: vec4f,                      // x = 1 when on, z = penumbra (uv), w = normal offset (m)
 };
@@ -35,6 +38,127 @@ struct Frame {
 @group(0) @binding(1) var<storage, read> instances: array<Instance>;
 @group(0) @binding(2) var<storage, read> protos: array<Proto>;
 @group(0) @binding(3) var<storage, read> buckets: array<Bucket>;
+@group(0) @binding(4) var<storage, read> ground_cells: array<GroundCell>;
+
+// ---- the ground ----
+// What has happened to the ground at world (x, z). A `scatter_material` may ask too.
+fn scatter_ground(xz: vec2f) -> GroundCell {
+    return ground_at(xz, frame.ground.xyz, frame.counts.zw);
+}
+
+// Evenly spread 0..1, the same for a given seed everywhere.
+fn scatter_chance(seed: u32) -> f32 {
+    var h = seed * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    return f32(((h >> 22u) ^ h) >> 8u) / 16777216.0;
+}
+
+const IGNORE = 0u;
+const SURFACE = 1u;
+const RIGID = 2u;
+const LITTER = 3u;
+const LIVING = 4u;
+
+fn response_of(proto: u32) -> u32 { return protos[proto].flags >> 1u; }
+
+struct Stand { inst: Instance, gone: bool };
+
+// The instance as the ground lets it stand; `respond` in ground.rs is the same on the CPU.
+fn respond(inst: Instance) -> Stand {
+    var o = Stand(inst, false);
+    let how = response_of(inst.proto);
+    if (how < RIGID) { return o; }
+    let g = scatter_ground(vec2f(inst.r0.w, inst.r2.w));
+    if (how == RIGID) { o.inst.r1.w += min(g.height, 0.0); }
+    var left = clamp(1.5 + g.height * 25.0, 0.0, 1.0);          // carried off with a hole of 2 to 6 cm
+    if (how == LIVING) { left = min(left, 1.0 + g.growth); }
+    o.gone = scatter_chance(inst.seed) >= left;
+    return o;
+}
+
+struct Point { at: vec3f, normal: vec3f };
+
+fn wind_noise(p: vec2f) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let t = f * f * (3.0 - 2.0 * f);
+    let c = vec2i(i);
+    let n = vec4f(wind_corner(c), wind_corner(c + vec2i(1, 0)), wind_corner(c + vec2i(0, 1)), wind_corner(c + vec2i(1, 1)));
+    return mix(mix(n.x, n.y, t.x), mix(n.z, n.w, t.x), t.y);
+}
+fn wind_corner(c: vec2i) -> f32 { return scatter_chance(bitcast<u32>(c.x) * 0x8da6b343u ^ bitcast<u32>(c.y) * 0xd8163841u); }
+
+// How hard the wind pushes at world (x, z): 1 on average in a 5 m/s wind. Gusts are carried along
+// with the wind, a wide one with a small one inside.
+fn scatter_wind(xz: vec2f) -> f32 {
+    let v = frame.wind.xy;
+    let q = xz - v * frame.wind.z;
+    let gust = 1.4 * wind_noise(q / 1.9) + 0.6 * wind_noise(q / 0.55 + 31.0) - 1.0;
+    return dot(v, v) / 25.0 * max(1.0 + 1.3 * frame.wind.w * gust, 0.0);
+}
+
+// Bends one point of a mesh in the wind. Every stem is an arc that starts upright at the root, so
+// it keeps its length. All of it varies smoothly over space: nothing tears.
+fn in_wind(inst: Instance, turn: f32, at: vec3f, normal: vec3f) -> Point {
+    let sway = protos[inst.proto].sway;
+    if ((sway.x == 0.0 && sway.y == 0.0) || dot(frame.wind.xy, frame.wind.xy) == 0.0) { return Point(at, normal); }
+    // trodden plants lie still
+    let push = scatter_wind(at.xz) * (1.0 - scatter_ground(at.xz).wear * f32(response_of(inst.proto) >= LITTER));
+    let t = frame.wind.z;
+    let own = scatter_chance(inst.seed) * 6.2831853;
+    let beat = own + dot(at.xz, vec2f(21.0, 17.0));
+    var p = Point(at, normal);
+    let up = at.y - inst.r1.w;
+    if (sway.x > 0.0 && up > 0.0 && push > 0.0) {
+        // it swings about its lean, along the wind and a little across
+        let k = sway.x * push * (1.0 + 0.45 * sin(t * (6.5 + 2.0 * sin(own)) + beat));
+        let across = 0.5 * sin(t * 4.7 + beat * 1.3);
+        let d = normalize(frame.wind.xy);
+        let dir = normalize(d + vec2f(-d.y, d.x) * across);
+        let angle = max(1.25 * tanh(k * up / 1.25), 1e-3);      // no stem folds over
+        let side = up * (1.0 - cos(angle)) / angle;
+        p.at = vec3f(at.x + dir.x * side, inst.r1.w + up * sin(angle) / angle, at.z + dir.y * side);
+        let along = dot(normal.xz, dir);
+        let n = vec2f(along * cos(angle) + normal.y * sin(angle), normal.y * cos(angle) - along * sin(angle));
+        p.normal = vec3f(normal.x + dir.x * (n.x - along), n.y, normal.z + dir.y * (n.x - along));
+    }
+    // leaves on a branch tremble, each on its own
+    let b = own + turn * 40.0;
+    p.at += sway.y * min(push, 3.0) * vec3f(sin(t * 5.1 + b), 0.5 * sin(t * 7.3 + b * 1.7), sin(t * 4.3 + b * 2.3));
+    return p;
+}
+
+// Moves one point of a mesh with the ground. `root` is where the instance stands. A plant or a
+// leaf moves in whole parts (a blade, a leaflet, a stem), so nothing stretches: `part` is the foot
+// of the part this point belongs to, and `turn` a number 0..1 of the part's own.
+fn on_ground(proto: u32, root: vec3f, part: vec3f, turn: f32, at: vec3f, normal: vec3f) -> Point {
+    let how = response_of(proto);
+    if (how == IGNORE || how == RIGID) { return Point(at, normal); }
+    if (how == SURFACE) {
+        // the slope of the change is added to the slope of the mesh
+        let e = frame.ground.z;
+        let dx = scatter_ground(at.xz + vec2f(e, 0.0)).height - scatter_ground(at.xz - vec2f(e, 0.0)).height;
+        let dz = scatter_ground(at.xz + vec2f(0.0, e)).height - scatter_ground(at.xz - vec2f(0.0, e)).height;
+        return Point(at + vec3f(0.0, scatter_ground(at.xz).height, 0.0),
+            normalize(normal - vec3f(dx, 0.0, dz) * (normal.y / (2.0 * e))));
+    }
+    let g = scatter_ground(part.xz);
+    let fall = scatter_ground(root.xz).height - g.height;
+    // Over a hole the part is torn off; a little of it may overhang.
+    if (fall > 0.06) { return Point(root, normal); }
+    // It sinks with the ground; under a heap it stays where it was and is buried.
+    let sink = min(g.height, 0.0);
+    // Worn ground means a foot was here. The part comes down, and what was upright in it lies
+    // over sideways at its full length.
+    let press = 1.0 - 0.88 * g.wear;
+    let foot = max(part.y - root.y, 0.0);
+    let h = at.y - part.y;
+    // it keeps the thickness of a crushed leaf, so it lies on the ground and not in it
+    let down = (max(foot + h, 0.0) - min(max(foot + h, 0.0), 0.009)) * (1.0 - press);
+    let lie = vec2f(cos(turn * 6.2831853), sin(turn * 6.2831853)) * sqrt(1.0 - press * press);
+    return Point(at + vec3f(lie.x * h, sink - down, lie.y * h),
+        normalize(vec3f(normal.x, (normal.y - dot(lie, normal.xz)) / press, normal.z)));
+}
 
 // ---- cull ----
 @group(1) @binding(0) var<storage, read_write> indirect: array<atomic<u32>>;   // 5 u32 per bucket
@@ -52,17 +176,25 @@ fn xform(i: Instance, p: vec3f) -> vec3f {
     return vec3f(dot(i.r0, h), dot(i.r1, h), dot(i.r2, h));
 }
 
+fn root_of(i: Instance) -> vec3f { return vec3f(i.r0.w, i.r1.w, i.r2.w); }
+
 @compute @workgroup_size(256)
 fn cs_cull(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let id = gid.x + gid.y * nwg.x * 256u;
     if (id >= frame.counts.x) { return; }
-    let inst = instances[id];
+    let stand = respond(instances[id]);
+    if (stand.gone) { return; }
+    let inst = stand.inst;
     let pr = protos[inst.proto];
     let c = xform(inst, pr.center_radius.xyz);
     let r = pr.center_radius.w * max_scale(inst);
+    let how = response_of(inst.proto);
+    var reach = r + select(frame.ground.w, 0.0, how == IGNORE || how == RIGID);
+    if (how >= LITTER && frame.ground.w > 0.0) { reach += r; }   // it may lie over to the side
+    if (dot(frame.wind.xy, frame.wind.xy) > 0.0) { reach += select(0.0, r, pr.sway.x > 0.0) + 5.2 * pr.sway.y; }
     for (var k = 0u; k < 6u; k = k + 1u) {
         let pl = frame.planes[k];
-        if (dot(pl.xyz, c) + pl.w < -r) { return; }
+        if (dot(pl.xyz, c) + pl.w < -reach) { return; }
     }
     let d = max(distance(frame.cam_pos_proj_scale.xyz, c), 1e-4);
     let px = 2.0 * r * frame.cam_pos_proj_scale.w / d;
@@ -86,7 +218,13 @@ struct VsIn {
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
     @location(3) aux: f32,
+    @location(4) part: vec4f,           // foot of the vertex's part in the bounding sphere, own number
 };
+
+fn part_of(i: Instance, part: vec4f) -> vec3f {
+    let ball = protos[i.proto].center_radius;
+    return xform(i, ball.xyz + part.xyz * ball.w);
+}
 
 struct VsOut {
     @builtin(position) clip: vec4f,
@@ -102,17 +240,19 @@ struct VsOut {
 @vertex
 fn vs_main(v: VsIn, @builtin(instance_index) ii: u32) -> VsOut {
     let bk = buckets[dp.bucket];
-    let inst = instances[visible[bk.segment + ii]];
+    let inst = respond(instances[visible[bk.segment + ii]]).inst;
     var o: VsOut;
-    let w = xform(inst, v.pos);
-    o.world = w;
-    o.clip = frame.view_proj * vec4f(w, 1.0);
     // inverse transpose; the columns stay at right angles, so divide by their squared lengths
     let cx = vec3f(inst.r0.x, inst.r1.x, inst.r2.x);
     let cy = vec3f(inst.r0.y, inst.r1.y, inst.r2.y);
     let cz = vec3f(inst.r0.z, inst.r1.z, inst.r2.z);
-    o.normal = normalize(cx * (v.normal.x / dot(cx, cx)) + cy * (v.normal.y / dot(cy, cy))
+    let n = normalize(cx * (v.normal.x / dot(cx, cx)) + cy * (v.normal.y / dot(cy, cy))
         + cz * (v.normal.z / dot(cz, cz)));
+    let blown = in_wind(inst, v.part.w, xform(inst, v.pos), n);
+    let p = on_ground(inst.proto, root_of(inst), part_of(inst, v.part), v.part.w, blown.at, blown.normal);
+    o.world = p.at;
+    o.clip = frame.view_proj * vec4f(p.at, 1.0);
+    o.normal = p.normal;
     o.uv = v.uv;
     o.aux = v.aux;
     o.local_pos = v.pos;
@@ -123,9 +263,11 @@ fn vs_main(v: VsIn, @builtin(instance_index) ii: u32) -> VsOut {
 
 // Depth-only views (shadow maps): same selection lists, position only, no fragment stage.
 @vertex
-fn vs_depth(@location(0) pos: vec3f, @builtin(instance_index) ii: u32) -> @builtin(position) vec4f {
-    let inst = instances[visible[buckets[dp.bucket].segment + ii]];
-    return frame.view_proj * vec4f(xform(inst, pos), 1.0);
+fn vs_depth(@location(0) pos: vec3f, @location(4) part: vec4f, @builtin(instance_index) ii: u32) -> @builtin(position) vec4f {
+    let inst = respond(instances[visible[buckets[dp.bucket].segment + ii]]).inst;
+    let blown = in_wind(inst, part.w, xform(inst, pos), vec3f(0.0, 1.0, 0.0));
+    let p = on_ground(inst.proto, root_of(inst), part_of(inst, part), part.w, blown.at, blown.normal);
+    return frame.view_proj * vec4f(p.at, 1.0);
 }
 
 struct ScatterSurface {

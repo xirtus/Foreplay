@@ -106,7 +106,7 @@ fn season_ground(surface: u32) -> bool {
 }
 
 fn season_rock(surface: u32) -> bool {
-    return surface == 1u || surface == 19u || surface == 27u || surface == 63u;
+    return surface == 1u || surface == 19u || surface == 27u || surface == 63u || surface == 76u;
 }
 
 fn season_elevation(p: vec3<f32>, local_normal: vec3<f32>, surface: u32) -> f32 {
@@ -336,6 +336,8 @@ fn masked(uv: vec2<f32>, surface: u32) -> bool {
         wood = v.hinge.xy;
         wood_axis = vec3<f32>(vec3<u32>(v.hinge_axis,v.hinge_axis>>10u,v.hinge_axis>>20u)
             & vec3(1023u)) / 1023.0;
+    } else if v.surface == 76u {
+        wood = v.hinge.xy;
     } else if v.surface == 66u || v.surface == 67u {
         wood = v.hinge.xy;
         wood_axis.x = v.hinge.z;
@@ -1155,7 +1157,7 @@ fn oct_in(n: vec3<f32>) -> vec2<f32> {
 }
 fn receiver_kind(surface: u32) -> f32 {
     switch surface {
-        case 1u, 19u, 27u, 63u: { return 2.0; }
+        case 1u, 19u, 27u, 63u, 76u: { return 2.0; }
         case 3u, 21u, 23u, 25u, 28u: { return 3.0; }
         case 5u, 31u, 32u: { return 5.0; }
         case 0u, 60u, 70u: { return 1.0; }
@@ -1189,6 +1191,12 @@ fn stone_grain(p: vec3<f32>, footprint: f32) -> vec4<f32> {
         a *= 0.80;
     }
     return vec4(tilt*0.35,exp(0.75*light));
+}
+// RockForge's granite, worked out at the point (see foreplay-quarry's rock_look.wgsl).
+fn granite(v: Pixel, n: vec3<f32>, footprint: f32) -> Material {
+    let skin = rock_look(RockAt(v.world,n,vec3(0.0,1.0,0.0),v.wood_profile.y,v.uv.x,v.uv.y,v.wood_profile.x,
+        0u,11u,footprint,0.45,0.30,vec3(0.09,0.06,0.04)));
+    return Material(skin.albedo,skin.normal,skin.rough);
 }
 fn receiver_texel(shaded: vec3<f32>, shape: vec3<f32>, surface: u32) -> vec4<f32> {
     let q = floor((oct_in(shape)*0.5+0.5)*4095.0+0.5);
@@ -1335,6 +1343,8 @@ fn receiver_texel(shaded: vec3<f32>, shape: vec3<f32>, surface: u32) -> vec4<f32
         let soil = mix(thin_clay,wet_clay,max(wet_runout,caked_mud*0.88))*(1.0-0.16*seam_retention*caked_mud);
         let rough_soil = mix(0.63+0.20*grit,0.27+0.19*micro,wet_runout*0.88);
         m = Material(mix(v.color,soil,clay),normal,mix(clamp(v.uv.x,0.17,0.95),rough_soil,clay));
+    } else if v.surface == 76u {
+        m = granite(v,face,max(length(world_dx),length(world_dy)));
     } else if (v.surface >= 11u && v.surface <= 26u) || v.surface == 37u {
         m = scanned_material(v,face,coord_dx,coord_dy,world_dx,world_dy);
     } else {
@@ -1385,7 +1395,7 @@ fn receiver_texel(shaded: vec3<f32>, shape: vec3<f32>, surface: u32) -> vec4<f32
     }
     let snow = seasonal_material(v,m,face,world_dx,world_dy);
     m = snow.surface;
-    if receiver_kind(v.surface) == 2.0 && distance < 12.0 {
+    if receiver_kind(v.surface) == 2.0 && v.surface != 76u && distance < 12.0 {
         let grain = stone_grain(v.world,max(length(world_dx),length(world_dy)));
         m.color *= grain.w;
         m.normal = normalize(m.normal+grain.xyz);

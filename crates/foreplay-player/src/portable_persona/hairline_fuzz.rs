@@ -8,8 +8,9 @@
 //! band of vellus and baby hairs; authored grooms usually leave it out.
 //!
 //! Edge roots are found once at the rest pose: a root is on the edge when
-//! it has fewer than 3/5 of the median number of neighbours within
-//! `RADIUS_M`. Each edge strand then grows `PER_EDGE` fuzz strands from
+//! its neighbours within `RADIUS_M` all lie to one side of it. A low
+//! neighbour count alone also picked the sparsely rooted crown, which then
+//! grew a cap of fuzz over the smooth pulled-back hair. Each edge strand then grows `PER_EDGE` fuzz strands from
 //! jittered roots that follow the parent's first direction with a curl.
 
 use std::collections::HashMap;
@@ -21,6 +22,9 @@ use foreplay_persona::HairStrand;
 pub(super) const FUZZ_ENV: &str = "FOREPLAY_PERSONA_HAIRLINE_FUZZ";
 
 const RADIUS_M: f32 = 0.004;
+/// How far the neighbours' centre sits from an edge root, in radii (a straight
+/// edge gives 0.42; an even patch about 0).
+const ONE_SIDED: f32 = 0.28;
 const PER_EDGE: usize = 12;
 const JITTER_M: f32 = 0.0015;
 /// Fuzz roots step out of the groom onto the skin by up to this much.
@@ -72,11 +76,10 @@ pub(super) fn edge_strands(roots: &[Vec3]) -> Vec<(usize, Vec3)> {
     let mut sorted: Vec<usize> = stats.iter().map(|(count, _)| *count).collect();
     sorted.sort_unstable();
     let median = sorted[sorted.len() / 2];
-    let threshold = median * 3 / 5;
     stats
         .iter()
         .enumerate()
-        .filter(|(_, (count, _))| *count < threshold)
+        .filter(|(_, (count, away))| *count < median && away.length() > ONE_SIDED * RADIUS_M)
         .map(|(index, (_, away))| (index, away.normalize_or_zero()))
         .collect()
 }
@@ -139,7 +142,7 @@ pub(super) fn grow(parents: &[(&HairStrand, Vec3)], seed: u32) -> Vec<HairStrand
 }
 
 /// Small deterministic hash RNG (no global state, same fuzz every frame).
-struct Hash(u32);
+pub(super) struct Hash(pub(super) u32);
 
 impl Hash {
     fn next(&mut self) -> u32 {
@@ -150,11 +153,11 @@ impl Hash {
         x ^ (x >> 14)
     }
 
-    fn unit(&mut self) -> f32 {
+    pub(super) fn unit(&mut self) -> f32 {
         (self.next() >> 8) as f32 / (1u32 << 24) as f32
     }
 
-    fn signed(&mut self) -> f32 {
+    pub(super) fn signed(&mut self) -> f32 {
         self.unit() * 2.0 - 1.0
     }
 }
@@ -177,6 +180,26 @@ mod tests {
         let corner = edge.iter().find(|(index, _)| *index == 0).expect("corner root is on the edge");
         assert!(corner.1.x < 0.0 && corner.1.y < 0.0, "corner points out of the patch");
         assert!(edge.len() < roots.len() / 4);
+    }
+
+    #[test]
+    fn a_sparse_crown_is_not_an_edge() {
+        let mut roots = Vec::new();
+        for i in 0..60 {
+            for j in 0..60 {
+                roots.push(Vec3::new(i as f32 * 0.0005, j as f32 * 0.0005, 0.0));
+            }
+        }
+        let dense = roots.len();
+        for i in 0..20 {
+            for j in 0..20 {
+                roots.push(Vec3::new(1.0 + i as f32 * 0.0015, j as f32 * 0.0015, 0.0));
+            }
+        }
+        let edge = edge_strands(&roots);
+        let middle = dense + 10 * 20 + 10;
+        assert!(!edge.iter().any(|(index, _)| *index == middle));
+        assert!(edge.iter().any(|(index, _)| *index == dense));
     }
 
     #[test]

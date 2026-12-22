@@ -25,6 +25,7 @@ pub mod field;
 pub mod horizon;
 #[cfg(feature = "render")]
 pub mod live;
+pub mod map;
 pub mod mulch;
 #[cfg(feature = "render")]
 pub mod pieces;

@@ -26,6 +26,7 @@ use crate::offset_events::{OffsetError, find_crossing, propagate, signed_area};
 use bevy_math::{DVec2, DVec3};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Ready-made kinds of building.
 #[derive(
@@ -77,6 +78,17 @@ impl BuildingStyle {
     }
 }
 
+/// One opening put at a chosen place instead of on the bay grid.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlacedOpening {
+    /// Loop and edge as in the caller's outline.
+    pub wall: (u32, u32),
+    pub storey: u32,
+    /// Distance of its centre from the start of the caller's edge.
+    pub along: f64,
+    pub spec: OpeningSpec,
+}
+
 /// Everything that shapes a building. Lengths in metres.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BuildingSpec {
@@ -119,6 +131,12 @@ pub struct BuildingSpec {
     /// Segments of an arched head.
     pub arch_segments: u32,
     pub roof: BuildingRoof,
+    /// Openings at chosen places. If there are any, the bay grid and `door` are not used.
+    #[serde(default)]
+    pub placed: Vec<PlacedOpening>,
+    /// Holes in floors for stairs and shafts: floor number (0 = ground) and outline.
+    #[serde(default)]
+    pub floor_holes: Vec<(u32, Vec<[f64; 2]>)>,
 }
 
 impl Default for BuildingSpec {
@@ -169,6 +187,8 @@ impl BuildingSpec {
                 shape: RoofShape::Gable { deg: 45.0 },
                 ..Default::default()
             },
+            placed: Vec::new(),
+            floor_holes: Vec::new(),
         };
         match style {
             BuildingStyle::Cottage => base,
@@ -724,6 +744,15 @@ pub fn build_building(
         });
     let mut m = PartMesh::new();
     let mut hole_list: Vec<Hole> = Vec::new();
+    // caller's edges that were turned round run the other way
+    let turned: Vec<bool> = std::iter::once(outer)
+        .chain(holes.iter().map(Vec::as_slice))
+        .enumerate()
+        .map(|(l, raw)| {
+            let p: Vec<DVec2> = raw.iter().map(|c| DVec2::from_array(*c)).collect();
+            (signed_area(&p) > 0.0) != (l == 0)
+        })
+        .collect();
     let mut frames: Vec<WallFrame> = Vec::new();
     let mut flat_labels: Vec<(usize, usize)> = Vec::new();
     // ---- walls: one solid ----
@@ -755,7 +784,20 @@ pub fn build_building(
             let blind = spec.blind_edges.contains(&(l as u32, label as u32));
             let is_entry = l == 0 && e == entry;
             let least = 0.9;
-            if !blind && hi - lo >= least && t >= 0.1 {
+            if !spec.placed.is_empty() {
+                let near = ((inner[l][e] - a).dot(along) + 0.05).max(0.05);
+                let far = (length - 0.05).min((inner[l][(e + 1) % n] - a).dot(along) - 0.05);
+                place_openings(
+                    spec,
+                    (l, label),
+                    flat,
+                    (turned[l], length, near, far),
+                    &floor,
+                    &mut c,
+                    &mut hole_list,
+                    &mut notes,
+                );
+            } else if !blind && hi - lo >= least && t >= 0.1 {
                 let bays = (((hi - lo) / spec.bay_width + 0.08).floor() as usize).clamp(1, 1023);
                 let cell = (hi - lo) / bays as f64;
                 c.extend((0..=bays).map(|i| lo + cell * i as f64));
@@ -805,7 +847,10 @@ pub fn build_building(
             cuts.push(c);
         }
     }
-    if spec.door.is_some() && !hole_list.iter().any(|h| h.spec.kind == OpeningKind::Door) {
+    if spec.placed.is_empty()
+        && spec.door.is_some()
+        && !hole_list.iter().any(|h| h.spec.kind == OpeningKind::Door)
+    {
         notes.push("the entry wall is too short for a door".into());
     }
     // grid points: per loop, a ring of columns (corner, cuts...) times levels times two sides
@@ -845,8 +890,17 @@ pub fn build_building(
         .iter()
         .map(|c| vec![usize::MAX; c.len() * rows])
         .collect();
+    // further holes in a cell that has one already (only with placed openings)
+    let mut more: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
     for (i, h) in hole_list.iter().enumerate() {
-        holes_at[h.edge][h.cell * rows + h.row] = i;
+        let slot = &mut holes_at[h.edge][h.cell * rows + h.row];
+        if *slot == usize::MAX {
+            *slot = i;
+        } else {
+            more.entry((h.edge, h.cell * rows + h.row))
+                .or_default()
+                .push(i);
+        }
     }
     let side = rows as u32;
     for (edge, cols) in column.iter().enumerate() {
@@ -880,6 +934,23 @@ pub fn build_building(
                 if h == usize::MAX {
                     m.add(&corner, outer_tag);
                     m.add(&[1, 0, 3, 2].map(|k: usize| corner[k] + side), inner_tag);
+                    continue;
+                }
+                if let Some(others) = more.get(&(edge, cell * rows + r as usize)) {
+                    let all: Vec<&Hole> = std::iter::once(&h)
+                        .chain(others)
+                        .map(|&i| &hole_list[i])
+                        .collect();
+                    let us = [cuts[edge][cell], cuts[edge][cell + 1]];
+                    let zs = [levels[r as usize], levels[r as usize + 1]];
+                    panel_with_holes(
+                        &mut m,
+                        &frames[edge],
+                        (corner, side, t),
+                        (us, zs),
+                        &all,
+                        [outer_tag, inner_tag],
+                    );
                     continue;
                 }
                 let hole = &hole_list[h];
@@ -1017,9 +1088,28 @@ pub fn build_building(
             part: "ceiling",
             ..top
         };
+        let mut cut = inner.clone();
+        for (_, hole) in spec
+            .floor_holes
+            .iter()
+            .filter(|(k, _)| *k as i32 == top.storey)
+        {
+            let mut p: Vec<DVec2> = hole.iter().map(|c| DVec2::from_array(*c)).collect();
+            if signed_area(&p) > 0.0 {
+                p.reverse();
+            }
+            cut.push(p);
+        }
+        let cut_tris;
+        let (inner, inner_tris) = if cut.len() > inner.len() {
+            cut_tris = triangulate_region(&cut);
+            (&cut, &cut_tris)
+        } else {
+            (&inner, &inner_tris)
+        };
         m.slab(
-            &inner,
-            &inner_tris,
+            inner,
+            inner_tris,
             &|p| p.extend(z - h),
             &|p| p.extend(z),
             [top, under, under],
@@ -1056,6 +1146,17 @@ pub fn build_building(
     // ---- roof ----
     let mut roof = spec.roof.clone();
     // caller's edge numbers to ours
+    roof.flush = roof
+        .flush
+        .iter()
+        .filter_map(|&(l, e)| {
+            let i = labels
+                .get(l as usize)?
+                .iter()
+                .position(|&x| x == e as usize)?;
+            Some((l, i as u32))
+        })
+        .collect();
     roof.edges = roof
         .edges
         .iter()
@@ -1121,6 +1222,142 @@ pub fn build_building(
         wall_thickness: t,
         notes,
     })
+}
+
+/// Puts the chosen openings of one wall into `holes` and cuts its columns around them.
+/// `run` is whether the caller's edge runs the other way, the wall length and the usable range.
+#[allow(clippy::too_many_arguments)]
+fn place_openings(
+    spec: &BuildingSpec,
+    (l, label): (usize, usize),
+    flat: usize,
+    (turned, length, near, far): (bool, f64, f64, f64),
+    floor: &dyn Fn(usize) -> f64,
+    cuts: &mut Vec<f64>,
+    holes: &mut Vec<Hole>,
+    notes: &mut Vec<String>,
+) {
+    let margin = 0.06;
+    let mut mine: Vec<Hole> = Vec::new();
+    for (i, p) in spec.placed.iter().enumerate() {
+        if p.wall != (l as u32, label as u32) {
+            continue;
+        }
+        let row = p.storey as usize;
+        let mid = if turned { length - p.along } else { p.along };
+        let (a, b) = (
+            mid - 0.5 * p.spec.width - margin,
+            mid + 0.5 * p.spec.width + margin,
+        );
+        let height = if row == 0 {
+            spec.ground_height
+        } else {
+            spec.storey_height
+        };
+        let top = p.spec.sill_height + p.spec.height;
+        let clash = mine.iter().any(|h| {
+            let (c, d) = (h.outline[0].x, h.outline[1].x);
+            h.row == row + 1 && a < d && b > c
+        });
+        if row >= spec.storeys as usize || a < near || b > far || top > height - 0.05 || clash {
+            notes.push(format!(
+                "placed opening {i} was left out: it does not fit its wall or meets another one"
+            ));
+            continue;
+        }
+        mine.push(Hole {
+            edge: flat,
+            cell: 0,
+            row: row + 1,
+            outline: opening_outline(
+                mid,
+                floor(row) + p.spec.sill_height,
+                p.spec.width,
+                p.spec.height,
+                p.spec.head,
+                spec.arch_segments,
+            ),
+            spec: p.spec.clone(),
+            room: p.spec.width + 0.2,
+            tag: PartTag::new(Mat::Wall, "reveal")
+                .wall(wall_id(l, label))
+                .storey(row as i32)
+                .opening(opening_id(l, label, row, i.min(1023))),
+        });
+    }
+    // openings above each other share a column as wide as all of them
+    mine.sort_by(|a, b| a.outline[0].x.total_cmp(&b.outline[0].x));
+    let mut end = f64::MIN;
+    for h in &mut mine {
+        let (a, b) = (h.outline[0].x - margin, h.outline[1].x + margin);
+        if a > end + 1e-6 {
+            cuts.push(a);
+            cuts.push(b);
+            end = b;
+        } else if b > end {
+            end = b;
+            if let Some(last) = cuts.last_mut() {
+                *last = b;
+            }
+        }
+        h.cell = cuts.len() - 2;
+    }
+    holes.append(&mut mine);
+}
+
+/// Wall panel between four grid points with several holes in it.
+/// `grid` is the outer corners, the step to the inner ones and the wall thickness.
+fn panel_with_holes(
+    m: &mut PartMesh,
+    f: &WallFrame,
+    (corner, side, t): ([u32; 4], u32, f64),
+    ([u0, u1], [z0, z1]): ([f64; 2], [f64; 2]),
+    holes: &[&Hole],
+    tags: [PartTag; 2],
+) {
+    let mut loops = vec![vec![
+        DVec2::new(u0, z0),
+        DVec2::new(u1, z0),
+        DVec2::new(u1, z1),
+        DVec2::new(u0, z1),
+    ]];
+    loops.extend(
+        holes
+            .iter()
+            .map(|h| h.outline.iter().rev().copied().collect::<Vec<_>>()),
+    );
+    let tris = triangulate_region(&loops);
+    for (d, shift, tag) in [(0.0, 0, tags[0]), (t, side, tags[1])] {
+        let mut ids: Vec<u32> = corner.iter().map(|c| c + shift).collect();
+        for h in holes {
+            let base = m.points.len() as u32;
+            ids.extend(base..base + h.outline.len() as u32);
+            let ring: Vec<DVec3> = h.outline.iter().rev().map(|p| f.at(p.x, p.y, d)).collect();
+            m.points.extend(ring);
+        }
+        for tri in &tris {
+            let mut q = tri.map(|i| ids[i as usize]);
+            if d > 0.0 {
+                q.reverse();
+            }
+            m.add(&q, tag);
+        }
+        if d > 0.0 {
+            continue;
+        }
+        // rims once the inner points are known: they follow the outer ones in the same order
+        let count: u32 = holes.iter().map(|h| h.outline.len() as u32).sum();
+        let mut at = ids[4];
+        for h in holes {
+            let k = h.outline.len() as u32;
+            for i in 0..k {
+                let j = (i + 1) % k;
+                // stored backwards, so the ring already runs the way a rim needs
+                m.add(&[at + j, at + i, at + count + i, at + count + j], h.tag);
+            }
+            at += k;
+        }
+    }
 }
 
 /// Plans the roof and checks that it covers its outline; falls back to simpler roofs on
