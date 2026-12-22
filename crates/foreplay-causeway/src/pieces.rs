@@ -4,6 +4,7 @@
 
 //! What lies and grows on a road, as real meshes for Tessera scatter: stones that broke out of
 //! it, grass on the verge and in the cracks, fallen leaves and twigs, a tyre.
+use crate::land::Land;
 use crate::road::{Class, LENGTH, REACH, Road};
 use foreplay_lattice::util::{Rng, V3, clamp, fbm2, lerp, smooth, v3};
 use foreplay_soil::shapes::{self, LeafKind};
@@ -378,7 +379,7 @@ pub fn scatter(road: &Road, things: &Things, l: &Litter) -> (Vec<ScatterInstance
             // a little of it is in the dust
             let y = road.height(s.at[0], z) + s.r * lerp(0.18, 0.46, r.f());
             let mut i = place(pick(&things.chips, r.f()), r.u(), v3(s.at[0], y, z), r.f() * TAU, r.f() * TAU, 0.35 * r.f(), size);
-            let earthy = if b.class == Class::Dirt { 0.35 } else { 0.0 };
+            let earthy = if b.formed { 0.8 } else if b.class == Class::Dirt { 0.35 } else { 0.0 };
             i.a = clamp(road.at(s.at[0], z).dust + 0.25 * r.s() + earthy, 0.0, 1.0);
             solid.push(i);
         }
@@ -457,6 +458,67 @@ pub fn scatter(road: &Road, things: &Things, l: &Litter) -> (Vec<ScatterInstance
         let range = if k % 11 == 0 { &things.twigs } else { &things.leaves };
         let len = if k % 11 == 0 { len * 1.7 } else { len };
         let mut i = place(pick(range, g.f()), g.u(), v3(x, y, z), g.f() * TAU, g.f() * TAU, 0.25 * g.f(), v3(len, len, len));
+        i.a = 0.55 * g.f();
+        thin.push(i);
+    }
+    (solid, thin)
+}
+
+/// What grows and lies on the land around `eye` (road's frame), out to where nobody can tell: grass
+/// where the land lets it, stones on loose ground, leaves. In the road's frame, like
+/// [`scatter`], is what lies on the road itself; use [`Litter::grass`] 0 for that.
+///
+/// These stand in the world already; [`crate::render::Renderer::draw_placed`] takes them as they are.
+/// `l.span[1]` is how far from the road's middle stones over 1 cm are cleared away.
+#[must_use]
+pub fn scatter_land(land: &Land, things: &Things, eye: [f32; 2], look: [f32; 2], l: &Litter) -> (Vec<ScatterInstance>, Vec<ScatterInstance>) {
+    let mut g = Rng(l.seed.wrapping_mul(2_654_435_769) | 1);
+    let pick = |r: &std::ops::Range<u32>, f: f32| r.start + ((f * (r.end - r.start) as f32) as u32).min(r.end - r.start - 1);
+    let ahead = look[1].atan2(look[0]);
+    let (mut solid, mut thin) = (Vec::new(), Vec::new());
+    // evenly many at each distance: thick underfoot, thin far off
+    for _ in 0..(300_000.0 * l.grass) as usize {
+        let (a, out) = (ahead + 1.05 * g.s(), 0.35 + 75.0 * g.f().powf(1.15));
+        let (x, z) = (eye[0] + a.cos() * out, eye[1] + a.sin() * out);
+        let p = land.plot(x, z);
+        let clump = fbm2(x * 1.3 + 9.0, z * 1.3, 3) * 0.5 + 0.5;
+        let (keep, tall, dry, turn) = (g.f(), g.f(), g.s(), g.f());
+        if keep > p.green * p.green * lerp(0.35, 1.0, clump) {
+            continue;
+        }
+        // shorter where it is trodden, stony or steep
+        let tall = l.tall * p.green * (0.30 + 0.85 * clump) * (0.5 + 0.7 * tall);
+        let w = tall.max(0.10) * (0.9 + 0.055 * out);
+        let mut i = place(pick(&things.grass, g.f()), g.u(), v3(x, land.height(x, z) - 0.015, z), turn * TAU, g.f() * TAU, 0.15 * g.f(), v3(w, tall * (1.0 + 0.006 * out), w));
+        i.a = clamp(0.46 + 0.9 * fbm2(x * 0.35, z * 0.35 + 5.0, 3) + 0.2 * dry, 0.0, 1.0);
+        thin.push(i);
+    }
+    // stones that came out of the cuts and washed down the ditches
+    for _ in 0..90_000 {
+        let (a, out) = (ahead + 1.05 * g.s(), 0.35 + 32.0 * g.f().powf(1.3));
+        let (x, z) = (eye[0] + a.cos() * out, eye[1] + a.sin() * out);
+        let p = land.plot(x, z);
+        let (keep, big) = (g.f(), g.f());
+        if keep > 0.05 * (1.0 - p.green) + 0.45 * p.loose || p.water > p.h + 0.03 {
+            continue;
+        }
+        let r = 0.006 + 0.075 * big.powi(9);
+        if p.u.abs() < l.span[1] && r > 0.012 {
+            continue;
+        }
+        let [fx, fz] = land.slope(x, z);
+        let size = v3(r * (0.8 + 0.5 * g.f()), r * (0.7 + 0.3 * g.f()), r * (0.8 + 0.5 * g.f()));
+        let mut i = place(pick(&things.chips, g.f()), g.u(), v3(x, land.height(x, z) + r * lerp(0.05, 0.35, g.f()), z), g.f() * TAU, (-fz).atan2(-fx), fx.hypot(fz).atan(), size);
+        i.a = clamp(0.85 + 0.3 * g.s(), 0.0, 1.0);
+        solid.push(i);
+    }
+    for k in 0..(4000.0 * l.leaves) as usize {
+        let (a, out) = (ahead + 1.05 * g.s(), 0.35 + 18.0 * g.f());
+        let (x, z) = (eye[0] + a.cos() * out, eye[1] + a.sin() * out);
+        let len = if k % 11 == 0 { 0.06 } else { 0.035 + 0.045 * g.f() };
+        let range = if k % 11 == 0 { &things.twigs } else { &things.leaves };
+        let [fx, fz] = land.slope(x, z);
+        let mut i = place(pick(range, g.f()), g.u(), v3(x, land.height(x, z) + 0.006, z), g.f() * TAU, (-fz).atan2(-fx), fx.hypot(fz).atan(), v3(len, len, len));
         i.a = 0.55 * g.f();
         thin.push(i);
     }

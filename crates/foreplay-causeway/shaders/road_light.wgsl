@@ -12,7 +12,7 @@ const LEVELS = 8;
 struct View {
     eye: vec4<f32>,         // w: tan of half the view height
     fwd: vec4<f32>,         // w: width over height
-    right: vec4<f32>,
+    right: vec4<f32>,       // w: points a side of the land's grid, 0 without land
     up: vec4<f32>,          // w: near plane
     sun: vec4<f32>,         // w: strength
     sun_c: vec4<f32>,       // w: far plane
@@ -20,7 +20,8 @@ struct View {
     size: vec4<f32>,        // fine width, fine height, samples a side, texels a level
     lens: vec4<f32>,        // blur (fine pixels at infinity), focus distance, exposure, haze
     opts: vec4<f32>,        // tree shade 0..1, wetness on/off, clouds of dust, highest piece (m)
-    lie: vec4<f32>,         // hills, bends (m), shift along the road (m), where the land starts
+    lie: vec4<f32>,         // hills, bends (m), shift along the road (m), where the land starts;
+                            // with land: low corner x, z, cell (m), highest point (m)
     thin_clip: mat4x4<f32>,
     level: array<vec4<f32>, 8>,     // low corner x, z, texel (m), -
 }
@@ -63,8 +64,8 @@ struct Which { level: vec4<u32> }
 @group(1) @binding(4) var stones_from_above: texture_depth_2d;
 @group(1) @binding(5) var bare_h: texture_2d<f32>;
 
-const TOP = 7.0;            // the maps from above look down from here (m)
-const DEEP = 7.0;
+const TOP = 24.0;           // the maps from above look down from here (m)
+const DEEP = 24.0;
 
 @compute @workgroup_size(8, 8)
 fn bake(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -81,11 +82,18 @@ fn bake(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var k = 0u; k < 4u; k++) {
         let o = vec2<f32>(0.125 + 0.5 * f32(k & 1u) + 0.25 * f32(k >> 1u), 0.125 + 0.5 * f32(k >> 1u) + 0.25 * f32(1u - (k & 1u)));
         var p = l.xy + (vec2<f32>(id.xy) + o) * l.z;
-        let mid = lie_middle(p.y);
-        p.x = (p.x - mid.x) / sqrt(1.0 + mid.y * mid.y);
-        let s = road_skin(p, l.z * 0.7);
-        land += lie_height(p.x, p.y);
-        at_ += p;
+        var s: Skin;
+        if (V.right.w > 0.5) {
+            let lay = land_skin(p, l.z * 0.7);
+            s = lay.skin;
+            land += lay.land;
+        } else {
+            let mid = lie_middle(p.y);
+            p.x = (p.x - mid.x) / sqrt(1.0 + mid.y * mid.y);
+            s = road_skin(p, l.z * 0.7);
+            land += lie_height(p.x, p.y);
+            at_ += p;
+        }
         h += s.h; h2 += s.h * s.h;
         c += s.c; rough += s.rough;
         m.x += s.sat; m.z += s.kind;
@@ -93,7 +101,8 @@ fn bake(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     h *= 0.25;
     // on a slope a hollow runs over its low lip, so less stands in it
-    let depth = max(water - h - 0.07 * lie_steep(at_ * 0.25), 0.0) * V.opts.y;
+    let lip = select(0.07 * lie_steep(at_ * 0.25), 0.0, V.right.w > 0.5);
+    let depth = max(water - h - lip, 0.0) * V.opts.y;
     textureStore(bake_h, id.xy, vec4<f32>(h + depth + land * 0.25));
     textureStore(bake_c, id.xy, vec4<f32>(max(c * 0.25, vec3<f32>(0.0)), rough * 0.25));
     // the unevenness inside a texel makes it rougher
@@ -106,7 +115,7 @@ fn raise(@builtin(global_invocation_id) id: vec3<u32>) {
     if (any(id.xy >= vec2<u32>(u32(V.size.w)))) { return; }
     let d = textureLoad(stones_from_above, id.xy, 0);
     let h = textureLoad(bare_h, id.xy, 0).x;
-    textureStore(bake_h, id.xy, vec4<f32>(max(h, select(TOP - d * (TOP + DEEP), -9.0, d >= 1.0))));
+    textureStore(bake_h, id.xy, vec4<f32>(max(h, select(TOP - d * (TOP + DEEP), -99.0, d >= 1.0))));
 }
 
 @group(1) @binding(0) var ground_h: texture_2d_array<f32>;
@@ -159,7 +168,7 @@ fn ground4(t: texture_2d_array<f32>, i: i32, p: vec2<f32>) -> vec4<f32> {
 fn trees(d: vec3<f32>) -> f32 {
     let a = normalize(d.xz);
     let q = vec3<f32>(a * 5.0, 1.0);
-    let gap = ss(0.90, 0.995, abs(a.y));        // the road runs through them
+    let gap = ss(0.90, 0.995, abs(a.y)) * select(1.0, 0.0, V.right.w > 0.5);        // the road runs through them
     return (0.115 + 0.060 * fb(q) + 0.030 * fb(q * 5.0) + 0.012 * fb(q * 21.0)) * (1.0 - 0.72 * gap);
 }
 fn sky(d: vec3<f32>) -> vec3<f32> {
@@ -220,9 +229,24 @@ fn sun_seen(q: vec3<f32>, px: f32, r0: f32, r1: f32) -> f32 {
     for (var i = 0; i < 44; i++) {
         let p = q + l * t;
         if (p.y > q.y + V.opts.w || t > 2.2) { break; }
-        let h = above(p.xz, max(texel, t * 0.012));
+        // between texels a steep face would be a stair that shades itself
+        let far = max(texel, t * 0.012);
+        var h = 0.0;
+        if (V.right.w > 0.5) { h = height4(above_h, level_at(p.xz, far), p.xz); } else { h = above(p.xz, far); }
         if (h > p.y) { return 0.0; }
         t += max(texel * 0.75, max(t * 0.09, (p.y - h) * 0.35));
+    }
+    if (V.right.w > 0.5) {
+        // the hills themselves
+        t = max(t, max(0.3, texel * 6.0));
+        for (var i = 0; i < 48; i++) {
+            let p = q + l * t;
+            if (p.y > V.lie.w || t > 70.0) { break; }
+            let h = height4(ground_h, level_at(p.xz, max(texel, t * 0.008)), p.xz);
+            // coarser maps leave out the smaller blocks, so near by they may be a little off
+            if (h > p.y + 0.05 + 0.005 * t) { return 0.0; }
+            t += max(0.06 + t * 0.04, (p.y - h) * 0.4);
+        }
     }
     return 1.0;
 }
@@ -279,7 +303,9 @@ fn shade(s: Spot, z: f32, px: f32, pix: vec2<f32>, lift: f32) -> vec3<f32> {
     var sun = tree_shade(s.q) * V.sun.w * (1.0 - 0.93 * V.sky_c.w);
     if (nl > 0.0 || s.trans > 0.0) {
         sun *= thin_shade(s.q + n * 0.002 + l * 0.003, r0 * 6.28);
-        if (sun > 0.0) { sun *= sun_seen(s.q + n * max(px * 0.5, lift), px, r0, r1); }
+        // a steep face climbs far within one texel of the map, so start well off it
+        let off = select(0.0, 1.2 * V.level[level_at(s.q.xz, px)].z * (1.0 - n.y), V.right.w > 0.5);
+        if (sun > 0.0) { sun *= sun_seen(s.q + n * max(max(px * 0.5, lift), off), px, r0, r1); }
     }
     let sunc = V.sun_c.rgb * sun;
     var alb = s.c;
@@ -372,7 +398,9 @@ fn light(@builtin(global_invocation_id) id: vec3<u32>) {
     if (d < 1.0) { z_piece = near * far / (far - d * (far - near)); }
 
     // march to the ground
-    let top = 0.34 + 4.1 * V.lie.x;
+    let on_land = V.right.w > 0.5;
+    let top = select(0.34 + 4.1 * V.lie.x, V.lie.w, on_land);
+    let slope = select(0.55, 1.15, on_land);        // about as steep as it gets
     var z = near;
     if (V.eye.y > top) { z = select(1e6, (V.eye.y - top) / -ray.y, ray.y < -1e-5); }
     let speed = length(ray.xz);
@@ -380,23 +408,30 @@ fn light(@builtin(global_invocation_id) id: vec3<u32>) {
     var back = z;
     var lev = 0;
     if (z < far) {
-        for (var i = 0; i < 260; i++) {
+        for (var i = 0; i < select(260, 480, on_land); i++) {
             let p = V.eye.xyz + ray * z;
             if (z > min(far, z_piece + 0.05) || p.y > top + 0.01 && ray.y > 0.0) { break; }
             lev = level_at(p.xz, z * cone);
             let gap = p.y - height4(ground_h, lev, p.xz);
-            if (gap <= 0.0) { hit = true; break; }
+            if (gap <= 0.0) {
+                // past the last map stands the wood
+                let e = V.level[LEVELS - 1];
+                let u = (p.xz - e.xy) / e.z;
+                hit = !on_land || (all(u > vec2<f32>(1.0)) && all(u < vec2<f32>(V.size.w - 1.0)));
+                break;
+            }
             back = z;
-            z += max(gap * 0.75 / (-ray.y + 0.55 * speed), V.level[lev].z * 0.45 / speed);
+            z += max(gap * 0.75 / (-ray.y + slope * speed), V.level[lev].z * 0.45 / speed);
         }
     }
     if (hit) {
         var a = back;
-        for (var i = 0; i < 6; i++) {
+        for (var i = 0; i < 13; i++) {
             let m = 0.5 * (a + z);
             let p = V.eye.xyz + ray * m;
             if (p.y > height4(ground_h, lev, p.xz)) { a = m; } else { z = m; }
         }
+        z = a;      // just outside, or the ground would shade itself
     }
     var out: vec3<f32>;
     var depth = z;

@@ -14,6 +14,7 @@
 //! Without features nothing here knows about a graphics card.
 
 pub mod fracture;
+pub mod land;
 pub mod lie;
 #[cfg(feature = "render")]
 pub mod pieces;
@@ -24,6 +25,7 @@ pub mod road;
 pub mod wheel;
 
 pub use fracture::{Broken, Crack, Layer, Net};
+pub use land::{Land, Way};
 pub use lie::Lie;
 pub use road::{Build, Cell, Class, Contact, Loose, Road};
 
@@ -35,6 +37,9 @@ pub const ROAD_SURFACE_WGSL: &str = include_str!("../shaders/road_surface.wgsl")
 pub const ROAD_STONE_WGSL: &str = include_str!("../shaders/road_stone.wgsl");
 /// WGSL: finds the road with a ray and lights it. For [`render`].
 pub const ROAD_LIGHT_WGSL: &str = include_str!("../shaders/road_light.wgsl");
+
+/// WGSL: the road on real land and the ground beside it. For [`render`].
+pub const ROAD_LAND_WGSL: &str = include_str!("../shaders/road_land.wgsl");
 
 #[cfg(test)]
 mod tests;

@@ -25,6 +25,21 @@ surface follows from how the road was built and what it went through.
 `lie::Lie` then lays the road into rolling land: climbs, dips, banked bends and hillsides. Nothing
 is ever flat; a test holds it to that.
 
+## On real land
+
+`land::Land` takes a grid of heights and a road's middle line, as TerrainForge's
+`carve_with_routes` gives them (`Land::formed`, feature `terrain`). The land keeps its shape: crown,
+wheel ruts, rollers, berms, cuts, fill and ditches are TerrainForge's, and `Build::gravel_on_land`
+and `Build::trail_on_land` add only what is finer. `shaders/road_land.wgsl` bends the road's own
+frame along the route and covers the ground beside it: grass where roots can hold, loose stones on
+fill and in ditches, and where a cut is too steep for soil the beds of rock, broken into blocks.
+`Land::rain` lets water run off and stand, level, only where the ground has no way out.
+
+```sh
+cargo run --release -p foreplay-causeway --features terrain --bin landshots -- DIR
+#   --at 0:36,1:84 looks along route 0 from 36 m and along route 1 from 84 m
+```
+
 `road_skin(p, px)` in `shaders/road_surface.wgsl` turns that field into millimetres: four sizes of
 crushed stone, each with its own outline, sink, tilt, mineral and wear, bitumen between them, worn
 paint that runs over the stones, sealed cracks, broomed concrete with joints, crust, lichen and
@@ -64,12 +79,14 @@ cargo run --release -p foreplay-causeway --features iguazu --bin roadshots -- DI
 
 - Not measured on a real graphics card: this renderer is for stills (about a minute for a full HD
   picture on a processor), not a game frame.
-- `lie::Lie` rolls the test strip through hills and bends. TerrainForge's routes
-  (`foreplay_terrain::landform::carve_with_routes`) take over next, with their own water and washouts.
+- One road at a time is laid on `Land`; the other routes there are bare earth.
+- Rock beds are raised on a grid of heights, so they cannot overhang and look drawn out at the foot
+  of the steepest cuts.
+- TerrainForge's coming `wear` (a faint line of bent grass up to bare earth) is not read yet.
 - Rainline draws the asphalt and gravel, but not yet the cracks, potholes and loose stones.
 - Cobbles, bridges, junctions.
 
 ## Pictures
 
-In `docs/design/causeway-road-surfaces/`. `forest-*-before-after` is Rainline, the drivable forest,
+In `docs/design/causeway-road-surfaces/`. `land-*` and `trail-*` are on TerrainForge's hills. `forest-*-before-after` is Rainline, the drivable forest,
 from one camera. In `pavement-before-after` the place and the camera differ.

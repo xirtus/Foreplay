@@ -30,6 +30,10 @@ pub struct Build {
     pub class: Class,
     /// Half the width of the driven part (m).
     pub half: f32,
+    /// How far each wheel runs from the middle of its lane (m); 0 is a trail with one worn line.
+    pub track: f32,
+    /// The land under it already has its crown, ruts and ditches, so only what is finer is added.
+    pub formed: bool,
     /// Largest stone in the top layer (m).
     pub stone: f32,
     /// Mean texture depth of the top layer (m): about 0.0006 dense asphalt, 0.0015 surface
@@ -49,15 +53,25 @@ pub struct Build {
 impl Build {
     #[must_use]
     pub fn country(seed: u32) -> Build {
-        Build { class: Class::Country, half: 3.3, stone: 0.011, texture: 0.0011, age: 0.75, tired: 0.8, sealed: 0.45, grade: 0.004, seed }
+        Build { class: Class::Country, half: 3.3, track: 0.82, formed: false, stone: 0.011, texture: 0.0011, age: 0.75, tired: 0.8, sealed: 0.45, grade: 0.004, seed }
     }
     #[must_use]
     pub fn street(seed: u32) -> Build {
-        Build { class: Class::Street, half: 3.4, stone: 0.009, texture: 0.0008, age: 0.5, tired: 0.35, sealed: 0.3, grade: 0.003, seed }
+        Build { class: Class::Street, half: 3.4, track: 0.82, formed: false, stone: 0.009, texture: 0.0008, age: 0.5, tired: 0.35, sealed: 0.3, grade: 0.003, seed }
     }
     #[must_use]
     pub fn dirt(seed: u32) -> Build {
-        Build { class: Class::Dirt, half: 1.75, stone: 0.022, texture: 0.003, age: 1.0, tired: 0.8, sealed: 0.0, grade: 0.006, seed }
+        Build { class: Class::Dirt, half: 1.75, track: 0.78, formed: false, stone: 0.022, texture: 0.003, age: 1.0, tired: 0.8, sealed: 0.0, grade: 0.006, seed }
+    }
+    /// A gravel road on land that was shaped for it, `half` wide each side.
+    #[must_use]
+    pub fn gravel_on_land(half: f32, seed: u32) -> Build {
+        Build { half, track: 0.45 * half, formed: true, ..Build::dirt(seed) }
+    }
+    /// A foot and bicycle trail on land that was shaped for it: packed earth, few stones.
+    #[must_use]
+    pub fn trail_on_land(half: f32, seed: u32) -> Build {
+        Build { half, track: 0.0, formed: true, stone: 0.014, tired: 0.4, ..Build::dirt(seed) }
     }
 }
 
@@ -131,7 +145,7 @@ pub struct Road {
     pub loose: Vec<Loose>,
 }
 
-fn rough(x: f32, z: f32, size: f32, oct: u32, salt: u32) -> f32 {
+pub(crate) fn rough(x: f32, z: f32, size: f32, oct: u32, salt: u32) -> f32 {
     let s = salt as f32;
     fbm2(x / size + s * 17.31, z / size - s * 9.73, oct)
 }
@@ -238,8 +252,9 @@ impl Road {
     #[must_use]
     pub fn load(b: &Build, x: f32, z: f32) -> f32 {
         let (lanes, track, wander): (&[f32], f32, f32) = match b.class {
-            Class::Dirt => (&[0.0], 0.78, 0.13),
-            _ => (&[-0.5, 0.5], 0.82, 0.19),
+            Class::Dirt if b.track < 0.3 => (&[0.0], b.track, 0.32),
+            Class::Dirt => (&[0.0], b.track, 0.13),
+            _ => (&[-0.5, 0.5], b.track, 0.19),
         };
         let sway = if b.class == Class::Dirt { 0.14 * rough(0.0, z, 9.0, 2, b.seed + 5) } else { 0.06 * rough(0.0, z, 14.0, 2, b.seed + 5) };
         lanes
@@ -467,12 +482,16 @@ impl Road {
 
     fn lay_dirt(&mut self) {
         let b = self.build;
+        let trail = b.track < 0.3;
+        // what the land has already
+        let bare = if b.formed { 0.0 } else { 1.0 };
         let holes: Vec<[f32; 3]> = {
             let mut g = Rng(b.seed * 7 + 1);
-            (0..13)
+            let n = if trail { 4 } else { 13 };
+            (0..n)
                 .map(|k| {
-                    let z = (k as f32 + 0.2 + 0.6 * g.f()) * LENGTH / 13.0;
-                    let side = if g.f() < 0.5 { -0.78 } else { 0.78 };
+                    let z = (k as f32 + 0.2 + 0.6 * g.f()) * LENGTH / n as f32;
+                    let side = if g.f() < 0.5 { -b.track } else { b.track };
                     [side + 0.12 * g.s(), z, 0.14 + 0.20 * g.f() * g.f()]
                 })
                 .collect()
@@ -481,14 +500,14 @@ impl Road {
             let load = Self::load(&b, x, z);
             c.load = load;
             let deep = 0.040 * (0.7 + 0.9 * rough(x * 0.2, z, 3.5, 2, b.seed + 81));
-            let mut h = 0.03 * rough(x, z, 2.2, 3, b.seed + 82) + 0.010 * rough(x, z, 0.35, 4, b.seed + 83) * (1.0 - 0.75 * load);
-            h -= deep * load;
+            let mut h = 0.03 * bare * rough(x, z, 2.2, 3, b.seed + 82) + 0.010 * rough(x, z, 0.35, 4, b.seed + 83) * (1.0 - 0.75 * load);
+            h -= deep * load * lerp(0.35, 1.0, bare);
             // soil squeezed up beside the wheels
-            h += 0.016 * smooth(0.06, 0.45, load) * smooth(0.95, 0.5, load);
+            h += 0.016 * bare * smooth(0.06, 0.45, load) * smooth(0.95, 0.5, load);
             // washboard: wheels hop at one beat, so ripples about 55 cm apart march down the road
             let where_ = smooth(0.05, 0.35, rough(3.0, z, 5.0, 2, b.seed + 84));
             let beat = z / 0.55 + 0.35 * rough(x, z, 1.4, 2, b.seed + 85);
-            h += 0.011 * where_ * load * (beat * std::f32::consts::TAU).sin();
+            h += if trail { 0.0 } else { 0.011 } * where_ * load * (beat * std::f32::consts::TAU).sin();
             for q in &holes {
                 let e = 1.0 + 0.45 * rough(x, z, 0.22, 3, b.seed + 86);
                 let d = (x - q[0]).hypot((z - q[1]) * 0.8) / (q[2] * e);
@@ -498,19 +517,19 @@ impl Road {
                 }
             }
             let o = x.abs() - b.half;
-            h += 0.05 * smooth(-0.35, 0.15, o) * smooth(1.0, 0.25, o) + 0.05 * rough(x, z, 0.7, 4, b.seed + 87) * smooth(-0.2, 0.6, o);
-            h -= 0.22 * smooth(0.7, 2.2, o);
+            h += 0.05 * bare * smooth(-0.35, 0.15, o) * smooth(1.0, 0.25, o) + lerp(0.015, 0.05, bare) * rough(x, z, 0.7, 4, b.seed + 87) * smooth(-0.2, 0.6, o);
+            h -= 0.22 * bare * smooth(0.7, 2.2, o);
             c.h = h;
             c.base = h - 0.2;
             c.inside = -1.0;
-            c.dust = clamp(0.45 + 0.9 * rough(x, z, 1.1, 3, b.seed + 88) + 0.3 * load, 0.0, 1.0);
-            let strip = smooth(0.42, 0.10, x.abs() + 0.25 * rough(x, z, 0.6, 3, b.seed + 89));
+            c.dust = clamp(lerp(0.10, 0.45, bare) + 0.9 * rough(x, z, 1.1, 3, b.seed + 88) + 0.3 * load, 0.0, 1.0);
+            let strip = if trail { 0.0 } else { 1.0 } * smooth(0.42, 0.10, x.abs() + 0.25 * rough(x, z, 0.6, 3, b.seed + 89));
             c.green = clamp(smooth(b.half - 0.15, b.half + 0.65, x.abs() + 0.5 * rough(x, z, 0.6, 3, b.seed + 90)) + 0.75 * strip * smooth(-0.35, 0.25, rough(x, z, 1.5, 2, b.seed + 91)), 0.0, 1.0);
             c.water = -1.0;
         });
         // stones start everywhere; each passing wheel flicks those under it to the side
         let mut g = Rng(b.seed * 131 + 9);
-        let mut stones: Vec<Loose> = (0..170_000)
+        let mut stones: Vec<Loose> = (0..if trail { 45_000 } else { 170_000 })
             .map(|_| {
                 let x = (g.f() * 2.0 - 1.0) * (b.half + 0.35);
                 Loose { at: [x, g.f() * LENGTH], r: 0.0022 + 0.017 * g.f().powi(6) }
@@ -521,7 +540,7 @@ impl Road {
             let mut k = Rng(spin | 1);
             for s in &mut stones {
                 let line = 0.14 * rough(0.0, s.at[1], 9.0, 2, b.seed + 5) + sway;
-                for w in [line - 0.78, line + 0.78] {
+                for w in [line - b.track, line + b.track] {
                     let d = s.at[0] - w;
                     // big stones are flicked, grit is more often pressed in
                     if d.abs() < 0.10 && k.f() < 0.25 + 30.0 * s.r {
@@ -591,7 +610,7 @@ impl Road {
             // fine silt settles there: smooth, pale, no stones
             c.gravel *= 1.0 - 0.8 * d;
             c.dust = c.dust.max(0.9 * d);
-            c.print = clamp(c.load * 1.25 - 0.35 - 0.8 * d, 0.0, 1.0);
+            c.print = if trail { 0.0 } else { clamp(c.load * 1.25 - 0.35 - 0.8 * d, 0.0, 1.0) };
         }
     }
 

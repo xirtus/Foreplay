@@ -83,6 +83,7 @@ fn the_shader_is_valid_and_agrees_on_sizes() {
         crate::ROAD_STONE_WGSL,
         crate::ROAD_SURFACE_WGSL,
         crate::ROAD_LIGHT_WGSL,
+        crate::ROAD_LAND_WGSL,
     ]
     .join("\n");
     let module = match naga::front::wgsl::parse_str(&src) {
@@ -215,4 +216,49 @@ fn nothing_is_ever_flat_and_nothing_is_a_cliff() {
     }
     assert!(high - low > 2.0 && steepest < 0.25, "{low}..{high} m, {steepest}");
     assert_eq!(crate::Lie::FLAT.place(1.5, 40.0), [1.5, 0.0, 40.0]);
+}
+
+/// A hillside with a bent road, a hollow in it, and a hollow beside it with a lip downhill.
+fn hillside() -> crate::Land {
+    let (n, cell) = (200usize, 0.08f32);
+    let mut h = vec![0.0f32; n * n];
+    for (k, h) in h.iter_mut().enumerate() {
+        let (x, z) = ((k % n) as f32 * cell - 8.0, (k / n) as f32 * cell - 8.0);
+        *h = 40.0 + 0.15 * x - 0.35 * (-((x - 1.0).powi(2) + z * z) / 0.5).exp();
+    }
+    let none = vec![0.0f32; n * n];
+    let way = (0..=20)
+        .map(|k| {
+            let a = k as f32 * 0.05 - 0.5;
+            crate::Way { x: 12.0 * a.cos() - 12.0, z: 12.0 * a.sin(), half: 1.0 }
+        })
+        .collect();
+    let masks = crate::land::Masks { hard: &none, tone: &none, bare: &none, washed: &none, fill_m: &none };
+    crate::Land::new(n, [-8.0; 2], cell, &h, &masks, way, 1.0)
+}
+
+#[test]
+fn a_road_on_land_finds_its_way_there_and_back() {
+    let land = hillside();
+    for (u, s) in [(0.0, 3.0), (-1.2, 6.0), (1.4, 8.5)] {
+        let [x, z] = land.spot(u, s);
+        let p = land.plot(x, z);
+        // a grid point is up to 6 cm away
+        assert!((p.u - u).abs() < 0.08 && (p.s - s).abs() < 0.12, "{u} {s} came back as {} {}", p.u, p.s);
+    }
+}
+
+#[test]
+fn rain_stands_level_in_a_hollow_and_nowhere_else() {
+    let mut land = hillside();
+    land.rain(0.05);
+    let wet: Vec<_> = land.plots.iter().enumerate().filter(|(_, p)| p.water > p.h).collect();
+    assert!(!wet.is_empty(), "the hollow stays dry");
+    let level = wet[0].1.water;
+    for (k, p) in wet {
+        let (x, z) = ((k % land.n) as f32 * land.cell - 8.0, (k / land.n) as f32 * land.cell - 8.0);
+        assert!((p.water - level).abs() < 1e-4, "the water slopes");
+        assert!(p.water - p.h < 0.0501, "deeper than the shower");
+        assert!((x - 1.0).hypot(z) < 1.5, "water on the open slope at {x} {z}");
+    }
 }

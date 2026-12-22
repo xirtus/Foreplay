@@ -1855,10 +1855,13 @@ dependencies = [
 name = "foreplay-causeway"
 version = "1.1.0"
 dependencies = [
+ "bevy_math",
  "bytemuck",
  "foreplay-iguazu",
+ "foreplay-ir",
  "foreplay-lattice",
  "foreplay-soil",
+ "foreplay-terrain",
  "foreplay-tessera-scatter",
  "foreplay-wetness",
  "image",

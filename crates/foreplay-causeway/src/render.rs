@@ -5,6 +5,7 @@
 //! Pictures of a [`Road`], headless: the surface is worked out on eight nested squares of ground
 //! (the finest under the lens), Tessera scatter draws the loose stones, grass and leaves, and a
 //! compute pass lights all of it together (shaders/road_light.wgsl).
+use crate::land::Land;
 use crate::lie::Lie;
 use crate::pieces::Things;
 use crate::road::{Buckets, LENGTH, REACH, Road};
@@ -20,9 +21,9 @@ const LEVELS: usize = 8;
 /// Square size for looking cracks up (m), and how far off a crack still matters.
 const CRACK_SQUARE: f32 = 0.05;
 const CRACK_MARGIN: f32 = 0.05;
-/// The maps from above look down from 7 m to 7 m below (TOP, DEEP in road_light.wgsl).
-const TOP: f32 = 7.0;
-const DEEP: f32 = 7.0;
+/// The maps from above look down from 24 m to 24 m below (TOP, DEEP in road_light.wgsl).
+const TOP: f32 = 24.0;
+const DEEP: f32 = 24.0;
 const THIN_MAP: u32 = 8192;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const LIT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -163,6 +164,13 @@ struct GpuCell {
     h: [f32; 4],
     share: [u32; 2],
 }
+/// [`crate::land::Plot`], packed.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct GpuPlot {
+    h: [f32; 4],
+    share: u32,
+}
 
 /// How the pieces plug into Tessera scatter.
 const MATERIAL: &str = r"
@@ -251,6 +259,8 @@ pub struct Loaded {
     start: wgpu::Buffer,
     list: wgpu::Buffer,
     cracks: wgpu::Buffer,
+    plots: wgpu::Buffer,
+    land: Option<std::sync::Arc<Land>>,
 }
 
 fn unit(v: [f32; 3]) -> [f32; 3] {
@@ -278,8 +288,30 @@ pub fn light_wgsl() -> String {
         crate::ROAD_STONE_WGSL,
         crate::ROAD_SURFACE_WGSL,
         crate::ROAD_LIGHT_WGSL,
+        crate::ROAD_LAND_WGSL,
     ]
     .join("\n")
+}
+
+impl Loaded {
+    /// From the road's frame to the world.
+    fn put(&self, lie: &Lie, p: [f32; 3]) -> [f32; 3] {
+        if let Some(land) = &self.land {
+            return land.place(p);
+        }
+        let q = lie.place(p[0], p[2]);
+        [q[0], q[1] + p[1], q[2]]
+    }
+    /// Move pieces from the road's frame into the world.
+    #[must_use]
+    pub fn settle(&self, lie: &Lie, all: &[ScatterInstance]) -> Vec<ScatterInstance> {
+        let mut all = all.to_vec();
+        for i in &mut all {
+            let q = self.put(lie, [i.m[0][3], i.m[1][3], i.m[2][3]]);
+            (i.m[0][3], i.m[1][3], i.m[2][3]) = (q[0], q[1], q[2]);
+        }
+        all
+    }
 }
 
 impl Renderer {
@@ -356,6 +388,11 @@ impl Renderer {
     /// Put a road's field and cracks on the card.
     #[must_use]
     pub fn load(&self, road: &Road) -> Loaded {
+        self.load_on(road, None)
+    }
+    /// The same, laid on land that was shaped for it; [`View::lie`] then counts for nothing.
+    #[must_use]
+    pub fn load_on(&self, road: &Road, land: Option<std::sync::Arc<Land>>) -> Loaded {
         let lines: Vec<[f32; 8]> = road
             .cracks
             .iter()
@@ -380,6 +417,7 @@ impl Renderer {
                 share: [four([c.load, c.ravel, c.dust, c.sat]), four([c.stain, c.green, c.gravel, c.print])],
             })
             .collect();
+        let plots: Vec<GpuPlot> = land.iter().flat_map(|l| &l.plots).map(|p| GpuPlot { h: [p.h, p.u, p.s, p.water], share: four([p.hard, p.tone, p.green, p.loose]) }).collect();
         let q = &road.build;
         Loaded {
             road: GpuRoad {
@@ -392,6 +430,8 @@ impl Renderer {
             start: store("crack start", bytemuck::cast_slice(&b.start)),
             list: store("crack list", bytemuck::cast_slice(&b.list)),
             cracks: store("cracks", bytemuck::cast_slice(&lines)),
+            plots: store("plots", bytemuck::cast_slice(&plots)),
+            land,
         }
     }
 
@@ -419,21 +459,14 @@ impl Renderer {
     /// Draw `road` with `solid` (stones, a tyre) and `thin` (grass, leaves) on it, as `v` sees it.
     /// `dust` hangs in the air. Returns RGBA8 rows.
     pub fn draw(&mut self, road: &Loaded, solid: &[ScatterInstance], thin: &[ScatterInstance], dust: &[Dust], v: &View) -> Result<Vec<u8>, Failure> {
+        self.draw_placed(road, &road.settle(&v.lie, solid), &road.settle(&v.lie, thin), dust, v)
+    }
+
+    /// [`Renderer::draw`] with pieces that stand in the world already.
+    pub fn draw_placed(&mut self, road: &Loaded, solid: &[ScatterInstance], thin: &[ScatterInstance], dust: &[Dust], v: &View) -> Result<Vec<u8>, Failure> {
         use wgpu::BindingResource::TextureView as Tex;
         let fail = |e: foreplay_tessera_scatter::ScatterError| Failure(e.to_string());
-        let put = |p: [f32; 3]| {
-            let q = v.lie.place(p[0], p[2]);
-            [q[0], q[1] + p[1], q[2]]
-        };
-        let settle = |all: &[ScatterInstance]| -> Vec<ScatterInstance> {
-            let mut all = all.to_vec();
-            for i in &mut all {
-                let q = put([i.m[0][3], i.m[1][3], i.m[2][3]]);
-                (i.m[0][3], i.m[1][3], i.m[2][3]) = (q[0], q[1], q[2]);
-            }
-            all
-        };
-        let (solid, thin) = (&settle(solid), &settle(thin));
+        let put = |p: [f32; 3]| road.put(&v.lie, p);
         let dust = &dust.iter().map(|d| Dust { at: put(d.at), ..*d }).collect::<Vec<_>>();
         let above = v.eye[1];
         let v = &View { eye: put(v.eye), target: put(v.target), ..*v };
@@ -474,7 +507,7 @@ impl Renderer {
         let g = GpuView {
             eye: [v.eye[0], v.eye[1], v.eye[2], (v.fov.to_radians() * 0.5).tan()],
             fwd: [fwd[0], fwd[1], fwd[2], w as f32 / h as f32],
-            right: [right[0], right[1], right[2], 0.0],
+            right: [right[0], right[1], right[2], road.land.as_ref().map_or(0.0, |l| l.n as f32)],
             up: [up[0], up[1], up[2], near],
             sun: [sun[0], sun[1], sun[2], v.sun_strength],
             sun_c: [v.sun_colour[0], v.sun_colour[1], v.sun_colour[2], far],
@@ -482,7 +515,9 @@ impl Renderer {
             size: [w as f32, h as f32, samples as f32, n as f32],
             lens: [v.blur * h as f32, if v.focus > 0.0 { v.focus } else { gap }, v.exposure, v.haze],
             opts: [v.tree_shade, f32::from(u8::from(v.wet)), dust.len() as f32, v.tallest],
-            lie: [v.lie.hills, v.lie.bends, v.lie.from, v.lie.verge],
+            lie: road.land.as_ref().map_or([v.lie.hills, v.lie.bends, v.lie.from, v.lie.verge], |l| {
+                [l.from[0], l.from[1], l.cell, l.plots.iter().map(|p| p.h).fold(f32::MIN, f32::max) + 0.4]
+            }),
             thin_clip,
             level,
         };
@@ -518,6 +553,7 @@ impl Renderer {
                 (3, road.start.as_entire_binding()),
                 (4, road.list.as_entire_binding()),
                 (5, road.cracks.as_entire_binding()),
+                (7, road.plots.as_entire_binding()),
             ],
         );
         let raise0 = self.group(&self.raise, 0, &[(0, view_buf.as_entire_binding())]);

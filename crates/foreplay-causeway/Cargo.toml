@@ -13,6 +13,14 @@ render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "dep:foreplay
 # Wheels throw grit and dust as Iguazu particles.
 iguazu = ["render", "dep:foreplay-iguazu"]
 
+# Lay roads on the land and routes that foreplay-terrain forms.
+terrain = ["render", "dep:foreplay-terrain", "dep:foreplay-ir", "dep:bevy_math"]
+
+[[bin]]
+name = "landshots"
+path = "src/bin/landshots.rs"
+required-features = ["terrain"]
+
 [[bin]]
 name = "roadshots"
 path = "src/bin/roadshots.rs"
@@ -24,6 +32,9 @@ foreplay-soil = { path = "../foreplay-soil" }
 foreplay-wetness = { path = "../foreplay-wetness" }
 foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter", optional = true }
 foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }
+foreplay-terrain = { path = "../foreplay-terrain", optional = true }
+foreplay-ir = { path = "../foreplay-ir", optional = true }
+bevy_math = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 bytemuck = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
