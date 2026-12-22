@@ -5,6 +5,8 @@ use crate::scene::{Camera, Schedule, Set};
 
 /// Most impacts uploaded per frame (matches `MAX_EV` in the shader).
 pub const MAX_EVENTS: usize = 160;
+/// Droplet slots per event in the precomputed droplet table (shader DPE).
+pub const DROPS_PER_EVENT: usize = 80;
 /// Height-field resolution (square).
 pub const HF_RES: u32 = 1024;
 
@@ -217,16 +219,26 @@ impl Renderer {
             cache: None,
         });
 
-        let bg0 = |layout: &wgpu::BindGroupLayout, with_events: bool| {
+        // Droplet table written by the height pass, read by the trace.
+        let drop_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rd_drops"),
+            size: (MAX_EVENTS * DROPS_PER_EVENT * 32) as u64,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let bg0 = |layout: &wgpu::BindGroupLayout, with_events: bool, drops_binding: Option<u32>| {
             let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: frame_buf.as_entire_binding() }];
             if with_events {
                 entries.push(wgpu::BindGroupEntry { binding: 1, resource: event_buf.as_entire_binding() });
             }
+            if let Some(b) = drops_binding {
+                entries.push(wgpu::BindGroupEntry { binding: b, resource: drop_buf.as_entire_binding() });
+            }
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("rd_bg0"), layout, entries: &entries })
         };
-        let bg0_height = bg0(&height_pipe.get_bind_group_layout(0), true);
-        let bg0_trace = bg0(&trace_pipe.get_bind_group_layout(0), true);
-        let bg0_post = bg0(&post_pipe.get_bind_group_layout(0), false);
+        let bg0_height = bg0(&height_pipe.get_bind_group_layout(0), true, Some(2));
+        let bg0_trace = bg0(&trace_pipe.get_bind_group_layout(0), true, Some(3));
+        let bg0_post = bg0(&post_pipe.get_bind_group_layout(0), false, None);
         let bg1_height = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("rd_bg1_h"),
             layout: &height_pipe.get_bind_group_layout(1),

@@ -36,6 +36,21 @@ struct Event {
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read> events: array<Event>;
 
+// Droplets precomputed once per frame (in the height pass), DPE slots per
+// event: the trace then only intersects, it never re-derives them per pixel.
+const DPE: u32 = 80u;
+struct DropRec {
+    a: vec4<f32>,   // centre, radius (0 = none)
+    b: vec4<f32>,   // velocity, squash
+};
+@group(0) @binding(2) var<storage, read_write> drops_rw: array<DropRec>;
+@group(0) @binding(3) var<storage, read> drops_ro: array<DropRec>;
+
+fn drop_counts(e: Event) -> vec2<u32> {
+    let lod = clamp(e.c.w, 0.05, 1.0);
+    return vec2<u32>(u32(26.0 * lod * lod + 3.5), u32(e.c.z));
+}
+
 const PI: f32 = 3.14159265;
 const TAU: f32 = 6.2831853;
 const IOR: f32 = 1.333;
@@ -241,6 +256,18 @@ fn cs_height(@builtin(global_invocation_id) gid: vec3<u32>,
     }
     workgroupBarrier();
     let m = min(atomicLoad(&tile_n), 160u);
+    // Droplet table: the first n*DPE invocations fill one slot each.
+    let di = gid.y * dims.x + gid.x;
+    if (gid.x < dims.x && di < n * DPE) {
+        let ei = di / DPE;
+        let idx = di % DPE;
+        let e = events[ei];
+        let cnt = drop_counts(e);
+        var dr: Drop;
+        dr.r = 0.0;
+        if (idx < 2u + cnt.x + 2u * cnt.y) { dr = make_drop(e, idx, cnt.x, t); }
+        drops_rw[di] = DropRec(vec4<f32>(dr.c, dr.r), vec4<f32>(dr.v, dr.squash));
+    }
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
     let uv = (vec2<f32>(gid.xy) + 0.5) / vec2<f32>(dims);
     let p = frame.hf.xy + (uv * 2.0 - 1.0) * frame.hf.z;
@@ -759,7 +786,7 @@ fn ray_hits_sphere(ro: vec3<f32>, rd: vec3<f32>, c: vec3<f32>, r: f32) -> bool {
     return !(b * b - cc < 0.0 || (b > 0.0 && cc > 0.0));
 }
 
-fn drops_of_event(ro: vec3<f32>, rd: vec3<f32>, e: Event, t: f32, shutter: f32, pix: f32, best: ptr<function, DropHit>) {
+fn drops_of_event(ro: vec3<f32>, rd: vec3<f32>, e: Event, ei: u32, t: f32, shutter: f32, pix: f32, best: ptr<function, DropHit>) {
     let tau = t - e.a.z;
     let d = e.a.w;
     let u = -e.b.y;
@@ -781,6 +808,12 @@ fn drops_of_event(ro: vec3<f32>, rd: vec3<f32>, e: Event, t: f32, shutter: f32, 
     let fl_r = e.a.w * 3.0 + 1.5 * e.d.z + fl_v * fl_age + ush;
     let fl_on = (dbg & 16u) == 0u && nf > 0u && lod > 0.3 && tau > 0.7 * e.d.w && ray_hits_sphere(ro, rd, fl_c, fl_r);
     let jet_on = e.e.x > 1.5 * d && tau > e.e.y * 0.8;
+    // Ground projection of the ray relative to the impact (finger culling).
+    let o2 = ro.xz - hit.xz;
+    let pl2 = dot(rd.xz, rd.xz);
+    let pn = rd.xz / sqrt(max(pl2, 1e-12));
+    let fl_reach = length(fl_c.xz - hit.xz) + fl_r;
+    let fl_margin = 0.12 * d + ush + 0.5 * d;
     // Walk the index ranges with one test site (keeps the shader small).
     let total = 2u + nm + 2u * nf;
     var idx = 0u;
@@ -790,7 +823,28 @@ fn drops_of_event(ro: vec3<f32>, rd: vec3<f32>, e: Event, t: f32, shutter: f32, 
         if (idx >= 1u + nm && idx < 1u + nm + 2u * nf && !fl_on) { idx = 1u + nm + 2u * nf; continue; }
         if (idx == 1u + nm + 2u * nf && !jet_on) { break; }
         if (idx == 0u && (dbg & 32u) != 0u) { idx = 1u; continue; }
-        let dr = make_drop(e, idx, nm, t);
+        if (idx >= 1u + nm && idx < 1u + nm + 2u * nf && pl2 > 1e-8) {
+            // Finger droplets fly radially along their finger's azimuth: skip
+            // the finger when the ray's ground projection misses its radial
+            // segment (both droplets of the finger at once).
+            let k = (idx - 1u - nm) / 2u;
+            let cell = TAU / f32(nf);
+            let ang = f32(k) * cell - PI + (hf1(ev_seed(e) ^ (k * 97u)) - 0.5) * 0.35 * cell;
+            let sd = vec2<f32>(cos(ang), sin(ang)) * fl_reach;
+            let d1 = pn.x * (-o2.y) - pn.y * (-o2.x);
+            let d2 = pn.x * (sd.y - o2.y) - pn.y * (sd.x - o2.x);
+            if (d1 * d2 > 0.0 && min(abs(d1), abs(d2)) > fl_margin) {
+                idx = 1u + nm + 2u * (k + 1u);
+                continue;
+            }
+        }
+        let rec = drops_ro[ei * DPE + idx];
+        var dr: Drop;
+        dr.c = rec.a.xyz;
+        dr.r = rec.a.w;
+        dr.v = rec.b.xyz;
+        dr.squash = rec.b.w;
+        dr.dye = select(e.c.y, 0.0, idx == 1u + nm + 2u * nf);
         if (dr.r > 1.0e-6) { drop_test(ro, rd, dr, shutter, pix, best); }
         // Level of detail for finger droplets: out-of-focus impacts keep one
         // droplet per finger, far ones every other finger.
@@ -1190,7 +1244,7 @@ fn cs_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var i = 0u; i < select(n, 0u, (u32(frame.opts.z) & 2u) != 0u); i = i + 1u) {
         let e = events[i];
         if (!drops_bound_hit(ro, rd, e, t, shutter)) { continue; }
-        drops_of_event(ro, rd, e, t, shutter, pix * 0.5, &best);
+        drops_of_event(ro, rd, e, i, t, shutter, pix * 0.5, &best);
     }
     if (best.cover > 0.0) {
         var dc = vec3<f32>(1.0, 0.0, 0.0);
