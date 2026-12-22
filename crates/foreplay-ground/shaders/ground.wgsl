@@ -12,7 +12,7 @@ struct GroundCell {
     sat: f32,      // water in the pores, 0..1
     film: f32,     // water on the surface, metres
     wear: f32,     // 0 untouched .. 1 dug or trodden bare
-    growth: f32,   // living cover, 0..1
+    growth: f32,   // change of the living cover, -1 all gone .. +1
 };
 
 fn ground_mix(a: GroundCell, b: GroundCell, t: f32) -> GroundCell {

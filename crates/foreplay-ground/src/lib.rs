@@ -3,7 +3,8 @@
 //!
 //! The simulations (soil, rain, feet) write it. The renderers (Matsynth's materials, Tessera's
 //! ground cover, Iguazu's particles) read it. A cell says how the ground differs from its
-//! untouched self, so an untouched map changes nothing.
+//! untouched self, so an untouched map changes nothing. The water fields are the exception: they
+//! are amounts, and zero is dry.
 //!
 //! Every write stamps the tiles it changed. A reader remembers one number and asks for what is
 //! newer, so any number of readers can follow the same map at their own pace.
@@ -30,7 +31,7 @@ pub const TILE: usize = 32;
 /// Reads the map in a shader: `ground_at(xz, frame, n)`.
 pub const GROUND_WGSL: &str = include_str!("../shaders/ground.wgsl");
 
-/// The state of one cell, 24 bytes, the shader's `GroundCell`. All zero is untouched, dry, bare.
+/// The state of one cell, 24 bytes, the shader's `GroundCell`. All zero is untouched and dry.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct Cell {
@@ -44,7 +45,7 @@ pub struct Cell {
     pub film: f32,
     /// 0 untouched .. 1 dug or trodden bare.
     pub wear: f32,
-    /// Living cover, 0..1.
+    /// Change of the living cover: 0 as it grew, -1 all gone, +1 covered where nothing grew.
     pub growth: f32,
 }
 
@@ -131,6 +132,10 @@ impl GroundMap {
         .collect()
     }
 
+    /// A tile marks what changed and no more. A reader that keeps tiles apart needs one more cell
+    /// all round to blend across their edges, and light or anything else that reaches further must
+    /// widen the area itself.
+    ///
     /// The rows of a tile, each with the index of its first cell: ready for `write_buffer`.
     pub fn rows(&self, t: Tile) -> impl Iterator<Item = (usize, &[Cell])> {
         (t.at[1]..t.at[1] + t.size[1]).map(move |z| {
