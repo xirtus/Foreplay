@@ -28,6 +28,7 @@ pub enum LimbEnd {
 
 #[derive(Clone, Copy, Debug)]
 struct Bind {
+    /// Indices into [`Extremity::riders`].
     tri: [u16; BIND],
     weight: [f32; BIND],
     /// The vertex in each triangle's frame at rest.
@@ -48,6 +49,10 @@ pub struct Extremity {
     /// Body triangles this part replaces.
     pub hidden: Vec<u32>,
     bind: Vec<Bind>,
+    /// Body triangles any vertex rides on, each once.
+    riders: Vec<u32>,
+    /// Summed size of the hidden triangles on the mean body.
+    rest_size: f32,
 }
 
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -68,11 +73,17 @@ fn unit(a: [f32; 3]) -> [f32; 3] {
     a.map(|v| v / l)
 }
 
-/// Centre, axes and size (metres) of a body triangle.
+/// Edge-length measure of a triangle, metres.
+fn size(skin: &[[f32; 3]], t: [u32; 3]) -> f32 {
+    let [a, b, c] = t.map(|i| skin[i as usize]);
+    let n = cross(sub(b, a), sub(c, a));
+    dot(n, n).sqrt().sqrt()
+}
+
+/// Centre and axes of a body triangle.
 struct Frame {
     o: [f32; 3],
     axes: [[f32; 3]; 3],
-    size: f32,
 }
 
 fn frame(skin: &[[f32; 3]], t: [u32; 3]) -> Frame {
@@ -84,7 +95,6 @@ fn frame(skin: &[[f32; 3]], t: [u32; 3]) -> Frame {
     Frame {
         o: [0, 1, 2].map(|k| (a[k] + b[k] + c[k]) / 3.0),
         axes: [x, cross(z, x), z],
-        size: dot(n, n).sqrt().sqrt(),
     }
 }
 
@@ -93,22 +103,26 @@ impl Extremity {
     /// vertex order).
     #[must_use]
     pub fn place(&self, skin: &[[f32; 3]]) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
-        let basis = Basis::builtin();
-        let tris = &basis.triangles;
+        let tris = &Basis::builtin().triangles;
         // Overall growth against the mean body: one scale for the whole part,
         // so single stretched triangles leave no dents.
-        let (mut now, mut rest) = (0.0, 0.0);
-        for &h in &self.hidden {
-            now += frame(skin, tris[h as usize]).size;
-            rest += frame(&basis.base, tris[h as usize]).size;
-        }
-        let scale = if rest > 0.0 { now / rest } else { 1.0 };
+        let now: f32 = self
+            .hidden
+            .iter()
+            .map(|&h| size(skin, tris[h as usize]))
+            .sum();
+        let scale = now / self.rest_size.max(1e-9);
+        let frames: Vec<Frame> = self
+            .riders
+            .iter()
+            .map(|&t| frame(skin, tris[t as usize]))
+            .collect();
         self.bind
             .iter()
             .map(|b| {
                 let (mut p, mut n) = ([0.0f32; 3], [0.0f32; 3]);
                 for k in 0..BIND {
-                    let f = frame(skin, tris[b.tri[k] as usize]);
+                    let f = &frames[b.tri[k] as usize];
                     for a in 0..3 {
                         let (mut dp, mut dn) = (0.0, 0.0);
                         for (axis, (l, m)) in f.axes.iter().zip(b.local[k].iter().zip(&b.normal[k]))
@@ -131,15 +145,21 @@ impl Extremity {
     #[must_use]
     pub fn blend_colors(&self, body: &[[f32; 3]]) -> Vec<[f32; 3]> {
         let tris = &Basis::builtin().triangles;
+        let mean: Vec<[f32; 3]> = self
+            .riders
+            .iter()
+            .map(|&t| {
+                let c = tris[t as usize].map(|i| body[i as usize]);
+                [0, 1, 2].map(|a| (c[0][a] + c[1][a] + c[2][a]) / 3.0)
+            })
+            .collect();
         self.bind
             .iter()
             .map(|b| {
                 let mut c = [0.0f32; 3];
-                for k in 0..BIND {
-                    for i in tris[b.tri[k] as usize] {
-                        for a in 0..3 {
-                            c[a] += b.weight[k] / 3.0 * body[i as usize][a];
-                        }
+                for (&t, w) in b.tri.iter().zip(&b.weight) {
+                    for a in 0..3 {
+                        c[a] += w * mean[t as usize][a];
                     }
                 }
                 c
@@ -232,6 +252,9 @@ pub fn from_bytes(bytes: &[u8], basis: &Basis) -> Result<Vec<Extremity>, BasisEr
         {
             return Err(bad("index out of range"));
         }
+        let mut riders: Vec<u32> = tri.iter().map(|&t| u32::from(t)).collect();
+        riders.sort_unstable();
+        riders.dedup();
         let mut nearest = Vec::with_capacity(nv);
         let bind = (0..nv)
             .map(|v| {
@@ -249,7 +272,7 @@ pub fn from_bytes(bytes: &[u8], basis: &Basis) -> Result<Vec<Extremity>, BasisEr
                 );
                 let frames = tri.map(|t| frame(&basis.base, basis.triangles[usize::from(t)]));
                 Bind {
-                    tri,
+                    tri: tri.map(|t| riders.binary_search(&u32::from(t)).unwrap_or(0) as u16),
                     weight: std::array::from_fn(|k| f32::from(weight[v * BIND + k]) / sum.max(1.0)),
                     local: std::array::from_fn(|k| {
                         frames[k].axes.map(|a| dot(a, sub(pos[v], frames[k].o)))
@@ -258,6 +281,10 @@ pub fn from_bytes(bytes: &[u8], basis: &Basis) -> Result<Vec<Extremity>, BasisEr
                 }
             })
             .collect();
+        let rest_size = hidden
+            .iter()
+            .map(|&h| size(&basis.base, basis.triangles[h as usize]))
+            .sum();
         out.push(Extremity {
             end,
             triangles: triangles
@@ -268,6 +295,8 @@ pub fn from_bytes(bytes: &[u8], basis: &Basis) -> Result<Vec<Extremity>, BasisEr
             nearest,
             hidden,
             bind,
+            riders,
+            rest_size,
         });
     }
     Ok(out)
