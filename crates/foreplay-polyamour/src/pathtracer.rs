@@ -1004,6 +1004,239 @@ impl SahBvh {
     }
 }
 
+/// Public ray hit returned by [`SahBvh::ray_closest`] (used by bakers and wrangle queries).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BvhRayHit {
+    /// Ray parameter of the hit.
+    pub t: f32,
+    /// Triangle index in the source [`TriangulatedMesh`].
+    pub triangle: u32,
+    /// Barycentric weights `(w0, w1, w2)` of the triangle's source corners.
+    pub barycentric: [f32; 3],
+    pub position: Vec3,
+    /// Winding normal of the triangle (not flipped towards the ray).
+    pub geom_normal: Vec3,
+    /// Interpolated corner normal (not flipped towards the ray); falls back to `geom_normal`.
+    pub shading_normal: Vec3,
+    /// True when the ray hit the side the winding normal faces.
+    pub front_face: bool,
+}
+
+/// Public closest-point result returned by [`SahBvh::closest_point`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BvhPointHit {
+    pub distance: f32,
+    /// Triangle index in the source [`TriangulatedMesh`].
+    pub triangle: u32,
+    pub barycentric: [f32; 3],
+    pub position: Vec3,
+}
+
+/// Closest point on triangle `(a, b, c)` to `p`, returning `(point, barycentric)`.
+/// Voronoi-region walk (vertex, edge, face) so the result is exact on edges and corners.
+pub fn closest_point_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (Vec3, [f32; 3]) {
+    let ab = b - a;
+    let ac = c - a;
+    let ap = p - a;
+    let d1 = ab.dot(ap);
+    let d2 = ac.dot(ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return (a, [1.0, 0.0, 0.0]);
+    }
+    let bp = p - b;
+    let d3 = ab.dot(bp);
+    let d4 = ac.dot(bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return (b, [0.0, 1.0, 0.0]);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        return (a + ab * v, [1.0 - v, v, 0.0]);
+    }
+    let cp = p - c;
+    let d5 = ab.dot(cp);
+    let d6 = ac.dot(cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return (c, [0.0, 0.0, 1.0]);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        return (a + ac * w, [1.0 - w, 0.0, w]);
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return (b + (c - b) * w, [0.0, 1.0 - w, w]);
+    }
+    let denom = va + vb + vc;
+    if denom.abs() < 1e-30 {
+        return (a, [1.0, 0.0, 0.0]);
+    }
+    let v = vb / denom;
+    let w = vc / denom;
+    (a + ab * v + ac * w, [1.0 - v - w, v, w])
+}
+
+impl Aabb {
+    #[inline]
+    fn distance_sq_to(&self, p: Vec3) -> f32 {
+        let d = (self.min - p).max(p - self.max).max(Vec3::ZERO);
+        d.length_squared()
+    }
+}
+
+impl SahBvh {
+    /// Closest hit of the ray `origin + t * dir` with `t` in `[t_min, t_max]`.
+    ///
+    /// Ties at equal `t` resolve to the lower source triangle index, so the answer does not
+    /// depend on traversal order.
+    #[must_use]
+    pub fn ray_closest(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        t_min: f32,
+        t_max: f32,
+    ) -> Option<BvhRayHit> {
+        if self.nodes.is_empty() {
+            return None;
+        }
+        let ray = Ray { origin, dir };
+        let inv_dir = Vec3::new(
+            if dir.x.abs() > 1e-12 {
+                1.0 / dir.x
+            } else {
+                1e12_f32.copysign(dir.x)
+            },
+            if dir.y.abs() > 1e-12 {
+                1.0 / dir.y
+            } else {
+                1e12_f32.copysign(dir.y)
+            },
+            if dir.z.abs() > 1e-12 {
+                1.0 / dir.z
+            } else {
+                1e12_f32.copysign(dir.z)
+            },
+        );
+        let mut best_t = t_max;
+        let mut best: Option<(usize, f32, [f32; 3])> = None;
+        let mut stack: Vec<u32> = Vec::with_capacity(64);
+        stack.push(0);
+        while let Some(ni) = stack.pop() {
+            let node = &self.nodes[ni as usize];
+            // Slack so a box whose slab test rounds just past `best_t` is still visited: an
+            // equal-`t` triangle with a lower index inside it must win the tie.
+            let cull_t = best_t + best_t.abs() * 1e-5 + 1e-7;
+            if node
+                .bbox
+                .intersect_t(&ray, inv_dir, t_min, cull_t)
+                .is_none()
+            {
+                continue;
+            }
+            if node.tri_count > 0 {
+                let start = node.left_or_offset as usize;
+                for k in start..start + node.tri_count as usize {
+                    if let Some(h) = self.tris[k].intersect(&ray, t_min, best_t) {
+                        let better = match best {
+                            None => true,
+                            Some((bk, bt, _)) => {
+                                h.t < bt
+                                    || (h.t == bt
+                                        && self.tris[k].src_tri_idx < self.tris[bk].src_tri_idx)
+                            }
+                        };
+                        if better {
+                            best_t = h.t;
+                            best = Some((k, h.t, h.barycentric));
+                        }
+                    }
+                }
+            } else {
+                stack.push(node.right_child);
+                stack.push(node.left_or_offset);
+            }
+        }
+        let (k, t, bary) = best?;
+        let tri = &self.tris[k];
+        let mut sn = tri.n0 * bary[0] + tri.n1 * bary[1] + tri.n2 * bary[2];
+        sn = if sn.length_squared() > 1e-12 {
+            sn.normalize()
+        } else {
+            tri.geom_normal
+        };
+        Some(BvhRayHit {
+            t,
+            triangle: tri.src_tri_idx,
+            barycentric: bary,
+            position: tri.p0 * bary[0] + tri.p1 * bary[1] + tri.p2 * bary[2],
+            geom_normal: tri.geom_normal,
+            shading_normal: sn,
+            front_face: tri.geom_normal.dot(dir) < 0.0,
+        })
+    }
+
+    /// Closest surface point to `p` within `max_dist` (branch and bound over node boxes).
+    ///
+    /// Ties at equal distance resolve to the lower source triangle index (deterministic).
+    #[must_use]
+    pub fn closest_point(&self, p: Vec3, max_dist: f32) -> Option<BvhPointHit> {
+        if self.nodes.is_empty() {
+            return None;
+        }
+        let mut best_d2 = if max_dist.is_finite() {
+            max_dist * max_dist
+        } else {
+            f32::INFINITY
+        };
+        let mut best: Option<(u32, f32, Vec3, [f32; 3])> = None;
+        let mut stack: Vec<u32> = Vec::with_capacity(64);
+        stack.push(0);
+        while let Some(ni) = stack.pop() {
+            let node = &self.nodes[ni as usize];
+            if node.bbox.distance_sq_to(p) > best_d2 {
+                continue;
+            }
+            if node.tri_count > 0 {
+                let start = node.left_or_offset as usize;
+                for tri in &self.tris[start..start + node.tri_count as usize] {
+                    let (q, bary) = closest_point_on_triangle(p, tri.p0, tri.p1, tri.p2);
+                    let d2 = q.distance_squared(p);
+                    let better = d2 < best_d2
+                        || (d2 == best_d2 && best.is_some_and(|b| tri.src_tri_idx < b.0));
+                    if better && d2 <= best_d2 {
+                        best_d2 = d2;
+                        best = Some((tri.src_tri_idx, d2, q, bary));
+                    }
+                }
+            } else {
+                let l = node.left_or_offset;
+                let r = node.right_child;
+                let dl = self.nodes[l as usize].bbox.distance_sq_to(p);
+                let dr = self.nodes[r as usize].bbox.distance_sq_to(p);
+                // Visit the nearer child first (pushed last).
+                if dl <= dr {
+                    stack.push(r);
+                    stack.push(l);
+                } else {
+                    stack.push(l);
+                    stack.push(r);
+                }
+            }
+        }
+        let (triangle, d2, position, barycentric) = best?;
+        Some(BvhPointHit {
+            distance: d2.sqrt(),
+            triangle,
+            barycentric,
+            position,
+        })
+    }
+}
+
 /// Deterministic 64-bit XorShift RNG for bit-exact repeatable rendering.
 #[derive(Clone, Debug)]
 struct DeterministicRng {

@@ -6,10 +6,16 @@
 //! Licensed under `MPL-2.0`.
 
 use crate::geo_detail::{AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, PAGE_SIZE};
+use crate::wrangle_geo::{
+    GeoCmd, MAX_ARRAY_CAP, PointGrid, SurfaceIndex, WrangleReport, WrangleRuntime, apply_geo_cmds,
+};
 use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
+
+/// Largest unroll count of a `for` loop.
+pub const MAX_UNROLL: usize = 32;
 
 /// Errors returned during wrangle parsing, compilation, or execution.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
@@ -22,6 +28,14 @@ pub enum WrangleError {
     Arity(String, String),
     #[error("unknown attribute or parameter '{0}'")]
     UnknownSymbol(String),
+    #[error("type error: {0}")]
+    Type(String),
+    #[error("budget exceeded: {what} (limit {limit})")]
+    Budget { what: String, limit: usize },
+    #[error("invalid {domain} id {id}")]
+    InvalidElement { domain: String, id: i64 },
+    #[error("unknown field '{0}' (not in the runtime fields or the geometry's VDB attachments)")]
+    UnknownField(String),
 }
 
 /// Runtime evaluation context passed to [`CompiledWrangle::execute`].
@@ -40,6 +54,10 @@ pub enum ValType {
     Vec2,
     Vec3,
     Vec4,
+    /// Bounded integer array of capacity `n` (`1..=32`). Lane 0 holds the length, lanes
+    /// `1..=n` the elements; unused slots read `-1`. `int[] a = ...` declares one (`n` = 0 in a
+    /// declaration means "take the initialiser's capacity").
+    IntArray(u8),
 }
 
 impl ValType {
@@ -49,7 +67,12 @@ impl ValType {
             Self::Vec2 => 2,
             Self::Vec3 => 3,
             Self::Vec4 => 4,
+            Self::IntArray(n) => n as usize + 1,
         }
+    }
+
+    pub fn is_array(self) -> bool {
+        matches!(self, Self::IntArray(_))
     }
 }
 
@@ -156,6 +179,8 @@ enum Tok {
     RParen,
     LBrace,
     RBrace,
+    LBracket,
+    RBracket,
     Comma,
     Semi,
     Dot,
@@ -337,6 +362,8 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, WrangleError> {
             ')' => Tok::RParen,
             '{' => Tok::LBrace,
             '}' => Tok::RBrace,
+            '[' => Tok::LBracket,
+            ']' => Tok::RBracket,
             ',' => Tok::Comma,
             ';' => Tok::Semi,
             '.' => Tok::Dot,
@@ -466,6 +493,13 @@ impl Parser {
             }
         {
             self.bump();
+            let ty = if ty == ValType::I32 && *self.peek() == Tok::LBracket {
+                self.bump();
+                self.expect(&Tok::RBracket)?;
+                ValType::IntArray(0)
+            } else {
+                ty
+            };
             let name = match self.bump() {
                 Tok::Ident(n) => n,
                 other => {
@@ -683,7 +717,18 @@ impl Parser {
 
     fn parse_postfix(&mut self) -> Result<Expr, WrangleError> {
         let mut expr = self.parse_primary()?;
-        while *self.peek() == Tok::Dot {
+        loop {
+            if *self.peek() == Tok::LBracket {
+                // `a[i]` is encoded as the call `__index(a, i)` (keeps the AST enum stable).
+                self.bump();
+                let idx = self.parse_expr()?;
+                self.expect(&Tok::RBracket)?;
+                expr = Expr::Call("__index".into(), vec![expr, idx]);
+                continue;
+            }
+            if *self.peek() != Tok::Dot {
+                break;
+            }
             self.bump();
             match self.bump() {
                 Tok::Ident(sw) => {
@@ -734,7 +779,9 @@ impl Parser {
                 self.expect(&Tok::RParen)?;
                 Ok(inner)
             }
-            Tok::Str(_) => Ok(Expr::Float(0.0)),
+            // String literals are encoded as `Var("\"text")`; only intrinsics that take a
+            // name accept them.
+            Tok::Str(text) => Ok(Expr::Var(format!("\"{text}"))),
             other => Err(WrangleError::Syntax {
                 pos: self.pos,
                 msg: format!("unexpected token {other:?}"),
@@ -777,7 +824,10 @@ pub struct EId(pub u32);
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ENode {
     Const(OrderedF32),
-    InputAttr { name: String, lane: u8 },
+    InputAttr {
+        name: String,
+        lane: u8,
+    },
     InputParam(String),
     Builtin(String),
     Add(EId, EId),
@@ -801,10 +851,47 @@ pub enum ENode {
     Curl3(EId, EId, EId, u8),
     XyzDist(EId, EId, EId),
     NearPoints(EId, EId, EId, EId),
+    /// CPU-only query against the frozen input snapshot or a runtime field (T14).
+    Spatial(SpatialOp, Vec<EId>),
+}
+
+/// Spatial / field / foreign-element read intrinsics (CPU only; see [`crate::wrangle_geo`]).
+///
+/// Each op yields one scalar lane; multi-lane results (arrays, `surf_*` records) are several
+/// nodes that share one query through the executor's per-chunk query cache.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum SpatialOp {
+    /// `near_ids(p, radius, cap)`; args `[x, y, z, radius]`. Slot 0 = length, slot `k` = the
+    /// `k-1`-th nearest id (`-1` when absent). Order: distance², then point id.
+    NearIds { cap: u8, slot: u8 },
+    /// `knn_ids(p, k)`; args `[x, y, z]`, same slot layout.
+    KnnIds { k: u8, slot: u8 },
+    /// `surf_*(p[, max_dist])`; args `[x, y, z, max_dist]`. Lanes: 0 distance (`-1` if none),
+    /// 1 prim (`-1`), 2 u, 3 v, 4 fan triangle, 5..=7 position.
+    Surface { lane: u8 },
+    /// `field_sample("name", p)`; args `[x, y, z]`.
+    Field { name: String },
+    /// `point_attr("name", id)`; args `[id]`. Out-of-range ids read 0.
+    PointAttr { name: String, lane: u8 },
+}
+
+impl SpatialOp {
+    /// Query-cache key: ops with the same key and argument registers share one query.
+    fn cache_key(&self) -> Option<(u8, u8)> {
+        match self {
+            Self::NearIds { cap, .. } => Some((0, *cap)),
+            Self::KnnIds { k, .. } => Some((1, *k)),
+            Self::Surface { .. } => Some((2, 0)),
+            _ => None,
+        }
+    }
 }
 
 impl ENode {
     fn children(&self) -> Vec<EId> {
+        if let Self::Spatial(_, args) = self {
+            return args.clone();
+        }
         match *self {
             Self::Const(_) | Self::InputAttr { .. } | Self::InputParam(_) | Self::Builtin(_) => {
                 Vec::new()
@@ -825,6 +912,7 @@ impl ENode {
             | Self::Fbm3(a, b, c)
             | Self::XyzDist(a, b, c) => vec![a, b, c],
             Self::Curl3(a, b, c, _) | Self::NearPoints(a, b, c, _) => vec![a, b, c],
+            Self::Spatial(..) => Vec::new(),
         }
     }
 
@@ -854,6 +942,9 @@ impl ENode {
             Self::XyzDist(a, b, c) => Self::XyzDist(f(*a), f(*b), f(*c)),
             Self::Curl3(a, b, c, lane) => Self::Curl3(f(*a), f(*b), f(*c), *lane),
             Self::NearPoints(a, b, c, d) => Self::NearPoints(f(*a), f(*b), f(*c), f(*d)),
+            Self::Spatial(op, args) => {
+                Self::Spatial(op.clone(), args.iter().map(|a| f(*a)).collect())
+            }
         }
     }
 
@@ -867,6 +958,7 @@ impl ENode {
             Self::Sin(_) | Self::Cos(_) | Self::Sqrt(_) => 8,
             Self::Noise3(_, _, _) | Self::XyzDist(_, _, _) => 16,
             Self::Fbm3(_, _, _) | Self::Curl3(_, _, _, _) | Self::NearPoints(_, _, _, _) => 32,
+            Self::Spatial(..) => 32,
         }
     }
 }
@@ -1354,6 +1446,53 @@ pub enum IrInstr {
     Curl3(usize, usize, usize, u8),
     XyzDist(usize, usize, usize),
     NearPoints(usize, usize, usize, usize),
+    Spatial { op: SpatialOp, args: Vec<usize> },
+}
+
+/// Deferred geometry edit kinds (CPU only).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GeoOpKind {
+    /// `add_point(p)`; args `[x, y, z]`; yields a point handle.
+    AddPoint,
+    /// `add_prim(a, b, c, ..)` (closed polygon) / `add_line(a, b, ..)` (open polyline); args are
+    /// point ids or handles; yields a prim handle.
+    AddPrim { closed: bool },
+    /// `set_point_attr("name", id, v)` / `set_prim_attr(..)`; args `[id, v0, .., vn]`.
+    SetAttr { domain: AttrDomain, name: String },
+    /// `remove_point(id)` (also removes prims that use it); args `[id]`.
+    RemovePoint,
+    /// `remove_prim(id)`; args `[id]`.
+    RemovePrim,
+}
+
+/// One geometry op in program order. `guard` is the SSA predicate of the enclosing branches /
+/// loop iterations (`None` = always). Handles are the constant `-(2 + op index)`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IrGeoOp {
+    pub kind: GeoOpKind,
+    pub args: Vec<usize>,
+    pub guard: Option<usize>,
+}
+
+/// Which attributes and topology a compiled wrangle touches (feeds the operator manifest).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WriterSet {
+    /// Attributes written, element-wise stores (own domain) and `set_*_attr` targets.
+    pub writes: BTreeSet<(AttrDomain, String)>,
+    /// Attributes read on the own domain plus `point_attr` reads of other points.
+    pub reads: BTreeSet<(AttrDomain, String)>,
+    pub adds_points: bool,
+    pub adds_prims: bool,
+    pub removes_points: bool,
+    pub removes_prims: bool,
+    /// Spatial index, surface or field queries (non-local halo).
+    pub spatial: bool,
+}
+
+impl WriterSet {
+    pub fn changes_topology(&self) -> bool {
+        self.adds_points || self.adds_prims || self.removes_points || self.removes_prims
+    }
 }
 
 /// Output write into an attribute lane.
@@ -1374,6 +1513,9 @@ pub struct WrangleIr {
     pub egraph_unions: usize,
     pub uses_spatial_query: bool,
     pub is_pure_elementwise: bool,
+    /// Deferred geometry edits in program order (empty for element-wise wrangles).
+    #[serde(default)]
+    pub geo_ops: Vec<IrGeoOp>,
 }
 
 /// Compiled wrangle program ready for CPU, WGSL, or Reverse-Mode Autodiff execution.
@@ -1418,9 +1560,78 @@ impl CompiledWrangle {
         geo: &mut GeoDetail,
         ctx: &WrangleEvalContext,
     ) -> Result<(), WrangleError> {
+        self.execute_with(geo, ctx, &WrangleRuntime::default())
+            .map(|_| ())
+    }
+
+    /// Attributes, topology and halo this program touches (feeds the operator manifest).
+    pub fn writer_set(&self) -> WriterSet {
+        let mut w = WriterSet {
+            spatial: self.ir.uses_spatial_query,
+            ..WriterSet::default()
+        };
+        for st in &self.ir.stores {
+            w.writes.insert((self.domain, st.attr_name.clone()));
+        }
+        for i in &self.ir.instrs {
+            match i {
+                IrInstr::LoadAttr { name, .. } => {
+                    w.reads.insert((self.domain, name.clone()));
+                }
+                IrInstr::Spatial {
+                    op: SpatialOp::PointAttr { name, .. },
+                    ..
+                } => {
+                    w.reads.insert((AttrDomain::Point, name.clone()));
+                }
+                IrInstr::Spatial { .. } | IrInstr::XyzDist(..) | IrInstr::NearPoints(..) => {
+                    w.reads.insert((AttrDomain::Point, "P".into()));
+                }
+                _ => {}
+            }
+        }
+        for op in &self.ir.geo_ops {
+            match &op.kind {
+                GeoOpKind::AddPoint => {
+                    w.adds_points = true;
+                    w.writes.insert((AttrDomain::Point, "P".into()));
+                }
+                GeoOpKind::AddPrim { .. } => {
+                    w.adds_prims = true;
+                    for (d, n) in [
+                        (AttrDomain::Vertex, "point_ref"),
+                        (AttrDomain::Vertex, "N"),
+                        (AttrDomain::Primitive, "material_id"),
+                        (AttrDomain::Primitive, "smooth"),
+                    ] {
+                        w.writes.insert((d, n.into()));
+                    }
+                }
+                GeoOpKind::SetAttr { domain, name } => {
+                    w.writes.insert((*domain, name.clone()));
+                }
+                GeoOpKind::RemovePoint => w.removes_points = true,
+                GeoOpKind::RemovePrim => w.removes_prims = true,
+            }
+        }
+        w
+    }
+
+    /// [`Self::execute`] with host runtime inputs (budgets, named fields). Applies the
+    /// program's deferred geometry ops after the element-wise stores and reports them.
+    ///
+    /// Geometry ops run serially in element order, then op order, so new element ids,
+    /// conflicting writes (last wins) and removals are independent of chunking.
+    pub fn execute_with(
+        &self,
+        geo: &mut GeoDetail,
+        ctx: &WrangleEvalContext,
+        rt: &WrangleRuntime,
+    ) -> Result<WrangleReport, WrangleError> {
         let len = geo.domain_len(self.domain);
-        if len == 0 || self.ir.stores.is_empty() {
-            return Ok(());
+        let mut report = WrangleReport::default();
+        if len == 0 || (self.ir.stores.is_empty() && self.ir.geo_ops.is_empty()) {
+            return Ok(report);
         }
 
         // Ensure target attribute columns exist before chunk evaluation
@@ -1450,11 +1661,20 @@ impl CompiledWrangle {
         let snapshot = geo.clone();
         let num_instrs = self.ir.instrs.len();
         let mut chunk_regs = vec![vec![0.0f32; PAGE_SIZE]; num_instrs];
+        let grid: std::cell::OnceCell<PointGrid> = std::cell::OnceCell::new();
+        let surf: std::cell::OnceCell<SurfaceIndex> = std::cell::OnceCell::new();
+        let mut cmds: Vec<GeoCmd> = Vec::new();
+        let mut next_pt = snapshot.point_count as u64;
+        let mut next_prim = snapshot.prim_count as u64;
+        let (mut n_add_pts, mut n_add_prims, mut n_rm, mut n_writes) =
+            (0usize, 0usize, 0usize, 0usize);
+        let mut handles: Vec<Option<u32>> = vec![None; self.ir.geo_ops.len()];
 
         let mut start = 0usize;
         while start < len {
             let end = (start + PAGE_SIZE).min(len);
             let count = end - start;
+            let mut qcache: BTreeMap<(u8, u8, Vec<usize>), Vec<f32>> = BTreeMap::new();
 
             for (r_idx, instr) in self.ir.instrs.iter().enumerate() {
                 match instr {
@@ -1651,6 +1871,160 @@ impl CompiledWrangle {
                             *d = eval_nearpoints_count(&snapshot, p, r) as f32;
                         }
                     }
+                    IrInstr::Spatial { op, args } => {
+                        let (left, right) = chunk_regs.split_at_mut(r_idx);
+                        if let Some((kind, param)) = op.cache_key() {
+                            let key = (kind, param, args.clone());
+                            if !qcache.contains_key(&key) {
+                                let width = match op {
+                                    SpatialOp::Surface { .. } => 8,
+                                    _ => param as usize + 1,
+                                };
+                                let mut rows = vec![0.0f32; count * width];
+                                for k in 0..count {
+                                    let a: Vec<f32> = args.iter().map(|&i| left[i][k]).collect();
+                                    let row = spatial_query_row(&snapshot, op, &a, &grid, &surf);
+                                    rows[k * width..(k + 1) * width].copy_from_slice(&row);
+                                }
+                                qcache.insert(key.clone(), rows);
+                            }
+                            let rows = &qcache[&key];
+                            let width = rows.len() / count.max(1);
+                            let lane = match op {
+                                SpatialOp::NearIds { slot, .. }
+                                | SpatialOp::KnnIds { slot, .. } => *slot,
+                                SpatialOp::Surface { lane } => *lane,
+                                _ => 0,
+                            } as usize;
+                            for (k, d) in right[0].iter_mut().enumerate().take(count) {
+                                *d = rows[k * width + lane];
+                            }
+                        } else {
+                            for k in 0..count {
+                                let a: Vec<f32> = args.iter().map(|&i| left[i][k]).collect();
+                                right[0][k] = spatial_scalar(
+                                    &snapshot,
+                                    rt,
+                                    op,
+                                    &a,
+                                    Some(&grid),
+                                    Some(&surf),
+                                )?;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Deferred geometry ops, element order then op order.
+            for k in 0..count {
+                handles.fill(None);
+                for (oi, op) in self.ir.geo_ops.iter().enumerate() {
+                    if let Some(g) = op.guard
+                        && chunk_regs[g][k] == 0.0
+                    {
+                        continue;
+                    }
+                    let arg = |ai: usize| chunk_regs[op.args[ai]][k];
+                    match &op.kind {
+                        GeoOpKind::AddPoint => {
+                            n_add_pts += 1;
+                            if n_add_pts > rt.budget.max_new_points {
+                                return Err(WrangleError::Budget {
+                                    what: "new points".into(),
+                                    limit: rt.budget.max_new_points,
+                                });
+                            }
+                            handles[oi] = Some(next_pt as u32);
+                            next_pt += 1;
+                            cmds.push(GeoCmd::AddPoint {
+                                pos: Vec3::new(arg(0), arg(1), arg(2)),
+                            });
+                        }
+                        GeoOpKind::AddPrim { closed } => {
+                            if op.args.len() > rt.budget.max_prim_verts {
+                                return Err(WrangleError::Budget {
+                                    what: "vertices per primitive".into(),
+                                    limit: rt.budget.max_prim_verts,
+                                });
+                            }
+                            let mut pts = Vec::with_capacity(op.args.len());
+                            for ai in 0..op.args.len() {
+                                match resolve_elem(
+                                    arg(ai),
+                                    true,
+                                    &self.ir.geo_ops,
+                                    &handles,
+                                    next_pt,
+                                )? {
+                                    Some(p) => pts.push(p),
+                                    None => break,
+                                }
+                            }
+                            if pts.len() != op.args.len() {
+                                report.skipped_invalid += 1;
+                                continue;
+                            }
+                            n_add_prims += 1;
+                            if n_add_prims > rt.budget.max_new_prims {
+                                return Err(WrangleError::Budget {
+                                    what: "new primitives".into(),
+                                    limit: rt.budget.max_new_prims,
+                                });
+                            }
+                            handles[oi] = Some(next_prim as u32);
+                            next_prim += 1;
+                            cmds.push(GeoCmd::AddPrim {
+                                points: pts,
+                                closed: *closed,
+                            });
+                        }
+                        GeoOpKind::SetAttr { domain, name } => {
+                            let is_pt = *domain == AttrDomain::Point;
+                            let limit = if is_pt { next_pt } else { next_prim };
+                            let Some(elem) =
+                                resolve_elem(arg(0), is_pt, &self.ir.geo_ops, &handles, limit)?
+                            else {
+                                report.skipped_invalid += 1;
+                                continue;
+                            };
+                            n_writes += 1;
+                            if n_writes > rt.budget.max_attr_writes {
+                                return Err(WrangleError::Budget {
+                                    what: "attribute writes".into(),
+                                    limit: rt.budget.max_attr_writes,
+                                });
+                            }
+                            cmds.push(GeoCmd::SetAttr {
+                                domain: *domain,
+                                name: name.clone(),
+                                elem,
+                                values: (1..op.args.len()).map(arg).collect(),
+                            });
+                        }
+                        GeoOpKind::RemovePoint | GeoOpKind::RemovePrim => {
+                            let is_pt = op.kind == GeoOpKind::RemovePoint;
+                            let limit = if is_pt { next_pt } else { next_prim };
+                            let Some(elem) =
+                                resolve_elem(arg(0), is_pt, &self.ir.geo_ops, &handles, limit)?
+                            else {
+                                report.skipped_invalid += 1;
+                                continue;
+                            };
+                            n_rm += 1;
+                            if n_rm > rt.budget.max_removals {
+                                return Err(WrangleError::Budget {
+                                    what: "removals".into(),
+                                    limit: rt.budget.max_removals,
+                                });
+                            }
+                            cmds.push(if is_pt {
+                                GeoCmd::RemovePoint(elem)
+                            } else {
+                                GeoCmd::RemovePrim(elem)
+                            });
+                        }
+                    }
                 }
             }
 
@@ -1669,7 +2043,10 @@ impl CompiledWrangle {
 
             start = end;
         }
-        Ok(())
+        if !self.ir.geo_ops.is_empty() {
+            apply_geo_cmds(geo, &cmds, &mut report);
+        }
+        Ok(report)
     }
 
     /// Backend 2: Emits a `naga`-verified WGSL compute shader executing this [`WrangleIr`].
@@ -1779,7 +2156,10 @@ impl CompiledWrangle {
                     let lc = ["x", "y", "z"][(*lane as usize).min(2)];
                     format!("curl3(vec3<f32>(r_{x}, r_{y}, r_{z})).{lc}")
                 }
-                IrInstr::XyzDist(_, _, _) | IrInstr::NearPoints(_, _, _, _) => "0.0".to_string(),
+                // CPU-only queries: programs using them are never marked pure/fusible.
+                IrInstr::XyzDist(_, _, _)
+                | IrInstr::NearPoints(_, _, _, _)
+                | IrInstr::Spatial { .. } => "0.0".to_string(),
             };
             s.push_str(&format!("\tlet r_{i}: f32 = {expr};\n"));
         }
@@ -1887,6 +2267,11 @@ impl CompiledWrangle {
                     Vec3::new(primal[*x], primal[*y], primal[*z]),
                     primal[*r],
                 ) as f32,
+                // Queries are piecewise constant in their inputs: value only, zero gradient.
+                IrInstr::Spatial { op, args } => {
+                    let a: Vec<f32> = args.iter().map(|&i| primal[i]).collect();
+                    spatial_scalar(geo, &WrangleRuntime::default(), op, &a, None, None)?
+                }
             };
         }
 
@@ -2048,6 +2433,9 @@ struct Lowerer {
     written_attrs: BTreeMap<(String, u8), (AttrType, EId)>,
     uses_spatial: bool,
     has_loops_or_branches: bool,
+    /// Predicate of the enclosing branches / predicated loop iterations.
+    pred: Option<EId>,
+    geo_ops: Vec<(GeoOpKind, Vec<EId>, Option<EId>)>,
 }
 
 impl Lowerer {
@@ -2059,6 +2447,8 @@ impl Lowerer {
             written_attrs: BTreeMap::new(),
             uses_spatial: false,
             has_loops_or_branches: false,
+            pred: None,
+            geo_ops: Vec::new(),
         }
     }
 
@@ -2100,16 +2490,27 @@ impl Lowerer {
         val
     }
 
-    fn write_attr(&mut self, attr: &AttrRef, swizzle: Option<&str>, rhs: LowerVal) {
+    fn write_attr(
+        &mut self,
+        attr: &AttrRef,
+        swizzle: Option<&str>,
+        rhs: LowerVal,
+    ) -> Result<(), WrangleError> {
         let base_ty = Self::default_attr_type(&attr.name, attr.type_hint);
         let mut cur = self.read_attr(attr);
         let dst_attr_ty = match base_ty {
             ValType::Vec2 => AttrType::Vec2,
             ValType::Vec3 => AttrType::Vec3,
             ValType::Vec4 => AttrType::Vec4,
-            ValType::I32 => AttrType::I32,
+            ValType::I32 | ValType::IntArray(_) => AttrType::I32,
             ValType::F32 => AttrType::F32,
         };
+        if rhs.ty.is_array() {
+            return Err(WrangleError::Type(format!(
+                "cannot store an array in attribute '@{}'",
+                attr.name
+            )));
+        }
         if let Some(sw) = swizzle {
             for (si, ch) in sw.chars().enumerate() {
                 if let Some(lane_idx) = swizzle_char_to_lane(ch)
@@ -2134,6 +2535,396 @@ impl Lowerer {
             }
         }
         self.attr_env.insert(attr.name.clone(), cur);
+        Ok(())
+    }
+
+    /// `(yes, no)` 0/1 predicates for a condition value.
+    fn truth(&mut self, c: EId) -> (EId, EId) {
+        let one = self.eg.add_const(1.0);
+        let zero = self.eg.add_const(0.0);
+        (
+            self.eg.add(ENode::Select(c, one, zero)),
+            self.eg.add(ENode::Select(c, zero, one)),
+        )
+    }
+
+    fn and_pred(&mut self, x: EId) -> EId {
+        match self.pred {
+            None => x,
+            Some(p) => self.eg.add(ENode::Mul(p, x)),
+        }
+    }
+
+    /// Merges one predicated loop iteration back: `Select(yes, new, old)` per changed lane.
+    /// Variables declared inside the iteration go out of scope.
+    fn merge_predicated(
+        &mut self,
+        yes: EId,
+        saved_vars: BTreeMap<String, LowerVal>,
+        saved_attrs: BTreeMap<String, LowerVal>,
+    ) {
+        let new_vars = std::mem::take(&mut self.vars);
+        let mut merged_vars = saved_vars.clone();
+        for (k, old) in &saved_vars {
+            if let Some(new) = new_vars.get(k)
+                && new.lanes != old.lanes
+                && new.lanes.len() == old.lanes.len()
+            {
+                let lanes = new
+                    .lanes
+                    .iter()
+                    .zip(&old.lanes)
+                    .map(|(&n, &o)| self.eg.add(ENode::Select(yes, n, o)))
+                    .collect();
+                merged_vars.insert(k.clone(), LowerVal { ty: old.ty, lanes });
+            }
+        }
+        self.vars = merged_vars;
+        let new_attrs = std::mem::take(&mut self.attr_env);
+        let mut merged_attrs = saved_attrs.clone();
+        for (k, new) in &new_attrs {
+            let old_lanes: Vec<EId> = match saved_attrs.get(k) {
+                Some(o) => o.lanes.clone(),
+                None => (0..new.lanes.len())
+                    .map(|l| {
+                        self.eg.add(ENode::InputAttr {
+                            name: k.clone(),
+                            lane: l as u8,
+                        })
+                    })
+                    .collect(),
+            };
+            if old_lanes == new.lanes || old_lanes.len() != new.lanes.len() {
+                merged_attrs.insert(k.clone(), new.clone());
+                continue;
+            }
+            let lanes: Vec<EId> = new
+                .lanes
+                .iter()
+                .zip(&old_lanes)
+                .map(|(&n, &o)| self.eg.add(ENode::Select(yes, n, o)))
+                .collect();
+            for (li, &lane_id) in lanes.iter().enumerate() {
+                if let Some(entry) = self.written_attrs.get_mut(&(k.clone(), li as u8)) {
+                    entry.1 = lane_id;
+                }
+            }
+            merged_attrs.insert(k.clone(), LowerVal { ty: new.ty, lanes });
+        }
+        self.attr_env = merged_attrs;
+    }
+
+    /// Constant value of an e-class, folding through every pure node kind (bounded depth).
+    fn const_value(&self, id: EId) -> Option<f32> {
+        self.const_rec(id, 0)
+    }
+
+    fn const_rec(&self, id: EId, depth: u32) -> Option<f32> {
+        if depth > 64 {
+            return None;
+        }
+        let r = self.eg.find(id);
+        let cl = self.eg.classes.get(&r.0)?;
+        if let Some(v) = cl.const_val {
+            return Some(v);
+        }
+        cl.nodes.iter().find_map(|n| self.const_node(n, depth))
+    }
+
+    fn const_node(&self, node: &ENode, d: u32) -> Option<f32> {
+        let c = |x: EId| self.const_rec(x, d + 1);
+        let v = match *node {
+            ENode::Const(b) => b.to_f32(),
+            ENode::Neg(a) => -c(a)?,
+            ENode::Add(a, b) => c(a)? + c(b)?,
+            ENode::Sub(a, b) => c(a)? - c(b)?,
+            ENode::Mul(a, b) => c(a)? * c(b)?,
+            ENode::Div(a, b) => {
+                let den = c(b)?;
+                if den.abs() <= 1e-12 { 0.0 } else { c(a)? / den }
+            }
+            ENode::Fma(a, b, e) => c(a)?.mul_add(c(b)?, c(e)?),
+            ENode::Abs(a) => c(a)?.abs(),
+            ENode::Min(a, b) => c(a)?.min(c(b)?),
+            ENode::Max(a, b) => c(a)?.max(c(b)?),
+            ENode::Clamp(x, lo, hi) => c(x)?.clamp(c(lo)?, c(hi)?),
+            ENode::Mix(a, b, t) => {
+                let (va, vb) = (c(a)?, c(b)?);
+                va + (vb - va) * c(t)?
+            }
+            ENode::CmpLt(a, b) => f32::from(u8::from(c(a)? < c(b)?)),
+            ENode::Select(k, t, f) => {
+                if c(k)? != 0.0 {
+                    c(t)?
+                } else {
+                    c(f)?
+                }
+            }
+            _ => return None,
+        };
+        v.is_finite().then_some(v)
+    }
+
+    fn const_int(&self, v: &LowerVal, what: &str) -> Result<i64, WrangleError> {
+        self.const_value(v.lanes[0])
+            .filter(|x| x.fract() == 0.0)
+            .map(|x| x as i64)
+            .ok_or_else(|| WrangleError::Type(format!("{what} must be a constant integer")))
+    }
+
+    fn str_arg(arg: Option<&Expr>, func: &str) -> Result<String, WrangleError> {
+        match arg {
+            Some(Expr::Var(s)) if s.starts_with('"') => Ok(s[1..].to_string()),
+            _ => Err(WrangleError::Arity(
+                func.into(),
+                "expected a string literal name".into(),
+            )),
+        }
+    }
+
+    fn pos3(v: &LowerVal) -> [EId; 3] {
+        let x = v.lanes[0];
+        [
+            x,
+            v.lanes.get(1).copied().unwrap_or(x),
+            v.lanes.get(2).copied().unwrap_or(x),
+        ]
+    }
+
+    fn spatial(&mut self, op: SpatialOp, args: Vec<EId>) -> EId {
+        self.uses_spatial = true;
+        self.eg.add(ENode::Spatial(op, args))
+    }
+
+    fn scalar(&self, id: EId, ty: ValType) -> LowerVal {
+        LowerVal {
+            ty,
+            lanes: vec![id],
+        }
+    }
+
+    fn push_geo_op(&mut self, kind: GeoOpKind, args: Vec<EId>) -> LowerVal {
+        let handle = -2.0 - self.geo_ops.len() as f32;
+        self.geo_ops.push((kind, args, self.pred));
+        let id = self.eg.add_const(handle);
+        self.scalar(id, ValType::I32)
+    }
+
+    /// T14 intrinsics (our own names, see the module docs). `None` = not an intrinsic.
+    fn lower_intrinsic(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+    ) -> Result<Option<LowerVal>, WrangleError> {
+        let arity = |lo: usize, hi: usize, msg: &str| -> Result<(), WrangleError> {
+            if args.len() < lo || args.len() > hi {
+                Err(WrangleError::Arity(name.into(), msg.into()))
+            } else {
+                Ok(())
+            }
+        };
+        let out = match name {
+            "near_ids" | "knn_ids" => {
+                let near = name == "near_ids";
+                if near {
+                    arity(3, 3, "expected (pos, radius, cap)")?;
+                } else {
+                    arity(2, 2, "expected (pos, k)")?;
+                }
+                let p = self.lower_expr(&args[0])?;
+                let cap_v = self.lower_expr(&args[args.len() - 1])?;
+                let cap = self.const_int(&cap_v, "array capacity")?;
+                if !(1..=MAX_ARRAY_CAP as i64).contains(&cap) {
+                    return Err(WrangleError::Budget {
+                        what: format!("{name} capacity {cap}"),
+                        limit: MAX_ARRAY_CAP,
+                    });
+                }
+                let [x, y, z] = Self::pos3(&p);
+                let mut qargs = vec![x, y, z];
+                if near {
+                    qargs.push(self.lower_expr(&args[1])?.lanes[0]);
+                }
+                let cap = cap as u8;
+                let lanes = (0..=cap)
+                    .map(|slot| {
+                        let op = if near {
+                            SpatialOp::NearIds { cap, slot }
+                        } else {
+                            SpatialOp::KnnIds { k: cap, slot }
+                        };
+                        self.spatial(op, qargs.clone())
+                    })
+                    .collect();
+                LowerVal {
+                    ty: ValType::IntArray(cap),
+                    lanes,
+                }
+            }
+            "len" => {
+                arity(1, 1, "expected (array)")?;
+                let a = self.lower_expr(&args[0])?;
+                if !a.ty.is_array() {
+                    return Err(WrangleError::Type("len() needs an array".into()));
+                }
+                self.scalar(a.lanes[0], ValType::I32)
+            }
+            "__index" => {
+                let a = self.lower_expr(&args[0])?;
+                let ValType::IntArray(cap) = a.ty else {
+                    return Err(WrangleError::Type("only arrays can be indexed".into()));
+                };
+                let i = self.lower_expr(&args[1])?;
+                if let Some(k) = self.const_value(i.lanes[0]) {
+                    let k = k as i64;
+                    if k < 0 || k >= i64::from(cap) {
+                        return Err(WrangleError::Type(format!(
+                            "index {k} outside array capacity {cap}"
+                        )));
+                    }
+                    return Ok(Some(self.scalar(a.lanes[k as usize + 1], ValType::I32)));
+                }
+                // Dynamic index: bounded select chain; out-of-range reads -1.
+                let mut acc = self.eg.add_const(-1.0);
+                let half = self.eg.add_const(0.5);
+                for k in 0..cap as usize {
+                    let kc = self.eg.add_const(k as f32);
+                    let d = self.eg.add(ENode::Sub(i.lanes[0], kc));
+                    let ad = self.eg.add(ENode::Abs(d));
+                    let hit = self.eg.add(ENode::CmpLt(ad, half));
+                    acc = self.eg.add(ENode::Select(hit, a.lanes[k + 1], acc));
+                }
+                self.has_loops_or_branches = true;
+                self.scalar(acc, ValType::I32)
+            }
+            "surf_dist" | "surf_prim" | "surf_uv" | "surf_pos" | "surf_fan" => {
+                arity(1, 2, "expected (pos[, max_dist])")?;
+                let p = self.lower_expr(&args[0])?;
+                let maxd = match args.get(1) {
+                    Some(e) => self.lower_expr(e)?.lanes[0],
+                    None => self.eg.add_const(-1.0),
+                };
+                let [x, y, z] = Self::pos3(&p);
+                let q = vec![x, y, z, maxd];
+                let (ty, lanes): (ValType, &[u8]) = match name {
+                    "surf_dist" => (ValType::F32, &[0]),
+                    "surf_prim" => (ValType::I32, &[1]),
+                    "surf_uv" => (ValType::Vec2, &[2, 3]),
+                    "surf_fan" => (ValType::I32, &[4]),
+                    _ => (ValType::Vec3, &[5, 6, 7]),
+                };
+                let lanes = lanes
+                    .iter()
+                    .map(|&lane| self.spatial(SpatialOp::Surface { lane }, q.clone()))
+                    .collect();
+                LowerVal { ty, lanes }
+            }
+            "field_sample" | "field_grad" => {
+                arity(2, 3, "expected (\"name\", pos[, step])")?;
+                let field = Self::str_arg(args.first(), name)?;
+                let p = self.lower_expr(&args[1])?;
+                let [x, y, z] = Self::pos3(&p);
+                let op = SpatialOp::Field { name: field };
+                if name == "field_sample" {
+                    let id = self.spatial(op, vec![x, y, z]);
+                    self.scalar(id, ValType::F32)
+                } else {
+                    let h = match args.get(2) {
+                        Some(e) => self.lower_expr(e)?.lanes[0],
+                        None => self.eg.add_const(0.01),
+                    };
+                    let two_h = self.eg.add(ENode::Add(h, h));
+                    let base = [x, y, z];
+                    let mut lanes = Vec::with_capacity(3);
+                    for axis in 0..3 {
+                        let mut plus = base;
+                        let mut minus = base;
+                        plus[axis] = self.eg.add(ENode::Add(base[axis], h));
+                        minus[axis] = self.eg.add(ENode::Sub(base[axis], h));
+                        let fp = self.spatial(op.clone(), plus.to_vec());
+                        let fm = self.spatial(op.clone(), minus.to_vec());
+                        let d = self.eg.add(ENode::Sub(fp, fm));
+                        lanes.push(self.eg.add(ENode::Div(d, two_h)));
+                    }
+                    LowerVal {
+                        ty: ValType::Vec3,
+                        lanes,
+                    }
+                }
+            }
+            "point_attr" | "point_attr3" => {
+                arity(2, 2, "expected (\"name\", point_id)")?;
+                let attr = Self::str_arg(args.first(), name)?;
+                let id = self.lower_expr(&args[1])?.lanes[0];
+                let n = if name == "point_attr" { 1 } else { 3 };
+                let lanes = (0..n)
+                    .map(|lane| {
+                        self.spatial(
+                            SpatialOp::PointAttr {
+                                name: attr.clone(),
+                                lane,
+                            },
+                            vec![id],
+                        )
+                    })
+                    .collect();
+                LowerVal {
+                    ty: if n == 1 { ValType::F32 } else { ValType::Vec3 },
+                    lanes,
+                }
+            }
+            "add_point" => {
+                arity(1, 1, "expected (pos)")?;
+                let p = self.lower_expr(&args[0])?;
+                let a = Self::pos3(&p).to_vec();
+                self.push_geo_op(GeoOpKind::AddPoint, a)
+            }
+            "add_prim" | "add_line" => {
+                let closed = name == "add_prim";
+                let lo = if closed { 3 } else { 2 };
+                arity(
+                    lo,
+                    16,
+                    "expected 3..16 (add_prim) or 2..16 (add_line) point ids",
+                )?;
+                let mut a = Vec::with_capacity(args.len());
+                for e in args {
+                    a.push(self.lower_expr(e)?.lanes[0]);
+                }
+                self.push_geo_op(GeoOpKind::AddPrim { closed }, a)
+            }
+            "set_point_attr" | "set_prim_attr" => {
+                arity(3, 3, "expected (\"name\", id, value)")?;
+                let attr = Self::str_arg(args.first(), name)?;
+                let id = self.lower_expr(&args[1])?.lanes[0];
+                let v = self.lower_expr(&args[2])?;
+                if v.ty.is_array() {
+                    return Err(WrangleError::Type(
+                        "cannot store an array in an attribute".into(),
+                    ));
+                }
+                let domain = if name == "set_point_attr" {
+                    AttrDomain::Point
+                } else {
+                    AttrDomain::Primitive
+                };
+                let mut a = vec![id];
+                a.extend(v.lanes.iter().copied());
+                self.push_geo_op(GeoOpKind::SetAttr { domain, name: attr }, a)
+            }
+            "remove_point" | "remove_prim" => {
+                arity(1, 1, "expected (id)")?;
+                let id = self.lower_expr(&args[0])?.lanes[0];
+                let kind = if name == "remove_point" {
+                    GeoOpKind::RemovePoint
+                } else {
+                    GeoOpKind::RemovePrim
+                };
+                self.push_geo_op(kind, vec![id])
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(out))
     }
 
     fn lower_stmts(&mut self, stmts: &[Stmt]) -> Result<(), WrangleError> {
@@ -2147,6 +2938,15 @@ impl Lowerer {
         match stmt {
             Stmt::VarDecl { ty, name, init } => {
                 let mut val = self.lower_expr(init)?;
+                if ty.is_array() || val.ty.is_array() {
+                    if !(ty.is_array() && val.ty.is_array()) {
+                        return Err(WrangleError::Type(format!(
+                            "'{name}': arrays are declared as `int[] {name} = ...` and need an array initialiser"
+                        )));
+                    }
+                    self.vars.insert(name.clone(), val);
+                    return Ok(());
+                }
                 if val.lanes.len() < ty.lanes() {
                     let fill = val.lanes[0];
                     val.lanes.resize(ty.lanes(), fill);
@@ -2174,7 +2974,7 @@ impl Lowerer {
             }
             Stmt::AssignAttr { attr, swizzle, rhs } => {
                 let rval = self.lower_expr(rhs)?;
-                self.write_attr(attr, swizzle.as_deref(), rval);
+                self.write_attr(attr, swizzle.as_deref(), rval)?;
             }
             Stmt::If {
                 cond,
@@ -2187,14 +2987,19 @@ impl Lowerer {
 
                 let saved_vars = self.vars.clone();
                 let saved_attrs = self.attr_env.clone();
+                let saved_pred = self.pred;
+                let (yes, no) = self.truth(cond_id);
 
+                self.pred = Some(self.and_pred(yes));
                 self.lower_stmts(then_body)?;
                 let then_vars = self.vars.clone();
                 let then_attrs = self.attr_env.clone();
 
                 self.vars = saved_vars;
                 self.attr_env = saved_attrs.clone();
+                self.pred = Some(self.and_pred(no));
                 self.lower_stmts(else_body)?;
+                self.pred = saved_pred;
                 let else_vars = self.vars.clone();
                 let else_attrs = self.attr_env.clone();
 
@@ -2205,10 +3010,31 @@ impl Lowerer {
                     .cloned()
                     .collect();
                 for k in all_attr_keys {
-                    let tv = then_attrs.get(&k);
-                    let ev = else_attrs.get(&k);
-                    if let (Some(t), Some(e)) = (tv, ev)
+                    // An attribute first touched in only one branch merges against its
+                    // input value on the other side (otherwise the write would leak out of
+                    // the branch unconditionally).
+                    let input_of = |eg: &mut EGraph, v: &LowerVal| LowerVal {
+                        ty: v.ty,
+                        lanes: (0..v.lanes.len())
+                            .map(|l| {
+                                eg.add(ENode::InputAttr {
+                                    name: k.clone(),
+                                    lane: l as u8,
+                                })
+                            })
+                            .collect(),
+                    };
+                    let tv = match then_attrs.get(&k) {
+                        Some(t) => Some(t.clone()),
+                        None => else_attrs.get(&k).map(|e| input_of(&mut self.eg, e)),
+                    };
+                    let ev = match else_attrs.get(&k) {
+                        Some(e) => Some(e.clone()),
+                        None => then_attrs.get(&k).map(|t| input_of(&mut self.eg, t)),
+                    };
+                    if let (Some(t), Some(e)) = (tv.as_ref(), ev.as_ref())
                         && t.lanes != e.lanes
+                        && t.lanes.len() == e.lanes.len()
                     {
                         let mut merged = Vec::with_capacity(t.lanes.len());
                         for (tl, el) in t.lanes.iter().zip(e.lanes.iter()) {
@@ -2220,7 +3046,7 @@ impl Lowerer {
                             ValType::Vec2 => AttrType::Vec2,
                             ValType::Vec3 => AttrType::Vec3,
                             ValType::Vec4 => AttrType::Vec4,
-                            ValType::I32 => AttrType::I32,
+                            ValType::I32 | ValType::IntArray(_) => AttrType::I32,
                             ValType::F32 => AttrType::F32,
                         };
                         for (li, &lane_id) in merged.iter().enumerate() {
@@ -2256,26 +3082,48 @@ impl Lowerer {
                 step,
                 body,
             } => {
-                // Static bounded unrolling up to 32 iterations when bounds are constant
+                // Bounded unrolling (at most MAX_UNROLL iterations, else a budget error). A
+                // constant condition unrolls plainly; a data-dependent one is predicated: each
+                // iteration's variable / attribute updates are merged with `Select(cond, new,
+                // old)` and geometry ops inside it are guarded, so the loop runs as many
+                // iterations as the condition allows per element (e.g. `k < len(ids)`).
                 self.has_loops_or_branches = true;
                 self.lower_stmt(init)?;
-                for _ in 0..32 {
+                let mut finished = false;
+                for _ in 0..MAX_UNROLL {
                     let c = self.lower_expr(cond)?;
-                    let c_root = self.eg.find(c.lanes[0]);
-                    let const_c = self.eg.eval_const_node(
-                        self.eg
-                            .classes
-                            .get(&c_root.0)
-                            .and_then(|cl| cl.nodes.iter().next())
-                            .unwrap_or(&ENode::Const(OrderedF32::from_f32(0.0))),
-                    );
-                    if const_c == Some(0.0) {
-                        break;
+                    let c_id = c.lanes[0];
+                    match self.const_value(c_id) {
+                        Some(v) if v == 0.0 => {
+                            finished = true;
+                            break;
+                        }
+                        Some(_) => {
+                            self.lower_stmts(body)?;
+                            self.lower_stmt(step)?;
+                        }
+                        None => {
+                            let saved_vars = self.vars.clone();
+                            let saved_attrs = self.attr_env.clone();
+                            let saved_pred = self.pred;
+                            let (yes, _) = self.truth(c_id);
+                            self.pred = Some(self.and_pred(yes));
+                            self.lower_stmts(body)?;
+                            self.lower_stmt(step)?;
+                            self.pred = saved_pred;
+                            self.merge_predicated(yes, saved_vars, saved_attrs);
+                        }
                     }
-                    self.lower_stmts(body)?;
-                    self.lower_stmt(step)?;
-                    if const_c.is_none() {
-                        break;
+                }
+                if !finished {
+                    // Data-dependent loops end when the bound is reached; constant loops must
+                    // terminate inside the bound.
+                    let c = self.lower_expr(cond)?;
+                    if self.const_value(c.lanes[0]).is_some_and(|v| v != 0.0) {
+                        return Err(WrangleError::Budget {
+                            what: "loop unroll".into(),
+                            limit: MAX_UNROLL,
+                        });
                     }
                 }
             }
@@ -2296,6 +3144,10 @@ impl Lowerer {
                 ty: ValType::I32,
                 lanes: vec![self.eg.add_const(*v as f32)],
             }),
+            Expr::Var(name) if name.starts_with('"') => Err(WrangleError::Type(format!(
+                "string literal {}\" is only valid as a name argument",
+                name
+            ))),
             Expr::Var(name) => self
                 .vars
                 .get(name)
@@ -2333,6 +3185,11 @@ impl Lowerer {
             Expr::Binary(op, lhs, rhs) => {
                 let l = self.lower_expr(lhs)?;
                 let r = self.lower_expr(rhs)?;
+                if l.ty.is_array() || r.ty.is_array() {
+                    return Err(WrangleError::Type(
+                        "arithmetic on arrays; index them or use len()".into(),
+                    ));
+                }
                 let n = l.lanes.len().max(r.lanes.len());
                 let mut lanes = Vec::with_capacity(n);
                 for i in 0..n {
@@ -2388,6 +3245,9 @@ impl Lowerer {
     }
 
     fn lower_call(&mut self, name: &str, args: &[Expr]) -> Result<LowerVal, WrangleError> {
+        if let Some(v) = self.lower_intrinsic(name, args)? {
+            return Ok(v);
+        }
         let mut eval_args = Vec::with_capacity(args.len());
         for a in args {
             eval_args.push(self.lower_expr(a)?);
@@ -2724,13 +3584,36 @@ fn compile_stmts_to_ir(
         });
     }
 
+    let mut geo_ops = Vec::with_capacity(lowerer.geo_ops.len());
+    for (kind, args, guard) in &lowerer.geo_ops {
+        let args = args
+            .iter()
+            .map(|&a| {
+                let root = lowerer.eg.find(a);
+                emit_ssa_rec(&lowerer.eg, &best_map, root, &mut instrs, &mut memo)
+            })
+            .collect();
+        let guard = guard.map(|g| {
+            let root = lowerer.eg.find(g);
+            emit_ssa_rec(&lowerer.eg, &best_map, root, &mut instrs, &mut memo)
+        });
+        geo_ops.push(IrGeoOp {
+            kind: kind.clone(),
+            args,
+            guard,
+        });
+    }
+
     Ok(WrangleIr {
         domain: Some(domain),
         instrs,
         stores,
         egraph_unions: unions,
         uses_spatial_query: lowerer.uses_spatial,
-        is_pure_elementwise: !lowerer.uses_spatial && !lowerer.has_loops_or_branches,
+        is_pure_elementwise: !lowerer.uses_spatial
+            && !lowerer.has_loops_or_branches
+            && lowerer.geo_ops.is_empty(),
+        geo_ops,
     })
 }
 
@@ -2853,6 +3736,16 @@ fn emit_ssa_rec(
             let sz = emit_ssa_rec(eg, best_map, *z, instrs, memo);
             let sr = emit_ssa_rec(eg, best_map, *r, instrs, memo);
             IrInstr::NearPoints(sx, sy, sz, sr)
+        }
+        ENode::Spatial(op, args) => {
+            let a = args
+                .iter()
+                .map(|x| emit_ssa_rec(eg, best_map, *x, instrs, memo))
+                .collect();
+            IrInstr::Spatial {
+                op: op.clone(),
+                args: a,
+            }
         }
     };
     let ssa = instrs.len();
@@ -3094,6 +3987,158 @@ fn eval_xyzdist(geo: &GeoDetail, pos: Vec3) -> f32 {
     if best.is_finite() { best.sqrt() } else { 0.0 }
 }
 
+/// Resolves a point (`want_point`) or primitive id value: `>= 0` is an element id (must be
+/// below `limit`, which counts elements created so far), `-1` / NaN / an unresolved handle is
+/// `None` (op skipped), `<= -2` is this element's handle `-(2 + op)`.
+fn resolve_elem(
+    v: f32,
+    want_point: bool,
+    ops: &[IrGeoOp],
+    handles: &[Option<u32>],
+    limit: u64,
+) -> Result<Option<u32>, WrangleError> {
+    let domain = if want_point { "point" } else { "primitive" };
+    if !v.is_finite() {
+        return Ok(None);
+    }
+    let r = v.round() as i64;
+    if r == -1 {
+        return Ok(None);
+    }
+    if r <= -2 {
+        let idx = (-2 - r) as usize;
+        let ok_kind = match ops.get(idx).map(|o| &o.kind) {
+            Some(GeoOpKind::AddPoint) => want_point,
+            Some(GeoOpKind::AddPrim { .. }) => !want_point,
+            _ => false,
+        };
+        if !ok_kind {
+            return Err(WrangleError::InvalidElement {
+                domain: domain.into(),
+                id: r,
+            });
+        }
+        return Ok(handles[idx]);
+    }
+    if (r as u64) < limit {
+        Ok(Some(r as u32))
+    } else {
+        Err(WrangleError::InvalidElement {
+            domain: domain.into(),
+            id: r,
+        })
+    }
+}
+
+/// One cached multi-lane query row (`NearIds` / `KnnIds`: `[len, ids.., -1..]`; `Surface`:
+/// `[dist, prim, u, v, fan, px, py, pz]` with `dist = prim = -1` when nothing is found).
+fn spatial_query_row(
+    geo: &GeoDetail,
+    op: &SpatialOp,
+    a: &[f32],
+    grid: &std::cell::OnceCell<PointGrid>,
+    surf: &std::cell::OnceCell<SurfaceIndex>,
+) -> Vec<f32> {
+    let p = Vec3::new(a[0], a[1], a[2]);
+    let grid = || {
+        grid.get_or_init(|| {
+            PointGrid::build(
+                (0..geo.point_count)
+                    .map(|i| geo.point_position(i))
+                    .collect(),
+            )
+        })
+    };
+    match op {
+        SpatialOp::NearIds { cap, .. } | SpatialOp::KnnIds { k: cap, .. } => {
+            let ids = if matches!(op, SpatialOp::NearIds { .. }) {
+                grid().near(p, a[3], *cap as usize)
+            } else {
+                grid().knn(p, *cap as usize)
+            };
+            let mut row = vec![-1.0f32; *cap as usize + 1];
+            row[0] = ids.len() as f32;
+            for (i, id) in ids.iter().enumerate() {
+                row[i + 1] = *id as f32;
+            }
+            row
+        }
+        SpatialOp::Surface { .. } => {
+            let s = surf.get_or_init(|| SurfaceIndex::build(geo));
+            match s.closest(p, a[3]) {
+                Some(h) => vec![
+                    h.distance,
+                    h.prim as f32,
+                    h.u,
+                    h.v,
+                    h.fan as f32,
+                    h.position.x,
+                    h.position.y,
+                    h.position.z,
+                ],
+                None => vec![-1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            }
+        }
+        _ => vec![0.0],
+    }
+}
+
+/// Uncached single-lane queries (fields, foreign point reads) and the reference path used by
+/// the gradient evaluator.
+fn spatial_scalar(
+    geo: &GeoDetail,
+    rt: &WrangleRuntime,
+    op: &SpatialOp,
+    a: &[f32],
+    grid: Option<&std::cell::OnceCell<PointGrid>>,
+    surf: Option<&std::cell::OnceCell<SurfaceIndex>>,
+) -> Result<f32, WrangleError> {
+    match op {
+        SpatialOp::Field { name } => {
+            let p = Vec3::new(a[0], a[1], a[2]);
+            if let Some(f) = rt.fields.get(name) {
+                return Ok(f.sample(p));
+            }
+            geo.vdb_volumes
+                .iter()
+                .find(|v| v.name == *name)
+                .map(|v| v.tree.sample_trilinear(p))
+                .ok_or_else(|| WrangleError::UnknownField(name.clone()))
+        }
+        SpatialOp::PointAttr { name, lane } => {
+            let id = a[0].round();
+            if id >= 0.0 && (id as usize) < geo.point_count {
+                Ok(read_attr_scalar(
+                    geo,
+                    AttrDomain::Point,
+                    name,
+                    *lane,
+                    id as usize,
+                ))
+            } else {
+                Ok(0.0)
+            }
+        }
+        _ => {
+            let local_grid = std::cell::OnceCell::new();
+            let local_surf = std::cell::OnceCell::new();
+            let row = spatial_query_row(
+                geo,
+                op,
+                a,
+                grid.unwrap_or(&local_grid),
+                surf.unwrap_or(&local_surf),
+            );
+            let lane = match op {
+                SpatialOp::NearIds { slot, .. } | SpatialOp::KnnIds { slot, .. } => *slot,
+                SpatialOp::Surface { lane } => *lane,
+                _ => 0,
+            } as usize;
+            Ok(row.get(lane).copied().unwrap_or(0.0))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3208,5 +4253,355 @@ mod tests {
                 val
             );
         }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // T14: arrays, spatial queries, fields and geometry building
+    // ---------------------------------------------------------------------------------------
+
+    use crate::geo_detail::GeoPrimKind;
+    use crate::wrangle_geo::{DenseField, WrangleBudget};
+
+    /// Jittered 3D lattice with duplicate points (ties) and a `w` weight per point.
+    fn cloud_geo(n_side: usize) -> GeoDetail {
+        let mut g = GeoDetail::new();
+        let mut s = 0x9e37_79b9u32;
+        for k in 0..n_side {
+            for j in 0..n_side {
+                for i in 0..n_side {
+                    s ^= s << 13;
+                    s ^= s >> 17;
+                    s ^= s << 5;
+                    let jit = ((s >> 8) as f32 / 16_777_216.0 - 0.5) * 0.02 * ((i + j) % 2) as f32;
+                    g.add_point(Vec3::new(
+                        i as f32 * 0.1 + jit,
+                        j as f32 * 0.1,
+                        k as f32 * 0.1,
+                    ));
+                }
+            }
+        }
+        let dup = g.point_position(5);
+        g.add_point(dup);
+        g.ensure_attr(AttrDomain::Point, "w", AttrType::F32, AttrInterpRule::Lerp);
+        if let Some(AttrColumn::F32(c)) = g.point_attrs.get_mut("w") {
+            for i in 0..g.point_count {
+                c.set(i, (i % 7) as f32 + 0.5);
+            }
+        }
+        g
+    }
+
+    fn f32_attr(g: &GeoDetail, d: AttrDomain, name: &str, i: usize) -> f32 {
+        read_attr_scalar(g, d, name, 0, i)
+    }
+
+    fn brute_sorted(g: &GeoDetail, p: Vec3, r2: f32) -> Vec<u32> {
+        let mut v: Vec<(u32, u32)> = (0..g.point_count)
+            .filter_map(|i| {
+                let d2 = g.point_position(i).distance_squared(p);
+                (d2 <= r2).then_some((d2.to_bits(), i as u32))
+            })
+            .collect();
+        v.sort_unstable();
+        v.into_iter().map(|x| x.1).collect()
+    }
+
+    #[test]
+    fn t14_conformance_arrays_neighbours_and_predicated_loops() {
+        // 16^3 + 1 = 4097 points: spans five PAGE_SIZE chunks.
+        let mut g = cloud_geo(16);
+        let base = g.clone();
+        let code = r#"
+            int[] ids = near_ids(@P, 0.15, 8);
+            @ncount = len(ids);
+            @first = ids[0];
+            @third = ids[2];
+            float s = 0.0;
+            for (int k = 0; k < len(ids); k += 1) {
+                s += point_attr("w", ids[k]);
+            }
+            @wsum = s;
+            int[] nn = knn_ids(@P, 5);
+            @k4 = nn[4];
+        "#;
+        let c = CompiledWrangle::compile(code, AttrDomain::Point).expect("compile");
+        assert!(c.ir.uses_spatial_query && !c.ir.is_pure_elementwise);
+        c.execute(&mut g, &WrangleEvalContext::default())
+            .expect("run");
+        let ws = c.writer_set();
+        assert!(ws.reads.contains(&(AttrDomain::Point, "w".into())));
+        assert!(ws.spatial && !ws.changes_topology());
+        for i in (0..g.point_count).step_by(13) {
+            let p = base.point_position(i);
+            let near = brute_sorted(&base, p, 0.15 * 0.15);
+            let take: Vec<u32> = near.iter().copied().take(8).collect();
+            assert_eq!(
+                f32_attr(&g, AttrDomain::Point, "ncount", i) as usize,
+                take.len()
+            );
+            assert_eq!(f32_attr(&g, AttrDomain::Point, "first", i) as u32, take[0]);
+            let third = take.get(2).map_or(-1.0, |&x| x as f32);
+            assert_eq!(f32_attr(&g, AttrDomain::Point, "third", i), third);
+            let wsum: f32 = take.iter().map(|&id| (id % 7) as f32 + 0.5).sum();
+            assert!(
+                (f32_attr(&g, AttrDomain::Point, "wsum", i) - wsum).abs() < 1e-4,
+                "pt {i}"
+            );
+            let knn = brute_sorted(&base, p, f32::INFINITY);
+            assert_eq!(f32_attr(&g, AttrDomain::Point, "k4", i) as u32, knn[4]);
+        }
+        // The duplicate point and its twin list each other in id order (tie-break by id).
+        let dup = g.point_count - 1;
+        assert_eq!(f32_attr(&g, AttrDomain::Point, "first", dup) as usize, 5);
+        assert_eq!(f32_attr(&g, AttrDomain::Point, "first", 5) as usize, 5);
+        // Re-running is bit-identical (order does not depend on chunking or history).
+        let mut again = base.clone();
+        c.execute(&mut again, &WrangleEvalContext::default())
+            .expect("run");
+        assert!(again == g);
+    }
+
+    #[test]
+    fn t14_surface_and_field_queries() {
+        let mut g = GeoDetail::from_polymesh(&primitive_cube(2.0));
+        g.add_point(Vec3::new(3.0, 0.2, -0.3));
+        let code = r#"
+            @sd = surf_dist(@P);
+            @sp = surf_prim(@P);
+            vec3 q = surf_pos(@P);
+            @qx = q.x; @qy = q.y; @qz = q.z;
+            vec2 uv = surf_uv(@P);
+            @uvs = uv.x + uv.y;
+            @far = surf_prim(@P, 0.5);
+            @f = field_sample("ramp", @P);
+            vec3 gr = field_grad("ramp", @P);
+            @gx = gr.x; @gy = gr.y; @gz = gr.z;
+        "#;
+        let c = CompiledWrangle::compile(code, AttrDomain::Point).expect("compile");
+        let mut rt = WrangleRuntime::default();
+        rt.fields.insert(
+            "ramp".into(),
+            DenseField::from_fn([-4.0; 3], 0.5, [17, 17, 17], |p| {
+                2.0 * p.x - p.y + 0.25 * p.z
+            }),
+        );
+        c.execute_with(&mut g, &WrangleEvalContext::default(), &rt)
+            .expect("run");
+        let i = g.point_count - 1;
+        assert!((f32_attr(&g, AttrDomain::Point, "sd", i) - 2.0).abs() < 1e-5);
+        let prim = f32_attr(&g, AttrDomain::Point, "sp", i) as usize;
+        // The reported prim is the +X face: all its points have x = +1.
+        if let GeoPrimKind::Polygon {
+            vert_start,
+            vert_count,
+        } = g.primitives[prim]
+        {
+            for v in vert_start..vert_start + vert_count {
+                assert!(
+                    (g.point_position(g.vertex_point_ref(v as usize) as usize).x - 1.0).abs()
+                        < 1e-6
+                );
+            }
+        } else {
+            panic!("expected polygon");
+        }
+        assert!((f32_attr(&g, AttrDomain::Point, "qx", i) - 1.0).abs() < 1e-6);
+        assert!((f32_attr(&g, AttrDomain::Point, "qy", i) - 0.2).abs() < 1e-6);
+        assert!((f32_attr(&g, AttrDomain::Point, "qz", i) + 0.3).abs() < 1e-6);
+        assert!(f32_attr(&g, AttrDomain::Point, "uvs", i) <= 1.0 + 1e-6);
+        assert_eq!(
+            f32_attr(&g, AttrDomain::Point, "far", i),
+            -1.0,
+            "max_dist excludes"
+        );
+        let p = Vec3::new(3.0, 0.2, -0.3);
+        assert!(
+            (f32_attr(&g, AttrDomain::Point, "f", i) - (2.0 * p.x - p.y + 0.25 * p.z)).abs() < 1e-4
+        );
+        assert!((f32_attr(&g, AttrDomain::Point, "gx", i) - 2.0).abs() < 1e-2);
+        assert!((f32_attr(&g, AttrDomain::Point, "gy", i) + 1.0).abs() < 1e-2);
+        assert!((f32_attr(&g, AttrDomain::Point, "gz", i) - 0.25).abs() < 1e-2);
+        // Unknown field: typed error.
+        let bad = CompiledWrangle::compile("@f = field_sample(\"nope\", @P);", AttrDomain::Point)
+            .expect("compile");
+        assert_eq!(
+            bad.execute(&mut g.clone(), &WrangleEvalContext::default()),
+            Err(WrangleError::UnknownField("nope".into()))
+        );
+    }
+
+    fn line_geo(n: usize) -> GeoDetail {
+        let mut g = GeoDetail::new();
+        for i in 0..n {
+            g.add_point(Vec3::new(i as f32, 0.0, 0.0));
+        }
+        g
+    }
+
+    #[test]
+    fn t14_geometry_building_is_ordered_and_reported() {
+        let n = 2500; // spans three chunks
+        let mut g = line_geo(n);
+        let code = r#"
+            int p = add_point(@P + vec3(0.0, 1.0, 0.0));
+            add_line(@ptnum, p);
+            set_point_attr("lift", p, @P.x * 2.0);
+            if (@P.x > 2000.5) {
+                remove_point(@ptnum);
+            }
+            if (@P.x < 0.5) {
+                set_point_attr("lift", 1, 42.0);
+            }
+        "#;
+        let c = CompiledWrangle::compile(code, AttrDomain::Point).expect("compile");
+        let ws = c.writer_set();
+        assert!(ws.adds_points && ws.adds_prims && ws.removes_points);
+        assert!(ws.writes.contains(&(AttrDomain::Point, "lift".into())));
+        let rep = c
+            .execute_with(
+                &mut g,
+                &WrangleEvalContext::default(),
+                &WrangleRuntime::default(),
+            )
+            .expect("run");
+        let removed = n - 2001; // x = 2001 ..= 2499
+        assert_eq!(rep.added_points, n);
+        assert_eq!(rep.added_prims, n);
+        assert_eq!(rep.removed_points, removed);
+        // Each removed input point also takes its line with it.
+        assert_eq!(rep.removed_prims, removed);
+        assert_eq!(g.point_count, 2 * n - removed);
+        assert_eq!(g.prim_count, n - removed);
+        // New point for input i was created in element order: index n + i before compaction,
+        // n - removed + i after it; its lift is 2 * i (point 1 is overwritten later: conflict).
+        for i in [0usize, 7, 1999, 2000] {
+            let new = n - removed + i;
+            assert_eq!(g.point_position(new), Vec3::new(i as f32, 1.0, 0.0));
+            assert_eq!(f32_attr(&g, AttrDomain::Point, "lift", new), 2.0 * i as f32);
+        }
+        assert_eq!(f32_attr(&g, AttrDomain::Point, "lift", 1), 42.0);
+        assert_eq!(rep.write_conflicts, 0);
+        // TopoDelta: removed inputs, surviving inputs keep their index, created points.
+        use crate::topo_delta::TopoDomain;
+        let d = rep.delta.domain(TopoDomain::Point).expect("point delta");
+        assert_eq!(d.removed.len(), removed);
+        assert_eq!(d.created.len(), n);
+        assert_eq!(rep.delta.map_old(TopoDomain::Point, 2001), None);
+        assert_eq!(rep.delta.map_old(TopoDomain::Point, 2000), Some(2000));
+        assert!(d.modified.contains(&1));
+        // Same program, same input: identical output.
+        let mut again = line_geo(n);
+        c.execute(&mut again, &WrangleEvalContext::default())
+            .expect("run");
+        assert!(again == g);
+    }
+
+    #[test]
+    fn t14_typed_errors_and_budgets() {
+        let ctx = WrangleEvalContext::default();
+        let compile = |s: &str| CompiledWrangle::compile(s, AttrDomain::Point);
+        assert!(matches!(
+            compile("@a = near_ids(@P, 1.0, 4);"),
+            Err(WrangleError::Type(_))
+        ));
+        assert!(matches!(
+            compile("int[] a = 5;"),
+            Err(WrangleError::Type(_))
+        ));
+        assert!(matches!(
+            compile("int[] a = near_ids(@P, 1.0, 64);"),
+            Err(WrangleError::Budget { .. })
+        ));
+        assert!(matches!(
+            compile("int[] a = knn_ids(@P, 4); @x = a[4];"),
+            Err(WrangleError::Type(_))
+        ));
+        assert!(matches!(
+            compile("int[] a = knn_ids(@P, @n);"),
+            Err(WrangleError::Type(_))
+        ));
+        assert!(matches!(
+            compile("@x = field_sample(ramp, @P);"),
+            Err(WrangleError::Arity(..))
+        ));
+        assert!(matches!(
+            compile("float s = 0.0; for (int i = 0; i < 100; i += 1) { s += 1.0; } @s = s;"),
+            Err(WrangleError::Budget { .. })
+        ));
+        // Budget overflow at run time is an error, not a panic.
+        let c = compile("add_point(@P);").expect("compile");
+        let rt = WrangleRuntime {
+            budget: WrangleBudget {
+                max_new_points: 3,
+                ..WrangleBudget::default()
+            },
+            ..WrangleRuntime::default()
+        };
+        assert!(matches!(
+            c.execute_with(&mut line_geo(10), &ctx, &rt),
+            Err(WrangleError::Budget { .. })
+        ));
+        // Ids past the element count are typed errors; -1 is skipped and counted.
+        let c = compile("set_point_attr(\"a\", 99999, 1.0);").expect("compile");
+        assert!(matches!(
+            c.execute(&mut line_geo(4), &ctx),
+            Err(WrangleError::InvalidElement { .. })
+        ));
+        let c = compile("int[] a = near_ids(@P, 0.01, 2); set_point_attr(\"a\", a[1], 1.0);")
+            .expect("compile");
+        let rep = c
+            .execute_with(&mut line_geo(4), &ctx, &WrangleRuntime::default())
+            .expect("run");
+        assert_eq!(rep.skipped_invalid, 4);
+        // A prim handle used as a point id is rejected.
+        let c = compile("int q = add_line(0, 1); set_point_attr(\"a\", q, 1.0);").expect("compile");
+        assert!(matches!(
+            c.execute(&mut line_geo(2), &ctx),
+            Err(WrangleError::InvalidElement { .. })
+        ));
+        // Constant loops still unroll fully (and stay pure-free of spatial queries).
+        let c = compile("float s = 0.0; for (int i = 0; i < 5; i += 1) { s += 2.0; } @s = s;")
+            .expect("compile");
+        let mut g = line_geo(3);
+        c.execute(&mut g, &ctx).expect("run");
+        assert_eq!(f32_attr(&g, AttrDomain::Point, "s", 2), 10.0);
+        // A write in one branch only stays inside that branch.
+        let c = compile("if (@P.x > 0.5) { @flag = 7.0; }").expect("compile");
+        let mut g = line_geo(3);
+        c.execute(&mut g, &ctx).expect("run");
+        assert_eq!(f32_attr(&g, AttrDomain::Point, "flag", 0), 0.0);
+        assert_eq!(f32_attr(&g, AttrDomain::Point, "flag", 1), 7.0);
+    }
+
+    #[test]
+    fn t14_manifest_declares_writer_sets_and_topology() {
+        use crate::sop_dag::SopOp;
+        use crate::sop_manifest::{AttrAccess, AttrName, Halo, TopologyEffect};
+        let op = SopOp::AttrWrangle {
+            domain: AttrDomain::Point,
+            code: "int p = add_point(@P); set_prim_attr(\"tag\", 0, 1.0); remove_prim(0);".into(),
+        };
+        let m = op.manifest();
+        assert_eq!(m.topology, TopologyEffect::Removes);
+        assert!(m.emits_topo_delta);
+        assert!(m.writes.contains(&AttrAccess {
+            domain: AttrDomain::Primitive,
+            name: AttrName::Named("tag".into())
+        }));
+        assert!(m.writes_attr(AttrDomain::Point, "P"));
+        let pure = SopOp::AttrWrangle {
+            domain: AttrDomain::Point,
+            code: "@P.y += 1.0;".into(),
+        };
+        let pm = pure.manifest();
+        assert_eq!(pm.topology, TopologyEffect::None);
+        assert!(!pm.emits_topo_delta);
+        assert_eq!(pm.halo, Halo::None);
+        let near = SopOp::AttrWrangle {
+            domain: AttrDomain::Point,
+            code: "int[] a = near_ids(@P, 1.0, 4); @n = len(a);".into(),
+        };
+        assert_eq!(near.manifest().halo, Halo::Global);
     }
 }

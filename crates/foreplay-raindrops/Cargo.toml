@@ -11,6 +11,7 @@ repository.workspace = true
 wgpu = { workspace = true }
 winit = { workspace = true }
 bytemuck = { workspace = true }
+foreplay-wetness = { path = "../foreplay-wetness" }
 pollster = { workspace = true }
 image = { workspace = true }
 
