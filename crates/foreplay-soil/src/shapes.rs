@@ -268,28 +268,32 @@ fn rock(kind: Lithology, seed: u32, cm: [f32; 3], wear: f32, cells: u32) -> (Pro
     (Prototype::new(Kind::Stone, lods), Seat { top, rise })
 }
 
-/// The stones of one wood come from the same few hills.
+/// The stones of one wood come from the same few hills. The two granites are old round boulders;
+/// the rest are slabs and blocks.
+pub(crate) const ROUND: [u32; 2] = [0, 3];
 fn field_stone(k: u32, seed: u32) -> (Prototype, Seat) {
     let (kind, cm, wear) = match k % 5 {
-        0 => (Lithology::Granite, [40.0, 27.0, 33.0], 0.50),
+        0 => (Lithology::Granite, [40.0, 31.0, 36.0], 0.84),
         1 => (Lithology::Gneiss, [42.0, 22.0, 31.0], 0.40),
         2 => (Lithology::Sandstone, [38.0, 23.0, 34.0], 0.35),
-        3 => (Lithology::Granite, [36.0, 29.0, 34.0], 0.62),
+        3 => (Lithology::Granite, [40.0, 33.0, 34.0], 0.78),
         _ => (Lithology::Limestone, [40.0, 25.0, 32.0], 0.55),
     };
-    rock(kind, seed, cm, wear, 112)
+    // the round ones are the largest and seen closest
+    let cells = if ROUND.contains(&(k % 5)) { 128 } else { 112 };
+    rock(kind, seed, cm, wear, cells)
 }
 
 /// A small stone, turned over many times: any side may be up, so its origin is its middle.
 fn pebble(k: u32, seed: u32) -> Prototype {
-    let (kind, wear) = match k % 5 {
-        0 => (Lithology::Granite, 0.8),
-        1 => (Lithology::Sandstone, 0.6),
-        2 => (Lithology::Slate, 0.5),
-        3 => (Lithology::Limestone, 0.9),
-        _ => (Lithology::Gneiss, 0.7),
+    let (kind, wear, cm) = match k % 5 {
+        0 => (Lithology::Granite, 0.60, [3.0, 1.5, 2.3]),
+        1 => (Lithology::Sandstone, 0.45, [3.0, 1.2, 2.0]),
+        2 => (Lithology::Slate, 0.35, [3.0, 0.8, 1.9]),
+        3 => (Lithology::Limestone, 0.65, [3.0, 1.7, 2.0]),
+        _ => (Lithology::Gneiss, 0.50, [3.0, 1.3, 2.4]),
     };
-    let (mut p, _) = rock(kind, seed, [3.0, 2.0, 2.5], wear, 40);
+    let (mut p, _) = rock(kind, seed, cm, wear, 48);
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     for v in &p.lods[0].v {
         lo = lo.min(v.pos[1]);
