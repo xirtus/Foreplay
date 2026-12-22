@@ -3,7 +3,7 @@
   "date": "2026-12-22",
   "board_item": "Wave M G3y",
   "base_commit": "1894eb508f4281a952b45a034baf8665b506d145",
-  "gate_table_sha256": "24d8f88fe56b99161f6a3f0f9e7b0d8e035df57657d8e13431c370eb2e270343",
+  "gate_table_sha256": "b10a565f1203196f4500026afbf0da08f2c728d0e307869de73be7f4dc9e412f",
   "files": [
     {
       "path": "docs/design/tessera-t01-closure-audit-v1/README.md",
@@ -12,8 +12,8 @@
     },
     {
       "path": "docs/design/tessera-t01-closure-audit-v1/gates.json",
-      "bytes": 48809,
-      "sha256": "24d8f88fe56b99161f6a3f0f9e7b0d8e035df57657d8e13431c370eb2e270343"
+      "bytes": 49051,
+      "sha256": "b10a565f1203196f4500026afbf0da08f2c728d0e307869de73be7f4dc9e412f"
     },
     {
       "path": "docs/design/tessera-t01-closure-audit-v1/screen_lock_reprobe.txt",

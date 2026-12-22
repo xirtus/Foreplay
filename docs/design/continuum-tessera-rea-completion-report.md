@@ -691,3 +691,9 @@ Lead verification was recorded through the six agents (Tessera gate 10 tests, DA
 - **Continuum scene node**: `ContinuumEffect3D` IR scene node with recipe path/inline, editor command insertion, PlayerRuntime auto-resolve; 851B .fscn, 11/11 proof, same 24 HDR hashes as attach proof.
 - **Zero-copy parity**: default production gap is SSGI/SSR only (9,275 px/25.16%); new shared-content policy gives 0 px difference/HDR16 equal all 29 frames; zero-copy map batches 0. Default SSGI/SSR parity still not implemented.
 - **T-01 audit**: NOT CLOSED 7 PASS/3 PARTIAL/0 FAIL/3 NOT_MEASURED; dispatch count corrected 10→13 compute dispatches/frame (3 prepare omitted); before/after same-view pair, hero asset, windowed present, second backend missing.
+
+## Post-closure remediation — Wave N
+
+- **C-02 release 60Hz metric: G2 still FAIL.** Release exact recipe zero-copy shared path, 3×24 steps, 22/22 checks: frame wall p50 10.174/p95 **67.297 ms** vs 16.667 ms; CPU encode p50 4.191/p95 11.808 (steady 7.701); GPU busy union p95 8.354; G3 1.783 ms. Blocker is GPU completion-wait tail (wait p95 28.64 steady), not CPU submit. Producer seed clone hotspot removed (header-only after seed); runner skips 12.8 MB trail scratch copy; all pixel hashes/alive preserved.
+- **T-01 gap fixes:** 11 PASS /0 PARTIAL /2 NOT_MEASURED. Dispatch count corrected to13; same-view real-editor-UI pair legacy vs GPU-driven IoU .999967771; release view presenting p95 11.810 vs legacy UnifiedSceneRenderer p95 92.757 (host wall, no GPU timestamp claim); authored beech-2.glb hero path 5,708 tris,345 clusters,87 selected,9,035 px. Still NOT_MEASURED: on-screen present (locked console) and second backend.
+- **REA ledger refresh4** pin4e4511ca: 114 claims/314 sources/16 unknowns/63 gates; 34 verified,0 closed; validator+16 tests.

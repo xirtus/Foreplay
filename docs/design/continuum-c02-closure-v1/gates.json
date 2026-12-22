@@ -266,7 +266,7 @@
           "crates/foreplay-player/src/bin/continuum_production_producer_proof.rs"
         ]
       },
-      "note": "Evidence hashes verify against manifests. Source files advanced in Waves L/M (performance/zero-copy/scene-node/optimization), so receipts are historical snapshots and a fresh reproduction at the closing commit is required. Updated Wave-M drift snapshot."
+      "note": "Evidence hashes verify against manifests. Source files advanced in Waves L/M/N (performance, zero-copy, scene node, release optimizations), so receipts are historical snapshots; updated Wave-N drift snapshot. A fresh replay at the closing commit remains required for any closure claim."
     }
   },
   "evidence_files": [
@@ -332,8 +332,8 @@
     },
     {
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
-      "bytes": 129750,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee"
+      "bytes": 130812,
+      "sha256": "d502686fcf3e3c9930be52bbe48351b5416d8f8fd529599beb7b6a6aa595e692"
     },
     {
       "path": "docs/design/continuum-tessera-next-wave-brief.md",
@@ -365,7 +365,7 @@
     },
     {
       "path": "crates/foreplay-player/src/continuum_producer.rs",
-      "contains": "let mut sim = self.seed.clone();"
+      "contains": "let mut sim = if self.seed_payload_emitted {"
     },
     {
       "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",

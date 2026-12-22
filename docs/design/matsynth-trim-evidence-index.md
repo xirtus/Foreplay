@@ -79,6 +79,8 @@
 | Continuum scene node (G4p) | [continuum-scene-node-v1](continuum-scene-node-v1/README.md) | ContinuumEffect3D node 851B, 11/11, same hashes |
 | Zero-copy shared content (G4q) | [continuum-c02-zero-copy-parity-v1](continuum-c02-zero-copy-parity-v1/README.md) | shared policy 0 px diff, all29 frames; SSGI/SSR default gap25% |
 | T-01 closure audit (G3y) | [tessera-t01-closure-audit-v1](tessera-t01-closure-audit-v1/README.md) | NOT CLOSED 7P/3Pa/0F/3NM; dispatch count corrected to13 |
+| C-02 release 60Hz (G4r) | [continuum-c02-release-60hz-v1](continuum-c02-release-60hz-v1/README.md) | release wall p50 10.17/p95 67.30 FAIL; GPU busy p95 8.354; CPU encode p95 11.808 |
+| T-01 gap fixes (G3z) | [tessera-t01-gap-fixes-v1](tessera-t01-gap-fixes-v1/README.md) | 11 PASS/0 PARTIAL/2 NM; dispatch corrected13; real GLB hero; present p95 11.81 vs92.76 legacy |
 | Cascade unified pixels (G4l) | [continuum-cascade-unified-pixels-v1](continuum-cascade-unified-pixels-v1/README.md) | gen2 visibly 481 px at step10, 1,426 px at step23; 19/19 |
 
 ## Verify all evidence manifests

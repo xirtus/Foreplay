@@ -488,8 +488,8 @@
     },
     {
       "path": "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/manifest.json",
-      "bytes": 9056,
-      "sha256": "cc346bfb5b77486b281b7caff7ec4322bfe6d2e2e4f0c9b000a4b06eee00a36e"
+      "bytes": 9850,
+      "sha256": "99ab169ee77d3614d7a97e6c81ec226f7f74da977c55c25565961fa42f4d2920"
     },
     {
       "path": "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/tessera_1m_scene.fscn",
@@ -723,5 +723,9 @@
     }
   ],
   "verifier": "scripts/verify_tessera_t01_closure_audit.py",
-  "generated_by": "Wave M G3y T-01 closure audit (read-only re-evaluation of Wave K/L evidence + fresh 1M re-run)"
+  "generated_by": "Wave M G3y T-01 closure audit (read-only re-evaluation of Wave K/L evidence + fresh 1M re-run)",
+  "updated_after_wave_n": {
+    "manifest_evidence_hash_refreshed": "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/manifest.json",
+    "note": "source hash drift after Wave-N dispatch count correction; evidence still same receipt"
+  }
 }
