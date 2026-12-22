@@ -799,6 +799,7 @@ fn draw_selected_node_inspector(ui: &mut Ui, state: &mut TerrainGraphPanelState)
                 TerrainNodeKind::NoiseFbm(cfg) => draw_noise_params(ui, cfg),
                 TerrainNodeKind::Mountain(cfg) => draw_mountain_params(ui, cfg),
                 TerrainNodeKind::HydraulicErosion(cfg) => draw_hydraulic_params(ui, cfg),
+                TerrainNodeKind::LayeredErosion(cfg) => draw_layered_erosion_params(ui, cfg),
                 TerrainNodeKind::ThermalErosion(cfg) => draw_thermal_params(ui, cfg),
                 TerrainNodeKind::StochasticTransport(cfg) => draw_stochastic_params(ui, cfg),
                 TerrainNodeKind::LivingWeathering(cfg) => draw_living_weathering_params(ui, cfg),
@@ -997,6 +998,30 @@ fn draw_hydraulic_params(ui: &mut Ui, cfg: &mut HydraulicErosionConfig) {
         "",
         CHROMA_GOLD_POLYAMOUR,
     );
+}
+
+fn draw_layered_erosion_params(
+    ui: &mut Ui,
+    cfg: &mut foreplay_terrain::layered_erosion::LayeredErosionConfig,
+) {
+    use foreplay_terrain::layered_erosion::{ErosionPreset, LayeredErosionConfig};
+    ui.horizontal(|ui| {
+        for p in ErosionPreset::ALL {
+            if ui.button(p.label()).clicked() {
+                let seed = cfg.seed;
+                *cfg = LayeredErosionConfig { seed, ..LayeredErosionConfig::preset(p) };
+            }
+        }
+    });
+    ui.add(Slider::new(&mut cfg.iterations, 1..=20).text("Iterations"));
+    ui.add(Slider::new(&mut cfg.feature_size_m, 2.0..=50.0).text("Feature size (m)"));
+    ui.add(Slider::new(&mut cfg.flow_force, 0.0..=4.0).text("Flow force"));
+    ui.add(Slider::new(&mut cfg.weathering, 0.0..=1.0).text("Weathering"));
+    ui.add(Slider::new(&mut cfg.bank_angle_deg, 5.0..=90.0).text("Bank angle"));
+    ui.add(Slider::new(&mut cfg.cut_angle_deg, 5.0..=90.0).text("Cut angle"));
+    ui.add(Slider::new(&mut cfg.repose_angle_deg, 5.0..=60.0).text("Repose angle"));
+    ui.add(Slider::new(&mut cfg.strata_thickness_m, 0.0..=100.0).text("Rock band height (m)"));
+    ui.add(Slider::new(&mut cfg.strata_hardness, 0.0..=0.95).text("Rock band hardness"));
 }
 
 fn draw_thermal_params(ui: &mut Ui, cfg: &mut ThermalErosionConfig) {
@@ -1786,6 +1811,7 @@ fn kind_display_name(kind: &TerrainNodeKind) -> &'static str {
         TerrainNodeKind::RoadNetwork(_) => "RoadNetwork",
         TerrainNodeKind::SRiver(_) => "SRiver",
         TerrainNodeKind::HydraulicErosion(_) => "HydraulicErosion",
+        TerrainNodeKind::LayeredErosion(_) => "LayeredErosion",
         TerrainNodeKind::ThermalErosion(_) => "ThermalErosion",
         TerrainNodeKind::StochasticTransport(_) => "StochasticTransport",
         TerrainNodeKind::LivingWeathering(_) => "LivingWeathering",
@@ -1809,6 +1835,7 @@ fn kind_accent(kind: &TerrainNodeKind) -> Color32 {
         | TerrainNodeKind::LivingWeathering(_)
         | TerrainNodeKind::AeolianDunes(_) => CHROMA_GOLD_POLYAMOUR,
         TerrainNodeKind::HydraulicErosion(_)
+        | TerrainNodeKind::LayeredErosion(_)
         | TerrainNodeKind::ThermalErosion(_)
         | TerrainNodeKind::StochasticTransport(_)
         | TerrainNodeKind::Combine(_) => CHROMA_VIOLET_ANIM,

@@ -35,7 +35,9 @@ use crate::geo_detail::{
 };
 use crate::mesh::PolyMesh;
 use crate::selection_raycast::canonical_edge;
+use crate::sop_kit::{build_edge_table, build_edge_table_in_runs};
 use bevy_math::{DVec3, Vec3};
+use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// First element index of one merged input in each output domain.
@@ -112,18 +114,22 @@ fn read_as(src: &AttrColumn, i: usize, to: AttrType) -> Option<(AttrValue, bool)
 }
 
 /// Copies `src[0..n]` to `dst[base..]`, translating text ids through `text`.
-fn write_range(dst: &mut AttrColumn, base: usize, src: &AttrColumn, n: usize, text: &[u32]) {
+pub(crate) fn write_range(
+    dst: &mut AttrColumn,
+    base: usize,
+    src: &AttrColumn,
+    n: usize,
+    text: &[u32],
+) {
     if let (AttrColumn::InternedStr(d), AttrColumn::InternedStr(s)) = (&mut *dst, src) {
-        for i in 0..n {
+        d.write_run(base, n, |i| {
             let id = s.get_or_default(i) as usize;
-            d.set(base + i, text.get(id).copied().unwrap_or(0));
-        }
+            text.get(id).copied().unwrap_or(0)
+        });
         return;
     }
     if dst.kind() == src.kind() {
-        for i in 0..n {
-            dst.copy_from(base + i, src, i);
-        }
+        dst.copy_run(base, src, n.min(src.len()), |i| i);
         return;
     }
     let to = dst.kind();
@@ -162,6 +168,17 @@ fn plan_slots(inputs: &[&GeoDetail], out: &GeoDetail, domain: AttrDomain) -> Vec
     // Types per name, in input order, with the first input that has each.
     let mut seen: BTreeMap<&str, Vec<(AttrType, usize)>> = BTreeMap::new();
     for (i, g) in inputs.iter().enumerate() {
+        // Many inputs in a row have the same columns.
+        let known = i > 0 && {
+            let (a, b) = (g.domain_attrs(domain), inputs[i - 1].domain_attrs(domain));
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b)
+                    .all(|(a, b)| a.1.kind() == b.1.kind() && a.0 == b.0)
+        };
+        if known {
+            continue;
+        }
         for (name, col) in g.domain_attrs(domain) {
             let types = seen.entry(name).or_default();
             if !types.iter().any(|t| t.0 == col.kind()) {
@@ -283,8 +300,9 @@ pub fn merge_geo(inputs: &[&GeoDetail]) -> (GeoDetail, Vec<MergeBase>) {
         AttrDomain::Detail,
     ] {
         let len = out.domain_len(domain);
-        for (source, slot) in plan_slots(inputs, &out, domain) {
-            let first = &inputs[slot.first].domain_attrs(domain)[&source];
+        let slots = plan_slots(inputs, &out, domain);
+        let fill = |(source, slot): &(String, Slot)| -> AttrColumn {
+            let first = &inputs[slot.first].domain_attrs(domain)[source];
             let mut col = if first.kind() == slot.kind {
                 blank_like(first, len)
             } else {
@@ -298,7 +316,10 @@ pub fn merge_geo(inputs: &[&GeoDetail]) -> (GeoDetail, Vec<MergeBase>) {
                     AttrDomain::Detail => 0,
                 };
                 let n = g.domain_len(domain);
-                match g.domain_attrs(domain).get(&source) {
+                if n == 0 && domain != AttrDomain::Detail {
+                    continue;
+                }
+                match g.domain_attrs(domain).get(source) {
                     Some(src)
                         if src.kind() == slot.kind
                             || (slot.main && converts(src.kind(), slot.kind)) =>
@@ -318,6 +339,14 @@ pub fn merge_geo(inputs: &[&GeoDetail]) -> (GeoDetail, Vec<MergeBase>) {
                     _ => {}
                 }
             }
+            col
+        };
+        let columns: Vec<AttrColumn> = if len + inputs.len() < 1024 {
+            slots.iter().map(fill).collect()
+        } else {
+            slots.par_iter().map(fill).collect()
+        };
+        for ((source, slot), col) in slots.into_iter().zip(columns) {
             let rule = inputs[slot.first].get_attr_interp_rule(domain, &source);
             out.set_attr_interp_rule(domain, &slot.name, rule);
             out.domain_attrs_mut(domain).insert(slot.name, col);
@@ -327,12 +356,15 @@ pub fn merge_geo(inputs: &[&GeoDetail]) -> (GeoDetail, Vec<MergeBase>) {
             col.resize(len);
         }
     }
+    let mut refs = Vec::new();
     if let Some(AttrColumn::U32(c)) = out.vertex_attrs.get_mut("point_ref") {
-        for (g, base) in inputs.iter().zip(&bases) {
-            for v in base.vertex..base.vertex + g.vertex_count {
-                c.set(v, c.get_or_default(v) + base.point as u32);
+        refs = c.to_vec();
+        for (g, base) in inputs.iter().zip(&bases).filter(|(_, b)| b.point > 0) {
+            for r in &mut refs[base.vertex..base.vertex + g.vertex_count] {
+                *r += base.point as u32;
             }
         }
+        c.write_run(0, refs.len(), |v| refs[v]);
     }
 
     // ---- groups ----
@@ -363,7 +395,19 @@ pub fn merge_geo(inputs: &[&GeoDetail]) -> (GeoDetail, Vec<MergeBase>) {
             }
         }
     }
-    out.rebuild_edge_table();
+    // Inputs share no points, so each has its own part of the edge table.
+    let mut loose = 0;
+    let runs: Vec<[usize; 3]> = inputs
+        .iter()
+        .zip(&bases)
+        .map(|(g, b)| {
+            loose += g.loose_edges.len();
+            [b.prim, b.point, loose - g.loose_edges.len()]
+        })
+        .collect();
+    if !build_edge_table_in_runs(&mut out, &refs, &runs) {
+        build_edge_table(&mut out, &refs);
+    }
     for (g, base) in inputs.iter().zip(&bases) {
         for (name, grp) in &g.edge_groups {
             let members: Vec<usize> = grp

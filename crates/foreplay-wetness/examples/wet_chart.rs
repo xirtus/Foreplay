@@ -5,8 +5,8 @@
 //! Wetness chart: every material at dry, damp, wet, soaked and standing water, beside a
 //! CC0 scan of the real wet surface where one exists.
 //!
-//! Assets are CC0 Poly Haven scans and an HDRI, fetched by `examples/fetch_chart_assets.sh`
-//! into a folder you pass as `--assets DIR` (never committed).
+//! Assets are CC0 Poly Haven scans and an HDRI, downloaded by hand from
+//! polyhaven.com into a folder you pass as `--assets DIR` (never committed).
 //!
 //! `cargo run --release -p foreplay-wetness --example wet_chart -- --assets DIR --out chart.png [--tile 300]`
 

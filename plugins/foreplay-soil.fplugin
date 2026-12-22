@@ -16,13 +16,17 @@
     "scatter",
     "Mulch",
     "PieceRenderer",
-    "LiveFloor"
+    "LiveFloor",
+    "Throw",
+    "SoilMap"
   ],
   "used_by": [],
   "controls": {},
   "depends": [
     "wetness",
-    "tessera-scatter"
+    "tessera-scatter",
+    "iguazu",
+    "ground"
   ],
   "tags": [
     "sandbox",
@@ -35,5 +39,5 @@
     "crates/foreplay-soil/README.md"
   ],
   "repo": "",
-  "notes": "Walk around in it and pull mulch apart: cargo run --release -p foreplay-soil --features app --bin forestlive. Pictures of real pieces: cargo run --release -p foreplay-soil --features render --bin forestfloor -- --shots DIR (--only NAME). Pictures: cargo run --release -p foreplay-soil --features render --bin soilpatch -- --shots DIR (--size WxH, --samples N, --only NAME). Tests: cargo test --release -p foreplay-soil."
+  "notes": "Walk around in it and pull mulch apart: cargo run --release -p foreplay-soil --features app --bin forestlive. Pictures of real pieces: cargo run --release -p foreplay-soil --features render --bin forestfloor -- --shots DIR (--only NAME). Pictures: cargo run --release -p foreplay-soil --features render --bin soilpatch -- --shots DIR (--size WxH, --samples N, --only NAME). Tests: cargo test --release -p foreplay-soil. Dug soil that flies and becomes ground where it lands (feature `iguazu`, throw::Throw): cargo run --release -p foreplay-soil --features render,iguazu --bin soilthrow -- --shots DIR."
 }

@@ -2,7 +2,7 @@
   "id": "vfx",
   "name": "Particles and VFX",
   "category": "render",
-  "summary": "Continuum GPU particles (Niagara-style emitters), flux swarms.",
+  "summary": "Iguazu (formerly Continuum) GPU particle emitters, flux swarms.",
   "status": "experimental",
   "crate": "foreplay-render",
   "paths": [

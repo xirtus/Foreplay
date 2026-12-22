@@ -10,6 +10,8 @@ description = "Forest-floor dirt: a moss mat, leaf litter, dark humus, brown top
 default = []
 # Draw close-ups with wgpu: a ray-marched height field shaded by shaders/soil_look.wgsl.
 render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "dep:foreplay-tessera-scatter"]
+# Dug soil flies as Iguazu particles and becomes ground again where it lands.
+iguazu = ["dep:foreplay-iguazu", "dep:wgpu"]
 # `forestlive` opens a window to walk around in.
 app = ["render", "dep:winit"]
 
@@ -28,11 +30,19 @@ name = "forestlive"
 path = "src/bin/forestlive.rs"
 required-features = ["render"]
 
+[[bin]]
+name = "soilthrow"
+path = "src/bin/soilthrow.rs"
+required-features = ["render", "iguazu"]
+
 [dependencies]
 libm = "0.2.16"
 foreplay-lattice = { path = "../foreplay-lattice" }
+foreplay-ground = { path = "../foreplay-ground" }
+foreplay-quarry = { path = "../foreplay-quarry" }
 foreplay-wetness = { path = "../foreplay-wetness" }
 foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter", optional = true }
+foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }
 wgpu = { workspace = true, optional = true }
 bytemuck = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
@@ -40,6 +50,7 @@ image = { workspace = true, optional = true }
 winit = { workspace = true, optional = true }
 
 [dev-dependencies]
+pollster = { workspace = true }
 naga = { version = "30.0.2", features = ["wgsl-in"] }
 
 [lints]

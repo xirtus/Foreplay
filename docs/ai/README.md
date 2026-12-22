@@ -80,7 +80,7 @@ Every engine system has a card in `plugins/<id>.fplugin`; the full catalog is
 controls) and every system it can still switch on. Our tools by name:
 Neptune (`neptune`, `neptune-water`), Oxide (`oxide-mst`), Sisko (`sisko`),
 Genny (`genny`), Persona (`persona`, `persona-cloth`), Flora (`flora`),
-RockForge (`rockforge`), TerrainForge (`terrain`), Continuum (`continuum`),
+RockForge (`rockforge`), TerrainForge (`terrain`), Iguazu (`iguazu`, formerly Continuum),
 Tessera (`tessera`), Matsynth (`matsynth`), Skate v2 (`skate`), Voyager
 (`first-person`, `voyager-weapons`).
 
@@ -98,7 +98,7 @@ Tessera (`tessera`), Matsynth (`matsynth`), Skate v2 (`skate`), Voyager
 | Cars, trucks, driving feel, road surface | [DRIVING.md](DRIVING.md) | `foreplay-gameplay::vehicle`; Causeway for road support/runoff; Kotor only once wired |
 | Wetness, grip, mud, snow, footprints, shared surface response | [GAUSSIAN_CAUSAL_FIELD.md](GAUSSIAN_CAUSAL_FIELD.md) | `foreplay-core::causal_field::WorldField` + `ResponsePalette`; render splats are projections |
 | Weather, snowfall, contact trails, ice | [SNOW_WEATHER.md](SNOW_WEATHER.md) | The scene's existing pack/schedule/contact owner; [`foreplay-snow`](../../crates/foreplay-snow/README.md) for snow that is dug, packed, thrown or built with |
-| Particles and effects (embers, sparks, smoke, ribbons) | `fpkit show continuum` | `ContinuumRecipe` JSON on a `ContinuumEffect3D` node; `foreplay_player::continuum_producer::ContinuumParticleProducer` |
+| Particles and effects (embers, sparks, smoke, ribbons) | `fpkit show iguazu` | `IguazuRecipe` JSON on an `IguazuEffect3D` node; `foreplay_player::iguazu::IguazuParticleProducer` (the older `Continuum*` names still work) |
 | Film-density meshes, virtual geometry | `fpkit show tessera` | `foreplay_render::tessera`, `nanite_compressed_visbuf`; opt-in, see the trap below |
 | Terrain, erosion, rivers, roads | `fpkit show terrain` | `foreplay-terrain` (`TerrainGraph`, `HeightField`, `route_road_anisotropic`) |
 | Rocks, cliffs, caves | `fpkit show rockforge` | `RockRecipe` -> `foreplay_core::rock_forge::cook_rock_recipe`; `foreplay_terrain::rockforge` on terrain |
@@ -149,7 +149,7 @@ sisko-combat template and the tactical-weapons adapter; it is not merged yet.
 - There are multiple water, snow and weather implementations in flight. A
   search result is not an ownership decision: use the table above and the
   subsystem guide's “use this” section.
-- **Continuum and Tessera are large code/test surfaces, not automatically live
+- **Iguazu (in code still often `Continuum`) and Tessera are large code/test surfaces, not automatically live
   player paths.** The default `ContinuumWorld` steps Tier 0 and VPFM but not
   FLIP, Vellum, Houdini fluid or the GPU cloth tier; `TesseraClusterPipeline`'s
   frame plan is CPU culling/skinning/workgraph evaluation. The combined

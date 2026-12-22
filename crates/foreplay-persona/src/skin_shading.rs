@@ -796,10 +796,10 @@ pub fn shade_eye_grown(
     let d = (p - eye.centre).normalize_or(g);
     let (du, dl) = (lids.upper, lids.lower);
     // The upper lid and lashes throw a soft shadow ~4 mm down the eye.
-    let lid = (0.12 + 0.88 * smoothstep01(du / 0.0045).powf(0.9))
+    let lid = (0.25 + 0.75 * smoothstep01(du / 0.0035).powf(0.9))
         * (0.55 + 0.45 * (dl / 0.0012).clamp(0.0, 1.0));
     let (inner, outer) = (lids.inner, lids.outer);
-    let corner_ao = 0.45 + 0.55 * (inner.min(outer) / 0.005).clamp(0.0, 1.0).sqrt();
+    let corner_ao = 0.65 + 0.35 * (inner.min(outer) / 0.004).clamp(0.0, 1.0).sqrt();
     let lid = lid * corner_ao;
     struct Around<'a, F: Fn(Vec3) -> Vec3> {
         sky: &'a F,
@@ -834,13 +834,32 @@ pub fn shade_eye_grown(
             0.55 * self.lid
         }
         fn irradiance(&self, _p: Vec3, n: Vec3) -> Vec3 {
-            (self.sky)((self.to_world)(n)) * 0.95 * self.lid
+            // Light reaching the eye has bounced off the face and lids:
+            // warm, not the open sky's blue.
+            let s = (self.sky)((self.to_world)(n));
+            let lum = s.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+            Vec3::new(1.04, 0.97, 0.9) * lum * 1.5 * self.lid
         }
     }
-    let local_lights: Vec<foreplay_eyes::EyeLight> = lights
-        .iter()
-        .map(|l| foreplay_eyes::EyeLight { dir: to_local(l.dir), colour: l.colour, size: 0.05 })
-        .collect();
+    // Rigs that sample one softbox as several small lights would print a
+    // constellation of pin-point glints on the cornea: the eye sees them as
+    // one source, so merge near-parallel lights into a single wider one.
+    let mut local_lights: Vec<foreplay_eyes::EyeLight> = Vec::new();
+    for l in lights {
+        let dir = to_local(l.dir);
+        match local_lights.iter_mut().find(|e| e.dir.dot(dir) > 0.95) {
+            Some(e) => {
+                let w0 = e.colour.element_sum();
+                let w1 = l.colour.element_sum();
+                let mixed = (e.dir * w0 + dir * w1).normalize();
+                let spread = e.size.max(mixed.dot(dir).clamp(-1.0, 1.0).acos());
+                e.dir = mixed;
+                e.colour += l.colour;
+                e.size = spread.max(e.dir.dot(dir).clamp(-1.0, 1.0).acos());
+            }
+            None => local_lights.push(foreplay_eyes::EyeLight { dir, colour: l.colour, size: 0.05 }),
+        }
+    }
     let around = Around {
         sky: &sky,
         to_world: &to_world,
@@ -879,7 +898,7 @@ pub fn shade_eye_grown(
     // Inner corner caruncle (pink, wet) as in the classic shader.
     // From the corner tip, the plica and caruncle: pink, moist tissue that
     // fills the inner corner, with a soft wet sheen.
-    let k = smoothstep01(1.0 - inner / 0.0065).powf(0.6);
+    let k = smoothstep01(1.0 - inner / 0.0028);
     if k > 0.0 {
         let mut lit = Vec3::ZERO;
         let mut wet = Vec3::ZERO;
@@ -888,7 +907,7 @@ pub fn shade_eye_grown(
             lit += l.colour * ((d.dot(l.dir) + 0.4) / 1.4).max(0.0);
             wet += l.colour * ggx(nc, v, l.dir, 0.18, 0.025) * 0.5;
         }
-        let tissue = Vec3::new(0.62, 0.22, 0.21) * (lit * 0.55 + sky(d) * 0.6) + wet;
+        let tissue = Vec3::new(0.48, 0.17, 0.16) * (lit * 0.45 + sky(d) * 0.45) + wet * 0.6;
         c = c.lerp(tissue, k);
     }
     // Tear meniscus along the lower lid: a thin continuous wet bead. Its

@@ -102,3 +102,70 @@ fn forest_soil_takes_steady_rain_without_puddling_on_the_flat() {
     assert!(w.film < m.film_hold, "film {}", w.film);
     assert!(w.sat > 0.6, "sat {}", w.sat);
 }
+
+#[test]
+fn sheet_down_a_plane_matches_nusselt() {
+    // Steady rain r on an impervious plane of slope S: the film a distance x from the top is
+    // h = (3 nu r x / (g sin))^(1/3) (kinematic wave with Nusselt's laminar film).
+    let slab = Material { name: "slab", pore_m: 0.0, film_hold: 0.0, evaporate: 0.0, ..Material::PAVEMENT };
+    let (cell, slope, n) = (0.25f32, 0.1f32, 40usize);
+    let mut map = WetMap::new([0.0, 0.0], cell, n, 1, slab, |x, _| 10.0 - slope * x);
+    let r = rain_m_per_s(50.0);
+    for _ in 0..1800 {
+        map.deposit_rain(r, 0.0, 1.0);
+        map.step(1.0, |_, _| false);
+    }
+    let sine = slope / (1.0 + slope * slope).sqrt();
+    for i in [10usize, 20, 30] {
+        let x = (i as f32 + 1.0) * cell;
+        let exact = (3.0e-6 * r * x / (9.81 * sine)).cbrt();
+        let h = map.wet[i].film;
+        assert!((h / exact - 1.0).abs() < 0.08, "cell {i}: {h} vs {exact}");
+    }
+    // Steady: what falls on it leaves it.
+    let before = map.booked_out;
+    let rained = map.booked_in;
+    for _ in 0..60 {
+        map.deposit_rain(r, 0.0, 1.0);
+        map.step(1.0, |_, _| false);
+    }
+    let ratio = (map.booked_out - before) / (map.booked_in - rained);
+    assert!((ratio - 1.0).abs() < 0.05, "{ratio}");
+}
+
+#[test]
+fn canopy_loses_no_water_and_drips_on_after_the_rain() {
+    let mut c = Canopy::default();
+    let r = rain_m_per_s(25.0);
+    let (mut fell, mut dripped) = (0.0f32, 0.0f32);
+    assert_eq!(c.step(r, 0.0, 2.0), 0.0, "dry leaves catch the first rain");
+    fell += r * 2.0;
+    let mut last = 0.0;
+    for _ in 0..1800 {
+        last = c.step(r, 0.0, 2.0);
+        fell += r * 2.0;
+        dripped += last * 2.0;
+    }
+    assert!((last / r - 1.0).abs() < 0.02, "steady rain drips through at the rain rate");
+    assert!(((dripped + c.store) / fell - 1.0).abs() < 1e-2);
+    assert!(c.store > Canopy::HOLD && c.store < 4.0 * Canopy::HOLD, "{}", c.store);
+    assert!(c.step(0.0, 0.0, 2.0) > 0.0, "still dripping");
+    for _ in 0..1800 {
+        c.step(0.0, 0.0, 2.0);
+    }
+    assert!(c.step(0.0, 0.0, 2.0) < 0.05 * r, "and nearly done an hour later");
+}
+
+#[test]
+fn a_creek_does_not_flood_its_banks_with_rain() {
+    let mut map = WetMap::new([0.0, 0.0], 0.5, 3, 1, Material::STONE, |_, _| 0.0);
+    for _ in 0..3600 {
+        map.deposit_rain(rain_m_per_s(50.0), 0.0, 1.0);
+        map.step(1.0, |x, _| (0.5..1.0).contains(&x));
+    }
+    assert_eq!(map.wet[1].film, 0.0);
+    // Flat bank beside the stream: the film's own surface slope h/L drives it out, so
+    // h = (3 nu r L^2 / g)^(1/4), about a millimetre, on top of what the stone holds.
+    let h = (3.0e-6f32 * rain_m_per_s(50.0) * 0.25 / 9.81).powf(0.25) + Material::STONE.film_hold;
+    assert!(map.wet[0].film < 1.1 * h, "{} vs {h}", map.wet[0].film);
+}

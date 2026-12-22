@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Tessera scatter: draw hundreds of thousands of instances of many small prototype meshes
 //! (moss tufts, leaves, twigs, roots, stones, clods) with GPU frustum culling and a per-instance
-//! LOD pick by projected size, Niagara/Nanite style: one compute pass writes compacted visible
+//! LOD pick by projected size: one compute pass writes compacted visible
 //! lists and indirect draw arguments, then one indexed indirect draw per (prototype, LOD).
 //!
 //! * Each prototype brings its own LOD list (LOD 0 = full). LOD `l` is used while the instance's
@@ -14,12 +14,15 @@
 //! * Shading of the surface is the caller's: a WGSL function
 //!   `fn scatter_material(s: ScatterSurface) -> vec4f` (rgb albedo in linear space, alpha =
 //!   ambient occlusion) appended to the shader. [`DEFAULT_MATERIAL_WGSL`] is a plain fallback.
-//! * [`ScatterRenderer::with_options`] adds depth-only views (shadow maps, each with its own
-//!   frustum and LOD bias), output into the caller's own G-buffer, and a caller bind group.
 //! * [`select_cpu`] is the exact CPU reference of the GPU selection, for tests and tools.
 //!
-//! Layouts are `repr(C)` and match the soil crate's renderer-neutral buffers: [`ScatterInstance`]
-//! is 64 bytes, [`ScatterVertex`] 36 bytes, indices are `u32`.
+//! * [`ScatterRenderer::with_sun_shadows`] adds soft sun shadows: the same instances, culled a
+//!   second time for the sun's view and drawn at the detail the camera sees. Other renderers can
+//!   draw into the same map.
+//! * [`ScatterRenderer::with_options`] adds depth-only views (your own shadow maps, each with
+//!   its own frustum and LOD bias), output into the caller's own G-buffer, and a caller bind group.
+//!
+//! Layouts are `repr(C)` and renderer-neutral: [`ScatterInstance`] is 64 bytes, [`ScatterVertex`] 36 bytes, indices are `u32`.
 
 use std::fmt;
 
@@ -27,8 +30,9 @@ use bytemuck::{Pod, Zeroable};
 
 mod gpu;
 pub mod camera;
+#[cfg(any(test, feature = "demo"))]
 pub mod demo_scene;
-pub use gpu::{ScatterOptions, ScatterOutput, ScatterRenderer, ScatterStats};
+pub use gpu::{ScatterOptions, ScatterOutput, ScatterRenderer, ScatterStats, SHADOW_FORMAT};
 
 /// One placed copy of a prototype. 64 bytes.
 #[repr(C)]
@@ -97,6 +101,18 @@ pub struct ScatterLight {
     pub translucency: f32,
     pub sky_color: [f32; 3],
     pub ground_color: [f32; 3],
+}
+
+/// The part of the world that gets sun shadows: a ball around `center`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SunShadow {
+    pub center: [f32; 3],
+    /// Half the width of the square the map covers, in metres.
+    pub radius: f32,
+    /// How far towards the sun casters are looked for (tree tops), in metres.
+    pub reach: f32,
+    /// Penumbra half-width in metres.
+    pub softness: f32,
 }
 
 impl Default for ScatterLight {
@@ -188,7 +204,7 @@ pub fn validate_prototypes(protos: &[ScatterPrototype]) -> Result<(), ScatterErr
                     l.vertices.len()
                 )));
             }
-            if !(l.min_px < prev) || !(l.min_px >= 0.0) {
+            if l.min_px.is_nan() || l.min_px >= prev || l.min_px < 0.0 {
                 return Err(ScatterError(format!(
                     "prototype {pi} LOD {li}: min_px {} must be >= 0 and below the previous LOD's",
                     l.min_px

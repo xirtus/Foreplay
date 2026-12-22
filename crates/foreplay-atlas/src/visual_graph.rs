@@ -1841,6 +1841,7 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::Bevel(_) => "Bevel",
         SopOp::Extrude(_) => "Extrude",
         SopOp::ForEach(_) => "ForEach",
+        SopOp::BuildingShell(_) => "BuildingShell",
         SopOp::Connectivity { .. } => "Connectivity",
         SopOp::FindShortestPath { .. } => "FindShortestPath",
         SopOp::Remesh { .. } => "Remesh",

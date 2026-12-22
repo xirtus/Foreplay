@@ -12,10 +12,81 @@ use crate::mesh::{PolyMesh, TriangulatedMesh};
 use crate::selection_raycast::canonical_edge;
 use crate::semantic_tags::PolyamourSemanticAttributes;
 use bevy_math::{Mat4, Quat, Vec2, Vec3, Vec4};
+use rayon::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
+
+/// Edges of a rebuilt edge table, by lower point: the higher point and the table index.
+pub(crate) struct EdgeRows {
+    start: Vec<u32>,
+    far: Vec<(u32, u32)>,
+}
+
+impl EdgeRows {
+    /// Numbers the different edges of `uses` (lower point first) in the order they appear.
+    fn new(uses: &[[u32; 2]]) -> Self {
+        let points = uses.iter().map(|e| e[0] as usize + 1).max().unwrap_or(0);
+        let mut fill = vec![0u32; points + 1];
+        for e in uses {
+            fill[e[0] as usize + 1] += 1;
+        }
+        for i in 0..points {
+            fill[i + 1] += fill[i];
+        }
+        let mut all = vec![(0u32, 0u32); uses.len()];
+        let mut at = fill.clone();
+        for (i, e) in uses.iter().enumerate() {
+            let k = &mut at[e[0] as usize];
+            all[*k as usize] = (e[1], i as u32);
+            *k += 1;
+        }
+        // keep the first use of each edge
+        let mut start = Vec::with_capacity(points + 1);
+        let mut far: Vec<(u32, u32)> = Vec::with_capacity(uses.len() / 2 + 1);
+        let mut number = vec![u32::MAX; uses.len()];
+        for p in 0..points {
+            start.push(far.len() as u32);
+            let row = &mut all[fill[p] as usize..fill[p + 1] as usize];
+            row.sort_unstable();
+            let begin = far.len();
+            for &(b, i) in row.iter() {
+                if far.len() == begin || far[far.len() - 1].0 != b {
+                    far.push((b, i));
+                    number[i as usize] = 0;
+                }
+            }
+        }
+        start.push(far.len() as u32);
+        let mut next = 0;
+        for n in number.iter_mut().filter(|n| **n == 0) {
+            *n = next;
+            next += 1;
+        }
+        for f in &mut far {
+            f.1 = number[f.1 as usize];
+        }
+        Self { start, far }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = ([u32; 2], usize)> + '_ {
+        self.start.windows(2).enumerate().flat_map(|(p, w)| {
+            self.far[w[0] as usize..w[1] as usize]
+                .iter()
+                .map(move |f| ([p as u32, f.0], f.1 as usize))
+        })
+    }
+
+    pub(crate) fn find(&self, a: u32, b: u32) -> Option<usize> {
+        let [a, b] = canonical_edge(a, b);
+        let (s, e) = (self.start.get(a as usize)?, self.start.get(a as usize + 1)?);
+        let row = &self.far[*s as usize..*e as usize];
+        row.binary_search_by_key(&b, |f| f.0)
+            .ok()
+            .map(|k| row[k].1 as usize)
+    }
+}
 
 /// Text formats such as JSON cannot encode composite map keys as object names.
 /// Binary formats retain the existing map representation.
@@ -213,6 +284,41 @@ impl<T: Clone + PartialEq> AttrPage<T> {
         }
     }
 
+    /// Same page as `n` calls of [`Self::set`] on `at..at + n`, with one look at the storage.
+    fn write_run(&mut self, at: usize, page_len: usize, n: usize, value: impl Fn(usize) -> T) {
+        let mut j = 0;
+        if let Self::Constant(cur) = self {
+            while j < n && value(j) == *cur {
+                j += 1;
+            }
+            if j == n {
+                return;
+            }
+            *self = Self::Dense(Arc::new(vec![cur.clone(); page_len.max(at + n)]));
+        }
+        if let Self::Dense(arc) = self {
+            if arc.len() < at + n {
+                for j in j..n {
+                    self.set(at + j, page_len, value(j));
+                }
+                return;
+            }
+            // A page that already holds the values stays shared.
+            while j < n && arc[at + j] == value(j) {
+                j += 1;
+            }
+            if j < n {
+                for (k, slot) in Arc::make_mut(arc)[at + j..at + n].iter_mut().enumerate() {
+                    let v = value(j + k);
+                    // Not a plain store: `set` keeps the old value when the two compare equal.
+                    if *slot != v {
+                        *slot = v;
+                    }
+                }
+            }
+        }
+    }
+
     /// Collapses a `Dense` page to `Constant` if all active elements are identical.
     pub fn try_collapse(&mut self, active_len: usize) {
         if let Self::Dense(arc) = self {
@@ -240,7 +346,10 @@ pub struct PagedColumn<T> {
     pub default_value: T,
 }
 
-impl<T: Clone + PartialEq> PagedColumn<T> {
+/// Columns at least this long are read and written by several threads.
+const PARALLEL_LEN: usize = 64 * 1024;
+
+impl<T: Clone + PartialEq + Send + Sync> PagedColumn<T> {
     pub fn new(len: usize, default_value: T) -> Self {
         let num_pages = len.div_ceil(PAGE_SIZE);
         let pages = (0..num_pages)
@@ -255,15 +364,19 @@ impl<T: Clone + PartialEq> PagedColumn<T> {
 
     pub fn from_vec(values: Vec<T>, default_value: T) -> Self {
         let len = values.len();
-        let mut pages = Vec::with_capacity(len.div_ceil(PAGE_SIZE));
-        for chunk in values.chunks(PAGE_SIZE) {
+        let page = |chunk: &[T]| {
             let first = &chunk[0];
             if chunk.iter().all(|v| v == first) {
-                pages.push(AttrPage::Constant(first.clone()));
+                AttrPage::Constant(first.clone())
             } else {
-                pages.push(AttrPage::Dense(Arc::new(chunk.to_vec())));
+                AttrPage::Dense(Arc::new(chunk.to_vec()))
             }
-        }
+        };
+        let pages = if len < PARALLEL_LEN {
+            values.chunks(PAGE_SIZE).map(page).collect()
+        } else {
+            values.par_chunks(PAGE_SIZE).map(page).collect()
+        };
         Self {
             pages,
             len,
@@ -327,6 +440,35 @@ impl<T: Clone + PartialEq> PagedColumn<T> {
         let page_len = self.page_active_len(page_idx);
         if let Some(page) = self.pages.get_mut(page_idx) {
             page.set(local_idx, page_len, value);
+        }
+    }
+
+    /// Same column as `set(base + i, value(i))` for `i` in `0..n`, page by page.
+    pub(crate) fn write_run(&mut self, base: usize, n: usize, value: impl Fn(usize) -> T + Sync) {
+        if n == 0 {
+            return;
+        }
+        if base + n > self.len {
+            self.resize(base + n);
+        }
+        let len = self.len;
+        let first = base / PAGE_SIZE;
+        let last = (base + n - 1) / PAGE_SIZE;
+        let write = |k: usize, page: &mut AttrPage<T>| {
+            let start = (first + k) * PAGE_SIZE;
+            let (a, b) = (base.max(start), (base + n).min(start + PAGE_SIZE));
+            page.write_run(a - start, (len - start).min(PAGE_SIZE), b - a, |j| {
+                value(a - base + j)
+            });
+        };
+        let pages = &mut self.pages[first..=last];
+        if n < PARALLEL_LEN {
+            pages.iter_mut().enumerate().for_each(|(k, p)| write(k, p));
+        } else {
+            pages
+                .par_iter_mut()
+                .enumerate()
+                .for_each(|(k, p)| write(k, p));
         }
     }
 
@@ -415,11 +557,7 @@ impl<T: Clone + PartialEq> PagedColumn<T> {
         for (p_idx, page) in self.pages.iter().enumerate() {
             let active = self.page_active_len(p_idx);
             match page {
-                AttrPage::Constant(v) => {
-                    for _ in 0..active {
-                        out.push(v.clone());
-                    }
-                }
+                AttrPage::Constant(v) => out.resize(out.len() + active, v.clone()),
                 AttrPage::Dense(arc) => {
                     let take = active.min(arc.len());
                     out.extend_from_slice(&arc[..take]);
@@ -440,6 +578,47 @@ impl<T: Clone + PartialEq> PagedColumn<T> {
     fn page_active_len(&self, page_idx: usize) -> usize {
         let start = page_idx * PAGE_SIZE;
         self.len.saturating_sub(start).min(PAGE_SIZE)
+    }
+}
+
+impl<T: Clone + PartialEq + Send + Sync> PagedColumn<T> {
+    /// Same result as [`Self::set`] on every element for which `f` has a value, in order.
+    /// Pages are independent, so they run in parallel.
+    pub(crate) fn set_each(&mut self, f: impl Fn(usize) -> Option<T> + Sync) {
+        use rayon::prelude::*;
+        let (len, default) = (self.len, &self.default_value);
+        let page = |(pi, page): (usize, &mut AttrPage<T>)| {
+            let base = pi * PAGE_SIZE;
+            let active = len.saturating_sub(base).min(PAGE_SIZE);
+            let mut from = 0;
+            if let AttrPage::Constant(cur) = page {
+                let first =
+                    (0..active).find_map(|i| f(base + i).filter(|v| *v != *cur).map(|v| (i, v)));
+                let Some((i, v)) = first else { return };
+                let mut buf = vec![cur.clone(); active];
+                buf[i] = v;
+                from = i + 1;
+                *page = AttrPage::Dense(Arc::new(buf));
+            }
+            if let AttrPage::Dense(buf) = page {
+                let buf = Arc::make_mut(buf);
+                if buf.len() < active {
+                    buf.resize(active, default.clone());
+                }
+                for (i, slot) in buf[..active].iter_mut().enumerate().skip(from) {
+                    if let Some(v) = f(base + i)
+                        && *slot != v
+                    {
+                        *slot = v;
+                    }
+                }
+            }
+        };
+        if self.pages.len() < 4 {
+            self.pages.iter_mut().enumerate().for_each(page);
+        } else {
+            self.pages.par_iter_mut().enumerate().for_each(page);
+        }
     }
 }
 
@@ -644,6 +823,73 @@ impl AttrColumn {
             }
             _ => {}
         }
+    }
+
+    /// Same column as `copy_from(base + i, src, at(i))` for `i` in `0..n`.
+    pub(crate) fn copy_run(
+        &mut self,
+        base: usize,
+        src: &AttrColumn,
+        n: usize,
+        at: impl Fn(usize) -> usize + Sync,
+    ) {
+        macro_rules! go {
+            ($($v:ident),*) => {
+                match (self, src) {
+                    $((Self::$v(d), Self::$v(s)) => {
+                        if (0..n).all(|i| at(i) < s.len()) {
+                            d.write_run(base, n, |i| s.get_or_default(at(i)));
+                        } else {
+                            for i in 0..n {
+                                if let Some(v) = s.get(at(i)) {
+                                    d.set(base + i, v);
+                                }
+                            }
+                        }
+                    })*
+                    _ => {}
+                }
+            };
+        }
+        go!(F32, I32, U32, Vec2, Vec3, Vec4, Quat, Mat4, InternedStr);
+    }
+
+    /// Same column as `set_value(i, value(i))` for every `i` in `0..n` with a value of the
+    /// column's own type.
+    pub(crate) fn fill_values(
+        &mut self,
+        n: usize,
+        value: impl Fn(usize) -> Option<AttrValue> + Sync + Send,
+    ) {
+        macro_rules! go {
+            ($($v:ident),*) => {
+                match self {
+                    $(Self::$v(d) => {
+                        let vals: Vec<_> = (0..n)
+                            .into_par_iter()
+                            .with_min_len(2048)
+                            .map(|i| match value(i) {
+                                Some(AttrValue::$v(v)) => v,
+                                _ => d.get_or_default(i),
+                            })
+                            .collect();
+                        d.write_run(0, n, |i| vals[i]);
+                    })*
+                    Self::InternedStr(d) => {
+                        let vals: Vec<u32> = (0..n)
+                            .into_par_iter()
+                            .with_min_len(2048)
+                            .map(|i| match value(i) {
+                                Some(AttrValue::InternedStr(v, _) | AttrValue::U32(v)) => v,
+                                _ => d.get_or_default(i),
+                            })
+                            .collect();
+                        d.write_run(0, n, |i| vals[i]);
+                    }
+                }
+            };
+        }
+        go!(F32, I32, U32, Vec2, Vec3, Vec4, Quat, Mat4);
     }
 
     /// Interpolates two entries `(i0, i1)` with blend factor `t` according to `rule`.
@@ -919,7 +1165,19 @@ impl GeoGroup {
     }
 
     pub fn iter_set_bits(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.len).filter(|&i| self.contains(i))
+        let len = self.len;
+        self.words
+            .iter()
+            .enumerate()
+            .flat_map(|(k, &word)| {
+                let mut left = word;
+                std::iter::from_fn(move || {
+                    let bit = left.trailing_zeros() as usize;
+                    left &= left.wrapping_sub(1);
+                    (bit < 64).then_some(k * 64 + bit)
+                })
+            })
+            .take_while(move |&i| i < len)
     }
 }
 
@@ -1314,6 +1572,14 @@ impl GeoDetail {
     }
 
     #[inline]
+    /// Point of every vertex.
+    pub(crate) fn point_refs(&self) -> Vec<u32> {
+        match self.vertex_attrs.get("point_ref") {
+            Some(AttrColumn::U32(c)) => c.to_vec(),
+            _ => vec![0; self.vertex_count],
+        }
+    }
+
     pub fn vertex_point_ref(&self, vert: usize) -> u32 {
         if let Some(AttrColumn::U32(c)) = self.vertex_attrs.get("point_ref") {
             c.get(vert).unwrap_or(0)
@@ -1374,31 +1640,37 @@ impl GeoDetail {
 
     /// Rebuilds `edge_table` from all polygon edges and `loose_edges`.
     pub fn rebuild_edge_table(&mut self) {
+        let _ = self.rebuild_edge_rows();
+    }
+
+    /// [`Self::rebuild_edge_table`] that also returns a quick lookup for the new edges.
+    pub(crate) fn rebuild_edge_rows(&mut self) -> EdgeRows {
         let existing_groups = self.edge_groups.clone();
         let old_edges = self.edge_table.clone();
 
-        self.edge_table.clear();
-        self.edge_index_map.clear();
-
-        let prims = self.primitives.clone();
-        for prim in prims {
+        let refs = self.point_refs();
+        let mut uses: Vec<[u32; 2]> = Vec::with_capacity(refs.len());
+        for prim in &self.primitives {
             if let GeoPrimKind::Polygon {
                 vert_start,
                 vert_count,
-            } = prim
+            } = *prim
             {
-                let n = vert_count as usize;
-                for i in 0..n {
-                    let v0 = self.vertex_point_ref(vert_start as usize + i);
-                    let v1 = self.vertex_point_ref(vert_start as usize + (i + 1) % n);
-                    self.intern_edge(v0, v1);
-                }
+                let at = |i: u32| refs.get((vert_start + i) as usize).copied().unwrap_or(0);
+                uses.extend(
+                    (0..vert_count).map(|i| canonical_edge(at(i), at((i + 1) % vert_count))),
+                );
             }
         }
-        let loose = self.loose_edges.clone();
-        for e in loose {
-            self.intern_edge(e[0], e[1]);
+        uses.extend(self.loose_edges.iter().map(|e| canonical_edge(e[0], e[1])));
+        let rows = EdgeRows::new(&uses);
+        self.edge_table = vec![[0; 2]; rows.far.len()];
+        let sorted: Vec<([u32; 2], usize)> = rows.iter().collect();
+        for (e, i) in &sorted {
+            self.edge_table[*i] = *e;
         }
+        // a map built from a sorted list is filled in one pass
+        self.edge_index_map = sorted.into_iter().collect();
         // Preserve previously tagged edges even if loose
         for (name, old_grp) in existing_groups {
             let mut new_grp = GeoGroup::new(GroupDomain::Edge, self.edge_table.len());
@@ -1410,6 +1682,7 @@ impl GeoDetail {
             }
             self.edge_groups.insert(name, new_grp);
         }
+        rows
     }
 
     /// Sets membership in a Point or Prim group.
