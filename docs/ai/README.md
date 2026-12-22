@@ -5,7 +5,8 @@ is the repository-wide rulebook and still wins. This directory is the practical
 map from a game feature to the code that already owns it.
 
 Last audited against the working tree on **2026-12-21** (HEAD `91bbef3` plus
-uncommitted work). Source and `Cargo.lock` win when this guide is stale; record
+uncommitted work); fpkit section, lookup rows and pins updated 2026-12-22 after
+the island trunk merge. Source and `Cargo.lock` win when this guide is stale; record
 the mismatch and fix this guide instead of guessing.
 
 ## Read before coding
@@ -64,6 +65,25 @@ otherwise the next agent will rebuild it.
   (Track H) and Fernbank (Track F) evidence never closes each other's work.
   Never edit a mounted source archive in place.
 
+## Start a new game: `fpkit new`
+
+```sh
+cargo run -p foreplay-kit --bin fpkit -- new "My Game"   # games/my-game, everything tagged sandbox switched on
+cargo run -p foreplay-kit --bin fpkit -- plugins         # every engine system, by category
+cargo run -p foreplay-kit --bin fpkit -- show genny      # one system: code, entry types, docs, example
+```
+
+Every engine system has a card in `plugins/<id>.fplugin`; the full catalog is
+[`docs/PLUGINS.md`](../PLUGINS.md) and the how-to is
+[`docs/MAKING_A_GAME.md`](../MAKING_A_GAME.md). The generated game gets an
+`AGENTS.md` that lists each system it has (code, entry types, docs, example,
+controls) and every system it can still switch on. Our tools by name:
+Neptune (`neptune`, `neptune-water`), Oxide (`oxide-mst`), Sisko (`sisko`),
+Genny (`genny`), Persona (`persona`, `persona-cloth`), Flora (`flora`),
+RockForge (`rockforge`), TerrainForge (`terrain`), Continuum (`continuum`),
+Tessera (`tessera`), Matsynth (`matsynth`), Skate v2 (`skate`), Voyager
+(`first-person`, `voyager-weapons`).
+
 ## System lookup
 
 | The task is about… | Read | Authority / likely seam |
@@ -77,7 +97,13 @@ otherwise the next agent will rebuild it.
 | Survival, inventory, building, saves, co-op | [OXIDE.md](OXIDE.md) | `oxide-mst` fixed-tick authoritative world; native player adapter |
 | Cars, trucks, driving feel, road surface | [DRIVING.md](DRIVING.md) | `foreplay-gameplay::vehicle`; Causeway for road support/runoff; Kotor only once wired |
 | Wetness, grip, mud, snow, footprints, shared surface response | [GAUSSIAN_CAUSAL_FIELD.md](GAUSSIAN_CAUSAL_FIELD.md) | `foreplay-core::causal_field::WorldField` + `ResponsePalette`; render splats are projections |
-| Weather, snowfall, contact trails, ice | [SNOW_WEATHER.md](SNOW_WEATHER.md) | The scene's existing pack/schedule/contact owner; there is not yet one universal snow crate |
+| Weather, snowfall, contact trails, ice | [SNOW_WEATHER.md](SNOW_WEATHER.md) | The scene's existing pack/schedule/contact owner; [`foreplay-snow`](../../crates/foreplay-snow/README.md) for snow that is dug, packed, thrown or built with |
+| Particles and effects (embers, sparks, smoke, ribbons) | `fpkit show continuum` | `ContinuumRecipe` JSON on a `ContinuumEffect3D` node; `foreplay_player::continuum_producer::ContinuumParticleProducer` |
+| Film-density meshes, virtual geometry | `fpkit show tessera` | `foreplay_render::tessera`, `nanite_compressed_visbuf`; opt-in, see the trap below |
+| Terrain, erosion, rivers, roads | `fpkit show terrain` | `foreplay-terrain` (`TerrainGraph`, `HeightField`, `route_road_anisotropic`) |
+| Rocks, cliffs, caves | `fpkit show rockforge` | `RockRecipe` -> `foreplay_core::rock_forge::cook_rock_recipe`; `foreplay_terrain::rockforge` on terrain |
+| Trees, forests, ground cover | `fpkit show flora` | `foreplay-flora` (`Forest`, `FloraRenderer`) |
+| Natural materials (bark, rock, soil) | `fpkit show matsynth` | Matsynth presets fitted to CC0 scans, baked at any resolution |
 | Fernbank or Rainline scenes and their variations | [FERNBANK_RAINLINE.md](FERNBANK_RAINLINE.md) | Reference executables and design records, not drop-in libraries |
 
 The new headless contract example is
@@ -98,17 +124,17 @@ Do not copy a pin from a guide, a sibling checkout or a branch without checking
 
 | System | Declared pin | Locked revision | Status in this checkout |
 | --- | --- | --- | --- |
-| Neptune | `neptune v0.3.0`, `default-features = false`, feature `vapor` in [foreplay-player](../../crates/foreplay-player/Cargo.toml) | `0d57c00959f6259fcd6a71a59f65233d08a516ee` | Used by the native player. A newer local Neptune checkout is **not** a dependency. |
+| Neptune | Workspace `rev = 33c80a93` (v0.4.2 + whitecaps) in [Cargo.toml](../../Cargo.toml), used by foreplay-render, foreplay-gameplay and foreplay-showcase; `neptune v0.3.0` + feature `vapor` in [foreplay-player](../../crates/foreplay-player/Cargo.toml) | see `Cargo.lock` (two entries) | Two pins until foreplay-player moves to the workspace one. A newer local Neptune checkout is **not** a dependency. |
 | Oxide MST | `oxide-mst v0.1.0` in [foreplay-player](../../crates/foreplay-player/Cargo.toml) | `d2a367d8fb910e78f68eb4c4631d47ad7859f365` | Used by `--oxide` / `--mst` and the `oxide_mst` adapter modules. |
 | Causeway | `rev = c80c625…` in [foreplay-terrain](../../crates/foreplay-terrain/Cargo.toml) | `c80c625058bd0dc9a9bfb993293d008b5255885e` | Used for road/trail support and runoff. |
 | Sisko | — | — | Not in this Cargo graph. `sisko-core v0.1.0` exists separately; do not import it from a GAME task until the pin and adapter are added in ENGINE R&D. |
 | Kotor Drive | — | — | Not in this Cargo graph. Treat it as a transfer-case/replay boundary, not an installed physics engine. |
 
-The `codex/project-capabilities` worktree contains a more complete `foreplay-kit`
-generator with plugin cards and generated project `AGENTS.md` files. It is not
-merged into this checkout, so its paths and commands are not usable here yet.
-The in-tree `foreplay-harness template` generator only creates small FSCN
-starters.
+`fpkit new` (above) makes a full playable game with every sandbox system.
+The `foreplay-harness template` generator makes small FSCN editor starters
+(a scene plus `project.foreplay`); use it for an editor-first level, and
+`fpkit` for a game. Codex's `codex/project-capabilities` branch adds the
+sisko-combat template and the tactical-weapons adapter; it is not merged yet.
 
 ## Known traps in the current tree
 

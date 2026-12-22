@@ -41,10 +41,15 @@ use crate::types::{
 #[allow(dead_code)] // Study-facing drain API, also covered by unit tests.
 pub(crate) mod shore_lens;
 
+#[path = "shore_foam_lace.rs"]
+mod shore_foam_lace;
+
 use self::shore_lens::LensState;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_MAP_SIZE: u32 = 2048;
+/// Half width of the Surf Cove shadow window, metres.
+const SHORE_SHADOW_HALF_M: f32 = 30.0;
 const HEADLESS_COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const INITIAL_INSTANCE_CAPACITY: usize = 256;
 
@@ -108,6 +113,22 @@ struct ShoreOptics {
     inputs: wgpu::BindGroup,
 }
 
+/// Baked Swash-style foam lace (see `shore_foam_lace`), made once.
+struct ShoreLace {
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+}
+
+/// Foam pattern coordinates of the fine swash band (see `shore_drift`).
+struct ShoreDriftGpu {
+    width: u32,
+    height: u32,
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    params: wgpu::Buffer,
+}
+
 /// Intermediate world-color target sampled by the lens post pass. Only created
 /// while `LensState::is_active()`; released on resize and recreated lazily.
 struct LensSource {
@@ -145,6 +166,8 @@ pub struct IslandRenderer {
     shore_copy_pipeline: wgpu::RenderPipeline,
     shore_input_layout: wgpu::BindGroupLayout,
     shore_optics: Option<ShoreOptics>,
+    shore_lace: Option<ShoreLace>,
+    shore_drift: Option<ShoreDriftGpu>,
 
     // Surf Cove wet-lens post pass (dry by default: pass and intermediate skipped)
     lens_pipeline: wgpu::RenderPipeline,
@@ -795,6 +818,33 @@ impl IslandRenderer {
                 entries: &[
                     texture_binding(0, wgpu::TextureSampleType::Float { filterable: false }),
                     texture_binding(1, wgpu::TextureSampleType::Depth),
+                    texture_binding(2, wgpu::TextureSampleType::Float { filterable: true }),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
                 ],
             });
         let shore_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -978,6 +1028,8 @@ impl IslandRenderer {
             shore_copy_pipeline,
             shore_input_layout,
             shore_optics: None,
+            shore_lace: None,
+            shore_drift: None,
             lens_pipeline,
             lens_layout,
             lens_uniform_buf,
@@ -1043,6 +1095,9 @@ impl IslandRenderer {
     }
 
     pub(super) fn use_shore_light(&mut self) {
+        if !self.shore_light {
+            self.grass_tuft = build_shore_tuft_mesh(&self.device);
+        }
         self.shore_light = true;
         if self.shore_optics.is_none() {
             self.create_shore_inputs();
@@ -1057,7 +1112,163 @@ impl IslandRenderer {
         self.shore_weather = [rain.clamp(0.0, 1.0), flash.clamp(0.0, 1.0)];
     }
 
+    fn shore_lace(&mut self) -> &ShoreLace {
+        if self.shore_lace.is_none() {
+            let size = shore_foam_lace::LACE_SIZE;
+            let mips = shore_foam_lace::encode_mips(&shore_foam_lace::bake_lace(size), size);
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("shore foam lace"),
+                size: wgpu::Extent3d {
+                    width: size as u32,
+                    height: size as u32,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: mips.len() as u32,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            for (level, data) in mips.iter().enumerate() {
+                let edge = (size >> level).max(1) as u32;
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &texture,
+                        mip_level: level as u32,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    data,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(edge),
+                        rows_per_image: Some(edge),
+                    },
+                    wgpu::Extent3d {
+                        width: edge,
+                        height: edge,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+            let view = texture.create_view(&Default::default());
+            let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("shore foam lace"),
+                address_mode_u: wgpu::AddressMode::Repeat,
+                address_mode_v: wgpu::AddressMode::Repeat,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                anisotropy_clamp: 8,
+                ..Default::default()
+            });
+            self.shore_lace = Some(ShoreLace {
+                _texture: texture,
+                view,
+                sampler,
+            });
+        }
+        self.shore_lace.as_ref().expect("shore lace baked")
+    }
+
+    fn ensure_shore_drift(&mut self, width: u32, height: u32) {
+        if self
+            .shore_drift
+            .as_ref()
+            .is_some_and(|drift| drift.width == width && drift.height == height)
+        {
+            return;
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shore foam drift"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let params = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("shore foam drift params"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.shore_drift = Some(ShoreDriftGpu {
+            width,
+            height,
+            texture,
+            view,
+            params,
+        });
+    }
+
+    /// Upload the foam drift of the fine band. `None` leaves the foam pattern
+    /// at rest (coarse-only comparison sheet).
+    pub(super) fn set_shore_drift(
+        &mut self,
+        drift: Option<&super::shore_drift::ShoreDrift>,
+        world_offset: [f32; 2],
+        dt: f32,
+    ) {
+        let (width, height) =
+            drift.map_or((1, 1), |drift| (drift.width as u32, drift.height as u32));
+        let resized = self
+            .shore_drift
+            .as_ref()
+            .is_none_or(|gpu| gpu.width != width || gpu.height != height);
+        self.ensure_shore_drift(width, height);
+        if resized && self.shore_optics.is_some() {
+            // The bind group holds the old texture.
+            self.create_shore_inputs();
+        }
+        let gpu = self.shore_drift.as_ref().expect("shore drift texture");
+        let rest = [[0.0_f32; 4]];
+        let (cells, params) = match drift {
+            Some(drift) => {
+                let origin = drift.origin();
+                (
+                    drift.cells(),
+                    [
+                        origin[0] + world_offset[0],
+                        origin[1] + world_offset[1],
+                        1.0 / drift.cell_size(),
+                        drift.weight_b(dt),
+                    ],
+                )
+            }
+            None => (&rest[..], [0.0, 0.0, 1.0, 0.0]),
+        };
+        self.queue
+            .write_buffer(&gpu.params, 0, bytemuck::cast_slice(&params));
+        self.queue.write_texture(
+            gpu.texture.as_image_copy(),
+            bytemuck::cast_slice(cells),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 16),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
     fn create_shore_inputs(&mut self) {
+        self.shore_lace();
+        if self.shore_drift.is_none() {
+            self.ensure_shore_drift(1, 1);
+        }
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("shore opaque color"),
             size: wgpu::Extent3d {
@@ -1073,6 +1284,8 @@ impl IslandRenderer {
             view_formats: &[],
         });
         let color = texture.create_view(&Default::default());
+        let lace = self.shore_lace.as_ref().expect("shore lace baked");
+        let drift = self.shore_drift.as_ref().expect("shore drift texture");
         let inputs = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("shore opaque inputs"),
             layout: &self.shore_input_layout,
@@ -1084,6 +1297,22 @@ impl IslandRenderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(&self.depth_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&lace.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&lace.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&drift.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: drift.params.as_entire_binding(),
                 },
             ],
         });
@@ -1507,11 +1736,15 @@ impl IslandRenderer {
         let (sun_dir, mut storm, mut sun_color, mut sky_zenith, mut sky_horizon) =
             if self.shore_light && weather == WeatherPreset::CoastalSun {
                 (
-                    Vec3::new(0.19, 0.32, -0.93).normalize(),
+                    // Low clear sun over the sea, left of the seaward normal, so
+                    // every wave front is backlit (Swash look-targets, section 2).
+                    Vec3::new(-0.61, 0.21, -0.77).normalize(),
                     0.0,
-                    [1.0, 0.89, 0.67, 4.2],
-                    [0.15, 0.29, 0.47, 1.0],
-                    [0.70, 0.79, 0.81, 1.0],
+                    [1.0, 0.80, 0.53, 7.4],
+                    // Look-targets, section 3.3: deep blue overhead falling
+                    // to a pale green-yellow horizon.
+                    [0.085, 0.205, 0.400, 1.0],
+                    [0.60, 0.70, 0.61, 1.0],
                 )
             } else if self.shore_light && weather == WeatherPreset::GoldenHour {
                 (
@@ -1533,7 +1766,7 @@ impl IslandRenderer {
                 sky_horizon[channel] = sky_horizon[channel] * (1.0 - rain * 0.58) + flash * 0.42;
             }
         }
-        let light_view_proj = compute_shadow_view_proj(camera, sun_dir);
+        let light_view_proj = compute_shadow_view_proj(camera, sun_dir, self.shore_light);
         let uniforms = FrameUniforms {
             view_proj: view_proj.to_cols_array_2d(),
             inv_view_proj: inv_view_proj.to_cols_array_2d(),
@@ -2271,10 +2504,18 @@ fn mat4_ortho_rh(left: f32, right: f32, bottom: f32, top: f32, z_near: f32, z_fa
     )
 }
 
-fn compute_shadow_view_proj(camera: &CameraFrame, sun_dir: Vec3) -> Mat4 {
+fn compute_shadow_view_proj(camera: &CameraFrame, sun_dir: Vec3, shore: bool) -> Mat4 {
     let cam_dist = camera.eye.distance(camera.target);
     let is_aerial = camera.eye.y > 75.0 || cam_dist > 160.0;
-    let half_extent = if is_aerial { 310.0 } else { 140.0 };
+    // Surf Cove is one small beach: 3 cm shadow texels and a short depth range
+    // give crisp shadows instead of blotches on the boulders.
+    let half_extent = if is_aerial {
+        310.0
+    } else if shore {
+        SHORE_SHADOW_HALF_M
+    } else {
+        140.0
+    };
     let focus = if is_aerial {
         Vec3::new(0.0, 12.0, 0.0)
     } else {
@@ -2296,13 +2537,19 @@ fn compute_shadow_view_proj(camera: &CameraFrame, sun_dir: Vec3) -> Mat4 {
     let snapped_x = (focus_ls.x / texel_world).floor() * texel_world;
     let snapped_y = (focus_ls.y / texel_world).floor() * texel_world;
 
+    let (near, far) = if shore && !is_aerial {
+        let distance = -focus_ls.z;
+        (distance - 45.0, distance + 45.0)
+    } else {
+        (10.0, 860.0)
+    };
     let light_proj = mat4_ortho_rh(
         snapped_x - half_extent,
         snapped_x + half_extent,
         snapped_y - half_extent,
         snapped_y + half_extent,
-        10.0,
-        860.0,
+        near,
+        far,
     );
     light_proj * light_view
 }
@@ -2386,14 +2633,70 @@ fn build_grass_tuft_mesh(device: &wgpu::Device) -> GpuMesh {
         ]);
     }
 
+    upload_tuft(device, &verts, &indices)
+}
+
+/// Surf Cove's tuft: sixteen thin ribbons with six joints each, so eelgrass
+/// and dune grass bend in a curve instead of reading as flat cards. Same
+/// height range (0.72) and vertex layout as the shared tuft.
+fn build_shore_tuft_mesh(device: &wgpu::Device) -> GpuMesh {
+    const BLADES: usize = 16;
+    const JOINTS: usize = 6;
+    let mut verts = Vec::with_capacity(BLADES * (2 * JOINTS + 1));
+    let mut indices = Vec::with_capacity(BLADES * (6 * JOINTS - 3));
+    for blade in 0..BLADES {
+        let part = |k: f32| (blade as f32 * k + 0.37).fract();
+        let (angle, height) = (blade as f32 * 2.399_963, 0.40 + 0.32 * part(0.618_034));
+        let half_w = 0.0075 + 0.0060 * part(0.414_214);
+        let right = Vec3::new(angle.cos(), 0.0, angle.sin());
+        let lean = Vec3::new(-angle.sin(), 0.0, angle.cos());
+        let spread = 0.03 + 0.15 * part(0.732_051);
+        let arc = 0.05 + 0.20 * part(0.236_068);
+        let blade_id = blade as f32 / (BLADES - 1) as f32;
+        let base = verts.len() as u32;
+        for joint in 0..=JOINTS {
+            let t = joint as f32 / JOINTS as f32;
+            let centre = lean * (spread + arc * t * t)
+                + right * (0.018 * (t * 4.0 + angle).sin() * t)
+                + Vec3::Y * (height * t);
+            let normal = (lean * (0.45 + 0.25 * t) + Vec3::Y * (0.89 - 0.2 * t)).normalize();
+            let width = half_w * (1.0 - 0.55 * t * t);
+            let mut push = |pos: Vec3| {
+                verts.push(GrassTuftVertex {
+                    pos: pos.to_array(),
+                    normal: normal.to_array(),
+                    height_t: t,
+                    blade_id,
+                });
+            };
+            if joint == JOINTS {
+                push(centre);
+            } else {
+                push(centre - right * width);
+                push(centre + right * width);
+            }
+        }
+        for joint in 0..JOINTS as u32 {
+            let a = base + 2 * joint;
+            if joint + 1 == JOINTS as u32 {
+                indices.extend_from_slice(&[a, a + 1, a + 2]);
+            } else {
+                indices.extend_from_slice(&[a, a + 1, a + 3, a, a + 3, a + 2]);
+            }
+        }
+    }
+    upload_tuft(device, &verts, &indices)
+}
+
+fn upload_tuft(device: &wgpu::Device, verts: &[GrassTuftVertex], indices: &[u32]) -> GpuMesh {
     let vertex_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("fernbank_grass_tuft_vb"),
-        contents: bytemuck::cast_slice(&verts),
+        contents: bytemuck::cast_slice(verts),
         usage: wgpu::BufferUsages::VERTEX,
     });
     let index_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("fernbank_grass_tuft_ib"),
-        contents: bytemuck::cast_slice(&indices),
+        contents: bytemuck::cast_slice(indices),
         usage: wgpu::BufferUsages::INDEX,
     });
     GpuMesh {

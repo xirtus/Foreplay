@@ -1,0 +1,1 @@
+[{"t":0.3,"vehicle":true},{"t":0.8,"look":[3.14,-0.15]},{"t":1.0,"shot":"gd_start"},{"t":1.1,"mv":[-0.7,-0.7]},{"t":3.5,"shot":"gd_reverse_a"},{"t":5.0,"shot":"gd_reverse_b"},{"t":5.6,"mv":[0,0]},{"t":8.0,"look":[-1.2,-0.25]},{"t":9.5,"shot":"gd_parked"}]

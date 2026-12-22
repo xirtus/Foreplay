@@ -1,0 +1,30 @@
+{
+  "id": "persona-cloth",
+  "name": "Cloth (Persona garments, B-spline cloth)",
+  "category": "physics",
+  "summary": "Garment cloth on Persona bodies (body capsules), smooth B-spline cloth patches with micro-wrinkles, Neptune cloth bridge for wet cloth.",
+  "status": "experimental",
+  "crate": "foreplay-physics",
+  "paths": [
+    "crates/foreplay-physics/src/persona_cloth.rs",
+    "crates/foreplay-physics/src/bspline_cloth.rs"
+  ],
+  "entry": [
+    "PersonaClothRig",
+    "BSplineClothPatch"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "persona"
+  ],
+  "tags": [
+    "sandbox",
+    "character",
+    "cloth"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

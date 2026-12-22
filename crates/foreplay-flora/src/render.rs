@@ -38,6 +38,17 @@ const IMP_SIZE: u32 = IMP_GRID * IMP_CELL;
 const SHADOW_SIZE: u32 = 2048;
 const FRAME_STRIDE: u64 = 768;
 const DRAW_STRIDE: u64 = 256;
+/// Byte offset of the per-frame rock instances in the rock buffer (after
+/// every archetype's near and far mesh; must match `ROCK_INST` in draw.wgsl).
+const ROCK_INST_OFFSET: u64 =
+    crate::rocks::ARCHS as u64 * (crate::rocks::HI_VERTS + crate::rocks::LO_VERTS) as u64 * 32;
+const ROCK_MAX: u32 = 4096;
+
+/// Quads per side of the near-ground detail grid (draw.wgsl DETAIL_N).
+const DETAIL_N: u32 = 192;
+/// Ground-cover clumps per side and vertices per clump (draw.wgsl).
+const COVER_G: u32 = 128;
+const COVER_VERTS: u32 = 84;
 
 /// Uniform block shared by every Flora shader (matches `common.wgsl`).
 #[repr(C)]
@@ -64,6 +75,9 @@ pub struct FrameU {
     pub terrain: [f32; 4],
     pub shadow_dir: [f32; 4],
     pub causal: [f32; 4],
+    /// Parallax relief depth per surface (ground, bark, rock, litter) in
+    /// texture-uv units; 0 = flat (scans, or FLORA_RELIEF=0).
+    pub relief: [f32; 4],
 }
 
 #[repr(C)]
@@ -152,10 +166,16 @@ struct Pipes {
     terrain: wgpu::RenderPipeline,
     sky: wgpu::RenderPipeline,
     particles: wgpu::RenderPipeline,
+    cover: wgpu::RenderPipeline,
+    cover_shadow: wgpu::RenderPipeline,
     leaf_shadow: wgpu::RenderPipeline,
     bark_shadow: wgpu::RenderPipeline,
     imp_shadow: wgpu::RenderPipeline,
     terrain_shadow: wgpu::RenderPipeline,
+    terrain_detail: wgpu::RenderPipeline,
+    terrain_detail_shadow: wgpu::RenderPipeline,
+    rock: wgpu::RenderPipeline,
+    rock_shadow: wgpu::RenderPipeline,
     leaf_bake: wgpu::RenderPipeline,
     bark_bake: wgpu::RenderPipeline,
     cull: wgpu::ComputePipeline,
@@ -242,6 +262,7 @@ pub struct FloraRenderer {
     trees: wgpu::Buffer,
     flora_dyn_buf: wgpu::Buffer,
     tree_cap: usize,
+    relief: crate::materials::Relief,
     args_template: wgpu::Buffer,
     archs: Vec<ArchU>,
     n_buckets: usize,
@@ -252,6 +273,10 @@ pub struct FloraRenderer {
     terrain_n: u32,
     terrain_size: f32,
     frame_index: u32,
+    rocks: Vec<crate::rocks::Rock>,
+    rock_buf: wgpu::Buffer,
+    /// This frame's rock instances: (near, total).
+    rock_n: (u32, u32),
 }
 
 impl std::fmt::Debug for FloraRenderer {
@@ -715,6 +740,14 @@ impl FloraRenderer {
                     },
                     count: None,
                 },
+                tex_entry(14, f, d2a),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 15,
+                    visibility: vf,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                storage_entry(16, wgpu::ShaderStages::VERTEX, true),
             ],
         });
         let bgl2 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -784,6 +817,31 @@ impl FloraRenderer {
             ],
         });
 
+        let (scans, relief) = crate::materials::upload(&device, &queue);
+        // rock archetype meshes, then room for this frame's instances
+        let rock_verts = crate::rocks::archetype_vertices(forest.cfg.seed);
+        debug_assert_eq!(rock_verts.len() as u64 * 32, ROCK_INST_OFFSET);
+        let rock_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rocks"),
+            size: ROCK_INST_OFFSET + ROCK_MAX as u64 * 32,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&rock_buf, 0, bytemuck::cast_slice(&rock_verts));
+        let scans_view = scans.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(d2a),
+            ..Default::default()
+        });
+        let tile = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("flora scans"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
         let height_view = height_tex.create_view(&Default::default());
         let canopy_view = canopy.create_view(&Default::default());
         let mk_bg1 = |iv: [&wgpu::TextureView; 4]| {
@@ -846,6 +904,18 @@ impl FloraRenderer {
                     wgpu::BindGroupEntry {
                         binding: 13,
                         resource: flora_dyn_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 14,
+                        resource: wgpu::BindingResource::TextureView(&scans_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 15,
+                        resource: wgpu::BindingResource::Sampler(&tile),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 16,
+                        resource: rock_buf.as_entire_binding(),
                     },
                 ],
             })
@@ -1152,6 +1222,15 @@ impl FloraRenderer {
             terrain: mk(
                 "terrain",
                 "vs_terrain",
+                Some("fs_terrain_coarse"),
+                Kind::Main,
+                None,
+                false,
+                false,
+            ),
+            terrain_detail: mk(
+                "terrain detail",
+                "vs_terrain_detail",
                 Some("fs_terrain"),
                 Kind::Main,
                 None,
@@ -1211,6 +1290,24 @@ impl FloraRenderer {
                 false,
                 true,
             ),
+            cover: mk(
+                "cover",
+                "vs_cover",
+                Some("fs_leaf"),
+                Kind::Main,
+                None,
+                true,
+                false,
+            ),
+            cover_shadow: mk(
+                "cover shadow",
+                "vs_cover",
+                Some("fs_leaf_shadow"),
+                Kind::Shadow,
+                None,
+                false,
+                false,
+            ),
             leaf_shadow: mk(
                 "leaf shadow",
                 "vs_leaf",
@@ -1241,6 +1338,33 @@ impl FloraRenderer {
             terrain_shadow: mk(
                 "terrain shadow",
                 "vs_terrain_shadow",
+                None,
+                Kind::Shadow,
+                None,
+                false,
+                false,
+            ),
+            terrain_detail_shadow: mk(
+                "terrain detail shadow",
+                "vs_terrain_detail_shadow",
+                None,
+                Kind::Shadow,
+                None,
+                false,
+                false,
+            ),
+            rock: mk(
+                "rock",
+                "vs_rock",
+                Some("fs_rock"),
+                Kind::Main,
+                back,
+                false,
+                false,
+            ),
+            rock_shadow: mk(
+                "rock shadow",
+                "vs_rock_shadow",
                 None,
                 Kind::Shadow,
                 None,
@@ -1329,6 +1453,7 @@ impl FloraRenderer {
             trees,
             flora_dyn_buf,
             tree_cap,
+            relief,
             args_template,
             archs,
             n_buckets,
@@ -1339,6 +1464,9 @@ impl FloraRenderer {
             terrain_n: tn,
             terrain_size: forest.terrain.size,
             frame_index: 0,
+            rocks: forest.rocks.clone(),
+            rock_buf,
+            rock_n: (0, 0),
         };
         r.upload_forest(forest);
         let t0 = std::time::Instant::now();
@@ -1456,6 +1584,7 @@ impl FloraRenderer {
                 self.causal_env.burn_severity,
                 self.causal_env.char_severity,
             ],
+            relief: self.relief,
         }
     }
 
@@ -1846,6 +1975,13 @@ impl FloraRenderer {
                 .write_buffer(&self.views[k].frame, 0, bytemuck::bytes_of(f));
         }
 
+        let (rock_inst, rock_near) = crate::rocks::select(&self.rocks, view.pos, ROCK_MAX as usize);
+        self.queue.write_buffer(
+            &self.rock_buf,
+            ROCK_INST_OFFSET,
+            bytemuck::cast_slice(&rock_inst),
+        );
+        self.rock_n = (rock_near, rock_inst.len() as u32);
         let mut enc = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1904,10 +2040,19 @@ impl FloraRenderer {
                     &self.pipes.imp_shadow,
                 );
             }
+            rp.set_bind_group(3, &self.bg3, &[0]);
+            self.draw_rocks(&mut rp, &self.pipes.rock_shadow);
             if c == 1 {
                 rp.set_bind_group(3, &self.bg3, &[0]);
                 rp.set_pipeline(&self.pipes.terrain_shadow);
                 rp.draw(0..(self.terrain_n - 1) * (self.terrain_n - 1) * 6, 0..1);
+                rp.set_pipeline(&self.pipes.terrain_detail_shadow);
+                rp.draw(0..DETAIL_N * DETAIL_N * 6, 0..1);
+            }
+            if c == 0 && show.trees {
+                rp.set_bind_group(3, &self.bg3, &[0]);
+                rp.set_pipeline(&self.pipes.cover_shadow);
+                rp.draw(0..COVER_VERTS, 0..COVER_G * COVER_G);
             }
         }
         // ---- main
@@ -1975,6 +2120,13 @@ impl FloraRenderer {
             rp.set_bind_group(3, &self.bg3, &[0]);
             rp.set_pipeline(&self.pipes.terrain);
             rp.draw(0..(self.terrain_n - 1) * (self.terrain_n - 1) * 6, 0..1);
+            rp.set_pipeline(&self.pipes.terrain_detail);
+            rp.draw(0..DETAIL_N * DETAIL_N * 6, 0..1);
+            self.draw_rocks(&mut rp, &self.pipes.rock);
+            if show.trees {
+                rp.set_pipeline(&self.pipes.cover);
+                rp.draw(0..COVER_VERTS, 0..COVER_G * COVER_G);
+            }
             rp.set_pipeline(&self.pipes.sky);
             rp.draw(0..3, 0..1);
             // weather particles
@@ -2019,6 +2171,17 @@ impl FloraRenderer {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn draw_rocks(&self, rp: &mut wgpu::RenderPass<'_>, pipe: &wgpu::RenderPipeline) {
+        let (near, all) = self.rock_n;
+        rp.set_pipeline(pipe);
+        if near > 0 {
+            rp.draw(0..crate::rocks::HI_VERTS, 0..near);
+        }
+        if all > near {
+            rp.draw(0..crate::rocks::LO_VERTS, near..all);
+        }
+    }
+
     fn draw_trees(
         &self,
         rp: &mut wgpu::RenderPass<'_>,

@@ -1,0 +1,25 @@
+{
+  "id": "xtricky-snow",
+  "name": "Snow and board tricks (xtricky)",
+  "category": "physics",
+  "summary": "Deformable snowpack, spray plumes and trick kinds from the xtricky work.",
+  "status": "experimental",
+  "crate": "foreplay-physics",
+  "paths": [
+    "crates/foreplay-physics/src/xtricky_snow.rs"
+  ],
+  "entry": [
+    "SnowpackField",
+    "TrickKind"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "board-sports"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

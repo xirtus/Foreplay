@@ -10,6 +10,10 @@ pub mod avatar;
 pub mod camp_road;
 pub mod drift;
 pub mod math;
+#[cfg(feature = "neptune")]
+pub mod neptune_water;
+#[cfg(feature = "oxide")]
+pub mod oxide_body;
 pub mod surf;
 pub mod surface;
 pub mod testworld;
@@ -179,9 +183,6 @@ pub enum AvatarMode {
     Roll,
     /// Running along a wall beside you (Voyager); jump kicks off it.
     WallRun,
-    /// Hanging from a ledge by the hands: shimmy left/right, jump or push in
-    /// to pull up, crouch or pull away to drop.
-    Hang,
 }
 
 /// Skateboard pose for the renderer (`AvatarMode::Skate` / `Grind`, and the

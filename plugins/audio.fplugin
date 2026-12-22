@@ -1,0 +1,26 @@
+{
+  "id": "audio",
+  "name": "Audio",
+  "category": "audio",
+  "summary": "Spatial 3D audio, acoustic ray tracing, procedural synthesis (skate foley), physical MetaSound-style graphs, interactive music, codecs.",
+  "status": "shipping",
+  "crate": "foreplay-audio",
+  "paths": [
+    "crates/foreplay-audio"
+  ],
+  "entry": [
+    "AudioListener3D",
+    "SkateFoleySynth"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "audio"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "The showcase play mode has no audio output yet."
+}

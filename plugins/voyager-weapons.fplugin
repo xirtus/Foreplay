@@ -1,0 +1,36 @@
+{
+  "id": "voyager-weapons",
+  "name": "Voyager weapons and ballistics",
+  "category": "gameplay",
+  "summary": "The Voyager FPS weapon stack: archetypes, fire modes, optics with PiP scopes, attachments, projectile ballistics, hitbox history, tactical stance.",
+  "status": "shipping",
+  "crate": "foreplay-fps",
+  "paths": [
+    "crates/foreplay-fps/src/voyager_port.rs",
+    "crates/foreplay-fps/src/weapon.rs",
+    "crates/foreplay-fps/src/ballistics.rs",
+    "crates/foreplay-fps/src/attachments.rs",
+    "crates/foreplay-fps/src/feedback.rs"
+  ],
+  "entry": [
+    "VoyagerWeaponController",
+    "VoyagerBallisticSolver",
+    "VoyagerTacticalStance",
+    "PerspectiveRig"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "combat",
+    "first-person"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/ports/voyager-fps",
+    "templates/voyager-fps/README.md"
+  ],
+  "repo": "",
+  "notes": ""
+}

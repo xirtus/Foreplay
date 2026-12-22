@@ -1,0 +1,26 @@
+{
+  "id": "vfx",
+  "name": "Particles and VFX",
+  "category": "render",
+  "summary": "Continuum GPU particles (Niagara-style emitters), flux swarms.",
+  "status": "experimental",
+  "crate": "foreplay-render",
+  "paths": [
+    "crates/foreplay-render/src/continuum_vfx.rs",
+    "crates/foreplay-render/src/flux_swarm.rs"
+  ],
+  "entry": [
+    "ContinuumEmitterConfig"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "vfx"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

@@ -1,0 +1,35 @@
+{
+  "id": "wingsuit",
+  "name": "Wingsuit and parachute",
+  "category": "gameplay",
+  "summary": "Wingsuit flight on a real lift/drag polar (banked turns, dive-to-climb zooms, stalls, flare) and a ram-air parachute.",
+  "status": "shipping",
+  "crate": "foreplay-gameplay",
+  "paths": [
+    "crates/foreplay-gameplay/src/avatar/flight.rs",
+    "crates/foreplay-fps/src/wingsuit_aerial.rs"
+  ],
+  "entry": [
+    "Polar",
+    "AerodynamicPolar"
+  ],
+  "used_by": [
+    "crates/foreplay-showcase/src/play/game.rs"
+  ],
+  "controls": {
+    "G": "open wingsuit in the air; again for the parachute",
+    "Space (wingsuit)": "flare"
+  },
+  "depends": [
+    "avatar-locomotion"
+  ],
+  "tags": [
+    "sandbox",
+    "locomotion",
+    "flight"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

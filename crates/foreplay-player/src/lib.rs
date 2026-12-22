@@ -24,6 +24,7 @@ pub mod megawave_runtime;
 pub mod nanite_metropolis_runtime;
 pub mod oxide_mst;
 pub mod persona_runtime;
+pub mod ocean_rt;
 pub mod polyamour_runtime;
 pub mod portable_persona;
 pub mod road_neptune;

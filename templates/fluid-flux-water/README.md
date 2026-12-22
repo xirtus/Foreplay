@@ -1,6 +1,8 @@
 # Foreplay FluidFlux Water — Clean-Room Shallow-Water, Coastline & Underwater Meniscus Template (`Tier 0` Scaffold)
 
-A clean-room, **`MPL-2.0`** FluidFlux-class water simulation and rendering template powered by **`foreplay-render::water`**, synthesizing staggered-flux shallow-water domains, continuous source/sink and spline-directed river emitters, dynamic obstacle deflection, coarse-to-fine nested domain borders, Jerlov Beer-Lambert optics, half-submerged camera waterline meniscus + chromatic caustics (`UNIVERSAL_WATER_WGSL`), and multi-probe rigid-body buoyancy.
+> **Instant AAA Upgrade (`neptune v0.2.0`):** For 1-line plug-and-play AAA water, two-way waterfalls, infinite hexagonal CDLOD oceans, 42°/52° mist rainbows, 3D APIC/FLIP + SSFR, and 64-byte spatial audio telemetry, see [`templates/neptune-aaa-starter/`](../neptune-aaa-starter/README.md) (`foreplay_render::NeptunePlugin`).
+
+A clean-room, **`MPL-2.0`** FluidFlux-class water simulation and rendering template powered by **`foreplay-render::water`** (backed by [`neptune v0.2.0`](https://github.com/xirtus/neptune)), synthesizing staggered-flux shallow-water domains, continuous source/sink and spline-directed river emitters, dynamic obstacle deflection, coarse-to-fine nested domain borders, Jerlov Beer-Lambert optics, half-submerged camera waterline meniscus + chromatic caustics (`UNIVERSAL_WATER_WGSL`), and multi-probe rigid-body buoyancy.
 
 > **Zero Binary Asset Duplication:** This Tier 0 scaffold contains pure JSON/Markdown tuning and configuration schemas only — zero `.uasset`, `.umap`, or proprietary textures/meshes from `Fluid Flux-196c70cd` are copied into git. See the full [FluidFlux Stage A+C Audit](../../docs/ports/fluid-flux/01_feature_audit.md).
 

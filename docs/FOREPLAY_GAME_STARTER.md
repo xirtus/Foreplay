@@ -10,9 +10,22 @@ tuning in Foreplay IR. The runnable starters and gameplay references below
 give a new project a tested starting point and show where integration is
 still required for the all-in-one Fernbank sandbox.
 
-## Create an editable starter
+## Make a playable game (start here)
 
-From the Foreplay checkout, use an unused directory with an existing parent.
+```sh
+cargo run -p foreplay-kit --bin fpkit -- new "My Game"
+cd games/my-game && cargo run --release
+```
+
+This gives a game on Fernbank Island with every system tagged `sandbox`
+switched on (movement, swimming, surf, wingsuit, jetpack, skate, cars, combat,
+first person, town life, Neptune water, Oxide survival, Flora, Genny, Continuum,
+RockForge, terrain) and an `AGENTS.md` that lists them. See
+[MAKING_A_GAME.md](MAKING_A_GAME.md) and [PLUGINS.md](PLUGINS.md).
+
+## Create an editable scene starter
+
+For an editor-first scene rather than a whole game, from the Foreplay checkout, use an unused directory with an existing parent.
 
 ```sh
 cargo run --locked -p foreplay-harness -- template list
@@ -120,8 +133,8 @@ current as each live gate passes.
 
 Use the engine hub for plugin ownership, consumer revisions, and verification
 from a playable project. Keep water implementation claims on the water issue.
-When preparing a capability for the full sandbox, coordinate its manifest
-and editor integration with the existing `fpkit` work in PR #5.
+When preparing a capability for the full sandbox, add its `plugins/<id>.fplugin`
+(tag `sandbox`) and run `fpkit scan --write`.
 [Engine hub](https://github.com/xirtus/Foreplay/issues/6) ·
 [Water coordination](https://github.com/xirtus/Foreplay/issues/3) ·
-[Plugin catalog and sandbox project](https://github.com/xirtus/Foreplay/pull/5)
+[Plugin catalog](PLUGINS.md)

@@ -1,0 +1,26 @@
+{
+  "id": "ai",
+  "name": "AI: GOAP, HTN, utility, crowds",
+  "category": "ai",
+  "summary": "GOAP and HTN planners, utility AI, state trees with smart objects, perception, crowds, flocks, companions, encounter director, Athena influence maps.",
+  "status": "shipping",
+  "crate": "foreplay-ai",
+  "paths": [
+    "crates/foreplay-ai"
+  ],
+  "entry": [
+    "GoapWorldState",
+    "InfluenceMap2D"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "ai"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

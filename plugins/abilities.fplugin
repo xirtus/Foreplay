@@ -1,0 +1,27 @@
+{
+  "id": "abilities",
+  "name": "Abilities and attributes",
+  "category": "gameplay",
+  "summary": "Gameplay tags, attribute sets, abilities, cyberware, duels and 3D fighter moves (a GAS-style system without the bloat).",
+  "status": "shipping",
+  "crate": "foreplay-abilities",
+  "paths": [
+    "crates/foreplay-abilities"
+  ],
+  "entry": [
+    "GameplayTagContainer",
+    "AttributeSet"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "rpg",
+    "combat"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}
