@@ -1,0 +1,14 @@
+[package]
+name = "foreplay-hometown"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Whole buildings as data: rooms, walls, furniture and the real layers behind them (studs, wires, insulation, drywall, joists, roof layers), edited by clicking and broken by load, shaking, impact and fire"
+
+[dependencies]
+bevy_math = { workspace = true }
+serde = { workspace = true }
+
+[lints]
+workspace = true
