@@ -38,3 +38,14 @@ If the x17 is not back after 20 minutes it needs a power-button press.
   NVK reports no adapter and the summary says so; ANV and lavapipe still run.
 - Ubuntu 24.04 builds of the libraries run on the live system's glibc (needs 2.39 or newer;
   Void is newer). The probe binary itself needs only libc/libm/libgcc_s.
+
+## Artix variant (the stick has no plain Void live)
+Artix live uses mkinitcpio, so the dracut hook never runs. `inject-artix/` (packed as
+`x17vk-inject-artix.tar.gz`) adds a udev rule to the initramfs: when the Ventoy partition
+appears it starts `x17vk-plant`, which waits for the live root at `/new_root` and writes
+`/etc/local.d/x17vk.start` into the live RAM overlay (the same local.d route Codex's oracle
+ISOs use on this x17). That hook removes SDDM from the run, mounts the stick (by label, or
+via Ventoy's device-mapper node) and runs `x17vk/autorun.sh`. Use `ventoy.json.x17vk-artix`
+(preset for `artix-plasma-runit-20250407-x86_64.iso`) in place of `ventoy.json.x17vk`.
+Guess, named: the Artix initramfs runs udev (it needs it to find the live label) and
+`/new_root` is its mount point, as in mkinitcpio.
