@@ -1440,7 +1440,7 @@ struct ClipPoly {
     material_id: u32,
 }
 
-fn eval_voronoi_fracture(
+pub(crate) fn eval_voronoi_fracture(
     src: &GeoDetail,
     custom_sites: Option<&GeoDetail>,
     cell_count: usize,
