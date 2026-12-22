@@ -6,6 +6,11 @@
 //! picks their detail on the graphics card; the light is the still renderer's, spread over time:
 //! the sun's shadow map is kept until something moves, a ring of 16 sky depth maps gets one new
 //! direction a frame, and frames are blended into one another as the camera moves.
+//!
+//! Give the pieces as [`LiveFloor::set_floor`] (what lies still) and [`LiveFloor::set_loose`]
+//! (what is held, falls or stands clear of the ground), and the floor remembers its own sky light:
+//! baked when it changes, only around the change if you say where, and read back with no depth
+//! map for it. The sky depth maps then draw the loose pieces alone.
 use crate::pieces::{DEPTH, Frame, M4, RANGE, SkyDir, clear_depth, frame, mul, ortho, sky_dir};
 use crate::render::{Failure, Shot};
 use crate::shapes::{Kind, Mesh};
@@ -21,6 +26,13 @@ const SKY_MAP: u32 = 1024;
 const SKIES: u32 = 16;
 /// Most frames blended while the camera stands still.
 const BLEND: f32 = 96.0;
+/// The maps from above, and the cells of the light memory: a side, and bytes in each (3 heights
+/// of 16 directions).
+const ABOVE_MAP: u32 = 2048;
+const CELLS: u32 = 512;
+const CELL_BYTES: u64 = 48;
+/// How far off a thing still shades (m); REACH in light_memory.wgsl.
+const REACH: f32 = 0.45;
 const SUN_VIEW: u32 = 1;
 const SKY_VIEW: u32 = 2;
 const LIT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -39,6 +51,29 @@ struct Live {
     sky: [SkyDir; SKIES as usize],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct MemoryPlace {
+    clip: M4,
+    map: [f32; 4],
+    place: [f32; 4],
+}
+
+/// The floor's memory of its sky light (shaders/light_memory.wgsl).
+#[derive(Debug)]
+struct Memory {
+    remember: wgpu::ComputePipeline,
+    cells: wgpu::Buffer,
+    place: wgpu::Buffer,
+    top: wgpu::TextureView,
+    ground: wgpu::TextureView,
+    bake: wgpu::BindGroup,
+    read: wgpu::BindGroup,
+    /// In use, and the cells to bake before the next frame: first (x, y), then how many.
+    on: bool,
+    due: Option<[u32; 4]>,
+}
+
 /// Textures of one picture size.
 #[derive(Debug)]
 struct Screen {
@@ -55,6 +90,11 @@ struct Screen {
 #[derive(Debug)]
 pub struct LiveFloor {
     scatter: ScatterRenderer,
+    /// Draws part of the pieces into light maps: the floor from above, or the loose ones.
+    aside: ScatterRenderer,
+    memory: Memory,
+    lying: Vec<Piece>,
+    loose: Vec<Piece>,
     ground: u32,
     mid: [f32; 3],
     half: f32,
@@ -193,19 +233,23 @@ impl LiveFloor {
                 count: None,
             }],
         });
-        let scatter = ScatterRenderer::with_options(
-            dev,
-            &protos,
-            &format!("{}\n{MATERIAL}", crate::PIECE_LOOK_WGSL),
-            &ScatterOptions {
-                output: ScatterOutput::GBuffer(&GBUFFER),
-                depth_format: DEPTH,
-                depth_view_format: DEPTH,
-                depth_views: 2,
-                extra_layout: Some(&eye_layout),
-            },
-        )
-        .map_err(|e| Failure(e.to_string()))?;
+        let material = format!("{}\n{MATERIAL}", crate::PIECE_LOOK_WGSL);
+        let scatter = || {
+            ScatterRenderer::with_options(
+                dev,
+                &protos,
+                &material,
+                &ScatterOptions {
+                    output: ScatterOutput::GBuffer(&GBUFFER),
+                    depth_format: DEPTH,
+                    depth_view_format: DEPTH,
+                    depth_views: 2,
+                    extra_layout: Some(&eye_layout),
+                },
+            )
+            .map_err(|e| Failure(e.to_string()))
+        };
+        let (scatter, aside) = (scatter()?, scatter()?);
 
         let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("live soil"),
@@ -214,6 +258,7 @@ impl LiveFloor {
                     foreplay_wetness::WET_LOOK_WGSL,
                     crate::PIECE_LOOK_WGSL,
                     crate::PIECE_LIGHT_WGSL,
+                    crate::LIGHT_MEMORY_WGSL,
                     crate::LIVE_WGSL,
                 ]
                 .join("\n")
@@ -273,6 +318,43 @@ impl LiveFloor {
                 })
             })
             .collect();
+        let above = |label| {
+            texture(dev, label, (ABOVE_MAP, ABOVE_MAP, 1), DEPTH, att)
+                .create_view(&Default::default())
+        };
+        let (top, bare) = (above("floor from above"), above("ground from above"));
+        let place = uniform("light memory place", size_of::<MemoryPlace>());
+        let cells = dev.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("light memory"),
+            size: u64::from(CELLS * CELLS) * CELL_BYTES,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let remember = compute("remember");
+        let memory_group = |pipe: &wgpu::ComputePipeline| {
+            group(
+                dev,
+                &pipe.get_bind_group_layout(3),
+                &[
+                    (0, place.as_entire_binding()),
+                    (1, cells.as_entire_binding()),
+                    (2, wgpu::BindingResource::TextureView(&top)),
+                    (3, wgpu::BindingResource::TextureView(&bare)),
+                ],
+            )
+        };
+        let (bake, read) = (memory_group(&remember), memory_group(&lit));
+        let memory = Memory {
+            remember,
+            cells,
+            place,
+            top,
+            ground: bare,
+            bake,
+            read,
+            on: false,
+            due: None,
+        };
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
         for q in &floor.ground.v {
             for a in 0..3 {
@@ -282,6 +364,10 @@ impl LiveFloor {
         }
         let mut live = LiveFloor {
             scatter,
+            aside,
+            memory,
+            lying: Vec::new(),
+            loose: Vec::new(),
             ground,
             mid: std::array::from_fn(|a| (lo[a] + hi[a]) * 0.5),
             half: (hi[0] - lo[0]).max(hi[2] - lo[2]) * 0.5 * 1.12,
@@ -305,23 +391,159 @@ impl LiveFloor {
     }
 
     /// Replace the pieces (something was dug, dropped or pulled apart); the ground mesh stays.
+    /// Every piece goes into the sky depth maps, and the light memory is not used.
     pub fn set_pieces(&mut self, dev: &wgpu::Device, pieces: &[Piece]) -> Result<(), Failure> {
-        let mut all: Vec<ScatterInstance> = Vec::with_capacity(pieces.len() + 1);
-        all.push(ScatterInstance {
-            m: [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-            ],
-            proto: self.ground,
-            ..Default::default()
-        });
-        all.extend_from_slice(bytemuck::cast_slice(pieces));
-        self.scatter
-            .set_instances(dev, &all)
-            .map_err(|e| Failure(e.to_string()))?;
+        self.memory.on = false;
         self.stale = true;
+        let all = self.instances(true, &[pieces]);
+        set(&mut self.scatter, dev, &all)
+    }
+
+    /// The pieces that lie still. Their sky light is baked before the next frame: all of it, or
+    /// only `around` a change at (x, z) of radius r, when nothing further off moved.
+    pub fn set_floor(
+        &mut self,
+        dev: &wgpu::Device,
+        pieces: &[Piece],
+        around: Option<(f32, f32, f32)>,
+    ) -> Result<(), Failure> {
+        let all = [0, 0, CELLS, CELLS];
+        let part = match around {
+            Some(a) if self.memory.on => self.cells_near(a),
+            _ => all,
+        };
+        self.memory.due = Some(match self.memory.due {
+            None => part,
+            // two changes in one frame: the box around both
+            Some(d) => {
+                let (x, y) = (d[0].min(part[0]), d[1].min(part[1]));
+                let (r, b) = (
+                    (d[0] + d[2]).max(part[0] + part[2]),
+                    (d[1] + d[3]).max(part[1] + part[3]),
+                );
+                [x, y, r - x, b - y]
+            }
+        });
+        self.lying = pieces.to_vec();
+        self.show(dev)
+    }
+
+    /// The pieces that are held, fall, or stand clear of the ground: they shade through the sky
+    /// depth maps, the only pieces drawn there.
+    pub fn set_loose(&mut self, dev: &wgpu::Device, pieces: &[Piece]) -> Result<(), Failure> {
+        self.loose = pieces.to_vec();
+        if !self.memory.on && self.memory.due.is_none() {
+            self.memory.due = Some([0, 0, CELLS, CELLS]);
+        }
+        self.show(dev)
+    }
+
+    fn show(&mut self, dev: &wgpu::Device) -> Result<(), Failure> {
+        self.memory.on = true;
+        self.stale = true;
+        let loose = self.instances(false, &[&self.loose]);
+        set(&mut self.aside, dev, &loose)?;
+        let all = self.instances(true, &[&self.lying, &self.loose]);
+        set(&mut self.scatter, dev, &all)
+    }
+
+    fn instances(&self, ground: bool, pieces: &[&[Piece]]) -> Vec<ScatterInstance> {
+        let mut all = Vec::with_capacity(pieces.iter().map(|p| p.len()).sum::<usize>() + 1);
+        if ground {
+            all.push(ScatterInstance {
+                m: [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ],
+                proto: self.ground,
+                ..Default::default()
+            });
+        }
+        for p in pieces {
+            all.extend_from_slice(bytemuck::cast_slice(p));
+        }
+        all
+    }
+
+    /// Cells whose memory a change at (x, z) of radius r can touch: first (x, y), how many.
+    fn cells_near(&self, (x, z, r): (f32, f32, f32)) -> [u32; 4] {
+        let cell = 2.0 * self.half / CELLS as f32;
+        let far = r + REACH;
+        // the map from above runs against world x and z (`ortho` looking down)
+        let span = |c: f32| {
+            let first = ((self.half + c - far) / cell - 1.0)
+                .floor()
+                .clamp(0.0, CELLS as f32);
+            let end = ((self.half + c + far) / cell + 1.0)
+                .ceil()
+                .clamp(0.0, CELLS as f32);
+            (first as u32, (end - first) as u32)
+        };
+        let (a, w) = span(self.mid[0] - x);
+        let (b, h) = span(self.mid[2] - z);
+        [a, b, w, h]
+    }
+
+    /// Bake what is due: the floor and the bare ground seen from above, then the cells.
+    fn remember(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), Failure> {
+        let part = self.memory.due.take();
+        let clip = ortho(self.mid, [0.0, 1.0, 0.0], self.half, (0.0, 0.0));
+        let at = part.unwrap_or_default();
+        let place = MemoryPlace {
+            clip,
+            map: [
+                ABOVE_MAP as f32,
+                2.0 * self.half / ABOVE_MAP as f32,
+                CELLS as f32,
+                RANGE,
+            ],
+            place: [
+                self.mid[1] + RANGE * 0.5,
+                f32::from(u8::from(self.memory.on)),
+                at[0] as f32,
+                at[1] as f32,
+            ],
+        };
+        queue.write_buffer(&self.memory.place, 0, bytemuck::bytes_of(&place));
+        if !self.memory.on || part.is_none() {
+            return Ok(());
+        }
+        // detail by the size on the map, wherever the eye is
+        let from = ScatterCamera {
+            view_proj: clip,
+            position: [self.mid[0], self.mid[1] + RANGE * 0.5, self.mid[2]],
+            proj_scale: ABOVE_MAP as f32 / (2.0 * self.half) * RANGE * 0.5,
+        };
+        for bare in [true, false] {
+            let lying: &[Piece] = if bare { &[] } else { &self.lying };
+            let seen = self.instances(true, &[lying]);
+            set(&mut self.aside, dev, &seen)?;
+            let map = if bare {
+                &self.memory.ground
+            } else {
+                &self.memory.top
+            };
+            let mut enc = dev.create_command_encoder(&Default::default());
+            light_map(&self.aside, queue, &mut enc, SKY_VIEW, &from, 1.0, map);
+            queue.submit([enc.finish()]);
+        }
+        let loose = self.instances(false, &[&self.loose]);
+        set(&mut self.aside, dev, &loose)?;
+        let mut enc = dev.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.memory.remember);
+            pass.set_bind_group(3, &self.memory.bake, &[]);
+            pass.dispatch_workgroups(at[2].div_ceil(8), at[3].div_ceil(8), 1);
+        }
+        queue.submit([enc.finish()]);
         Ok(())
+    }
+
+    /// The baked cells, for tools and tests: 3 heights of 16 bytes each, row by row.
+    pub fn memory(&self) -> &wgpu::Buffer {
+        &self.memory.cells
     }
 
     fn screen(&self, dev: &wgpu::Device, size: (u32, u32)) -> Screen {
@@ -380,6 +602,9 @@ impl LiveFloor {
 
     /// Draw one frame of `shot` (its `samples` are ignored) and submit it. The picture is
     /// RGBA8, already toned for a screen.
+    ///
+    /// # Panics
+    /// If Tessera scatter refuses pieces it took before.
     pub fn draw(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, shot: &Shot) -> &wgpu::Texture {
         let size = (shot.width.max(1), shot.height.max(1));
         if self.screen.as_ref().is_none_or(|s| s.size != size) {
@@ -415,6 +640,10 @@ impl LiveFloor {
             proj_scale: size.1 as f32 / (2.0 * (shot.fov.to_radians() * 0.5).tan()),
         };
 
+        if self.stale {
+            self.remember(dev, queue)
+                .expect("pieces already taken once");
+        }
         // light maps: the sun's when something changed, one new sky direction a frame
         let fresh = self.stale || self.count == 0;
         for i in if fresh {
@@ -436,7 +665,12 @@ impl LiveFloor {
                 view_proj: clip,
                 ..eye
             };
-            self.light_map(
+            light_map(
+                if self.memory.on {
+                    &self.aside
+                } else {
+                    &self.scatter
+                },
                 queue,
                 &mut enc,
                 SKY_VIEW,
@@ -452,7 +686,15 @@ impl LiveFloor {
                 view_proj: f.sun_clip,
                 ..eye
             };
-            self.light_map(queue, &mut enc, SUN_VIEW, &from, 0.5, &self.sun_map);
+            light_map(
+                &self.scatter,
+                queue,
+                &mut enc,
+                SUN_VIEW,
+                &from,
+                0.5,
+                &self.sun_map,
+            );
         }
 
         let live = Live {
@@ -501,6 +743,7 @@ impl LiveFloor {
             pass.set_bind_group(0, &self.groups[0], &[]);
             pass.set_bind_group(1, &live, &[]);
             pass.set_bind_group(2, &screen.lit, &[]);
+            pass.set_bind_group(3, &self.memory.read, &[]);
             pass.dispatch_workgroups(x, y, 1);
             pass.set_pipeline(&self.resolve);
             pass.set_bind_group(0, &self.groups[1], &[]);
@@ -515,25 +758,6 @@ impl LiveFloor {
         &screen.picture
     }
 
-    fn light_map(
-        &self,
-        queue: &wgpu::Queue,
-        enc: &mut wgpu::CommandEncoder,
-        view: u32,
-        from: &ScatterCamera,
-        coarser: f32,
-        map: &wgpu::TextureView,
-    ) {
-        self.scatter
-            .encode_cull_view(queue, enc, view, from, coarser);
-        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("soil light map"),
-            depth_stencil_attachment: Some(clear_depth(map)),
-            ..Default::default()
-        });
-        self.scatter.draw_depth(&mut pass, view);
-    }
-
     /// Pieces and triangles drawn last frame: seen, in the sun's map, in one sky map. Waits
     /// for the graphics card; for tools.
     pub fn drawn(
@@ -544,7 +768,12 @@ impl LiveFloor {
     ) -> [(u64, u64); 3] {
         [0, SUN_VIEW, SKY_VIEW].map(|view| {
             let mut sum = (0, 0);
-            let counts = self.scatter.read_view_lod_counts(dev, queue, view);
+            let from = if view == SKY_VIEW && self.memory.on {
+                &self.aside
+            } else {
+                &self.scatter
+            };
+            let counts = from.read_view_lod_counts(dev, queue, view);
             for (p, lods) in shapes.all.iter().zip(&counts) {
                 for (m, &n) in p.lods.iter().zip(lods) {
                     sum.0 += u64::from(n);
@@ -554,6 +783,33 @@ impl LiveFloor {
             sum
         })
     }
+}
+
+fn set(
+    to: &mut ScatterRenderer,
+    dev: &wgpu::Device,
+    pieces: &[ScatterInstance],
+) -> Result<(), Failure> {
+    to.set_instances(dev, pieces)
+        .map_err(|e| Failure(e.to_string()))
+}
+
+fn light_map(
+    scatter: &ScatterRenderer,
+    queue: &wgpu::Queue,
+    enc: &mut wgpu::CommandEncoder,
+    view: u32,
+    from: &ScatterCamera,
+    coarser: f32,
+    map: &wgpu::TextureView,
+) {
+    scatter.encode_cull_view(queue, enc, view, from, coarser);
+    let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("soil light map"),
+        depth_stencil_attachment: Some(clear_depth(map)),
+        ..Default::default()
+    });
+    scatter.draw_depth(&mut pass, view);
 }
 
 fn halton(mut i: u32, base: u32) -> f32 {

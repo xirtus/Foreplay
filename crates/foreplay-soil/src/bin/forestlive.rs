@@ -9,7 +9,8 @@
 //! to lift a handful of mulch, let go to drop it; Space moves the sun; Esc lets go of the mouse.
 //!
 //! `--frames N` runs without a window and prints times: `[--size WxH] [--shots DIR] [--still]
-//! [--half M]`.
+//! [--half M] [--sky-maps]`; the last draws every piece into the sky depth maps instead of letting
+//! the floor remember its sky light, to compare.
 use foreplay_soil::live::LiveFloor;
 use foreplay_soil::render::{Shot, read_back};
 use foreplay_soil::{Floor, Mulch, Piece, Shapes, Soil, Window, scatter};
@@ -22,6 +23,7 @@ struct Options {
     half: f32,
     dir: Option<PathBuf>,
     still: bool,
+    sky_maps: bool,
 }
 
 fn options() -> Options {
@@ -31,6 +33,7 @@ fn options() -> Options {
         half: 1.1,
         dir: None,
         still: false,
+        sky_maps: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -45,9 +48,10 @@ fn options() -> Options {
             "--half" => o.half = val().parse().expect("metres"),
             "--shots" => o.dir = Some(PathBuf::from(val())),
             "--still" => o.still = true,
+            "--sky-maps" => o.sky_maps = true,
             _ => {
                 eprintln!(
-                    "forestlive [--size WxH] [--frames N] [--shots DIR] [--still] [--half M]"
+                    "forestlive [--size WxH] [--frames N] [--shots DIR] [--still] [--half M] [--sky-maps]"
                 );
                 std::process::exit(2);
             }
@@ -87,10 +91,9 @@ impl Scene {
         }
     }
 
-    /// Everything to draw, with `more` in the hand or dropped.
-    fn pieces(&self, more: &[Piece]) -> Vec<Piece> {
-        let mut all = self.floor.pieces.clone();
-        all.extend(self.mulch.pieces(&self.shapes));
+    /// What does not lie flat on the ground: the mulch, with `more` in the hand or dropped.
+    fn loose(&self, more: &[Piece]) -> Vec<Piece> {
+        let mut all = self.mulch.pieces(&self.shapes);
         all.extend_from_slice(more);
         all
     }
@@ -142,10 +145,16 @@ fn main() {
 
 /// A slow walk without a window.
 fn walk(o: &Options, s: &Scene, frames: u32) {
-    let pieces = s.pieces(&[]);
+    let loose = s.loose(&[]);
+    let pieces = [&s.floor.pieces[..], &loose].concat();
     let (adapter, dev, queue) = device(&wgpu::Instance::default(), None, pieces.len());
     let mut live = LiveFloor::new(&dev, &s.floor, &s.shapes).expect("live floor");
-    live.set_pieces(&dev, &pieces).expect("pieces");
+    if o.sky_maps {
+        live.set_pieces(&dev, &pieces).expect("pieces");
+    } else {
+        live.set_floor(&dev, &s.floor.pieces, None).expect("floor");
+        live.set_loose(&dev, &loose).expect("mulch");
+    }
     let (x, z) = s.at;
     let y = s.soil.height(x, z);
     println!("{}: {} pieces", adapter.get_info().name, pieces.len());
@@ -290,8 +299,9 @@ mod window {
             );
             let instance = wgpu::Instance::default();
             let surface = instance.create_surface(window.clone()).expect("surface");
-            let pieces = self.scene.pieces(&[]);
-            let (adapter, dev, queue) = device(&instance, Some(&surface), pieces.len() * 2);
+            let loose = self.scene.loose(&[]);
+            let count = self.scene.floor.pieces.len() + loose.len();
+            let (adapter, dev, queue) = device(&instance, Some(&surface), count * 2);
             let s = window.inner_size();
             let mut config = surface
                 .get_default_config(&adapter, s.width.max(1), s.height.max(1))
@@ -328,7 +338,9 @@ mod window {
             });
             let mut live =
                 LiveFloor::new(&dev, &self.scene.floor, &self.scene.shapes).expect("live floor");
-            live.set_pieces(&dev, &pieces).expect("pieces");
+            live.set_floor(&dev, &self.scene.floor.pieces, None)
+                .expect("floor");
+            live.set_loose(&dev, &loose).expect("mulch");
             Card {
                 window,
                 surface,
@@ -388,9 +400,9 @@ mod window {
             if let Some((h, x, z)) = &self.hand {
                 more.extend(h.raised(*x, *z, 0.14));
             }
-            let all = self.scene.pieces(&more);
+            let loose = self.scene.loose(&more);
             if let Some(c) = &mut self.card {
-                c.live.set_pieces(&c.dev, &all).expect("pieces");
+                c.live.set_loose(&c.dev, &loose).expect("pieces");
             }
         }
 
