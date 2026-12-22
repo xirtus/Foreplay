@@ -2,15 +2,17 @@
 //! Walks a camera through the demo forest and writes pictures plus a report.
 //!
 //! `scatter_demo [--instances N] [--size WxH] [--frames F] [--at T] [--view picture|detail|objects]
-//!               [--samples S] [--out DIR]`
+//!               [--samples S] [--visit STEPS] [--look EYE,TARGET] [--out DIR]`
 //!
 //! `--frames 1` renders one picture at `--at` (0 = close to the moss, 1 = the whole clearing);
 //! more frames fly from 0 to 1. The report holds the GPU's choices, checked against the CPU.
+//! `--visit` 1 to 7 leaves boot prints; 8 also digs a hole. `--look` puts the camera at six
+//! numbers, x,y,z,x,y,z, with heights above the ground.
 
 use std::path::PathBuf;
 use std::time::Instant;
 
-use foreplay_tessera_scatter::{camera, demo_scene, select_cpu, ScatterCamera, ScatterLight, ScatterRenderer, SunShadow};
+use foreplay_tessera_scatter::{camera, demo_scene, select_cpu_on_ground, ScatterCamera, ScatterLight, ScatterRenderer, SunShadow};
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -27,11 +29,13 @@ struct Args {
     at: f32,
     view: u32,
     samples: u32,
+    visit: usize,
+    look: Option<[f32; 6]>,
     out: PathBuf,
 }
 
 fn args() -> Res<Args> {
-    let mut a = Args { instances: 1_000_000, size: (1280, 720), frames: 1, at: 1.0, view: 0, samples: 2, out: "scatter-demo".into() };
+    let mut a = Args { instances: 1_000_000, size: (1280, 720), frames: 1, at: 1.0, view: 0, samples: 2, visit: 0, look: None, out: "scatter-demo".into() };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let v = it.next().ok_or_else(|| format!("{k} needs a value"))?;
@@ -45,6 +49,11 @@ fn args() -> Res<Args> {
             "--at" => a.at = v.parse()?,
             "--view" => a.view = ["picture", "detail", "objects"].iter().position(|n| *n == v).ok_or("unknown --view")? as u32,
             "--samples" => a.samples = v.parse::<u32>()?.clamp(1, 4),
+            "--visit" => a.visit = v.parse()?,
+            "--look" => {
+                let n = v.split(',').map(str::parse).collect::<Result<Vec<f32>, _>>()?;
+                a.look = Some(n.try_into().map_err(|_| "--look needs six numbers")?);
+            }
             "--out" => a.out = v.into(),
             _ => return Err(format!("unknown option {k}").into()),
         }
@@ -133,6 +142,10 @@ fn main() -> Res<()> {
     let material = format!("const VIEW: u32 = {}u;\n{}\n{MATERIAL}", a.view, foreplay_quarry::ROCK_LOOK_WGSL);
     let mut sc = ScatterRenderer::with_sun_shadows(&device, &protos, &material, HDR, DEPTH, 4096)?;
     sc.set_instances(&device, insts)?;
+    let (mut map, how) = (demo_scene::clearing_map(), demo_scene::responses());
+    sc.set_ground(&device, &queue, &map, &how)?;
+    demo_scene::visit(&mut map, a.visit, if a.visit > 7 { 1.0 } else { 0.0 });
+    println!("sent {} of {} bytes of ground", sc.update_ground(&queue, &map), std::mem::size_of_val(map.cells()));
     let light = ScatterLight {
         sun_dir: [-0.66, 0.72, -0.40],
         sun_color: [7.6, 6.1, 4.1],
@@ -236,7 +249,13 @@ fn main() -> Res<()> {
     let mut report = Vec::new();
     for f in 0..a.frames {
         let t = if a.frames == 1 { a.at } else { f as f32 / (a.frames - 1) as f32 };
-        let (cam, focus) = flight(t, w, h);
+        let (cam, focus) = match a.look {
+            Some([x, y, z, tx, ty, tz]) => {
+                let (eye, to) = ([x, demo_scene::terrain(x, z) + y, z], [tx, demo_scene::terrain(tx, tz) + ty, tz]);
+                (camera::look_at(eye, to, 0.72, w, h, 0.02, 60.0), (x - tx).hypot(z - tz).hypot(eye[1] - to[1]))
+            }
+            None => flight(t, w, h),
+        };
         let sun = SunShadow { center: [0.0, 0.2, -1.0], radius: 4.6, reach: 13.0, softness: 0.010 };
         let vp = sc.sun_matrix(&sun, light.sun_dir).ok_or("no shadow map")?;
         let mut u: Vec<f32> = invert(&cam.view_proj).concat();
@@ -310,7 +329,7 @@ fn main() -> Res<()> {
 
         let gpu = sc.read_lod_counts(&device, &queue);
         let mut cpu: Vec<Vec<u32>> = protos.iter().map(|p| vec![0; p.lods.len()]).collect();
-        for (i, l) in select_cpu(&protos, insts, &cam).iter().enumerate() {
+        for (i, l) in select_cpu_on_ground(&protos, insts, &cam, &map, &how).iter().enumerate() {
             if let Some(l) = l {
                 cpu[insts[i].proto as usize][*l as usize] += 1;
             }
