@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Tessera scatter: GPU cull + LOD pick (cs_cull) and instanced draw (vs_main / fs_main).
-// The caller's material function `scatter_material` is appended after this file.
+// The caller's material function is appended after this file, then lit.wgsl or gbuffer.wgsl.
 
 struct Instance {
     r0: vec4f, r1: vec4f, r2: vec4f,   // rows of the 3x4 object-to-world matrix
@@ -93,7 +93,7 @@ struct VsOut {
     @location(3) aux: f32,
     @location(4) local_pos: vec3f,
     @location(5) @interpolate(flat) seed_proto: vec2u,
-    @location(6) a_sat: vec2f,
+    @location(6) a_sat_scale: vec3f,
 };
 
 @vertex
@@ -104,14 +104,25 @@ fn vs_main(v: VsIn, @builtin(instance_index) ii: u32) -> VsOut {
     let w = xform(inst, v.pos);
     o.world = w;
     o.clip = frame.view_proj * vec4f(w, 1.0);
-    let n = vec3f(dot(inst.r0.xyz, v.normal), dot(inst.r1.xyz, v.normal), dot(inst.r2.xyz, v.normal));
-    o.normal = normalize(n);
+    // inverse transpose; the columns stay at right angles, so divide by their squared lengths
+    let cx = vec3f(inst.r0.x, inst.r1.x, inst.r2.x);
+    let cy = vec3f(inst.r0.y, inst.r1.y, inst.r2.y);
+    let cz = vec3f(inst.r0.z, inst.r1.z, inst.r2.z);
+    o.normal = normalize(cx * (v.normal.x / dot(cx, cx)) + cy * (v.normal.y / dot(cy, cy))
+        + cz * (v.normal.z / dot(cz, cz)));
     o.uv = v.uv;
     o.aux = v.aux;
     o.local_pos = v.pos;
     o.seed_proto = vec2u(inst.seed, inst.proto);
-    o.a_sat = vec2f(inst.a, inst.sat);
+    o.a_sat_scale = vec3f(inst.a, inst.sat, length(cx));
     return o;
+}
+
+// Depth-only views (shadow maps): same selection lists, position only, no fragment stage.
+@vertex
+fn vs_depth(@location(0) pos: vec3f, @builtin(instance_index) ii: u32) -> @builtin(position) vec4f {
+    let inst = instances[visible[buckets[dp.bucket].segment + ii]];
+    return frame.view_proj * vec4f(xform(inst, pos), 1.0);
 }
 
 struct ScatterSurface {
@@ -119,6 +130,7 @@ struct ScatterSurface {
     aux: f32,
     a: f32,
     sat: f32,
+    scale: f32,                         // object to world scale (along object x)
     seed: u32,
     proto: u32,
     material: u32,
@@ -128,26 +140,19 @@ struct ScatterSurface {
     front_facing: bool,
 };
 
-@fragment
-fn fs_main(i: VsOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
-    let bk = buckets[dp.bucket];
-    let pr = protos[i.seed_proto.y];
+fn surface_of(i: VsOut, ff: bool) -> ScatterSurface {
     var s: ScatterSurface;
-    s.uv = i.uv; s.aux = i.aux; s.a = i.a_sat.x; s.sat = i.a_sat.y;
-    s.seed = i.seed_proto.x; s.proto = i.seed_proto.y; s.material = pr.material; s.lod = bk.lod;
+    s.uv = i.uv; s.aux = i.aux;
+    s.a = i.a_sat_scale.x; s.sat = i.a_sat_scale.y; s.scale = i.a_sat_scale.z;
+    s.seed = i.seed_proto.x; s.proto = i.seed_proto.y;
+    s.material = protos[i.seed_proto.y].material; s.lod = buckets[dp.bucket].lod;
     s.local_pos = i.local_pos; s.world_pos = i.world; s.front_facing = ff;
-    let m = scatter_material(s);           // rgb albedo (linear), a = ambient occlusion
-    var n = normalize(i.normal);
-    let two_sided = (pr.flags & 1u) != 0u;
-    if (two_sided && !ff) { n = -n; }
-    let l = normalize(frame.sun_dir.xyz);
-    let ndl = dot(n, l);
-    var direct = max(ndl, 0.0);
-    if (two_sided) {
-        // thin leaves and moss blades let light through from behind
-        direct = direct + frame.sun_color.w * max(-ndl, 0.0);
-    }
-    let hemi = mix(frame.ground_color.rgb, frame.sky_color.rgb, n.y * 0.5 + 0.5);
-    let rgb = m.rgb * (frame.sun_color.rgb * direct + hemi * m.a);
-    return vec4f(rgb, 1.0);
+    return s;
+}
+
+// Shading normal, turned to the viewer's side on the back of two-sided pieces.
+fn facing_normal(i: VsOut, ff: bool) -> vec3f {
+    let n = normalize(i.normal);
+    let two_sided = (protos[i.seed_proto.y].flags & 1u) != 0u;
+    return select(n, -n, two_sided && !ff);
 }

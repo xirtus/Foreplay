@@ -14,6 +14,8 @@
 //! * Shading of the surface is the caller's: a WGSL function
 //!   `fn scatter_material(s: ScatterSurface) -> vec4f` (rgb albedo in linear space, alpha =
 //!   ambient occlusion) appended to the shader. [`DEFAULT_MATERIAL_WGSL`] is a plain fallback.
+//! * [`ScatterRenderer::with_options`] adds depth-only views (shadow maps, each with its own
+//!   frustum and LOD bias), output into the caller's own G-buffer, and a caller bind group.
 //! * [`select_cpu`] is the exact CPU reference of the GPU selection, for tests and tools.
 //!
 //! Layouts are `repr(C)` and match the soil crate's renderer-neutral buffers: [`ScatterInstance`]
@@ -26,7 +28,7 @@ use bytemuck::{Pod, Zeroable};
 mod gpu;
 pub mod camera;
 pub mod demo_scene;
-pub use gpu::{ScatterRenderer, ScatterStats};
+pub use gpu::{ScatterOptions, ScatterOutput, ScatterRenderer, ScatterStats};
 
 /// One placed copy of a prototype. 64 bytes.
 #[repr(C)]
