@@ -42,18 +42,38 @@ pub enum ClassicalError {
     },
 }
 
-pub(crate) fn check_size(what: &'static str, value: f64, min: f64, max: f64) -> Result<(), ClassicalError> {
+pub(crate) fn check_size(
+    what: &'static str,
+    value: f64,
+    min: f64,
+    max: f64,
+) -> Result<(), ClassicalError> {
     if value.is_finite() && (min..=max).contains(&value) {
         Ok(())
     } else {
-        Err(ClassicalError::Size { what, value, min, max })
+        Err(ClassicalError::Size {
+            what,
+            value,
+            min,
+            max,
+        })
     }
 }
-pub(crate) fn check_count(what: &'static str, value: u32, min: u32, max: u32) -> Result<(), ClassicalError> {
+pub(crate) fn check_count(
+    what: &'static str,
+    value: u32,
+    min: u32,
+    max: u32,
+) -> Result<(), ClassicalError> {
     if (min..=max).contains(&value) {
         Ok(())
     } else {
-        Err(ClassicalError::Count { what, value, min, max })
+        Err(ClassicalError::Count {
+            what,
+            value,
+            min,
+            max,
+        })
     }
 }
 
@@ -87,7 +107,9 @@ pub fn skin(rows: &[Vec<DVec3>], wrap: bool) -> PieceMesh {
         for j in 0..quads {
             let k = (j + 1) % nc;
             let own = face[i * quads + j].normalize_or_zero();
-            let step = rows[i][j].distance(rows[i][k]).max(rows[i + 1][j].distance(rows[i + 1][k]));
+            let step = rows[i][j]
+                .distance(rows[i][k])
+                .max(rows[i + 1][j].distance(rows[i + 1][k]));
             if own == DVec3::ZERO {
                 along += step;
                 continue;
@@ -101,7 +123,14 @@ pub fn skin(rows: &[Vec<DVec3>], wrap: bool) -> PieceMesh {
             ]) {
                 let (mut n, mut sharp) = (DVec3::ZERO, false);
                 for fi in [r.wrapping_sub(1), r] {
-                    for fj in [if c == 0 && wrap { quads - 1 } else { c.wrapping_sub(1) }, c] {
+                    for fj in [
+                        if c == 0 && wrap {
+                            quads - 1
+                        } else {
+                            c.wrapping_sub(1)
+                        },
+                        c,
+                    ] {
                         if fi < nr - 1 && fj < quads {
                             let f = face[fi * quads + fj];
                             let g = f.normalize_or_zero();
@@ -114,7 +143,15 @@ pub fn skin(rows: &[Vec<DVec3>], wrap: bool) -> PieceMesh {
                     }
                 }
                 let n = n.normalize_or(own);
-                let key = (r, c + if c == 0 && j + 1 == quads && wrap { nc } else { 0 }, (n * 200.0).round().to_array().map(|v| v as i16));
+                let key = (
+                    r,
+                    c + if c == 0 && j + 1 == quads && wrap {
+                        nc
+                    } else {
+                        0
+                    },
+                    (n * 200.0).round().to_array().map(|v| v as i16),
+                );
                 *slot = *made.entry(key).or_insert_with(|| {
                     m.vertices.push(PieceVertex {
                         pos: rows[r][c].as_vec3().to_array(),
@@ -127,7 +164,11 @@ pub fn skin(rows: &[Vec<DVec3>], wrap: bool) -> PieceMesh {
             }
             let p = ids.map(|v| DVec3::from(m.vertices[v as usize].pos.map(f64::from)));
             for t in [[0, 1, 2], [0, 2, 3]] {
-                if (p[t[1]] - p[t[0]]).cross(p[t[2]] - p[t[0]]).length_squared() > 1e-18 {
+                if (p[t[1]] - p[t[0]])
+                    .cross(p[t[2]] - p[t[0]])
+                    .length_squared()
+                    > 1e-18
+                {
                     m.indices.extend(t.map(|q| ids[q]));
                 }
             }
@@ -151,13 +192,20 @@ pub fn lid(ring: &[DVec3], n: DVec3) -> PieceMesh {
     let x = n.any_orthonormal_vector();
     let y = n.cross(x);
     let mut flat: Vec<DVec2> = ring.iter().map(|p| v2(p.dot(x), p.dot(y))).collect();
-    let twice: f64 = (0..flat.len()).map(|i| flat[i].perp_dot(flat[(i + 1) % flat.len()])).sum();
+    let twice: f64 = (0..flat.len())
+        .map(|i| flat[i].perp_dot(flat[(i + 1) % flat.len()]))
+        .sum();
     if twice < 0.0 {
         flat.reverse();
         ring.reverse();
     }
     for (p, q) in ring.iter().zip(&flat) {
-        m.vertices.push(PieceVertex { pos: p.as_vec3().to_array(), normal: n.as_vec3().to_array(), uv: q.as_vec2().to_array(), edge: 0.4 });
+        m.vertices.push(PieceVertex {
+            pos: p.as_vec3().to_array(),
+            normal: n.as_vec3().to_array(),
+            uv: q.as_vec2().to_array(),
+            edge: 0.4,
+        });
     }
     m.indices = triangulate_region(&[flat]).into_iter().flatten().collect();
     m
@@ -168,14 +216,20 @@ pub(crate) fn fan_lid(ring: &[DVec3], n: DVec3) -> PieceMesh {
     let mid = ring.iter().fold(DVec3::ZERO, |s, p| s + *p) / ring.len().max(1) as f64;
     let mut m = PieceMesh::default();
     for p in ring.iter().chain([&mid]) {
-        m.vertices.push(PieceVertex { pos: p.as_vec3().to_array(), normal: n.as_vec3().to_array(), uv: [p.x as f32, p.z as f32], edge: 0.2 });
+        m.vertices.push(PieceVertex {
+            pos: p.as_vec3().to_array(),
+            normal: n.as_vec3().to_array(),
+            uv: [p.x as f32, p.z as f32],
+            edge: 0.2,
+        });
     }
     let k = ring.len() as u32;
     for i in 0..k {
         let j = (i + 1) % k;
         if ring[i as usize].distance_squared(ring[j as usize]) > 1e-16 {
             let c = (ring[i as usize] - mid).cross(ring[j as usize] - mid);
-            m.indices.extend(if c.dot(n) > 0.0 { [k, i, j] } else { [k, j, i] });
+            m.indices
+                .extend(if c.dot(n) > 0.0 { [k, i, j] } else { [k, j, i] });
         }
     }
     m
@@ -202,7 +256,12 @@ pub fn turned(profile: &[DVec2], sides: usize) -> PieceMesh {
 pub fn plan_solid(outline: &[DVec2], profile: &[DVec2]) -> PieceMesh {
     let rows: Vec<Vec<DVec3>> = profile
         .iter()
-        .map(|p| inset_outline(outline, -p.x).iter().map(|q| v3(q.x, p.y, -q.y)).collect())
+        .map(|p| {
+            inset_outline(outline, -p.x)
+                .iter()
+                .map(|q| v3(q.x, p.y, -q.y))
+                .collect()
+        })
         .collect();
     let mut m = skin(&rows, true);
     if let (Some(a), Some(b)) = (rows.first(), rows.last()) {
@@ -248,13 +307,21 @@ pub fn run_profile(profile: &[DVec2], frames: &[Frame], ring: bool) -> PieceMesh
     let rows: Vec<Vec<DVec3>> = profile
         .iter()
         .chain(profile.first())
-        .map(|p| frames.iter().map(|f| f.at + f.out * p.x + f.up * p.y).collect())
+        .map(|p| {
+            frames
+                .iter()
+                .map(|f| f.at + f.out * p.x + f.up * p.y)
+                .collect()
+        })
         .collect();
     let mut m = skin(&rows, ring);
     if !ring && frames.len() > 1 {
         let n = frames.len();
         for (e, k) in [(0, 1), (n - 1, n - 2)] {
-            let loop_: Vec<DVec3> = profile.iter().map(|p| frames[e].at + frames[e].out * p.x + frames[e].up * p.y).collect();
+            let loop_: Vec<DVec3> = profile
+                .iter()
+                .map(|p| frames[e].at + frames[e].out * p.x + frames[e].up * p.y)
+                .collect();
             let away = frames[e].at - frames[k].at;
             let mut nor = frames[e].out.cross(frames[e].up).normalize_or(DVec3::X);
             if nor.dot(away) < 0.0 {
@@ -284,7 +351,11 @@ pub(crate) fn quarter(a: DVec2, b: DVec2, bulge: bool) -> Vec<DVec2> {
     (1..=6)
         .map(|i| {
             let t = f64::from(i) / 6.0 * PI * 0.5;
-            let (x, y) = if bulge { (t.sin(), 1.0 - t.cos()) } else { (1.0 - t.cos(), t.sin()) };
+            let (x, y) = if bulge {
+                (t.sin(), 1.0 - t.cos())
+            } else {
+                (1.0 - t.cos(), t.sin())
+            };
             v2(a.x + (b.x - a.x) * x, a.y + (b.y - a.y) * y)
         })
         .collect()
@@ -359,17 +430,18 @@ impl Canon {
 impl Order {
     /// Vignola's modules; the Parthenon (lower diameter 1.905 m) for the Greek Doric.
     pub fn canon(self) -> Canon {
-        let c = |height, capital, flutes, [architrave, frieze, cornice, projection]: [f64; 4]| Canon {
-            height,
-            base: 0.5,
-            capital,
-            top: 5.0 / 6.0,
-            flutes,
-            architrave,
-            frieze,
-            cornice,
-            projection,
-        };
+        let c =
+            |height, capital, flutes, [architrave, frieze, cornice, projection]: [f64; 4]| Canon {
+                height,
+                base: 0.5,
+                capital,
+                top: 5.0 / 6.0,
+                flutes,
+                architrave,
+                frieze,
+                cornice,
+                projection,
+            };
         match self {
             Self::Tuscan => c(7.0, 0.5, 0, [0.5, 7.0 / 12.0, 2.0 / 3.0, 0.75]),
             Self::Doric => c(8.0, 0.5, 20, [0.5, 0.75, 0.75, 1.0]),

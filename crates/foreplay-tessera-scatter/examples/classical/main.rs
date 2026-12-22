@@ -52,30 +52,30 @@ fn main() -> Res<()> {
     let shader = include_str!("material.wgsl");
 
     let views = [
-        View { name: "whitehouse_south", cam: cam([-15.0, 3.1, 80.0], [-0.6, 3.1, 12.0], 33.0, 0.50, 0.5, 600.0), sun: ([0.0, 6.0, 14.0], 52.0), reach: 120.0, exposure: 0.42 },
-        View { name: "whitehouse_closeup", cam: cam([-8.2, 11.6, 31.0], [-0.6, 14.35, 19.5], 30.0, 0.0, 0.2, 400.0), sun: ([-1.5, 14.5, 18.0], 9.0), reach: 60.0, exposure: 0.42 },
+        View { name: "whitehouse_south", cam: cam([-10.5, 3.4, 84.0], [-1.6, 3.4, 12.0], 32.0, 0.46, 0.5, 600.0), sun: ([0.0, 6.0, 14.0], 52.0), reach: 120.0, exposure: 0.50 },
+        View { name: "whitehouse_closeup", cam: cam([-7.4, 12.2, 30.0], [-1.5, 14.75, 19.5], 27.0, 0.0, 0.2, 400.0), sun: ([-1.5, 14.5, 18.0], 9.0), reach: 60.0, exposure: 0.50 },
     ];
     if views.iter().any(wants) {
         let t = Instant::now();
         let mut s = load(&white_house(&WhiteHouseSpec::default())?, "white house", t);
-        land::lawn(&mut s, [-15.0, 80.0]);
+        land::lawn(&mut s, [-10.5, 84.0]);
         draw(&s, shader, &views, &opt)?;
     }
-    let views = [View { name: "whitehouse_north", cam: cam([-17.0, 1.7, 62.0], [-1.0, 1.7, 10.0], 36.0, 0.45, 0.5, 600.0), sun: ([0.0, 6.0, 14.0], 45.0), reach: 120.0, exposure: 0.42 }];
+    let views = [View { name: "whitehouse_north", cam: cam([-15.0, 1.7, 64.0], [-2.4, 1.7, 10.0], 38.0, 0.50, 0.5, 600.0), sun: ([0.0, 6.0, 14.0], 45.0), reach: 120.0, exposure: 0.50 }];
     if views.iter().any(wants) {
         let t = Instant::now();
         let spec = WhiteHouseSpec::default();
         let mut turned = BuildingModel::default();
         turned.append(&white_house(&spec)?, bevy_math::DVec3::new(0.0, -spec.plan().north_lawn, 0.0), std::f64::consts::PI);
         let mut s = load(&turned, "white house", t);
-        land::forecourt(&mut s, [-17.0, 62.0]);
+        land::forecourt(&mut s, [-15.0, 64.0]);
         draw(&s, shader, &views, &opt)?;
     }
-    let views = [View { name: "temple", cam: cam([-43.0, -7.2, 76.0], [-3.2, 4.0, 14.0], 34.0, 0.10, 0.5, 900.0), sun: ([-4.0, 4.0, 14.0], 58.0), reach: 140.0, exposure: 0.50 }];
+    let views = [View { name: "temple", cam: cam([-44.0, -4.6, 80.0], [-3.6, 1.2, 14.0], 34.0, 0.24, 0.5, 900.0), sun: ([-4.0, 4.0, 14.0], 58.0), reach: 140.0, exposure: 0.47 }];
     if views.iter().any(wants) {
         let t = Instant::now();
         let mut s = load(&temple(&TempleSpec::default())?, "temple", t);
-        land::rock(&mut s, [30.88 * 0.5 + 1.6, 69.5 * 0.5 + 1.6], [-43.0, 76.0]);
+        land::rock(&mut s, [30.88 * 0.5 + 1.6, 69.5 * 0.5 + 1.6], [-44.0, 80.0]);
         draw(&s, shader, &views, &opt)?;
     }
     let views = [View { name: "temple_roman", cam: cam([-15.0, 1.7, 36.0], [-0.5, 6.0, 8.0], 34.0, 0.10, 0.3, 600.0), sun: ([0.0, 6.0, 4.0], 26.0), reach: 80.0, exposure: 0.48 }];

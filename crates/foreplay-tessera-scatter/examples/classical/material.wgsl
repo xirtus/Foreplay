@@ -83,8 +83,8 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.albedo = c; o.rough = 0.45; o.f0 = 0.05;
         }
         case 3u, 4u: {                                         // white paint on stone or wood
-            var c = vec3f(0.745, 0.735, 0.705);
-            if (s.material == 4u) { c = vec3f(0.77, 0.765, 0.745); }
+            var c = vec3f(0.655, 0.645, 0.615);
+            if (s.material == 4u) { c = vec3f(0.68, 0.675, 0.655); }
             // coats of different age, thin rain runs, grey in the hollows
             c *= 0.965 + 0.05 * r;
             c *= 0.93 + 0.12 * fbm3(w * 0.8 + 3.0);
@@ -158,23 +158,30 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 o.n = bump(w * vec3f(1.0, 0.0, 1.0), n0, 30.0, 0.16 * smoothstep(60.0, 8.0, dist));
             } else {
                 // weathered grey limestone, warm where it broke, thin dry grass on the flats
-                let steep = smoothstep(0.93, 0.70, n0.y);
+                let steep = smoothstep(0.90, 0.72, n0.y);
                 var g = mix(vec3f(0.40, 0.365, 0.305), vec3f(0.54, 0.49, 0.405), fbm3(w * 0.7));
                 g = mix(g, vec3f(0.50, 0.36, 0.22), smoothstep(0.48, 0.72, fbm3(w * 0.33 + 8.0)) * 0.45);
                 g *= 0.74 + 0.5 * fbm3(w * 5.0);
-                g *= 1.0 - 0.45 * smoothstep(0.62, 0.72, vnoise(w * vec3f(1.6, 3.4, 1.6) + 5.0)) ;
+                // beds and joints of the stone, soot-grey lichen on the faces
+                let bed = vnoise(vec3f(w.x * 0.22, w.y * 5.0 + 1.5 * vnoise(w * 0.8), w.z * 0.22));
+                let joint = vnoise(vec3f(w.x * 2.4, w.y * 0.35, w.z * 2.4) + 3.0);
+                g *= 1.0 - steep * (0.38 * smoothstep(0.55, 0.80, bed) + 0.34 * smoothstep(0.58, 0.80, joint));
+                g = mix(g, vec3f(0.27, 0.265, 0.25), steep * 0.55 * smoothstep(0.35, 0.62, fbm3(w * 0.9 + 21.0)));
+                g *= 0.70 + 0.60 * fbm3(w * vec3f(9.0, 14.0, 9.0));
+                g *= mix(1.0, 0.62 + 0.76 * fbm3(w * vec3f(31.0, 44.0, 31.0)), smoothstep(75.0, 12.0, dist));
+                g *= vec3f(0.47, 0.475, 0.49);
                 g = mix(g, vec3f(0.21, 0.205, 0.185), smoothstep(0.50, 0.70, fbm3(w * 1.9 + 14.0)) * 0.55);
-                let turf = (1.0 - steep) * smoothstep(0.44, 0.60, fbm3(w * 0.42 + 30.0) + 0.10 * (vnoise(w * 9.0) - 0.5));
-                var t = mix(vec3f(0.235, 0.195, 0.095), vec3f(0.155, 0.165, 0.068), fbm3(w * 0.8 + 3.0));
+                let turf = (1.0 - steep) * smoothstep(0.30, 0.44, fbm3(w * 0.42 + 30.0) + 0.14 * (vnoise(w * 9.0) - 0.5));
+                var t = mix(vec3f(0.200, 0.165, 0.092), vec3f(0.115, 0.120, 0.060), fbm3(w * 0.8 + 3.0));
                 t *= 0.6 + 0.8 * vnoise(w * vec3f(31.0, 3.0, 31.0));
-                o.albedo = mix(g, t, turf * 0.85); o.rough = 0.92;
-                o.n = bump(w, n0, 2.6, 0.55 * smoothstep(120.0, 20.0, dist));
-                o.n = bump(w, o.n, 11.0, 0.30 * smoothstep(50.0, 8.0, dist));
+                o.albedo = mix(g, t, turf * 0.94); o.rough = 0.92;
+                o.n = bump(w, n0, 1.7, 0.60 * smoothstep(160.0, 30.0, dist));
+                o.n = bump(w, o.n, 6.5, 0.55 * smoothstep(110.0, 15.0, dist));
             }
         }
         case 20u: {                                            // Pentelic marble, honey coloured with age
-            var c = mix(vec3f(0.56, 0.47, 0.335), vec3f(0.69, 0.615, 0.49), r);
-            c = mix(c, vec3f(0.73, 0.69, 0.61), smoothstep(0.75, 0.95, r2) * 0.8);
+            var c = mix(vec3f(0.50, 0.42, 0.30), vec3f(0.62, 0.55, 0.435), r);
+            c = mix(c, vec3f(0.66, 0.62, 0.55), smoothstep(0.75, 0.95, r2) * 0.8);
             let vein = abs(vnoise(w * vec3f(0.9, 2.6, 0.9) + r * 20.0) - 0.5);
             c *= 0.90 + 0.20 * smoothstep(0.0, 0.10, vein);
             c *= 0.80 + 0.36 * fbm3(w * 1.4 + r * 5.0);
@@ -191,7 +198,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.n = bump(w, n0, 14.0, 0.05 * smoothstep(80.0, 10.0, dist));
         }
         case 21u, 24u: {                                       // loose rock and limestone; a = 1 clean
-            var c = mix(vec3f(0.38, 0.345, 0.285), vec3f(0.56, 0.51, 0.42), r);
+            var c = mix(vec3f(0.38, 0.345, 0.285), vec3f(0.56, 0.51, 0.42), r) * select(1.0, 0.66, s.material == 21u);
             c *= 0.74 + 0.5 * fbm3(w * 3.0 + r * 9.0);
             c = mix(c, vec3f(0.22, 0.21, 0.185), smoothstep(0.45, 0.70, fbm3(w * 2.1 + 6.0)) * 0.55 * step(s.a, 0.5));
             c = mix(c, vec3f(0.16, 0.14, 0.115), smoothstep(0.1, -0.7, n0.y) * 0.35);
@@ -205,6 +212,15 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.albedo = vec3f(0.035, 0.060, 0.058); o.rough = 0.06; o.f0 = 0.03;
         }
         case 23u: { o.albedo = vec3f(0.85, 0.88, 0.90); o.rough = 0.3; o.glow = vec3f(0.55, 0.58, 0.62); }
+        case 28u: {                                            // flag
+            var c = select(vec3f(0.62, 0.61, 0.58), vec3f(0.42, 0.022, 0.030), fract(s.uv.y * 6.5) < 0.5);
+            if (s.uv.x < 0.40 && s.uv.y > 0.4615) {
+                let q = vec2f(s.uv.x / 0.40 * 6.0, (s.uv.y - 0.4615) / 0.5385 * 5.0);
+                let star = min(length(fract(q) - 0.5), length(fract(q + 0.5) - 0.5));
+                c = mix(vec3f(0.62), vec3f(0.018, 0.028, 0.095), smoothstep(0.14, 0.20, star));
+            }
+            o.albedo = c; o.rough = 0.8;
+        }
         case 26u: {
             let g = fbm3(w * vec3f(9.0, 2.0, 9.0));
             o.albedo = mix(vec3f(0.075, 0.060, 0.045), vec3f(0.19, 0.16, 0.125), g); o.rough = 0.9;
@@ -242,9 +258,9 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     if (ndl > 0.0) { sun = sun_at(p, n0, turn); }
     // sky light, each direction with its own shadow map
     // the maps get coarser with the size of the view
-    let gap = 0.010 + 0.0000078 / env.misc.y;
+    let gap = max(0.050, 0.010 + 0.0000078 / env.misc.y);
     var amb = vec3f(0.0); var open = 0.0; var total = 0.0;
-    let jit = vec2f(cos(turn), sin(turn)) * 1.3 / SKY_SIZE;
+    let soft = max(1.3 / SKY_SIZE, 0.16 / (0.01456 / env.misc.y));
     for (var i = 0u; i < SKY_VIEWS_U; i = i + 1u) {
         let d = env.sky_dir[i].xyz;
         let c = dot(n, d);
@@ -254,7 +270,13 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
         let q = env.sky_vp[i] * vec4f(p + n0 * gap + d * gap * 0.5, 1.0);
         var vis = 1.0;
         if (max(abs(q.x), abs(q.y)) < 0.995) {
-            vis = textureSampleCompareLevel(sky_maps, cmp, q.xy * vec2f(0.5, -0.5) + 0.5 + jit, i, q.z);
+            // three taps over a patch, turned per pixel, melt the edges of the 24 shadows together
+            let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
+            vis = 0.0;
+            for (var t = 0; t < 3; t = t + 1) {
+                let a = turn + f32(t) * 2.0943951 + f32(i) * 1.7;
+                vis += textureSampleCompareLevel(sky_maps, cmp, uv + soft * (0.35 + 0.32 * f32(t)) * vec2f(cos(a), sin(a)), i, q.z) / 3.0;
+            }
         }
         amb += sky(d) * (c * vis); open += c0 * vis;
     }
@@ -265,6 +287,9 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     let rocky = s.material == 20u || s.material == 21u || s.material == 24u || (s.material == 19u && s.a > 0.9);
     let off_ground = select(vec3f(0.30, 0.28, 0.17), vec3f(0.44, 0.35, 0.24), rocky);
     amb += off_ground * down * mix(0.40, 1.0, open);
+    // white walls light each other in the shade
+    if (s.material == 3u || s.material == 4u) { amb += vec3f(0.24, 0.225, 0.195) * (1.0 - open); }
+    if (s.material == 20u) { amb += vec3f(0.17, 0.135, 0.09) * (1.0 - open); }
     amb *= k.occ;
 
     let ndv = max(dot(n, v), 1e-3);

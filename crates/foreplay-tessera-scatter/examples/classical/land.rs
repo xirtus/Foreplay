@@ -5,6 +5,7 @@ use bevy_math::{DVec2, DVec3};
 use foreplay_polyamour::building_pieces::PieceMesh;
 use foreplay_polyamour::building_trim::{join, lathe, shifted, soft_box, tube};
 use foreplay_tessera_scatter::{ScatterInstance, ScatterLod, ScatterPrototype, ScatterVertex};
+use std::cell::Cell;
 use std::f64::consts::TAU;
 
 use crate::house::Scene;
@@ -30,6 +31,7 @@ pub mod mat {
     pub const LIMESTONE: u32 = 24;
     pub const BARK: u32 = 26;
     pub const FLOWER: u32 = 27;
+    pub const FLAG: u32 = 28;
 }
 
 fn v2(x: f64, y: f64) -> DVec2 {
@@ -40,14 +42,15 @@ fn v3(x: f64, y: f64, z: f64) -> DVec3 {
 }
 
 /// Small repeatable random numbers.
-struct Rng(u32);
+pub struct Rng(Cell<u32>);
 impl Rng {
-    fn next(&mut self) -> f64 {
-        self.0 = self.0.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
-        let h = ((self.0 >> ((self.0 >> 28) + 4)) ^ self.0).wrapping_mul(277_803_737);
+    fn next(&self) -> f64 {
+        let x = self.0.get().wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
+        self.0.set(x);
+        let h = ((x >> ((x >> 28) + 4)) ^ x).wrapping_mul(277_803_737);
         f64::from((h >> 22) ^ h) / f64::from(u32::MAX)
     }
-    fn span(&mut self, a: f64, b: f64) -> f64 {
+    fn span(&self, a: f64, b: f64) -> f64 {
         a + (b - a) * self.next()
     }
 }
@@ -100,7 +103,7 @@ fn put(s: &mut Scene, proto: u32, at: DVec3, yaw: f64, k: DVec3, seed: f64, a: f
 
 /// Ground as a sheet, finer near `focus`. `a` picks the shader's kind of ground.
 fn sheet(s: &mut Scene, half: f64, focus: [f64; 2], fine: f64, a: f64, h: &dyn Fn(f64, f64) -> f64) {
-    let n = 420;
+    let n = 640;
     let line = |f: f64| -> Vec<f64> {
         // steps grow away from the focus
         let k = (half * 2.0 / fine).ln().max(1.0) * 0.86;
@@ -129,7 +132,7 @@ fn sheet(s: &mut Scene, half: f64, focus: [f64; 2], fine: f64, a: f64, h: &dyn F
 }
 
 /// Ball of leaves of radius 1: `n` folded leaves of about `size`.
-fn leaf_ball(r: &mut Rng, n: usize, size: f64) -> (Vec<ScatterVertex>, Vec<u32>) {
+fn leaf_ball(r: &Rng, n: usize, size: f64) -> (Vec<ScatterVertex>, Vec<u32>) {
     let (mut v, mut idx) = (Vec::new(), Vec::new());
     for _ in 0..n {
         let (a, y) = (r.span(0.0, TAU), r.span(-1.0, 1.0));
@@ -162,17 +165,17 @@ pub struct Plants {
 
 impl Plants {
     pub fn new(s: &mut Scene) -> Self {
-        let mut r = Rng(77);
-        let ball = |s: &mut Scene, r: &mut Rng, n: usize, size: f64, m: u32| {
-            let l = [(1, 1.0, 95.0), (4, 2.0, 30.0), (14, 3.6, 0.0)]
+        let r = Rng(Cell::new(77));
+        let ball = |s: &mut Scene, r: &Rng, n: usize, size: f64, m: u32| {
+            let l = [(1, 1.0, 110.0), (3, 1.7, 38.0), (10, 3.0, 0.0)]
                 .map(|(d, k, px)| { let (vertices, indices) = leaf_ball(r, n / d, size * k); ScatterLod { vertices, indices, min_px: px } });
             proto(s, l.into(), m, true)
         };
-        let clump = [0; 3].map(|_| ball(s, &mut r, 420, 0.21, mat::LEAF));
-        let box_ = ball(s, &mut r, 1500, 0.12, mat::LEAF);
-        let bloom = ball(s, &mut r, 60, 0.75, mat::FLOWER);
+        let clump = [0; 3].map(|_| ball(s, &r, 1100, 0.125, mat::LEAF));
+        let box_ = ball(s, &r, 2200, 0.095, mat::LEAF);
+        let bloom = ball(s, &r, 60, 0.75, mat::FLOWER);
         let tuft = [0; 3].map(|_| {
-            let blades = |r: &mut Rng, n: usize, w: f64| {
+            let blades = |r: &Rng, n: usize, w: f64| {
                 let (mut v, mut idx) = (Vec::new(), Vec::new());
                 for _ in 0..n {
                     let (x, z, a) = (r.span(-0.55, 0.55), r.span(-0.55, 0.55), r.span(0.0, TAU));
@@ -188,7 +191,7 @@ impl Plants {
                 }
                 (v, idx)
             };
-            let l = [(900, 0.0035, 150.0), (260, 0.008, 60.0)].map(|(n, w, px)| { let (vertices, indices) = blades(&mut r, n, w); ScatterLod { vertices, indices, min_px: px } });
+            let l = [(900, 0.0035, 150.0), (260, 0.008, 60.0)].map(|(n, w, px)| { let (vertices, indices) = blades(&r, n, w); ScatterLod { vertices, indices, min_px: px } });
             proto(s, l.into(), mat::GRASS, true)
         });
         let mut wood = tube(&[v3(0.0, -0.5, 0.0), v3(0.05, 1.5, 0.0), v3(-0.05, 3.2, 0.06), v3(0.1, 5.2, 0.0)], 0.30, 12);
@@ -209,7 +212,7 @@ impl Plants {
     }
 
     /// Broad tree `h` high with a crown `w` wide.
-    pub fn tree(&self, s: &mut Scene, r: &mut Rng, at: DVec3, h: f64, w: f64, kind: f64) {
+    pub fn tree(&self, s: &mut Scene, r: &Rng, at: DVec3, h: f64, w: f64, kind: f64) {
         let k = h / 11.0;
         put(s, self.trunk, at, r.span(0.0, TAU), v3(k * 1.1, k * 1.05, k * 1.1), r.next(), 0.0);
         let n = (46.0 + 2.2 * w) as usize;
@@ -225,13 +228,13 @@ impl Plants {
             put(s, id, at + p, r.span(0.0, TAU), v3(c, c * 0.72, c), r.next(), kind);
         }
     }
-    pub fn bush(&self, s: &mut Scene, r: &mut Rng, at: DVec3, size: f64, kind: f64) {
+    pub fn bush(&self, s: &mut Scene, r: &Rng, at: DVec3, size: f64, kind: f64) {
         let y = size * r.span(0.8, 1.0);
         put(s, self.box_, at + DVec3::Y * y * 0.62, r.span(0.0, TAU), v3(size, y, size), r.next(), kind);
     }
 }
 
-fn grass(s: &mut Scene, p: &Plants, r: &mut Rng, eye: [f64; 2], look: DVec2, far: f64, h: &dyn Fn(f64, f64) -> f64, keep: &dyn Fn(f64, f64) -> bool) {
+fn grass(s: &mut Scene, p: &Plants, r: &Rng, eye: [f64; 2], look: DVec2, far: f64, h: &dyn Fn(f64, f64) -> f64, keep: &dyn Fn(f64, f64) -> bool) {
     let n = far.ceil() as i32;
     for i in -n..=n {
         for j in -n..=n {
@@ -273,43 +276,71 @@ pub fn lawn(s: &mut Scene, eye: [f64; 2]) {
     };
     sheet(s, 420.0, [eye[0] + 4.0, eye[1] - 26.0], 0.22, 0.0, &h);
     let p = Plants::new(s);
-    let mut r = Rng(5);
+    let r = Rng(Cell::new(5));
     let pool = v2(0.0, 52.0);
     let off = move |x: f64, z: f64| !on_drive(x, z) && v2(x, z).distance(pool) > 9.4;
-    grass(s, &p, &mut r, eye, v2(0.21, -0.98), 46.0, &h, &off);
-    fountain(s, &p, &mut r, v3(pool.x, h(pool.x, pool.y) + 0.02, pool.y));
+    grass(s, &p, &r, eye, v2(0.21, -0.98), 46.0, &h, &off);
+    flag(s, v3(0.0, 21.2, 0.0));
+    fountain(s, &p, &r, v3(pool.x, h(pool.x, pool.y) + 0.02, pool.y));
     // low planting along the foot of the walls
     for side in [-1.0, 1.0] {
         let mut x = 13.2;
         while x < 25.4 {
             let q = r.span(0.55, 0.80);
-            p.bush(s, &mut r, v3(side * x, -0.05, 14.35 + r.span(-0.1, 0.25)), q, 1.0);
+            p.bush(s, &r, v3(side * x, -0.05, 14.35 + r.span(-0.1, 0.25)), q, 1.0);
             x += q * 1.25;
         }
         let mut x = 12.9;
         while x < 25.8 {
-            p.bush(s, &mut r, v3(side * x, -0.08, 15.45 + r.span(-0.08, 0.08)), 0.36, 2.0);
+            p.bush(s, &r, v3(side * x, -0.08, 15.45 + r.span(-0.08, 0.08)), 0.36, 2.0);
             x += 0.44;
         }
         for (dx, z, q) in [(27.6, 14.2, 1.6), (29.2, 12.4, 2.0), (27.4, 10.2, 1.5), (30.4, 15.2, 1.2)] {
-            p.bush(s, &mut r, v3(side * dx, h(side * dx, z), z), q, 1.0);
+            p.bush(s, &r, v3(side * dx, h(side * dx, z), z), q, 1.0);
         }
         // the big trees that frame the front
         for (dx, z, hh, w) in [(35.0, 17.0, 13.0, 11.0), (45.0, 27.0, 16.5, 14.0), (52.0, 9.0, 19.0, 15.0), (41.0, -2.0, 17.0, 13.0), (63.0, 30.0, 18.0, 15.0), (57.0, 44.0, 15.0, 13.0), (72.0, 14.0, 21.0, 17.0), (82.0, 46.0, 18.0, 16.0)] {
             let x = side * (dx + r.span(-2.0, 2.0));
             let z = z + r.span(-2.0, 2.0);
-            p.tree(s, &mut r, v3(x, h(x, z) - 0.1, z), hh * r.span(0.9, 1.1), w, if r.next() > 0.7 { 1.0 } else { 0.0 });
+            p.tree(s, &r, v3(x, h(x, z) - 0.1, z), hh * r.span(0.9, 1.1), w, if r.next() > 0.7 { 1.0 } else { 0.0 });
         }
     }
     // a belt of trees behind
     for i in 0..26 {
         let x = -120.0 + 9.6 * f64::from(i) + r.span(-3.0, 3.0);
         let z = r.span(-62.0, -38.0);
-        p.tree(s, &mut r, v3(x, 2.6, z), r.span(14.0, 19.0), r.span(12.0, 16.0), 0.0);
+        p.tree(s, &r, v3(x, 2.6, z), r.span(14.0, 19.0), r.span(12.0, 16.0), 0.0);
     }
 }
 
-fn fountain(s: &mut Scene, p: &Plants, r: &mut Rng, at: DVec3) {
+/// Staff on the ridge with a flag in a light wind.
+fn flag(s: &mut Scene, at: DVec3) {
+    let staff = lathe(&[v2(0.0, 0.0), v2(0.09, 0.0), v2(0.045, 7.6), v2(0.0, 7.6), v2(0.10, 7.66), v2(0.11, 7.74), v2(0.0, 7.84)], DVec3::ZERO, 14);
+    let id = proto(s, vec![lod(&staff, 0.0)], mat::JOINERY, true);
+    put(s, id, at, 0.0, DVec3::ONE, 0.5, 0.0);
+    let (n, m) = (40u32, 20u32);
+    let (l, w) = (3.45, 1.82);
+    let (mut v, mut idx) = (Vec::new(), Vec::new());
+    for j in 0..=m {
+        for i in 0..=n {
+            let (a, b) = (f64::from(i) / f64::from(n), f64::from(j) / f64::from(m));
+            let wave = |a: f64| 0.24 * a.sqrt() * (a * 9.0 + b * 1.3).sin();
+            let d = (wave(a + 0.01) - wave((a - 0.01).max(0.0))) / (0.02 * l);
+            let p = v3(0.06 + a * l * 0.93, 7.45 - w + b * w - 0.42 * a * a - 0.05 * (a * 7.0).sin(), wave(a));
+            v.push(ScatterVertex { pos: p.as_vec3().to_array(), normal: v3(-d, 0.0, 1.0).normalize().as_vec3().to_array(), uv: [a as f32, b as f32], aux: 0.0 });
+        }
+    }
+    for j in 0..m {
+        for i in 0..n {
+            let q = j * (n + 1) + i;
+            idx.extend([q, q + 1, q + n + 2, q, q + n + 2, q + n + 1]);
+        }
+    }
+    let id = proto(s, vec![ScatterLod { vertices: v, indices: idx, min_px: 0.0 }], mat::FLAG, true);
+    put(s, id, at, -0.35, DVec3::ONE, 0.5, 0.0);
+}
+
+fn fountain(s: &mut Scene, p: &Plants, r: &Rng, at: DVec3) {
     let ring = [v2(6.05, -0.4), v2(6.05, 0.26), v2(6.0, 0.30), v2(6.12, 0.34), v2(6.14, 0.42), v2(6.08, 0.46), v2(5.55, 0.46), v2(5.50, 0.42), v2(5.50, 0.10)];
     let rim = proto(s, vec![lod(&lathe(&ring, DVec3::ZERO, 120), 0.0)], mat::LIMESTONE, true);
     put(s, rim, at, 0.0, DVec3::ONE, 0.3, 1.0);
@@ -318,7 +349,7 @@ fn fountain(s: &mut Scene, p: &Plants, r: &mut Rng, at: DVec3) {
     let drop = proto(s, vec![lod(&lathe(&[v2(0.0, -1.0), v2(0.8, -0.5), v2(0.95, 0.2), v2(0.5, 0.8), v2(0.0, 1.0)], DVec3::ZERO, 6), 0.0)], mat::SPRAY, true);
     // one tall jet and a ring of low ones falling inwards
     let g = 9.81;
-    let mut jet = |s: &mut Scene, from: DVec3, dir: DVec3, up: f64, n: usize, size: f64| {
+    let jet = |s: &mut Scene, from: DVec3, dir: DVec3, up: f64, n: usize, size: f64| {
         let t1 = 2.0 * up / g;
         for i in 0..n {
             let t = t1 * (i as f64 + r.next()) / n as f64;
@@ -332,21 +363,21 @@ fn fountain(s: &mut Scene, p: &Plants, r: &mut Rng, at: DVec3) {
     let c = at + DVec3::Y * 0.3;
     for i in 0..9 {
         let a = TAU * f64::from(i) / 9.0;
-        jet(s, c, v3(a.cos(), 0.0, a.sin()) * 0.30, 8.4 + 0.3 * f64::from(i % 3), 420, 0.024);
+        jet(s, c, v3(a.cos(), 0.0, a.sin()) * 0.30, 8.4 + 0.3 * f64::from(i % 3), 1100, 0.013);
     }
     for i in 0..20 {
         let a = TAU * f64::from(i) / 20.0;
         let d = v3(a.cos(), 0.0, a.sin());
-        jet(s, c + d * 4.9, d * -2.4, 4.9, 170, 0.020);
+        jet(s, c + d * 4.9, d * -2.4, 4.9, 420, 0.011);
     }
     // a bed of red flowers with a clipped edge
     let mut a = 0.0;
     while a < TAU {
-        for (rr, k, kind) in [(6.75, 0.20, 0.0), (7.15, 0.21, 0.0), (7.55, 0.20, 1.0), (7.95, 0.21, 1.0)] {
+        for (rr, k, kind) in [(6.6, 0.13, 0.0), (6.85, 0.13, 0.0), (7.1, 0.13, 0.0), (7.35, 0.13, 0.0), (7.6, 0.13, 0.0), (7.85, 0.12, 1.0), (8.07, 0.12, 1.0)] {
             let q = a + r.span(0.0, 0.03);
             put(s, p.bloom, at + v3(rr * q.cos() + r.span(-0.08, 0.08), 0.16, rr * q.sin() + r.span(-0.08, 0.08)), r.span(0.0, 6.0), v3(k, k * 0.9, k), r.next(), kind);
         }
-        a += 0.036;
+        a += 0.024;
     }
     let mut a = 0.0f64;
     while a < TAU {
@@ -360,42 +391,48 @@ pub fn forecourt(s: &mut Scene, eye: [f64; 2]) {
     let h = |x: f64, z: f64| -> f64 { (fbm(x * 0.04, z * 0.04) - 0.5) * 0.6 * smooth(30.0, 60.0, z) - 2.9 * smooth(8.0, -14.0, z) * smooth(24.0, 27.0, x.abs()) - 0.9 * smooth(32.0, 70.0, z) };
     sheet(s, 420.0, [eye[0] + 4.0, eye[1] - 26.0], 0.22, 0.5, &h);
     let p = Plants::new(s);
-    let mut r = Rng(9);
-    grass(s, &p, &mut r, eye, v2(0.24, -0.97), 40.0, &h, &|x, z| z > 28.0 || x.abs() > 28.0);
+    let r = Rng(Cell::new(9));
+    grass(s, &p, &r, eye, v2(0.24, -0.97), 40.0, &h, &|x, z| z > 28.0 || x.abs() > 28.0);
     for side in [-1.0, 1.0] {
         let mut x = 9.6;
         while x < 25.4 {
             let q = r.span(0.5, 0.75);
-            p.bush(s, &mut r, v3(side * x, -0.05, 14.3), q, 1.0);
+            p.bush(s, &r, v3(side * x, -0.05, 14.3), q, 1.0);
             x += q * 1.25;
         }
         for (dx, z, hh, w) in [(36.0, 15.0, 14.0, 12.0), (47.0, 26.0, 17.0, 14.0), (54.0, 6.0, 19.0, 15.0), (66.0, 30.0, 18.0, 15.0)] {
-            p.tree(s, &mut r, v3(side * dx, h(side * dx, z) - 0.1, z), hh, w, 0.0);
+            p.tree(s, &r, v3(side * dx, h(side * dx, z) - 0.1, z), hh, w, 0.0);
         }
     }
     for i in 0..24 {
         let x = -110.0 + 9.6 * f64::from(i);
         let z = r.span(-60.0, -38.0);
-        p.tree(s, &mut r, v3(x, -3.0, z), r.span(14.0, 18.0), 14.0, 0.0);
+        p.tree(s, &r, v3(x, -3.0, z), r.span(14.0, 18.0), 14.0, 0.0);
     }
 }
 
 /// Bare rock with ledges that the temple stands on.
 pub fn rock(s: &mut Scene, half: [f64; 2], eye: [f64; 2]) {
     let h = move |x: f64, z: f64| -> f64 {
-        let (dx, dz) = ((x.abs() - half[0] - 2.5).max(0.0), (z.abs() - half[1] - 3.5).max(0.0));
+        let (dx, dz) = ((x.abs() - half[0] - 1.6).max(0.0), (z.abs() - half[1] - 2.4).max(0.0));
         let warp = 7.0 * (fbm(x * 0.05 + 3.0, z * 0.05) - 0.5);
         let d = (dx.hypot(dz) + warp * smooth(0.0, 9.0, dx.hypot(dz))).max(0.0);
-        let mut y = -9.6 * smooth(1.0, 34.0, d) - 9.0 * smooth(34.0, 130.0, d);
+        let mut y = -9.0 * smooth(0.5, 40.0, d) - 9.0 * smooth(34.0, 130.0, d);
         // ledges: the slope goes down in worn steps
-        let q = y / 1.35 + (fbm(x * 0.11, z * 0.11 + 5.0) - 0.5) * 1.3;
-        let step = (q.floor() + smooth(0.30, 0.92, q - q.floor())) * 1.35 - (q * 1.35 - y);
+        let q = y / 1.35 + (fbm(x * 0.13, z * 0.13 + 5.0) - 0.5) * 2.2;
+        let step = (q.floor() + smooth(0.52, 0.86, q - q.floor())) * 1.35 - (q * 1.35 - y);
         let k = smooth(1.5, 7.0, d) * 0.85;
         y += (step - y) * k;
-        y + (fbm(x * 0.42, z * 0.42) - 0.5) * (0.22 + 0.9 * k) + (fbm(x * 1.7 + 4.0, z * 1.7) - 0.5) * (0.07 + 0.22 * k) - 0.16
+        // split blocks: the noise is cut into flat-topped steps
+        let b = fbm(x * 0.24 + 0.10 * z, z * 0.30 - 0.08 * x) * 7.0;
+        let cut = (b.floor() + smooth(0.70, 0.96, b - b.floor())) / 7.0 - 0.5;
+        let ridge = 1.0 - (2.0 * fbm(x * 0.9 + 30.0, z * 0.9) - 1.0).abs();
+        // rock breaks through the turf in places
+        let bare = smooth(0.44, 0.60, fbm(x * 0.075 + 50.0, z * 0.075 + 3.0));
+        y + cut * (0.10 + 2.6 * k * bare) + (fbm(x * 1.3 + 4.0, z * 1.3) - 0.5) * (0.06 + 0.30 * k * (0.3 + 0.7 * bare)) - 0.35 * k * bare * smooth(0.90, 1.0, ridge) - 0.55
     };
     sheet(s, 700.0, [eye[0] + 12.0, eye[1] - 24.0], 0.16, 1.0, &h);
-    let mut r = Rng(31);
+    let r = Rng(Cell::new(31));
     let p = Plants::new(s);
     let stones: Vec<u32> = (0..6)
         .map(|k| {
@@ -418,33 +455,33 @@ pub fn rock(s: &mut Scene, half: [f64; 2], eye: [f64; 2]) {
             proto(s, vec![lod(&m, 0.0)], mat::ROCK, true)
         })
         .collect();
-    for _ in 0..1500 {
+    for _ in 0..3600 {
         let (x, z) = (r.span(-75.0, 45.0), r.span(-20.0, 90.0));
         if x.abs() < half[0] + 0.6 && z.abs() < half[1] + 0.6 || v2(x - eye[0], z - eye[1]).length() < 4.0 {
             continue;
         }
         let far = ((x.abs() - half[0]).max(z.abs() - half[1])).max(0.0);
-        let k = 0.10 + 0.95 * r.next().powi(5) * smooth(2.0, 12.0, far) + 0.12 * r.next();
+        let k = 0.05 + 0.95 * r.next().powi(7) * smooth(2.0, 12.0, far) + 0.12 * r.next();
         put(s, stones[(r.next() * 5.99) as usize], v3(x, h(x, z) + k * 0.12, z), r.span(0.0, TAU), v3(k * r.span(0.9, 1.6), k * r.span(0.6, 1.0), k), r.next(), 0.0);
     }
     // dry scrub in the cracks and a few olive trees lower down
-    for _ in 0..1100 {
+    for _ in 0..9000 {
         let (x, z) = (r.span(-80.0, 48.0), r.span(-25.0, 88.0));
-        if x.abs() < half[0] + 1.0 && z.abs() < half[1] + 1.0 || v2(x - eye[0], z - eye[1]).length() < 5.0 || fbm(x * 0.13 + 20.0, z * 0.13) < 0.52 {
+        if x.abs() < half[0] + 1.0 && z.abs() < half[1] + 1.0 || v2(x - eye[0], z - eye[1]).length() < 5.0 || fbm(x * 0.13 + 20.0, z * 0.13) < 0.40 + 0.14 * r.next() {
             continue;
         }
-        let q = r.span(0.14, 0.42);
-        p.bush(s, &mut r, v3(x, h(x, z) - 0.05, z), q, 3.0);
+        let q = 0.07 + 0.36 * r.next().powi(2);
+        p.bush(s, &r, v3(x, h(x, z) - 0.05, z), q, 3.0);
     }
     for (x, z, hh, w) in [(-58.0, 34.0, 5.5, 5.5), (-66.0, 22.0, 6.0, 6.5), (-52.0, 8.0, 6.2, 6.0), (31.0, 60.0, 6.0, 6.0), (42.0, 52.0, 6.5, 7.0), (38.0, 34.0, 6.0, 6.0), (-74.0, 44.0, 6.0, 6.0), (56.0, 58.0, 6.0, 6.5), (-62.0, -8.0, 6.0, 6.5)] {
-        p.tree(s, &mut r, v3(x, h(x, z) - 0.2, z), hh, w, 3.0);
+        p.tree(s, &r, v3(x, h(x, z) - 0.2, z), hh, w, 3.0);
     }
 }
 
 /// Paved square for the Roman temple.
 pub fn square(s: &mut Scene) {
     sheet(s, 300.0, [-6.0, 24.0], 0.3, 1.0, &|x, z| -0.35 + (fbm(x * 0.05, z * 0.05) - 0.5) * 0.2);
-    let mut r = Rng(3);
+    let r = Rng(Cell::new(3));
     let slab: Vec<u32> = (0..4).map(|i| proto(s, vec![lod(&soft_box(v3(-0.5, -0.3, -0.5), v3(0.5, 0.0, 0.5), 0.006 + 0.003 * f64::from(i)), 0.0)], mat::PAVING, false)).collect();
     let mut z = -30.0;
     while z < 40.0 {
@@ -460,7 +497,7 @@ pub fn square(s: &mut Scene) {
     for i in 0..22 {
         let x = -84.0 + 8.0 * f64::from(i);
         let z = r.span(-52.0, -34.0);
-        p.tree(s, &mut r, v3(x, -0.4, z), r.span(9.0, 13.0), 9.0, 3.0);
+        p.tree(s, &r, v3(x, -0.4, z), r.span(9.0, 13.0), 9.0, 3.0);
     }
     let _ = shifted;
 }
