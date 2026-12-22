@@ -91,10 +91,71 @@ pub struct FaceSculpt {
     pub head_width: f32,
     /// Longer lower face (mouth, jaw and chin move together) vs shorter.
     pub face_length: f32,
+    /// Taller red of the upper lip (its border rises, the seam stays).
+    pub upper_lip_height: f32,
+    /// Taller red of the lower lip (its border drops, the seam stays).
+    pub lower_lip_height: f32,
+    /// Mouth corners up (+) or down (-).
+    pub mouth_corner: f32,
+    /// Longer eye openings, corner to corner.
+    pub eye_width: f32,
+    /// Higher (+) or deeper (-) nose root between the eyes.
+    pub nose_radix: f32,
+    /// Deeper hollow between the upper lid and the brow.
+    pub socket_hollow: f32,
+    /// The soft-patch controls (temples, brow bone ends, creases, skull),
+    /// in [`RELIEF`] order; set them by name.
+    relief: [f32; RELIEF_COUNT],
 }
 
+/// Number of [`RELIEF`] controls.
+const RELIEF_COUNT: usize = 19;
+
+/// Controls that each push one soft patch of the face or skull: name, centre,
+/// radii and move in centimetres on the mean head's left half (x is mirrored).
+const RELIEF: [(&str, Vec3, Vec3, Vec3); RELIEF_COUNT] = [
+    // Outer end of the brow bone, over the eye's outer corner: forward vs back.
+    ("brow_tail", Vec3::new(5.3, 164.0, 10.6), Vec3::new(2.0, 1.6, 2.8), Vec3::new(0.12, 0.0, 0.4)),
+    // The bone between the brows: forward vs flat.
+    ("glabella", Vec3::new(0.0, 165.0, 13.4), Vec3::new(1.9, 1.6, 2.0), Vec3::new(0.0, 0.0, 0.35)),
+    // Fuller temples vs hollow.
+    ("temple", Vec3::new(6.6, 165.6, 7.5), Vec3::new(2.2, 3.2, 4.0), Vec3::new(0.4, 0.0, 0.08)),
+    // Fuller cheek between cheekbone and jaw vs a hollow line.
+    ("cheek_line", Vec3::new(5.5, 156.0, 8.6), Vec3::new(2.4, 2.8, 4.0), Vec3::new(0.35, 0.0, 0.2)),
+    // Fuller front cheek beside the nose vs flat.
+    ("cheek_front", Vec3::new(2.8, 160.0, 12.4), Vec3::new(1.7, 1.8, 2.2), Vec3::new(0.0, 0.0, 0.3)),
+    // Fold of the upper lid hangs lower and fuller vs lifted.
+    ("lid_hood", Vec3::new(3.6, 163.3, 12.3), Vec3::new(2.4, 0.6, 1.6), Vec3::new(0.0, -0.18, 0.12)),
+    // Broader side walls of the nose vs pinched.
+    ("nose_side", Vec3::new(1.2, 160.8, 13.4), Vec3::new(0.9, 1.7, 1.5), Vec3::new(0.16, 0.0, 0.12)),
+    // Inner eye corner reaches toward the nose, low, with its tear duct.
+    ("eye_corner_in", Vec3::new(1.95, 162.09, 11.6), Vec3::new(1.0, 0.9, 1.8), Vec3::new(-0.36, -0.06, 0.0)),
+    // Outer eye corner reaches toward the temple.
+    ("eye_corner_out", Vec3::new(4.65, 162.08, 11.0), Vec3::new(1.3, 0.9, 2.0), Vec3::new(0.36, 0.0, -0.1)),
+    // Outer eye corner sits higher vs lower.
+    ("eye_corner_lift", Vec3::new(4.65, 162.08, 11.0), Vec3::new(1.3, 1.0, 2.0), Vec3::new(0.0, 0.25, 0.0)),
+    // Rounder upper lid: its middle arches higher over the iris.
+    ("lid_arch", Vec3::new(3.2, 162.8, 12.4), Vec3::new(1.5, 0.75, 1.6), Vec3::new(0.0, 0.22, 0.03)),
+    // Nostril wings sit higher vs lower.
+    ("nostril_height", Vec3::new(1.6, 158.7, 13.5), Vec3::new(1.0, 1.1, 1.6), Vec3::new(0.0, 0.28, 0.0)),
+    // The columella and nose base sit lower vs higher.
+    ("nose_base", Vec3::new(0.0, 158.1, 14.3), Vec3::new(1.0, 0.8, 1.6), Vec3::new(0.0, -0.28, 0.0)),
+    // Skin between nose and lip: forward vs flat.
+    ("philtrum", Vec3::new(0.0, 157.1, 14.2), Vec3::new(2.2, 1.0, 1.7), Vec3::new(0.0, 0.0, 0.28)),
+    // Deeper crease under the lower lip.
+    ("chin_crease", Vec3::new(0.0, 153.9, 13.6), Vec3::new(2.3, 0.9, 1.8), Vec3::new(0.0, 0.0, -0.28)),
+    // Fuller chin sides (a square front) vs a tapered chin.
+    ("chin_side", Vec3::new(2.7, 152.4, 11.4), Vec3::new(1.7, 1.9, 2.8), Vec3::new(0.16, 0.0, 0.32)),
+    // Forehead comes forward vs slopes back.
+    ("forehead_slope", Vec3::new(0.0, 168.8, 11.0), Vec3::new(6.5, 3.8, 5.5), Vec3::new(0.0, 0.0, 0.5)),
+    // Taller crown vs lower.
+    ("skull_height", Vec3::new(0.0, 177.0, 0.0), Vec3::new(13.0, 10.0, 14.0), Vec3::new(0.0, 0.9, 0.0)),
+    // Fuller back of the head vs flat.
+    ("skull_back", Vec3::new(0.0, 168.0, -9.0), Vec3::new(9.0, 9.0, 8.0), Vec3::new(0.0, 0.0, -0.8)),
+];
+
 /// Every control's name, for menus and command lines (same order as the fields).
-pub const SCULPT_CONTROLS: [&str; 35] = [
+pub const SCULPT_CONTROLS: [&str; 60] = [
     "nose_length",
     "nose_width",
     "nose_bridge",
@@ -130,6 +191,31 @@ pub const SCULPT_CONTROLS: [&str; 35] = [
     "neck_width",
     "head_width",
     "face_length",
+    "upper_lip_height",
+    "lower_lip_height",
+    "mouth_corner",
+    "eye_width",
+    "nose_radix",
+    "socket_hollow",
+    "brow_tail",
+    "glabella",
+    "temple",
+    "cheek_line",
+    "cheek_front",
+    "lid_hood",
+    "nose_side",
+    "eye_corner_in",
+    "eye_corner_out",
+    "eye_corner_lift",
+    "lid_arch",
+    "nostril_height",
+    "nose_base",
+    "philtrum",
+    "chin_crease",
+    "chin_side",
+    "forehead_slope",
+    "skull_height",
+    "skull_back",
 ];
 
 impl FaceSculpt {
@@ -170,7 +256,16 @@ impl FaceSculpt {
             "neck_width" => &mut self.neck_width,
             "head_width" => &mut self.head_width,
             "face_length" => &mut self.face_length,
-            _ => return None,
+            "upper_lip_height" => &mut self.upper_lip_height,
+            "lower_lip_height" => &mut self.lower_lip_height,
+            "mouth_corner" => &mut self.mouth_corner,
+            "eye_width" => &mut self.eye_width,
+            "nose_radix" => &mut self.nose_radix,
+            "socket_hollow" => &mut self.socket_hollow,
+            _ => {
+                let i = RELIEF.iter().position(|r| r.0 == name)?;
+                &mut self.relief[i]
+            }
         })
     }
 
@@ -210,6 +305,11 @@ impl FaceSculpt {
         let q = Vec3::new(p.x.abs(), p.y, p.z);
         let mirror = |d: Vec3| Vec3::new(d.x * s, d.y, d.z);
         let mut d = whole;
+        for ((_, centre, radii, step), v) in RELIEF.iter().zip(self.relief) {
+            if v != 0.0 {
+                d += mirror(bump(q, *centre, *radii) * *step) * v;
+            }
+        }
 
         // Nose, in a frame along the ridge from the nasion to the tip, so the
         // profile bends as one line (no lumps or notches).
@@ -237,6 +337,11 @@ impl FaceSculpt {
         ) - r;
         d += mirror(eye_core * rot);
         d += eye * Vec3::new(0.0, 0.0, -0.3) * self.eye_depth;
+        d += mirror(eye * Vec3::new(0.15 * (q.x - ec.x), 0.0, 0.0)) * self.eye_width;
+        let hollow = bump(q, Vec3::new(3.3, 163.9, 12.4), Vec3::new(2.6, 1.0, 2.0));
+        d.z -= 0.35 * hollow * self.socket_hollow;
+        let radix = bump(p, Vec3::new(0.0, 163.2, 13.1), Vec3::new(1.4, 1.4, 1.6));
+        d.z += 0.3 * radix * self.nose_radix;
 
         // Brows.
         let brow = bump(q, Vec3::new(3.4, 165.0, 12.6), Vec3::new(3.2, 1.35, 3.0));
@@ -273,6 +378,13 @@ impl FaceSculpt {
         d += lower * Vec3::new(0.0, -0.15, 0.22) * (full * kl - 0.5 * self.upper_lip_ratio);
         let mouth = bump(p, Vec3::new(0.0, 155.8, 13.4), Vec3::new(3.9, 1.8, 3.0));
         d += mouth * Vec3::new(0.2 * p.x, 0.0, 0.0) * self.mouth_width;
+        // Height of the red: only the borders slide, so the lips still meet.
+        let across = smooth01((2.6 - q.x) / 1.2) * smooth01((p.z - 11.5) / 1.5);
+        let above = smooth01((p.y - 155.8) / 0.55) * smooth01((157.9 - p.y) / 1.3);
+        let below = smooth01((155.7 - p.y) / 0.8) * smooth01((p.y - 153.6) / 1.1);
+        d.y += 0.2 * across * (above * self.upper_lip_height - below * self.lower_lip_height);
+        let corner = bump(q, Vec3::new(2.45, 155.45, 12.7), Vec3::new(1.3, 0.9, 2.0));
+        d.y += 0.2 * corner * self.mouth_corner;
 
         // Whole face width (the skull above the brows and the neck stay).
         let band = smooth01((p.y - 148.0) / 2.5) * smooth01((167.0 - p.y) / 3.0) * smooth01((p.z + 2.0) / 6.0);
@@ -402,6 +514,31 @@ impl FaceSculpt {
     }
 }
 
+/// Shapes both eye corners, for every face: on the mean mesh the opening ends
+/// in a short upright cut at each side. This draws the upper lid down to the
+/// lower one in a long slope and pulls the inner corner out to a point.
+/// Centimetres at mean-mesh point `p`.
+#[must_use]
+pub fn eye_corner_cm(p: Vec3) -> Vec3 {
+    let x = p.x.abs();
+    if !(1.2..=5.2).contains(&x) || !(160.8..=163.6).contains(&p.y) || p.z < 9.5 {
+        return Vec3::ZERO;
+    }
+    // Between the lids' meeting height and the crease.
+    let above = smooth01((p.y - 162.05) / 0.3) * smooth01((163.3 - p.y) / 0.85);
+    let u = ((2.65 - x) / 0.6).clamp(0.0, 1.0);
+    let inner = u.powf(1.4) * smooth01((x - 1.2) / 0.75);
+    let level = (-((p.y - 162.08) / 0.22).powi(2)).exp();
+    let outer = smooth01((x - 4.0) / 0.4) * smooth01((5.1 - x) / 0.5);
+    // A fuller arch over the outer half.
+    let round = smooth01((x - 3.3) / 0.6) * smooth01((4.6 - x) / 0.5);
+    Vec3::new(
+        p.x.signum() * (0.09 * outer - 0.2 * inner * u) * level,
+        (0.07 * round - 0.21 * inner - 0.06 * outer) * above - 0.03 * inner * level,
+        0.0,
+    )
+}
+
 /// Compact smooth bump: 1 at `c`, 0 outside the ellipsoid of radii `r`.
 fn bump(p: Vec3, c: Vec3, r: Vec3) -> f32 {
     let q = ((p - c) / r).length_squared();
@@ -465,8 +602,10 @@ mod tests {
                 Vec3::new(0.0, 161.2, 14.4),
                 Vec3::new(5.5, 149.0, 1.0),
                 Vec3::new(3.3, 162.9, 12.0),
+                Vec3::new(0.0, 154.8, 14.0),
             ]
             .iter()
+            .chain(RELIEF.iter().map(|r| &r.1))
             .any(|&p| s.displacement_cm(p).length() > 0.05);
             assert!(moved, "{n} moves nothing");
         }

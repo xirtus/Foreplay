@@ -1,0 +1,16 @@
+{
+  "adapter": "llvmpipe (LLVM 20.1.2, 256 bits) (Vulkan)",
+  "instances": 300001,
+  "size": [1280, 720],
+  "frames": 2,
+  "frame_ms_median": 475.415,
+  "frame_ms_p95": 475.415,
+  "gpu_lod_counts": [[1], [7512, 29118, 31], [8924, 28069, 20], [481, 2187], [1181, 14]],
+  "cpu_lod_counts": [[1], [7512, 29118, 31], [8924, 28069, 20], [481, 2187], [1181, 14]],
+  "gpu_equals_cpu": true,
+  "triangles_drawn": 2788932,
+  "triangles_if_all_lod0": 26515240,
+  "vertex_bytes": 24804,
+  "index_bytes": 9480,
+  "instance_bytes": 19200064
+}

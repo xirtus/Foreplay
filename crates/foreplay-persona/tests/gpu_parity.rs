@@ -21,7 +21,7 @@ use foreplay_persona::skin_shading::{
 };
 
 const SEED: u32 = 7;
-const SKIN_IN: usize = 34;
+const SKIN_IN: usize = 35;
 const SKIN_OUT: usize = 12;
 const EYE_IN: usize = 12;
 const MOUTH_IN: usize = 12;
@@ -48,7 +48,7 @@ fn test_lights() -> Lights {
 fn skin_kernel(@builtin(global_invocation_id) id: vec3<u32>) {
     let n_samples = arrayLength(&inp) / 34u;
     if (id.x >= n_samples) { return; }
-    let o = id.x * 34u;
+    let o = id.x * 35u;
     let p = v3(o);
     let n = v3(o + 3u);
     let w1 = v3(o + 6u);
@@ -57,7 +57,7 @@ fn skin_kernel(@builtin(global_invocation_id) id: vec3<u32>) {
                    inp[o + 16u], inp[o + 17u], inp[o + 18u], inp[o + 19u]);
     let look = SkinLook(inp[o + 20u], inp[o + 21u], inp[o + 22u], bitcast<u32>(inp[o + 28u]),
                         inp[o + 23u], inp[o + 24u], inp[o + 25u], inp[o + 26u], inp[o + 27u],
-                        inp[o + 32u], inp[o + 33u]);
+                        inp[o + 32u], inp[o + 33u], inp[o + 34u]);
     let v = v3(o + 29u);
     let albedo = skin_albedo(p, r, look);
     let nd = detail_normal(n, p, w1, w2, r, look);
@@ -291,6 +291,7 @@ fn gpu_matches_cpu() {
             freckles: rng.f(),
             flush: rng.f(),
             lip_colour: rng.f(),
+            bare: rng.f(),
             wrinkles: Wrinkles {
                 smile: rng.f(),
                 brow_raise: rng.f(),
@@ -304,7 +305,7 @@ fn gpu_matches_cpu() {
         inp.extend_from_slice(&[look.age_years, look.sex_spectrum, look.melanin, look.freckles]);
         inp.extend_from_slice(&[look.wrinkles.smile, look.wrinkles.brow_raise, look.wrinkles.frown, look.wrinkles.squint]);
         inp.push(f32::from_bits(SEED));
-        inp.extend_from_slice(&[v.x, v.y, v.z, look.flush, look.lip_colour]);
+        inp.extend_from_slice(&[v.x, v.y, v.z, look.flush, look.lip_colour, look.bare]);
         let albedo = skin_albedo(p, &r, &look);
         let nd = detail_normal(nn, p, w1, w2, &r, &look, &lm);
         let sp = SkinPoint {

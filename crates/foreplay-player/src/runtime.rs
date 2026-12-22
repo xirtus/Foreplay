@@ -15,6 +15,12 @@ mod road_surface;
 mod road_visuals;
 mod rock_scene;
 pub(crate) mod static_box;
+/// Persona skin scattering: the built-in skin widths (red wide, blue tight)
+/// over a 6 mm kernel, with Jimenez's per-channel strengths.
+const PERSONA_SKIN_SSS_SIGMA_MM: [f32; 3] = [1.2, 0.5, 0.25];
+const PERSONA_SKIN_SSS_RADIUS_MM: f32 = 3.0;
+const PERSONA_SKIN_SSS_STRENGTH: [f32; 3] = [0.48, 0.41, 0.28];
+
 use static_box::StaticBox;
 
 use crate::debug_ipc::{DebugCommand, DebugEvent, DebugIpcError, DebugIpcServer, DebugNodeSummary};
@@ -1219,7 +1225,10 @@ impl PlayerRuntime {
                 imported_pbr_textures.resize(start, None);
                 for draw in draws {
                     draw_items.push(draw.item);
-                    draw_extras.push(UnifiedDrawExtras::default());
+                    draw_extras.push(UnifiedDrawExtras {
+                        sss_strength: draw.sss_strength,
+                        ..UnifiedDrawExtras::default()
+                    });
                     imported_pbr_textures.push(draw.maps);
                 }
                 if let Some(groom) = self
@@ -1374,6 +1383,21 @@ impl PlayerRuntime {
         input.config = UnifiedPipelineConfig::default();
         input.config.rays = self.ray_config.clone();
         input.config.frame_index = self.tick_count as u32;
+        if input.draw_item_extras.iter().any(|extra| extra.sss_strength > 0.0) {
+            // Persona skin is the Player's only scattering surface. The pass
+            // spreads taps over `scatter_width_mm`, so it must equal the
+            // profile radius, and only part of each channel diffuses.
+            let width = std::env::var("FOREPLAY_PERSONA_SKIN_SSS_MM")
+                .ok()
+                .and_then(|value| value.parse::<f32>().ok())
+                .unwrap_or(PERSONA_SKIN_SSS_RADIUS_MM);
+            input.config.sss_config.scatter_width_mm = width;
+            input.config.sss_profiles = vec![foreplay_render::subsurface_taa::SssProfile::from_variances_with_strength(
+                PERSONA_SKIN_SSS_SIGMA_MM,
+                PERSONA_SKIN_SSS_RADIUS_MM,
+                PERSONA_SKIN_SSS_STRENGTH,
+            )];
+        }
         input.config.time_seconds = (self.tick_count as f32) / 60.0;
 
         // Production Continuum producer: the runtime owns the authored effect for its whole
