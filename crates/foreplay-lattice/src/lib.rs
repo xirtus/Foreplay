@@ -10,6 +10,8 @@
 //! - [`mat3`]: 3x3 matrices with SVD and polar rotation, the MLS-MPM B-spline weights and the
 //!   Coulomb contact that both materials use on the grid.
 //! - [`volume`]: meshes from signed distance by surface nets, and the brick key hash.
+//! - [`ground`]: what a tool needs of the ground it works on, so one tool serves snow and sand.
+//! - `kit` (feature): those tools, starting with the big rolled ball.
 //! - [`mpm`]: the MLS-MPM bubble, with what it is made of as a [`mpm::Material`].
 #![allow(
     clippy::needless_range_loop,
@@ -17,6 +19,9 @@
     clippy::approx_constant // 6.283 and the like are the browser versions' own numbers
 )]
 
+pub mod ground;
+#[cfg(feature = "kit")]
+pub mod kit;
 pub mod mat3;
 pub mod mpm;
 pub mod util;

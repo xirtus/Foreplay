@@ -498,3 +498,63 @@ fn drips_climb() {
     assert!(top > wide * 1.2 && top > 0.10);
     close(s.total(), m0 + kg as f64, 0.01);
 }
+
+/// The snow's big rolled ball works on the beach too: on damp sand it grows, is set down as built
+/// sand, and a second goes on top, with the books kept.
+#[cfg(feature = "play")]
+#[test]
+fn a_sand_ball_rolls_grows_and_stacks() {
+    use foreplay_lattice::kit::Roller;
+    let mut s = fresh();
+    still(&mut s);
+    // the dampest sand that packs best, above the water
+    let mut best = (-1.0f32, 0.0f32, 0.0f32);
+    for i in 0..40 {
+        for j in 0..40 {
+            let (x, z) = (-6.0 + i as f32 * 0.3, -6.0 + j as f32 * 0.3);
+            use foreplay_lattice::ground::Ground;
+            let p =
+                s.packs(x, z) - 3.0 * s.water_depth(x, z) - 0.5 * (0.15 - s.f.depth(x, z)).max(0.0);
+            if p > best.0 {
+                best = (p, x, z);
+            }
+        }
+    }
+    let (_, x, z) = best;
+    println!(
+        "rolling at {x} {z}: wetness {:.2} depth {:.2}",
+        s.f.wetness(x, z),
+        s.f.depth(x, z)
+    );
+    let m0 = s.ledger().total;
+    let built0 = s.built();
+    let mut r = Roller::new(1800.0);
+    r.start(&mut *s, x, z, 0.08);
+    let kg0 = r.kg;
+    for _ in 0..90 {
+        r.roll(&mut *s, 0.0, 0.02, 1.0 / 60.0);
+    }
+    println!("ball {:.3} m {:.2} kg, started {:.2} kg", r.r, r.kg, kg0);
+    assert!(
+        r.kg > kg0 * 1.3,
+        "it grows on damp sand: {} -> {}",
+        kg0,
+        r.kg
+    );
+    let top_kg = r.set(&mut *s, 0.02);
+    assert!(
+        top_kg > 0.0 && s.built() > built0,
+        "set down, it is built sand"
+    );
+    let base = r.p;
+    let mut r2 = Roller::new(1800.0);
+    r2.start(&mut *s, x, z - 0.8, 0.07);
+    for _ in 0..30 {
+        r2.roll(&mut *s, 0.0, -0.02, 1.0 / 60.0);
+    }
+    let top = bevy_math::Vec3::new(base.x, base.y + r.r.max(0.05), base.z);
+    r2.stack(&mut *s, top, 0.02);
+    let drift = s.ledger().total - m0;
+    println!("books drift {drift:.4} kg");
+    assert!(drift.abs() < 0.05, "{drift}");
+}
