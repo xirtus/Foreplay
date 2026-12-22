@@ -17,3 +17,6 @@ image = { workspace = true }
 [[bin]]
 name = "raindrop_macro"
 path = "src/bin/raindrop_macro.rs"
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }
