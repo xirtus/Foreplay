@@ -1,0 +1,27 @@
+{
+  "id": "rapier-physics",
+  "name": "Rigid bodies (Rapier)",
+  "category": "physics",
+  "summary": "Rapier 2D/3D rigid bodies, joints and motors, character controller, trimesh/convex colliders.",
+  "status": "shipping",
+  "crate": "foreplay-physics",
+  "paths": [
+    "crates/foreplay-physics/src/rapier_backend.rs",
+    "crates/foreplay-physics/src/character_controller.rs",
+    "crates/foreplay-physics/src/trimesh_convex.rs"
+  ],
+  "entry": [
+    "JointConfig3D",
+    "ShapeConfig3D"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "core"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

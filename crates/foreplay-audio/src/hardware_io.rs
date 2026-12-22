@@ -4,8 +4,18 @@
 //! or transparently falls back to `AudioOutputBackend::HeadlessVirtual` for headless test/CI
 //! execution without failing.
 
+#[cfg(not(target_os = "hermit"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+#[cfg(not(target_os = "hermit"))]
 use cpal::{SampleFormat, StreamConfig};
+
+/// The stream handle the driver keeps alive. SexOS (`hermit` std target) has no cpal
+/// backend: the host program drains [`AudioRingBuffer`] into its own sound ring.
+#[cfg(not(target_os = "hermit"))]
+type OutputStream = cpal::Stream;
+#[cfg(target_os = "hermit")]
+#[derive(Debug)]
+enum OutputStream {}
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -176,7 +186,7 @@ pub struct CpalAudioDriver {
     channels: u16,
     ring_buffer: Arc<AudioRingBuffer>,
     #[allow(dead_code)]
-    stream: Option<cpal::Stream>,
+    stream: Option<OutputStream>,
 }
 
 impl fmt::Debug for CpalAudioDriver {
@@ -232,6 +242,15 @@ impl CpalAudioDriver {
         }
     }
 
+    #[cfg(target_os = "hermit")]
+    fn try_init_cpal_hardware(
+        _target_sample_rate: u32,
+        _ring_buffer: Arc<AudioRingBuffer>,
+    ) -> Option<Self> {
+        None
+    }
+
+    #[cfg(not(target_os = "hermit"))]
     fn try_init_cpal_hardware(
         target_sample_rate: u32,
         ring_buffer: Arc<AudioRingBuffer>,

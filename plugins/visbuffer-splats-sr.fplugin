@@ -1,0 +1,25 @@
+{
+  "id": "visbuffer-splats-sr",
+  "name": "Visibility buffer, 3D Gaussian splats, super-resolution",
+  "category": "render",
+  "summary": "GPU visibility buffer with meshlet culling, hybrid 3D Gaussian splatting and vendor-free WGSL super-resolution (ForeplaySR).",
+  "status": "experimental",
+  "crate": "foreplay-render",
+  "paths": [
+    "crates/foreplay-render/src/gpu_visbuf_3dgs_sr.rs",
+    "crates/foreplay-render/src/hybrid_visbuf_sdf.rs"
+  ],
+  "entry": [
+    "GpuVisBufferTexel"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "render"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

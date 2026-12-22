@@ -1,0 +1,29 @@
+{
+  "id": "atmosphere-weather",
+  "name": "Sky, clouds and weather",
+  "category": "render",
+  "summary": "Hillaire atmosphere, volumetric clouds, celestial bodies, weather presets with rain/snow and wet surfaces.",
+  "status": "shipping",
+  "crate": "foreplay-render",
+  "paths": [
+    "crates/foreplay-render/src/atmosphere.rs",
+    "crates/foreplay-render/src/celestial.rs",
+    "crates/foreplay-render/src/weather_surface.rs"
+  ],
+  "entry": [
+    "HillaireAtmosphereParams",
+    "VolumetricCloudParams",
+    "WeatherPreset"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "render"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

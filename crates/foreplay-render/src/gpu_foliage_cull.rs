@@ -944,6 +944,25 @@ impl GpuFoliageCuller {
         &self.instance_buffer
     }
 
+    /// Maximum number of resident instances (the buffer size given at creation).
+    #[inline]
+    #[must_use]
+    pub const fn instance_capacity(&self) -> u32 {
+        self.instance_capacity
+    }
+
+    /// Overwrite the resident instances from the start of the buffer (streamed,
+    /// camera-local sets). Writes at most [`Self::instance_capacity`] instances
+    /// and returns how many were written; pass that count as `counts[0]` of the
+    /// next [`Self::encode_cull_pass`].
+    pub fn write_instances(&self, queue: &wgpu::Queue, instances: &[GpuFoliageInstance]) -> u32 {
+        let n = instances.len().min(self.instance_capacity as usize);
+        if n > 0 {
+            queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances[..n]));
+        }
+        n as u32
+    }
+
     /// Update uniforms and reset indirect draw counts, then encode `cs_cull_foliage_lods`.
     pub fn encode_cull_pass(
         &self,

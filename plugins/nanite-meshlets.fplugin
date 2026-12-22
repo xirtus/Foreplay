@@ -1,0 +1,30 @@
+{
+  "id": "nanite-meshlets",
+  "name": "Meshlets and cluster culling",
+  "category": "render",
+  "summary": "Nanite-style meshlet clusters, GPU cluster culling, virtual geometry streaming and GPU foliage culling.",
+  "status": "experimental",
+  "crate": "foreplay-render",
+  "paths": [
+    "crates/foreplay-render/src/meshlet.rs",
+    "crates/foreplay-render/src/meshlet",
+    "crates/foreplay-render/src/nanite_cluster_gpu.rs",
+    "crates/foreplay-render/src/nanite_virtual_stream.rs",
+    "crates/foreplay-render/src/gpu_foliage_cull.rs",
+    "crates/foreplay-render/src/visbuf_pipeline.rs"
+  ],
+  "entry": [
+    "GpuClusterInstance"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "render"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "Showcase uses CPU cluster culling (FP_NO_CLUSTER_CULL to switch off); the visbuffer renderer is not wired yet."
+}

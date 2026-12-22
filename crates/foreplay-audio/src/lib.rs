@@ -9,6 +9,7 @@ pub mod harmonix_gameplay_volumes;
 pub mod imuse;
 pub mod interactive;
 pub mod klank_canopy;
+pub mod island_soundscape;
 pub mod modal_graph;
 pub mod physical_metasound;
 pub mod procedural_synth;
@@ -46,6 +47,9 @@ pub use interactive::{
     FadeMode, InteractiveClip, InteractiveClipSource, InteractiveMusicError, InteractiveMusicEvent,
     MAX_INTERACTIVE_CLIPS, MAX_SYNCHRONIZED_STREAMS, SyncLengthMode, SynchronizedStem,
     TransitionFromTime, TransitionRule, TransitionSchedule, TransitionToTime,
+};
+pub use island_soundscape::{
+    EngineTelemetry, IslandAmbience, IslandSound, IslandSoundscape, StepSurface,
 };
 pub use physical_metasound::*;
 pub use procedural_synth::{SkateFoleySynth, SpatialPanner3D, SpectrumAnalyzer32};

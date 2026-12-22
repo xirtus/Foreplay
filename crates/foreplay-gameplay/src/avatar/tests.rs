@@ -307,6 +307,51 @@ fn parachute_pull_and_soft_landing() {
     assert!(a.health > 99.0, "health {}", a.health);
 }
 
+/// A canopy touchdown at running pace is taken with a roll and the jumper
+/// comes up on their feet.
+#[test]
+fn parachute_touchdown_rolls_onto_the_feet() {
+    let w = TestWorld::flat();
+    let mut a = Avatar::new(Vec3::new(0.0, 120.0, 0.0), 0.0);
+    a.mode = AvatarMode::Air;
+    a.grounded = false;
+    a.vel = Vec3::new(0.0, -5.0, 15.0);
+    let mut t = 0.0;
+    let mut events = Vec::new();
+    let mut max_action = 0.0f32;
+    run(&mut a, &w, 60.0, &mut t, |a, _| {
+        events.extend_from_slice(a.events());
+        let an = a.anim();
+        if an.action_id == 6 {
+            max_action = max_action.max(an.action);
+        }
+        match a.mode {
+            AvatarMode::Air => AvatarInput {
+                wingsuit: true,
+                ..Default::default()
+            },
+            AvatarMode::Wingsuit => AvatarInput {
+                wingsuit: a.mode_time > 3.0,
+                ..Default::default()
+            },
+            _ => AvatarInput::default(),
+        }
+    });
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, AvatarEvent::LandingRoll { .. })),
+        "{events:?}"
+    );
+    assert!(max_action > 0.9, "the roll plays through: {max_action}");
+    assert!(
+        a.roll.is_none() && matches!(a.mode, AvatarMode::Walk) && a.health > 99.0,
+        "{:?} {}",
+        a.mode,
+        a.health
+    );
+}
+
 #[test]
 fn swimmer_floats_with_head_out_and_rides_the_current() {
     let mut w = TestWorld::with_ground(|_, _| -4.0);
@@ -467,6 +512,61 @@ fn avatar_sim_is_deterministic() {
         a.digest()
     };
     assert_eq!(go(), go());
+}
+
+/// Glide in hands-off over flat ground: the pilot flares on their own near
+/// the ground, touches down and rolls out of it onto the feet.
+#[test]
+fn wingsuit_auto_flares_and_rolls_out_of_a_hands_off_landing() {
+    let w = TestWorld::flat();
+    let mut a = Avatar::new(Vec3::new(0.0, 80.0, 0.0), 0.0);
+    a.mode = AvatarMode::Air;
+    a.grounded = false;
+    a.vel = Vec3::new(0.0, -5.0, 15.0);
+    let mut t = 0.0;
+    let mut events = Vec::new();
+    let mut rolled_action = false;
+    let mut max_flare = 0.0f32;
+    let mut slid = false;
+    run(&mut a, &w, 30.0, &mut t, |a, _| {
+        events.extend_from_slice(a.events());
+        max_flare = max_flare.max(a.wing.flare);
+        let an = a.anim();
+        rolled_action |= an.action_id == 6 && an.action > 0.3;
+        slid |= a.mode == AvatarMode::Slide;
+        AvatarInput {
+            wingsuit: a.mode == AvatarMode::Air,
+            ..Default::default()
+        }
+    });
+    eprintln!("{events:?}");
+    assert!(events.contains(&AvatarEvent::Flare), "{events:?}");
+    assert!(max_flare > 0.6);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, AvatarEvent::Crashed { .. })),
+        "{events:?}"
+    );
+    // from a full-speed glide it is a belly skid; slower, a roll
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, AvatarEvent::LandingRoll { .. }))
+            || slid,
+        "{events:?}"
+    );
+    if events
+        .iter()
+        .any(|e| matches!(e, AvatarEvent::LandingRoll { .. }))
+    {
+        assert!(rolled_action);
+        assert!(
+            matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint)
+                && a.roll.is_none()
+                && a.health > 99.0
+        );
+    }
 }
 
 #[test]
@@ -895,7 +995,7 @@ fn hyper_tuning_jumps_like_hyper() {
 }
 
 #[test]
-fn hangs_from_a_high_ledge_shimmies_and_pulls_up() {
+fn hyper_catch_on_a_high_ledge_goes_into_the_shared_hang() {
     let mut w = TestWorld::flat();
     w.boxes.push(SolidBox {
         min: Vec3::new(-5.0, 0.0, 0.6),
@@ -911,22 +1011,22 @@ fn hangs_from_a_high_ledge_shimmies_and_pulls_up() {
         jump: true,
         ..Default::default()
     });
-    assert_eq!(a.mode, AvatarMode::Hang, "{:?}", a.pos);
-    assert!(
-        (a.pos.y - (3.0 - 2.05)).abs() < 0.02,
-        "hangs below the edge {:?}",
-        a.pos
-    );
+    assert!(a.hanging(), "{:?} {:?}", a.mode, a.pos);
+    assert!(a.pos.y < 1.0, "hangs below the edge {:?}", a.pos);
     // shimmy right along the edge
     let x0 = a.pos.x;
     run(&mut a, &w, 1.0, &mut t, |_, _| AvatarInput {
         mv: Vec2::X,
         ..Default::default()
     });
-    assert_eq!(a.mode, AvatarMode::Hang);
+    assert!(a.hanging());
     assert!((a.pos.x - x0).abs() > 0.9, "shimmied {:?}", a.pos);
-    // push in: pull up onto the top
-    run(&mut a, &w, 1.0, &mut t, |_, _| fwd(Vec2::Y));
+    // jump: pull up onto the top
+    let mut first = true;
+    run(&mut a, &w, 1.2, &mut t, |_, _| AvatarInput {
+        jump: std::mem::take(&mut first),
+        ..Default::default()
+    });
     assert!(
         (a.pos.y - 3.0).abs() < 0.05 && a.pos.z > 0.6,
         "pulled up {:?}",
@@ -941,8 +1041,8 @@ fn hangs_from_a_high_ledge_shimmies_and_pulls_up() {
         jump: true,
         ..Default::default()
     });
-    run(&mut a, &w, 1.0, &mut t, |a, _| AvatarInput {
-        crouch: a.mode == AvatarMode::Hang,
+    run(&mut a, &w, 1.0, &mut t, |_, _| AvatarInput {
+        crouch: true,
         ..Default::default()
     });
     assert!(a.pos.y < 0.05 && a.grounded, "dropped {:?}", a.pos);

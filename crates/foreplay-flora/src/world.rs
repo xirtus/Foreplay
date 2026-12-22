@@ -214,6 +214,8 @@ pub struct Forest {
     pub dirty: bool,
     /// Trees that died, fell and rotted away, and seedlings that took root (since start).
     pub stats: LifeStats,
+    /// Weathered outcrops and boulders (static).
+    pub rocks: Vec<crate::rocks::Rock>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -258,7 +260,11 @@ impl Forest {
             grid: vec![Vec::new(); grid_n * grid_n],
             dirty: true,
             stats: LifeStats::default(),
+            rocks: Vec::new(),
         };
+        if f.cfg.trees > 0 {
+            f.rocks = crate::rocks::scatter(&f.terrain, f.cfg.seed);
+        }
         f.plant_initial();
         // room for the forest to grow back denser than it started
         f.max_plants = f.plants.len() + f.plants.len() / 4 + 1024;
@@ -312,6 +318,10 @@ impl Forest {
             (0.5 + m * 0.5) * (1.0 - alt * 0.7) * 0.7,
             alt * alt * 2.4 + m * alt,
             alt * (1.0 - m) * 1.6 + (1.0 - m) * 0.25,
+            // fir, douglas fir, redwood (in groves, low and wet)
+            alt * m * 1.8 + alt * alt * 0.6,
+            (1.0 - (alt - 0.45).abs() * 1.6).max(0.0) * (0.6 + m * 0.6) * (0.5 + patch),
+            (1.0 - alt * 0.8) * (0.3 + m) * 2.0 * smooth01((patch - 0.42) * 5.0),
         ];
         let total: f32 = w.iter().sum();
         let mut t = r * total;
@@ -591,6 +601,18 @@ impl Forest {
 
     /// Trunk colliders of every tree whose base is inside the box (x, z).
     #[must_use]
+    /// Rocks whose centre lies in an xz box, for colliders (each is a block
+    /// of `radius` around `pos`, `height` tall, buried ~0.74·height below).
+    pub fn rocks_in(&self, min: Vec2, max: Vec2) -> Vec<crate::rocks::Rock> {
+        self.rocks
+            .iter()
+            .filter(|r| {
+                r.pos.x >= min.x && r.pos.x <= max.x && r.pos.z >= min.y && r.pos.z <= max.y
+            })
+            .copied()
+            .collect()
+    }
+
     pub fn trees_in(&self, min: Vec2, max: Vec2) -> Vec<TrunkCollider> {
         let mut out = Vec::new();
         let g0x = (((min.x + self.cfg.size * 0.5) / GRID_CELL).floor().max(0.0) as usize)
@@ -657,4 +679,9 @@ impl Forest {
         }
         (t, u, logs)
     }
+}
+
+fn smooth01(x: f32) -> f32 {
+    let t = x.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }

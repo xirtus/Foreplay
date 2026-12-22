@@ -78,6 +78,11 @@ pub const CULL_FLAG_ZERO_FIRST_INSTANCE: u32 = 1 << 3;
 /// Cull uniform flag: enable GPU Hi-Z depth-max pyramid occlusion culling.
 pub const CULL_FLAG_HIZ_OCCLUSION: u32 = 1 << 4;
 
+/// Cull uniform flag: emit `first_instance = slot` (the compacted [`GpuVisibleClusterDraw`]
+/// index), so an indexed visibility-buffer raster can find its cluster from `instance_index`
+/// and its triangle from `first_index / 3 + primitive_index`. Needs `INDIRECT_FIRST_INSTANCE`.
+pub const CULL_FLAG_FIRST_INSTANCE_SLOT: u32 = 1 << 5;
+
 /// Default conservative NDC depth bias for Hi-Z occlusion culling (prevents self-culling/popping).
 pub const DEFAULT_HIZ_DEPTH_BIAS: f32 = 0.0005;
 
@@ -593,6 +598,12 @@ pub struct ClusterBuildConfig {
     pub max_lod_levels: usize,
     /// Target child clusters merged per simplified parent cluster (default `4`).
     pub group_size: usize,
+    /// Nanite-style parents (default `false`): simplify each group to about half its triangles
+    /// (best effort, border locked) and split the result into as many `<= max_tris` parent
+    /// clusters as needed, all sharing the group's bounding sphere and error. Groups of meshes
+    /// with many locked borders (architecture, split-vertex props) then still reduce, where the
+    /// single-parent mode needs a full `group_size : 1` reduction or drops the group.
+    pub parent_split: bool,
 }
 
 impl Default for ClusterBuildConfig {
@@ -602,6 +613,7 @@ impl Default for ClusterBuildConfig {
             max_verts_per_cluster: MAX_MESHLET_VERTS,
             max_lod_levels: DEFAULT_MAX_LOD_LEVELS,
             group_size: DEFAULT_CLUSTER_GROUP_SIZE,
+            parent_split: false,
         }
     }
 }
@@ -1250,6 +1262,24 @@ impl ClusterDagBuilder {
             let mut next_level_tris: u32 = 0;
 
             for group in groups {
+                if group.len() >= 2 && config.parent_split {
+                    let _ = try_build_split_parents(
+                        &group,
+                        &pos_vec,
+                        &topo,
+                        &pos_ref_counts,
+                        max_tris,
+                        max_verts,
+                        mesh_radius,
+                        lod_level as u32,
+                        &mut all_indices,
+                        &mut clusters,
+                        &mut cluster_tris_store,
+                        &mut next_level_tris,
+                        &mut next_level_indices,
+                    );
+                    continue;
+                }
                 if group.len() >= 2 {
                     diagnostics.groups_attempted += 1;
                     if try_build_parent_cluster(
@@ -1892,6 +1922,7 @@ fn simplify_cluster_group_qem(
     max_verts: usize,
     mesh_radius: f32,
     lod_level: u32,
+    split: bool,
 ) -> Option<(Vec<[u32; 3]>, u32, f32)> {
     // 1. Gather all triangles and count how many clusters *inside this group* use each `pos_id`.
     let mut combined_tris: Vec<[u32; 3]> = Vec::with_capacity(group.len() * max_tris);
@@ -1940,7 +1971,9 @@ fn simplify_cluster_group_qem(
 
     // Weld unlocked interior vertices sharing `pos_id` when the mesh is flat-shaded/split-vertex
     // or at coarse LOD2+ levels where internal UV seams merge seamlessly without geometric cracks.
-    let weld_interior = local_to_global.len() > combined_tris.len() * 2 || lod_level >= 2;
+    // (never in split mode: welding moves a triangle onto another face's vertex, i.e. another
+    // normal, uv or material; split mode keeps every attribute seam locked instead)
+    let weld_interior = !split && (local_to_global.len() > combined_tris.len() * 2 || lod_level >= 2);
     if weld_interior {
         let mut pid_rep: HashMap<u32, u32> = HashMap::with_capacity(group_pos_refs.len());
         let mut welded_tris = Vec::with_capacity(combined_tris.len());
@@ -2036,6 +2069,9 @@ fn simplify_cluster_group_qem(
     let mut live_tris = nt;
     let mut live_verts = nv;
     let mut group_max_disp = 0.0_f32;
+    // split mode: area-normalised quadric error (RMS distance of the collapsed vertex to the
+    // planes it now stands for), a far tighter bound than the summed collapse lengths
+    let mut group_max_qerr = 0.0_f32;
 
     let mut heap = BinaryHeap::with_capacity(nt * 3);
     let push_edge = |u: u32,
@@ -2065,7 +2101,9 @@ fn simplify_cluster_group_qem(
         }
     }
 
-    while (live_tris > max_tris || live_verts > max_verts) && !heap.is_empty() {
+    // split mode: halve the group (best effort); single-parent mode: fit one cluster
+    let (target_tris, target_verts) = if split { (nt / 2, usize::MAX) } else { (max_tris, max_verts) };
+    while (live_tris > target_tris || live_verts > target_verts) && !heap.is_empty() {
         let Some(cand) = heap.pop() else {
             break;
         };
@@ -2148,6 +2186,13 @@ fn simplify_cluster_group_qem(
 
         let q_u = quadrics[u];
         quadrics[v].add_assign(q_u);
+        if split {
+            let q = &quadrics[v];
+            let w = q.a2 + q.b2 + q.c2;
+            if w > 1e-20 {
+                group_max_qerr = group_max_qerr.max((q.eval(local_pos[v]) / w).sqrt() as f32);
+            }
+        }
         vert_alive[u] = false;
         live_verts = live_verts.saturating_sub(1);
         vert_gen[u] = vert_gen[u].wrapping_add(1);
@@ -2195,7 +2240,7 @@ fn simplify_cluster_group_qem(
         }
     }
 
-    if live_tris == 0 || live_tris > max_tris {
+    if live_tris == 0 || (!split && live_tris > max_tris) || (split && live_tris * 8 > nt * 7) {
         return None;
     }
 
@@ -2225,13 +2270,14 @@ fn simplify_cluster_group_qem(
         out_tris.push(g_tri);
     }
 
-    if out_tris.is_empty() || out_tris.len() > max_tris || unique_count as usize > max_verts {
+    if out_tris.is_empty() || (!split && (out_tris.len() > max_tris || unique_count as usize > max_verts)) {
         return None;
     }
 
     // Ensure strict monotonic error increase across levels for watertight DAG cut.
-    let min_step_err = 1e-4 * mesh_radius.max(1.0);
-    let parent_self_err = max_child_err + group_max_disp.max(min_step_err);
+    let min_step_err = if split { 1e-6 } else { 1e-4 } * mesh_radius.max(1.0);
+    let step_err = if split { group_max_qerr } else { group_max_disp };
+    let parent_self_err = max_child_err + step_err.max(min_step_err);
     Some((out_tris, unique_count, parent_self_err))
 }
 
@@ -2262,6 +2308,7 @@ fn try_build_parent_cluster(
         max_verts,
         mesh_radius,
         lod_level,
+        false,
     )?;
 
     let tri_count = out_tris.len() as u32;
@@ -2349,6 +2396,97 @@ fn pass_through_parent(
     p_idx
 }
 
+/// Nanite-style group simplification (`ClusterBuildConfig::parent_split`): simplify `group` to
+/// about half its triangles and pack the result into Morton-ordered `<= max_tris / max_verts`
+/// parent clusters. Every parent and child of the group carries the group's enclosing sphere
+/// (parents as their own bounds, children as their parent bounds) and the same error, so the
+/// per-cluster test `self_err_px < t <= parent_err_px` picks all parents or all children of a
+/// group from every viewpoint (watertight cut).
+#[allow(clippy::too_many_arguments)]
+fn try_build_split_parents(
+    group: &[usize],
+    positions: &[Vec3],
+    topo: &PositionalTopology,
+    global_pos_ref_counts: &[u32],
+    max_tris: usize,
+    max_verts: usize,
+    mesh_radius: f32,
+    lod_level: u32,
+    all_indices: &mut Vec<u32>,
+    clusters: &mut Vec<ClusterMeta>,
+    cluster_tris_store: &mut Vec<Vec<[u32; 3]>>,
+    next_level_tris: &mut u32,
+    next_level_indices: &mut Vec<usize>,
+) -> Option<()> {
+    let (out_tris, _, parent_err) = simplify_cluster_group_qem(
+        group,
+        clusters,
+        cluster_tris_store,
+        positions,
+        topo,
+        global_pos_ref_counts,
+        max_tris,
+        max_verts,
+        mesh_radius,
+        lod_level,
+        true,
+    )?;
+    let sorted = morton_sort_triangles(&out_tris, positions);
+    let mut parents = Vec::new();
+    let mut cur: Vec<[u32; 3]> = Vec::with_capacity(max_tris);
+    let mut verts: Vec<u32> = Vec::with_capacity(max_verts);
+    let flush = |cur: &mut Vec<[u32; 3]>, verts: &mut Vec<u32>, all_indices: &mut Vec<u32>, clusters: &mut Vec<ClusterMeta>, store: &mut Vec<Vec<[u32; 3]>>, parents: &mut Vec<usize>| {
+        if !cur.is_empty() {
+            parents.push(push_cluster(cur, positions, lod_level, parent_err, verts.len() as u32, all_indices, clusters, store));
+            cur.clear();
+            verts.clear();
+        }
+    };
+    for tri in sorted {
+        let new = tri.iter().enumerate().filter(|&(k, v)| !verts.contains(v) && !tri[..k].contains(v)).count();
+        if cur.len() >= max_tris || verts.len() + new > max_verts {
+            flush(&mut cur, &mut verts, all_indices, clusters, cluster_tris_store, &mut parents);
+        }
+        for v in tri {
+            if !verts.contains(&v) {
+                verts.push(v);
+            }
+        }
+        cur.push(tri);
+    }
+    flush(&mut cur, &mut verts, all_indices, clusters, cluster_tris_store, &mut parents);
+
+    // one sphere for the whole group: encloses every parent and child
+    let mut pts: Vec<Vec3> = Vec::with_capacity(parents.len() * 2 + group.len() * 2);
+    for &id in parents.iter().chain(group) {
+        let c = Vec3::from_array(clusters[id].bounds_center);
+        let r = clusters[id].bounds_radius;
+        pts.push(c - Vec3::splat(r));
+        pts.push(c + Vec3::splat(r));
+    }
+    let (g_center, mut g_radius) = compute_bounding_sphere(&pts);
+    for &id in parents.iter().chain(group) {
+        let c = Vec3::from_array(clusters[id].bounds_center);
+        g_radius = g_radius.max(g_center.distance(c) + clusters[id].bounds_radius + 1e-5);
+    }
+    for &p in &parents {
+        let cm = &mut clusters[p];
+        cm.bounds_center = g_center.to_array();
+        cm.bounds_radius = g_radius;
+        cm.parent_center = g_center.to_array();
+        cm.parent_radius = g_radius;
+        *next_level_tris += cm.index_count / 3;
+        next_level_indices.push(p);
+    }
+    for &cid in group {
+        clusters[cid].parent_center = g_center.to_array();
+        clusters[cid].parent_radius = g_radius;
+        clusters[cid].parent_error = parent_err;
+        clusters[cid].parent_cluster = parents.first().map(|&p| p as u32);
+    }
+    Some(())
+}
+
 // ============================================================================
 // 3. WGSL Compute Shaders (`cs_hiz_from_depth`, `cs_hiz_downsample`, `cs_cull_clusters`)
 // ============================================================================
@@ -2383,6 +2521,52 @@ fn cs_hiz_from_depth(@builtin(global_invocation_id) gid: vec3<u32>) {
     textureStore(dst_hiz, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(max_d, 0.0, 0.0, 1.0));
 }
 "#;
+
+/// Reverse-Z variant of [`NANITE_HIZ_FROM_DEPTH_WGSL`]: the source depth buffer is cleared to
+/// `0.0` (far) and tested with `GreaterEqual`, so mip 0 stores `1 - min(d)` and the pyramid keeps
+/// the standard `1.0 = far sky` max-depth convention expected by `cs_cull_clusters`. Pair it with a
+/// Hi-Z view-projection pre-multiplied by [`reverse_z_to_standard`].
+pub const NANITE_HIZ_FROM_REVERSE_DEPTH_WGSL: &str = r#"
+@group(0) @binding(0) var src_depth: texture_depth_2d;
+@group(0) @binding(1) var dst_hiz: texture_storage_2d<r32float, write>;
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_hiz_from_depth(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let dst_dim = textureDimensions(dst_hiz);
+    if (gid.x >= dst_dim.x || gid.y >= dst_dim.y) {
+        return;
+    }
+    let src_dim = textureDimensions(src_depth, 0);
+    let x0 = (gid.x * src_dim.x) / dst_dim.x;
+    let x1 = min(((gid.x + 1u) * src_dim.x + dst_dim.x - 1u) / dst_dim.x, src_dim.x);
+    let y0 = (gid.y * src_dim.y) / dst_dim.y;
+    let y1 = min(((gid.y + 1u) * src_dim.y + dst_dim.y - 1u) / dst_dim.y, src_dim.y);
+    let end_x = max(x1, min(x0 + 1u, src_dim.x));
+    let end_y = max(y1, min(y0 + 1u, src_dim.y));
+
+    var min_d: f32 = 1.0;
+    for (var sy: u32 = y0; sy < end_y; sy = sy + 1u) {
+        for (var sx: u32 = x0; sx < end_x; sx = sx + 1u) {
+            let d = textureLoad(src_depth, vec2<i32>(i32(sx), i32(sy)), 0);
+            min_d = min(min_d, d);
+        }
+    }
+    textureStore(dst_hiz, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(1.0 - min_d, 0.0, 0.0, 1.0));
+}
+"#;
+
+/// Clip-space remap `z' = w - z` turning a reverse-Z (`near = 1`, `far = 0`) projection into the
+/// standard `[0, 1]` near-to-far convention of the Hi-Z pyramid (`ndc' = 1 - ndc`). Pre-multiply
+/// the camera `view_proj` with it when culling against a [`NaniteHiZPyramid::new_reverse_z`].
+#[must_use]
+pub fn reverse_z_to_standard() -> Mat4 {
+    Mat4::from_cols_array(&[
+        1.0, 0.0, 0.0, 0.0, //
+        0.0, 1.0, 0.0, 0.0, //
+        0.0, 0.0, -1.0, 0.0, //
+        0.0, 0.0, 1.0, 1.0,
+    ])
+}
 
 /// WGSL compute shader `cs_hiz_downsample` reducing mip `k-1` into mip `k` via
 /// `max(d00, d10, d01, d11)` for standard `[0, 1]` near-to-far depth (`1.0` = far sky).
@@ -2419,6 +2603,7 @@ const CULL_FLAG_BACKFACE: u32 = 2u;
 const CULL_FLAG_LOD: u32 = 4u;
 const CULL_FLAG_ZERO_FIRST_INSTANCE: u32 = 8u;
 const CULL_FLAG_HIZ_OCCLUSION: u32 = 16u;
+const CULL_FLAG_FIRST_INSTANCE_SLOT: u32 = 32u;
 
 const INST_FLAG_DISABLE_BACKFACE: u32 = 1u;
 const INST_FLAG_FORCE_LOD0: u32 = 2u;
@@ -2748,11 +2933,14 @@ fn cs_cull_clusters(
 
     if (slot < u_cull.counts_flags.y) {
         let first_index = cluster.errors_and_draw.z;
-        let out_first_instance = select(
+        var out_first_instance = select(
             inst.mesh_info.z,
             0u,
             (cull_flags & CULL_FLAG_ZERO_FIRST_INSTANCE) != 0u,
         );
+        if ((cull_flags & CULL_FLAG_FIRST_INSTANCE_SLOT) != 0u) {
+            out_first_instance = slot;
+        }
         indirect_draws[slot] = GpuDrawIndexedIndirectArgs(
             index_count,
             1u,
@@ -4012,6 +4200,18 @@ impl NaniteHiZPyramid {
     /// of size `(depth_width, depth_height)` and compile the Hi-Z downsample compute pipelines.
     #[must_use]
     pub fn new(device: &wgpu::Device, depth_width: u32, depth_height: u32) -> Self {
+        Self::with_source(device, depth_width, depth_height, NANITE_HIZ_FROM_DEPTH_WGSL)
+    }
+
+    /// Like [`Self::new`] for a reverse-Z depth buffer (cleared to `0.0`, `GreaterEqual` test):
+    /// the pyramid still stores standard `1.0 = far` max depth (see
+    /// [`NANITE_HIZ_FROM_REVERSE_DEPTH_WGSL`] and [`reverse_z_to_standard`]).
+    #[must_use]
+    pub fn new_reverse_z(device: &wgpu::Device, depth_width: u32, depth_height: u32) -> Self {
+        Self::with_source(device, depth_width, depth_height, NANITE_HIZ_FROM_REVERSE_DEPTH_WGSL)
+    }
+
+    fn with_source(device: &wgpu::Device, depth_width: u32, depth_height: u32, from_depth_wgsl: &str) -> Self {
         let from_depth_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("nanite_hiz_from_depth_bgl"),
             entries: &[
@@ -4066,7 +4266,7 @@ impl NaniteHiZPyramid {
 
         let from_depth_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("nanite_hiz_from_depth_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(NANITE_HIZ_FROM_DEPTH_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(from_depth_wgsl.into()),
         });
         let from_depth_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("nanite_hiz_from_depth_pl"),
@@ -6403,6 +6603,23 @@ fn read_mapped_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(deprecated)] // the renderer builds its projection with this constructor
+    fn reverse_z_remap_matches_standard_depth() {
+        // reverse-Z infinite projection: ndc 1 at the near plane, -> 0 far away;
+        // the remap must give 0 at near and -> 1 far, i.e. 1 - ndc
+        let proj = Mat4::perspective_infinite_reverse_rh(1.0, 1.5, 0.25);
+        let remap = reverse_z_to_standard() * proj;
+        for z in [0.25f32, 1.0, 10.0, 500.0, 40_000.0] {
+            let p = bevy_math::Vec4::new(0.3, -0.2, -z, 1.0);
+            let a = proj * p;
+            let b = remap * p;
+            assert!((a.w - b.w).abs() < 1e-6 && (a.x - b.x).abs() < 1e-6);
+            let (rev, std) = (a.z / a.w, b.z / b.w);
+            assert!((std - (1.0 - rev)).abs() < 1e-5, "z {z}: rev {rev} std {std}");
+        }
+    }
 
     /// Build a deterministic closed UV-sphere rock mesh with multi-octave boulder displacement.
     /// `stacks = 100, slices = 103` -> `2 * 103 + 98 * 103 * 2 = 20,394` triangles (`> 20,000`!).
