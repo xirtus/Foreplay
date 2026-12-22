@@ -588,7 +588,8 @@ fn strafe_when(style: &Style, way: f32, speed: f32, when: When, seconds: f32) ->
 }
 
 /// Stepping round on the spot at `rate` rad/s to the left, from a stand and
-/// back to one, `going` seconds long at full rate.
+/// back to one, `going` seconds long at full rate. `phase` 0.35..0.6 lets the
+/// inside foot open the turn; the other way round the toes would cross.
 pub fn turn(style: &Style, rate: f32, going: f32, phase: f32) -> Clip {
     // Quicker turns take quicker steps, never more than about 70 degrees each.
     let stride_s = (1.05 - 0.09 * rate).max(0.62);
@@ -614,9 +615,11 @@ pub fn turn(style: &Style, rate: f32, going: f32, phase: f32) -> Clip {
         twist: -2.5 * rate,
         ..Upper::standing(style, 0.0)
     };
-    let ease = 0.25;
-    let when = When::Burst { wait: 0.7, ease, going, phase };
-    gait(&steps, style, 0.0, when, 1.9 + going + 2.0 * ease, style.foot_out + 0.02, hips, &up)
+    let (ease, wait) = (0.25, 0.7);
+    // `phase` is where the stride is when the turn begins.
+    let when = When::Burst { wait, ease, going, phase: phase - wait / stride_s };
+    // Feet a little wider than in a stand, so the toes clear each other.
+    gait(&steps, style, 0.0, when, 1.9 + going + 2.0 * ease, style.foot_out + STAND_OUT + 0.015, hips, &up)
 }
 
 /// Standing and breathing.
@@ -700,7 +703,7 @@ pub fn database(style: &Style) -> Database {
     }
     // Round on the spot; mirrored below for the other way.
     for rate in [1.2f32, 2.4, 4.0, 5.5] {
-        for (going, phase) in [(0.1f32, 0.1f32), (0.1, 0.35), (1.8, 0.1), (1.8, 0.6)] {
+        for (going, phase) in [(0.1f32, 0.55f32), (0.1, 0.4), (1.8, 0.55), (1.8, 0.4)] {
             clips.push((format!("spin_{rate}_{going}_{phase}"), turn(style, rate, going, phase)));
         }
     }

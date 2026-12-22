@@ -152,6 +152,14 @@ puts the ball of each foot where the motion has it (`GroundIn::feet`), since
 other leg proportions alone make planted feet slide (27 cm/s on the Meshy hero,
 5 with it).
 
+With plugin `persona-people` the player is a Genny person
+(`play/hero/person.rs`, `Hero::use_person`, who it is: `people::PLAYER`). The
+hero rig is built to the person's height, legs, arms and shoulders and keeps
+doing every move, on foot or not; `BodyDriver::copy` hands its pose over
+without a floor, so it holds on slopes, in the water and in the air. The balls
+of the feet land where the rig's do, and so do the wrists while the hands hold
+something. Eyes, brows, lashes and hair (`play/people.rs`) ride on the skull.
+
 When a planted foot can no longer reach its print (a hard turn, a stop from a
 sprint), it takes a quick step to the new one instead of dragging. Between two
 frames of the 30 Hz motion the ball of the foot is put on the line between
@@ -163,7 +171,8 @@ at 60 Hz), and legs ease into full reach instead of snapping straight.
 `BodyDriver` puts the pose on another skeleton each frame. `GENNY` maps it to
 `foreplay-anatomy`, so every `foreplay-people` person can be driven: joint
 turns are copied from T-pose to T-pose, vertebrae share the bend, ankles go
-exactly to the motion's pinned feet, and soles stay on the floor. Scale the
+exactly to the motion's pinned feet, and soles stay on the floor. A trailing
+foot that stands too far back comes up on its ball before the hips drop. Scale the
 database by `leg_ratio` first, so strides fit the person. Genny people's toes
 now bend at the ball of the foot, so heels can lift.
 
@@ -181,5 +190,4 @@ at the person's ankles:
 Search takes about 0.4 ms (18,132 rows, brute force) every third frame; a
 tree or the learned stage 2 is needed before crowds use it.
 
-Missing: slopes and stairs on people, relaxed fingers (Genny's hand skin follows one bone), motion
-that differs by mass and age.
+Missing: slopes and stairs for the passers-by, motion that differs by mass and age.

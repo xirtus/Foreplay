@@ -15,7 +15,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 
 /// The last part of a leg's reach that is eased into.
-const EASE: f32 = 0.01;
+const EASE: f32 = 0.015;
 /// Faster than this (for a 1.75 m body) is a run, m/s.
 const RUN_FROM: f32 = 1.95;
 

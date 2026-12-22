@@ -1012,7 +1012,8 @@
     "crate": "foreplay-motion",
     "paths": [
       "crates/foreplay-motion",
-      "crates/foreplay-showcase/src/play/hero/learned.rs"
+      "crates/foreplay-showcase/src/play/hero/learned.rs",
+      "crates/foreplay-showcase/src/play/hero/jump.rs"
     ],
     "entry": [
       "bvh::parse",
@@ -1037,7 +1038,7 @@
       "docs/LEARNED_ANIMATION.md"
     ],
     "repo": "",
-    "notes": "Moves the player on foot in any direction (side steps and backing up included), and the persona-people passers-by. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
+    "notes": "Moves the player on foot in any direction (side steps, backing up, turning on the spot, jumps and landings included), and the persona-people passers-by. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
   },
   {
     "id": "mass-city",
@@ -1343,11 +1344,13 @@
     "id": "persona-people",
     "name": "Persona people (realistic crowds and heroes)",
     "category": "character",
-    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, and painted everyday clothes. In the island showcase the passers-by become Persona people.",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, and painted everyday clothes. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
     "status": "experimental",
     "crate": "foreplay-people",
     "paths": [
       "crates/foreplay-people",
+      "crates/foreplay-showcase/src/play/people.rs",
+      "crates/foreplay-showcase/src/play/hero/person.rs",
       "crates/foreplay-showcase/src/play/crowd.rs"
     ],
     "entry": [

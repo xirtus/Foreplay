@@ -1,6 +1,6 @@
 use super::*;
 use crate::play::hero::Hero;
-use crate::play::people::{GamePerson, PLAYER, TOWN};
+use crate::play::people::{GamePerson, HAIR, PLAYER, TOWN};
 use foreplay_gameplay::{AnimState, AvatarMode, Surface, WaterSample, WorldQuery};
 use foreplay_motion::own::Style;
 
@@ -49,7 +49,7 @@ fn everyone_in_town_is_in_the_cast() {
 #[test]
 fn the_rig_has_the_persons_measures() {
     for name in [PLAYER, "Mei"] {
-        let (body, sk) = PersonBody::new(GamePerson::named(name).unwrap()).unwrap();
+        let (body, sk) = PersonBody::new(GamePerson::named(name, HAIR).unwrap()).unwrap();
         let ratio = body.driver.leg_ratio;
         assert!((ratio - 1.0).abs() < 0.01, "{name}'s legs are {ratio:.3} of the rig's");
         assert!((sk.prop.height - body.body.person.height_m).abs() < 1e-3);

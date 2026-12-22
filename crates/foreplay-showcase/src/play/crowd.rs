@@ -12,7 +12,7 @@
 
 use super::hero::build::Detail;
 use super::hero::Hero;
-use super::people::{GamePerson, TOWN};
+use super::people::{GamePerson, FAR_HAIR, TOWN};
 use super::rpg::content::{roster, Place};
 use super::rpg::nav::NavGraph;
 use super::rpg::npc::Places;
@@ -165,8 +165,8 @@ impl Crowd {
                 let styles = [Style::default(), Style::confident(), Style::relaxed()].map(|s| MotionLibrary::own(&s));
                 for i in 0..n {
                     let body = match TOWN.get(i) {
-                        Some(name) => GamePerson::named(name),
-                        None => Person::random(seed.wrapping_mul(1_000_003).wrapping_add(i as u64)).ok().and_then(GamePerson::new),
+                        Some(name) => GamePerson::named(name, FAR_HAIR),
+                        None => Person::random(seed.wrapping_mul(1_000_003).wrapping_add(i as u64)).ok().and_then(|p| GamePerson::new(p, FAR_HAIR)),
                     };
                     let Some(body) = body else { continue };
                     let Some(mover) = Mover::new(&styles[i % styles.len()], &body.person, [0.0; 3], 0.0) else { continue };

@@ -21,9 +21,11 @@ pub const PLAYER: &str = "Dorian";
 /// The people in town, by name; walkers beyond these are random people.
 pub const TOWN: [&str; 8] = ["Alma", "Ellis", "Wren", "Kofi", "Iris", "Theo", "Naomi", "Jun"];
 
-/// Hair strands per head. Each is drawn wider than a real hair, so that a few
-/// thousand cover the scalp.
-const STRANDS: usize = 6_000;
+/// Hair strands on the player's head. Each is drawn wider than a real hair, so
+/// that a few thousand cover the scalp.
+pub const HAIR: usize = 6_000;
+/// Fewer and wider, for people seen from further away.
+pub const FAR_HAIR: usize = 1_800;
 
 /// One person, ready to draw.
 pub struct GamePerson {
@@ -41,26 +43,27 @@ pub struct GamePerson {
 }
 
 impl GamePerson {
-    /// Someone from the cast, by name.
-    pub fn named(name: &str) -> Option<Self> {
+    /// Someone from the cast, by name, with so many hair strands.
+    pub fn named(name: &str, strands: usize) -> Option<Self> {
         let c = cast_member(name)?;
         let mut person = cast_person(c).ok()?;
-        // Everyone their own trousers and shoes.
+        // Everyone their own trousers and shoes, in bright colours.
         let seed = name.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(b.into()));
-        let own = Outfit::random(seed, person.recipe.sex);
+        let bright = |c: [f32; 3]| c.iter().copied().fold(0.0, f32::max) - c.iter().copied().fold(1.0, f32::min) > 0.4;
+        let own = (0..32).map(|k| Outfit::random(seed + k, person.recipe.sex)).find(|o| bright(o.bottom) && bright(o.shoes) && o.bottom != person.outfit.top)?;
         person.set_outfit(Outfit { bottom: own.bottom, shoes: own.shoes, sleeves: own.sleeves, legs: own.legs, ..person.outfit });
-        Self::dressed(person, &c.params())
+        Self::dressed(person, &c.params(), strands)
     }
 
     /// Any other person.
-    pub fn new(person: Person) -> Option<Self> {
+    pub fn new(person: Person, strands: usize) -> Option<Self> {
         let looks = people_params(&person);
-        Self::dressed(person, &looks)
+        Self::dressed(person, &looks, strands)
     }
 
     /// Puts eyes, brows and hair on `person` (tens of milliseconds: use a
     /// worker thread).
-    fn dressed(person: Person, looks: &FaceParams) -> Option<Self> {
+    fn dressed(person: Person, looks: &FaceParams, strands: usize) -> Option<Self> {
         let skin = person.pose(&PoseSpec::rest()).ok()?;
         let skull = (0..person.anatomy.bones().len()).find(|i| person.anatomy.bone_name(*i) == Some("skull"))?;
         let h = person.anatomy.bones()[skull].head;
@@ -119,8 +122,9 @@ impl GamePerson {
         for l in face_rig().ok()?.brows(&pos, &normals, looks, &face.eyes) {
             ribbon(&mut head, &l.points, l.root_width * 1.5, l.tip_width, brow_colour(looks.hair_colour), centre);
         }
-        for s in people_hair(&person, &skin, STRANDS) {
-            ribbon(&mut head, &s.strand.points, 0.0024, 0.0009, s.colour, centre);
+        let wide = (HAIR as f32 / strands.max(1) as f32).sqrt();
+        for s in people_hair(&person, &skin, strands) {
+            ribbon(&mut head, &s.strand.points, 0.0024 * wide, 0.0009 * wide, s.colour, centre);
         }
         Some(Self { head: Arc::new(head), colors, indices, skull: Vec3::new(h[0], h[1], h[2]), eyes: (face.eyes[0].centre + face.eyes[1].centre) * 0.5, person })
     }

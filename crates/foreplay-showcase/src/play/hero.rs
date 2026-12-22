@@ -190,7 +190,7 @@ impl Hero {
         std::thread::Builder::new()
             .name("hero-person".into())
             .spawn(move || {
-                if let Some(b) = crate::play::people::GamePerson::named(name).and_then(person::PersonBody::new) {
+                if let Some(b) = crate::play::people::GamePerson::named(name, crate::play::people::HAIR).and_then(person::PersonBody::new) {
                     tx.send(b).ok();
                 }
             })
