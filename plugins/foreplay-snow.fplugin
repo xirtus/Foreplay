@@ -1,0 +1,39 @@
+{
+  "id": "foreplay-snow",
+  "name": "Snow you can dig, pack, throw and build with",
+  "category": "physics",
+  "summary": "Houdini-look snow with one mass ledger: a heightfield ground, MLS-MPM flowing snow, broken lumps and grains, snowballs, rolled balls stacked into snowmen, and built walls in 3 cm voxels. First-person hands dig and pack; the walker wears a parka over a real human body.",
+  "status": "experimental",
+  "crate": "foreplay-snow",
+  "paths": [
+    "crates/foreplay-snow",
+    "scripts/snow"
+  ],
+  "entry": [
+    "Snow",
+    "Detail",
+    "Play"
+  ],
+  "used_by": [],
+  "controls": {
+    "Right mouse / R": "dig a handful",
+    "F": "pack the ball",
+    "Left mouse / E": "throw",
+    "N / G": "set the ball into a wall / smooth it",
+    "B": "roll a big ball, set it, stack a snowman"
+  },
+  "depends": [
+    "avatar-locomotion"
+  ],
+  "tags": [
+    "sandbox",
+    "physics",
+    "snow"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "crates/foreplay-snow/README.md"
+  ],
+  "repo": "",
+  "notes": "Run: cargo run --release -p foreplay-snow --features app --bin snowfield (--bench, --shots DIR, --watch DIST,DEG). scripts/snow/fetch_body.sh fetches Meta's MHR mean body (Apache-2.0, sha-pinned, never committed) for the walker's human shape. A sand version is planned for sandcastles."
+}

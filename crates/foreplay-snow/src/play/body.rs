@@ -29,7 +29,7 @@ fn flip(p: Vec3) -> Vec3 {
     v(-p.x, p.y, p.z)
 }
 /// Both ends of each bone: spine, head, right arm, left arm, right leg, left leg.
-fn segments() -> [(Vec3, Vec3); BONES] {
+pub(super) fn segments() -> [(Vec3, Vec3); BONES] {
     let arm = [(SHOULDER, ELBOW), (ELBOW, WRIST)];
     let leg = [(HIP, KNEE), (KNEE, ANKLE), (ANKLE, TOE)];
     let m = |(a, b): (Vec3, Vec3)| (flip(a), flip(b));
@@ -174,9 +174,28 @@ fn parts(p: Vec3) -> [(u8, f32); 7] {
         (6, scarf),
     ]
 }
+/// The figure: MHR's human body under the parka when its file is there (see `human`), with the
+/// boots, beanie, goggles and scarf drawn as before; otherwise the drawn figure alone.
 pub fn build(s: &mut Snow) -> (Mesh, Skin) {
+    match super::human::Grig::load().and_then(|g| super::human::dress(&g, &segments())) {
+        Some((mut body, mut skin)) => {
+            let (kit, kit_skin) = drawn(s, &[3, 4, 6, 7]);
+            let base = (body.v.len() / 8) as u32;
+            body.v.extend_from_slice(&kit.v);
+            body.i.extend(kit.i.iter().map(|i| i + base));
+            skin.extend(kit_skin);
+            (body, skin)
+        }
+        None => drawn(s, &[1, 2, 3, 4, 5, 6, 7]),
+    }
+}
+/// The garments numbered in `keep`, meshed from their distance fields and skinned.
+fn drawn(s: &mut Snow, keep: &[u8]) -> (Mesh, Skin) {
     let mut m = s.mesh_sdf(v3(-0.46, -0.01, -0.20), v3(0.46, 1.86, 0.20), 0.0115, |p| {
-        parts(g3(p)).iter().fold(1.0, |d, e| e.1.min(d))
+        parts(g3(p))
+            .iter()
+            .filter(|e| keep.contains(&e.0))
+            .fold(1.0, |d, e| e.1.min(d))
     });
     let seg = segments();
     let skin =
@@ -185,6 +204,7 @@ pub fn build(s: &mut Snow) -> (Mesh, Skin) {
                 let p = v(q[0], q[1], q[2]);
                 let id = parts(p)
                     .iter()
+                    .filter(|e| keep.contains(&e.0))
                     .fold((1, 9.0), |b, e| if e.1 < b.1 { *e } else { b })
                     .0;
                 q[6] = id as f32;
