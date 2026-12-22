@@ -22,7 +22,10 @@
 //! 4. **Atomic Sub-Emitter Spawn Rings (`cs_consume_sub_emitters`):**
 //!    Parent collision/death events append to a bounded GPU atomic queue (`atomicAdd`), which
 //!    spawns child particles into a dedicated child ring slice with velocity inheritance and
-//!    exact spawn conservation.
+//!    exact spawn conservation. The resident path (`step_resident`) adds a deterministic four-pass
+//!    expansion with a frozen event snapshot, generation tags (`state_meta[0]` high bits) and a
+//!    per-step child-pool budget, so children (`max_generation > 1`) can cascade to grandchildren
+//!    without a full-state upload or in-step slot-write race.
 
 use std::f32::consts::PI;
 use std::time::Instant;
@@ -45,6 +48,13 @@ pub const PARTICLE_FLAG_COLLIDED_THIS_STEP: u32 = 1 << 1;
 pub const PARTICLE_FLAG_DIED_THIS_STEP: u32 = 1 << 2;
 /// Particle writes its trajectory into the trail ring buffer.
 pub const PARTICLE_FLAG_EMIT_TRAIL: u32 = 1 << 3;
+/// Sub-emitter generation lives in the high 24 bits of `state_meta[0]` (`[flags | generation]`),
+/// keeping the low byte for the existing flags. Authored particles start at generation `0`.
+pub const PARTICLE_GENERATION_SHIFT: u32 = 8;
+/// Bit mask of the sub-emitter generation field in `state_meta[0]`.
+pub const PARTICLE_GENERATION_MASK: u32 = 0xffff_ff00;
+/// Largest representable sub-emitter generation (24 bits).
+pub const MAX_SUB_EMITTER_GENERATION: u32 = 0x00ff_ffff;
 
 /// Collision response mode for particle colliders.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -107,6 +117,23 @@ impl AdvancedGpuParticle {
             color_size: [0.0; 4],
             state_meta: [0; 4],
         }
+    }
+
+    /// Sub-emitter generation of this particle (`0` for authored particles, `1` for children,
+    /// `2` for grandchildren, ...).
+    #[inline]
+    #[must_use]
+    pub const fn generation(&self) -> u32 {
+        (self.state_meta[0] & PARTICLE_GENERATION_MASK) >> PARTICLE_GENERATION_SHIFT
+    }
+
+    /// Replace the sub-emitter generation field of `state_meta[0]`, preserving the flags byte
+    /// and the other `state_meta` words.
+    #[must_use]
+    pub const fn with_generation(mut self, generation: u32) -> Self {
+        self.state_meta[0] = (self.state_meta[0] & !PARTICLE_GENERATION_MASK)
+            | ((generation << PARTICLE_GENERATION_SHIFT) & PARTICLE_GENERATION_MASK);
+        self
     }
 
     /// Returns `true` when this particle is active.
@@ -468,6 +495,17 @@ pub struct SubEmitterConfig {
     pub child_pool_offset: u32,
     /// Capacity of the child ring slice inside `particles`.
     pub child_pool_len: u32,
+    /// Highest sub-emitter generation that may exist. Authored particles are generation `0`;
+    /// a generation `g` particle may emit only while `g < max_generation`, and its children are
+    /// generation `g + 1`. `1` (default) is the legacy single-generation pool (parents only).
+    /// `2` enables a cascade `generation 0 -> 1 -> 2`; `N` allows `N` child generations.
+    ///
+    /// Cascade expands the resident event window from `[0, child_pool_offset)` to the full
+    /// active slot range. Per-step children are capped to `child_pool_len` (overflow is counted,
+    /// never allowed to wrap two writes onto one slot in the same step), so a cascade can never
+    /// exceed the reserved resident capacity or recurse in host code. Values above
+    /// [`MAX_SUB_EMITTER_GENERATION`] are rejected by `step_resident`.
+    pub max_generation: u32,
 }
 
 impl Default for SubEmitterConfig {
@@ -482,6 +520,7 @@ impl Default for SubEmitterConfig {
             child_color: [1.0, 0.7, 0.2],
             child_pool_offset: 0,
             child_pool_len: 0,
+            max_generation: 1,
         }
     }
 }
@@ -703,6 +742,11 @@ pub struct AdvancedParticleSimOutput {
     pub spawned_children: u32,
     pub parent_collisions: u32,
     pub parent_deaths: u32,
+    /// Sub-emitter children dropped because a single step tried to create more children than
+    /// the child ring holds. The deterministic per-step budget is `min(queued_events *
+    /// spawn_count, child_pool_len)`; trailing children beyond it are dropped (never written
+    /// twice into one slot). `0` when the child ring never overflows.
+    pub overflow_children: u32,
     pub next_child_cursor: u32,
     pub dispatch_ms: f64,
     pub used_hardware_gpu: bool,
@@ -753,18 +797,22 @@ struct ParticleSimUniforms {
     sub_params: [f32; 4],
     /// `rgb` = child_color, `w` = ribbon_size
     sub_color_and_ribbon: [f32; 4],
+    /// `[max_generation, 0, 0, 0]` — sub-emitter generation cap.
+    cascade: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<ParticleSimUniforms>() == 112);
+const _: () = assert!(std::mem::size_of::<ParticleSimUniforms>() == 128);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 struct GpuSpawnEvent {
     pos_and_seed: [f32; 4],
     vel_and_count: [f32; 4],
+    /// `[parent_generation, 0, 0, 0]` — the child becomes `parent_generation + 1`.
+    meta: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<GpuSpawnEvent>() == 32);
+const _: () = assert!(std::mem::size_of::<GpuSpawnEvent>() == 48);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
@@ -773,6 +821,11 @@ struct SimCounters {
     spawned_children: u32,
     parent_collisions: u32,
     parent_deaths: u32,
+    /// Children dropped by the per-step child-pool budget (reset every resident step).
+    overflow_children: u32,
+    /// Stateless-oracle attempt counter used to grant at most `child_pool_len` child slots per
+    /// call without relying on atomic queue order (reset every step).
+    attempted_children: u32,
 }
 
 /// Uniform block for `cs_expand_particle_burst` (five `vec4`s = 80 bytes).
@@ -971,8 +1024,17 @@ impl AdvancedParticleSimInput {
     fn to_uniforms(&self) -> ParticleSimUniforms {
         let p_count = self.particles.len() as u32;
         let sub = self.sub_emitter.unwrap_or_default();
+        // Cascade (max_generation > 1) widens the event window from the authored parent range
+        // `[0, child_pool_offset)` to every active slot. The generation gate (`g < max_generation`)
+        // then decides which child generations may still emit; generation 1 children only start
+        // firing on the *next* step (children are created after `cs_particles_step`).
+        let cascade = sub.max_generation > 1;
         let parent_limit = if self.sub_emitter.is_some() && sub.child_pool_len > 0 {
-            sub.child_pool_offset.min(p_count)
+            if cascade {
+                p_count
+            } else {
+                sub.child_pool_offset.min(p_count)
+            }
         } else {
             p_count
         };
@@ -1025,6 +1087,7 @@ impl AdvancedParticleSimInput {
                 sub.child_color[2],
                 self.ribbon_mesh.size.max(1e-3),
             ],
+            cascade: [sub.max_generation, 0, 0, 0],
         }
     }
 }
@@ -1519,6 +1582,7 @@ pub fn step_advanced_particles_cpu(input: &AdvancedParticleSimInput) -> Advanced
     let col_count = u.counts[3] as usize;
     let sub_trigger = u.trail_and_sub[2];
     let sub_spawn_count = u.trail_and_sub[3];
+    let max_generation = u.cascade[0];
 
     for (pi, p) in particles.iter_mut().enumerate() {
         p.state_meta[0] &= !(PARTICLE_FLAG_COLLIDED_THIS_STEP | PARTICLE_FLAG_DIED_THIS_STEP);
@@ -1578,7 +1642,7 @@ pub fn step_advanced_particles_cpu(input: &AdvancedParticleSimInput) -> Advanced
             trail_ring[slot] = [pos.x, pos.y, pos.z, age];
         }
 
-        if pi < parent_limit && sub_spawn_count > 0 {
+        if pi < parent_limit && sub_spawn_count > 0 && p.generation() < max_generation {
             let fire = (sub_trigger == 0 && expired) || (sub_trigger == 1 && collided);
             if fire {
                 counters.queued_events += 1;
@@ -1590,6 +1654,7 @@ pub fn step_advanced_particles_cpu(input: &AdvancedParticleSimInput) -> Advanced
                         f32::from_bits(p.state_meta[1] ^ u.pool_and_frame[3]),
                     ],
                     vel_and_count: [vel.x, vel.y, vel.z, sub_spawn_count as f32],
+                    meta: [p.generation(), 0, 0, 0],
                 });
             }
         }
@@ -1600,7 +1665,14 @@ pub fn step_advanced_particles_cpu(input: &AdvancedParticleSimInput) -> Advanced
     let pool_off = u.pool_and_frame[0];
     let pool_len = u.pool_and_frame[1];
     if pool_len > 0 && sub_spawn_count > 0 {
-        for ev in &events {
+        // Deterministic per-step budget: a ring-wrapping single step would otherwise have two
+        // event invocations write the same slot. Trailing children beyond `budget` are dropped
+        // and counted; the cursor advances only by children that really exist.
+        let total_children = (events.len() as u64).saturating_mul(u64::from(sub_spawn_count));
+        let budget = total_children.min(u64::from(pool_len)) as u32;
+        counters.overflow_children = total_children.saturating_sub(u64::from(budget)).min(u64::from(u32::MAX)) as u32;
+        let mut spawned_this_step = 0u32;
+        'events: for ev in &events {
             let ev_pos = Vec3::new(ev.pos_and_seed[0], ev.pos_and_seed[1], ev.pos_and_seed[2]);
             let ev_vel = Vec3::new(
                 ev.vel_and_count[0],
@@ -1609,7 +1681,11 @@ pub fn step_advanced_particles_cpu(input: &AdvancedParticleSimInput) -> Advanced
             );
             let base_seed = ev.pos_and_seed[3].to_bits();
             let count = ev.vel_and_count[3] as u32;
+            let child_generation = ev.meta[0].wrapping_add(1);
             for k in 0..count {
+                if spawned_this_step >= budget {
+                    break 'events;
+                }
                 let slot_idx = (pool_off + (cursor % pool_len)) as usize;
                 cursor = cursor.wrapping_add(1);
                 if let Some(child) = particles.get_mut(slot_idx) {
@@ -1631,8 +1707,10 @@ pub fn step_advanced_particles_cpu(input: &AdvancedParticleSimInput) -> Advanced
                         u.sub_params[3],
                         s,
                         false,
-                    );
+                    )
+                    .with_generation(child_generation);
                     counters.spawned_children += 1;
+                    spawned_this_step += 1;
                 }
             }
         }
@@ -1654,6 +1732,7 @@ pub fn step_advanced_particles_cpu(input: &AdvancedParticleSimInput) -> Advanced
         spawned_children: counters.spawned_children,
         parent_collisions: counters.parent_collisions,
         parent_deaths: counters.parent_deaths,
+        overflow_children: counters.overflow_children,
         next_child_cursor: cursor,
         dispatch_ms: t0.elapsed().as_secs_f64() * 1000.0,
         used_hardware_gpu: false,
@@ -1751,6 +1830,29 @@ impl ParticleCompactionReadback {
                     0,
                 ]
     }
+}
+
+/// Small verification-only readback of the GPU sub-emitter counters (`pt_cnt`), without copying
+/// particle state, trail ring or ribbon vertices.
+///
+/// `spawned_children` is the persistent child-ring cursor for the resident path (cumulative
+/// since the seed) and the per-call budget for the stateless oracle. `queued_events`,
+/// `parent_collisions`, `parent_deaths`, `overflow_children` and `attempted_children` are reset
+/// every step. This is a harness-only helper; the frame path never calls it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParticleSubEmitterCounters {
+    /// Sub-emitter events queued by this step (after the generation gate).
+    pub queued_events: u32,
+    /// Resident: persistent child-ring cursor; stateless: children spawned this call.
+    pub spawned_children: u32,
+    /// Emitter-range collisions this step.
+    pub parent_collisions: u32,
+    /// Emitter-range deaths this step.
+    pub parent_deaths: u32,
+    /// Children dropped by the per-step child-pool budget this step.
+    pub overflow_children: u32,
+    /// Stateless-oracle attempt counter for this call (`child_pool_len` cap).
+    pub attempted_children: u32,
 }
 
 /// Cumulative instrumentation of the resident **spawn / burst channel** (additive to
@@ -1909,6 +2011,7 @@ pub struct AdvancedParticlesGpuRunner {
     sub_det_bgl: wgpu::BindGroupLayout,
     sub_det_count_pipe: wgpu::ComputePipeline,
     sub_det_scan_pipe: wgpu::ComputePipeline,
+    sub_det_collect_pipe: wgpu::ComputePipeline,
     sub_det_consume_pipe: wgpu::ComputePipeline,
     burst_bgl: wgpu::BindGroupLayout,
     burst_pipe: wgpu::ComputePipeline,
@@ -1988,11 +2091,20 @@ impl AdvancedParticlesGpuRunner {
         let sub_reset_pipe = step_pipes.pop().expect("sub reset");
         let sub_pipe = step_pipes.pop().expect("sub");
         let step_pipe = step_pipes.pop().expect("step");
-        // Deterministic resident sub-emitter expansion: block counts -> block scan -> consume.
+        // Deterministic resident sub-emitter expansion: block counts -> block scan -> event
+        // snapshot -> consume. The snapshot is required for cascade: once children in the child
+        // pool also emit, a parent slot can be overwritten by another invocation in the same
+        // step, so the consume pass must never read live particle state.
         let sub_det_bgl = create_compute_bgl(
             device,
             "gpu_particles_sub_emitter_det_bgl",
-            &[B::Uniform, B::StorageRw, B::StorageRw, B::StorageRw],
+            &[
+                B::Uniform,
+                B::StorageRw,
+                B::StorageRw,
+                B::StorageRw,
+                B::StorageRw,
+            ],
         );
         let mut sub_det_pipes = create_compute_pipelines(
             device,
@@ -2002,11 +2114,13 @@ impl AdvancedParticlesGpuRunner {
             &[
                 "cs_sub_block_counts",
                 "cs_sub_scan_blocks",
+                "cs_sub_collect_events",
                 "cs_sub_consume",
             ],
             cache,
         );
         let sub_det_consume_pipe = sub_det_pipes.pop().expect("sub det consume");
+        let sub_det_collect_pipe = sub_det_pipes.pop().expect("sub det collect");
         let sub_det_scan_pipe = sub_det_pipes.pop().expect("sub det scan");
         let sub_det_count_pipe = sub_det_pipes.pop().expect("sub det count");
         let trail_pipe = create_compute_pipelines(
@@ -2066,6 +2180,7 @@ impl AdvancedParticlesGpuRunner {
             sub_det_bgl,
             sub_det_count_pipe,
             sub_det_scan_pipe,
+            sub_det_collect_pipe,
             sub_det_consume_pipe,
             burst_bgl,
             burst_pipe,
@@ -2252,15 +2367,25 @@ impl AdvancedParticlesGpuRunner {
     /// **Sub-emitters:** `sub_emitter = Some(config)` with `child_pool_len > 0` is accepted. The
     /// child pool must lie inside the reserved resident capacity
     /// (`child_pool_offset + child_pool_len <= capacity`); at the seed the active range is
-    /// extended to cover the pool (dead slots, same as an authored dead child pool) and parents
-    /// are `[0, child_pool_offset)`. Each step the GPU emits parent collision/death events,
-    /// expands them into the child ring slice with the deterministic three-pass expansion
-    /// ([`GPU_PARTICLES_SUB_EMITTER_WGSL`]) in ascending parent-slot order, and the same-frame
-    /// alive compaction includes the new children. Counter semantics: `queued_spawn_events`,
-    /// `parent_collisions` and `parent_deaths` are per step; the child-ring cursor is persistent
-    /// (it starts at the seed's `input.child_cursor` and the runner reports
+    /// extended to cover the pool (dead slots, same as an authored dead child pool). With
+    /// `max_generation = 1` (the default) emitters are the authored parent range
+    /// `[0, child_pool_offset)`. With `max_generation > 1` the event window widens to the full
+    /// active range and the generation gate (`generation < max_generation`) lets generation-1
+    /// children emit on a later step, generation-2 grandchildren, ... The generation is stored
+    /// in the high 24 bits of `state_meta[0]` (flags keep the low byte); children are created
+    /// after `cs_particles_step`, so a child can only fire on the NEXT step. Per step the GPU
+    /// expands at most `child_pool_len` children (`overflow_children` counts dropped trailing
+    /// children, so one step can never wrap two writes onto one ring slot) using the
+    /// deterministic four-pass expansion ([`GPU_PARTICLES_SUB_EMITTER_WGSL`], frozen event
+    /// snapshot + ascending slot rank), and the same-frame alive compaction includes the new
+    /// children. `max_generation > MAX_SUB_EMITTER_GENERATION` and a config whose
+    /// `capacity * spawn_count` overflows the 32-bit child budget are rejected before mutation.
+    /// Counter semantics: `queued_spawn_events`, `parent_collisions`, `parent_deaths` and
+    /// `overflow_children` are per step; the child-ring cursor is persistent (it starts at the
+    /// seed's `input.child_cursor`, advances only by the capped budget, and the runner reports
     /// `next_child_cursor` from the GPU counter). No sub-emitter state is uploaded after seed.
-    /// `run` / `run_with_readback` remain the stateless sub-emitter oracle (atomic event queue).
+    /// `run` / `run_with_readback` remain the stateless sub-emitter oracle (atomic event queue,
+    /// same generation gate and per-step budget).
     pub fn step_resident(
         &mut self,
         device: &wgpu::Device,
@@ -2350,6 +2475,23 @@ impl AdvancedParticlesGpuRunner {
                 return Err(RenderHardwareError::Execution(
                     "step_resident: non-finite sub-emitter parameter".into(),
                 ));
+            }
+            if sub.max_generation > MAX_SUB_EMITTER_GENERATION {
+                return Err(RenderHardwareError::Execution(format!(
+                    "step_resident: sub-emitter max_generation {} exceeds the representable {MAX_SUB_EMITTER_GENERATION}",
+                    sub.max_generation
+                )));
+            }
+            // `cs_sub_scan_blocks` computes `queued_events * spawn_count` in 32-bit arithmetic.
+            // Reject a configuration that could overflow it before any state mutation: an
+            // overflowing per-step child budget would defeat the child-ring cap.
+            if (capacity as u128).saturating_mul(u128::from(sub.spawn_count))
+                > u128::from(u32::MAX)
+            {
+                return Err(RenderHardwareError::Execution(format!(
+                    "step_resident: sub-emitter spawn_count {} x capacity {capacity} overflows the 32-bit child budget",
+                    sub.spawn_count
+                )));
             }
         }
         let layout = (capacity, cap, sections);
@@ -2461,11 +2603,15 @@ impl AdvancedParticlesGpuRunner {
         let mut u = input.to_uniforms();
         if resident.is_some() {
             // The step range is the active slot count (seed + appends + the child pool). With a
-            // sub-emitter the parent limit is the child-pool offset (same rule as `to_uniforms`),
-            // so only slots below the pool emit events. The resident cursor is GPU-owned (the
-            // cumulative `spawned_children` counter); the seed's `child_cursor` is its base.
+            // legacy single-generation sub-emitter the parent limit is the child-pool offset
+            // (same rule as `to_uniforms`), so only slots below the pool emit events. With a
+            // cascade (`max_generation > 1`) the window widens to every active slot and the
+            // generation gate (`generation < max_generation`) stops the recursion. The resident
+            // cursor is GPU-owned (the cumulative `spawned_children` counter); the seed's
+            // `child_cursor` is its base.
             u.counts[0] = active_count as u32;
             u.counts[1] = match input.sub_emitter.filter(|sub| sub.child_pool_len > 0) {
+                Some(sub) if sub.max_generation > 1 => active_count as u32,
                 Some(sub) => sub.child_pool_offset.min(active_count as u32),
                 None => active_count as u32,
             };
@@ -2650,7 +2796,7 @@ impl AdvancedParticlesGpuRunner {
                 device,
                 "pt_sub_bg",
                 &self.sub_det_bgl,
-                &["pt_u", "pt_p", "pt_block_counts", "pt_cnt"],
+                &["pt_u", "pt_p", "pt_block_counts", "pt_cnt", "pt_ev"],
             );
         }
 
@@ -2725,7 +2871,9 @@ impl AdvancedParticlesGpuRunner {
         }
         if resident_sub_active {
             // Deterministic resident sub-emitter: event block counts -> exclusive block scan
-            // (advances the child cursor) -> consume in ascending parent-slot order.
+            // (advances the child cursor by the capped budget) -> event snapshot -> consume.
+            // The snapshot pass is what makes cascade race-free: children may overwrite parent
+            // slots in the same step, so the consume pass reads only the frozen event records.
             encode_particle_pass(
                 enc.encoder_mut(),
                 "cs_sub_block_counts_pass",
@@ -2740,6 +2888,14 @@ impl AdvancedParticlesGpuRunner {
                 &self.sub_det_scan_pipe,
                 self.pool.bind_group("pt_sub_bg"),
                 [1, 1, 1],
+                None,
+            );
+            encode_particle_pass(
+                enc.encoder_mut(),
+                "cs_sub_collect_events_pass",
+                &self.sub_det_collect_pipe,
+                self.pool.bind_group("pt_sub_bg"),
+                [wg_p, 1, 1],
                 None,
             );
             encode_particle_pass(
@@ -2910,6 +3066,7 @@ impl AdvancedParticlesGpuRunner {
                     spawned_children: 0,
                     parent_collisions: 0,
                     parent_deaths: 0,
+                    overflow_children: 0,
                     next_child_cursor: if resident.is_some() {
                         self.resident_child_cursor_base
                             .wrapping_add(self.resident_children_total)
@@ -2955,10 +3112,15 @@ impl AdvancedParticlesGpuRunner {
         copy_mapped_pod_into(rb_cnt, 1, &mut cnt_vec)?;
         let counters = cnt_vec[0];
         // Resident sub-emitter counters: `spawned_children` is the persistent child-ring
-        // cursor/total, so the per-step child count is this step's event total * spawn_count.
-        // The stateless oracle resets `spawned_children` every call and keeps the old mapping.
+        // cursor/total, advanced by the capped per-step budget. The per-step child count is the
+        // attempted event total minus the dropped overflow count (0 for the stateless oracle,
+        // which reports its per-call spawned_children directly).
         let step_children = if resident.is_some() {
-            counters.queued_events.wrapping_mul(u.trail_and_sub[3])
+            let attempted = u64::from(counters.queued_events)
+                * u64::from(u.trail_and_sub[3]);
+            attempted
+                .saturating_sub(u64::from(counters.overflow_children))
+                .min(u64::from(u32::MAX)) as u32
         } else {
             counters.spawned_children
         };
@@ -2979,6 +3141,7 @@ impl AdvancedParticlesGpuRunner {
                 spawned_children: step_children,
                 parent_collisions: counters.parent_collisions,
                 parent_deaths: counters.parent_deaths,
+                overflow_children: counters.overflow_children,
                 next_child_cursor,
                 dispatch_ms: t0.elapsed().as_secs_f64() * 1000.0,
                 used_hardware_gpu: true,
@@ -3281,6 +3444,44 @@ impl AdvancedParticlesGpuRunner {
             sections,
         })
     }
+
+    /// Verification-only readback of the GPU sub-emitter counters (`pt_cnt`): a 24-byte copy,
+    /// no particle/trail/ribbon state. Harness-only; the frame path never calls it.
+    pub fn read_subemitter_counters(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<ParticleSubEmitterCounters, RenderHardwareError> {
+        if !self.has_dispatched {
+            return Err(RenderHardwareError::Execution(
+                "read_subemitter_counters: no particle dispatch has been recorded yet".into(),
+            ));
+        }
+        let cnt_bytes = std::mem::size_of::<SimCounters>() as u64;
+        self.pool.ensure_readback(device, "pt_rb_cnt", cnt_bytes);
+        {
+            let mut enc =
+                ComputeEncoderHelper::new(device, "gpu_particles_sub_counter_readback");
+            enc.copy_buf(
+                self.pool.buffer("pt_cnt"),
+                self.pool.buffer("pt_rb_cnt"),
+                cnt_bytes,
+            );
+            enc.submit(queue);
+        }
+        map_and_wait_read_buffers(device, &[self.pool.buffer("pt_rb_cnt")])?;
+        let mut counters: Vec<SimCounters> = Vec::with_capacity(1);
+        copy_mapped_pod_into(self.pool.buffer("pt_rb_cnt"), 1, &mut counters)?;
+        let c = counters[0];
+        Ok(ParticleSubEmitterCounters {
+            queued_events: c.queued_events,
+            spawned_children: c.spawned_children,
+            parent_collisions: c.parent_collisions,
+            parent_deaths: c.parent_deaths,
+            overflow_children: c.overflow_children,
+            attempted_children: c.attempted_children,
+        })
+    }
 }
 
 /// Step the advanced GPU particle compute pipeline (`GPU_PARTICLES_ADVANCED_WGSL`) on a live `wgpu::Device`
@@ -3321,6 +3522,7 @@ struct ParticleSimUniforms {
     pool_and_frame: vec4<u32>,
     sub_params: vec4<f32>,
     sub_color_and_ribbon: vec4<f32>,
+    cascade: vec4<u32>,
 };
 
 struct AdvancedGpuParticle {
@@ -3572,6 +3774,7 @@ struct ParticleSimUniforms {
     pool_and_frame: vec4<u32>,
     sub_params: vec4<f32>,
     sub_color_and_ribbon: vec4<f32>,
+    cascade: vec4<u32>,
 };
 
 struct AdvancedGpuParticle {
@@ -3600,6 +3803,7 @@ struct GpuCollider {
 struct GpuSpawnEvent {
     pos_and_seed: vec4<f32>,
     vel_and_count: vec4<f32>,
+    meta: vec4<u32>,
 };
 
 struct SimCounters {
@@ -3607,6 +3811,8 @@ struct SimCounters {
     spawned_children: atomic<u32>,
     parent_collisions: atomic<u32>,
     parent_deaths: atomic<u32>,
+    overflow_children: atomic<u32>,
+    attempted_children: atomic<u32>,
 };
 
 @group(0) @binding(0) var<uniform> u: ParticleSimUniforms;
@@ -3922,14 +4128,16 @@ fn cs_particles_step(@builtin(global_invocation_id) gid: vec3<u32>) {
     particles[pi] = p;
 
     let sub_spawn_count = u.trail_and_sub.w;
-    if pi < parent_limit && sub_spawn_count > 0u {
+    let parent_generation = p.state_meta.x >> 8u;
+    if pi < parent_limit && sub_spawn_count > 0u && parent_generation < u.cascade.x {
         let sub_trigger = u.trail_and_sub.z;
         if (sub_trigger == 0u && expired) || (sub_trigger == 1u && collided) {
             let slot = atomicAdd(&counters.queued_events, 1u);
             if slot < max(u.counts.x, 16u) {
                 spawn_events[slot] = GpuSpawnEvent(
                     vec4<f32>(pos, bitcast<f32>(p.state_meta.y ^ u.pool_and_frame.w)),
-                    vec4<f32>(vel, f32(sub_spawn_count))
+                    vec4<f32>(vel, f32(sub_spawn_count)),
+                    vec4<u32>(parent_generation, 0u, 0u, 0u)
                 );
             }
         }
@@ -3950,8 +4158,17 @@ fn cs_consume_sub_emitters(@builtin(global_invocation_id) gid: vec3<u32>) {
     let base_seed = bitcast<u32>(ev.pos_and_seed.w);
     let pool_off = u.pool_and_frame.x;
     let init_cursor = u.pool_and_frame.z;
+    let child_generation = (ev.meta.x + 1u) << 8u;
 
     for (var k = 0u; k < cnt; k = k + 1u) {
+        // Deterministic capacity budget: only the first `pool_len` child attempts of this call
+        // may take a cursor index. The rest are counted as overflow and never write a slot, so
+        // two invocations can never target the same child-ring slot in one call.
+        let attempt = atomicAdd(&counters.attempted_children, 1u);
+        if attempt >= pool_len {
+            atomicAdd(&counters.overflow_children, 1u);
+            continue;
+        }
         let c_idx = atomicAdd(&counters.spawned_children, 1u);
         let slot_idx = pool_off + ((init_cursor + c_idx) % pool_len);
         if slot_idx < u.counts.x {
@@ -3965,7 +4182,7 @@ fn cs_consume_sub_emitters(@builtin(global_invocation_id) gid: vec3<u32>) {
                 vec4<f32>(ev.pos_and_seed.xyz, 0.0),
                 vec4<f32>(cvel, u.sub_params.z),
                 vec4<f32>(u.sub_color_and_ribbon.xyz, u.sub_params.w),
-                vec4<u32>(FLAG_ALIVE, s, 0u, 0u)
+                vec4<u32>(FLAG_ALIVE | child_generation, s, 0u, 0u)
             );
         }
     }
@@ -3980,25 +4197,36 @@ fn cs_reset_sub_step_counters() {
     atomicStore(&counters.queued_events, 0u);
     atomicStore(&counters.parent_collisions, 0u);
     atomicStore(&counters.parent_deaths, 0u);
+    atomicStore(&counters.overflow_children, 0u);
+    atomicStore(&counters.attempted_children, 0u);
 }
 
 "#;
 
-/// Deterministic resident sub-emitter expansion (Wave G G4e).
+/// Deterministic resident sub-emitter expansion (Wave G G4e, cascaded in Wave H G4h).
 ///
 /// The stateless oracle keeps the atomic event-queue consumer (`cs_consume_sub_emitters`).
-/// The resident path runs these three passes instead, so events are processed in ascending
+/// The resident path runs these four passes instead, so events are processed in ascending
 /// parent-slot order (the same order as `step_advanced_particles_cpu`) without atomics:
-/// 1. `cs_sub_block_counts` — number of firing parents per 64-slot block.
+/// 1. `cs_sub_block_counts` — number of firing emitters per 64-slot block (`generation <
+///    max_generation` and `pi < parent_limit`).
 /// 2. `cs_sub_scan_blocks` — exclusive block prefixes; lane 0 writes the per-step event total
-///    (`queued_events`) and advances the persistent child cursor (`spawned_children`).
-/// 3. `cs_sub_consume` — event rank within block → child cursor index → child record.
+///    (`queued_events`), the capped child budget (`min(events * spawn_count, child_pool_len)`)
+///    and the overflow count, and advances the persistent child cursor by only the budget.
+/// 3. `cs_sub_collect_events` — freezes the firing emitter's position / velocity / seed /
+///    generation into `events[event_rank]`. This snapshot is required for cascade: children
+///    living in the child pool can be overwritten by another invocation in the same step, so the
+///    consume pass must never read live particle state.
+/// 4. `cs_sub_consume` — event index → child cursor index → child record (generation + 1).
 ///
-/// A child's ring slot is `pool_offset + ((cursor_base + rank * spawn_count + k) % pool_len)`,
-/// where `cursor_base` is the cumulative child count before this step. That is the stateless
-/// oracle's ring order, but it is derived from the parent slot instead of an atomic queue, so
-/// the same state yields the same children on every run (as long as one step spawns no more
-/// children than the pool holds; larger steps wrap and would race on the overwritten slot).
+/// A child's ring slot is `pool_offset + ((cursor_base + event_idx * spawn_count + k) %
+/// pool_len)`, where `cursor_base` is the cumulative child count before this step. That is the
+/// stateless oracle's ring order, but it is derived from the parent slot instead of an atomic
+/// queue, so the same state yields the same children on every run. One step may spawn at most
+/// `child_pool_len` children: trailing children beyond the budget are dropped and counted in
+/// `overflow_children`, so two invocations can never target the same overwritten ring slot in a
+/// step. Generation `g` emitters only fire while `g < max_generation` (`max_generation = 1`
+/// preserves the legacy single-generation pool; larger values cascade, generation `g + 1`).
 pub const GPU_PARTICLES_SUB_EMITTER_WGSL: &str = r#"
 struct ParticleSimUniforms {
     gravity_and_dt: vec4<f32>,
@@ -4008,6 +4236,7 @@ struct ParticleSimUniforms {
     pool_and_frame: vec4<u32>,
     sub_params: vec4<f32>,
     sub_color_and_ribbon: vec4<f32>,
+    cascade: vec4<u32>,
 };
 
 struct AdvancedGpuParticle {
@@ -4017,11 +4246,19 @@ struct AdvancedGpuParticle {
     state_meta: vec4<u32>,
 };
 
+struct GpuSpawnEvent {
+    pos_and_seed: vec4<f32>,
+    vel_and_count: vec4<f32>,
+    meta: vec4<u32>,
+};
+
 struct SimCounters {
     queued_events: atomic<u32>,
     spawned_children: atomic<u32>,
     parent_collisions: atomic<u32>,
     parent_deaths: atomic<u32>,
+    overflow_children: atomic<u32>,
+    attempted_children: atomic<u32>,
 };
 
 @group(0) @binding(0) var<uniform> u: ParticleSimUniforms;
@@ -4029,6 +4266,10 @@ struct SimCounters {
 // 1 u32 per 64-slot block: event count, rewritten in place with the exclusive prefix by pass 2.
 @group(0) @binding(2) var<storage, read_write> block_counts: array<u32>;
 @group(0) @binding(3) var<storage, read_write> counters: SimCounters;
+// Frozen this-step event snapshot: consume never reads live particle state. Cascade children
+// may overwrite a parent slot from another invocation in the same step, so the snapshot is
+// required for deterministic child records.
+@group(0) @binding(4) var<storage, read_write> events: array<GpuSpawnEvent>;
 
 const FLAG_COLLIDED: u32 = 2u;
 const FLAG_DIED: u32 = 4u;
@@ -4058,6 +4299,9 @@ fn sub_event(pi: u32) -> bool {
         return false;
     }
     let p = particles[pi];
+    if ((p.state_meta.x >> 8u) >= u.cascade.x) {
+        return false;
+    }
     let trigger = u.trail_and_sub.z;
     if (trigger == 0u) {
         return (p.state_meta.x & FLAG_DIED) != 0u;
@@ -4117,14 +4361,29 @@ fn cs_sub_scan_blocks(@builtin(local_invocation_id) lid: vec3<u32>) {
     }
     if (lane == 0u) {
         let spawn_count = u.trail_and_sub.w;
+        let pool_len = u.pool_and_frame.y;
         let old_total = atomicLoad(&counters.spawned_children);
+        var attempted = 0u;
+        var budget = 0u;
+        if (spawn_count > 0u && pool_len > 0u) {
+            attempted = running * spawn_count;
+            if (running > pool_len / spawn_count) {
+                budget = pool_len;
+            } else {
+                budget = attempted;
+            }
+        }
         atomicStore(&counters.queued_events, running);
-        atomicStore(&counters.spawned_children, old_total + running * spawn_count);
+        // Per-step capacity bound: at most `child_pool_len` children get a distinct cursor
+        // index, so a single step can never wrap two invocations onto the same ring slot. The
+        // excess is counted (never silently lost) and the cursor advances only by the budget.
+        atomicStore(&counters.overflow_children, attempted - budget);
+        atomicStore(&counters.spawned_children, old_total + budget);
     }
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn cs_sub_consume(
+fn cs_sub_collect_events(
     @builtin(local_invocation_id) lid: vec3<u32>,
     @builtin(workgroup_id) wid: vec3<u32>,
 ) {
@@ -4142,30 +4401,55 @@ fn cs_sub_consume(
         rank = rank + s_sub_flags[k];
     }
     let event_rank = block_counts[block] + rank;
-    let spawn_count = u.trail_and_sub.w;
-    let pool_off = u.pool_and_frame.x;
-    let pool_len = u.pool_and_frame.y;
-    // `cs_sub_scan_blocks` already advanced spawned_children by this step's total, so the
-    // cursor base the oracle's `input.child_cursor` would carry into this step is recoverable.
-    let total_children = atomicLoad(&counters.queued_events) * spawn_count;
-    let cursor_base = atomicLoad(&counters.spawned_children) - total_children;
     let p = particles[pi];
-    let base_seed = p.state_meta.y ^ u.pool_and_frame.w;
+    events[event_rank] = GpuSpawnEvent(
+        vec4<f32>(p.pos_age.xyz, bitcast<f32>(p.state_meta.y ^ u.pool_and_frame.w)),
+        vec4<f32>(p.vel_life.xyz, f32(u.trail_and_sub.w)),
+        vec4<u32>(p.state_meta.x >> 8u, 0u, 0u, 0u)
+    );
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_sub_consume(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let ev_idx = gid.x;
+    let event_count = atomicLoad(&counters.queued_events);
+    if (ev_idx >= event_count) {
+        return;
+    }
+    let spawn_count = u.trail_and_sub.w;
+    let pool_len = u.pool_and_frame.y;
+    if (spawn_count == 0u || pool_len == 0u) {
+        return;
+    }
+    let pool_off = u.pool_and_frame.x;
+    let total_children = event_count * spawn_count;
+    var budget = total_children;
+    if (budget > pool_len) {
+        budget = pool_len;
+    }
+    // `cs_sub_scan_blocks` advanced the persistent cursor by the capped budget, so the cursor
+    // base is recoverable without a second counter.
+    let cursor_base = atomicLoad(&counters.spawned_children) - budget;
+    let ev = events[ev_idx];
+    let child_generation = (ev.meta.x + 1u) << 8u;
     for (var k = 0u; k < spawn_count; k = k + 1u) {
-        let child_idx = cursor_base + event_rank * spawn_count + k;
-        let slot_idx = pool_off + (child_idx % pool_len);
+        let child_idx = ev_idx * spawn_count + k;
+        if (child_idx >= budget) {
+            return;
+        }
+        let slot_idx = pool_off + ((cursor_base + child_idx) % pool_len);
         if (slot_idx < u.counts.x) {
-            let s = base_seed + k * 977u;
+            let s = bitcast<u32>(ev.pos_and_seed.w) + k * 977u;
             let rx = hash_u32_unit(s) * 2.0 - 1.0;
             let ry = abs(hash_u32_unit(s + 17u));
             let rz = hash_u32_unit(s + 53u) * 2.0 - 1.0;
             let spread = safe_normalize(vec3<f32>(rx, ry, rz), vec3<f32>(0.0, 1.0, 0.0)) * u.sub_params.y;
-            let cvel = p.vel_life.xyz * u.sub_params.x + spread;
+            let cvel = ev.vel_and_count.xyz * u.sub_params.x + spread;
             particles[slot_idx] = AdvancedGpuParticle(
-                vec4<f32>(p.pos_age.xyz, 0.0),
+                vec4<f32>(ev.pos_and_seed.xyz, 0.0),
                 vec4<f32>(cvel, u.sub_params.z),
                 vec4<f32>(u.sub_color_and_ribbon.xyz, u.sub_params.w),
-                vec4<u32>(1u, s, 0u, 0u)
+                vec4<u32>(1u | child_generation, s, 0u, 0u)
             );
         }
     }
@@ -4182,6 +4466,7 @@ struct ParticleSimUniforms {
     pool_and_frame: vec4<u32>,
     sub_params: vec4<f32>,
     sub_color_and_ribbon: vec4<f32>,
+    cascade: vec4<u32>,
 };
 
 struct AdvancedGpuParticle {
@@ -4500,6 +4785,7 @@ mod tests {
             child_color: [1.0, 0.8, 0.3],
             child_pool_offset: 4,
             child_pool_len: 8,
+            max_generation: 1,
         });
 
         let cpu_out = step_advanced_particles_cpu(&sim);
@@ -5319,6 +5605,7 @@ mod tests {
             child_color: [1.0, 0.8, 0.3],
             child_pool_offset: 4,
             child_pool_len: 8,
+            max_generation: 1,
         });
         sim.resident_state = true;
 
@@ -5469,6 +5756,7 @@ mod tests {
             child_color: [0.2, 1.0, 0.4],
             child_pool_offset: 6,
             child_pool_len: 4,
+            max_generation: 1,
         });
 
         let mut runner = AdvancedParticlesGpuRunner::new(device, None);
@@ -5537,6 +5825,376 @@ mod tests {
         let spill = vec![AdvancedGpuParticle::dead(); 1];
         assert!(runner.append_resident_particles(device, queue, &spill).is_err());
         assert_eq!(runner.resident_active_count(), 10);
+    }
+
+    /// Wave H G4h: generation-1 children emit on a later step and create generation-2
+    /// grandchildren. `max_generation` stops the recursion, every step matches the stateless
+    /// CPU oracle, and two fresh runners are bit-identical.
+    #[test]
+    fn gpu_runner_resident_sub_emitter_cascades_two_generations_with_oracle_parity() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            return;
+        };
+
+        // 2 parents (generation 0), 8-slot child ring. dt = 0.1, parents die at step 1 and
+        // spawn 2 children each (4 generation-1 children). Those live 0.2 s, so they die at
+        // step 3 and spawn 2 grandchildren each (8 generation-2 children). Generation 2 is the
+        // configured cap; their deaths at step 5 queue no events.
+        let mut particles = vec![
+            AdvancedGpuParticle::new(
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::ZERO,
+                0.1,
+                [1.0, 0.4, 0.2],
+                0.05,
+                11,
+                false,
+            ),
+            AdvancedGpuParticle::new(
+                Vec3::new(1.0, 1.0, 0.0),
+                Vec3::ZERO,
+                0.1,
+                [0.2, 0.4, 1.0],
+                0.05,
+                22,
+                false,
+            ),
+        ];
+        particles.resize(10, AdvancedGpuParticle::dead());
+        let mut sim = AdvancedParticleSimInput::new(particles, 2);
+        sim.dt = 0.1;
+        sim.gravity = Vec3::ZERO;
+        sim.damping = 0.0;
+        sim.resident_state = true;
+        sim.sub_emitter = Some(SubEmitterConfig {
+            trigger: SubEmitterTrigger::OnDeath,
+            spawn_count: 2,
+            inherit_velocity: 0.0,
+            speed_spread: 1.0,
+            child_lifetime: 0.2,
+            child_radius: 0.05,
+            child_color: [0.2, 1.0, 0.4],
+            child_pool_offset: 2,
+            child_pool_len: 8,
+            max_generation: 2,
+        });
+
+        let mut runner = AdvancedParticlesGpuRunner::new(device, None);
+        let mut cpu_in = sim.clone();
+        let mut saved_particles = Vec::new();
+        let mut alive_by_generation = Vec::new();
+        let mut events_series = Vec::new();
+        let mut children_series = Vec::new();
+        let mut cursor_series = Vec::new();
+        let mut overflow_series = Vec::new();
+        let mut deaths_series = Vec::new();
+        for step in 0..5u32 {
+            let out = runner
+                .step_resident_with_readback(device, queue, &sim)
+                .expect("resident cascade step");
+            let cpu_out = step_advanced_particles_cpu(&cpu_in);
+            assert_eq!(out.queued_spawn_events, cpu_out.queued_spawn_events, "events step {step}");
+            assert_eq!(out.spawned_children, cpu_out.spawned_children, "children step {step}");
+            assert_eq!(out.parent_collisions, cpu_out.parent_collisions, "collisions step {step}");
+            assert_eq!(out.parent_deaths, cpu_out.parent_deaths, "deaths step {step}");
+            assert_eq!(out.overflow_children, cpu_out.overflow_children, "overflow step {step}");
+            assert_eq!(out.next_child_cursor, cpu_out.next_child_cursor, "cursor step {step}");
+            for (g, c) in out.particles.iter().zip(cpu_out.particles.iter()) {
+                assert_eq!(g.state_meta, c.state_meta, "state_meta parity step {step}");
+                for k in 0..3 {
+                    assert!(
+                        (g.pos_age[k] - c.pos_age[k]).abs() < 1e-3,
+                        "pos parity step {step}"
+                    );
+                    assert!(
+                        (g.vel_life[k] - c.vel_life[k]).abs() < 1e-2,
+                        "vel parity step {step}"
+                    );
+                }
+            }
+            let mut generations = [0u32; 3];
+            for p in &out.particles {
+                if p.is_alive() {
+                    let generation = p.generation() as usize;
+                    assert!(generation < generations.len(), "generation {generation}");
+                    generations[generation] += 1;
+                }
+            }
+            alive_by_generation.push(generations);
+            events_series.push(out.queued_spawn_events);
+            children_series.push(out.spawned_children);
+            cursor_series.push(out.next_child_cursor);
+            overflow_series.push(out.overflow_children);
+            deaths_series.push(out.parent_deaths);
+            assert_eq!(runner.residency_metrics().particle_state_uploads, 1);
+            assert_eq!(runner.residency_metrics().trail_ring_uploads, 1);
+            assert_eq!(runner.residency_metrics().counter_resets, 1);
+            assert_eq!(runner.residency_metrics().resident_seeds, 1);
+            saved_particles.push(out.particles.clone());
+            cpu_in.particles = cpu_out.particles.clone();
+            cpu_in.trail_ring = cpu_out.trail_ring.clone();
+            cpu_in.child_cursor = cpu_out.next_child_cursor;
+        }
+        assert_eq!(
+            alive_by_generation,
+            vec![[0, 4, 0], [0, 4, 0], [0, 0, 8], [0, 0, 8], [0, 0, 0]],
+            "generation 0 -> 1 -> 2 alive counts"
+        );
+        assert_eq!(events_series, vec![2, 0, 4, 0, 0]);
+        assert_eq!(children_series, vec![4, 0, 8, 0, 0]);
+        assert_eq!(cursor_series, vec![4, 4, 12, 12, 12]);
+        assert_eq!(overflow_series, vec![0, 0, 0, 0, 0]);
+        assert_eq!(deaths_series, vec![2, 0, 4, 0, 8]);
+        assert_eq!(runner.resident_children_spawned_total(), 12);
+
+        // A second fresh runner replays the exact same state at every step.
+        let mut runner_b = AdvancedParticlesGpuRunner::new(device, None);
+        for (step, expected) in saved_particles.iter().enumerate() {
+            let again = runner_b
+                .step_resident_with_readback(device, queue, &sim)
+                .expect("resident cascade step b");
+            assert_eq!(&again.particles, expected, "cascade deterministic step {step}");
+        }
+
+        // Control: max_generation = 1 keeps the legacy single generation. Generation-1 children
+        // dying at step 3 must NOT emit grandchildren.
+        let mut single = sim.clone();
+        single.sub_emitter.as_mut().unwrap().max_generation = 1;
+        let mut runner_legacy = AdvancedParticlesGpuRunner::new(device, None);
+        let mut legacy_children = Vec::new();
+        let mut legacy_alive = Vec::new();
+        for _ in 0..3 {
+            let out = runner_legacy
+                .step_resident_with_readback(device, queue, &single)
+                .expect("legacy resident step");
+            legacy_children.push(out.spawned_children);
+            legacy_alive.push(out.particles.iter().filter(|p| p.is_alive()).count() as u32);
+        }
+        assert_eq!(legacy_children, vec![4, 0, 0], "max_generation=1 does not cascade");
+        assert_eq!(legacy_alive, vec![4, 4, 0]);
+    }
+
+    /// Wave H G4h: a single step that would wrap more children than the ring holds is capped to
+    /// `child_pool_len` (overflow counted, no two writes to one slot), deterministic across
+    /// runners, in parity with the CPU oracle, and bad generation / overflowing spawn configs
+    /// are rejected before any state mutation.
+    #[test]
+    fn gpu_runner_resident_sub_emitter_cascade_caps_per_step_children() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            return;
+        };
+
+        // 2 parents die at step 1, spawn_count 4 into a 4-slot ring: 8 attempted, 4 budgeted.
+        // The 4 generation-1 children die at step 3: 16 attempted, 4 budgeted, 12 overflow.
+        let mut particles = vec![
+            AdvancedGpuParticle::new(
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::ZERO,
+                0.1,
+                [1.0, 0.4, 0.2],
+                0.05,
+                11,
+                false,
+            ),
+            AdvancedGpuParticle::new(
+                Vec3::new(1.0, 1.0, 0.0),
+                Vec3::ZERO,
+                0.1,
+                [0.2, 0.4, 1.0],
+                0.05,
+                22,
+                false,
+            ),
+        ];
+        particles.resize(6, AdvancedGpuParticle::dead());
+        let mut sim = AdvancedParticleSimInput::new(particles, 2);
+        sim.dt = 0.1;
+        sim.gravity = Vec3::ZERO;
+        sim.damping = 0.0;
+        sim.resident_state = true;
+        sim.sub_emitter = Some(SubEmitterConfig {
+            trigger: SubEmitterTrigger::OnDeath,
+            spawn_count: 4,
+            inherit_velocity: 0.0,
+            speed_spread: 1.0,
+            child_lifetime: 0.15,
+            child_radius: 0.05,
+            child_color: [0.3, 0.9, 0.7],
+            child_pool_offset: 2,
+            child_pool_len: 4,
+            max_generation: 2,
+        });
+
+        let mut runner = AdvancedParticlesGpuRunner::new(device, None);
+        let mut cpu_in = sim.clone();
+        let mut events_series = Vec::new();
+        let mut children_series = Vec::new();
+        let mut overflow_series = Vec::new();
+        let mut cursor_series = Vec::new();
+        let mut saved_particles = Vec::new();
+        for step in 0..5u32 {
+            let out = runner
+                .step_resident_with_readback(device, queue, &sim)
+                .expect("cascade capacity step");
+            let cpu_out = step_advanced_particles_cpu(&cpu_in);
+            assert_eq!(out.queued_spawn_events, cpu_out.queued_spawn_events, "events step {step}");
+            assert_eq!(out.spawned_children, cpu_out.spawned_children, "children step {step}");
+            assert_eq!(out.overflow_children, cpu_out.overflow_children, "overflow step {step}");
+            assert_eq!(out.next_child_cursor, cpu_out.next_child_cursor, "cursor step {step}");
+            assert!(
+                out.spawned_children + out.overflow_children
+                    == out.queued_spawn_events * 4,
+                "attempted children are budget + overflow step {step}"
+            );
+            assert!(
+                out.spawned_children <= 4,
+                "per-step children never exceed the child ring {step}"
+            );
+            for (g, c) in out.particles.iter().zip(cpu_out.particles.iter()) {
+                assert_eq!(g.state_meta, c.state_meta, "state_meta parity step {step}");
+            }
+            assert!(out
+                .particles
+                .iter()
+                .filter(|p| p.is_alive())
+                .all(|p| p.generation() <= 2));
+            events_series.push(out.queued_spawn_events);
+            children_series.push(out.spawned_children);
+            overflow_series.push(out.overflow_children);
+            cursor_series.push(out.next_child_cursor);
+            saved_particles.push(out.particles.clone());
+            cpu_in.particles = cpu_out.particles.clone();
+            cpu_in.trail_ring = cpu_out.trail_ring.clone();
+            cpu_in.child_cursor = cpu_out.next_child_cursor;
+        }
+        assert_eq!(events_series, vec![2, 0, 4, 0, 0]);
+        assert_eq!(children_series, vec![4, 0, 4, 0, 0]);
+        assert_eq!(overflow_series, vec![4, 0, 12, 0, 0]);
+        assert_eq!(cursor_series, vec![4, 4, 8, 8, 8]);
+        assert_eq!(runner.residency_metrics().particle_state_uploads, 1);
+
+        let mut runner_b = AdvancedParticlesGpuRunner::new(device, None);
+        for (step, expected) in saved_particles.iter().enumerate() {
+            let again = runner_b
+                .step_resident_with_readback(device, queue, &sim)
+                .expect("cascade capacity step b");
+            assert_eq!(&again.particles, expected, "capacity-capped deterministic step {step}");
+        }
+
+        // Bad configuration is rejected before any state mutation / upload.
+        let active_before = runner.resident_active_count();
+        let uploads_before = runner.residency_metrics().particle_state_uploads;
+        let mut bad_generation = sim.clone();
+        bad_generation.sub_emitter.as_mut().unwrap().max_generation =
+            MAX_SUB_EMITTER_GENERATION + 1;
+        assert!(
+            runner
+                .step_resident_with_readback(device, queue, &bad_generation)
+                .is_err(),
+            "max_generation above the 24-bit field is rejected"
+        );
+        let mut bad_spawn = sim.clone();
+        bad_spawn.sub_emitter.as_mut().unwrap().spawn_count = u32::MAX;
+        assert!(
+            runner
+                .step_resident_with_readback(device, queue, &bad_spawn)
+                .is_err(),
+            "capacity * spawn_count overflow is rejected"
+        );
+        assert_eq!(runner.resident_active_count(), active_before);
+        assert_eq!(runner.residency_metrics().particle_state_uploads, uploads_before);
+    }
+
+    /// Wave H G4h: the stateless GPU oracle (`run_with_readback`, atomic event queue) and the CPU
+    /// oracle agree for a cascaded sub-emitter when there is one event per step. spawn_count = 1
+    /// into a 4-slot ring keeps the atomic ordering unambiguous.
+    #[test]
+    fn wgsl_stateless_oracle_matches_cpu_for_cascaded_sub_emitters() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            return;
+        };
+
+        let mut particles = vec![AdvancedGpuParticle::new(
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::ZERO,
+            0.1,
+            [1.0, 0.4, 0.2],
+            0.05,
+            11,
+            false,
+        )];
+        particles.resize(5, AdvancedGpuParticle::dead());
+        let mut sim = AdvancedParticleSimInput::new(particles, 2);
+        sim.dt = 0.1;
+        sim.gravity = Vec3::ZERO;
+        sim.damping = 0.0;
+        sim.sub_emitter = Some(SubEmitterConfig {
+            trigger: SubEmitterTrigger::OnDeath,
+            spawn_count: 1,
+            inherit_velocity: 0.0,
+            speed_spread: 1.0,
+            child_lifetime: 0.2,
+            child_radius: 0.05,
+            child_color: [0.2, 1.0, 0.4],
+            child_pool_offset: 1,
+            child_pool_len: 4,
+            max_generation: 2,
+        });
+
+        let mut runner = AdvancedParticlesGpuRunner::new(device, None);
+        let mut stateless_in = sim.clone();
+        let mut alive_generation_series = Vec::new();
+        let mut events_series = Vec::new();
+        let mut children_series = Vec::new();
+        let mut cursor_series = Vec::new();
+        for step in 0..5u32 {
+            let cpu_out = step_advanced_particles_cpu(&stateless_in);
+            let gpu_out = runner
+                .run_with_readback(device, queue, &stateless_in)
+                .expect("stateless cascade step");
+            assert!(gpu_out.used_hardware_gpu);
+            assert_eq!(gpu_out.queued_spawn_events, cpu_out.queued_spawn_events, "events step {step}");
+            assert_eq!(gpu_out.spawned_children, cpu_out.spawned_children, "children step {step}");
+            assert_eq!(gpu_out.overflow_children, cpu_out.overflow_children, "overflow step {step}");
+            assert_eq!(gpu_out.parent_deaths, cpu_out.parent_deaths, "deaths step {step}");
+            assert_eq!(gpu_out.next_child_cursor, cpu_out.next_child_cursor, "cursor step {step}");
+            for (g, c) in gpu_out.particles.iter().zip(cpu_out.particles.iter()) {
+                assert_eq!(g.state_meta, c.state_meta, "state_meta parity step {step}");
+                for k in 0..3 {
+                    assert!(
+                        (g.pos_age[k] - c.pos_age[k]).abs() < 1e-3,
+                        "pos parity step {step}"
+                    );
+                    assert!(
+                        (g.vel_life[k] - c.vel_life[k]).abs() < 1e-2,
+                        "vel parity step {step}"
+                    );
+                }
+            }
+            let alive_generations: Vec<u32> = gpu_out
+                .particles
+                .iter()
+                .filter(|p| p.is_alive())
+                .map(|p| p.generation())
+                .collect();
+            alive_generation_series.push(alive_generations);
+            events_series.push(gpu_out.queued_spawn_events);
+            children_series.push(gpu_out.spawned_children);
+            cursor_series.push(gpu_out.next_child_cursor);
+            stateless_in.particles = cpu_out.particles.clone();
+            stateless_in.trail_ring = cpu_out.trail_ring.clone();
+            stateless_in.child_cursor = cpu_out.next_child_cursor;
+        }
+        assert_eq!(
+            alive_generation_series,
+            vec![vec![1], vec![1], vec![2], vec![2], Vec::<u32>::new()]
+        );
+        assert_eq!(events_series, vec![1, 0, 1, 0, 0]);
+        assert_eq!(children_series, vec![1, 0, 1, 0, 0]);
+        assert_eq!(cursor_series, vec![1, 1, 2, 2, 2]);
     }
 }
 

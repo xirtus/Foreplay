@@ -510,5 +510,113 @@
       "no temporal pop threshold",
       "shoulder-girdle pose does not change front hair silhouette"
     ]
+  },
+  "round50_combined_assembled": {
+    "note": "all --persona-source Tina.persona.json captures included static top+shorts geometry (4-mesh assembled GLB); cloth is skinned source geometry, not simulated",
+    "front_states": {
+      "neutral": {
+        "lod0_mask_px": 35362,
+        "lod1_mask_px": 35260,
+        "intersection_px": 34886,
+        "union_px": 35736,
+        "symmetric_difference_px": 850,
+        "iou": 0.9762144616073427,
+        "bbox": [
+          [
+            96,
+            49,
+            410,
+            431
+          ],
+          [
+            96,
+            49,
+            409,
+            431
+          ]
+        ]
+      },
+      "blink": {
+        "lod0_mask_px": 35446,
+        "lod1_mask_px": 35345,
+        "intersection_px": 34958,
+        "union_px": 35833,
+        "symmetric_difference_px": 875,
+        "iou": 0.9755811681969134,
+        "bbox": [
+          [
+            96,
+            49,
+            410,
+            431
+          ],
+          [
+            96,
+            49,
+            409,
+            431
+          ]
+        ],
+        "sha": {
+          "lod1": "69f1c6ba3ac7ad60",
+          "baseline": "53fed28c287bf0b9"
+        }
+      },
+      "jaw": {
+        "lod0_mask_px": 35020,
+        "lod1_mask_px": 34882,
+        "intersection_px": 34499,
+        "union_px": 35403,
+        "symmetric_difference_px": 904,
+        "iou": 0.9744654407818546,
+        "bbox": [
+          [
+            95,
+            49,
+            408,
+            432
+          ],
+          [
+            95,
+            49,
+            408,
+            432
+          ]
+        ],
+        "sha": {
+          "lod1": "c9dd1124b7027df4",
+          "baseline": "4fae349a53e4cac2"
+        }
+      },
+      "turn": {
+        "lod0_mask_px": 22187,
+        "lod1_mask_px": 22134,
+        "intersection_px": 21941,
+        "union_px": 22380,
+        "symmetric_difference_px": 439,
+        "iou": 0.980384271671135,
+        "bbox": [
+          [
+            54,
+            43,
+            298,
+            347
+          ],
+          [
+            54,
+            43,
+            298,
+            347
+          ]
+        ]
+      }
+    },
+    "predeclared_threshold": "none",
+    "intersection_measurement": "not performed; hair-only root-removal attempt was byte-identical (preview still draws nodes) so invalid",
+    "missing": [
+      "hair/cloth intersection or tolerance",
+      "cloth simulation; cloth geometry is static/skinned only",
+      "G5-4 FAIL"
+    ]
   }
 }

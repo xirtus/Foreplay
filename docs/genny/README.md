@@ -142,6 +142,15 @@ No Houdini Apprentice was found locally. Follow
 [`visual-ground-truth-protocol.md`](visual-ground-truth-protocol.md), which is
 written for manual GUI execution. In short:
 
+> **Live update (2026-12-22):** Houdini 22.0.540 Apprentice and fxhoudinimcp
+> 2.32.1 are now installed and connected; the official recipe was instantiated
+> and a real Otis-solved frame-1 clay pass was rendered from five full-body
+> views. The as-instantiated default Body Builder frame 1 is an **A-pose**,
+> not a true T-pose, so those images remain a review baseline rather than a
+> completed `tpose` manifest. See
+> [`05-houdini-live-session.md`](05-houdini-live-session.md) for settings,
+> measurements, and open capture steps.
+
 1. Open Houdini Apprentice, record build/license/OS/GPU, set 24 fps,
    1920×1080, 1 unit = 1 m. Place **Test Geometry: Otto Muscle and Tissue
    Simulation**; select `tissue_setup` on `switch_sim_tissue` (fused core +

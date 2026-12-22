@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Wave G G4f — unified render-encoder GPU timing proof on Metal.
+//! Wave H G4g — unified render-encoder GPU timing proof on Metal (v2 workaround).
 //!
-//! Resolves the Wave E G4c `NOT_MEASURED` gap: `UnifiedEncoderTimestamps` used an *empty*
-//! compute pass per timestamp marker on backends without `TIMESTAMP_QUERY_INSIDE_ENCODERS`.
-//! Apple Metal drops an encoder with no work, so those samples read back 0 and the profiler
-//! failed with `Invalid GPU timestamps for geometry_shadows`. The marker pass now dispatches
-//! one no-op compute invocation, so the pass-boundary sample is real.
+//! Builds on Wave G G4f: the deterministic empty-marker-pass zero-sample bug is fixed (the
+//! marker pass dispatches one no-op invocation and the end marker uses
+//! `end_of_pass_write_index`). The 100k / 192px path was still NOT_MEASURED because Metal
+//! pass-boundary timestamp samples went stale/inverted even after late re-resolves
+//! (Mozilla bug 2088073).
+//!
+//! v2 implements the upstream-reported working pattern: a **persistent shared timestamp
+//! query set** per renderer, a **disjoint range per profiled frame**, and resolving only
+//! **after `Queue::on_submitted_work_done`** reports the frame's submissions complete.
+//! Each frame's range is resolved twice independently and must match bit-for-bit; the
+//! per-frame chain must be nondecreasing and cross-frame timestamps strictly increase.
 //!
 //! This binary measures the **unified render encoders** for the 100k indirect particle path
 //! and the particle-off control across independent rounds:
@@ -13,11 +19,14 @@
 //!   1. `profile_frame_blocking_capture` (`BlockingCapture`, includes `surface_overlay`, the
 //!      encoder that issues the two `draw_indirect` particle/ribbon draws) — `--frames` frame
 //!      calls per round, first call is warmup;
-//!   2. `profile_frame` (`ZeroCopyGpuOnly`, no pixel readback) — proves the other profile API
-//!      also records valid timestamps after the fix;
+//!   2. `profile_frame` (`ZeroCopyGpuOnly`, no pixel readback) — the other profile API;
 //!   3. per-encoder p50/p95/max, encoder sum, device timeline span, query accounting
-//!      (capacity / written / marker dispatches / skipped encoders), per-round stability and
-//!      the alive-count series read back after every on-frame.
+//!      (pooled shared query set / per-frame range / marker dispatches), per-round stability,
+//!      the alive-count series and its correlation with `surface_overlay`.
+//!
+//! Trust gates: bit-identical double resolve, monotonic per frame, cross-frame timestamp
+//! advance, strong alive-vs-overlay correlation, >=3 rounds with bounded p50/p95 spread.
+//! A failed gate makes the receipt `status: fail` (the proof exits non-zero).
 //!
 //! Scope is GPU timestamps for the unified *command encoders*. The particle compute step
 //! (`step_resident_timed`) is a separate submission and is not included here; uploads,
@@ -25,7 +34,7 @@
 //!
 //! Usage:
 //!   cargo run -p foreplay-player --bin continuum_gpu_timing_proof -- \
-//!       --out docs/design/continuum-gpu-timing-v1
+//!       --out docs/design/continuum-gpu-timing-v2
 
 #![forbid(unsafe_code)]
 
@@ -47,11 +56,17 @@ use foreplay_render::{
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-const RECEIPT_SCHEMA: &str = "continuum.gpu-timing-receipt/v1";
-const MANIFEST_SCHEMA: &str = "continuum.gpu-timing-manifest/v1";
+const RECEIPT_SCHEMA: &str = "continuum.gpu-timing-receipt/v2";
+const MANIFEST_SCHEMA: &str = "continuum.gpu-timing-manifest/v2";
 const DT_SECONDS: f32 = 1.0 / 60.0;
 const WARMUP_FRAMES: usize = 1;
 const MAX_PROFILE_ATTEMPTS: u32 = 12;
+/// Slots one frame owns in the shared query set (2 per encoder, max 5 encoders).
+const EXPECTED_FRAME_SLOTS: u32 = 10;
+/// Slots in the renderer's persistent shared query set (128 frame ranges x 10 slots).
+const EXPECTED_QUERY_SET_CAPACITY: u32 = 1280;
+/// Trust gate: pooled alive-count vs surface_overlay Pearson correlation.
+const CORRELATION_GATE_R: f64 = 0.8;
 const EXPECTED_OFF: [&str; 3] = [
     "geometry_shadows",
     "deferred_lighting",
@@ -72,7 +87,7 @@ USAGE:
                                [--size <n>] [--seed <u64>] [--rounds <n>] [--repo-root <dir>]
 
   --out <dir>        Output directory for receipt.json + manifest.json
-                     (default: docs/design/continuum-gpu-timing-v1)
+                     (default: docs/design/continuum-gpu-timing-v2)
   --particles <n>    Particle storage capacity (default 100000, must be >= 1000)
   --frames <n>       Blocking-capture profile calls per round, warmup included
                      (default 120, must be >= 30)
@@ -276,6 +291,11 @@ struct ProfSample {
     marker_dispatches: u32,
     skipped_encoders: u32,
     resolve_retries: u32,
+    query_set_capacity: u32,
+    query_range_start: u32,
+    resolves_bitwise_equal: bool,
+    monotonic_per_frame: bool,
+    raw_ticks: Vec<u64>,
 }
 
 impl ProfSample {
@@ -290,6 +310,11 @@ impl ProfSample {
             marker_dispatches: profile.marker_dispatches,
             skipped_encoders: profile.skipped_encoders,
             resolve_retries: profile.resolve_retries,
+            query_set_capacity: profile.query_set_capacity,
+            query_range_start: profile.query_range_start,
+            resolves_bitwise_equal: profile.resolves_bitwise_equal,
+            monotonic_per_frame: profile.monotonic_per_frame,
+            raw_ticks: profile.raw_ticks.clone(),
         }
     }
 
@@ -317,6 +342,38 @@ fn command_values(samples: &[ProfSample], name: &str) -> Vec<f64> {
         .iter()
         .filter_map(|s| s.time(name))
         .collect::<Vec<_>>()
+}
+
+/// One shared query set, disjoint per-frame ranges: every measured frame's range start is
+/// slot-aligned, in bounds and used by no other measured frame of the same renderer.
+fn pool_ranges_disjoint(samples: &[ProfSample]) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut ok = true;
+    for s in samples {
+        if s.query_set_capacity != EXPECTED_QUERY_SET_CAPACITY
+            || s.query_capacity != EXPECTED_FRAME_SLOTS
+            || s.query_range_start % EXPECTED_FRAME_SLOTS != 0
+            || s.query_range_start + s.queries_written > s.query_set_capacity
+            || !seen.insert(s.query_range_start)
+        {
+            ok = false;
+        }
+    }
+    ok
+}
+
+/// Cross-frame staleness check: every timestamp word of each measured frame must be strictly
+/// greater than the same word of the previous measured frame (a previous submission's stale
+/// value cannot pass this).
+fn timestamps_advance_between_frames(samples: &[ProfSample]) -> bool {
+    samples.windows(2).all(|w| {
+        w[0].raw_ticks.len() == w[1].raw_ticks.len()
+            && w[0]
+                .raw_ticks
+                .iter()
+                .zip(w[1].raw_ticks.iter())
+                .all(|(prev, cur)| cur > prev)
+    })
 }
 
 fn group_summary(samples: &[ProfSample]) -> Value {
@@ -415,7 +472,7 @@ struct Args {
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut out = PathBuf::from("docs/design/continuum-gpu-timing-v1");
+    let mut out = PathBuf::from("docs/design/continuum-gpu-timing-v2");
     let mut repo_root = PathBuf::from(".");
     let mut particles: usize = 100_000;
     let mut frames: usize = 120;
@@ -630,6 +687,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut total_attempt_retries: u64 = 0;
     let mut off_retried_frames: u64 = 0;
     let mut on_retried_frames: u64 = 0;
+    let mut all_pool_ranges_disjoint = true;
+    let mut all_resolves_bitwise_equal = true;
+    let mut all_monotonic_per_frame = true;
+    let mut all_cross_frame_timestamps_advance = true;
+    let mut pooled_resolve_retries: u64 = 0;
 
     for round in 0..args.rounds {
         // ---------------- off control ----------------
@@ -759,6 +821,13 @@ fn run() -> Result<(), Box<dyn Error>> {
             pooled_queries_off += u64::from(s.queries_written);
             pooled_markers_off += u64::from(s.marker_dispatches);
             pooled_skipped += u64::from(s.skipped_encoders);
+            if !s.resolves_bitwise_equal {
+                all_resolves_bitwise_equal = false;
+            }
+            if !s.monotonic_per_frame {
+                all_monotonic_per_frame = false;
+            }
+            pooled_resolve_retries += u64::from(s.resolve_retries);
         }
         for (s, alive) in on_samples.iter().zip(on_sample_alive.iter()) {
             if !s.valid() {
@@ -789,11 +858,23 @@ fn run() -> Result<(), Box<dyn Error>> {
             pooled_queries_on += u64::from(s.queries_written);
             pooled_markers_on += u64::from(s.marker_dispatches);
             pooled_skipped += u64::from(s.skipped_encoders);
+            if !s.resolves_bitwise_equal {
+                all_resolves_bitwise_equal = false;
+            }
+            if !s.monotonic_per_frame {
+                all_monotonic_per_frame = false;
+            }
+            pooled_resolve_retries += u64::from(s.resolve_retries);
             pooled_alive.push(f64::from(*alive));
             if let Some(overlay) = s.time("surface_overlay") {
                 pooled_overlay_for_corr.push(overlay);
             }
         }
+
+        all_pool_ranges_disjoint &=
+            pool_ranges_disjoint(&off_samples) && pool_ranges_disjoint(&on_samples);
+        all_cross_frame_timestamps_advance &= timestamps_advance_between_frames(&off_samples)
+            && timestamps_advance_between_frames(&on_samples);
 
         for (idx, name) in ALL_COMMANDS.iter().enumerate() {
             pooled_off[idx].extend(command_values(&off_samples, name));
@@ -927,6 +1008,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
     };
     let correlation = pearson(&pooled_alive, &pooled_overlay_for_corr).map(r6);
+    let correlation_gate = correlation
+        .map(|r| r >= CORRELATION_GATE_R)
+        .unwrap_or(false);
+    let stability_gate = args.rounds >= 3
+        && p50_spread.map(|s| s <= 2.0).unwrap_or(false)
+        && p95_spread.map(|s| s <= 3.0).unwrap_or(false);
 
     let aggregate = json!({
         "percentile_method": "nearest-rank over the pooled sorted samples: p50=sorted[ceil(0.5*n)-1], p95=sorted[ceil(0.95*n)-1]",
@@ -955,6 +1042,18 @@ fn run() -> Result<(), Box<dyn Error>> {
         "p50_spread_max_over_min": p50_spread,
         "p95_spread_max_over_min": p95_spread,
         "alive_vs_surface_overlay_pearson_r": correlation,
+        "alive_vs_surface_overlay_correlation_gate_r_ge": CORRELATION_GATE_R,
+        "shared_query_pool_validation": {
+            "query_set_capacity": EXPECTED_QUERY_SET_CAPACITY,
+            "frame_range_slots": EXPECTED_FRAME_SLOTS,
+            "frame_ranges": EXPECTED_QUERY_SET_CAPACITY / EXPECTED_FRAME_SLOTS,
+            "ranges_disjoint_within_round": all_pool_ranges_disjoint,
+            "resolves_bitwise_equal_all_frames": all_resolves_bitwise_equal,
+            "monotonic_per_frame_all_frames": all_monotonic_per_frame,
+            "cross_frame_timestamps_strictly_increase": all_cross_frame_timestamps_advance,
+            "resolve_retries_total": pooled_resolve_retries,
+            "method": "persistent shared query set per renderer; disjoint per-frame range; resolve only after Queue::on_submitted_work_done; each range resolved twice independently and required bit-identical; per-frame chain next_begin >= previous_end; consecutive frames strictly increase",
+        },
         "stability_note": "spreads are across independent rounds with fresh renderers and a fresh 100k seed; in-round stability is the per-round p50/p95 above",
         "profile_retry_accounting": {
             "max_attempts_per_frame": MAX_PROFILE_ATTEMPTS,
@@ -967,7 +1066,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     });
 
     let query_accounting = json!({
-        "query_set_capacity": 10,
+        "query_set_capacity": EXPECTED_QUERY_SET_CAPACITY,
+        "shared_query_set": true,
+        "frame_range_slots": EXPECTED_FRAME_SLOTS,
+        "frame_ranges_in_pool": EXPECTED_QUERY_SET_CAPACITY / EXPECTED_FRAME_SLOTS,
         "queries_per_measured_frame": {"off": 6, "on": 8},
         "queries_written_total_off": pooled_queries_off,
         "queries_written_total_on": pooled_queries_on,
@@ -977,7 +1079,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         "timestamp_mode": expected_timestamp_mode,
         "marker_wgsl": "@compute @workgroup_size(1) fn main() {}",
         "marker_dispatch_workgroups": [1, 1, 1],
-        "note": "every measured encoder writes 2 timestamp slots (begin, end). In marker mode each slot is a compute pass that dispatches one no-op compute thread; the begin slot is written via timestamp_writes.beginning_of_pass_write_index and the end slot via end_of_pass_write_index. Empty marker passes are dropped by Metal and read back 0 (the pre-fix failure); on this host descriptor pass-boundary samples can also be stale/inverted.",
+        "note": "every measured encoder writes 2 timestamp slots (begin, end) into this frame's disjoint range of the renderer's persistent shared query set (128 ranges x 10 slots). In marker mode each slot is a compute pass that dispatches one no-op compute thread; the begin slot is written via timestamp_writes.beginning_of_pass_write_index and the end slot via end_of_pass_write_index. Empty marker passes are dropped by Metal and read back 0 (the v1 failure); v2 avoids the stale/inverted slot pattern (Mozilla 2088073) with disjoint ranges + resolving only after Queue::on_submitted_work_done.",
     });
 
     // ---------------- checks ----------------
@@ -1015,6 +1117,36 @@ fn run() -> Result<(), Box<dyn Error>> {
         all_query_accounting_exact && all_capacities_ok && pooled_skipped == 0,
         format!(
             "capacity=10; off: {pooled_queries_off} slots / {pooled_markers_off} marker dispatches; on: {pooled_queries_on} slots / {pooled_markers_on} marker dispatches; skipped={pooled_skipped}"
+        ),
+    );
+    checks.check(
+        "shared_query_pool_disjoint_frame_ranges",
+        all_pool_ranges_disjoint,
+        format!(
+            "one shared query set per renderer, capacity={EXPECTED_QUERY_SET_CAPACITY} slots = {} frame ranges x {EXPECTED_FRAME_SLOTS} slots; measured frame ranges are distinct, slot-aligned and in bounds",
+            EXPECTED_QUERY_SET_CAPACITY / EXPECTED_FRAME_SLOTS
+        ),
+    );
+    checks.check(
+        "resolves_bitwise_equal_all_frames",
+        all_resolves_bitwise_equal,
+        "every measured frame's range was resolved twice independently after queue completion; both resolves matched bit-for-bit",
+    );
+    checks.check(
+        "monotonic_per_frame_all_frames",
+        all_monotonic_per_frame,
+        "every frame's timestamp chain across its encoders is nondecreasing (next begin >= previous end)",
+    );
+    checks.check(
+        "cross_frame_timestamps_strictly_increase",
+        all_cross_frame_timestamps_advance,
+        "every timestamp word of each measured frame is strictly greater than the same word of the previous measured frame",
+    );
+    checks.check(
+        "no_metal_retries_needed",
+        failed_profile_attempts == 0 && total_attempt_retries == 0 && pooled_resolve_retries == 0,
+        format!(
+            "failed_profile_attempts={failed_profile_attempts} extra_attempts={total_attempt_retries} resolve_retries={pooled_resolve_retries} (post-completion resolve path needed no retry)"
         ),
     );
     checks.check(
@@ -1065,10 +1197,27 @@ fn run() -> Result<(), Box<dyn Error>> {
         ),
     );
 
+    checks.check(
+        "alive_vs_surface_overlay_correlation_strong",
+        correlation_gate,
+        format!(
+            "pooled Pearson r={correlation:?} over {} measured on frames; gate r >= {CORRELATION_GATE_R}",
+            pooled_alive.len()
+        ),
+    );
+    checks.check(
+        "multi_round_stability_bounded_spread",
+        stability_gate,
+        format!(
+            "rounds={} p50 spread max/min={p50_spread:?} (gate <= 2.0), p95 spread max/min={p95_spread:?} (gate <= 3.0)",
+            args.rounds
+        ),
+    );
+
     // ---------------- receipt ----------------
     let receipt = json!({
         "schema": RECEIPT_SCHEMA,
-        "slice": "G4f — unified render-encoder GPU timestamps on Metal + 100k indirect particle path timing",
+        "slice": "G4g — persistent shared Metal timestamp query set (disjoint per-frame ranges, post-completion resolve) + 100k unified encoder timing",
         "status": if checks.all_pass() { "pass" } else { "fail" },
         "adapter_info": adapter_info,
         "hardware_accelerated": hardware,
@@ -1096,10 +1245,15 @@ fn run() -> Result<(), Box<dyn Error>> {
         },
         "fix": {
             "file": "crates/foreplay-render/src/unified_pipeline.rs",
-            "root_cause": "UnifiedEncoderTimestamps wrote pass-boundary timestamp markers as EMPTY compute passes when TIMESTAMP_QUERY_INSIDE_ENCODERS is unavailable (Apple Metal). Metal drops an encoder with no work, so the written query slots read back 0 and resolve() failed: 'Invalid GPU timestamps for geometry_shadows'.",
-            "change": "The marker pass now sets the no-op compute pipeline (WGSL '@compute @workgroup_size(1) fn main() {}') and dispatches [1,1,1], so the pass has work and the stage-boundary sample is a real counter value; the end marker samples with end_of_pass_write_index. Query-set exhaustion is guarded (begin returns None after 5 encoders), resolve() validates begin != 0 and end >= begin, retries a late re-resolve after a queue completion callback (MAX_RESOLVE_RETRIES=8), and the error includes begin/end ticks. UnifiedGpuProfileFrame reports timestamp_mode, query_capacity, queries_written, marker_dispatches, skipped_encoders, resolve_retries.",
-            "pre_fix_error": "Hardware execution error: Invalid GPU timestamps for geometry_shadows",
-            "post_fix_status": "measured (no NOT_MEASURED entry for the unified profiler)",
+            "root_cause": "Two Metal pass-boundary timestamp defects stacked on this host (macOS 27.0.1 / Apple M5): (1, fixed in v1) empty compute marker passes were dropped so samples read 0; (2, this v2) a pass's timestampWrites can hold the previous timed submission's values / invert / go stale even after a late re-resolve, because query slots are reused and resolved without a queue-completion barrier (Mozilla bug 2088073).",
+            "v1_fix_retained": "no-op marker pipeline + dispatch_workgroups(1,1,1); end marker uses end_of_pass_write_index; skipped-encoder guard; typed validation errors with raw ticks.",
+            "v2_workaround": "UnifiedEncoderTimestampPool (persistent per renderer): one shared timestamp query set of 128 disjoint frame ranges x 10 slots. Each profile call owns the next disjoint range (2 slots per encoder) and never shares a slot with another live frame. After the frame's submissions, resolve() first waits on Queue::on_submitted_work_done, then resolves that range twice independently and requires bit-identical words. It also requires nonzero begin, end >= begin, and a nondecreasing chain across the frame's encoders (next begin >= previous end); any failure is a typed error. A retry loop (up to 8) re-resolves after another completion wait without reusing slots. This is the upstream-reported working pattern for bug 2088073: shared query set + disjoint per-frame ranges + resolve only after queue completion.",
+            "pre_fix_error": "Hardware execution error: Invalid GPU timestamps for geometry_shadows: begin=4617154140958791 end=4617154140570333 (8 late re-resolve attempts after GPU completion also failed)",
+            "post_fix_status": "measured with the shared-pool workaround (the receipt fails if any trust check does not pass)",
+            "references": [
+                "https://bugzilla.mozilla.org/show_bug.cgi?id=2088073",
+                "https://github.com/gfx-rs/wgpu/issues/9414",
+            ],
         },
         "query_accounting": query_accounting,
         "aggregate": aggregate,
@@ -1127,6 +1281,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             "marker mode adds one no-op compute dispatch per timestamp slot (2 per measured encoder); its cost is inside the span that starts at the marker, so the absolute numbers include marker overhead. This is a fixed per-encoder offset, not removed by the receipt",
             "the on-series is the documented Wave E G4c 100k seed (90,000 alive after the first step, decaying to 0 by step 120 because lifetimes are uniform in [0.05,1.95] s at dt=1/60 s); the distribution mixes alive counts, so alive-vs-overlay correlation is reported rather than a fixed-alive 100k steady-state claim",
             "no changes to gpu_particles_advanced.rs, no new spawn/burst, no Tessera/editor/IR/ContinuumWorld changes",
+            "the v2 workaround does not fix the Metal driver; it avoids the affected pattern (reused slot / resolve before queue completion). One query set lives per renderer; its 128 frame ranges wrap after 128 profiled frames (each profile call blocks on its resolve first). The default 120-frame round never wraps.",
         ],
     });
 
@@ -1150,8 +1305,14 @@ fn run() -> Result<(), Box<dyn Error>> {
         on_sum_p50
     );
     println!(
-        "query slots: off={} on={} (capacity 10), marker dispatches off={} on={}, skipped={}",
+        "query slots: off={} on={} (frame range 10 of shared query set {EXPECTED_QUERY_SET_CAPACITY}), marker dispatches off={} on={}, skipped={}",
         pooled_queries_off, pooled_queries_on, pooled_markers_off, pooled_markers_on, pooled_skipped
+    );
+    println!(
+        "shared pool validation: disjoint_ranges={all_pool_ranges_disjoint} bitwise_equal={all_resolves_bitwise_equal} monotonic={all_monotonic_per_frame} cross_frame_advance={all_cross_frame_timestamps_advance} retries={pooled_resolve_retries}"
+    );
+    println!(
+        "correlation r={correlation:?} (gate {correlation_gate}); p50_spread={p50_spread:?} p95_spread={p95_spread:?} (stability gate {stability_gate})"
     );
 
     if !checks.all_pass() {

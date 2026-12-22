@@ -50,6 +50,7 @@ pub mod nanite_breakthroughs;
 pub mod nanite_bvh_tile;
 pub mod nanite_cluster_codec;
 pub mod nanite_cluster_gpu;
+pub mod nanite_cluster_pages;
 pub mod nanite_compressed_visbuf;
 pub mod nanite_dag_heuristics;
 pub mod nanite_frame_graph;

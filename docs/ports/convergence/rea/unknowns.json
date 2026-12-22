@@ -18,11 +18,11 @@
     },
     {
       "unknown_id": "REA-U-0002",
-      "question": "T-01/T-A closure is still unproven after the Wave C headless proof: no app main-view/present receipt exists (the editor closure is still empty and the player plan is only stored), hw_clusters_count=0 and hw_queue_consumed_by_any_pass=false show mode-2 HW-routed triangles are not rasterized, the 2048 work-item cap blocks a >=1M-triangle gate, and there is no DAG, streaming, skinning, GPU culling or material binding. Adapter, dispatch, coverage, depth and readback for the headless proof are measured in REA-E-0040.",
+      "question": "T-01/T-A closure is still unproven after Wave G: T-A is met only for the Wave E 512x300 gate capture (ta_closed=true there) while t01_closed=false; the main-view work is a headless egui capture plus a headless same-device eframe host test (actual window unverified). The DAG traversal is the CPU reference (no GPU hierarchy dispatch/streaming), hw_clusters_count=0 (no mode-2 HW rasterization), the 1M proof draws all LOD0 leaves rather than a mixed-LOD cut, and there is no GPU frame-time measurement or visbuf-vs-legacy perf comparison. Single backend, procedural mesh, no authored material binding or skinning.",
       "status": "open",
       "severity": "high",
       "required_authority": "observed",
-      "next_probe": "Wire render_and_composite into one real editor/player view and capture the presented frame with adapter/dispatch/readback; then lift/justify the cap, add the HW fallback pass and DAG/streaming, and state the T-A tolerance gate.",
+      "next_probe": "Open a real eframe window and capture the zero-copy present; move hierarchical culling onto GPU compute, add page streaming and HW-routed rasterization, measure frame time, then state T-01 closure. Do not cite proof-scoped gates as row closure.",
       "owner_id": "REA-O-TESSERA",
       "claim_ids": [
         "REA-E-0005",
@@ -33,10 +33,13 @@
         "REA-E-0012",
         "REA-E-0024",
         "REA-E-0039",
-        "REA-E-0041"
+        "REA-E-0041",
+        "REA-E-0051",
+        "REA-E-0057",
+        "REA-E-0073"
       ],
       "resolution": null,
-      "note": "Reclassified in place after Wave C: the headless receipt is observed, but the main-view/present and the other closure blockers remain open."
+      "note": "Wave G refresh; supersedes the Wave C wording; claim ids are regenerated from claims.json."
     },
     {
       "unknown_id": "REA-U-0003",
@@ -141,7 +144,8 @@
       "owner_id": "REA-O-LEDGER",
       "claim_ids": [
         "REA-E-0001",
-        "REA-E-0038"
+        "REA-E-0038",
+        "REA-E-0050"
       ],
       "resolution": null
     },
@@ -169,63 +173,77 @@
       "claim_ids": [
         "REA-E-0001",
         "REA-E-0004",
-        "REA-E-0038"
+        "REA-E-0038",
+        "REA-E-0050",
+        "REA-E-0061"
       ],
       "resolution": null,
       "note": "Still blocked on an external push/GitHub Actions run and an administrator setting branch protection; repository contents cannot prove either. The local validator/self-test/wrapper run is not CI."
     },
     {
       "unknown_id": "REA-U-0012",
-      "question": "C-02 production closure remains open after the Wave C proof: at pin b59fcc9 runtime.rs never sets input.particles (new() defaults None), 100k/60Hz/p95 GPU timing is NOT_MEASURED (160-particle spike, no GPU timestamps), alive compaction/indirect draw, persistent spawn/burst and persistent sub-emitters are not implemented, and the proof-local recipe is not a foreplay-ir ContinuumRecipe.",
+      "question": "C-02 production closure remains open after Wave G: the production producer, IR recipe consumer, 100k indirect/compaction, spawn/burst channel, resident sub-emitters and trim runtime are individually proven, but there is no production Continuum scene-node/cook/catalog path, the unified encoder-level GPU timing for 100k is NOT_MEASURED (Wave G G4f partial, control timings untrustworthy), sub-emitters do not cascade, no 60 Hz end-to-end frame budget exists, and the Wave E p95 particle timing is not robust across runs.",
       "status": "open",
       "severity": "high",
       "required_authority": "observed",
-      "next_probe": "Produce one authored effect via the production runtime builder, measure 100k/60Hz with GPU timestamps, implement alive compaction/indirect draw and spawn/sub-emitter support, and land a versioned foreplay-ir recipe.",
+      "next_probe": "Produce a production C-02 receipt with trustworthy encoder-level 100k timing, a scene/cook consumer, cascade semantics if claimed, and cross-backend or documented single-backend limits.",
       "owner_id": "REA-O-CONTINUUM",
       "claim_ids": [
         "REA-E-0042",
-        "REA-E-0044"
+        "REA-E-0044",
+        "REA-E-0052",
+        "REA-E-0059",
+        "REA-E-0072",
+        "REA-E-0074"
       ],
-      "resolution": null
+      "resolution": null,
+      "note": "Wave G refresh; supersedes the Wave C wording."
     },
     {
       "unknown_id": "REA-U-0013",
-      "question": "After the Wave C shared local-slope fix, Gaussian-vs-HoloPrism relief is still not parity: 24-lobe full SSIM 0.975739, crop 0.946128, PSNR 36.33/32.67 dB, with residual from the fit height/slope field, representation-dependent env_amp and the shadow-march lip_s; only one 320x240 WetBasalt tile, camera and light were measured.",
+      "question": "Gaussian-vs-HoloPrism relief is still not parity: 24-lobe full SSIM 0.975739, crop 0.946128, PSNR 36.33/32.67 dB on one 320x240 WetBasalt tile. The Wave D env_amp/depth-range and shadow-march probes moved SSIM by at most +0.000012 (not adopted) and the probe code reverted byte-identical; the remaining cause is the fit height/slope field.",
       "status": "open",
       "severity": "medium",
       "required_authority": "observed",
-      "next_probe": "Sweep a shared env_amp convention and a better height/slope fit on a hero-trim or general-material capture with the same protocol; no parity claim without numbers.",
+      "next_probe": "Try a better height/slope fit on a hero-trim or general-material capture with the same protocol; no parity claim without numbers.",
       "owner_id": "REA-O-MATSYNTH",
       "claim_ids": [
         "REA-E-0047",
-        "REA-E-0048"
+        "REA-E-0048",
+        "REA-E-0053"
       ],
       "resolution": null
     },
     {
       "unknown_id": "REA-U-0014",
-      "question": "Dense-truth v2 is T1 prefilter self-consistency on one owned region only: the completion-report 6.5 T3 gate (displaced mesh or ray-traced implicit depth, >=4x supersampling), AO error, silhouette and POM self-shadow remain NOT_MEASURED, and the gate text does not choose between the uv-uniform and surface-area-weighted normal truth operators.",
+      "question": "Dense truth now has T3 own-asset geometry/silhouette (Wave E G7b) and AO (Wave F G7c) on one procedural region, two orthographic cameras. Still absent: T2 resolution-invariant truth, T4/AAA comparison, strict depth max on sampled grids, self-shadow, GI, temporal and performance gates, an engine-renderer AO comparison, and a second independent verifier.",
       "status": "open",
       "severity": "high",
       "required_authority": "observed",
-      "next_probe": "Choose and name the normal truth operator in the gate text, then run a T3 displaced-mesh/ray-traced reference with a pinned camera and report AO/silhouette gates.",
+      "next_probe": "Add a T2/T4 reference, fix the strict depth-max failures, run an engine-renderer AO/GI capture and a second independent verifier; keep T3 labelled own-procedural, not AAA.",
       "owner_id": "REA-O-MATSYNTH",
       "claim_ids": [
-        "REA-E-0049"
+        "REA-E-0049",
+        "REA-E-0060",
+        "REA-E-0066",
+        "REA-E-0076"
       ],
       "resolution": null
     },
     {
       "unknown_id": "REA-U-0015",
-      "question": "The per-region mip-tail consumer is proof-level only: one 192 px quad per region, region-isolated chains; the packed 3072x1536 atlas still has 0 px gutter for 12/12 regions, no production sampler/cook route consumes the manifest chains, and there is no quality/performance/mesh-bake capture.",
+      "question": "Mip-tail and trim atlas remain proof-level only: the loader/route/PlayerRuntime attach-select path and the gutter-safe 12-region repack exist, but no production sampler/cook/catalog/scene-node consumer exists, the repacked atlas has had no GPU sampler or GI capture, no atlas mip-chain images are stored, anisotropic filtering and compressed formats are untested, the loader is eager (~96 MiB), and no UV assignment or per-triangle density exists.",
       "status": "open",
       "severity": "medium",
       "required_authority": "observed",
-      "next_probe": "Wire the validated manifest into one production sampler/cook route (or repack with the required gutter) and capture it; do not generate ad hoc mip levels.",
+      "next_probe": "Wire the validated contract or repacked atlas into a production sampler/cook consumer with a GPU/GI capture and UV assignment; do not claim a GPU sampler proof or production route.",
       "owner_id": "REA-O-MATSYNTH",
       "claim_ids": [
         "REA-E-0045",
-        "REA-E-0046"
+        "REA-E-0046",
+        "REA-E-0055",
+        "REA-E-0071",
+        "REA-E-0075"
       ],
       "resolution": null
     }

@@ -785,6 +785,26 @@ impl ResidentClusterPool {
         }
     }
 
+    /// Evict one page immediately, freeing its slot for reuse (no payload bytes live here — the
+    /// host page manager in [`crate::nanite_cluster_pages`] drops the bytes before calling this).
+    ///
+    /// Returns `false` when the page is not resident or is a pinned root page.
+    pub fn evict_page(&mut self, page_id: u32) -> bool {
+        let Some(&slot) = self.page_to_slot.get(&page_id) else {
+            return false;
+        };
+        if self.slots[slot as usize].pinned {
+            return false;
+        }
+        self.lru_detach(slot);
+        self.page_to_slot.remove(&page_id);
+        self.slots[slot as usize] = PoolSlot::default();
+        self.occupied_count = self.occupied_count.saturating_sub(1);
+        self.total_evictions += 1;
+        self.free_slots.push(slot);
+        true
+    }
+
     /// Return the current LRU-ordered list of evictable page IDs (MRU head -> LRU tail).
     #[must_use]
     pub fn evictable_lru_order(&self) -> Vec<u32> {

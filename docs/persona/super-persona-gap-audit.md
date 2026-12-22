@@ -1,8 +1,8 @@
 # Super Persona gap audit
 
-**Snapshot:** 2026-12-21 **23:56 CST**, round-49 status refresh (round-49 G6
-re-audit: material digest, cooked FPPERS01,still2 PASS/2FAIL; round-48
-wardrobe-fit clip). This
+**Snapshot:** 2026-12-22 **00:09 CST**, round-50 status refresh (after round49
+G6-1 partial3×4 matrix and blocked cards attempt; G7 attempt starting; G6
+last audited round49 2 PASS/2FAIL). This
 is the gap register for [super-persona.md](super-persona.md);
 [super-persona-status.md](super-persona-status.md) is the one-page state.
 Counts are reported evidence; this docs-only refresh did not re-run suites.
@@ -28,11 +28,26 @@ Round48 material digest + native FPPERS01 re-audited: metadata flags true
 (`metadata_provenance_check_passed`,`pack_metadata_clean_room_verified`,
 `pack_metadata_zero_ue_eula`) but `byte_level_zero_ue_eula_verified=false`;
 ledger exact-byte only,not derived/zero-UE/legal proof. G6-1 still no complete
-fixed-rig matrix. G5 1/3: round48 wardrobe clip added.
+fixed-rig matrix;round49 adds PARTIAL3×4 board(12 cells) but remains FAIL.
+G5 1/3:round48 wardrobe clip added;round49 cards attempt blocked by missing
+UE5Rules.dll before compile(no card dump/no receipt). **G7 attempt starting
+(lead-reported); no G7 receipt/log artifact at snapshot; no G7 claim.**
 
 ## Evidence run (reported round 49)
 
 ```text
+ROUND49 G6-1 partial matrix(PARTIAL only;G6-1 FAIL):board1536×2048 sha28e54db3…,
+  rows neutral/blink/jaw/turn×columns front/studio18°yaw4°pitch/profile;12 cells512²,
+  68,005 curves,subdiv2;all cells present/labeled PARTIAL. GLB4meshes/1,190nodes/
+  2skins(870/342joints)/8materials/12textures/12images/3clips;Head7primitives incl teeth,
+  body_lod0_mesh,top+shorts ChaosCloth0/1;68,005 rendered curves,6,094,372segments,
+  585,059,712B. UNRESOLVED:teeth_lod0_mesh+cartilage_lod0_mesh no material assignment;
+  G4-4 FAIL incomplete skin/eye/teeth;no cloth receipt/no channel audit;Studio18/4 only
+  three-quarter;not fixed light rig. no final claim.
+ROUND49 G5-2 cards attempt:blocked before compile. UBT missing engine precompiled-rules
+  UE5Rules.dll(Engine/Intermediate/Build),OtherCompilationError EXIT6;probe extended
+  but not compiled;no card data/no GroomCardsAsset;cards_enabled=false placeholder.
+G7 attempt starting(lead-reported);no G7 receipt/log artifact at snapshot.
 G6 round49 re-audit: attempted2026-12-22T05:52:04Z;recorded05:56:00Z
 HEAD363617bc…/digest9bb54660… at05:52:59Z;5,216 files/932,341,911 B
 2 unrelated dirty excluded
@@ -149,6 +164,9 @@ licence-boundary1,Python rights18. No full all-targets run.
 | **G6-2 round48 material digest+FPPERS01** | [super-persona-g6-2-round48.md](super-persona-g6-2-round48.md):schema /2;material digest over evaluated logical look inputs(26layers/13roles,158active/201inactive,9/11 keys,etc;not pixel/GPU);optional cooked face/body FPPERS01 via `export_revision_package_with_cook`,DNA SHA match,loader reverify+recook byte-identical;no DNA→unavailable_reason;`byte_level_zero_ue_eula_verified=false`. | Round48 export_package3 pass total(101.60s) after dependency fix;still **G6-2 FAIL**:byte flag false,ledger exact whole-file only,no derived-byte/legal proof;no pixel/G4-4 digest. |
 | **G6 round49 receipt / byte-flag result** | HEAD`363617bc…`/digest`9bb54660…`;5,216 files/932,341,911 B;2 unrelated dirty excluded;attempted05:52:04Z,recorded05:56:00Z;G6-3/G6-4 PASS retained;G6-1/G6-2 FAIL. Pack metadata flags true;`byte_level_zero_ue_eula_verified=false`;not derived-byte/zero-UE/legal proof. | No change to gate state;no G6 candidate/no G7;no round49 tests rerun. |
 | **G6-4 — PASS (round46 retained)** | [G6-not-matched-reaudit.md](gates/G6-not-matched-reaudit.md) covers all15 mhpkg-visual-board rows:4 CLOSED,11 ACCEPTED LIMITATION,0 unclassified. CLOSED raw bind-pose geometry(G3),no body(full-body boards),guide-only groom(G5-1),no authored colour(round8 tint). | Bookkeeping-only pass;G4-4/G5-2/3/4 remain FAIL,G6-1/G6-2 remain FAIL. No final G6 claim. Receipt G6-4 paragraph stale says G6-3 FAIL;Result/G6-3 section say G6-3 PASS. |
+| **G6-1 round49 partial matrix** | [g6-1-partial-matrix.md](research/g6-1-partial-matrix.md)/probe JSON:board1536×2048 sha28e54db3…;rows neutral/blink/jaw/turn×front/studio18°yaw4°pitch/profile;12cells512²;68,005 curves,subdiv2;4 meshes/1,190nodes/8materials/12textures/12images/3clips;G4-4 FAIL,teeth/cartilage no material assignment,no cloth/channel/light audit. | **PARTIAL only;not final;G6-1 FAIL**;doc stale cites G6-3 open but current receipt G6-3 PASS;no G6 candidate. |
+| **G5-2 round49 cards attempt** | [tina-hair-round49-g5-2-cards-attempt.md](tina-hair-round49-g5-2-cards-attempt.md):UE5.9 restage+C++ probe extended;UBT failed missing engine UE5Rules.dll,EXIT6;probe not compiled;no card data/no GroomCardsAsset. | Blocked environment;cards_enabled=false placeholder;G5-2 FAIL. |
+| **G7 attempt** | **starting,lead-reported** | no G7 receipt/log artifact at snapshot;no G7 claim. |
 | **Deeper scope beyond G2 minimal standard** | G2 candidate PASS4/4;25 exposed. | Partial:source/import plans;anatomy measurements/locks/regional sculpt/asymmetry/blend;look layers;groom editing;garment layer/seams/grading/fit/cloth params/simulation/render binding;animation retarget/face curves/keyframe playback;notice/export policy/generic publish. |
 | **Cloth / ANSUR / hair / face / release** | Cloth round22 best35/121 fail/35flips;strain-only33;area-only none;ANSUR refit median2.482,P904.270,statureP90.001 but A3 fails;v16 gates188/36/18.6;v18 iris opt-in;mhr_static69/69 rest parity9.537e-7m,.732ms,unwired;HairLOD1Studio-only;H06 opt-in. | No true gait clip/self-collision/layers/CCD/runtime sim;A3 8-name unmeasurable;no pose correctives/main runtime;no authored maps/parity;G7–G8 no receipt;no legal clearance. |
 
@@ -159,26 +177,31 @@ licence-boundary1,Python rights18. No full all-targets run.
    readout (G6-1). G6-2 has material digest+cooked FPPERS01 now but still
    byte_level_zero_ue_eula_verified=false;need derived/partial-byte provenance,
    resolve flag,owner/legal acceptance. No G6 candidate;no G7.
-2. **G5-1 PASS; G5-2/G5-3/G5-4 remain FAIL.** Round46 verified persisted LOD
+2. **G7 attempt is starting (lead-reported;no artifact yet).** No G7 receipt/log
+   observed;do not claim G7. G6 remains last audited round49 at2 PASS/2FAIL.
+3. **G5-1 PASS; G5-2/G5-3/G5-4 remain FAIL.** Round46 verified persisted LOD
    and clip:neck/forearm sweeps;round47 adds profile+studio clip:neck;
    round48 clip:wardrobe front/profile/studio but front hair silhouette
    unchanged;no high-res no-hole proof,no cards/physics,G5-3 seam .36 area
    fail;no cloth/intersection/Player LOD/temporal proof. No G5 candidate.
-3. **G4-4 missing data** only G4 blocker: record explicitly unavailable face
+4. **G4-4 missing data** only G4 blocker: record explicitly unavailable face
    SRMF/Scatter+teeth/eye SRMF/normal;fallback/narrow clause;gray maps+final
    signed receipt;Iris006 absent→procedural numeric iris. No G4 pass. Owner
    signatures G0–G3 remain.
-4. **Deeper capabilities beyond G2 minimal standard:** source/import plans;
+5. **Deeper capabilities beyond G2 minimal standard:** source/import plans;
    anatomy measurements/locks/regional sculpt/asymmetry/blend;look layers;
    groom editing;garment layer/seams/grading/fit/cloth simulation;animation
    retarget/face curves/playback;notice/export policy/generic publish.
-5. **Cloth generality / MHR-ANSUR / hair / face:** cloth best35/121 fail/
+6. **Cloth generality / MHR-ANSUR / hair / face:** cloth best35/121 fail/
    35flips,no adopted solver;ANSUR A3 fails;H06 opt-in;LOD1 Studio-only;iris
    opt-in/procedural;no authored maps/parity.
-6. **Release:** no G7–G8 receipt; no legal clearance.
+7. **Release:** no G7–G8 receipt; no legal clearance.
 
 ## 3. Stale lines in other docs (not rewritten here)
 
+- Pre-round50 G6-1 text says no partial matrix;round49 adds PARTIAL3×4 board
+  (12 cells) but remains FAIL;G5-2 cards attempt blocked before compile
+  (missing UE5Rules.dll);G7 attempt starting lead-reported/no artifact.
 - Pre-round50 G6 text says round48 receipt is last;round49 exists:FAIL2 PASS/
   2FAIL,G6-3/G6-4 PASS,G6-1/G6-2 FAIL;HEAD363617bc…/digest9bb54660… at
   05:52:59Z(5,216 files/932,341,911 B). Pack metadata flags true;byte flag false.
@@ -218,7 +241,7 @@ licence-boundary1,Python rights18. No full all-targets run.
 
 - [Status](super-persona-status.md) · [Spec §2](super-persona.md#2-current-capability-baseline-what-exists-on-2026-12-20)
 - [G0](gates/G0-baseline-receipt.md) · [G1](gates/G1-import-receipt.md) · [G2 round32](gates/G2-edit-receipt.md) · [G3 round35](gates/G3-rig-receipt.md) · [G4 round39](gates/G4-look-receipt.md) · [G5 round44](gates/G5-groom-cloth-receipt.md) · [G6 round47](gates/G6-render-export-receipt.md) · [G6 round46 prior](gates/G6-render-export-receipt-round46.md) · [G6-4 reaudit](gates/G6-not-matched-reaudit.md) · [G6-2 byte gate](super-persona-g6-2-byte-provenance-round47.md) · [G6-2 round48 material/FPPERS](super-persona-g6-2-round48.md)
-- [G6-2/G6-3 round46 export package](super-persona-g6-2-3-round46.md) · [G5 round45 coverage and round46 persisted LOD](tina-hair-round45-g5-2-coverage.md) · [G5-4 round46 clips](research/g5-4-hair-lod-continuity.md) · [G5-2 hole metric](tina-hair-round44-g5-2-hole-metric.md)
+- [G6-2/G6-3 round46 export package](super-persona-g6-2-3-round46.md) · [G5 round45 coverage and round46 persisted LOD](tina-hair-round45-g5-2-coverage.md) · [G5-4 clips](research/g5-4-hair-lod-continuity.md) · [G6-1 partial matrix](research/g6-1-partial-matrix.md) · [G5-2 cards attempt](tina-hair-round49-g5-2-cards-attempt.md) · [G5-2 hole metric](tina-hair-round44-g5-2-hole-metric.md)
 - [G5-2 round43 config](tina-hair-round43-g5-2-config.md) · [G5-3 shape2 RESULTS](../../port_mounts/persona-tina-g5-3-second-shape/RESULTS.md) · [G5-3 seam36 boundary](../../port_mounts/persona-tina-g5-3-second-shape/g5_3_round44_seam_boundary.json)
 - [G6 round49 digest](gates/logs/G6-render-export-r49-tree-digest.txt) · [G6 round48 tests](gates/logs/G6-render-export-r48-tests-20261222T0534Z.log) · [G6 round47 export-package test](gates/logs/G6-render-export-r47-export-package-test-20261222T0512Z.log) · [G5 round44 digest](gates/logs/G5-groom-cloth-r44-tree-digest.txt)
 - [G4 round40 channel coverage](gates/G4-look-r40-channel-coverage.md) · [G4-4 authored iris](research/face-skin-round40-authored-iris.md) · [G4-1 runtime look](research/g4-1-runtime-look.md) · [G4-2 material §11](mhpkg-material-contract.md#11-authored-channels-in-the-persona-preview-shader-round-38) · [G4-3 resolver](super-persona-g4-3-round37.md)

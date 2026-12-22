@@ -174,3 +174,17 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 | G2d Gutter-safe atlas | **Repacked atlas + 19/19 structural/footprint validation** | 12 regions, halo 128 px per side (mip6 2^(m+1)), atlas 4608×2304 @ 768 px/m = 6×3 m; content 4,718,592 px, padded 9,633,792 (90.74%), dead 9.26%; content gaps ≥256 px, edge 128; density 768 all, anisotropy 1, 100% ±5%; 336 edge cases, 451,920 boundary bilinear footprints, 0 violations/foreign; baseline zero-gutter same sweep 64,560/64,560 violations; images derived from own wrap/clamp halo, 5 channel hashes verified, reproduce identical. TrimSheetSpec validate OK; full-coverage intentionally Err due gutters; decoded ~106MB, RGBA8 4 channels ~162MB vs 72MB; CPU only, no GPU/GI/cook. [README](matsynth-trim-gutter-repack-v1/README.md) |
 
 **Lead verification:** all artifact dirs exist. To rerun in this wave: nanite_compressed_visbuf tests have been revalidated earlier for cap; holes fix 3 targeted tests and million proof recorded by agents. Wave G still partial: full-frame GPU timing (G4f), actual eframe window, GPU hierarchy traversal/streaming/hw raster, sub-emitter cascade, etc.
+
+---
+
+## Wave H — GPU hierarchy / streaming / hardware-queue / timing retry
+
+| Gap | Work package | Agent scope | Closure condition |
+|---|---|---|---|
+| G3j HW queue consumer | Consume `hw_cluster_queue`/`hw_indirect_args` for mode=2 near/large triangles; prove covered pixels vs a known workload. | `nanite_compressed_visbuf.rs`, new proof/docs | real hardware pass/dispatch with measured coverage; or exact blocker |
+| G3k Page streaming | First real virtual-stream page residency step: page payload, evict/load one page, visible reference. | `nanite_virtual_stream.rs`, page table code, new proof/docs | measured page reload/evict proof; no fake integer-only streaming |
+| G3l GPU hierarchy traversal | Move the top-down hierarchy selection onto GPU compute (or first real kernel) from the validated DAG; compare selected set to CPU oracle. | `nanite_cluster_gpu.rs`, new GPU kernel/test/docs; do not rewrite `nanite_compressed_visbuf.rs` | actual GPU dispatch receipt and set equality, or blocker |
+| G4g Timing retry | Try persistent shared timestamp-query sets (disjoint per-frame ranges), queue completion resolve, Metal working path for 100k. | `unified_pipeline.rs` timing code + proof/docs | valid 100k timing or exact proven limit; no invented numbers |
+| G4h Sub-emitter cascade | Allow sub-emitter children to themselves emit (cascade), deterministic, capacity bounded, no full-state upload. | `gpu_particles_advanced.rs`, new proof/docs | measured 2+ generation cascade + tests; no recursion blowup |
+| G5c Ledger refresh 2 | Reconcile ledger with Wave-F/G evidence (holes fixed, 1M, gutter, subemitter, timing partial, etc.) | `docs/ports/convergence/rea/**`, validator only | updated validator/self-tests, claims/unknowns truthfully changed |
+| G3m Perf comparison | Measure visbuf vs legacy frame/submit cost for 1M LOD0 slice and editor view, with explicit GPU timing method/limits. | new example/test/docs; no core timing code if H3 retry owns | reproducible timing table; no claim if unreliable |

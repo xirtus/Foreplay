@@ -358,11 +358,47 @@ pub struct CompressedVisBufFrameOutput {
     pub hw_cluster_queue: Vec<u32>,
     /// Hardware `DrawIndirectArgs` ready for vertex-pulling HW fallback.
     pub hw_indirect_args: GpuHwIndirectArgs,
+    /// Counters written by the mode-2 hardware-queue fallback consumer
+    /// (`cs_compressed_hw_queue_fallback`), a separate pass from the SW routing rasterizer.
+    pub hw_queue_counters: CompressedVisBufHwQueueCounters,
+    /// Indirect compute workgroup grid (`[x, y, z]`) the mode-2 fallback actually dispatched,
+    /// read back from the GPU dispatch-args buffer. `[0, 0, 0]` means the queue was empty.
+    pub hw_fallback_dispatch: [u32; 3],
     /// Exact compressed vs uncompressed VRAM accounting.
     pub vram_stats: CompressedVisBufVramStats,
     /// Always `true` when executed on live `wgpu::Device` hardware.
     pub used_hardware_gpu: bool,
 }
+
+/// Counters written by `cs_compressed_hw_queue_fallback`, the compute fallback consumer for
+/// clusters that `cs_compressed_sw_raster` routed to `hw_cluster_queue` (near-plane crossing,
+/// clip `z < 0`, or screen extent above `SwRasterConfig::max_sw_raster_extent_px`).
+///
+/// These are 32 bytes of `atomic<u32>` storage in the raster bind group, zeroed per frame. They
+/// are intentionally separate from [`crate::nanite_sw_raster::GpuSwHwRoutingCounters`] because
+/// the routing counters are produced during the SW pass and already define the fixed ABI shared
+/// with the `nanite_sw_raster` module.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct CompressedVisBufHwQueueCounters {
+    /// Queue slots actually consumed this frame
+    /// (`min(hw_clusters_count, hw_queue_capacity)`).
+    pub clusters_consumed: u32,
+    /// Triangles visited inside consumed clusters (all triangles of a routed cluster, not only
+    /// the triangle that triggered the mode-2 vote).
+    pub triangles_considered: u32,
+    /// Triangles that survived near/clip clipping, screen-space orientation and viewport bounds.
+    pub triangles_rasterized: u32,
+    /// Pixels whose depth was advanced by the fallback (phase-0 `atomicMax` wins).
+    pub pixels_written: u32,
+    /// Depth wins that beat an already covered pixel (contested, not initial coverage).
+    pub pixel_contests: u32,
+    /// Alignment padding (buffer is a fixed 32-byte `array<atomic<u32>>`).
+    pub _pad: [u32; 3],
+}
+
+const _: () = assert!(size_of::<CompressedVisBufHwQueueCounters>() == 32);
+const _: () = assert!(align_of::<CompressedVisBufHwQueueCounters>() == 4);
 
 impl CompressedVisBufFrameOutput {
     /// Unpack pixel `(x, y)` as `[R, G, B, A]` `u8` channels.
@@ -508,6 +544,8 @@ struct TriSetup {
 @group(0) @binding(7) var<storage, read_write> screen_payload_atomic: array<atomic<u32>>;
 @group(0) @binding(8) var<storage, read_write> routing_buf: GpuCompressedRoutingBuffer;
 @group(0) @binding(9) var<storage, read_write> screen_work_item_atomic: array<atomic<u32>>;
+@group(0) @binding(10) var<storage, read_write> hw_queue_counters: array<atomic<u32>>;
+@group(0) @binding(11) var<storage, read_write> hw_dispatch_args: array<u32>;
 
 var<workgroup> wg_hw_cluster_flag: atomic<u32>;
 
@@ -962,10 +1000,279 @@ fn cs_compressed_sw_raster(
 fn cs_finalize_hw_args() {
     let hw_cnt = atomicLoad(&routing_buf.hw_clusters_count);
     let cap = uniforms.counts_flags.y;
+    let active = min(hw_cnt, cap);
     routing_buf.hw_vertex_count = uniforms.counts_flags.z * 3u;
-    atomicStore(&routing_buf.hw_instance_count, min(hw_cnt, cap));
+    atomicStore(&routing_buf.hw_instance_count, active);
     routing_buf.hw_first_vertex = 0u;
     routing_buf.hw_first_instance = 0u;
+    // GPU-computed indirect compute grid for the mode-2 fallback consumer: one workgroup
+    // (64 threads = 2 triangles/thread) per queued cluster slot.
+    hw_dispatch_args[0] = min(active, 65535u);
+    hw_dispatch_args[1] = (active + 65534u) / 65535u;
+    hw_dispatch_args[2] = 1u;
+}
+
+// ----------------------------------------------------------------------------
+// Mode-2 hardware-queue fallback consumer (`cs_compressed_hw_queue_fallback`)
+//
+// `cs_compressed_sw_raster` routes a whole cluster to `hw_cluster_queue` when any triangle
+// crosses the near plane / clip z or exceeds the SW extent limit, and then writes no pixels for
+// any triangle in that cluster. This pass walks the queue slots the GPU produced, clips each
+// triangle in homogeneous clip space (w >= near_eps, z >= 0, z <= w), and covers pixels by
+// ray-casting from the near-plane point through each pixel centre (Moller-Trumbore). This is the
+// compute fallback that consumes the queue; it is not a hardware raster draw.
+// ----------------------------------------------------------------------------
+
+struct HwClipPoly {
+    v: array<vec4<f32>, 8>,
+    n: u32,
+};
+
+fn hw_clip_distance(p: vec4<f32>, plane: u32, near_eps: f32) -> f32 {
+    if (plane == 0u) {
+        return p.w - near_eps;
+    }
+    if (plane == 1u) {
+        return p.z;
+    }
+    return p.w - p.z;
+}
+
+fn hw_clip_poly(poly: HwClipPoly, plane: u32, near_eps: f32) -> HwClipPoly {
+    var out: HwClipPoly;
+    out.n = 0u;
+    let count = poly.n;
+    if (count == 0u) {
+        return out;
+    }
+    for (var i: u32 = 0u; i < count; i = i + 1u) {
+        let a = poly.v[i];
+        let b = poly.v[(i + 1u) % count];
+        let da = hw_clip_distance(a, plane, near_eps);
+        let db = hw_clip_distance(b, plane, near_eps);
+        let a_in = da >= 0.0;
+        let b_in = db >= 0.0;
+        if (a_in) {
+            if (out.n < 8u) {
+                out.v[out.n] = a;
+                out.n = out.n + 1u;
+            }
+        }
+        if (a_in != b_in) {
+            let t = da / (da - db);
+            let p = mix(a, b, t);
+            if (out.n < 8u) {
+                out.v[out.n] = p;
+                out.n = out.n + 1u;
+            }
+        }
+    }
+    return out;
+}
+
+fn hw_screen_point(p: vec4<f32>, w_f: f32, h_f: f32) -> vec2<f32> {
+    let ndc = p.xyz / p.w;
+    return vec2<f32>((ndc.x * 0.5 + 0.5) * w_f, (0.5 - ndc.y * 0.5) * h_f);
+}
+
+// Returns (t, bary0, bary1, bary2); `t < 0` is a miss.
+fn hw_ray_triangle(
+    ro: vec3<f32>,
+    rd: vec3<f32>,
+    a: vec3<f32>,
+    b: vec3<f32>,
+    c: vec3<f32>,
+) -> vec4<f32> {
+    let e1 = b - a;
+    let e2 = c - a;
+    let pv = cross(rd, e2);
+    let det = dot(e1, pv);
+    if (abs(det) < 1e-20) {
+        return vec4<f32>(-1.0, 0.0, 0.0, 0.0);
+    }
+    let inv_det = 1.0 / det;
+    let tv = ro - a;
+    let u = dot(tv, pv) * inv_det;
+    if (u < 0.0 || u > 1.0) {
+        return vec4<f32>(-1.0, 0.0, 0.0, 0.0);
+    }
+    let qv = cross(tv, e1);
+    let v = dot(rd, qv) * inv_det;
+    if (v < 0.0 || u + v > 1.0) {
+        return vec4<f32>(-1.0, 0.0, 0.0, 0.0);
+    }
+    let t = dot(e2, qv) * inv_det;
+    return vec4<f32>(t, 1.0 - u - v, u, v);
+}
+
+fn hw_rasterize_ray_triangle(
+    wp0: vec3<f32>,
+    wp1: vec3<f32>,
+    wp2: vec3<f32>,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    inv_vp: mat4x4<f32>,
+    w_f: f32,
+    h_f: f32,
+    payload: u32,
+    work_item_idx: u32,
+    omm_enabled: bool,
+    omm_lo: u32,
+    omm_hi: u32,
+) {
+    // Two phases mirror cs_compressed_sw_raster: phase 0 advances depth and writes the payload,
+    // phase 1 re-stores the payload where the depth buffer still holds this triangle's depth.
+    for (var phase: u32 = 0u; phase < 2u; phase = phase + 1u) {
+        for (var py: i32 = y0; py <= y1; py = py + 1i) {
+            for (var px: i32 = x0; px <= x1; px = px + 1i) {
+                let ndc_x = (f32(px) + 0.5) / w_f * 2.0 - 1.0;
+                let ndc_y = 1.0 - (f32(py) + 0.5) / h_f * 2.0;
+                let nh = inv_vp * vec4<f32>(ndc_x, ndc_y, 0.0, 1.0);
+                let fh = inv_vp * vec4<f32>(ndc_x, ndc_y, 1.0, 1.0);
+                let ro = nh.xyz / nh.w;
+                let rd = fh.xyz / fh.w - ro;
+                let hit = hw_ray_triangle(ro, rd, wp0, wp1, wp2);
+                if (hit.x > 0.0) {
+                    var pass_pixel = true;
+                    if (omm_enabled) {
+                        pass_pixel = eval_software_omm(vec2<u32>(omm_lo, omm_hi), hit.yzw) != 0u;
+                    }
+                    if (pass_pixel) {
+                        let hit_world = ro + rd * hit.x;
+                        let hc = uniforms.view_proj * vec4<f32>(hit_world, 1.0);
+                        if (hc.w > 0.0) {
+                            let nz = hc.z / hc.w;
+                            if (nz >= 0.0 && nz <= 1.0) {
+                                let z = 1.0 - nz;
+                                let pixel_idx = u32(py) * u32(w_f) + u32(px);
+                                if (phase == 0u) {
+                                    let depth_u32 = bitcast<u32>(z);
+                                    let prev = atomicMax(&screen_depth_atomic[pixel_idx], depth_u32);
+                                    if (prev < depth_u32) {
+                                        atomicStore(&screen_payload_atomic[pixel_idx], payload);
+                                        atomicStore(&screen_work_item_atomic[pixel_idx], work_item_idx);
+                                        atomicAdd(&hw_queue_counters[3], 1u);
+                                        if (prev != 0u) {
+                                            atomicAdd(&hw_queue_counters[4], 1u);
+                                        }
+                                    }
+                                } else if (atomicLoad(&screen_depth_atomic[pixel_idx]) == bitcast<u32>(z)) {
+                                    atomicStore(&screen_payload_atomic[pixel_idx], payload);
+                                    atomicStore(&screen_work_item_atomic[pixel_idx], work_item_idx);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_compressed_hw_queue_fallback(
+    @builtin(workgroup_id) wg_id: vec3<u32>,
+    @builtin(local_invocation_id) lid_vec: vec3<u32>,
+) {
+    let lid = lid_vec.x;
+    let slot = wg_id.y * 65535u + wg_id.x;
+    let cap = uniforms.counts_flags.y;
+    let active = min(atomicLoad(&routing_buf.hw_clusters_count), cap);
+    if (slot >= active) {
+        return;
+    }
+    if (lid == 0u) {
+        atomicAdd(&hw_queue_counters[0], 1u);
+    }
+
+    let work_item_idx = routing_buf.hw_cluster_queue[slot];
+    let item = work_items[work_item_idx];
+    let header = cluster_headers[item.cluster_id];
+    let inst = instances[item.instance_id];
+    let hdr_tris = (header.stream_info.z >> 16u) & 0xFFFFu;
+    let tri_count = min(hdr_tris, uniforms.counts_flags.z);
+    let w_f = uniforms.viewport_params.x;
+    let h_f = uniforms.viewport_params.y;
+    let near_eps = uniforms.viewport_params.w;
+    let inv_vp = inverse(uniforms.view_proj);
+    let omm_enabled = (item.const_attr_mask & CONST_SOFTWARE_OMM_BIT) != 0u;
+    let omm_empty = omm_enabled && item._pad0 == 0u && item._pad1 == 0u;
+
+    for (var pass_idx: u32 = 0u; pass_idx < 2u; pass_idx = pass_idx + 1u) {
+        let tri_local = lid + pass_idx * 64u;
+        if (tri_local < tri_count && !omm_empty) {
+            atomicAdd(&hw_queue_counters[1], 1u);
+            let tri_idx = unpack_cluster_triangle_indices(header, tri_local);
+            let lp0 = eval_deform_pos(unpack_cluster_position(header, tri_idx.x), item.cluster_flags);
+            let lp1 = eval_deform_pos(unpack_cluster_position(header, tri_idx.y), item.cluster_flags);
+            let lp2 = eval_deform_pos(unpack_cluster_position(header, tri_idx.z), item.cluster_flags);
+            let wp0 = (inst.model * vec4<f32>(lp0, 1.0)).xyz;
+            let wp1 = (inst.model * vec4<f32>(lp1, 1.0)).xyz;
+            let wp2 = (inst.model * vec4<f32>(lp2, 1.0)).xyz;
+            let c0 = uniforms.view_proj * vec4<f32>(wp0, 1.0);
+            let c1 = uniforms.view_proj * vec4<f32>(wp1, 1.0);
+            let c2 = uniforms.view_proj * vec4<f32>(wp2, 1.0);
+
+            var poly: HwClipPoly;
+            poly.v[0] = c0;
+            poly.v[1] = c1;
+            poly.v[2] = c2;
+            poly.n = 3u;
+            poly = hw_clip_poly(poly, 0u, near_eps);
+            poly = hw_clip_poly(poly, 1u, near_eps);
+            poly = hw_clip_poly(poly, 2u, near_eps);
+
+            if (poly.n >= 3u) {
+                let first_s = hw_screen_point(poly.v[0], w_f, h_f);
+                var min_s = first_s;
+                var max_s = first_s;
+                var prev_s = first_s;
+                var area = 0.0;
+                for (var vi: u32 = 1u; vi < poly.n; vi = vi + 1u) {
+                    let cur_s = hw_screen_point(poly.v[vi], w_f, h_f);
+                    min_s = min(min_s, cur_s);
+                    max_s = max(max_s, cur_s);
+                    if (vi >= 2u) {
+                        area = area + edge_fn_f32(first_s, prev_s, cur_s);
+                    }
+                    prev_s = cur_s;
+                }
+                if (area > 0.0) {
+                    let x0 = max(i32(floor(min_s.x)), 0);
+                    let y0 = max(i32(floor(min_s.y)), 0);
+                    let x1 = min(i32(ceil(max_s.x)), i32(w_f) - 1);
+                    let y1 = min(i32(ceil(max_s.y)), i32(h_f) - 1);
+                    if (x0 <= x1 && y0 <= y1) {
+                        atomicAdd(&hw_queue_counters[2], 1u);
+                        let payload = pack_visbuf_payload_wgsl(
+                            item.instance_id,
+                            (work_item_idx << 1u) | (tri_local >> 6u),
+                            tri_local & 63u,
+                        );
+                        hw_rasterize_ray_triangle(
+                            wp0,
+                            wp1,
+                            wp2,
+                            x0,
+                            y0,
+                            x1,
+                            y1,
+                            inv_vp,
+                            w_f,
+                            h_f,
+                            payload,
+                            work_item_idx,
+                            omm_enabled,
+                            item._pad0,
+                            item._pad1,
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 "#;
 
@@ -1190,6 +1497,39 @@ fn unpack_cluster_vertex(header: QuantizedClusterHeader, local_vert_idx: u32) ->
 
 fn edge_fn_f32(a: vec2<f32>, b: vec2<f32>, c: vec2<f32>) -> f32 {
     return (b.y - a.y) * (c.x - a.x) - (b.x - a.x) * (c.y - a.y);
+}
+
+// Ray-triangle intersection for triangles whose three vertices do not all sit in front of the
+// near plane. The raster fallback clips them and covers pixels with the same ray test; the
+// ordinary screen-barycentric reconstruction below is invalid once any clip.w <= 0.
+// Returns (t, bary0, bary1, bary2); `t < 0` is a miss.
+fn shade_ray_triangle(
+    ro: vec3<f32>,
+    rd: vec3<f32>,
+    a: vec3<f32>,
+    b: vec3<f32>,
+    c: vec3<f32>,
+) -> vec4<f32> {
+    let e1 = b - a;
+    let e2 = c - a;
+    let pv = cross(rd, e2);
+    let det = dot(e1, pv);
+    if (abs(det) < 1e-20) {
+        return vec4<f32>(-1.0, 0.0, 0.0, 0.0);
+    }
+    let inv_det = 1.0 / det;
+    let tv = ro - a;
+    let u = dot(tv, pv) * inv_det;
+    if (u < 0.0 || u > 1.0) {
+        return vec4<f32>(-1.0, 0.0, 0.0, 0.0);
+    }
+    let qv = cross(tv, e1);
+    let v = dot(rd, qv) * inv_det;
+    if (v < 0.0 || u + v > 1.0) {
+        return vec4<f32>(-1.0, 0.0, 0.0, 0.0);
+    }
+    let t = dot(e2, qv) * inv_det;
+    return vec4<f32>(t, 1.0 - u - v, u, v);
 }
 
 fn hash21(p: vec2<f32>) -> f32 {
@@ -1452,7 +1792,21 @@ fn cs_compressed_visbuf_shade(@builtin(global_invocation_id) gid: vec3<u32>) {
     let pw1 = w1 / max(cp1.w, 1e-6);
     let pw2 = w2 / max(cp2.w, 1e-6);
     let pw_sum = max(pw0 + pw1 + pw2, 1e-12);
-    let bc = vec3<f32>(pw0, pw1, pw2) / pw_sum;
+    var bc = vec3<f32>(pw0, pw1, pw2) / pw_sum;
+
+    // A triangle that crossed the near plane / clip z < 0 was clipped and covered by the
+    // hardware-queue fallback. Its screen-space projection is not affine in the original
+    // vertices, so recover the barycentrics from the actual view ray instead.
+    let near_eps_f = bitcast<f32>(shade_cfg.viewport_light_counts.w);
+    let near_cross =
+        min(min(cp0.w, cp1.w), cp2.w) <= near_eps_f
+        || min(min(cp0.z, cp1.z), cp2.z) < 0.0;
+    if (near_cross) {
+        let hit = shade_ray_triangle(cam_pos, ray_dir, wp0, wp1, wp2);
+        if (hit.x > 0.0) {
+            bc = vec3<f32>(hit.y, hit.z, hit.w);
+        }
+    }
 
     let world_pos = wp0 * bc.x + wp1 * bc.y + wp2 * bc.z;
     let local_n = normalize(v0.normal * bc.x + v1.normal * bc.y + v2.normal * bc.z);
@@ -1571,6 +1925,7 @@ fn build_shade_uniforms(
     view_proj: Mat4,
     shade_config: &CompressedVisBufShadeConfig,
     active_lights: u32,
+    near_eps: f32,
 ) -> GpuCompressedShadeUniforms {
     let inv_view_proj = view_proj.inverse();
     GpuCompressedShadeUniforms {
@@ -1606,7 +1961,9 @@ fn build_shade_uniforms(
             shade_config.sky_horizon.z,
             0.0,
         ],
-        viewport_light_counts: [width, height, active_lights, 0],
+        // `.w` carries the rasterizer's near-plane epsilon (bit-cast to u32) so the shade pass
+        // can detect a triangle that crossed the near plane and needs ray-triangle barycentrics.
+        viewport_light_counts: [width, height, active_lights, near_eps.to_bits()],
     }
 }
 
@@ -1619,6 +1976,7 @@ pub struct HardwareCompressedVisBufPipeline {
     clear_pipeline: wgpu::ComputePipeline,
     raster_pipeline: wgpu::ComputePipeline,
     finalize_hw_args_pipeline: wgpu::ComputePipeline,
+    hw_queue_fallback_pipeline: wgpu::ComputePipeline,
     shade_pipeline: wgpu::ComputePipeline,
 }
 
@@ -1680,6 +2038,8 @@ impl HardwareCompressedVisBufPipeline {
                 storage_rw(7),
                 storage_rw(8),
                 storage_rw(9),
+                storage_rw(10),
+                storage_rw(11),
             ],
         });
 
@@ -1746,6 +2106,12 @@ impl HardwareCompressedVisBufPipeline {
                 &raster_shader,
                 "cs_finalize_hw_args",
             ),
+            hw_queue_fallback_pipeline: make_cp(
+                "nanite_compressed_hw_queue_fallback",
+                &raster_pl,
+                &raster_shader,
+                "cs_compressed_hw_queue_fallback",
+            ),
             shade_pipeline: make_cp(
                 "nanite_compressed_visbuf_shade",
                 &shade_pl,
@@ -1799,7 +2165,14 @@ impl HardwareCompressedVisBufPipeline {
 
         let active_lights = city_lights.len().min(MAX_CITY_LIGHTS);
         let shade_uniforms =
-            build_shade_uniforms(width, height, view_proj, shade_config, active_lights as u32);
+            build_shade_uniforms(
+                width,
+                height,
+                view_proj,
+                shade_config,
+                active_lights as u32,
+                raster_config.near_eps,
+            );
 
         let mut light_block = GpuCityLightUniformBlock::default();
         light_block.lights[..active_lights].copy_from_slice(&city_lights[..active_lights]);
@@ -1915,6 +2288,20 @@ impl HardwareCompressedVisBufPipeline {
                 | wgpu::BufferUsages::INDIRECT
                 | wgpu::BufferUsages::COPY_SRC,
         });
+        let hw_queue_counters_init = [0u32; 8];
+        let hw_queue_counters_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_hw_queue_counters"),
+            contents: bytemuck::cast_slice(&hw_queue_counters_init),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        });
+        let hw_dispatch_init = [0u32; 4];
+        let hw_dispatch_args_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_hw_fallback_dispatch_args"),
+            contents: bytemuck::cast_slice(&hw_dispatch_init),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_SRC,
+        });
 
         let raster_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("nanite_compressed_raster_bg"),
@@ -1959,6 +2346,14 @@ impl HardwareCompressedVisBufPipeline {
                 wgpu::BindGroupEntry {
                     binding: 9,
                     resource: work_item_idx_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: hw_queue_counters_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: hw_dispatch_args_buf.as_entire_binding(),
                 },
             ],
         });
@@ -2044,6 +2439,18 @@ impl HardwareCompressedVisBufPipeline {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let staging_hw_counters = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_staging_hw_counters"),
+            size: 32,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let staging_hw_dispatch = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_staging_hw_dispatch"),
+            size: 16,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("nanite_compressed_visbuf_encoder"),
@@ -2083,6 +2490,18 @@ impl HardwareCompressedVisBufPipeline {
             pass.dispatch_workgroups(1, 1, 1);
         }
 
+        // Pass 3b: Consume the GPU-built mode-2 queue. The dispatch grid is read from the
+        // `hw_dispatch_args` buffer `cs_finalize_hw_args` just wrote (zero when nothing queued).
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("nanite_compressed_hw_queue_fallback_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.hw_queue_fallback_pipeline);
+            pass.set_bind_group(0, &raster_bg, &[]);
+            pass.dispatch_workgroups_indirect(&hw_dispatch_args_buf, 0);
+        }
+
         // Pass 4: Compressed-in-VRAM Deferred PBR + Sky + MegaLights + ACES Tonemap resolve.
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -2109,6 +2528,8 @@ impl HardwareCompressedVisBufPipeline {
             pixel_bytes,
         );
         encoder.copy_buffer_to_buffer(&routing_buf, 0, &staging_routing, 0, routing_total_bytes);
+        encoder.copy_buffer_to_buffer(&hw_queue_counters_buf, 0, &staging_hw_counters, 0, 32);
+        encoder.copy_buffer_to_buffer(&hw_dispatch_args_buf, 0, &staging_hw_dispatch, 0, 16);
 
         queue.submit(Some(encoder.finish()));
 
@@ -2117,6 +2538,8 @@ impl HardwareCompressedVisBufPipeline {
         let payload_raw = read_staging_bytes(device, &staging_payload)?;
         let work_item_idx_raw = read_staging_bytes(device, &staging_work_item_idx)?;
         let routing_raw = read_staging_bytes(device, &staging_routing)?;
+        let hw_counters_raw = read_staging_bytes(device, &staging_hw_counters)?;
+        let hw_dispatch_raw = read_staging_bytes(device, &staging_hw_dispatch)?;
 
         let rgba8: Vec<u32> = bytemuck::cast_slice(&rgba8_raw).to_vec();
         let depth_bits: Vec<u32> = bytemuck::cast_slice(&depth_raw).to_vec();
@@ -2128,6 +2551,10 @@ impl HardwareCompressedVisBufPipeline {
         let hw_len = (header.hw_indirect_args.instance_count as usize).min(hw_all.len());
         let mut hw_cluster_queue = hw_all[..hw_len].to_vec();
         hw_cluster_queue.sort_unstable();
+        let hw_queue_counters: CompressedVisBufHwQueueCounters =
+            *bytemuck::from_bytes(&hw_counters_raw[..size_of::<CompressedVisBufHwQueueCounters>()]);
+        let hw_dispatch_words: &[u32] = bytemuck::cast_slice(&hw_dispatch_raw);
+        let hw_fallback_dispatch = [hw_dispatch_words[0], hw_dispatch_words[1], hw_dispatch_words[2]];
 
         let codec_stats = pool.compression_stats();
         let vram_stats = CompressedVisBufVramStats {
@@ -2147,6 +2574,8 @@ impl HardwareCompressedVisBufPipeline {
             routing_counters: header.counters,
             hw_cluster_queue,
             hw_indirect_args: header.hw_indirect_args,
+            hw_queue_counters,
+            hw_fallback_dispatch,
             vram_stats,
             used_hardware_gpu: true,
         })
@@ -2258,6 +2687,10 @@ pub struct HardwareCompressedVisBufDispatchCounts {
     pub raster_workgroups: [u32; 3],
     /// `cs_finalize_hw_args` workgroup grid (always `[1, 1, 1]`).
     pub finalize_workgroups: [u32; 3],
+    /// `true`: the mode-2 hardware-queue consumer (`cs_compressed_hw_queue_fallback`) is issued
+    /// with `dispatch_workgroups_indirect`; its actual grid comes from the GPU queue count and is
+    /// reported in `CompressedVisBufFrameOutput::hw_fallback_dispatch` after a readback.
+    pub hw_fallback_indirect: bool,
     /// `cs_compressed_visbuf_shade` workgroup grid.
     pub shade_workgroups: [u32; 3],
     /// Vertices drawn by the fullscreen composite triangle (`3`), zero when not compositing.
@@ -2316,6 +2749,8 @@ pub struct HardwareCompressedVisBufRenderer {
     work_item_idx_buf: wgpu::Buffer,
     routing_buf: wgpu::Buffer,
     routing_bytes: u64,
+    hw_queue_counters_buf: wgpu::Buffer,
+    hw_dispatch_args_buf: wgpu::Buffer,
     raster_bg: wgpu::BindGroup,
     shade_bg: wgpu::BindGroup,
 
@@ -2494,6 +2929,20 @@ impl HardwareCompressedVisBufRenderer {
                 | wgpu::BufferUsages::COPY_DST
                 | wgpu::BufferUsages::COPY_SRC,
         });
+        let hw_queue_counters_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_gpu_hw_queue_counters"),
+            contents: bytemuck::cast_slice(&[0u32; 8]),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+        });
+        let hw_dispatch_args_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_gpu_hw_fallback_dispatch_args"),
+            contents: bytemuck::cast_slice(&[0u32; 4]),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_SRC,
+        });
 
         let raster_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("nanite_compressed_gpu_raster_bg"),
@@ -2538,6 +2987,14 @@ impl HardwareCompressedVisBufRenderer {
                 wgpu::BindGroupEntry {
                     binding: 9,
                     resource: work_item_idx_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: hw_queue_counters_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: hw_dispatch_args_buf.as_entire_binding(),
                 },
             ],
         });
@@ -2725,6 +3182,8 @@ impl HardwareCompressedVisBufRenderer {
             work_item_idx_buf,
             routing_buf,
             routing_bytes,
+            hw_queue_counters_buf,
+            hw_dispatch_args_buf,
             raster_bg,
             shade_bg,
             output_texture,
@@ -2794,6 +3253,7 @@ impl HardwareCompressedVisBufRenderer {
                 [self.dispatch_x, self.dispatch_y, 1]
             },
             finalize_workgroups: [1, 1, 1],
+            hw_fallback_indirect: true,
             shade_workgroups: [
                 self.width.div_ceil(SHADE_WORKGROUP_DIM),
                 self.height.div_ceil(SHADE_WORKGROUP_DIM),
@@ -2821,6 +3281,12 @@ impl HardwareCompressedVisBufRenderer {
             0,
             bytemuck::bytes_of(&GpuSwRoutingHeader::default()),
         );
+        // The HW-queue fallback counters are atomic accumulators; reset them with the header.
+        queue.write_buffer(
+            &self.hw_queue_counters_buf,
+            0,
+            bytemuck::cast_slice(&[0u32; 8]),
+        );
         let raster_uniforms = build_raster_uniforms(
             self.width,
             self.height,
@@ -2840,6 +3306,7 @@ impl HardwareCompressedVisBufRenderer {
             view_proj,
             shade_config,
             active_lights as u32,
+            raster_config.near_eps,
         );
         queue.write_buffer(
             &self.shade_uniform_buf,
@@ -2885,6 +3352,15 @@ impl HardwareCompressedVisBufRenderer {
             pass.set_pipeline(&self.pipeline.finalize_hw_args_pipeline);
             pass.set_bind_group(0, &self.raster_bg, &[]);
             pass.dispatch_workgroups(1, 1, 1);
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("nanite_compressed_gpu_hw_queue_fallback_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipeline.hw_queue_fallback_pipeline);
+            pass.set_bind_group(0, &self.raster_bg, &[]);
+            pass.dispatch_workgroups_indirect(&self.hw_dispatch_args_buf, 0);
         }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -3045,6 +3521,18 @@ impl HardwareCompressedVisBufRenderer {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let staging_hw_counters = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_gpu_staging_hw_counters"),
+            size: 32,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let staging_hw_dispatch = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_compressed_gpu_staging_hw_dispatch"),
+            size: 16,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("nanite_compressed_gpu_readback_encoder"),
@@ -3088,6 +3576,8 @@ impl HardwareCompressedVisBufRenderer {
             0,
             self.routing_bytes,
         );
+        encoder.copy_buffer_to_buffer(&self.hw_queue_counters_buf, 0, &staging_hw_counters, 0, 32);
+        encoder.copy_buffer_to_buffer(&self.hw_dispatch_args_buf, 0, &staging_hw_dispatch, 0, 16);
         queue.submit(Some(encoder.finish()));
 
         let rgba8_raw = read_staging_bytes(device, &staging_rgba8)?;
@@ -3095,6 +3585,8 @@ impl HardwareCompressedVisBufRenderer {
         let payload_raw = read_staging_bytes(device, &staging_payload)?;
         let work_item_idx_raw = read_staging_bytes(device, &staging_work_item_idx)?;
         let routing_raw = read_staging_bytes(device, &staging_routing)?;
+        let hw_counters_raw = read_staging_bytes(device, &staging_hw_counters)?;
+        let hw_dispatch_raw = read_staging_bytes(device, &staging_hw_dispatch)?;
 
         let rgba8: Vec<u32> = bytemuck::cast_slice(&rgba8_raw).to_vec();
         let depth_bits: Vec<u32> = bytemuck::cast_slice(&depth_raw).to_vec();
@@ -3107,6 +3599,10 @@ impl HardwareCompressedVisBufRenderer {
         let hw_len = (header.hw_indirect_args.instance_count as usize).min(hw_all.len());
         let mut hw_cluster_queue = hw_all[..hw_len].to_vec();
         hw_cluster_queue.sort_unstable();
+        let hw_queue_counters: CompressedVisBufHwQueueCounters =
+            *bytemuck::from_bytes(&hw_counters_raw[..size_of::<CompressedVisBufHwQueueCounters>()]);
+        let hw_dispatch_words: &[u32] = bytemuck::cast_slice(&hw_dispatch_raw);
+        let hw_fallback_dispatch = [hw_dispatch_words[0], hw_dispatch_words[1], hw_dispatch_words[2]];
 
         Ok(CompressedVisBufFrameOutput {
             width: self.width,
@@ -3118,6 +3614,8 @@ impl HardwareCompressedVisBufRenderer {
             routing_counters: header.counters,
             hw_cluster_queue,
             hw_indirect_args: header.hw_indirect_args,
+            hw_queue_counters,
+            hw_fallback_dispatch,
             vram_stats: self.vram_stats,
             used_hardware_gpu: true,
         })

@@ -1611,6 +1611,44 @@ fn shade_translucent(in: TransVertOut, front_facing: bool) -> vec4<f32> {
         let foam_color = vec3<f32>(0.91, 0.972, 1.0);
         hdr = mix(water_color, foam_color, aeration) * (sun_lit + back_glow) + sparkle;
         alpha = 1.0 - exp(-optical_depth);
+    } else if (in.kind == 16u) {
+        // Stranded dry-sand foam residue. Dedicated patch mesh projected from
+        // the real ShoreFoamField: in.foam = stranded density, in.uv.x = local
+        // border feather (1 centre -> 0 rim), in.uv.y = residue age in seconds.
+        // Lace is static world-space (stranded foam does not advect) and is
+        // never sampled from the coarse water sheet. Zero density cannot draw.
+        let density = clamp(in.foam, 0.0, 1.0);
+        let edge = clamp(in.uv.x, 0.0, 1.0);
+        let age = clamp(in.uv.y / 45.0, 0.0, 1.0); // keep in sync with RESIDUE_AGE_FADE_S
+        let border = smoothstep(0.0, 0.62, edge);
+        let xz = wp.xz;
+        let broad = vec2f(fbm2(xz * 0.66 + vec2f(4.1, 1.7)),
+                          fbm2(xz.yx * 0.81 + 19.3)) - 0.5;
+        let curl = vec2f(fbm2(xz * 2.1 + broad * 2.2) - 0.5,
+                         fbm2(xz.yx * 2.4 + 7.4) - 0.5);
+        let drift = xz + broad * 0.85 + curl * (0.35 + 0.35 * density);
+        let cell_a = drift * vec2f(2.4, 1.7) + curl * 1.6;
+        let cell_b = mat2x2<f32>(0.82, -0.57, 0.57, 0.82) * drift * vec2f(3.4, 2.4)
+            + vec2f(curl.y, curl.x) * 1.2 + vec2f(13.7, 5.1);
+        let thread = min(swash_lace(cell_a), swash_lace(cell_b));
+        let lumps = fbm2(drift * 0.9 + vec2f(2.3, 11.0));
+        let fibrils = noise2(drift * 5.3 + curl * 6.8);
+        // Widen the threads with pixel footprint so distant lace thins instead
+        // of aliasing into white noise.
+        let width = clamp(fwidth(thread), 0.012, 0.16);
+        let density_gate = smoothstep(0.02, 0.22, density);
+        let lace = (1.0 - smoothstep(0.03, 0.10 + width * 0.62 + 0.05 * lumps, thread))
+            * density_gate;
+        // Froth is the high-density response only: sparse cells stay threads.
+        let froth = smoothstep(0.46, 0.74, lumps + 0.05 * fibrils)
+            * smoothstep(0.34, 0.80, density);
+        let aged = mix(1.0, 0.70, age);
+        let lace_alpha = lace * aged * mix(0.34, 0.78, smoothstep(0.06, 0.66, density));
+        let cover = clamp(lace_alpha + froth * 0.58 * aged, 0.0, 0.90) * border;
+        let foam_lit = 0.56 + 0.52 * max(dot(base_n, l), 0.0);
+        let tone = mix(vec3<f32>(0.94, 0.98, 1.0), vec3<f32>(0.72, 0.78, 0.84), storm * 0.45);
+        hdr = tone * foam_lit * (0.86 + 0.20 * fibrils);
+        alpha = cover;
     } else {
         // kind == 3u: Full-Ring Underwater Glass Tunnel & Observation Domes
         let ndotv = max(dot(base_n, v), 0.001);

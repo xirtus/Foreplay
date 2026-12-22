@@ -70,6 +70,8 @@ mod shore_dragon;
 mod shore_hearth;
 #[path = "fernbank_island/shore_landscape.rs"]
 mod shore_landscape;
+#[path = "fernbank_island/shore_residue.rs"]
+mod shore_residue;
 #[path = "fernbank_island/shore_rockforge.rs"]
 mod shore_rockforge;
 #[path = "fernbank_island/shore_tracks.rs"]

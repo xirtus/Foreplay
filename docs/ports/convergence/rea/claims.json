@@ -30,7 +30,7 @@
       "closure_gate": "A validator passes on real repository citations and the convergence-gates job is enabled as a required check; GPU and performance gates remain separate.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-closure-board.md",
-        "file_sha256": "53e2fad54a91b07cf979e8af8996f3e4bdfa73f1b713297455b97fc5c5a9be25",
+        "file_sha256": "b2a7086dea0ee291f1e187e06e6e956946b099dce94b2c4198d45f01e581ee09",
         "crate": null,
         "symbol": "G5/G6 rows",
         "test_names": [],
@@ -63,7 +63,7 @@
       "closure_gate": "Adopt the ledger-local namespace explicitly; export a real REA bundle separately only if its evidence ids come from that bundle.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "df32d8d4859f837e4abc0f8af203a84248da873b76a7c4ec1a31e29a4c03da36",
+        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
         "crate": null,
         "symbol": "S3.1 evidence is prose",
         "test_names": [],
@@ -98,7 +98,7 @@
       "closure_gate": "Enumerate the authorized UE 5.9.0 boundary at CL 61469031 with path, line count, sha256 and disposition for every file; do not commit UE source.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "df32d8d4859f837e4abc0f8af203a84248da873b76a7c4ec1a31e29a4c03da36",
+        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
         "crate": null,
         "symbol": "S3.2 source surface",
         "test_names": [],
@@ -116,7 +116,7 @@
       ],
       "claim": "The audited checkout's CI surface was the release-packaging workflow: it triggers on workflow_dispatch and v* tags and runs no cargo test. This change adds convergence-gates.yml, which runs the Python ledger validator, its deterministic gate wrapper and standalone validator tests on pull_request, push and workflow_dispatch; it adds no GPU or Cargo test job.",
       "disposition": "partial_progress",
-      "status": "partial",
+      "status": "superseded",
       "authority": "observed",
       "uncertainty": "low",
       "owner_id": "REA-O-LEDGER",
@@ -136,14 +136,15 @@
       "closure_gate": "The workflow must run green on GitHub Actions and job rea-evidence-ledger must be marked required in branch protection.",
       "target": {
         "repo_path": ".github/workflows/convergence-gates.yml",
-        "file_sha256": "7543fedc11ee2e28a956159e3905521475296b8bb213255d036122bb2a127dd0",
+        "file_sha256": "ebfb00ecd6cd137bf9f88b9d1580e33c0e39efed4d30b7ac97ede2decf5ab7cd",
         "crate": null,
         "symbol": "convergence-gates / rea-evidence-ledger",
         "test_names": [],
-        "line_start": 1,
-        "line_end": 46
+        "line_start": 23,
+        "line_end": 48
       },
-      "superseded_by": null
+      "superseded_by": "REA-E-0061",
+      "note": "Wave C snapshot text at pin b59fcc9; superseded by REA-E-0061 at the Wave G refresh (pin 8b65c85)."
     },
     {
       "evidence_id": "REA-E-0005",
@@ -172,14 +173,14 @@
       "closure_gate": "A real mesh must be submitted through a GPU draw path to the main view with adapter identity, dispatch counts, validation state and frame receipt.",
       "target": {
         "repo_path": "crates/foreplay-render/src/tessera.rs",
-        "file_sha256": "4acd6c30d68486f670a8593fa6fe4566f55278f0e9f5c3286fb562cdca975b1c",
+        "file_sha256": "032fb4f7cd44a00f94283e95cc758f638389e5f58c2a87c855bbe38486e02ec6",
         "crate": "foreplay-render",
         "symbol": "TesseraClusterPipeline::execute_frame_plan",
         "test_names": [
           "tessera_pipeline_orchestrates_dgf128_codec_streaming_vsm_and_workgraph"
         ],
-        "line_start": 1833,
-        "line_end": 1858
+        "line_start": 1999,
+        "line_end": 2024
       },
       "superseded_by": null
     },
@@ -211,12 +212,12 @@
       "closure_gate": "Render the Tessera GPU result in the chosen main view and record actual API draw counts, not pre-existing mesh array lengths.",
       "target": {
         "repo_path": "crates/foreplay-editor/src/tabs/polyamour_model.rs",
-        "file_sha256": "a39eaadda1ff4de008ef6cdcaf1cd70eae6ef9264293082460c5593f1faaea0b",
+        "file_sha256": "26bba0d58324566be1b90e403413e5ac9ceb017940fcd818cdffbd5a44b3c054",
         "crate": "foreplay-polyamour",
         "symbol": "render_3d_into_native_texture closure",
         "test_names": [],
-        "line_start": 3171,
-        "line_end": 3193
+        "line_start": 3346,
+        "line_end": 3368
       },
       "superseded_by": null
     },
@@ -253,7 +254,7 @@
         "symbol": "last_tessera_plan",
         "test_names": [],
         "line_start": 929,
-        "line_end": 958
+        "line_end": 957
       },
       "superseded_by": null
     },
@@ -284,14 +285,14 @@
       "closure_gate": "Report a combined DGF plus attribute-stream corpus result, with p99 bytes per triangle and quantised error over at least 1,000 meshes.",
       "target": {
         "repo_path": "crates/foreplay-render/src/tessera.rs",
-        "file_sha256": "4acd6c30d68486f670a8593fa6fe4566f55278f0e9f5c3286fb562cdca975b1c",
+        "file_sha256": "032fb4f7cd44a00f94283e95cc758f638389e5f58c2a87c855bbe38486e02ec6",
         "crate": "foreplay-render",
         "symbol": "DgfBlock128",
         "test_names": [
           "dgf128_block_size_alignment_and_sub_3_5_bytes_per_tri"
         ],
-        "line_start": 81,
-        "line_end": 119
+        "line_start": 83,
+        "line_end": 121
       },
       "superseded_by": null
     },
@@ -323,15 +324,15 @@
       "closure_gate": "A 1,000-mesh corpus with automatic exponent selection, combined attribute streams and measured p99 error must replace the single 8x8 fixture result.",
       "target": {
         "repo_path": "crates/foreplay-render/src/tessera.rs",
-        "file_sha256": "4acd6c30d68486f670a8593fa6fe4566f55278f0e9f5c3286fb562cdca975b1c",
+        "file_sha256": "032fb4f7cd44a00f94283e95cc758f638389e5f58c2a87c855bbe38486e02ec6",
         "crate": "foreplay-render",
         "symbol": "DgfBlockPool::push_meshlet_adaptive",
         "test_names": [
           "adaptive_exponent_dense_grid_meets_3_5_bytes_per_tri",
           "adaptive_exponent_failure_rolls_back_the_pool"
         ],
-        "line_start": 214,
-        "line_end": 263
+        "line_start": 216,
+        "line_end": 265
       },
       "superseded_by": null
     },
@@ -362,7 +363,7 @@
       "closure_gate": "A live path must select capability by real adapter/device type and record it; a CPU fallback must be explicit and may not close a GPU row.",
       "target": {
         "repo_path": "crates/foreplay-render/src/wgpu_backend.rs",
-        "file_sha256": "8f96e4c176d941d952614010d2b8b242f758259153316c9f73f812dc1df22197",
+        "file_sha256": "d993f40235067b2ab213cb3f41c7779e58157c48047e32a3997cda260af60468",
         "crate": "foreplay-render",
         "symbol": "HardwareCapabilities::default",
         "test_names": [],
@@ -402,12 +403,12 @@
       "closure_gate": "Legacy execute() still reads back to CPU; close T-01/T-A only after an app main-view present receipt with the composite output and the formal T-A gate (REA-G-0002 is still skipped-unavailable).",
       "target": {
         "repo_path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
-        "file_sha256": "195cb1271c3a9e6841e50983dbbabbe07e38d11557abf91e888dc16c1e8db1c5",
+        "file_sha256": "eb05618e35095a24ba7cd5cd9de60e63f8405f396bd5b1d09c6550f18ce7e293",
         "crate": "foreplay-render",
         "symbol": "CompressedVisBufFrameOutput",
         "test_names": [],
-        "line_start": 2023,
-        "line_end": 2064
+        "line_start": 2017,
+        "line_end": 2125
       },
       "superseded_by": null,
       "note": "Wave C adds the GPU-resident HardwareCompressedVisBufRenderer and a headless proof (REA-E-0039/0040); the legacy execute() path described here is unchanged and the main-view/T-A gap remains."
@@ -420,7 +421,7 @@
       ],
       "claim": "MAX_COMPRESSED_WORK_ITEMS is 2048 and the execute path rejects larger work-item lists. The next-wave brief computes at most 262,144 triangles per frame at 128 triangles per cluster, so the 1M-triangle gate cannot pass through this path alone.",
       "disposition": "confirmed_gap",
-      "status": "open",
+      "status": "superseded",
       "authority": "derived",
       "uncertainty": "low",
       "owner_id": "REA-O-TESSERA",
@@ -439,14 +440,15 @@
       "closure_gate": "Remove or justify the cap and measure a real >=1M-triangle mesh through GPU cull, raster, resolve and present.",
       "target": {
         "repo_path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
-        "file_sha256": "195cb1271c3a9e6841e50983dbbabbe07e38d11557abf91e888dc16c1e8db1c5",
+        "file_sha256": "eb05618e35095a24ba7cd5cd9de60e63f8405f396bd5b1d09c6550f18ce7e293",
         "crate": "foreplay-render",
         "symbol": "MAX_COMPRESSED_WORK_ITEMS",
         "test_names": [],
-        "line_start": 71,
-        "line_end": 71
+        "line_start": 80,
+        "line_end": 110
       },
-      "superseded_by": null
+      "superseded_by": "REA-E-0063",
+      "note": "Wave C snapshot text at pin b59fcc9; superseded by REA-E-0063 at the Wave G refresh (pin 8b65c85)."
     },
     {
       "evidence_id": "REA-E-0013",
@@ -552,12 +554,12 @@
       "closure_gate": "Add a stateful resident step entry point and prove no whole-particle upload or counter reset in steady state, with multi-step parity and visible pixels.",
       "target": {
         "repo_path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
-        "file_sha256": "dc057a67c5acee155f419ac4d9aa5361af697e821c3078c6b5ee0431d36ca0ce",
+        "file_sha256": "c4a6443cb4dabfa483c01e7e00b41d8332bfba1995a6c53847996a8b021f7c93",
         "crate": "foreplay-render",
         "symbol": "AdvancedParticlesGpuRunner::run_inner",
         "test_names": [],
-        "line_start": 1736,
-        "line_end": 1744
+        "line_start": 2380,
+        "line_end": 2388
       },
       "superseded_by": "REA-E-0042",
       "note": "Superseded by REA-E-0042: at pin b59fcc9 run_inner delegates to dispatch_inner; the stateless resident=None branch still re-uploads state, while step_resident(Some(seed)) is the new stateful path."
@@ -592,12 +594,12 @@
       "closure_gate": "At pin b59fcc9 the unified resident branch exists (REA-S-0105) but no production runtime caller sets particles=Some; the proof binary is not a production producer. Produce one authored effect via runtime.rs (not a proof binary) and capture off/on.",
       "target": {
         "repo_path": "crates/foreplay-render/src/unified_pipeline.rs",
-        "file_sha256": "15f3c531d488ca752a62648721f7c031568445e823130007a0a0df876c69c5f9",
+        "file_sha256": "b2aa1825acfa8fc9c968780f12582cd4b0a04270f0270370c23d97b74072e6da",
         "crate": "foreplay-render",
         "symbol": "UnifiedRenderFrameInput::particles",
         "test_names": [],
-        "line_start": 851,
-        "line_end": 879
+        "line_start": 852,
+        "line_end": 880
       },
       "superseded_by": null,
       "note": "Refreshed: target moved to line 851 after the pin migration; the claim is about the pinned b59fcc9 tree (no production producer)."
@@ -648,7 +650,7 @@
       ],
       "claim": "The next-wave brief records that foreplay-ir still has no ContinuumRecipe or TesseraGeometryRecipe symbol, and the completion report records that effects are Rust structs with no authored Continuum type in foreplay-ir, editor or harness.",
       "disposition": "confirmed_gap",
-      "status": "open",
+      "status": "superseded",
       "authority": "derived",
       "uncertainty": "low",
       "owner_id": "REA-O-CONTINUUM",
@@ -674,7 +676,8 @@
         "line_start": 156,
         "line_end": 183
       },
-      "superseded_by": null
+      "superseded_by": "REA-E-0054",
+      "note": "Wave C snapshot text at pin b59fcc9; superseded by REA-E-0054 at the Wave G refresh (pin 8b65c85)."
     },
     {
       "evidence_id": "REA-E-0019",
@@ -684,7 +687,7 @@
       ],
       "claim": "ContinuumStepOutput includes indirect_args plus CPU vectors and counters, but the completion report records that no render path binds indirect_args for Continuum. The live first-party VFX are FluidParticlesGpu and Oxide, not this output.",
       "disposition": "confirmed_gap",
-      "status": "open",
+      "status": "superseded",
       "authority": "derived",
       "uncertainty": "medium",
       "owner_id": "REA-O-CONTINUUM",
@@ -710,7 +713,8 @@
         "line_start": 280,
         "line_end": 287
       },
-      "superseded_by": null
+      "superseded_by": "REA-E-0058",
+      "note": "Wave C snapshot text at pin b59fcc9; superseded by REA-E-0058 at the Wave G refresh (pin 8b65c85)."
     },
     {
       "evidence_id": "REA-E-0020",
@@ -738,12 +742,12 @@
       "closure_gate": "Extend the receipt with required check status, skip reason, adapter/device type, build, command, timestamp and event hash; make a missing required adapter fail.",
       "target": {
         "repo_path": "crates/foreplay-verifier/src/lib.rs",
-        "file_sha256": "55de81458ce02e210f407ea351aed98377ca68b0dea2b9f3996c3bda1a478410",
+        "file_sha256": "75b85937305126ed7c3de7c9d8434f8040af4e2c735246b94a029a15a845d5bb",
         "crate": "foreplay-verifier",
         "symbol": "VerificationReceipt",
         "test_names": [],
-        "line_start": 250,
-        "line_end": 254
+        "line_start": 240,
+        "line_end": 244
       },
       "superseded_by": null
     },
@@ -772,7 +776,7 @@
       "closure_gate": "Re-run the current suite and record the result; this row is historical and must not be read as current.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "df32d8d4859f837e4abc0f8af203a84248da873b76a7c4ec1a31e29a4c03da36",
+        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
         "crate": null,
         "symbol": "megawave all-nine initial failure",
         "test_names": [],
@@ -828,7 +832,7 @@
       ],
       "claim": "The completion report records that only release.yml existed, that several GPU tests return early without a device, and that the verifier can keep invariants_held true when the adapter is absent. This ledger's new workflow runs only static Python checks and adds no GPU job, so it does not close the required GPU gate.",
       "disposition": "confirmed_gap",
-      "status": "open",
+      "status": "superseded",
       "authority": "derived",
       "uncertainty": "medium",
       "owner_id": "REA-O-VERIFICATION",
@@ -848,14 +852,15 @@
       "closure_gate": "Add a required GPU runner job that fails on absent adapter, and a receipt distinguishing PASS, FAIL and SKIPPED_UNAVAILABLE.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "df32d8d4859f837e4abc0f8af203a84248da873b76a7c4ec1a31e29a4c03da36",
+        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
         "crate": null,
         "symbol": "P-05 test/CI gate row",
         "test_names": [],
         "line_start": 138,
         "line_end": 138
       },
-      "superseded_by": null
+      "superseded_by": "REA-E-0061",
+      "note": "Wave C snapshot text at pin b59fcc9; superseded by REA-E-0061 at the Wave G refresh (pin 8b65c85)."
     },
     {
       "evidence_id": "REA-E-0024",
@@ -922,14 +927,14 @@
       "closure_gate": "Re-check the corrected height path and recapture relief; prior captures stay withdrawn.",
       "target": {
         "repo_path": "crates/foreplay-player/src/bin/fernbank_island/rt_proving_ground.rs",
-        "file_sha256": "88aa50bc45060153063aeba16a71afd0c594f60fadf481d65d5b0cbcd271ef33",
+        "file_sha256": "cced56d8ce0be45766d86c386f79fcb6ff79a177b9ee838a99822c94fabc4033",
         "crate": "foreplay-player",
         "symbol": "MatsynthLayer::normalized_height_at",
         "test_names": [
           "matsynth_causal_tile_height_comes_from_material_height_not_roughness"
         ],
-        "line_start": 1908,
-        "line_end": 1934
+        "line_start": 1936,
+        "line_end": 1962
       },
       "superseded_by": "REA-E-0026"
     },
@@ -960,14 +965,14 @@
       "closure_gate": "Record the post-fix source-height error and slope correlation, and retract any remaining pre-fix relief claim.",
       "target": {
         "repo_path": "crates/foreplay-player/src/bin/fernbank_island/rt_proving_ground.rs",
-        "file_sha256": "88aa50bc45060153063aeba16a71afd0c594f60fadf481d65d5b0cbcd271ef33",
+        "file_sha256": "cced56d8ce0be45766d86c386f79fcb6ff79a177b9ee838a99822c94fabc4033",
         "crate": "foreplay-player",
         "symbol": "MatsynthLayer::normalized_height_at",
         "test_names": [
           "matsynth_causal_tile_height_comes_from_material_height_not_roughness"
         ],
-        "line_start": 1908,
-        "line_end": 1934
+        "line_start": 1936,
+        "line_end": 1962
       },
       "superseded_by": null,
       "note": "Still accurate; Wave C relief parity fix and residual are recorded separately in REA-E-0047/0048."
@@ -995,7 +1000,7 @@
       "closure_gate": "Retain this as a generator-strength finding, not a trim-sheet, texel-density or AAA-quality closure.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "df32d8d4859f837e4abc0f8af203a84248da873b76a7c4ec1a31e29a4c03da36",
+        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
         "crate": null,
         "symbol": "S6.1 what is real",
         "test_names": [],
@@ -1029,7 +1034,7 @@
       "closure_gate": "Compute per-triangle px/m from real UVs and world areas; target >=95% of triangles within +-5% of a chosen density and report exceptions.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "df32d8d4859f837e4abc0f8af203a84248da873b76a7c4ec1a31e29a4c03da36",
+        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
         "crate": null,
         "symbol": "S6.1 actual density",
         "test_names": [],
@@ -1134,7 +1139,7 @@
       "closure_gate": "Repack with the required gutter or wire per-region mip tails into the real sampler, then validate cross-chart bleed with a capture.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "df32d8d4859f837e4abc0f8af203a84248da873b76a7c4ec1a31e29a4c03da36",
+        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
         "crate": null,
         "symbol": "S6.8 round 8 gutter audit",
         "test_names": [],
@@ -1169,7 +1174,7 @@
       "closure_gate": "Run a corrected or final-filter comparison, or record the limitation in the proof and plan without a truth claim.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-closure-board.md",
-        "file_sha256": "53e2fad54a91b07cf979e8af8996f3e4bdfa73f1b713297455b97fc5c5a9be25",
+        "file_sha256": "b2a7086dea0ee291f1e187e06e6e956946b099dce94b2c4198d45f01e581ee09",
         "crate": null,
         "symbol": "G7 dense-truth warning",
         "test_names": [],
@@ -1203,7 +1208,7 @@
       "closure_gate": "Adopt foil-core behind the engine adapter, add the MIT notice and keep the GPL Blender add-on outside runtime crates.",
       "target": {
         "repo_path": "Cargo.lock",
-        "file_sha256": "760582cb31a02a78611265f23e5ca64e9f17af714d2edf77f44ae774d98a9d42",
+        "file_sha256": "e7745ecadae9fdddc9def3d55051c8c7dac74fb1b020494e95e8e60c738d9b37",
         "crate": null,
         "symbol": "foil-core 0.2.0",
         "test_names": [],
@@ -1235,7 +1240,7 @@
       "closure_gate": "Use unwrap then Pack only when every chart is pre-cut to one tile; keep typed failure states and do not claim trim-band layout or uniform density.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "df32d8d4859f837e4abc0f8af203a84248da873b76a7c4ec1a31e29a4c03da36",
+        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
         "crate": null,
         "symbol": "foil conditional GO and measured limits",
         "test_names": [],
@@ -1300,7 +1305,7 @@
       "closure_gate": "Keep the licence notice and pins in provenance records; review any external asset capture before it enters the repository.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "df32d8d4859f837e4abc0f8af203a84248da873b76a7c4ec1a31e29a4c03da36",
+        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
         "crate": null,
         "symbol": "S6.7 Licence and provenance",
         "test_names": [],
@@ -1336,7 +1341,7 @@
       "closure_gate": "Fetch and archive a dated, licence-reviewed snapshot with response hash before treating the URL text as verified evidence; otherwise keep it an external reference.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "df32d8d4859f837e4abc0f8af203a84248da873b76a7c4ec1a31e29a4c03da36",
+        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
         "crate": null,
         "symbol": "Epic Nanite/Niagara references",
         "test_names": [],
@@ -1354,7 +1359,7 @@
       ],
       "claim": "Wave C ledger refresh (snapshot pin b59fcc9): source file hashes and excerpt hashes were revalidated at the new pin, 48 Wave-C source citations (REA-S-0070..0117) and 12 claim records were added, and local hardware receipts for the Wave-C proofs are recorded as passing proof-scope gates. The stdlib validator exits 0 and the 16 validator self-tests pass locally; the deterministic wrapper still reports gpu_checks_executed=false and the CI workflow has still not run on GitHub Actions. The refresh marks three claims verified within their proof scope only and closes no feature row.",
       "disposition": "partial_progress",
-      "status": "partial",
+      "status": "superseded",
       "authority": "observed",
       "uncertainty": "low",
       "owner_id": "REA-O-LEDGER",
@@ -1374,14 +1379,14 @@
       "closure_gate": "A green GitHub Actions run of convergence-gates.yml, branch protection marking rea-evidence-ledger required, and a GPU CI runner; local proof gates do not replace those, and other ledger rows remain uncovered (REA-U-0009).",
       "target": {
         "repo_path": "docs/design/continuum-tessera-closure-board.md",
-        "file_sha256": "53e2fad54a91b07cf979e8af8996f3e4bdfa73f1b713297455b97fc5c5a9be25",
+        "file_sha256": "b2a7086dea0ee291f1e187e06e6e956946b099dce94b2c4198d45f01e581ee09",
         "crate": null,
         "symbol": "Wave C outcome and still-open list",
         "test_names": [],
         "line_start": 39,
         "line_end": 50
       },
-      "superseded_by": null,
+      "superseded_by": "REA-E-0050",
       "note": "Replaces the Wave C seed summary REA-E-0001. Counts and run output are in docs/ports/convergence/rea/README.md."
     },
     {
@@ -1416,14 +1421,14 @@
       "closure_gate": "Wire render_and_composite into one app main view and capture the presented frame with adapter/dispatch/readback; then satisfy the T-A tolerance gate and address DAG/streaming, the 2048 cap, HW-routed triangles and material binding.",
       "target": {
         "repo_path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
-        "file_sha256": "195cb1271c3a9e6841e50983dbbabbe07e38d11557abf91e888dc16c1e8db1c5",
+        "file_sha256": "eb05618e35095a24ba7cd5cd9de60e63f8405f396bd5b1d09c6550f18ce7e293",
         "crate": "foreplay-render",
         "symbol": "HardwareCompressedVisBufRenderer",
         "test_names": [
           "compressed_visbuf_gpu_resident_texture_output_matches_execute_and_composites"
         ],
-        "line_start": 2202,
-        "line_end": 2260
+        "line_start": 2290,
+        "line_end": 2345
       },
       "superseded_by": null
     },
@@ -1478,7 +1483,7 @@
       ],
       "claim": "Remaining T-01/T-A gap at pin b59fcc9: the proof receipt says t01_closed=false, ta_closed=false and visible_frame_receipt=false; no app main view consumes the composite (the editor closure is still empty and the player plan is only stored), hw_clusters_count=0 and hw_queue_consumed_by_any_pass=false show the mode-2 HW-routed triangles are not rasterized by any pass, the 2048 work-item cap remains, and the proof uses a fixed 7-material shade with no DAG, streaming, skinning or material binding. The 1M-triangle gate is not met.",
       "disposition": "confirmed_gap",
-      "status": "open",
+      "status": "superseded",
       "authority": "observed",
       "uncertainty": "low",
       "owner_id": "REA-O-TESSERA",
@@ -1507,7 +1512,8 @@
         "line_start": 200,
         "line_end": 212
       },
-      "superseded_by": null
+      "superseded_by": "REA-E-0073",
+      "note": "Wave C snapshot text at pin b59fcc9; superseded by REA-E-0073 at the Wave G refresh (pin 8b65c85)."
     },
     {
       "evidence_id": "REA-E-0042",
@@ -1541,14 +1547,14 @@
       "closure_gate": "Close production C-02: production runtime producer, 100k/60Hz GPU timing, alive compaction/indirect draw, persistent spawn/sub-emitter, IR recipe and main-view capture (REA-U-0012).",
       "target": {
         "repo_path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
-        "file_sha256": "dc057a67c5acee155f419ac4d9aa5361af697e821c3078c6b5ee0431d36ca0ce",
+        "file_sha256": "c4a6443cb4dabfa483c01e7e00b41d8332bfba1995a6c53847996a8b021f7c93",
         "crate": "foreplay-render",
         "symbol": "AdvancedParticlesGpuRunner::step_resident",
         "test_names": [
           "gpu_runner_step_resident_keeps_state_on_gpu_and_is_deterministic"
         ],
-        "line_start": 1693,
-        "line_end": 1734
+        "line_start": 2255,
+        "line_end": 2325
       },
       "superseded_by": null
     },
@@ -1598,7 +1604,7 @@
       ],
       "claim": "Remaining C-02 gap at pin b59fcc9: the receipt not_claimed list records 100k/60Hz/p95 GPU sim NOT_MEASURED (160-particle spike, no GPU timestamps), alive compaction and indirect draw not implemented, no foreplay-ir ContinuumRecipe, the runtime.rs production producer still leaves input.particles unset (UnifiedRenderFrameInput::new defaults particles=None and the runtime never assigns it), no spawn/burst channel, persistent sub-emitters rejected, and ContinuumWorld/Tier 0-2 untouched. The only unified consumer is the proof binary.",
       "disposition": "confirmed_gap",
-      "status": "open",
+      "status": "superseded",
       "authority": "observed",
       "uncertainty": "low",
       "owner_id": "REA-O-CONTINUUM",
@@ -1626,7 +1632,8 @@
         "line_start": 86,
         "line_end": 95
       },
-      "superseded_by": null
+      "superseded_by": "REA-E-0074",
+      "note": "Wave C snapshot text at pin b59fcc9; superseded by REA-E-0074 at the Wave G refresh (pin 8b65c85)."
     },
     {
       "evidence_id": "REA-E-0045",
@@ -1680,7 +1687,7 @@
       ],
       "claim": "The all-region mip-tail proof is diagnostic and limited: one 192 px textured quad per region through the unified renderer, region-isolated chains only, no gutter repack (the packed atlas still has 0 px and cross-region bilinear mip sampling is unsafe), no production sampler/cook route, no quality reference ranking or performance claim, no anisotropic filtering, streaming or compression, and estimated_lod is a width-ratio estimate, not sampler-selected LOD telemetry. Height PNGs are not part of the contract.",
       "disposition": "constraint",
-      "status": "partial",
+      "status": "superseded",
       "authority": "observed",
       "uncertainty": "low",
       "owner_id": "REA-O-MATSYNTH",
@@ -1706,7 +1713,8 @@
         "line_start": 184,
         "line_end": 202
       },
-      "superseded_by": null
+      "superseded_by": "REA-E-0075",
+      "note": "Wave C snapshot text at pin b59fcc9; superseded by REA-E-0075 at the Wave G refresh (pin 8b65c85)."
     },
     {
       "evidence_id": "REA-E-0047",
@@ -1741,7 +1749,7 @@
       "closure_gate": "Reduce the remaining fit-height/slope and env_amp difference and record a hero-trim/general-material capture; parity is not claimed (REA-E-0048).",
       "target": {
         "repo_path": "crates/foreplay-render/src/rays_house/causal_matsynth.rs",
-        "file_sha256": "3ddb63c963fc0bf823e14c7e1f5b2b4210da1d83107399a1b9943378987b962d",
+        "file_sha256": "aa49f52cb343d2e2de1cf440e001913a8ee1ffa64f41dde159bbd08c927e1936",
         "crate": "foreplay-render",
         "symbol": "WGSL_CAUSAL_MATSYNTH_EVAL local slope",
         "test_names": [
@@ -1797,7 +1805,7 @@
       ],
       "claim": "Dense-truth v2 (one owned T1 region, 288,036 interior pixels) makes the normal truth operator explicit: against the uv-uniform mean of unit normals the height-regenerated normal p95 is 6.770 deg (still FAIL >6 deg); against the surface-area-weighted mean normal it is 4.662 deg (PASS), authored 3.254 deg; normal-of-mean-height is an identity and not a gate. Against the continuous-limit UV-shift POM solve, 24 layers give p95 0.8069 mm PASS, RMS 2.768% FAIL and max 82.02% FAIL; 1024 and 2048 layers still fail max at one pixel (3.746 / 3.736 mm). T3 dense geometry, AO, silhouette and self-shadow remain NOT_MEASURED; no T3 gate closes.",
       "disposition": "recorded_result",
-      "status": "partial",
+      "status": "superseded",
       "authority": "observed",
       "uncertainty": "low",
       "owner_id": "REA-O-MATSYNTH",
@@ -1826,7 +1834,1017 @@
         "line_start": 213,
         "line_end": 232
       },
+      "superseded_by": "REA-E-0076",
+      "note": "Wave C snapshot text at pin b59fcc9; superseded by REA-E-0076 at the Wave G refresh (pin 8b65c85)."
+    },
+    {
+      "evidence_id": "REA-E-0050",
+      "family": "ledger",
+      "row_refs": [
+        "G5",
+        "G6"
+      ],
+      "claim": "Wave G ledger refresh at pin 8b65c85: the prior Wave C snapshot (b59fcc9) was re-pinned; every commit-pinned source/target hash was re-read at HEAD and relocated where text shifted, 27 new claim records cover Wave D-G deliverables, new proof gates were added, and no closure row is closed. The closure board state, not a test or runtime result, is the source for this record; the validator and self-tests are the only executed gate.",
+      "disposition": "partial_progress",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-LEDGER",
+      "source_ids": [
+        "REA-S-0118",
+        "REA-S-0121",
+        "REA-S-0122"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0009",
+        "REA-U-0011"
+      ],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "A later refresh with a clean committed pin, and a GitHub Actions run plus branch protection proving the required-check workflow (REA-U-0011).",
+      "target": {
+        "repo_path": "docs/design/continuum-tessera-closure-board.md",
+        "file_sha256": "b2a7086dea0ee291f1e187e06e6e956946b099dce94b2c4198d45f01e581ee09",
+        "crate": null,
+        "symbol": "Wave G outcome rows / ledger refresh",
+        "test_names": [],
+        "line_start": 150,
+        "line_end": 170
+      },
+      "superseded_by": null,
+      "note": "Ledger snapshot record; no semantic truth is claimed from validator success alone."
+    },
+    {
+      "evidence_id": "REA-E-0051",
+      "family": "tessera",
+      "row_refs": [
+        "T-01",
+        "G3"
+      ],
+      "claim": "Wave D G3b delivered ViewMode3D::TesseraVisBuf in the real editor viewport plus a persistent TesseraVisBufViewState over HardwareCompressedVisBufRenderer/ZeroCopyViewportBridge. Headless 1440x900 egui UI capture (512x300 view, 6 frames, 1 build): 168 tris -> 2 clusters, 6,684 B (3.92x), coverage vs legacy IoU 0.9314, depth p95 9.081e-4, r 0.98482; app_view_receipt=true, desktop_window_screenshot=false, zero_copy_egui_present=false; 10 editor tests pass. T-A not closed at this slice (low IoU later traced to aspect in Wave E).",
+      "disposition": "partial_progress",
+      "status": "superseded",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0119",
+        "REA-S-0123"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0002"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0002",
+        "REA-G-0027"
+      ],
+      "closure_gate": "Superseded by the Wave E T-A gate capture REA-E-0056; T-01 still needs a real windowed/main-view present, GPU hierarchy/streaming and frame timing.",
+      "target": {
+        "repo_path": "docs/design/tessera-main-view-slice-v1/README.md",
+        "file_sha256": "e4b93229aede4fa51b142598dbdf01ced38168394936ec58e6ee2ad456b761d5",
+        "crate": null,
+        "symbol": "Wave D G3b Tessera main-view slice",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 16
+      },
+      "superseded_by": "REA-E-0056"
+    },
+    {
+      "evidence_id": "REA-E-0052",
+      "family": "continuum",
+      "row_refs": [
+        "C-02",
+        "G4"
+      ],
+      "claim": "Wave D G4b delivered the player-runtime producer: PlayerRuntime owns a ContinuumParticleProducer and its real unified_scene_input sets particles=Some(resident_state=true). Proof 13/13: off->on 12,399/25,600 px changed (48.4%), 12 distinct HDR hashes; seed upload 1 (10,240 B) + trail 1, then 11 post-seed frames with 0 state uploads / 0 allocs; restoration to off == control. 3 producer tests + 4 gpu_particles tests pass. 160-particle spike only; no indirect/perf/IR scene node at this slice.",
+      "disposition": "partial_progress",
+      "status": "superseded",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0119",
+        "REA-S-0124",
+        "REA-S-0158"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0012"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0003",
+        "REA-G-0028"
+      ],
+      "closure_gate": "Superseded by later scale/spawn/sub-emitter slices; C-02 still lacks a production device-timed frame and a scene-node/cook path.",
+      "target": {
+        "repo_path": "docs/design/continuum-production-producer-v1/README.md",
+        "file_sha256": "d0fb18a663ec8a8232c1c0825de1986690e3cae93dc64fd12cea9c38c15b03a8",
+        "crate": null,
+        "symbol": "Wave D G4b Continuum production producer",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 20
+      },
+      "superseded_by": "REA-E-0074"
+    },
+    {
+      "evidence_id": "REA-E-0053",
+      "family": "matsynth",
+      "row_refs": [
+        "G1",
+        "M-01"
+      ],
+      "claim": "Wave D G1b residual probe (same 320x240 WetBasalt, 24-lobe protocol): sharing env_amp/depth-range and varying the local-slope shadow-march step moved full-frame SSIM by at most +0.000012 (noise-level), not adopted; 24-lobe remains SSIM 0.975739 full / 0.946128 crop. The fit residual remains the cause; probe code reverted byte-identical to Wave C (55576bf), 4 tests pass, 24/48/64 restored captures byte-identical. Still not parity.",
+      "disposition": "recorded_result",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-MATSYNTH",
+      "source_ids": [
+        "REA-S-0119",
+        "REA-S-0125"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0013"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0008",
+        "REA-G-0031"
+      ],
+      "closure_gate": "No adopted change; parity would need a better height/slope fit on a broader material/camera set with the same protocol.",
+      "target": {
+        "repo_path": "docs/design/matsynth-causal-relief-parity-residual-v1/README.md",
+        "file_sha256": "e9571210d982a857f4741cfb0feadef786f094b4ccad628ffce8a84b6e555027",
+        "crate": null,
+        "symbol": "Wave D G1b relief residual probe",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 12
+      },
       "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0054",
+      "family": "continuum",
+      "row_refs": [
+        "P-01",
+        "C-01"
+      ],
+      "claim": "Wave D P-01 landed data-only ContinuumRecipe and TesseraGeometryRecipe modules in foreplay-ir with serde/version/validation/capability metadata and 5 canonical Continuum effects; 61 unit + 4 integration tests pass (12 new). At this slice there was no runtime consumer, editor catalog or cook artifact; the player producer consumer follows in Wave E (REA-E-0059).",
+      "disposition": "partial_progress",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0119",
+        "REA-S-0126"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0029"
+      ],
+      "closure_gate": "A runtime/editor/cook consumer for the remaining recipes; Tessera geometry consumer still absent.",
+      "target": {
+        "repo_path": "docs/design/continuum-tessera-ir-recipes-v1/README.md",
+        "file_sha256": "7ba332e0c28750caae888da23e124e3bbf2eb5e32e1321f6c2bffbc8360141ba",
+        "crate": null,
+        "symbol": "Wave D P-01 IR recipes",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 14
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0055",
+      "family": "matsynth",
+      "row_refs": [
+        "G2",
+        "M-05"
+      ],
+      "claim": "Wave D G2b added the reusable TrimMipTailMaterialSet loader/cache (validates and hashes 336 files, builds cached ImportedPbrTextures arcs) and a 12-quad route proof at 1024x512 on hardware GPU: 467,497/524,288 nonblack, identical RGBA frames, steady-state pooled allocations 0; 3 loader + 2 route tests pass. Proof-only at this slice: eager ~96 MiB RGBA8, no runtime/cook integration; packed atlas still zero gutter.",
+      "disposition": "partial_progress",
+      "status": "superseded",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-MATSYNTH",
+      "source_ids": [
+        "REA-S-0119",
+        "REA-S-0127"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0015"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0030"
+      ],
+      "closure_gate": "Runtime attach/select route follows in Wave F (REA-E-0067); production cook/catalog and gutter-safe atlas remain open.",
+      "target": {
+        "repo_path": "docs/design/matsynth-trim-mip-tail-route-v1/README.md",
+        "file_sha256": "64d78b0cdac2b06a54828cb26b632def116650e11f4549097f6a401312434154",
+        "crate": null,
+        "symbol": "Wave D G2b trim route loader",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 14
+      },
+      "superseded_by": "REA-E-0067"
+    },
+    {
+      "evidence_id": "REA-E-0056",
+      "family": "tessera",
+      "row_refs": [
+        "T-01",
+        "G3"
+      ],
+      "claim": "Wave E G3c T-A gate capture (Apple M5 Metal): fixed the visbuf camera aspect (480/300 -> padded 512/300) and crop; the 512x300 editor ViewMode3D path raised mask IoU 0.931394 -> 0.999004, lowered depth p95 9.081e-4 -> 1.270e-5, Pearson 0.98482 -> 0.999946 with the same 168 tris/cull; wgpu validation scopes clean. Same-device egui_wgpu::Renderer gate-host capture records zero_copy_present_frames=5 with one initial presentation readback; ta_closed=true for this gate capture, t01_closed=false; 10 editor tests pass. The stock eframe desktop host still used a CPU presentation copy at this slice.",
+      "disposition": "recorded_result",
+      "status": "verified",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0120",
+        "REA-S-0128"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0010"
+      ],
+      "closure_gate": "Proof-scoped verified only: T-A is met for the gate capture. T-01 remains open (see REA-E-0073 and REA-U-0002): main windowed present, GPU hierarchical traversal/streaming, HW raster, frame timing.",
+      "target": {
+        "repo_path": "docs/design/tessera-gate-t-v1/README.md",
+        "file_sha256": "ddb5c404be76b7153ef6fed86540085c6ac39301cd36802cdfec13c8f87f4d7c",
+        "crate": null,
+        "symbol": "Wave E G3c Tessera T-A gate capture",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 16
+      },
+      "superseded_by": null,
+      "note": "Verified claim scope is the recorded gate capture only; t01_closed=false in the same receipt."
+    },
+    {
+      "evidence_id": "REA-E-0057",
+      "family": "tessera",
+      "row_refs": [
+        "T-01",
+        "G3"
+      ],
+      "claim": "Wave E G3d first DAG/cull slice: 1,006,560-tri procedural displaced sphere -> 11,111 clusters / 4 levels (LOD0 7,923 > 2,048 flat cap); 50-view GPU cull sweep (5 in cap / 45 over), ancestor overlap violations 0. Primary camera 1,460 visbuf items / 186,706 tris; compressed 2,394,936 B vs 9,205,896 B (3.84x); coverage 67.62%, 373 interior hole px. Flat all-cluster GPU cull read back to CPU, no hierarchical traversal; unparented roots carry ROOT_PARENT_ERROR; no legacy control; not 1M drawn; 27 tests pass.",
+      "disposition": "partial_progress",
+      "status": "superseded",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0120",
+        "REA-S-0129"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0002"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0002",
+        "REA-G-0011"
+      ],
+      "closure_gate": "Wave F G3e fixes the DAG hierarchy and adds the CPU top-down traversal (REA-E-0062); GPU traversal and 1M selection stay open.",
+      "target": {
+        "repo_path": "docs/design/tessera-dag-first-slice-v1/README.md",
+        "file_sha256": "a2a5b4c00a15e16a02db99cd738d53d1500576b5a0b008f56210e6e2bc4c7609",
+        "crate": null,
+        "symbol": "Wave E G3d first DAG/cull slice",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 12
+      },
+      "superseded_by": "REA-E-0062"
+    },
+    {
+      "evidence_id": "REA-E-0058",
+      "family": "continuum",
+      "row_refs": [
+        "C-02",
+        "G4"
+      ],
+      "claim": "Wave E G4c indirect/scale proof (Apple M5 Metal, 22/22): deterministic 3-pass GPU compaction writes pt_alive and indirect args for billboards and ribbons (draw_indirect; old full array removed). 100k: alive 90000 -> 68845 -> 45066 -> 21484 -> 0; 119 steady steps with 0 state/trail/counter/arg uploads and 0 GPU allocs; final dead frame byte-identical to off; off->on 22,481/36,864 px. GPU particle compute p50 0.6654 ms / p95 0.7325 ms (3 runs p95 0.8022/2.2598/0.7325; strict p95<2 ms not robust); 60 Hz step budget passes. Unified encoder GPU timing NOT_MEASURED; 5 gpu_particles + 1 unified test pass.",
+      "disposition": "recorded_result",
+      "status": "verified",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0120",
+        "REA-S-0130"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0012"
+      ],
+      "closure_gate": "Proof-scoped verified only: C-02 remains open (REA-E-0074, REA-U-0012): encoder-level GPU timing, production scene/cook, and frame budget not shown.",
+      "target": {
+        "repo_path": "docs/design/continuum-indirect-scale-v1/README.md",
+        "file_sha256": "24ba7b0593251d4b4262d5b76313559d469cd66b0a0672faaa10fdfc08172759",
+        "crate": null,
+        "symbol": "Wave E G4c Continuum indirect/scale",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 18
+      },
+      "superseded_by": null,
+      "note": "p95<2 ms is not robust across three runs and the unified encoder timing is NOT_MEASURED; this verified scope covers the recorded 100k indirect/compaction receipt only."
+    },
+    {
+      "evidence_id": "REA-E-0059",
+      "family": "continuum",
+      "row_refs": [
+        "C-02",
+        "G4"
+      ],
+      "claim": "Wave E G1c: ContinuumParticleProducer now stores foreplay_ir::ContinuumRecipe; the proof-local schema is removed and JSON/embedded/legacy mapping goes through IR. Proof 13/13, 5 producer lib tests + 7 IR recipe tests pass, deterministic 12-step replay restored with G4c compaction, 11 post-seed zero state uploads. No editor/catalog/cook/scene node; only ember is proof-rendered.",
+      "disposition": "partial_progress",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0120",
+        "REA-S-0131"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0012"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0013"
+      ],
+      "closure_gate": "Editor/catalog/cook/scene-node consumption and broader canonical effects remain open (REA-U-0012).",
+      "target": {
+        "repo_path": "docs/design/continuum-ir-recipe-consumer-v1/README.md",
+        "file_sha256": "4286c9d21ffae9399f1253edd0cc76cf65c188443a05f903b22c97b380c5d77d",
+        "crate": null,
+        "symbol": "Wave E G1c Continuum IR recipe consumer",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 15
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0060",
+      "family": "matsynth",
+      "row_refs": [
+        "G7",
+        "M-06"
+      ],
+      "claim": "Wave E G7b T3 own-asset truth: displaced solid relief block from T1 dense height, exact column-sweep ray-height intersection, two views (35/60 deg), 800-wide. Silhouette p95: flat quad 8.0/13.0 px FAIL; sampled grids (8tex/4tex/2tex/1tex/half) all p95 <=1 px PASS (half 0/0, 0.0%/0.0019% area). Depth strict max <=5% PTV fails every sampled grid; stated-border subset half-tex passes all three depth gates at both views (p95 0.038/0.026 mm). T3 is own procedural, T2 absent, AO was NOT_MEASURED at this slice, not AAA/T4.",
+      "disposition": "recorded_result",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-MATSYNTH",
+      "source_ids": [
+        "REA-S-0120",
+        "REA-S-0132"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0014"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0014"
+      ],
+      "closure_gate": "AO follows in Wave F G7c (REA-E-0066); T2/T4, full plan gates and an engine-renderer comparison remain open.",
+      "target": {
+        "repo_path": "docs/design/matsynth-trim-dense-truth-t3-v1/README.md",
+        "file_sha256": "574c5e75414783cfbf36188d331536e7958a1c1f6b6537e3e4569314a8fb81de",
+        "crate": null,
+        "symbol": "Wave E G7b T3 dense truth",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 12
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0061",
+      "family": "verification",
+      "row_refs": [
+        "P-05",
+        "G6"
+      ],
+      "claim": "Wave E G6b extends convergence-gates.yml with a changes path filter, path-filtered cargo-foreplay-ir-tests job (cargo test -p foreplay-ir --locked) and an explicitly skipped gpu-gate-guard; the ledger job is intact. scripts/run_convergence_ci.sh local receipt exits 0: ledger OK, 16 self-tests, wrapper, 61 unit + 4 integration IR tests, cargo_checks_executed=true, gpu_checks_executed=false; receipt deterministic. No GitHub Actions run and no branch protection; megawave excluded.",
+      "disposition": "partial_progress",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-VERIFICATION",
+      "source_ids": [
+        "REA-S-0120",
+        "REA-S-0133"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0011"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0004",
+        "REA-G-0015"
+      ],
+      "closure_gate": "The workflow must actually run on GitHub Actions and job rea-evidence-ledger must be marked required; no GPU job is claimed.",
+      "target": {
+        "repo_path": "docs/design/continuum-ci-cargo-gates-v1/README.md",
+        "file_sha256": "e4278ad342b61903c9e4a33414d9f625632cb9e8fa6e213192731d5e19d28fc6",
+        "crate": null,
+        "symbol": "Wave E G6b Cargo CI gates",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 18
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0062",
+      "family": "tessera",
+      "row_refs": [
+        "T-01",
+        "G3"
+      ],
+      "claim": "Wave F G3e: ClusterDagBuilder now gives every cluster one parent (9,980 pass-through parents): 20,971 clusters, 4 levels, roots [0,0,0,4125], leaves [7923,0,0,0], 16,846 parent links, validate_cluster_dag=Ok. CPU top-down hierarchical cull equals the flat GPU oracle on 50/50 sweep views; primary visited 12,983/20,971, selected 1,460 clusters / 186,706 tris (LOD histogram [1050,76,29,305], same as flat LOD0 at 1 px); coarser/far views reduce triangles 57-63%; legacy control IoU 0.998971; 373 holes confirmed inside silhouette (fixed later in Wave G). 13 tests pass. No GPU hierarchy dispatch/steady-state/main view, no 1M at this slice.",
+      "disposition": "recorded_result",
+      "status": "verified",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0121",
+        "REA-S-0134",
+        "REA-S-0147"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0016"
+      ],
+      "closure_gate": "Proof-scoped verified only. GPU hierarchy dispatch, streaming, main-view steady state and mixed-LOD reduction remain open (REA-E-0073, REA-U-0002).",
+      "target": {
+        "repo_path": "docs/design/tessera-dag-hierarchy-v1/README.md",
+        "file_sha256": "33800a3b512a2a0f159d72a58ca24ff06aaebdd76f2e6a08584f3214e657c2c9",
+        "crate": null,
+        "symbol": "Wave F G3e Tessera DAG hierarchy",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 12
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0063",
+      "family": "tessera",
+      "row_refs": [
+        "T-01",
+        "G3"
+      ],
+      "claim": "Wave F G3f: the fixed 2,048 compressed-work-item renderer cap is removed; a depth-resolved 32-bit work-item-index buffer is shared by raster/shade; MAX_COMPRESSED_WORK_ITEMS is only a legacy alias and the guard is device-derived (33,554,432 items on this adapter; absolute grid 4,294,836,225). 1024x576 proof: 3,072 items / 6,144 tris, raster [3072,1,1], 100% coverage, 196,614 pixels from items >=2048, 0 mismatches, at-cap 2048 control overlap exact, execute==render; 5 tests pass. Cost is an extra 4 B/px. Flat list only; the editor caller guard and payload aliases still used 2,048 at this slice.",
+      "disposition": "recorded_result",
+      "status": "verified",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0121",
+        "REA-S-0135",
+        "REA-S-0145",
+        "REA-S-0146"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0017"
+      ],
+      "closure_gate": "Editor guard lifted in Wave G (REA-E-0069); flat-list proof only - no DAG traversal, main view, GPU timing or second backend.",
+      "target": {
+        "repo_path": "docs/design/tessera-work-item-cap-v1/README.md",
+        "file_sha256": "595fb10608b6bd85c71458b8f75f28945f99b6a633445ec2bc148e2e90ef73a4",
+        "crate": null,
+        "symbol": "Wave F G3f Tessera work-item cap",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 12
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0064",
+      "family": "tessera",
+      "row_refs": [
+        "T-01",
+        "G3"
+      ],
+      "claim": "Wave F G3g same-device stock eframe handoff: WgpuRenderDevice::from_existing added; the editor passes its own instance/adapter/device/queue through WgpuSetup::Existing, cc.wgpu_render_state installs the same-device egui_wgpu::Renderer, and a native TextureView registration enables zero-copy paint with stale-id release. Host test: builds=1 frames=4 presentation_readbacks=1 zero_copy=3. Headless capture 1440x900 / 512x300, 6 frames: zero_copy_present_frames=5, readbacks=1, instance/adapter/device/queue handles same; 9 targeted editor tests pass. Actual eframe window not opened; g3g_actual_eframe_window_zero_copy_verified=false; t01_closed=false.",
+      "disposition": "recorded_result",
+      "status": "verified",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0121",
+        "REA-S-0136",
+        "REA-S-0148"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0018"
+      ],
+      "closure_gate": "Proof-scoped verified only (headless same-device host capture). A real eframe window/surface/screenshot is still unverified; T-01 remains open (REA-E-0073, REA-U-0002).",
+      "target": {
+        "repo_path": "docs/design/tessera-eframe-host-v1/README.md",
+        "file_sha256": "02fc481079b45152cd71015ac559c8a77e2060aee0385cb8dae35609138a64da",
+        "crate": null,
+        "symbol": "Wave F G3g Tessera eframe host",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 23
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0065",
+      "family": "continuum",
+      "row_refs": [
+        "C-02",
+        "G4"
+      ],
+      "claim": "Wave F G4d spawn/burst channel (25/25): capacity 100k; seed 60k slots -> 54k alive; +10k host append; a 20k GPU burst adds 19,437; alive checkpoints through step 90. One seed state upload; append uploads only 640,000 + 320,000 B and the burst an 80 B descriptor; the 59 post-burst steps have zero state uploads and zero allocations. Unified spawn frame 6,815/25,600 px changed vs aligned control; two fresh runs identical; 6 gpu tests pass. Sub-emitter was still rejected at this slice; no GPU timing.",
+      "disposition": "recorded_result",
+      "status": "verified",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0121",
+        "REA-S-0137",
+        "REA-S-0149"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0019"
+      ],
+      "closure_gate": "Proof-scoped verified only. Sub-emitters follow in Wave G (REA-E-0070); C-02 still lacks 100k encoder timing and a production scene/cook route (REA-E-0074, REA-U-0012).",
+      "target": {
+        "repo_path": "docs/design/continuum-spawn-channel-v1/README.md",
+        "file_sha256": "51d7178f968c636213462442f36b778937b087d6e58702d9af1fe744393bcdbe",
+        "crate": null,
+        "symbol": "Wave F G4d Continuum spawn/burst channel",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 10
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0066",
+      "family": "matsynth",
+      "row_refs": [
+        "G7",
+        "M-06"
+      ],
+      "claim": "Wave F G7c T3 own-asset AO: cosine-weighted 16x24 hemisphere AO at 3072x1536 field, 4x4 camera SS, two views. Truth mean AO 0.9072/0.9071; occluded (<0.5) 4.66%/4.20%. Cheap H0 hemisphere: MAE 0.0218/0.0216 (plan MAE <=0.05 PASS), p95 0.0902/0.0936, occlusion-fraction delta 0.0121/0.0143, occluded IoU 0.645/0.522. Shipped MatSynth AO passes MAE (0.0401/0.0425) but misses occlusion fraction by 0.039 and p95 ~0.17; constant-unoccluded fails. Deterministic bitwise repeat. Still T3 own asset (one region, two cameras): not T2/T4/AAA and CPU-only, 624 s.",
+      "disposition": "recorded_result",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-MATSYNTH",
+      "source_ids": [
+        "REA-S-0121",
+        "REA-S-0138",
+        "REA-S-0153"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0014"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0020"
+      ],
+      "closure_gate": "T2 resolution-invariant truth, T4/AAA comparison, engine-renderer AO and GI/temporal/performance gates remain open (REA-E-0076, REA-U-0014).",
+      "target": {
+        "repo_path": "docs/design/matsynth-trim-dense-truth-t3-ao-v1/README.md",
+        "file_sha256": "e84727ffbf0c205757a04ca37e67b469e17911379e437032cab1d355e34210aa",
+        "crate": null,
+        "symbol": "Wave F G7c MatSynth T3 AO summary",
+        "test_names": [],
+        "line_start": 48,
+        "line_end": 70
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0067",
+      "family": "matsynth",
+      "row_refs": [
+        "G2",
+        "M-05"
+      ],
+      "claim": "Wave F G2c PlayerRuntime trim route (12/12): an optional cached TrimMipTailMaterialSet is owned by PlayerRuntime; unified_scene_input emits one cached-Arc quad (pads draw extras/texture arrays); proof at 512x256 with 8 main / 8 control frames, 6 trim tests pass; off->on 95,408/131,072 px changed (72.79%); same-tick control off equals off-after; the Arc is stable across 3 on frames and the loader is called once; steady on frames have zero pooled allocs after the first. Still explicit attach/select only (no scene node/cook/catalog), one quad/region, eager ~96 MiB, imported uploads not pooled-metered, gutter 0.",
+      "disposition": "recorded_result",
+      "status": "verified",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-MATSYNTH",
+      "source_ids": [
+        "REA-S-0121",
+        "REA-S-0139",
+        "REA-S-0151",
+        "REA-S-0158"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0021"
+      ],
+      "closure_gate": "Proof-scoped verified only. A cook/catalog/scene-node route and gutter-safe atlas are not yet integrated (REA-E-0075, REA-U-0015).",
+      "target": {
+        "repo_path": "docs/design/matsynth-trim-mip-tail-runtime-proof-v1/README.md",
+        "file_sha256": "15426ff654690f1fd3084b634b66232373a171ff80c1cc511b97bc0af8dffa1e",
+        "crate": null,
+        "symbol": "Wave F G2c trim runtime route",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 10
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0068",
+      "family": "tessera",
+      "row_refs": [
+        "T-01",
+        "G3"
+      ],
+      "claim": "Wave G G3h: a no-backface control actually dispatched 5,466 items / 699,392 tris on the unlimited path (282,672 px from items >=2048, 0 invalid work items) and was pixel-identical to backface-on (398,823 px, 373 holes, IoU 0.998971) - the backface cone is NOT the cause. 354/373 holes sit at cluster seams (different work-item neighbours), 19 intra-cluster. Fix: TesseraDagVisBufSelection::from_dag_selection_with_options + HighPrecision16B + GlobalGridSnap 2^-12 m; the same 1,460 / 186,706 selection gives 399,234 px, 0 holes, IoU 0.999980, depth p95 1.54e-5; hierarchical == flat GPU cull on the 50/50 sweep. Legacy control 399,228 px, 0 holes; 3 targeted tests pass.",
+      "disposition": "recorded_fix",
+      "status": "verified",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0122",
+        "REA-S-0140",
+        "REA-S-0156"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0022"
+      ],
+      "closure_gate": "Proof-scoped verified only; single procedural mesh/camera and single backend. T-01 remains open (REA-E-0073, REA-U-0002).",
+      "target": {
+        "repo_path": "docs/design/tessera-holes-fix-v1/README.md",
+        "file_sha256": "71b0c934bc16abf3daaae737804a1b9bc13463629a3f031798b5e2db459cf1c0",
+        "crate": null,
+        "symbol": "Wave G G3h Tessera holes fix",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 28
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0069",
+      "family": "tessera",
+      "row_refs": [
+        "T-01",
+        "G3"
+      ],
+      "claim": "Wave G G3i 1M draw: the complete LOD0 leaf level (7,923 clusters / 1,006,560 triangles) drawn through one persistent HardwareCompressedVisBufRenderer at 1024x576: raster [7923,1,1], routing sw_clusters 7,923 / sw_triangles 1,006,560, covered 399,234/589,824 (67.6870%), 0 holes, legacy IoU 0.999980, depth p95 1.54e-5, every covered pixel owned by an item >=2048 (1,219 distinct owners), two readbacks bit-identical, 16 steady frames HAL delta 0; CPU submit p50 0.6083 ms / p95 1.296 ms (not GPU time). Editor guard now per-device max; 5 editor tests pass. Still no main view / GPU hierarchical traversal / HW raster / perf comparison.",
+      "disposition": "recorded_result",
+      "status": "verified",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0122",
+        "REA-S-0141",
+        "REA-S-0155",
+        "REA-S-0157"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0023"
+      ],
+      "closure_gate": "Proof-scoped verified only (full LOD0 leaf cut, not a mixed-LOD hierarchy reduction). Main view, GPU traversal/streaming, HW rasterization and frame timing remain open (REA-E-0073, REA-U-0002).",
+      "target": {
+        "repo_path": "docs/design/tessera-million-draw-slice-v1/README.md",
+        "file_sha256": "144c39aa248c99d1ca7c86ac759538e5fae2615cea2f279574eea8b6b7031f40",
+        "crate": null,
+        "symbol": "Wave G G3i Tessera million draw slice",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 18
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0070",
+      "family": "continuum",
+      "row_refs": [
+        "C-02",
+        "G4"
+      ],
+      "claim": "Wave G G4e resident sub-emitters (17/17): step_resident accepts sub_emitter; the child pool extends the active range once at seed; GPU 3-pass deterministic expansion in ascending parent-slot order with per-step counter reset and a child cursor ring. 100k cap / 60k parents / 40k child pool / 120 steps: gen0=0, 40k ring children, 120,000 spawned (3 wraps), alive 60000 -> 75993 -> 40000; 6 gpu tests pass (oracle parity + 6 death steps); two fresh runs identical; seed state upload 1 / 6.4 MB, 120 resident steps; post-seed allocation 0; 120 compaction dispatches, args consistent; no overflow; bad capacity rejected. Limits: >child_pool in one step undefined; no cascade; no pixel capture/timing; M5 only.",
+      "disposition": "recorded_result",
+      "status": "verified",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0122",
+        "REA-S-0142",
+        "REA-S-0150"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0024"
+      ],
+      "closure_gate": "Proof-scoped verified only. Sub-emitter cascade, unified pixel capture and full-frame timing remain open (REA-E-0074, REA-U-0012).",
+      "target": {
+        "repo_path": "docs/design/continuum-resident-subemitter-v1/README.md",
+        "file_sha256": "cea1724d771cb7cd7afcae9311f76c7a55c4ac292854c6bf90a5eced281787bb",
+        "crate": null,
+        "symbol": "Wave G G4e resident sub-emitters",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 20
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0071",
+      "family": "matsynth",
+      "row_refs": [
+        "G2",
+        "M-05"
+      ],
+      "claim": "Wave G G2d gutter-safe repack (validation verdict pass, 19/19): 12 regions, halo 128 px per side (mip 6 = 2^(m+1)), atlas 4608x2304 at 768 px/m (6x3 m); content 4,718,592 px, padded 9,633,792 (90.74%), dead 9.26%; content gaps >=256 px, edge 128; density 768 all, anisotropy 1, 100% within +/-5%; 336 edge cases and 451,920 boundary bilinear footprints, 0 violations / foreign; the zero-gutter baseline fails 64,560/64,560; images derived from own wrap/clamp halo, 5 channel hashes verified, reproduce identical; TrimSheetSpec validate OK, validate_full_coverage intentionally Err; decoded ~106 MB, RGBA8 ~162 MB vs 72 MB. CPU only; no GPU/GI/cook.",
+      "disposition": "recorded_result",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-MATSYNTH",
+      "source_ids": [
+        "REA-S-0122",
+        "REA-S-0143",
+        "REA-S-0154"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0015"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0025"
+      ],
+      "closure_gate": "CPU geometric proof only: GPU sampler capture, compressed formats, anisotropic filtering, mip-chain storage, UV assignment and a cook/runtime consumer remain open (REA-U-0015).",
+      "target": {
+        "repo_path": "docs/design/matsynth-trim-gutter-repack-v1/README.md",
+        "file_sha256": "664cfdb264227723621c2a4421682dee33d2f1c60c4f64d4f31587f171cb4852",
+        "crate": null,
+        "symbol": "Wave G G2d gutter-safe atlas repack",
+        "test_names": [],
+        "line_start": 12,
+        "line_end": 35
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0072",
+      "family": "continuum",
+      "row_refs": [
+        "C-02",
+        "G4"
+      ],
+      "claim": "Wave G G4f PARTIAL: root-caused empty-compute-pass timestamp markers dropped by Metal; the fix adds a no-op marker pipeline dispatch(1,1,1), end_of_pass_write_index, validation (begin!=0, end>=begin), up to 8 late re-resolves and a query-capacity guard. Valid 64x64 / 1,000-particle control receipt 11/11: 119 on + 119 off frames plus warmup, 714/952 query slots and marker dispatches, capacity 10, skipped 0, retries 0; alive 900 -> 0; surface_overlay p50 0.0875 ms / p95 0.6428 ms. These timings are NOT trustworthy: outliers (off geometry max 254 ms) and alive-vs-overlay r=0.136; 100k/192x192 still fails with Invalid GPU timestamps for geometry_shadows after 8 late retries. No valid 100k receipt; G4f NOT closed.",
+      "disposition": "partial_progress",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0122",
+        "REA-S-0144",
+        "REA-S-0152"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0012"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0026"
+      ],
+      "closure_gate": "A valid, trustworthy 100k encoder-level timestamp receipt (or a proven backend limit); current control timings are not a scale claim.",
+      "target": {
+        "repo_path": "docs/design/continuum-gpu-timing-v1/README.md",
+        "file_sha256": "5d26cba5fe2148726aa2624bf7eea3401c2ccf14d6c12e5afeae49033307c463",
+        "crate": null,
+        "symbol": "Wave G G4f full-frame GPU timing (partial)",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 19
+      },
+      "superseded_by": null
+    },
+    {
+      "evidence_id": "REA-E-0073",
+      "family": "tessera",
+      "row_refs": [
+        "T-01",
+        "G3"
+      ],
+      "claim": "Remaining T-01/T-A gap at pin 8b65c85: T-A is met only for the Wave E 512x300 gate capture (ta_closed=true at that scope) and t01_closed=false persists. The Wave D/F main-view work is a headless egui capture plus a headless same-device eframe host test (zero_copy frames 5/6, actual window unverified, g3g_actual_eframe_window_zero_copy_verified=false). The DAG traversal is the CPU reference; there is no GPU hierarchy dispatch, no streaming, no mode-2 HW rasterization (hw_clusters_count=0), no mixed-LOD 1M reduction claim (the 1M proof draws all LOD0 leaves), no GPU/frame-time measurement or visbuf-vs-legacy perf comparison, single backend, procedural mesh, no authored material binding or skinning. No closure row is closed.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0121",
+        "REA-S-0122",
+        "REA-S-0136",
+        "REA-S-0141",
+        "REA-S-0144"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0002"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0002"
+      ],
+      "closure_gate": "A real windowed/main-view present receipt, GPU hierarchical traversal and streaming, HW-routed rasterization, a mixed-LOD cut with measured reduction, frame-time measurement and a second backend/material binding.",
+      "target": {
+        "repo_path": "docs/design/tessera-eframe-host-v1/README.md",
+        "file_sha256": "02fc481079b45152cd71015ac559c8a77e2060aee0385cb8dae35609138a64da",
+        "crate": null,
+        "symbol": "Wave F G3g remaining eframe window limits",
+        "test_names": [],
+        "line_start": 173,
+        "line_end": 197
+      },
+      "superseded_by": null,
+      "note": "Supersedes REA-E-0041 (Wave C gap). Both T-01 and T-A remain open as rows; only the proof-scoped gate capture closed its own measurement."
+    },
+    {
+      "evidence_id": "REA-E-0074",
+      "family": "continuum",
+      "row_refs": [
+        "C-02",
+        "G4"
+      ],
+      "claim": "Remaining C-02 gap at pin 8b65c85: the player producer, IR recipe consumer, 100k indirect/compaction, spawn/burst channel, resident sub-emitters, T3 AO and trim runtime are individually proven, but no production Continuum scene-node/cook/catalog path exists; the unified encoder-level GPU timing for 100k is NOT_MEASURED (Wave G G4f remains partial with untrustworthy control timings); sub-emitters do not cascade; there is no 60 Hz end-to-end frame budget, no cross-backend validation and no full C-02 gate receipt. The Wave E p95 particle timing is not robust (3-run p95 0.8022/2.2598/0.7325 ms).",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0122",
+        "REA-S-0130",
+        "REA-S-0144"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0012"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0003"
+      ],
+      "closure_gate": "A production C-02 receipt with trustworthy encoder-level 100k timing, scene/cook integration, cascade semantics if claimed, and cross-backend or documented single-backend limit.",
+      "target": {
+        "repo_path": "docs/design/continuum-gpu-timing-v1/README.md",
+        "file_sha256": "5d26cba5fe2148726aa2624bf7eea3401c2ccf14d6c12e5afeae49033307c463",
+        "crate": null,
+        "symbol": "Wave G G4f what remains open",
+        "test_names": [],
+        "line_start": 155,
+        "line_end": 168
+      },
+      "superseded_by": null,
+      "note": "Supersedes REA-E-0044 (Wave C gap). No closure row is closed by the individual proof gates."
+    },
+    {
+      "evidence_id": "REA-E-0075",
+      "family": "matsynth",
+      "row_refs": [
+        "G2",
+        "M-05"
+      ],
+      "claim": "Remaining G2/mip-tail gap at pin 8b65c85: the per-region mip-tail contract is consumed at proof level (all-region engine proof, route loader, PlayerRuntime attach/select) and the gutter-safe repack removed the zero-gutter constraint for the 12-region atlas. Still missing: a production sampler/cook/catalog/scene-node consumer, a GPU sampler or GI capture of the repacked atlas, mip-chain storage in the atlas, anisotropic filtering and compressed formats, streaming/lazy load (eager ~96 MiB), and UV assignment/density on a real mesh. The runtime route draws one explicit quad per selected region and its pooled allocation counters do not meter imported uploads.",
+      "disposition": "confirmed_gap",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-MATSYNTH",
+      "source_ids": [
+        "REA-S-0139",
+        "REA-S-0140",
+        "REA-S-0143"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0015"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0007"
+      ],
+      "closure_gate": "Production sampler/cook consumption of the validated contract or repacked atlas plus a GPU/GI capture and UV assignment; no GPU sampler proof exists yet.",
+      "target": {
+        "repo_path": "docs/design/matsynth-trim-mip-tail-runtime-proof-v1/README.md",
+        "file_sha256": "15426ff654690f1fd3084b634b66232373a171ff80c1cc511b97bc0af8dffa1e",
+        "crate": null,
+        "symbol": "Wave F G2c limitations and remaining production gap",
+        "test_names": [],
+        "line_start": 275,
+        "line_end": 300
+      },
+      "superseded_by": null,
+      "note": "Supersedes REA-E-0046 (Wave C diagnostic proof limits)."
+    },
+    {
+      "evidence_id": "REA-E-0076",
+      "family": "matsynth",
+      "row_refs": [
+        "G7",
+        "M-06"
+      ],
+      "claim": "Remaining dense-truth gap at pin 8b65c85: the T1 truth-operator ambiguity is resolved (area-weighted normal p95 4.662 deg PASS vs uv-uniform 6.770 FAIL) and T3 own-asset geometry, silhouette and AO are measured on one procedural region (two orthographic cameras; cheap H0 AO MAE 0.0218/0.0216, p95 0.0902/0.0936; shipped AO fails the supplementary gate). Still absent: T2 resolution-invariant truth, T4/AAA comparison, strict depth max on sampled grids, self-shadow/GI/temporal/performance, an engine-renderer AO comparison, a second independent verifier and full plan-gate closure. T3 is own-procedural, not AAA/T4.",
+      "disposition": "confirmed_gap",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-MATSYNTH",
+      "source_ids": [
+        "REA-S-0132",
+        "REA-S-0138"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0014"
+      ],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "T2/T4 references, engine-renderer AO/GI capture, strict depth max fix, self-shadow/temporal/perf gates and full plan-gate closure.",
+      "target": {
+        "repo_path": "docs/design/matsynth-trim-dense-truth-t3-ao-v1/README.md",
+        "file_sha256": "e84727ffbf0c205757a04ca37e67b469e17911379e437032cab1d355e34210aa",
+        "crate": null,
+        "symbol": "Wave F G7c T3 AO limits",
+        "test_names": [],
+        "line_start": 252,
+        "line_end": 282
+      },
+      "superseded_by": null,
+      "note": "Supersedes REA-E-0049 (Wave C v2 result, which predates T3 geometry/AO)."
     }
   ]
 }

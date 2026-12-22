@@ -1,8 +1,8 @@
 # Super Persona status
 
-**Snapshot:** 2026-12-21 **23:56 CST**, round-49 status refresh (round-49 G6
-re-audit: still 2 PASS /2 FAIL; round-48 material digest/cooked FPPERS01 and
-wardrobe-fit clip). [super-persona.md](super-persona.md) is the target specification;
+**Snapshot:** 2026-12-22 **00:09 CST**, round-50 status refresh (after round49
+G6-1 partial 3×4 matrix and blocked cards attempt; G7 attempt starting; G6
+last audited round49 at 2 PASS /2 FAIL). [super-persona.md](super-persona.md) is the target specification;
 [super-persona-gap-audit.md](super-persona-gap-audit.md) is the gap register.
 Counts are reported evidence; this docs-only refresh did not re-run suites.
 Gate receipts were not modified. “Verified” is component evidence, not a
@@ -25,6 +25,15 @@ FAIL. Pack metadata flags are true (`metadata_provenance_check_passed`,
 `manifest.cooked.byte_level_zero_ue_eula_verified=false`; ledger exact-byte
 only—not derived-byte/zero-UE proof or legal clearance. **G5-4** gets
 clip:wardrobe front/profile/studio captures but remains FAIL.
+
+**Round-49 post-audit (no gate change):** G6-1 has a 3-view×4-state **PARTIAL**
+matrix from the existing preview path (12 cells,12-state changes verified) but
+it remains **not a G6-1 final board** (unresolved materials/no channel readout/
+no cloth validation). G5-2 cards attempt is **blocked before compile** by a
+missing UE engine precompiled-rules assembly (`UE5Rules.dll`),EXIT6:no card
+data dumped,no `GroomCardsAsset` receipt. **G7 attempt is starting
+(lead-reported); no G7 receipt/log artifact exists at this snapshot; no G7
+claim.**
 
 ## G6 round-49 re-audit receipt (current G6 gate record)
 
@@ -192,6 +201,51 @@ give distinct values. **Gaps:** still no combined hair+cloth or intersection/
 tolerance,no Player LOD continuity,no temporal pop;shoulder-girdle pose is
 captured but hair silhouette unchanged at front. **G5-4 remains FAIL.**
 
+## Round-49 G6-1 partial matrix and G5-2 cards attempt (post-audit; gates unchanged)
+
+### G6-1 partial fixed-view/state matrix — PARTIAL only; G6-1 still FAIL
+
+[research/g6-1-partial-matrix.md](research/g6-1-partial-matrix.md) +
+[probe JSON](research/g6-1-partial-matrix-probe.json):
+`port_mounts/persona-g6-1-matrix-round49/g6-1-PARTIAL-matrix-board.png`
+(1536×2048,sha256`28e54db3…`),rows **neutral,blink,jaw,turn**;columns
+**front,studio (three-quarter18°yaw/4°pitch),profile**;each cell512²;68,005
+curves,subdiv2;existing `foreplay-editor --persona-source` preview path.
+blink=`{"face/blink_both":1.0}` temporary JSON;jaw=`{"face/jaw_open":0.8}`;
+turn=groom:9 TurnRig frame9~32.1°yaw+3.4°roll;perform:15 unavailable (source
+lacks performance target set). Changed px vs neutral: front blink66,577/jaw
+64,964/turn136,692;studio48,376/43,979/93,956;profile80,321/63,560/99,609.
+
+GLB readout:4 meshes,1,190 nodes,2 skins(870/342 joints),**8 materials,12
+textures,12 embedded images**,3 clips;Head7 primitives(including teeth,eyes),
+body_lod0_mesh,top+shorts with ChaosClothAsset_0/1;groom68,005 rendered/
+packed/pinned roots,6,094,372 segments,585,059,712B. **Unresolved/partial:**
+teeth_lod0_mesh and cartilage_lod0_mesh have **no material assignment** in GLB
+(default/fallback);G4-4 FAIL—skin/eye/teeth channels incomplete;outfit geometry
+present but no cloth simulation/stability/intersection receipt (G5-2/3/4 FAIL);
+no per-channel/texture completeness audit (8 mats/12 textures/12 images listed,
+not resolved);"three-quarter" is Studio18°/4° only (no45° token);existing
+preview light path,not independent fixed-rig light validation. Cells all12
+present and labeled PARTIAL;no final claim. **Note:** doc's final-list line
+still says "G6-2/G6-3 remain separate open clauses"; current gate record has
+G6-3 PASS,G6-2 FAIL—use receipt. **G6-1 remains FAIL;no G6 candidate.**
+
+### G5-2 cards attempt — blocked before compile;no data
+
+[tina-hair-round49-g5-2-cards-attempt.md](tina-hair-round49-g5-2-cards-attempt.md):
+Timeboxed UE5.9 restage staged content + extended `GroomCppProbe.cpp` to read
+card source descriptions/card textures/mesh indices+vertex count/hash,built
+UBT dotnet trace hook OK. But UBT failed on missing **engine** precompiled-
+rules assembly:
+`Precompiled rules assembly '/Users/Shared/Epic Games/UE_5.9/Engine/Intermediate/Build/BuildRules/UE5Rules.dll' does not exist.`
+Result Failed(OtherCompilationError),**EXIT6**. Engine Intermediate is
+effectively empty (cleaned since Dec20);probe/C++ card-dump code **not
+compiled**,unverified. No card data dumped;no `GroomCardsAsset` receipt;no
+fake placeholder pass;`cards_enabled=false` stays authored placeholder;
+G5-2 remains FAIL. Next: restore engine rules,rerun UBT+UnrealEditor-Cmd
+GroomCppProbe for Updo/High/Messy,parse to GroomCardsAsset only if actual
+card buffers exist.
+
 ## G4 status (unchanged; current record round39)
 
 [G4-look-receipt.md](gates/G4-look-receipt.md): **FAIL3/4,no candidate**:
@@ -221,6 +275,9 @@ face_refinement13 passed. **No G4-4 pass;G4 remains3/4.**
 | G5 round46 persisted LOD | **VERIFIED** | subdiv1 3,047,186 vs default6,094,372 segments;halved;PNG matches LOD1/default |
 | G5 round47 clip:neck | **profile0.997106;studio0.996408** | 109,426/109,339 and87,017/86,966;diff317/313 |
 | G5 round46 clip:neck/forearm | 0.977844/0.976214 | masks38,812/38,763 and35,362/35,260;front |
+| G6-1 round49 partial matrix | **PARTIAL;not final;G6-1 FAIL** |12 cells(3 views×4 states),boardsha28e54db3…;no teeth/cartilage material assignment,no channel readout/no cloth/light audit |
+| G5-2 round49 cards attempt | **blocked before compile;EXIT6** |UE5Rules.dll missing;no card dump/no GroomCardsAsset;cards placeholder;G5-2 FAIL |
+| G7 attempt | **starting,lead-reported** | no G7 receipt/log artifact at snapshot;no G7 claim |
 | G4 round39 receipt | **FAIL3/4,no candidate** | G4-1,G4-2,G4-3 PASS;G4-4 FAIL;missing source data |
 | Round40 G4 coverage | mhpkg_material11 passed | missing authored7 channels;no G4 pass |
 | G3 round35 | **candidate PASS4/4,signed:false** | Player9,assets5,Studio5 |
@@ -242,6 +299,7 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
 - **G6:** **FAIL — 2 PASS / 2 FAIL** (round49 receipt,HEAD`363617bc…`/
   digest`9bb54660…`): G6-3 PASS,G6-4 PASS;G6-1 FAIL,G6-2 FAIL. No candidate;
   no G7.
+- **G7:** attempt starting (lead-reported); no G7 receipt/log artifact at snapshot.
 - **G7–G8:** no receipt. No G6/G7 claim; no signed gate/release clearance.
 
 ## Top remaining gates / latest priorities
@@ -252,26 +310,32 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
    SHA-256, resolve `byte_level_zero_ue_eula_verified=false`, owner/legal
    acceptance; cooked FPPERS01/material digest now tested but not enough
    (G6-2). No G6 candidate;no G7.
-2. **G5-1 PASS;G5-2/G5-3/G5-4 remain FAIL.** Round46 persisted LOD verified,
+2. **G7 attempt is starting (lead-reported; no artifact yet).** No G7 receipt/log
+   observed; do not claim a G7 result. G6 remains last audited round49 at
+   2 PASS/2FAIL. Require receipt/evidence before any G7 promotion.
+3. **G5-1 PASS;G5-2/G5-3/G5-4 remain FAIL.** Round46 persisted LOD verified,
    5 poses×2LOD×3views where available;round48 clip:wardrobe adds front/profile/
    studio,front hair unchanged;still no combined hair+cloth/intersection/
    tolerance/Player LOD/temporal proof;G5-3 seam.36 area fail;high-res hole
    proof missing. No G5 candidate.
-3. **G4-4 missing data** only G4 blocker: record explicitly unavailable face
+4. **G4-4 missing data** only G4 blocker: record explicitly unavailable face
    SRMF/Scatter+teeth/eye SRMF/normal;fallback/narrow clause;gray maps+final
    signed receipt;Iris006 absent→procedural iris. No G4 pass;owner signatures
    G0–G3 remain.
-4. **Deeper capabilities beyond G2 minimal standard:** source/import plans;
+5. **Deeper capabilities beyond G2 minimal standard:** source/import plans;
    anatomy measurements/locks/regional sculpt/asymmetry/blend;look layers;
    groom editing;garment layer/seams/grading/fit/cloth simulation;animation
    retarget/face curves/playback;notice/export policy/generic publish.
-5. **Cloth generality / MHR-ANSUR / hair / face:** cloth best35/121 fail/
+6. **Cloth generality / MHR-ANSUR / hair / face:** cloth best35/121 fail/
    35flips,no adopted solver;ANSUR A3 fails;H06 opt-in;LOD1 Studio-only;iris
    opt-in/procedural;no authored maps/parity.
-6. **Release:** no G7–G8 receipt; no legal clearance.
+7. **Release:** no G7–G8 receipt; no legal clearance.
 
 ## Stale claims still in other docs (not rewritten here)
 
+- Pre-round50 G6-1 text says no partial matrix;round49 adds PARTIAL3×4 board
+  (12 cells) but still FAIL;G5-2 cards attempt blocked by missing UE5Rules.dll.
+  G7 attempt starting lead-reported/no artifact.
 - Pre-round50 G6 text says round48 receipt is last;round49 re-audit exists:
   **FAIL2 PASS/2FAIL**,G6-3/G6-4 PASS,G6-1/G6-2 FAIL;HEAD`363617bc…`/digest
   `9bb54660…` at05:52:59Z (5,216 files/932,341,911 B). Pack metadata flags true,

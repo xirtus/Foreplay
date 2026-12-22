@@ -310,3 +310,45 @@ front. Profile/studio give distinct values.
 LOD continuity; no temporal pop threshold; the shoulder-girdle pose is
 captured but hair silhouette is unchanged at front. G5-4 remains FAIL /
 not re-audited.
+
+---
+
+## Round 50 — combined assembled hair+cloth presence across 4 front states
+
+**Correction to earlier rounds:** the `--persona-source Tina.persona.json`
+preview used since round 43 loads the 4-mesh assembled source GLB — Head (incl.
+teeth/eyes), body_lod0_mesh, `Tina • vivi tt101` (top, ChaosClothAsset_0) and
+`Tina • ARCJ Shorts Black Denim` (shorts, ChaosClothAsset_1). So those captures
+already included **static cloth geometry** (not hair-only). Cloth is skinned
+source geometry, not a cloth simulation.
+
+Round 50 adds the missing LOD1/baseline cells for blink and jaw front and
+measures LOD0 it→LOD1 for all four front states (`port_mounts/persona-g6-1-matrix-round49/`):
+
+| front state | LOD0 mask | LOD1 mask | inter | union | symdiff | IoU | bbox |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| neutral | 35,362 | 35,260 | 34,886 | 35,736 | 850 | 0.976214 | [96,49,410,431]→[96,49,409,431] |
+| blink | 35,446 | 35,345 | 34,958 | 35,833 | 875 | 0.975581 | [96,49,410,431]→[96,49,409,431] |
+| jaw | 35,020 | 34,882 | 34,499 | 35,403 | 904 | 0.974465 | [95,49,408,432] both |
+| turn | 22,187 | 22,134 | 21,941 | 22,380 | 439 | 0.980384 | [54,43,298,347] both |
+
+New files: `front-blink-lod1.png` (69f1c6ba…), `front-blink-baseline.png`
+(53fed28c…), `front-jaw-lod1.png` (c9dd1124…), `front-jaw-baseline.png`
+(4fae349a…). New renders all exit 0; 68,005 curves, subdiv2/1.
+
+**Predeclared threshold:** none exists. These IoU/symdiff numbers are
+descriptive, not an acceptance tolerance; there is no declared hair/cloth
+intersection tolerance.
+
+**Hair/cloth intersection measurement:** not performed. We attempted a
+hair-only comparison by removing the two cloth scene roots from a copied GLB
+(and repatching the authored-groom source fingerprint); the resulting
+neutral images were byte-identical to the combined captures, showing the
+preview still draws those nodes (root removal does not hide cloth in this
+path) — so it is not a valid hair-only comparison and was not used. A true
+hair-only/cloth-hidden comparison still requires a renderer hide mask or a
+geometry-level intersection tool.
+
+**Still missing:** geometric/screen hair-cloth intersection (proximity,
+triangle or depth test) and a tolerance; cloth simulation (ClothAsset
+geometry is static/skinned only); G5-4 remains FAIL / not re-audited.

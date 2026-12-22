@@ -970,8 +970,20 @@ pub struct UnifiedGpuProfileFrame {
     /// (Apple Metal): a compute pass-boundary timestamp whose marker pass dispatches one
     /// no-op thread so Metal does not drop the pass.
     pub timestamp_mode: &'static str,
-    /// Timestamp slots in the query set created for this profile.
+    /// Timestamp slots reserved for one profile call: this frame's disjoint range inside
+    /// the renderer's persistent shared query set.
     pub query_capacity: u32,
+    /// Total slots in the persistent shared query set (all profiled frames share it).
+    pub query_set_capacity: u32,
+    /// First slot of this profile call's disjoint range in the shared query set.
+    pub query_range_start: u32,
+    /// Two independent resolves after queue completion returned bit-identical timestamp
+    /// words for this frame's range (positive-staleness cross-check).
+    pub resolves_bitwise_equal: bool,
+    /// This frame's begin/end words form a nondecreasing chain across its encoders.
+    pub monotonic_per_frame: bool,
+    /// Raw resolved timestamp words in `commands` order (begin, end, ...).
+    pub raw_ticks: Vec<u64>,
     /// Timestamp slots written and resolved by this profile (2 per measured encoder).
     pub queries_written: u32,
     /// No-op marker dispatches inserted for pass-boundary timestamps (0 in encoder-write
@@ -998,9 +1010,23 @@ pub const UNIFIED_GPU_TIMESTAMP_MODE_PASS_BOUNDARY_MARKER: &str =
 pub const UNIFIED_GPU_TIMESTAMP_MODE_PASS_INTERNAL: &str = "pass_internal_write_timestamp";
 
 const UNIFIED_GPU_TIMING_MARKER_WGSL: &str = "@compute @workgroup_size(1) fn main() {}\n";
+/// Maximum command encoders one profile call can record (one begin/end pair each).
+const UNIFIED_GPU_TIMING_MAX_ENCODERS: u32 = 5;
+/// Timestamp slots one profiled frame owns (a begin/end pair per measured encoder).
+const UNIFIED_GPU_TIMING_FRAME_SLOTS: u32 = UNIFIED_GPU_TIMING_MAX_ENCODERS * 2;
+/// Disjoint frame ranges in the persistent shared query set. A range is reused only after
+/// this many profiled frames; every profile call blocks on its resolve, so no two in-flight
+/// frames can share slots.
+const UNIFIED_GPU_TIMING_FRAME_RANGES: u32 = 128;
+/// Total slots in the persistent shared timestamp query set.
+const UNIFIED_GPU_TIMING_QUERY_SLOTS: u32 =
+    UNIFIED_GPU_TIMING_FRAME_RANGES * UNIFIED_GPU_TIMING_FRAME_SLOTS;
 
-struct UnifiedEncoderTimestamps {
-    queries: wgpu::QuerySet,
+/// One profiled frame's disjoint slice of the persistent timestamp query set.
+struct UnifiedEncoderTimestamps<'a> {
+    queries: &'a wgpu::QuerySet,
+    /// First query slot owned by this frame (a multiple of `UNIFIED_GPU_TIMING_FRAME_SLOTS`).
+    range_start: u32,
     names: Vec<&'static str>,
     encoder_timestamps: bool,
     /// `TIMESTAMP_QUERY_INSIDE_PASSES`: use barrier-scoped `ComputePass::write_timestamp`
@@ -1010,8 +1036,25 @@ struct UnifiedEncoderTimestamps {
     pass_internal_timestamps: bool,
     /// Present only for the pass-boundary fallback: a trivial compute pipeline whose
     /// single-thread dispatch keeps the marker pass non-empty.
-    marker_pipeline: Option<wgpu::ComputePipeline>,
+    marker_pipeline: Option<&'a wgpu::ComputePipeline>,
     skipped_encoders: u32,
+}
+
+/// Persistent shared timestamp query set owned by a renderer.
+///
+/// Workaround for the Apple Metal pass-boundary timestamp bug (Mozilla bug 2088073): a
+/// pass's `timestampWrites` can hold the previous timed submission's values when a query
+/// slot is reused, and resolving in the same submission can observe nothing. Following the
+/// upstream working pattern, every profiled frame writes a **disjoint range** of one
+/// long-lived query set and the range is resolved only **after**
+/// `Queue::on_submitted_work_done` reports the frame's submissions complete.
+#[derive(Debug)]
+struct UnifiedEncoderTimestampPool {
+    queries: wgpu::QuerySet,
+    encoder_timestamps: bool,
+    pass_internal_timestamps: bool,
+    marker_pipeline: Option<wgpu::ComputePipeline>,
+    next_frame: u32,
 }
 
 struct UnifiedEncoderTimestampResolve {
@@ -1022,12 +1065,14 @@ struct UnifiedEncoderTimestampResolve {
     marker_dispatches: u32,
     skipped_encoders: u32,
     resolve_retries: u32,
+    resolves_bitwise_equal: bool,
+    monotonic_per_frame: bool,
+    query_range_start: u32,
+    query_set_capacity: u32,
+    raw_ticks: Vec<u64>,
 }
 
-impl UnifiedEncoderTimestamps {
-    const MAX_ENCODERS: u32 = 5;
-    /// How many times to re-resolve after a completion wait when the first resolve returns
-    /// zero or non-monotonic ticks (Apple Metal publishes counter samples late).
+impl UnifiedEncoderTimestampPool {
     const MAX_RESOLVE_RETRIES: u32 = 8;
 
     fn new(device: &wgpu::Device) -> Result<Self, RenderHardwareError> {
@@ -1063,28 +1108,48 @@ impl UnifiedEncoderTimestamps {
             }))
         };
         Ok(Self {
+            // One query set, shared by every profiled frame. Each frame owns a disjoint
+            // range so a slot is not rewritten while, or just before, it is resolved.
             queries: device.create_query_set(&wgpu::QuerySetDescriptor {
-                label: Some("unified_scene_gpu_timing"),
+                label: Some("unified_scene_gpu_timing_shared"),
                 ty: wgpu::QueryType::Timestamp,
-                count: Self::MAX_ENCODERS * 2,
+                count: UNIFIED_GPU_TIMING_QUERY_SLOTS,
             }),
-            names: Vec::with_capacity(Self::MAX_ENCODERS as usize),
             encoder_timestamps,
             pass_internal_timestamps,
             marker_pipeline,
-            skipped_encoders: 0,
+            next_frame: 0,
         })
     }
 
+    /// Allocate the next frame's disjoint range. The caller must resolve (and therefore
+    /// block on) the returned frame before another frame can reuse a range.
+    fn begin_frame(&mut self) -> UnifiedEncoderTimestamps<'_> {
+        let range_start =
+            (self.next_frame % UNIFIED_GPU_TIMING_FRAME_RANGES) * UNIFIED_GPU_TIMING_FRAME_SLOTS;
+        self.next_frame = self.next_frame.wrapping_add(1);
+        UnifiedEncoderTimestamps {
+            queries: &self.queries,
+            range_start,
+            names: Vec::with_capacity(UNIFIED_GPU_TIMING_MAX_ENCODERS as usize),
+            encoder_timestamps: self.encoder_timestamps,
+            pass_internal_timestamps: self.pass_internal_timestamps,
+            marker_pipeline: self.marker_pipeline.as_ref(),
+            skipped_encoders: 0,
+        }
+    }
+}
+
+impl<'a> UnifiedEncoderTimestamps<'a> {
     fn write(&self, encoder: &mut wgpu::CommandEncoder, query: u32, is_end: bool) {
         if self.encoder_timestamps {
-            encoder.write_timestamp(&self.queries, query);
+            encoder.write_timestamp(self.queries, query);
         } else {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("unified_scene_gpu_timing_marker"),
                 timestamp_writes: (!self.pass_internal_timestamps).then(|| {
                     wgpu::ComputePassTimestampWrites {
-                        query_set: &self.queries,
+                        query_set: self.queries,
                         beginning_of_pass_write_index: (!is_end).then_some(query),
                         end_of_pass_write_index: is_end.then_some(query),
                     }
@@ -1102,25 +1167,25 @@ impl UnifiedEncoderTimestamps {
                 // sampleCountersInBuffer:...withBarrier:YES). The descriptor pass-boundary
                 // attachment path can hold stale values from the previous timed submission
                 // on macOS 27 / Apple M5, producing end < begin or repeated timestamps.
-                pass.write_timestamp(&self.queries, query);
+                pass.write_timestamp(self.queries, query);
             }
             pass.dispatch_workgroups(1, 1, 1);
         }
     }
 
-    /// Reserve the begin/end query pair for `name`. Returns `None` if the query set is
-    /// already full; that encoder is left unmeasured instead of writing an out-of-range
-    /// slot (which would invalidate the encoder).
+    /// Reserve the begin/end query pair for `name` inside this frame's range. Returns
+    /// `None` if the range is full; that encoder is left unmeasured instead of writing an
+    /// out-of-range slot (which would invalidate the encoder).
     fn begin(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         name: &'static str,
     ) -> Option<u32> {
-        if self.names.len() >= Self::MAX_ENCODERS as usize {
+        if self.names.len() >= UNIFIED_GPU_TIMING_MAX_ENCODERS as usize {
             self.skipped_encoders += 1;
             return None;
         }
-        let first_query = self.names.len() as u32 * 2;
+        let first_query = self.range_start + self.names.len() as u32 * 2;
         self.names.push(name);
         self.write(encoder, first_query, false);
         Some(first_query)
@@ -1133,88 +1198,82 @@ impl UnifiedEncoderTimestamps {
         self.write(encoder, first_query + 1, true);
     }
 
+    /// Resolve this frame's disjoint range after its submission completed.
     fn resolve(
-        self,
+        &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> Result<UnifiedEncoderTimestampResolve, RenderHardwareError> {
-        let Self {
-            queries,
-            names,
-            encoder_timestamps,
-            pass_internal_timestamps,
-            marker_pipeline: _,
-            skipped_encoders,
-        } = self;
+        let names = &self.names;
         let count = names.len() * 2;
         if count == 0 {
             return Err(RenderHardwareError::Execution(
                 "GPU profile recorded no command encoders".into(),
             ));
         }
-        let size = (count * std::mem::size_of::<u64>()) as u64;
+        let range_start = self.range_start;
         let nanoseconds_per_tick = f64::from(queue.get_timestamp_period());
-        // Apple Metal publishes pass-boundary counter samples only after the submission
-        // completes. An immediate resolve can read zero / stale ticks ("Invalid GPU
-        // timestamps for geometry_shadows") or a non-monotonic pair (end < begin); a later
-        // resolve of the same query set after GPU completion is complete and valid. Retry
-        // the resolve (not the frame) after a completion wait. Non-Metal backends accept
-        // the first resolve, so this normally costs 0 retries.
         let mut retries = 0u32;
-        let (counters, timeline) = loop {
-            let resolve = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("unified_scene_gpu_timing_resolve"),
-                size,
-                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            });
-            let staging = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("unified_scene_gpu_timing_staging"),
-                size,
-                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("unified_scene_gpu_timing_readback"),
-            });
-            encoder.resolve_query_set(&queries, 0..count as u32, &resolve, 0);
-            encoder.copy_buffer_to_buffer(&resolve, 0, &staging, 0, size);
-            queue.submit([encoder.finish()]);
-            map_and_wait_read_buffers(device, &[&staging])?;
-            let mut counters: Vec<u64> = Vec::with_capacity(count);
-            copy_mapped_pod_into(&staging, count, &mut counters)?;
+        let (counters, timeline, bitwise_equal, monotonic) = loop {
+            // Mozilla bug 2088073: on macOS 27 / Apple Metal a pass's timestampWrites can
+            // hold the previous timed submission's values, and resolving before the writes
+            // are visible returns stale/inverted/zero ticks. The upstream working pattern
+            // is one shared query set, a disjoint range per frame, and resolving only after
+            // the queue completion callback reports the frame's work done.
+            wait_for_submitted_work_done(device, queue)?;
+            // Resolve the frame's range twice, independently, after completion. A positive
+            // but stale sample is only trustworthy if both reads are bit-identical.
+            let first = resolve_query_range(device, queue, self.queries, range_start, count)?;
+            let second = resolve_query_range(device, queue, self.queries, range_start, count)?;
+            let bitwise_equal = first == second;
 
-            let mut first_invalid: Option<(&'static str, u64, u64)> = None;
-            for (name, ticks) in names.iter().zip(counters.chunks_exact(2)) {
+            let mut invalid: Option<String> = None;
+            for (name, ticks) in names.iter().zip(first.chunks_exact(2)) {
                 if ticks[0] == 0 || ticks[1] < ticks[0] {
-                    first_invalid = Some((name, ticks[0], ticks[1]));
+                    invalid = Some(format!(
+                        "Invalid GPU timestamps for {name}: begin={} end={} (expected a nonzero begin and end >= begin)",
+                        ticks[0], ticks[1]
+                    ));
                     break;
                 }
             }
-            if let Some((name, begin, end)) = first_invalid {
-                if retries >= Self::MAX_RESOLVE_RETRIES {
+            let pairs = first.chunks_exact(2).collect::<Vec<_>>();
+            let mut monotonic = true;
+            if invalid.is_none() {
+                for (i, pair) in pairs.windows(2).enumerate() {
+                    if pair[1][0] < pair[0][1] {
+                        monotonic = false;
+                        invalid = Some(format!(
+                            "Non-monotonic GPU timestamp chain: {} end={} then {} begin={}",
+                            names[i], pair[0][1], names[i + 1], pair[1][0]
+                        ));
+                        break;
+                    }
+                }
+            }
+            if invalid.is_none() && !bitwise_equal {
+                invalid = Some(format!(
+                    "Unstable GPU timestamps: two independent post-completion resolves of shared query range {range_start}..{} differed",
+                    range_start + count as u32
+                ));
+            }
+            if let Some(message) = invalid {
+                if retries >= UnifiedEncoderTimestampPool::MAX_RESOLVE_RETRIES {
                     return Err(RenderHardwareError::Execution(format!(
-                        "Invalid GPU timestamps for {name}: begin={begin} end={end} \
-                         (expected a nonzero begin and end >= begin); {retries} late \
-                         re-resolve attempt(s) after GPU completion also failed"
+                        "{message}; {retries} late re-resolve attempt(s) after GPU completion also failed"
                     )));
                 }
                 retries += 1;
-                // Wait for the submission (and the resolve command just submitted) to
-                // complete, then resolve the same query set again.
-                wait_for_submitted_work_done(device, queue)?;
                 continue;
             }
-            let timeline = counters[count - 1]
-                .checked_sub(counters[0])
-                .ok_or_else(|| {
-                    RenderHardwareError::Execution(format!(
-                        "Invalid GPU timestamp span: begin={} end={}",
-                        counters[0],
-                        counters[count - 1]
-                    ))
-                })?;
-            break (counters, timeline);
+            let timeline = first[count - 1].checked_sub(first[0]).ok_or_else(|| {
+                RenderHardwareError::Execution(format!(
+                    "Invalid GPU timestamp span: begin={} end={}",
+                    first[0],
+                    first[count - 1]
+                ))
+            })?;
+            break (first, timeline, bitwise_equal, monotonic);
         };
         let commands = names
             .iter()
@@ -1227,19 +1286,63 @@ impl UnifiedEncoderTimestamps {
         Ok(UnifiedEncoderTimestampResolve {
             commands,
             gpu_timeline_span_ms: timeline as f64 * nanoseconds_per_tick / 1_000_000.0,
-            timestamp_mode: if encoder_timestamps {
+            timestamp_mode: if self.encoder_timestamps {
                 UNIFIED_GPU_TIMESTAMP_MODE_ENCODER
-            } else if pass_internal_timestamps {
+            } else if self.pass_internal_timestamps {
                 UNIFIED_GPU_TIMESTAMP_MODE_PASS_INTERNAL
             } else {
                 UNIFIED_GPU_TIMESTAMP_MODE_PASS_BOUNDARY_MARKER
             },
             queries_written: count as u32,
-            marker_dispatches: if encoder_timestamps { 0 } else { count as u32 },
-            skipped_encoders,
+            marker_dispatches: if self.encoder_timestamps { 0 } else { count as u32 },
+            skipped_encoders: self.skipped_encoders,
             resolve_retries: retries,
+            resolves_bitwise_equal: bitwise_equal,
+            monotonic_per_frame: monotonic,
+            query_range_start: range_start,
+            query_set_capacity: UNIFIED_GPU_TIMING_QUERY_SLOTS,
+            raw_ticks: counters,
         })
     }
+}
+
+/// Resolve `range_start..range_start + count` of a timestamp query set into host-readable
+/// timestamp words (two small transient buffers per call; verification-only path).
+fn resolve_query_range(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    queries: &wgpu::QuerySet,
+    range_start: u32,
+    count: usize,
+) -> Result<Vec<u64>, RenderHardwareError> {
+    let size = (count * std::mem::size_of::<u64>()) as u64;
+    let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("unified_scene_gpu_timing_resolve"),
+        size,
+        usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("unified_scene_gpu_timing_staging"),
+        size,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("unified_scene_gpu_timing_readback"),
+    });
+    encoder.resolve_query_set(
+        queries,
+        range_start..range_start + count as u32,
+        &resolve,
+        0,
+    );
+    encoder.copy_buffer_to_buffer(&resolve, 0, &staging, 0, size);
+    queue.submit([encoder.finish()]);
+    map_and_wait_read_buffers(device, &[&staging])?;
+    let mut counters: Vec<u64> = Vec::with_capacity(count);
+    copy_mapped_pod_into(&staging, count, &mut counters)?;
+    Ok(counters)
 }
 
 /// Block until all previously submitted queue work has completed. Uses the queue completion
@@ -3226,6 +3329,8 @@ pub struct UnifiedSceneRenderer {
     prev_taa_history_hdr: Vec<[f32; 4]>,
     prev_history_dims: (u32, u32),
     prev_fog_dims: [u32; 3],
+    /// Persistent shared GPU timestamp query set, lazily created by the first profile call.
+    timestamp_pool: Option<UnifiedEncoderTimestampPool>,
 }
 
 impl UnifiedSceneRenderer {
@@ -3258,6 +3363,7 @@ impl UnifiedSceneRenderer {
             prev_taa_history_hdr: Vec::new(),
             prev_history_dims: (0, 0),
             prev_fog_dims: [0, 0, 0],
+            timestamp_pool: None,
         }
     }
 
@@ -3407,67 +3513,67 @@ impl UnifiedSceneRenderer {
         render_device: &WgpuRenderDevice,
         input: &UnifiedRenderFrameInput,
     ) -> Result<UnifiedGpuProfileFrame, RenderHardwareError> {
-        let (Some(device), Some(queue)) = (render_device.device(), render_device.queue()) else {
-            return Err(RenderHardwareError::Execution(
-                "GPU profile requires hardware rendering".into(),
-            ));
-        };
-        let mut profile = UnifiedEncoderTimestamps::new(device)?;
-        let frame = self.render_frame_inner(
-            Some(render_device),
-            input,
-            None,
-            UnifiedReadbackMode::ZeroCopyGpuOnly,
-            Some(&mut profile),
-        )?;
-        let resolved = profile.resolve(device, queue)?;
-        Ok(UnifiedGpuProfileFrame {
-            frame,
-            commands: resolved.commands,
-            gpu_timeline_span_ms: resolved.gpu_timeline_span_ms,
-            timestamp_mode: resolved.timestamp_mode,
-            query_capacity: UnifiedEncoderTimestamps::MAX_ENCODERS * 2,
-            queries_written: resolved.queries_written,
-            marker_dispatches: resolved.marker_dispatches,
-            skipped_encoders: resolved.skipped_encoders,
-            resolve_retries: resolved.resolve_retries,
-        })
+        self.profile_frame_inner(render_device, input, UnifiedReadbackMode::ZeroCopyGpuOnly)
     }
 
     /// Hardware-counter profile of the **offline capture** path (`BlockingCapture`): unlike
     /// [`Self::profile_frame`] this records the blocking surface-overlay encoder (compiled
     /// `.gdshader` + indirect particle/ribbon draws) and returns the captured pixels as well.
-    /// Timestamp queries are resolved after the frame; the per-frame readback is explicit.
     pub fn profile_frame_blocking_capture(
         &mut self,
         render_device: &WgpuRenderDevice,
         input: &UnifiedRenderFrameInput,
+    ) -> Result<UnifiedGpuProfileFrame, RenderHardwareError> {
+        self.profile_frame_inner(render_device, input, UnifiedReadbackMode::BlockingCapture)
+    }
+
+    /// Shared profile path: takes the renderer's persistent timestamp pool (creating it on
+    /// first use), gives this frame a disjoint range of its shared query set, renders, then
+    /// resolves that range only after the frame's submissions completed.
+    fn profile_frame_inner(
+        &mut self,
+        render_device: &WgpuRenderDevice,
+        input: &UnifiedRenderFrameInput,
+        readback_mode: UnifiedReadbackMode,
     ) -> Result<UnifiedGpuProfileFrame, RenderHardwareError> {
         let (Some(device), Some(queue)) = (render_device.device(), render_device.queue()) else {
             return Err(RenderHardwareError::Execution(
                 "GPU profile requires hardware rendering".into(),
             ));
         };
-        let mut profile = UnifiedEncoderTimestamps::new(device)?;
-        let frame = self.render_frame_inner(
-            Some(render_device),
-            input,
-            None,
-            UnifiedReadbackMode::BlockingCapture,
-            Some(&mut profile),
-        )?;
-        let resolved = profile.resolve(device, queue)?;
-        Ok(UnifiedGpuProfileFrame {
-            frame,
-            commands: resolved.commands,
-            gpu_timeline_span_ms: resolved.gpu_timeline_span_ms,
-            timestamp_mode: resolved.timestamp_mode,
-            query_capacity: UnifiedEncoderTimestamps::MAX_ENCODERS * 2,
-            queries_written: resolved.queries_written,
-            marker_dispatches: resolved.marker_dispatches,
-            skipped_encoders: resolved.skipped_encoders,
-            resolve_retries: resolved.resolve_retries,
-        })
+        let mut pool = match self.timestamp_pool.take() {
+            Some(pool) => pool,
+            None => UnifiedEncoderTimestampPool::new(device)?,
+        };
+        let outcome = (|| -> Result<UnifiedGpuProfileFrame, RenderHardwareError> {
+            let mut profile = pool.begin_frame();
+            let frame = self.render_frame_inner(
+                Some(render_device),
+                input,
+                None,
+                readback_mode,
+                Some(&mut profile),
+            )?;
+            let resolved = profile.resolve(device, queue)?;
+            Ok(UnifiedGpuProfileFrame {
+                frame,
+                commands: resolved.commands,
+                gpu_timeline_span_ms: resolved.gpu_timeline_span_ms,
+                timestamp_mode: resolved.timestamp_mode,
+                query_capacity: UNIFIED_GPU_TIMING_FRAME_SLOTS,
+                query_set_capacity: resolved.query_set_capacity,
+                query_range_start: resolved.query_range_start,
+                queries_written: resolved.queries_written,
+                marker_dispatches: resolved.marker_dispatches,
+                skipped_encoders: resolved.skipped_encoders,
+                resolve_retries: resolved.resolve_retries,
+                resolves_bitwise_equal: resolved.resolves_bitwise_equal,
+                monotonic_per_frame: resolved.monotonic_per_frame,
+                raw_ticks: resolved.raw_ticks,
+            })
+        })();
+        self.timestamp_pool = Some(pool);
+        outcome
     }
 
     fn render_frame_inner(
@@ -3476,7 +3582,7 @@ impl UnifiedSceneRenderer {
         input: &UnifiedRenderFrameInput,
         viewport_bridge: Option<&mut ZeroCopyViewportBridge>,
         readback_mode: UnifiedReadbackMode,
-        mut profile: Option<&mut UnifiedEncoderTimestamps>,
+        mut profile: Option<&mut UnifiedEncoderTimestamps<'_>>,
     ) -> Result<UnifiedRenderFrameOutput, RenderHardwareError> {
         input.validate_baked_lighting_receivers()?;
         let frame_t0 = Instant::now();

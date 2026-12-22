@@ -30,6 +30,7 @@ use super::{
     shore_dragon::ShoreDragon,
     shore_hearth::ShoreHearth,
     shore_landscape::{self, terrain_height},
+    shore_residue::{self, ResidueMesh},
     shore_rockforge::{Rock, cook_rocks},
     shore_tracks::{FootPlacement, TrackTrail},
     shore_weather::{self, WeatherSample},
@@ -92,6 +93,9 @@ struct Study {
     ocean: OceanWaveField,
     spray: Vec<Droplet>,
     breakers: ShoreBreakers,
+    /// Dedicated stranded-foam residue patch mesh, rebuilt from
+    /// `ShoreSim::foam_residue()` every sync. Never sourced from the water sheet.
+    residue_mesh: ResidueMesh,
     visible_crest: Option<f32>,
     dragon: ShoreDragon,
     hearths: [ShoreHearth; 3],
@@ -361,6 +365,7 @@ impl Study {
             ocean: OceanWaveField::default(),
             spray: Vec::with_capacity(MAX_SPRAY),
             breakers: ShoreBreakers::default(),
+            residue_mesh: ResidueMesh::default(),
             visible_crest: None,
             dragon: ShoreDragon::new(),
             hearths,
@@ -867,6 +872,29 @@ impl Study {
             }
         }
 
+        // Stranded dry-sand foam: rebuild the dedicated residue patch mesh from
+        // the real ShoreFoamField (never from the coarse water sheet). Each
+        // stranded cell contributes a soft feather-edged patch at the sand
+        // surface + 6–12 mm. Zero residue clears the mesh, so a no-residue
+        // frame is unchanged apart from an empty append. Appended after the
+        // water sheet so it composites over thin swash/dry sand, depth-tested
+        // against the opaque beach.
+        let residue_cell = grid.cell_size;
+        let residue_first = grid.cell_world_center(0, 0);
+        shore_residue::build_residue_mesh(
+            self.sim.foam_residue(),
+            residue_cell,
+            [
+                residue_first.x - 0.5 * residue_cell,
+                residue_first.y - 0.5 * residue_cell,
+            ],
+            SURF_COVE_POS,
+            &mut |x, z| terrain_height(x, z) + self.bed.sample_delta(x, z),
+            &mut self.residue_mesh,
+        );
+        self.residue_mesh
+            .append_to(&mut self.water, &mut self.water_indices);
+
         // T5: every beach vertex samples the same ShoreBed delta the water
         // solver reads. Normals are recomputed from the base normal plus the
         // delta gradient, so cuts and rims shade consistently.
@@ -1029,6 +1057,7 @@ impl Study {
     }
 
     fn receipt(&self) -> serde_json::Value {
+        let residue = self.residue_receipt();
         serde_json::json!({
             "ticks": self.sim.tick,
             "rock_solid_cells": self.sim.solid_rock_cells,
@@ -1045,7 +1074,29 @@ impl Study {
             "rendered_crest_z_m": self.visible_crest,
             "dragon_state": self.dragon.phase().label(),
             "shore_contact": self.contact_receipt(),
+            "shore_residue_rendered": residue,
+            "shore_residue_rendered_patches": residue["patches"],
+            "shore_residue_rendered_peak_density": residue["peak_density"],
         })
+    }
+
+    /// Deterministic residue-mesh receipt for the current field. Rebuilds the
+    /// same patch mesh `sync` would emit (no GPU upload) so a verify run that
+    /// never calls `sync` still reports the size of the visible projection.
+    fn residue_receipt(&self) -> serde_json::Value {
+        let grid = &self.sim.grid;
+        let cell = grid.cell_size;
+        let first = grid.cell_world_center(0, 0);
+        let mut mesh = ResidueMesh::default();
+        shore_residue::build_residue_mesh(
+            self.sim.foam_residue(),
+            cell,
+            [first.x - 0.5 * cell, first.y - 0.5 * cell],
+            SURF_COVE_POS,
+            &mut |x, z| terrain_height(x, z) + self.bed.sample_delta(x, z),
+            &mut mesh,
+        );
+        mesh.receipt()
     }
 }
 

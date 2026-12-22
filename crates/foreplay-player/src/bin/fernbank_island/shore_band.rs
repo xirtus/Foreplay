@@ -1854,3 +1854,68 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod attempt3_diag {
+    use super::*;
+    use crate::rocky_shore_sim::ShoreSim;
+
+    #[test]
+    fn diag_band_boundary_surface() {
+        let mut sim = ShoreSim::new_with_micro_swash(&[]).unwrap();
+        for _ in 0..840 {
+            sim.step();
+        }
+        let band = sim.micro_band().unwrap();
+        let rect = band.rect_xz();
+        let cell = band.cell_size();
+        let report = |label: &str, zrow: usize| {
+            let z = rect[1] + (zrow as f32 + 0.5) * cell;
+            let mut max_jump = 0.0_f32;
+            let mut jump_x = 0.0_f32;
+            let mut prev = f32::NAN;
+            let mut max_y = f32::NEG_INFINITY;
+            let mut count_large = 0;
+            let mut top = (0.0_f32, 0.0_f32, 0.0_f32);
+            for ix in 0..band.width() {
+                let x = rect[0] + (ix as f32 + 0.5) * cell;
+                let s = band.sample_world(x, z);
+                if s.valid {
+                    max_y = max_y.max(s.surface_height);
+                    if prev.is_finite() {
+                        let jump = (s.surface_height - prev).abs();
+                        if jump > max_jump { max_jump = jump; jump_x = x; }
+                        if jump > 0.3 { count_large += 1; }
+                        if jump > top.0 { top = (jump, x, z); }
+                    }
+                    prev = s.surface_height;
+                }
+            }
+            println!("DIAG {label} row={zrow} z={z:.2} max_y={max_y:.3} max_jump={max_jump:.3} at x={jump_x:.2} large_jumps={count_large} top={top:?}");
+        };
+        for r in [0usize, 1, 2, 4, 8, 16, 40, 79] { report("row", r); }
+        let mut worst = 0.0_f32;
+        let mut where_worst = (0.0_f32, 0.0_f32);
+        for iz in 1..band.height() - 1 {
+            let z = rect[1] + (iz as f32 + 0.5) * cell;
+            for ix in 1..band.width() - 1 {
+                let x = rect[0] + (ix as f32 + 0.5) * cell;
+                let a = band.sample_world(x, z).surface_height;
+                let l = band.sample_world(x - cell, z).surface_height;
+                let r = band.sample_world(x + cell, z).surface_height;
+                let u = band.sample_world(x, z - cell).surface_height;
+                let d = band.sample_world(x, z + cell).surface_height;
+                let lap = (a - 0.25 * (l + r + u + d)).abs();
+                if lap > worst { worst = lap; where_worst = (x, z); }
+            }
+        }
+        println!("DIAG max curvature {worst:.3} at {where_worst:?}");
+        // Print surface values along the seaward boundary in coarse steps.
+        let z = rect[1] + 0.5 * cell;
+        let vals: Vec<String> = (0..band.width()).step_by(16).map(|ix| {
+            let x = rect[0] + (ix as f32 + 0.5) * cell;
+            format!("{x:.1}:{:.2}/{:.2}", band.sample_world(x, z).surface_height, band.sample_world(x, z).depth)
+        }).collect();
+        println!("DIAG row0 values: {}", vals.join(" "));
+    }
+}

@@ -65,6 +65,15 @@ Record the chosen world target in the manifest for each close-up. Do not crop or
 
 ### 2.2 Canonical poses
 
+**Live calibration note (Houdini 22.0.540 Apprentice, 2026-12-22).** The
+recipe as instantiated uses `testgeometry_otto.animation=0` (the only embedded
+clip, **Body Builder**) with `addanimation=1`. Its frame 1 is a relaxed
+**A-pose** with arms sloping down, not a horizontal T-pose. Do not label that
+frame `tpose` without first producing the rig's true rest T-pose and logging
+it. The first real Otis frame-1 pass is documented separately in
+[`05-houdini-live-session.md`](05-houdini-live-session.md); it is a useful
+default-clip review baseline only.
+
 All timings are at 24 fps. Pose definitions are requirements on joint motion; use the rig controls, not geometry edits. Log the actual joint transform matrices for every sampled frame in a private `pose_targets_private.json` alongside the manifest (outside the repo); these are the exact input for reproducing the pose in another engine. Record degrees only if the Houdini control reads them directly and say which axis/convention they use.
 
 1. **`tpose`** — the rig's true rest T-pose, no extra deformation. Use the simulation's reference frame after reset. One still, source frame recorded (normally the start frame). This is the neutral silhouette and contact-sheet baseline.

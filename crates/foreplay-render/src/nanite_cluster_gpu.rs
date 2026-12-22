@@ -308,6 +308,111 @@ pub struct GpuVisibleClusterDraw {
     pub reserved: u32,
 }
 
+/// 16-byte per-node DAG topology entry for the GPU hierarchical traversal.
+///
+/// This is *topology only* (parent index + child adjacency + root flag). The selection itself
+/// is evaluated on the GPU by `cs_hierarchy_cull_clusters` from these links, the per-cluster
+/// errors and bounding spheres, and the camera uniforms. `parent == u32::MAX` marks a root.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+pub struct GpuClusterDagNode {
+    /// Parent cluster index, or `u32::MAX` for a hierarchy root.
+    pub parent: u32,
+    /// First entry in the child-index list (`GpuClusterDagTopology::child_indices`).
+    pub first_child: u32,
+    /// Number of direct child clusters (`0` for leaves).
+    pub child_count: u32,
+    /// Bit 0: root (redundant with `parent == u32::MAX`), remaining bits reserved.
+    pub flags: u32,
+}
+
+impl Default for GpuClusterDagNode {
+    fn default() -> Self {
+        Self {
+            parent: u32::MAX,
+            first_child: 0,
+            child_count: 0,
+            flags: 1,
+        }
+    }
+}
+
+impl GpuClusterDagNode {
+    /// Root flag bit (matches `parent == u32::MAX`).
+    pub const FLAG_ROOT: u32 = 1 << 0;
+
+    /// Whether this node is a hierarchy root.
+    #[inline]
+    #[must_use]
+    pub const fn is_root(&self) -> bool {
+        self.flags & Self::FLAG_ROOT != 0
+    }
+}
+
+/// 8-byte `(instance, cluster)` frontier work item for the GPU top-down DAG traversal.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct GpuClusterDagWorkItem {
+    /// Index into the `GpuClusterInstance` buffer.
+    pub instance_index: u32,
+    /// Index into the `GpuClusterBounds` (and DAG node) buffer.
+    pub cluster_index: u32,
+}
+
+/// 112-byte per-frame uniform block for `cs_hierarchy_cull_clusters`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct GpuHierarchyCullUniforms {
+    /// Combined camera `projection * view` matrix (6 frustum planes extracted inside WGSL).
+    pub view_proj: [[f32; 4]; 4],
+    /// `xyz` = camera world eye position, `w` = camera near plane distance (`> 0`).
+    pub camera_pos_near: [f32; 4],
+    /// `x` = `proj_scale`, `y` = `pixel_error_threshold`, `z` = viewport width, `w` = height.
+    pub proj_viewport_err: [f32; 4],
+    /// `x` = `cull_flags`, `y` = `lod_count`, `z` = `max_selected_draws`, `w` = `0`.
+    pub counts_flags: [u32; 4],
+}
+
+/// 32-byte per-LOD-pass uniform for `cs_hierarchy_cull_clusters`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct GpuHierarchyPassUniforms {
+    /// Actual cluster LOD level processed by this pass (top down: `lod_count - 1 ..= 0`).
+    pub lod_level: u32,
+    /// Capacity in work items of the bound input frontier.
+    pub frontier_capacity: u32,
+    /// Capacity in work items of the bound output frontier (`0` at LOD0).
+    pub next_frontier_capacity: u32,
+    /// Work-item offset of this level's input frontier in the shared frontier buffer.
+    pub frontier_in_offset: u32,
+    /// Work-item offset of the next (finer) level's frontier in the shared buffer.
+    pub frontier_out_offset: u32,
+    /// Reserved.
+    pub reserved: [u32; 3],
+}
+
+/// 32-byte atomic per-LOD telemetry written by `cs_hierarchy_cull_clusters`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct GpuHierarchyCullLevelStats {
+    /// Frontier nodes tested at this LOD level.
+    pub visited: u32,
+    /// Nodes rejected by the 6-plane frustum sphere test (their subtrees are pruned).
+    pub frustum_culled: u32,
+    /// Active candidates rejected by the local-space backface normal-cone test.
+    pub backface_culled: u32,
+    /// Active cut nodes emitted as visible draws.
+    pub selected: u32,
+    /// Nodes whose children were enqueued onto the next (finer) frontier.
+    pub descended: u32,
+    /// Child links enqueued by descended nodes.
+    pub children_enqueued: u32,
+    /// Leaves that were not active and had no children (must be 0 for a complete DAG).
+    pub dead_end: u32,
+    /// Reserved alignment padding.
+    pub reserved: u32,
+}
+
 /// 112-byte uniform block passed to `cs_cull_clusters`.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
@@ -380,6 +485,13 @@ const _: () = assert!(size_of::<GpuClusterDrawDesc>() == 16);
 const _: () = assert!(size_of::<GpuDrawIndexedIndirectArgs>() == 20);
 const _: () = assert!(size_of::<GpuDrawIndirectArgs>() == 16);
 const _: () = assert!(size_of::<GpuVisibleClusterDraw>() == 32);
+const _: () = assert!(size_of::<GpuClusterDagNode>() == 16);
+const _: () = assert!(size_of::<GpuClusterDagWorkItem>() == 8);
+const _: () = assert!(size_of::<GpuHierarchyCullUniforms>() == 112);
+const _: () = assert!(align_of::<GpuHierarchyCullUniforms>() == 16);
+const _: () = assert!(size_of::<GpuHierarchyPassUniforms>() == 32);
+const _: () = assert!(align_of::<GpuHierarchyPassUniforms>() == 16);
+const _: () = assert!(size_of::<GpuHierarchyCullLevelStats>() == 32);
 const _: () = assert!(size_of::<GpuClusterCullUniforms>() == 112);
 const _: () = assert!(size_of::<GpuClusterCullStats>() == 32);
 const _: () = assert!(size_of::<GpuHiZCullUniforms>() == 96);
@@ -804,6 +916,108 @@ impl ClusteredMesh {
                 | wgpu::BufferUsages::COPY_DST,
         });
         (vb, ib)
+    }
+}
+
+/// CPU-side extraction of the validated cluster DAG into GPU-resident topology buffers.
+///
+/// Only the **structure** is prepared here: per-node parent index, a contiguous child-index
+/// list, per-LOD node counts and the top-level root set. No visibility/LOD decision is made on
+/// the host: `cs_hierarchy_cull_clusters` evaluates the frustum, error, backface and cut
+/// predicates itself from this topology + the cluster metadata.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClusterDagGpuTopology {
+    /// One entry per cluster (same order as [`ClusteredMesh::clusters`]).
+    pub nodes: Vec<GpuClusterDagNode>,
+    /// Contiguous child-index list referenced by `GpuClusterDagNode::{first_child, child_count}`.
+    /// Children of each parent appear in ascending cluster-index order.
+    pub child_indices: Vec<u32>,
+    /// Top-level roots in ascending cluster-index order.
+    pub roots: Vec<u32>,
+    /// Nodes per LOD level (same as [`ClusterDagStats::nodes_by_lod`]).
+    pub nodes_by_lod: Vec<u32>,
+    /// Highest cluster LOD level (`lod_count - 1`).
+    pub max_lod_level: u32,
+    /// Maximum number of children of one parent.
+    pub max_children_per_parent: u32,
+}
+
+impl ClusterDagGpuTopology {
+    /// Build the GPU topology from a *validated* [`ClusteredMesh`] DAG.
+    ///
+    /// Returns the structural validation error if the DAG is incomplete (interior roots,
+    /// missing closure, non-monotone error, non-enclosing parent spheres, ...).
+    pub fn from_mesh(mesh: &ClusteredMesh) -> Result<Self, NaniteClusterError> {
+        let stats = mesh
+            .validate_cluster_dag()
+            .map_err(NaniteClusterError::InvalidInput)?;
+        let n = mesh.clusters.len();
+        let mut child_counts = vec![0u32; n];
+        let mut roots = Vec::with_capacity(stats.root_count as usize);
+        for (i, c) in mesh.clusters.iter().enumerate() {
+            match c.parent_cluster {
+                Some(parent) => child_counts[parent as usize] += 1,
+                None => roots.push(i as u32),
+            }
+        }
+        let mut first_child = vec![0u32; n];
+        let mut edges = 0u32;
+        for (i, count) in child_counts.iter().copied().enumerate() {
+            first_child[i] = edges;
+            edges += count;
+        }
+        if edges as usize != stats.edge_count as usize {
+            return Err(NaniteClusterError::InvalidInput(format!(
+                "DAG topology edge count {edges} != validated edge count {}",
+                stats.edge_count
+            )));
+        }
+        let mut write_cursor = first_child.clone();
+        let mut child_indices = vec![0u32; edges as usize];
+        for (i, c) in mesh.clusters.iter().enumerate() {
+            if let Some(parent) = c.parent_cluster {
+                let slot = &mut write_cursor[parent as usize];
+                child_indices[*slot as usize] = i as u32;
+                *slot += 1;
+            }
+        }
+        let nodes: Vec<GpuClusterDagNode> = (0..n)
+            .map(|i| {
+                let is_root = mesh.clusters[i].parent_cluster.is_none();
+                GpuClusterDagNode {
+                    parent: mesh.clusters[i].parent_cluster.unwrap_or(u32::MAX),
+                    first_child: first_child[i],
+                    child_count: child_counts[i],
+                    flags: if is_root {
+                        GpuClusterDagNode::FLAG_ROOT
+                    } else {
+                        0
+                    },
+                }
+            })
+            .collect();
+        Ok(Self {
+            nodes,
+            child_indices,
+            roots,
+            nodes_by_lod: stats.nodes_by_lod,
+            max_lod_level: mesh.lod_count.saturating_sub(1),
+            max_children_per_parent: stats.max_children_per_parent,
+        })
+    }
+
+    /// Number of DAG nodes.
+    #[inline]
+    #[must_use]
+    pub fn node_count(&self) -> u32 {
+        self.nodes.len() as u32
+    }
+
+    /// Number of child adjacency edges.
+    #[inline]
+    #[must_use]
+    pub fn child_index_count(&self) -> u32 {
+        self.child_indices.len() as u32
     }
 }
 
@@ -2558,6 +2772,302 @@ fn cs_cull_clusters(
 }
 "#;
 
+/// WGSL `@compute @workgroup_size(64, 1, 1)` **top-down hierarchical** cluster-DAG culler.
+///
+/// One dispatch processes one LOD level of the frontier (`u_pass.lod_level`, highest first).
+/// Every work item is a `(instance, cluster)` pair from the previous pass's child expansion:
+///
+/// * frustum-sphere reject  -> increment `frustum_culled`, prune the whole subtree;
+/// * active cut node (`self_error_px < pixel_error_threshold`) -> backface-cone reject or emit
+///   `GpuVisibleClusterDraw` + `GpuDrawIndexedIndirectArgs` atomically;
+/// * otherwise              -> append the node's children into `frontier_out` with
+///   `atomicAdd(&state.frontier_len[lod - 1], child_count)`.
+///
+/// Bindings: 0 frame uniform, 1 clusters, 2 instances, 3 DAG nodes, 4 child indices,
+/// 5 shared frontier work-item store (all LOD levels), 6 visible draws, 7 indirect draws,
+/// 8 state counters (selected, overflow, per-level frontier lengths + per-level atomics stats),
+/// 9 per-level pass uniform. Exactly 8 storage buffers so the default WebGPU limit suffices.
+pub const NANITE_CLUSTER_HIERARCHY_CULL_WGSL: &str = r#"
+const CULL_FLAG_FRUSTUM: u32 = 1u;
+const CULL_FLAG_BACKFACE: u32 = 2u;
+const CULL_FLAG_LOD: u32 = 4u;
+const CULL_FLAG_ZERO_FIRST_INSTANCE: u32 = 8u;
+
+const INST_FLAG_DISABLE_BACKFACE: u32 = 1u;
+const INST_FLAG_FORCE_LOD0: u32 = 2u;
+
+struct GpuClusterBounds {
+    bounds_sphere: vec4<f32>,
+    normal_cone: vec4<f32>,
+    parent_sphere: vec4<f32>,
+    errors_and_draw: vec4<u32>,
+};
+
+struct GpuClusterInstance {
+    model: mat4x4<f32>,
+    tint_flags: vec4<f32>,
+    mesh_info: vec4<u32>,
+};
+
+struct GpuDrawIndexedIndirectArgs {
+    index_count: u32,
+    instance_count: u32,
+    first_index: u32,
+    base_vertex: i32,
+    first_instance: u32,
+};
+
+struct GpuVisibleClusterDraw {
+    instance_index: u32,
+    cluster_index: u32,
+    lod_level: u32,
+    first_index: u32,
+    index_count: u32,
+    base_vertex: i32,
+    draw_flags: u32,
+    reserved: u32,
+};
+
+struct GpuClusterDagNode {
+    parent: u32,
+    first_child: u32,
+    child_count: u32,
+    flags: u32,
+};
+
+struct GpuClusterDagWorkItem {
+    instance_index: u32,
+    cluster_index: u32,
+};
+
+struct GpuHierarchyCullUniforms {
+    view_proj: mat4x4<f32>,
+    camera_pos_near: vec4<f32>,
+    proj_viewport_err: vec4<f32>,
+    counts_flags: vec4<u32>,
+};
+
+struct GpuHierarchyPassUniforms {
+    lod_level: u32,
+    frontier_capacity: u32,
+    next_frontier_capacity: u32,
+    frontier_in_offset: u32,
+    frontier_out_offset: u32,
+    reserved0: u32,
+    reserved1: u32,
+    reserved2: u32,
+};
+
+@group(0) @binding(0) var<uniform> u_frame: GpuHierarchyCullUniforms;
+@group(0) @binding(1) var<storage, read> clusters: array<GpuClusterBounds>;
+@group(0) @binding(2) var<storage, read> instances: array<GpuClusterInstance>;
+@group(0) @binding(3) var<storage, read> dag_nodes: array<GpuClusterDagNode>;
+@group(0) @binding(4) var<storage, read> child_indices: array<u32>;
+@group(0) @binding(5) var<storage, read_write> frontier_items: array<GpuClusterDagWorkItem>;
+@group(0) @binding(6) var<storage, read_write> visible_draws: array<GpuVisibleClusterDraw>;
+@group(0) @binding(7) var<storage, read_write> indirect_draws: array<GpuDrawIndexedIndirectArgs>;
+@group(0) @binding(8) var<storage, read_write> state_counters: array<atomic<u32>>;
+@group(0) @binding(9) var<uniform> u_pass: GpuHierarchyPassUniforms;
+
+var<workgroup> wg_planes: array<vec4<f32>, 6>;
+
+// `state_counters` layout (all words are atomic<u32>):
+//   [0]                    selected count
+//   [1]                    overflow count
+//   [2 + level]            frontier length of that LOD level
+//   [2 + lod_count + level * 8 + k]  per-level stat word k (see STAT_* below)
+const STAT_VISITED: u32 = 0u;
+const STAT_FRUSTUM_CULLED: u32 = 1u;
+const STAT_BACKFACE_CULLED: u32 = 2u;
+const STAT_SELECTED: u32 = 3u;
+const STAT_DESCENDED: u32 = 4u;
+const STAT_CHILDREN_ENQUEUED: u32 = 5u;
+const STAT_DEAD_END: u32 = 6u;
+const STAT_RESERVED: u32 = 7u;
+const STAT_WORDS: u32 = 8u;
+
+fn normalize_plane(p: vec4<f32>) -> vec4<f32> {
+    let len = length(p.xyz);
+    return select(vec4<f32>(0.0, 1.0, 0.0, 0.0), p / len, len > 1e-8);
+}
+
+fn extract_frustum_planes(vp: mat4x4<f32>) -> array<vec4<f32>, 6> {
+    let r0 = vec4<f32>(vp[0].x, vp[1].x, vp[2].x, vp[3].x);
+    let r1 = vec4<f32>(vp[0].y, vp[1].y, vp[2].y, vp[3].y);
+    let r2 = vec4<f32>(vp[0].z, vp[1].z, vp[2].z, vp[3].z);
+    let r3 = vec4<f32>(vp[0].w, vp[1].w, vp[2].w, vp[3].w);
+    return array<vec4<f32>, 6>(
+        normalize_plane(r3 + r0),
+        normalize_plane(r3 - r0),
+        normalize_plane(r3 + r1),
+        normalize_plane(r3 - r1),
+        normalize_plane(r2),
+        normalize_plane(r3 - r2),
+    );
+}
+
+fn project_error_px(sphere_world: vec4<f32>, err_m: f32) -> f32 {
+    if (err_m <= 0.0) {
+        return 0.0;
+    }
+    if (err_m > 1.0e20) {
+        return 1.0e20;
+    }
+    let dist = max(
+        distance(u_frame.camera_pos_near.xyz, sphere_world.xyz) - sphere_world.w,
+        u_frame.camera_pos_near.w,
+    );
+    return (err_m * u_frame.proj_viewport_err.x) / dist;
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_hierarchy_cull_clusters(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+    // Must run before any early return so every lane reaches the barrier.
+    if (lid.x == 0u) {
+        wg_planes = extract_frustum_planes(u_frame.view_proj);
+    }
+    workgroupBarrier();
+
+    let level = u_pass.lod_level;
+    let stat_base = 2u + u_frame.counts_flags.y + level * STAT_WORDS;
+    let frontier_len = atomicLoad(&state_counters[2u + level]);
+    let idx = gid.x;
+    if (idx >= frontier_len || idx >= u_pass.frontier_capacity) {
+        return;
+    }
+    atomicAdd(&state_counters[stat_base + STAT_VISITED], 1u);
+
+    let item = frontier_items[u_pass.frontier_in_offset + idx];
+    let inst = instances[item.instance_index];
+    let cluster = clusters[item.cluster_index];
+    let cull_flags = u_frame.counts_flags.x;
+    let inst_flags = inst.mesh_info.w;
+
+    let c0 = inst.model[0].xyz;
+    let c1 = inst.model[1].xyz;
+    let c2 = inst.model[2].xyz;
+    let max_scale = max(max(length(c0), length(c1)), length(c2));
+    let world_center = (inst.model * vec4<f32>(cluster.bounds_sphere.xyz, 1.0)).xyz;
+    let world_radius = cluster.bounds_sphere.w * max_scale;
+
+    // 1. 6-plane frustum sphere intersection: a rejected node prunes its entire subtree.
+    if ((cull_flags & CULL_FLAG_FRUSTUM) != 0u) {
+        for (var p: u32 = 0u; p < 6u; p = p + 1u) {
+            let pl = wg_planes[p];
+            if (dot(pl.xyz, world_center) + pl.w < -world_radius) {
+                atomicAdd(&state_counters[stat_base + STAT_FRUSTUM_CULLED], 1u);
+                return;
+            }
+        }
+    }
+
+    // 2. Active cut node test (screen-space error) using the validated self error / sphere.
+    let self_err_local = bitcast<f32>(cluster.errors_and_draw.x);
+    let packed_meta = cluster.errors_and_draw.w;
+    let index_count = packed_meta & 0xFFFFu;
+    let cluster_lod = (packed_meta >> 16u) & 0xFFu;
+    let use_lod = (cull_flags & CULL_FLAG_LOD) != 0u && (inst_flags & INST_FLAG_FORCE_LOD0) == 0u;
+    var active: bool = false;
+    if (use_lod) {
+        let self_err_px = project_error_px(
+            vec4<f32>(world_center, world_radius),
+            self_err_local * max_scale,
+        );
+        active = self_err_px < u_frame.proj_viewport_err.y;
+    } else {
+        active = cluster_lod == 0u;
+    }
+
+    if (active) {
+        // 3. Conservative local-space backface normal-cone test (active nodes only).
+        let cutoff = cluster.normal_cone.w;
+        if ((cull_flags & CULL_FLAG_BACKFACE) != 0u
+            && (inst_flags & INST_FLAG_DISABLE_BACKFACE) == 0u
+            && cutoff < 0.9995
+        ) {
+            let row0 = cross(c1, c2);
+            let row1 = cross(c2, c0);
+            let row2 = cross(c0, c1);
+            let det = dot(c0, row0);
+            if (det > 1e-8) {
+                let rel_eye = u_frame.camera_pos_near.xyz - inst.model[3].xyz;
+                let eye_local = vec3<f32>(
+                    dot(row0, rel_eye),
+                    dot(row1, rel_eye),
+                    dot(row2, rel_eye),
+                ) / det;
+                let to_cluster = cluster.bounds_sphere.xyz - eye_local;
+                let dist_local = length(to_cluster);
+                let local_radius = cluster.bounds_sphere.w;
+                if (dist_local > local_radius) {
+                    let dir_local = to_cluster / dist_local;
+                    if (dot(dir_local, cluster.normal_cone.xyz) >= cutoff + (local_radius / dist_local)) {
+                        atomicAdd(&state_counters[stat_base + STAT_BACKFACE_CULLED], 1u);
+                        return;
+                    }
+                }
+            }
+        }
+
+        // 4. Emit the active cut node into the compacted outputs.
+        atomicAdd(&state_counters[stat_base + STAT_SELECTED], 1u);
+        let slot = atomicAdd(&state_counters[0], 1u);
+        if (slot < u_frame.counts_flags.z) {
+            let first_index = cluster.errors_and_draw.z;
+            let out_first_instance = select(
+                inst.mesh_info.z,
+                0u,
+                (cull_flags & CULL_FLAG_ZERO_FIRST_INSTANCE) != 0u,
+            );
+            visible_draws[slot] = GpuVisibleClusterDraw(
+                item.instance_index,
+                item.cluster_index,
+                cluster_lod,
+                first_index,
+                index_count,
+                0,
+                item.instance_index,
+                0u,
+            );
+            indirect_draws[slot] = GpuDrawIndexedIndirectArgs(
+                index_count,
+                1u,
+                first_index,
+                0,
+                out_first_instance,
+            );
+        } else {
+            atomicAdd(&state_counters[1], 1u);
+        }
+        return;
+    }
+
+    // 5. Descend: atomically append this node's children to the next (finer) frontier.
+    atomicAdd(&state_counters[stat_base + STAT_DESCENDED], 1u);
+    let node = dag_nodes[item.cluster_index];
+    let child_count = node.child_count;
+    if (level == 0u || child_count == 0u) {
+        atomicAdd(&state_counters[stat_base + STAT_DEAD_END], 1u);
+        return;
+    }
+    let base = atomicAdd(&state_counters[2u + level - 1u], child_count);
+    atomicAdd(&state_counters[stat_base + STAT_CHILDREN_ENQUEUED], child_count);
+    if (base + child_count <= u_pass.next_frontier_capacity) {
+        for (var k: u32 = 0u; k < child_count; k = k + 1u) {
+            frontier_items[u_pass.frontier_out_offset + base + k] = GpuClusterDagWorkItem(
+                item.instance_index,
+                child_indices[node.first_child + k],
+            );
+        }
+    } else {
+        atomicAdd(&state_counters[1], 1u);
+    }
+}
+"#;
+
 // ============================================================================
 // 4. Hardware wgpu 30 Nanite Cluster Culler & Indirect Draw Driver
 // ============================================================================
@@ -2627,6 +3137,33 @@ impl NaniteCullParams {
             ],
             proj_viewport_err: [proj_scale, self.pixel_error_threshold.max(1e-4), vp_w, vp_h],
             counts_flags: [total_draw_descs, max_indirect_draws, self.cull_flags, 0],
+        }
+    }
+
+    /// Pack the per-frame uniform block for `cs_hierarchy_cull_clusters`.
+    ///
+    /// `proj_scale` is derived with the same formula as [`Self::to_uniforms`] so the GPU
+    /// hierarchy kernel and the CPU oracle compare the identical screen-space error metric.
+    #[must_use]
+    pub fn to_hierarchy_uniforms(
+        &self,
+        lod_count: u32,
+        max_selected_draws: u32,
+    ) -> GpuHierarchyCullUniforms {
+        let vp_w = self.viewport_width.max(1) as f32;
+        let vp_h = self.viewport_height.max(1) as f32;
+        let proj_m11 = self.projection.y_axis.y.abs().max(1e-4);
+        let proj_scale = 0.5 * vp_h * proj_m11;
+        GpuHierarchyCullUniforms {
+            view_proj: self.view_proj.to_cols_array_2d(),
+            camera_pos_near: [
+                self.camera_pos.x,
+                self.camera_pos.y,
+                self.camera_pos.z,
+                self.near_plane.max(1e-4),
+            ],
+            proj_viewport_err: [proj_scale, self.pixel_error_threshold.max(1e-4), vp_w, vp_h],
+            counts_flags: [self.cull_flags, lod_count, max_selected_draws, 0],
         }
     }
 }
@@ -4179,6 +4716,791 @@ impl NaniteClusterCullerGpu {
     }
 }
 
+// ============================================================================
+// 4c. GPU top-down hierarchical cluster-DAG culler (first GPU traversal kernel)
+// ============================================================================
+
+/// Cull flags supported by `cs_hierarchy_cull_clusters`.
+///
+/// Hi-Z occlusion remains a flat-cull-only feature; the hierarchy kernel deliberately rejects
+/// `CULL_FLAG_HIZ_OCCLUSION` instead of silently ignoring it.
+pub const HIERARCHY_CULL_SUPPORTED_FLAGS: u32 =
+    CULL_FLAG_FRUSTUM | CULL_FLAG_BACKFACE | CULL_FLAG_LOD | CULL_FLAG_ZERO_FIRST_INSTANCE;
+
+/// `state_counters[0]`: number of selected `(instance, cluster)` pairs written.
+pub const HIERARCHY_STATE_SELECTED_WORD: usize = 0;
+/// `state_counters[1]`: number of output/frontier writes dropped because a capacity was exceeded.
+pub const HIERARCHY_STATE_OVERFLOW_WORD: usize = 1;
+/// First per-LOD frontier-length word (`state_counters[2 + lod]`).
+pub const HIERARCHY_STATE_FRONTIER_BASE: usize = 2;
+/// Number of `u32` words per LOD level statistics block.
+pub const HIERARCHY_LEVEL_STAT_WORDS: usize = 8;
+/// Offsets inside one per-level statistics block.
+pub const HIERARCHY_STAT_VISITED: usize = 0;
+/// Per-level `frustum_culled` offset.
+pub const HIERARCHY_STAT_FRUSTUM_CULLED: usize = 1;
+/// Per-level `backface_culled` offset.
+pub const HIERARCHY_STAT_BACKFACE_CULLED: usize = 2;
+/// Per-level `selected` offset.
+pub const HIERARCHY_STAT_SELECTED: usize = 3;
+/// Per-level `descended` offset.
+pub const HIERARCHY_STAT_DESCENDED: usize = 4;
+/// Per-level `children_enqueued` offset.
+pub const HIERARCHY_STAT_CHILDREN_ENQUEUED: usize = 5;
+/// Per-level `dead_end` offset (inactive leaves; must be 0 for a complete DAG).
+pub const HIERARCHY_STAT_DEAD_END: usize = 6;
+
+/// Number of `u32` words in the hierarchy cull state buffer for `lod_count` LOD levels.
+#[must_use]
+pub const fn hierarchy_cull_state_words(lod_count: u32) -> usize {
+    HIERARCHY_STATE_FRONTIER_BASE
+        + lod_count as usize
+        + lod_count as usize * HIERARCHY_LEVEL_STAT_WORDS
+}
+
+/// Word offset of the per-level statistics block (8 words) for `level`.
+#[must_use]
+pub const fn hierarchy_cull_level_stats_word(lod_count: u32, level: u32) -> usize {
+    HIERARCHY_STATE_FRONTIER_BASE
+        + lod_count as usize
+        + level as usize * HIERARCHY_LEVEL_STAT_WORDS
+}
+
+/// One compute dispatch of the level-synchronous hierarchy traversal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HierarchyCullDispatch {
+    /// Cluster LOD level processed by this pass (descending order).
+    pub lod_level: u32,
+    /// Compute workgroups dispatched (`ceil(frontier_capacity / 64)`).
+    pub workgroups: u32,
+    /// Static per-level frontier capacity in `(instance, cluster)` work items.
+    pub frontier_capacity: u32,
+}
+
+/// Bytes allocated by [`NaniteClusterHierarchyCullerGpu`] (excluding the flat culler).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HierarchyCullBufferUsage {
+    /// 64-byte [`GpuClusterBounds`] nodes.
+    pub clusters_bytes: u64,
+    /// 96-byte [`GpuClusterInstance`] placements.
+    pub instances_bytes: u64,
+    /// 16-byte [`GpuClusterDagNode`] topology entries.
+    pub dag_nodes_bytes: u64,
+    /// `u32` child-index adjacency list.
+    pub child_indices_bytes: u64,
+    /// Shared `(instance, cluster)` frontier work-item store for all LOD levels.
+    pub frontier_bytes: u64,
+    /// 32-byte [`GpuVisibleClusterDraw`] output records.
+    pub visible_draws_bytes: u64,
+    /// 20-byte [`GpuDrawIndexedIndirectArgs`] output records.
+    pub indirect_draws_bytes: u64,
+    /// Atomics state: selected/overflow, frontier lengths and per-level statistics.
+    pub state_bytes: u64,
+    /// Per-frame 112-byte uniform block.
+    pub frame_uniform_bytes: u64,
+    /// All per-level 32-byte pass uniform blocks.
+    pub pass_uniforms_bytes: u64,
+}
+
+impl HierarchyCullBufferUsage {
+    /// Total bytes across every buffer owned by the hierarchy culler.
+    #[must_use]
+    pub const fn total_bytes(&self) -> u64 {
+        self.clusters_bytes
+            + self.instances_bytes
+            + self.dag_nodes_bytes
+            + self.child_indices_bytes
+            + self.frontier_bytes
+            + self.visible_draws_bytes
+            + self.indirect_draws_bytes
+            + self.state_bytes
+            + self.frame_uniform_bytes
+            + self.pass_uniforms_bytes
+    }
+}
+
+/// Complete GPU readback of one hierarchical traversal dispatch.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GpuHierarchyCullReadback {
+    /// Per-level atomic telemetry (index = LOD level).
+    pub level_stats: Vec<GpuHierarchyCullLevelStats>,
+    /// Selected active cut nodes (compacted order; atomic race order is not portable).
+    pub selected: Vec<GpuVisibleClusterDraw>,
+    /// Matching indirect draw arguments in the same slot order as `selected`.
+    pub draws: Vec<GpuDrawIndexedIndirectArgs>,
+    /// GPU-selected count (`state_counters[0]`).
+    pub selected_count: u32,
+    /// GPU overflow count (`state_counters[1]`; must be 0 for a valid cut).
+    pub overflow: u32,
+    /// Frontier length per LOD level after the traversal (index = LOD level).
+    pub frontier_len: Vec<u32>,
+}
+
+impl GpuHierarchyCullReadback {
+    /// Deterministic ascending `(instance, cluster)` selection keys (order-independent hash input).
+    #[must_use]
+    pub fn sorted_selection_keys(&self) -> Vec<(u32, u32)> {
+        let mut v: Vec<(u32, u32)> = self
+            .selected
+            .iter()
+            .map(|d| (d.instance_index, d.cluster_index))
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Selected cluster indices per LOD level derived from the emitted draw records.
+    #[must_use]
+    pub fn selected_by_lod(&self) -> Vec<u32> {
+        let mut v = vec![0u32; self.level_stats.len()];
+        for d in &self.selected {
+            if let Some(slot) = v.get_mut(d.lod_level as usize) {
+                *slot += 1;
+            }
+        }
+        v
+    }
+
+    /// Total nodes visited across all LOD levels.
+    #[must_use]
+    pub fn nodes_visited(&self) -> u64 {
+        self.level_stats.iter().map(|s| s.visited as u64).sum()
+    }
+
+    /// Total triangles of the selected cut.
+    #[must_use]
+    pub fn selected_triangles(&self) -> u64 {
+        self.selected.iter().map(|d| d.index_count as u64 / 3).sum()
+    }
+}
+
+/// Standalone hardware GPU culler that performs the top-down cluster-DAG traversal in compute.
+///
+/// Unlike [`NaniteClusterCullerGpu`] (which tests every `(instance, cluster)` pair), this culler
+/// starts from the hierarchy roots and descends level by level:
+///
+/// 1. Host uploads **topology only**: [`ClusterDagGpuTopology`] (`parent`, child adjacency,
+///    roots), the existing [`GpuClusterBounds`] errors/spheres and [`GpuClusterInstance`]
+///    transforms. No selected ids are ever computed on the CPU for the GPU cut.
+/// 2. `lod_count` compute dispatches, one per LOD level from the top down (level-synchronous
+///    frontier). Each dispatch reads the frontier produced by the previous one, evaluates the
+///    frustum/error/backface predicates, appends visible draws or descends children via atomics.
+/// 3. The output buffers have the same ABI as [`NaniteClusterCullerGpu`]
+///    ([`GpuVisibleClusterDraw`] + [`GpuDrawIndexedIndirectArgs`]); read back with
+///    [`Self::readback`] (one state copy + one output copy).
+///
+/// Current limits: single `ClusteredMesh` per culler (instances address it via
+/// `mesh_info[0] == 0`); no Hi-Z occlusion; dispatch grid per level is sized from the static
+/// per-level node capacity (a frontier that prunes early still dispatches those workgroups and
+/// early-outs — a GPU-driven indirect dispatch is the next step). Each `encode_cull` must be
+/// submitted before the next call on the same culler (the uniform/state buffers are reused), the
+/// same serialization rule as the flat culler.
+#[derive(Debug)]
+#[allow(dead_code)] // input/topology buffers stay resident; bind groups reference them
+pub struct NaniteClusterHierarchyCullerGpu {
+    pipeline: wgpu::ComputePipeline,
+    frame_uniform_buffer: wgpu::Buffer,
+    clusters_buffer: wgpu::Buffer,
+    instances_buffer: wgpu::Buffer,
+    dag_nodes_buffer: wgpu::Buffer,
+    child_indices_buffer: wgpu::Buffer,
+    frontier_buffer: wgpu::Buffer,
+    visible_draws_buffer: wgpu::Buffer,
+    indirect_buffer: wgpu::Buffer,
+    state_buffer: wgpu::Buffer,
+    pass_uniform_buffers: Vec<wgpu::Buffer>,
+    lod_bind_groups: Vec<wgpu::BindGroup>,
+    state_template: Vec<u32>,
+    lod_count: u32,
+    instance_count: u32,
+    node_count: u32,
+    max_selected_draws: u32,
+    frontier_capacities: Vec<u32>,
+    frontier_offsets: Vec<u32>,
+    total_frontier_capacity: u32,
+    root_count: u32,
+    child_index_count: u32,
+}
+
+impl NaniteClusterHierarchyCullerGpu {
+    /// Build the GPU hierarchical culler for one validated [`ClusteredMesh`] and its placements.
+    ///
+    /// The DAG is validated (`validate_cluster_dag`) before any GPU buffer is created. Every
+    /// instance must address this mesh (`mesh_info[0] == 0`, `mesh_info[1] >= clusters.len()`),
+    /// exactly like [`hierarchical_cull_clusters_top_down`].
+    pub fn new(
+        device: &wgpu::Device,
+        mesh: &ClusteredMesh,
+        instances: &[GpuClusterInstance],
+    ) -> Result<Self, NaniteClusterError> {
+        let topology = ClusterDagGpuTopology::from_mesh(mesh)?;
+        let n = mesh.clusters.len();
+        if n == 0 {
+            return Err(NaniteClusterError::InvalidInput(
+                "GPU hierarchical culler needs a non-empty DAG".into(),
+            ));
+        }
+        if mesh.gpu_clusters.len() != n {
+            return Err(NaniteClusterError::InvalidInput(format!(
+                "mesh.gpu_clusters len {} != mesh.clusters len {n}",
+                mesh.gpu_clusters.len()
+            )));
+        }
+        for (i, inst) in instances.iter().enumerate() {
+            if inst.mesh_info[0] != 0 || (inst.mesh_info[1] as usize) < n {
+                return Err(NaniteClusterError::InvalidInput(format!(
+                    "instance {i} mesh_info {:?} does not address the single traversal mesh ({n} clusters)",
+                    inst.mesh_info
+                )));
+            }
+        }
+
+        let lod_count = mesh.lod_count.max(1);
+        let instance_count = instances.len() as u32;
+        let node_count = n as u32;
+        let max_selected_draws = (n as u64 * u64::from(instance_count))
+            .clamp(1, u64::from(u32::MAX)) as u32;
+
+        // Per-level static frontier capacity: at most every node of that level once per instance.
+        let mut frontier_capacities = vec![0u32; lod_count as usize];
+        let mut frontier_offsets = vec![0u32; lod_count as usize];
+        let mut total_frontier_capacity = 0u32;
+        for lod in 0..lod_count {
+            let nodes = topology
+                .nodes_by_lod
+                .get(lod as usize)
+                .copied()
+                .unwrap_or(0);
+            let cap = nodes.saturating_mul(instance_count);
+            frontier_offsets[lod as usize] = total_frontier_capacity;
+            frontier_capacities[lod as usize] = cap;
+            total_frontier_capacity = total_frontier_capacity.saturating_add(cap);
+        }
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("nanite_hierarchy_cull_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(NANITE_CLUSTER_HIERARCHY_CULL_WGSL.into()),
+        });
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nanite_hierarchy_cull_bgl"),
+            entries: &[
+                bgl_uniform(0),
+                bgl_storage(1, true),
+                bgl_storage(2, true),
+                bgl_storage(3, true),
+                bgl_storage(4, true),
+                bgl_storage(5, false),
+                bgl_storage(6, false),
+                bgl_storage(7, false),
+                bgl_storage(8, false),
+                bgl_uniform(9),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nanite_hierarchy_cull_pl"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_hierarchy_cull_clusters"),
+            layout: Some(&pipeline_layout),
+            module: &shader,
+            entry_point: Some("cs_hierarchy_cull_clusters"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let frame_uniform_buffer =
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("nanite_hierarchy_frame_uniforms"),
+                contents: bytemuck::bytes_of(&GpuHierarchyCullUniforms::default()),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+        let clusters_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_hierarchy_clusters"),
+            contents: bytemuck::cast_slice(&mesh.gpu_clusters),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let dummy_instance = [GpuClusterInstance::default()];
+        let instance_slice: &[GpuClusterInstance] = if instances.is_empty() {
+            &dummy_instance
+        } else {
+            instances
+        };
+        let instances_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_hierarchy_instances"),
+            contents: bytemuck::cast_slice(instance_slice),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let dag_nodes_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_hierarchy_dag_nodes"),
+            contents: bytemuck::cast_slice(&topology.nodes),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let dummy_child = [0u32];
+        let child_slice: &[u32] = if topology.child_indices.is_empty() {
+            &dummy_child
+        } else {
+            &topology.child_indices
+        };
+        let child_indices_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_hierarchy_child_indices"),
+            contents: bytemuck::cast_slice(child_slice),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+
+        // Shared frontier work-item store across all LOD levels. Contents are deterministic
+        // topology: the top-level frontier is seeded with every (instance, root) pair.
+        let frontier_items = total_frontier_capacity.max(1) as usize;
+        let mut frontier_seed = vec![GpuClusterDagWorkItem::default(); frontier_items];
+        let top = lod_count - 1;
+        let mut seed_count = 0u32;
+        if instance_count > 0 {
+            let top_offset = frontier_offsets[top as usize] as usize;
+            let top_capacity = frontier_capacities[top as usize] as usize;
+            for inst_index in 0..instance_count {
+                for &root in &topology.roots {
+                    if (seed_count as usize) < top_capacity {
+                        frontier_seed[top_offset + seed_count as usize] = GpuClusterDagWorkItem {
+                            instance_index: inst_index,
+                            cluster_index: root,
+                        };
+                        seed_count += 1;
+                    }
+                }
+            }
+        }
+        let frontier_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_hierarchy_frontier_items"),
+            contents: bytemuck::cast_slice(&frontier_seed),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+        });
+
+        let visible_draws_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_hierarchy_visible_draws"),
+            size: u64::from(max_selected_draws)
+                * size_of::<GpuVisibleClusterDraw>() as u64,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let indirect_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_hierarchy_indirect_draws"),
+            size: u64::from(max_selected_draws)
+                * size_of::<GpuDrawIndexedIndirectArgs>() as u64,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::INDIRECT,
+            mapped_at_creation: false,
+        });
+
+        let mut state_template = vec![0u32; hierarchy_cull_state_words(lod_count)];
+        state_template[HIERARCHY_STATE_FRONTIER_BASE + top as usize] = seed_count;
+        let state_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_hierarchy_state"),
+            contents: bytemuck::cast_slice(&state_template),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+        });
+
+        let mut pass_uniform_buffers = Vec::with_capacity(lod_count as usize);
+        let mut lod_bind_groups = Vec::with_capacity(lod_count as usize);
+        for lod in 0..lod_count {
+            let pass = GpuHierarchyPassUniforms {
+                lod_level: lod,
+                frontier_capacity: frontier_capacities[lod as usize],
+                next_frontier_capacity: if lod > 0 {
+                    frontier_capacities[lod as usize - 1]
+                } else {
+                    0
+                },
+                frontier_in_offset: frontier_offsets[lod as usize],
+                frontier_out_offset: if lod > 0 {
+                    frontier_offsets[lod as usize - 1]
+                } else {
+                    0
+                },
+                reserved: [0; 3],
+            };
+            let pass_uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("nanite_hierarchy_pass_uniforms"),
+                contents: bytemuck::bytes_of(&pass),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("nanite_hierarchy_cull_bg"),
+                layout: &bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: frame_uniform_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: clusters_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: instances_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: dag_nodes_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: child_indices_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: frontier_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: visible_draws_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: indirect_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: state_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 9,
+                        resource: pass_uniform_buffer.as_entire_binding(),
+                    },
+                ],
+            });
+            pass_uniform_buffers.push(pass_uniform_buffer);
+            lod_bind_groups.push(bind_group);
+        }
+
+        Ok(Self {
+            pipeline,
+            frame_uniform_buffer,
+            clusters_buffer,
+            instances_buffer,
+            dag_nodes_buffer,
+            child_indices_buffer,
+            frontier_buffer,
+            visible_draws_buffer,
+            indirect_buffer,
+            state_buffer,
+            pass_uniform_buffers,
+            lod_bind_groups,
+            state_template,
+            lod_count,
+            instance_count,
+            node_count,
+            max_selected_draws,
+            frontier_capacities,
+            frontier_offsets,
+            total_frontier_capacity,
+            root_count: topology.roots.len() as u32,
+            child_index_count: topology.child_indices.len() as u32,
+        })
+    }
+
+    /// Encode the per-level hierarchy cull: one compute dispatch per LOD level (top down).
+    ///
+    /// The per-frame uniform block and the state template are written through `queue`; the
+    /// encoder's compute passes are ordered so each level's frontier atomics are visible to the
+    /// next level's dispatch. Returns an error for unsupported cull flags (Hi-Z).
+    pub fn encode_cull(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        params: &NaniteCullParams,
+    ) -> Result<(), NaniteClusterError> {
+        let unsupported = params.cull_flags & !HIERARCHY_CULL_SUPPORTED_FLAGS;
+        if unsupported != 0 {
+            return Err(NaniteClusterError::InvalidInput(format!(
+                "GPU hierarchical cull does not support cull flag bits {unsupported:#x} \
+                 (Hi-Z occlusion is only implemented by the flat culler)"
+            )));
+        }
+        let frame = params.to_hierarchy_uniforms(self.lod_count, self.max_selected_draws);
+        queue.write_buffer(&self.frame_uniform_buffer, 0, bytemuck::bytes_of(&frame));
+        queue.write_buffer(
+            &self.state_buffer,
+            0,
+            bytemuck::cast_slice(&self.state_template),
+        );
+
+        for lod in (0..self.lod_count).rev() {
+            let workgroups = self.frontier_capacities[lod as usize]
+                .div_ceil(NANITE_CULL_WORKGROUP_SIZE);
+            if workgroups == 0 {
+                continue;
+            }
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("nanite_hierarchy_cull_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.lod_bind_groups[lod as usize], &[]);
+            pass.dispatch_workgroups(workgroups, 1, 1);
+        }
+        Ok(())
+    }
+
+    /// Read back the traversal state, per-level telemetry, selected draws and indirect args.
+    ///
+    /// Performs one copy+map for the state block and (when non-empty) one copy+map for both
+    /// output buffers. Output record order is GPU atomic race order, so compare/canonicalise by
+    /// [`GpuHierarchyCullReadback::sorted_selection_keys`], never by raw slot order.
+    pub fn readback(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<GpuHierarchyCullReadback, NaniteClusterError> {
+        let state_bytes = self.state_template.len() * size_of::<u32>();
+        let state_staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_hierarchy_state_readback"),
+            size: state_bytes as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("nanite_hierarchy_state_readback_copy"),
+        });
+        enc.copy_buffer_to_buffer(
+            &self.state_buffer,
+            0,
+            &state_staging,
+            0,
+            state_bytes as u64,
+        );
+        queue.submit(Some(enc.finish()));
+        let raw = read_mapped_bytes(device, &state_staging, state_bytes)?;
+        let words: Vec<u32> = bytemuck::cast_slice(&raw).to_vec();
+        let selected_count = words[HIERARCHY_STATE_SELECTED_WORD];
+        let overflow = words[HIERARCHY_STATE_OVERFLOW_WORD];
+        let lod_count = self.lod_count as usize;
+        let frontier_len = words
+            [HIERARCHY_STATE_FRONTIER_BASE..HIERARCHY_STATE_FRONTIER_BASE + lod_count]
+            .to_vec();
+        let mut level_stats = Vec::with_capacity(lod_count);
+        for level in 0..lod_count {
+            let base = hierarchy_cull_level_stats_word(self.lod_count, level as u32);
+            level_stats.push(GpuHierarchyCullLevelStats {
+                visited: words[base + HIERARCHY_STAT_VISITED],
+                frustum_culled: words[base + HIERARCHY_STAT_FRUSTUM_CULLED],
+                backface_culled: words[base + HIERARCHY_STAT_BACKFACE_CULLED],
+                selected: words[base + HIERARCHY_STAT_SELECTED],
+                descended: words[base + HIERARCHY_STAT_DESCENDED],
+                children_enqueued: words[base + HIERARCHY_STAT_CHILDREN_ENQUEUED],
+                dead_end: words[base + HIERARCHY_STAT_DEAD_END],
+                reserved: 0,
+            });
+        }
+
+        let count = (selected_count as usize).min(self.max_selected_draws as usize);
+        let mut selected = Vec::new();
+        let mut draws = Vec::new();
+        if count > 0 {
+            let vis_bytes = count * size_of::<GpuVisibleClusterDraw>();
+            let ind_bytes = count * size_of::<GpuDrawIndexedIndirectArgs>();
+            let vis_staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("nanite_hierarchy_visible_readback"),
+                size: vis_bytes as u64,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let ind_staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("nanite_hierarchy_indirect_readback"),
+                size: ind_bytes as u64,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("nanite_hierarchy_output_readback_copy"),
+            });
+            enc.copy_buffer_to_buffer(
+                &self.visible_draws_buffer,
+                0,
+                &vis_staging,
+                0,
+                vis_bytes as u64,
+            );
+            enc.copy_buffer_to_buffer(
+                &self.indirect_buffer,
+                0,
+                &ind_staging,
+                0,
+                ind_bytes as u64,
+            );
+            queue.submit(Some(enc.finish()));
+            let vis_raw = read_mapped_bytes(device, &vis_staging, vis_bytes)?;
+            let ind_raw = read_mapped_bytes(device, &ind_staging, ind_bytes)?;
+            selected = bytemuck::cast_slice(&vis_raw).to_vec();
+            draws = bytemuck::cast_slice(&ind_raw).to_vec();
+        }
+        Ok(GpuHierarchyCullReadback {
+            level_stats,
+            selected,
+            draws,
+            selected_count,
+            overflow,
+            frontier_len,
+        })
+    }
+
+    /// LOD levels (== compute dispatches per cull, top-down).
+    #[inline]
+    #[must_use]
+    pub const fn lod_count(&self) -> u32 {
+        self.lod_count
+    }
+
+    /// DAG nodes (clusters across all LOD levels).
+    #[inline]
+    #[must_use]
+    pub const fn node_count(&self) -> u32 {
+        self.node_count
+    }
+
+    /// Instances the culler was built for.
+    #[inline]
+    #[must_use]
+    pub const fn instance_count(&self) -> u32 {
+        self.instance_count
+    }
+
+    /// Maximum selectable `(instance, cluster)` pairs (`output slot capacity`).
+    #[inline]
+    #[must_use]
+    pub const fn max_selected_draws(&self) -> u32 {
+        self.max_selected_draws
+    }
+
+    /// Top-level root count seeded into the top frontier.
+    #[inline]
+    #[must_use]
+    pub const fn root_count(&self) -> u32 {
+        self.root_count
+    }
+
+    /// Total number of child-index edges in the GPU topology.
+    #[inline]
+    #[must_use]
+    pub const fn child_index_count(&self) -> u32 {
+        self.child_index_count
+    }
+
+    /// Static per-LOD frontier capacities (index = LOD level).
+    #[inline]
+    #[must_use]
+    pub fn frontier_capacities(&self) -> &[u32] {
+        &self.frontier_capacities
+    }
+
+    /// Static per-LOD starting word offsets into the shared frontier buffer.
+    #[inline]
+    #[must_use]
+    pub fn frontier_offsets(&self) -> &[u32] {
+        &self.frontier_offsets
+    }
+
+    /// Total frontier capacity (`sum of per-level capacities`).
+    #[inline]
+    #[must_use]
+    pub const fn total_frontier_capacity(&self) -> u32 {
+        self.total_frontier_capacity
+    }
+
+    /// Dispatch schedule in submission order (top LOD first).
+    #[must_use]
+    pub fn dispatch_schedule(&self) -> Vec<HierarchyCullDispatch> {
+        (0..self.lod_count)
+            .rev()
+            .map(|lod| HierarchyCullDispatch {
+                lod_level: lod,
+                workgroups: self.frontier_capacities[lod as usize]
+                    .div_ceil(NANITE_CULL_WORKGROUP_SIZE),
+                frontier_capacity: self.frontier_capacities[lod as usize],
+            })
+            .collect()
+    }
+
+    /// Number of compute dispatches encoded per cull (levels whose capacity is non-zero).
+    #[must_use]
+    pub fn dispatch_count(&self) -> u32 {
+        self.frontier_capacities
+            .iter()
+            .filter(|c| **c > 0)
+            .count() as u32
+    }
+
+    /// Total workgroups dispatched per cull across all levels.
+    #[must_use]
+    pub fn total_workgroups_per_cull(&self) -> u32 {
+        self.frontier_capacities
+            .iter()
+            .map(|c| c.div_ceil(NANITE_CULL_WORKGROUP_SIZE))
+            .sum()
+    }
+
+    /// Exact byte usage of every resident buffer owned by this culler.
+    #[must_use]
+    pub fn buffer_usage(&self) -> HierarchyCullBufferUsage {
+        let n = self.node_count as u64;
+        let inst = self.instance_count.max(1) as u64;
+        let edges = self.child_index_count.max(1) as u64;
+        let frontier = self.total_frontier_capacity.max(1) as u64;
+        HierarchyCullBufferUsage {
+            clusters_bytes: n * size_of::<GpuClusterBounds>() as u64,
+            instances_bytes: inst * size_of::<GpuClusterInstance>() as u64,
+            dag_nodes_bytes: n * size_of::<GpuClusterDagNode>() as u64,
+            child_indices_bytes: edges * size_of::<u32>() as u64,
+            frontier_bytes: frontier * size_of::<GpuClusterDagWorkItem>() as u64,
+            visible_draws_bytes: u64::from(self.max_selected_draws)
+                * size_of::<GpuVisibleClusterDraw>() as u64,
+            indirect_draws_bytes: u64::from(self.max_selected_draws)
+                * size_of::<GpuDrawIndexedIndirectArgs>() as u64,
+            state_bytes: self.state_template.len() as u64 * size_of::<u32>() as u64,
+            frame_uniform_bytes: size_of::<GpuHierarchyCullUniforms>() as u64,
+            pass_uniforms_bytes: u64::from(self.lod_count)
+                * size_of::<GpuHierarchyPassUniforms>() as u64,
+        }
+    }
+
+    /// Output buffer of [`GpuVisibleClusterDraw`] records (32 B each, `max_selected_draws` slots).
+    #[inline]
+    #[must_use]
+    pub fn visible_draws_buffer(&self) -> &wgpu::Buffer {
+        &self.visible_draws_buffer
+    }
+
+    /// Output buffer of [`GpuDrawIndexedIndirectArgs`] records (20 B each, parallel to visible).
+    #[inline]
+    #[must_use]
+    pub fn indirect_buffer(&self) -> &wgpu::Buffer {
+        &self.indirect_buffer
+    }
+
+    /// State/telemetry buffer (`selected, overflow, frontier lengths, per-level statistics`).
+    #[inline]
+    #[must_use]
+    pub fn state_buffer(&self) -> &wgpu::Buffer {
+        &self.state_buffer
+    }
+
+    /// Number of resident buffers (clusters, instances, DAG nodes, children, frontier, visible,
+    /// indirect, state, frame uniform, plus one pass-uniform buffer per LOD level).
+    #[must_use]
+    pub fn buffer_count(&self) -> u32 {
+        9 + self.lod_count
+    }
+}
+
 fn bgl_uniform(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
@@ -4668,6 +5990,426 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn fnv1a64_words(words: &[u32]) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for word in words {
+            for byte in word.to_le_bytes() {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        hash
+    }
+
+    fn selection_hash(keys: &[(u32, u32)]) -> u64 {
+        let mut words = Vec::with_capacity(keys.len() * 2);
+        for &(instance, cluster) in keys {
+            words.push(instance);
+            words.push(cluster);
+        }
+        fnv1a64_words(&words)
+    }
+
+    fn sorted_cpu_keys(cut: &HierarchicalClusterCut) -> Vec<(u32, u32)> {
+        let mut keys: Vec<(u32, u32)> = cut
+            .selected
+            .iter()
+            .map(|v| (v.instance_index, v.cluster_index))
+            .collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    /// Build a 16:9 camera looking from `eye` at `target` for the sweep test.
+    fn sweep_params(eye: Vec3, target: Vec3, near: f32, far: f32, fov: f32, err: f32, flags: u32) -> NaniteCullParams {
+        let view = look_at_rh_view(eye, target, Vec3::Y);
+        let proj = perspective_rh_01(fov, 16.0 / 9.0, near, far);
+        let mut params = NaniteCullParams::new(proj * view, proj, eye, near, 1280, 720);
+        params.pixel_error_threshold = err;
+        params.cull_flags = flags;
+        params
+    }
+
+    #[test]
+    fn hierarchy_gpu_topology_matches_cpu_parent_child_links() {
+        let (pos, nrm, uv, idx) = make_rock_mesh_20k(5.0);
+        let mesh = ClusterDagBuilder::build(&pos, &nrm, &uv, &idx);
+        let topology = ClusterDagGpuTopology::from_mesh(&mesh).expect("DAG topology");
+        let n = mesh.clusters.len();
+        assert_eq!(topology.nodes.len(), n);
+        assert_eq!(topology.nodes_by_lod, mesh.lod_cluster_counts);
+        assert_eq!(
+            topology.roots.len() as u32,
+            mesh.cluster_dag_stats().root_count
+        );
+        assert_eq!(topology.child_index_count() as usize, topology.child_indices.len());
+        let mut seen_as_child = vec![0u32; n];
+        for (i, node) in topology.nodes.iter().enumerate() {
+            match mesh.clusters[i].parent_cluster {
+                Some(parent) => {
+                    assert_eq!(node.parent, parent);
+                    assert!(!node.is_root());
+                    assert_ne!(node.flags & GpuClusterDagNode::FLAG_ROOT, 0, "not root");
+                }
+                None => {
+                    assert_eq!(node.parent, u32::MAX);
+                    assert!(node.is_root());
+                    assert!(topology.roots.contains(&(i as u32)));
+                }
+            }
+            let start = node.first_child as usize;
+            let end = start + node.child_count as usize;
+            let kids = &topology.child_indices[start..end];
+            assert!(kids.windows(2).all(|w| w[0] < w[1]), "children sorted");
+            for &kid in kids {
+                assert_eq!(mesh.clusters[kid as usize].parent_cluster, Some(i as u32));
+                assert_eq!(mesh.clusters[kid as usize].lod_level + 1, mesh.clusters[i].lod_level);
+                seen_as_child[kid as usize] += 1;
+            }
+        }
+        for (i, c) in mesh.clusters.iter().enumerate() {
+            assert_eq!(
+                seen_as_child[i],
+                u32::from(c.parent_cluster.is_some()),
+                "cluster {i} must be a child of exactly one parent"
+            );
+        }
+        assert_eq!(topology.max_lod_level, mesh.lod_count - 1);
+        assert_eq!(
+            topology.max_children_per_parent,
+            mesh.cluster_dag_stats().max_children_per_parent
+        );
+    }
+
+    #[test]
+    fn hierarchy_gpu_traversal_matches_cpu_oracle_across_a_camera_sweep() {
+        let Some((device, queue)) = request_hardware_device(false) else {
+            assert!(
+                !cfg!(target_os = "macos"),
+                "macOS Metal adapter must be available"
+            );
+            return;
+        };
+        let (pos, nrm, uv, idx) = make_rock_mesh_20k(5.0);
+        let mesh = ClusterDagBuilder::build(&pos, &nrm, &uv, &idx);
+        let dag_stats = mesh.validate_cluster_dag().expect("complete DAG");
+        let placements = [(0usize, Mat4::IDENTITY, [1.0; 4], 0u32)];
+        let (flat_culler, scene) =
+            NaniteClusterCullerGpu::from_clustered_meshes(&device, &[&mesh], &placements)
+                .expect("create flat culler");
+        let hier =
+            NaniteClusterHierarchyCullerGpu::new(&device, &mesh, &scene.instances).expect("hier");
+
+        assert_eq!(hier.lod_count(), mesh.lod_count);
+        assert_eq!(hier.node_count() as usize, mesh.clusters.len());
+        assert_eq!(hier.instance_count(), 1);
+        assert_eq!(hier.dispatch_count(), mesh.lod_count);
+        let schedule = hier.dispatch_schedule();
+        assert_eq!(schedule.len() as u32, mesh.lod_count);
+        assert_eq!(schedule[0].lod_level, mesh.lod_count - 1);
+        assert_eq!(schedule.last().unwrap().lod_level, 0);
+        assert_eq!(
+            schedule.iter().map(|d| d.workgroups).sum::<u32>(),
+            hier.total_workgroups_per_cull()
+        );
+        assert_eq!(
+            hier.frontier_capacities(),
+            &mesh
+                .lod_cluster_counts
+                .iter()
+                .copied()
+                .collect::<Vec<u32>>()[..]
+        );
+        assert_eq!(hier.root_count() as usize, dag_stats.root_count as usize);
+
+        let mut sweep: Vec<(f32, f32, f32, f32, u32, &str)> = Vec::new();
+        for dist in [3.0_f32, 5.0, 8.0, 12.0, 16.0, 22.0, 32.0, 50.0, 80.0, 140.0] {
+            sweep.push((dist, 60.0, 1.0, 0.0, DEFAULT_CULL_FLAGS, "baseline sweep"));
+        }
+        for err in [0.5_f32, 2.0, 4.0] {
+            sweep.push((22.0, 60.0, err, 0.0, DEFAULT_CULL_FLAGS, "error sweep"));
+        }
+        for fov in [25.0_f32, 90.0] {
+            sweep.push((22.0, fov, 1.0, 0.0, DEFAULT_CULL_FLAGS, "fov sweep"));
+        }
+        for offset in [-2.5_f32, 2.5] {
+            sweep.push((22.0, 60.0, 1.0, offset, DEFAULT_CULL_FLAGS, "off-axis sweep"));
+        }
+        for dist in [8.0_f32, 22.0] {
+            sweep.push((
+                dist,
+                60.0,
+                1.0,
+                0.0,
+                CULL_FLAG_FRUSTUM | CULL_FLAG_BACKFACE,
+                "LOD-disabled full-detail sweep",
+            ));
+        }
+        sweep.push((
+            22.0,
+            60.0,
+            1.0,
+            0.0,
+            CULL_FLAG_FRUSTUM | CULL_FLAG_LOD,
+            "no-backface sweep",
+        ));
+
+        let mut mismatches = 0usize;
+        let mut flat_mismatches = 0usize;
+        let mut pruned_views = 0usize;
+        let mut repeat_hash_mismatches = 0usize;
+        let mut saw_lod_above_zero = false;
+        for (vi, &(dist, fov, err, offset_x, flags, label)) in sweep.iter().enumerate() {
+            let eye = Vec3::new(0.0, 0.0, dist);
+            let target = Vec3::new(offset_x, 0.0, 0.0);
+            let radius = mesh.mesh_radius.max(1.0);
+            let near = (dist - radius * 1.3).max(0.1);
+            let far = dist + radius * 2.5;
+            let params = sweep_params(eye, target, near, far, fov, err, flags);
+
+            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("hier_gpu_sweep_enc"),
+            });
+            hier.encode_cull(&queue, &mut enc, &params)
+                .expect("encode hierarchy cull");
+            queue.submit(Some(enc.finish()));
+            let gpu = hier.readback(&device, &queue).expect("hierarchy readback");
+            if let Some(validation_error) = pollster::block_on(scope.pop()) {
+                panic!("wgpu validation error on view {vi}: {validation_error}");
+            }
+
+            let cpu = hierarchical_cull_clusters_top_down(&mesh, &scene.instances, &params)
+                .expect("CPU oracle");
+            let gpu_keys = gpu.sorted_selection_keys();
+            let cpu_keys = sorted_cpu_keys(&cpu);
+            if gpu_keys != cpu_keys {
+                mismatches += 1;
+                eprintln!(
+                    "view {vi} ({label}) hierarchy GPU != CPU oracle: gpu {} vs cpu {}",
+                    gpu_keys.len(),
+                    cpu_keys.len()
+                );
+            }
+            assert_eq!(gpu.overflow, 0, "view {vi} ({label}) overflow");
+            assert_eq!(gpu.selected_count as usize, gpu.selected.len());
+            assert_eq!(gpu.selected_by_lod(), cpu.selected_by_lod(), "view {vi} ({label})");
+            assert_eq!(gpu.nodes_visited(), cpu.nodes_visited, "view {vi} ({label})");
+            assert_eq!(gpu.selected_triangles(), cpu.selected_triangles, "view {vi} ({label})");
+            for (level, gs) in gpu.level_stats.iter().enumerate() {
+                let cs = &cpu.level_stats[level];
+                assert_eq!(gs.visited, cs.visited, "view {vi} ({label}) lod {level} visited");
+                assert_eq!(gs.visited, cs.frontier_nodes, "view {vi} ({label}) lod {level} frontier");
+                assert_eq!(gs.visited, gpu.frontier_len[level], "view {vi} lod {level} frontier");
+                assert_eq!(gs.frustum_culled, cs.frustum_culled, "view {vi} lod {level} frustum");
+                assert_eq!(gs.backface_culled, cs.backface_culled, "view {vi} lod {level} backface");
+                assert_eq!(gs.selected, cs.selected, "view {vi} lod {level} selected");
+                assert_eq!(gs.descended, cs.descended, "view {vi} lod {level} descended");
+                assert_eq!(
+                    gs.children_enqueued, cs.children_enqueued,
+                    "view {vi} lod {level} children_enqueued"
+                );
+                assert_eq!(gs.dead_end, 0, "view {vi} lod {level} dead ends");
+                if level > 0 && gs.selected > 0 {
+                    saw_lod_above_zero = true;
+                }
+            }
+            // Full selected draw records (not just keys) must match after canonical ordering.
+            let mut gpu_records = gpu.selected.clone();
+            gpu_records.sort_by_key(|d| (d.instance_index, d.cluster_index));
+            let mut cpu_records = cpu.selected.clone();
+            cpu_records.sort_by_key(|d| (d.instance_index, d.cluster_index));
+            assert_eq!(gpu_records, cpu_records, "view {vi} ({label}) draw records");
+            let mut gpu_draws: Vec<(u32, u32, u32, i32, u32)> = gpu
+                .draws
+                .iter()
+                .map(|d| (d.index_count, d.instance_count, d.first_index, d.base_vertex, d.first_instance))
+                .collect();
+            let mut cpu_draws: Vec<(u32, u32, u32, i32, u32)> = cpu
+                .draw_args
+                .iter()
+                .map(|d| (d.index_count, d.instance_count, d.first_index, d.base_vertex, d.first_instance))
+                .collect();
+            gpu_draws.sort_unstable();
+            cpu_draws.sort_unstable();
+            assert_eq!(gpu_draws, cpu_draws, "view {vi} ({label}) draw args");
+
+            if cpu.nodes_visited < cpu.flat_total_tested {
+                pruned_views += 1;
+            }
+
+            // Deterministic repeat: a second GPU cull + readback on the same culler must reproduce
+            // the canonical sorted-set hash.
+            let mut enc2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("hier_gpu_sweep_repeat_enc"),
+            });
+            hier.encode_cull(&queue, &mut enc2, &params)
+                .expect("encode hierarchy cull repeat");
+            queue.submit(Some(enc2.finish()));
+            let gpu2 = hier.readback(&device, &queue).expect("hierarchy readback repeat");
+            let gpu2_keys = gpu2.sorted_selection_keys();
+            if selection_hash(&gpu_keys) != selection_hash(&gpu2_keys)
+                || selection_hash(&gpu_keys) != selection_hash(&cpu_keys)
+            {
+                repeat_hash_mismatches += 1;
+            }
+
+            // Flat GPU cull (existing cs_cull_clusters) is the third selection oracle.
+            let mut enc3 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("hier_gpu_sweep_flat_enc"),
+            });
+            flat_culler.encode_cull(&queue, &mut enc3, &params);
+            queue.submit(Some(enc3.finish()));
+            let (flat_stats, _flat_draws, flat_vis) = flat_culler
+                .readback_indirect_draws(&device, &queue)
+                .expect("flat cull readback");
+            let mut flat_clusters: Vec<u32> = flat_vis.iter().map(|v| v.cluster_index).collect();
+            flat_clusters.sort_unstable();
+            let mut hier_clusters: Vec<u32> = gpu_keys.iter().map(|&(_, c)| c).collect();
+            hier_clusters.sort_unstable();
+            if flat_clusters != hier_clusters || flat_stats.visible_draws != gpu.selected_count {
+                flat_mismatches += 1;
+            }
+            println!(
+                "sweep[{vi}] {label} dist={dist} fov={fov} err={err} flags={flags:#x}: selected={} tris={} visited={}/{} gpu==cpu={} gpu==flat={} hash={:016x}",
+                gpu.selected_count,
+                gpu.selected_triangles(),
+                gpu.nodes_visited(),
+                cpu.flat_total_tested,
+                gpu_keys == cpu_keys,
+                flat_clusters == hier_clusters,
+                selection_hash(&gpu_keys)
+            );
+        }
+        assert_eq!(mismatches, 0, "GPU hierarchy selection != CPU oracle on some views");
+        assert_eq!(flat_mismatches, 0, "GPU hierarchy selection != flat GPU cull");
+        assert_eq!(repeat_hash_mismatches, 0, "canonical selection hash not deterministic");
+        assert!(pruned_views > 0, "traversal must visit fewer nodes than flat on some views");
+        assert!(saw_lod_above_zero, "sweep must select some non-LOD0 nodes");
+    }
+
+    #[test]
+    fn hierarchy_gpu_traversal_handles_multiple_instances_and_instance_flags() {
+        let Some((device, queue)) = request_hardware_device(false) else {
+            assert!(
+                !cfg!(target_os = "macos"),
+                "macOS Metal adapter must be available"
+            );
+            return;
+        };
+        let (pos, nrm, uv, idx) = make_rock_mesh_20k(5.0);
+        let mesh = ClusterDagBuilder::build(&pos, &nrm, &uv, &idx);
+        let placements = [
+            (
+                0usize,
+                Mat4::from_translation(Vec3::new(0.0, 0.0, -22.0)),
+                [1.0; 4],
+                0u32,
+            ),
+            (
+                0usize,
+                Mat4::from_translation(Vec3::new(11.0, 0.0, -27.0))
+                    * Mat4::from_scale(Vec3::splat(1.5)),
+                [1.0; 4],
+                INSTANCE_FLAG_DISABLE_BACKFACE,
+            ),
+            (
+                0usize,
+                Mat4::from_translation(Vec3::new(-9.0, 2.0, -18.0)),
+                [1.0; 4],
+                INSTANCE_FLAG_FORCE_LOD0,
+            ),
+        ];
+        let scene = pack_combined_cluster_scene(&[&mesh], &placements);
+        assert_eq!(scene.instances.len(), 3);
+        let hier = NaniteClusterHierarchyCullerGpu::new(&device, &mesh, &scene.instances)
+            .expect("multi-instance hierarchy culler");
+        assert_eq!(hier.instance_count(), 3);
+        assert_eq!(
+            hier.frontier_capacities(),
+            &mesh
+                .lod_cluster_counts
+                .iter()
+                .map(|n| n * 3)
+                .collect::<Vec<u32>>()[..]
+        );
+        assert_eq!(
+            hier.total_frontier_capacity(),
+            mesh.total_clusters() as u32 * 3
+        );
+
+        let target = Vec3::new(0.0, 0.0, -25.0);
+        let mut checked = 0usize;
+        for (dist, fov, err, flags) in [
+            (22.0_f32, 60.0_f32, 1.0_f32, DEFAULT_CULL_FLAGS),
+            (16.0, 60.0, 1.0, DEFAULT_CULL_FLAGS),
+            (34.0, 60.0, 2.0, DEFAULT_CULL_FLAGS),
+            (22.0, 90.0, 4.0, DEFAULT_CULL_FLAGS),
+            (22.0, 60.0, 1.0, CULL_FLAG_FRUSTUM | CULL_FLAG_BACKFACE),
+        ] {
+            let view_eye = Vec3::new(0.0, 0.0, dist);
+            let near = 0.2f32;
+            let far = 500.0f32;
+            let params = sweep_params(view_eye, target, near, far, fov, err, flags);
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("hier_multi_instance_enc"),
+            });
+            hier.encode_cull(&queue, &mut enc, &params)
+                .expect("encode multi-instance hierarchy cull");
+            queue.submit(Some(enc.finish()));
+            let gpu = hier.readback(&device, &queue).expect("multi-instance readback");
+            let cpu = hierarchical_cull_clusters_top_down(&mesh, &scene.instances, &params)
+                .expect("multi-instance CPU oracle");
+            assert_eq!(gpu.overflow, 0);
+            assert_eq!(gpu.sorted_selection_keys(), sorted_cpu_keys(&cpu));
+            assert_eq!(gpu.selected_count, cpu.selected_clusters);
+            assert_eq!(gpu.selected_triangles(), cpu.selected_triangles);
+            for (level, gs) in gpu.level_stats.iter().enumerate() {
+                let cs = &cpu.level_stats[level];
+                assert_eq!(gs.visited, cs.visited);
+                assert_eq!(gs.selected, cs.selected);
+                assert_eq!(gs.frustum_culled, cs.frustum_culled);
+                assert_eq!(gs.backface_culled, cs.backface_culled);
+                assert_eq!(gs.dead_end, 0);
+            }
+            // Force-LOD0 instance must never select a cluster above LOD0.
+            assert!(gpu
+                .selected
+                .iter()
+                .filter(|d| d.instance_index == 2)
+                .all(|d| d.lod_level == 0));
+            checked += 1;
+            println!(
+                "multi-instance view {checked}: selected={} spread={:?}",
+                gpu.selected_count,
+                gpu.selected_by_lod()
+            );
+        }
+        assert_eq!(checked, 5);
+
+        // Hi-Z is a flat-cull-only feature and must be rejected rather than silently ignored.
+        let params = {
+            let mut p = sweep_params(
+                Vec3::new(0.0, 0.0, 22.0),
+                target,
+                0.2,
+                500.0,
+                60.0,
+                1.0,
+                DEFAULT_CULL_FLAGS | CULL_FLAG_HIZ_OCCLUSION,
+            );
+            p.near_plane = 0.2;
+            p
+        };
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hier_hiz_rejected_enc"),
+        });
+        let err = hier
+            .encode_cull(&queue, &mut enc, &params)
+            .expect_err("Hi-Z flag must be rejected by the hierarchy kernel");
+        assert!(matches!(err, NaniteClusterError::InvalidInput(_)), "{err}");
     }
 
     #[test]

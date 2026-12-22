@@ -152,6 +152,7 @@ fn build_scale_seed(seed: u64) -> AdvancedParticleSimInput {
         child_color: [0.2, 0.85, 0.45],
         child_pool_offset: CHILD_POOL_OFFSET as u32,
         child_pool_len: CHILD_POOL_LEN as u32,
+        max_generation: 1,
     });
     sim
 }
