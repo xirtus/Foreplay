@@ -258,6 +258,40 @@ struct Mesh<'a> {
     smooth: Vec<bool>,
 }
 
+/// Weights on the corners of a face (as corner numbers) that place corner `c` plus `offset`.
+pub(crate) fn corner_weights(
+    pts: &[u32],
+    pos: &[DVec3],
+    n: DVec3,
+    c: usize,
+    offset: DVec3,
+) -> Vec<(usize, f64)> {
+    let at = |k: usize| pos[pts[k] as usize];
+    let o = at(c);
+    let len = pts.len();
+    let (a, b) = ((c + 1) % len, (c + len - 1) % len);
+    let mut best = (a, b);
+    let (x, y) = (at(a) - o, at(b) - o);
+    if x.cross(y).length() < 0.05 * x.length() * y.length() {
+        // straight or folded corner: use the corner farthest from the outgoing edge
+        let far = (0..len).filter(|&k| k != c && k != a).max_by(|&i, &j| {
+            let h = |k: usize| x.cross(at(k) - o).length();
+            h(i).total_cmp(&h(j))
+        });
+        if let Some(f) = far {
+            best = (a, f);
+        }
+    }
+    let (x, y) = (at(best.0) - o, at(best.1) - o);
+    let det = x.cross(y).dot(n);
+    if det.abs() < 1e-30 {
+        return vec![(c, 1.0)];
+    }
+    let s = offset.cross(y).dot(n) / det;
+    let t = x.cross(offset).dot(n) / det;
+    vec![(c, 1.0 - s - t), (best.0, s), (best.1, t)]
+}
+
 impl Mesh<'_> {
     /// Corners around `v`, each one's outgoing edge being the next one's incoming edge, and
     /// whether the fan is closed. `None` when `v` is not a manifold point.
@@ -308,35 +342,8 @@ impl Mesh<'_> {
         (back.len() == corners.len()).then_some((back, false))
     }
 
-    /// Weights on the corners of face `pi` (as corner numbers) that place `corner + offset`.
     fn weights(&self, pi: usize, c: usize, offset: DVec3) -> Vec<(usize, f64)> {
-        let p = &self.polys[pi];
-        let at = |k: usize| self.pos[p.pts[k] as usize];
-        let o = at(c);
-        let (a, b) = (p.next(c), p.prev(c));
-        let n = self.normal[pi];
-        let mut best = (a, b);
-        let (x, y) = (at(a) - o, at(b) - o);
-        if x.cross(y).length() < 0.05 * x.length() * y.length() {
-            // straight or folded corner: use the corner farthest from the outgoing edge
-            let far = (0..p.pts.len())
-                .filter(|&k| k != c && k != a)
-                .max_by(|&i, &j| {
-                    let h = |k: usize| x.cross(at(k) - o).length();
-                    h(i).total_cmp(&h(j))
-                });
-            if let Some(f) = far {
-                best = (a, f);
-            }
-        }
-        let (x, y) = (at(best.0) - o, at(best.1) - o);
-        let det = x.cross(y).dot(n);
-        if det.abs() < 1e-30 {
-            return vec![(c, 1.0)];
-        }
-        let s = offset.cross(y).dot(n) / det;
-        let t = x.cross(offset).dot(n) / det;
-        vec![(c, 1.0 - s - t), (best.0, s), (best.1, t)]
+        corner_weights(&self.polys[pi].pts, &self.pos, self.normal[pi], c, offset)
     }
 
     fn vtx_blend(&self, pi: usize, c: usize, offset: DVec3) -> Blend {

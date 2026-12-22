@@ -6,6 +6,7 @@ pub mod bevel;
 pub mod cage_bake;
 pub mod constraint_graph;
 pub mod curve_animate;
+pub mod extrude;
 pub mod fhda_interface;
 pub mod fracture_asset;
 pub mod geo_carry;
