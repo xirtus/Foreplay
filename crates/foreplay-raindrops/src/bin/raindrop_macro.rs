@@ -125,7 +125,8 @@ struct Show {
 }
 
 impl Show {
-    fn new(set: Set, timeline: Timeline) -> Self {
+    fn new(set: Set, mut timeline: Timeline) -> Self {
+        align(&mut timeline, set);
         Self {
             set,
             sched: Schedule::for_set(set),
@@ -138,6 +139,7 @@ impl Show {
 
     fn switch(&mut self, set: Set) {
         self.set = set;
+        align(&mut self.timeline, set);
         self.sched = Schedule::for_set(set);
         self.camera = Camera::for_set(set);
     }
@@ -161,6 +163,14 @@ impl Show {
             slowmo: factor,
             grain: 0.012,
         }
+    }
+}
+
+/// Line the showcase's slow-motion hold up with this set's hero impact.
+fn align(t: &mut Timeline, set: Set) {
+    match set {
+        Set::Studio => t.align_hero(0.03, foreplay_raindrops::scene::STUDIO_CYCLE),
+        Set::Garden => t.align_hero(0.08, foreplay_raindrops::scene::GARDEN_HERO_PERIOD),
     }
 }
 

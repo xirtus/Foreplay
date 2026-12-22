@@ -178,7 +178,7 @@ impl Schedule {
             },
             Set::Garden => Self {
                 set,
-                rain_mm_h: 14.0,
+                rain_mm_h: 25.0,
                 patch_half: 0.16,
                 film_depth: 0.005,
                 fall_height: 0.12,
@@ -297,12 +297,18 @@ pub struct Timeline {
     /// A factor of 200 means 200x slower than real time (5000 fps look at 25 fps).
     pub keys: Vec<(f32, f32)>,
     pub looped: bool,
+    /// Simulation seconds added to the integrated time (aligns a hero impact
+    /// with the slow-motion hold).
+    pub offset: f32,
+    /// Simulation seconds per loop when looped and aligned (a whole number of
+    /// hero periods, so every loop lands its impact in the hold); 0 = free.
+    pub loop_sim: f32,
 }
 
 impl Timeline {
     #[must_use]
     pub fn constant(factor: f32) -> Self {
-        Self { keys: vec![(0.0, factor)], looped: false }
+        Self { keys: vec![(0.0, factor)], looped: false, offset: 0.0, loop_sim: 0.0 }
     }
 
     /// The showcase: realtime rain, ramp into 200x as a hero drop lands, hold,
@@ -312,7 +318,30 @@ impl Timeline {
         Self {
             keys: vec![(0.0, 1.0), (3.0, 1.0), (4.2, 200.0), (16.0, 200.0), (17.2, 1.0), (20.0, 1.0)],
             looped: true,
+            offset: 0.0,
+            loop_sim: 0.0,
         }
+    }
+
+    /// Wall time at which the showcase hero impact lands (early in the hold).
+    pub const SHOWCASE_IMPACT_WALL: f32 = 4.6;
+
+    /// Shift simulation time so that a hero impact (at `first + k * period`
+    /// simulation seconds) lands at [`Self::SHOWCASE_IMPACT_WALL`] in every loop.
+    pub fn align_hero(&mut self, first: f32, period: f32) {
+        if !self.looped {
+            return;
+        }
+        self.offset = 0.0;
+        self.loop_sim = 0.0;
+        let raw_at = self.raw_sim(Self::SHOWCASE_IMPACT_WALL);
+        // Next impact at or after raw_at, then shift so raw_at hits it exactly
+        // minus a short lead (the drop is seen falling into frame first).
+        let lead = 0.004;
+        let k = ((raw_at + lead - first) / period).ceil();
+        self.offset = first + k * period - lead - raw_at;
+        let raw_loop = self.raw_sim(self.period());
+        self.loop_sim = (raw_loop / period).ceil() * period;
     }
 
     #[must_use]
@@ -343,6 +372,14 @@ impl Timeline {
     /// Simulation time reached after `w` wall seconds (integral of 1/factor).
     #[must_use]
     pub fn sim_time(&self, w: f32) -> f32 {
+        if self.looped && self.loop_sim > 0.0 && self.period() > 0.0 {
+            let n = (w / self.period()).floor();
+            return n * self.loop_sim + self.offset + self.raw_sim(w - n * self.period());
+        }
+        self.offset + self.raw_sim(w)
+    }
+
+    fn raw_sim(&self, w: f32) -> f32 {
         let step = 1.0 / 240.0;
         let mut acc = 0.0f32;
         let mut x = 0.0f32;
@@ -398,5 +435,20 @@ mod tests {
         assert!((t3 - 3.0).abs() < 0.01);
         let t16 = tl.sim_time(16.0);
         assert!(t16 - t3 < 0.4, "slow motion advances little sim time: {}", t16 - t3);
+    }
+
+    #[test]
+    fn aligned_showcase_lands_hero_in_hold() {
+        for (first, period) in [(0.03, STUDIO_CYCLE), (0.08, GARDEN_HERO_PERIOD)] {
+            let mut tl = Timeline::showcase();
+            tl.align_hero(first, period);
+            for lp in 0..3 {
+                let w = Timeline::SHOWCASE_IMPACT_WALL + lp as f32 * tl.period();
+                let t = tl.sim_time(w) + 0.004;
+                let k = ((t - first) / period).round();
+                assert!((t - (first + k * period)).abs() < 2e-4, "loop {lp}: {t}");
+                assert!(tl.factor_at(w) > 150.0);
+            }
+        }
     }
 }
