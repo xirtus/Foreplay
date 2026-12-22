@@ -323,7 +323,7 @@ fn main() {
                                 unorm(ts.z * 0.5 + 0.5),
                             ];
                             ro[i] = [
-                                unorm(skin_roughness(&rs)),
+                                unorm(skin_roughness(&rs, look)),
                                 unorm(skin_cavity(p, &rs, look) * 4.0),
                                 unorm(rs.ears * 0.6 + rs.nose * 0.1),
                             ];

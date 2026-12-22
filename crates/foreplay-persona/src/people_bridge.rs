@@ -933,4 +933,31 @@ mod tests {
             assert!((0.7..1.2).contains(&range(1)), "aperture height {}", range(1));
         }
     }
+
+    #[test]
+    fn a_scanned_smile_opens_the_lips_in_one_clean_gap() {
+        use foreplay_people::{Expression, ScanExpression, scan_person};
+        let sp = shape_space();
+        let rig = FaceRig::new(sp, 1).unwrap();
+        let mut p = scan_person("Marisol").unwrap().person().unwrap();
+        p.set_face(&Expression::Neutral.muscles());
+        let mut cut = |amount: f32| {
+            p.set_scan_expression(ScanExpression::Happy, amount);
+            let skin = p.animate(Motion::Idle, 0.0).unwrap();
+            let pos: Vec<Vec3> = skin.into_iter().map(Vec3::from).collect();
+            let seen: std::collections::HashSet<_> = rig.visible_faces(&pos).into_iter().collect();
+            let mut x: Vec<f32> = rig
+                .skin_faces
+                .iter()
+                .filter(|t| !seen.contains(*t))
+                .map(|t| t.iter().map(|&i| sp.mean[i as usize].x).sum::<f32>() * 100.0 / 3.0)
+                .collect();
+            x.sort_by(f32::total_cmp);
+            x
+        };
+        assert!(cut(0.0).is_empty(), "a resting mouth stays closed");
+        let x = cut(1.0);
+        assert!(x[0] < -1.9 && x[x.len() - 1] > 1.9, "open to near the corners");
+        assert!(x.windows(2).all(|w| w[1] - w[0] < 0.4), "no skin left across: {x:?}");
+    }
 }

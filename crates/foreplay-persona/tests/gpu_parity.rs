@@ -65,7 +65,7 @@ fn skin_kernel(@builtin(global_invocation_id) id: vec3<u32>) {
     sp.n = n;
     sp.nd = nd;
     sp.albedo = albedo;
-    sp.roughness = skin_roughness(r);
+    sp.roughness = skin_roughness(r, look);
     sp.ao = 0.8;
     sp.cavity = skin_cavity(p, r, look);
     sp.thin = r.ears * 0.6 + r.nose * 0.1;
@@ -314,7 +314,7 @@ fn gpu_matches_cpu() {
             n: nn,
             nd,
             albedo,
-            roughness: skin_roughness(&r),
+            roughness: skin_roughness(&r, &look),
             ao: 0.8,
             cavity: skin_cavity(p, &r, &look),
             thin: r.ears * 0.6 + r.nose * 0.1,

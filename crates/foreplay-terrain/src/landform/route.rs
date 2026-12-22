@@ -13,7 +13,7 @@
 //! The road surface itself (gravel, ruts, puddles) belongs to Causeway. This
 //! module hands it [`RouteStation`]s with the water that reaches each side.
 
-use std::collections::BinaryHeap;
+use std::collections::{BTreeMap, BinaryHeap};
 
 use bevy_math::{Vec2, Vec3};
 use causeway::bmx::{BmxSection, BmxTrailProfile};
@@ -21,16 +21,20 @@ use foreplay_ir::road::RoadSpec;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Bedrock, CarveConfig, CarveOutput,
+    Bedrock, CarveConfig, CarveOutput, JumpLine, LandPath, PathNetwork, PlacedJump,
     carve::{
-        Front, Reach, beds_at_surface, carve_bedrock, drainage, lay_back_walls, shed_scree,
+        Front, Reach, beds_at_surface, carve_bedrock, drainage, lay_back_walls, shed_scree, soften,
         spread_down,
     },
-    fractal, smoothstep,
+    fractal,
+    jump::place_jumps,
+    paths::wear_paths,
+    smoothstep,
+    wear::{WearAt, wear},
 };
 use crate::{
     HeightField, MaskField, Result, TerrainError,
-    noise::fold_seed_u64,
+    noise::{fold_seed_u64, hash2_unit},
     roads::{
         RoadRouteConfig, RoadSpline, RoadStructureTag, RoadWidthProfile,
         refit_road_elevation_with_thresholds, route_road_anisotropic,
@@ -48,6 +52,11 @@ pub struct LandRoute {
     pub follow_land: bool,
     /// Steepest climb, rise over run.
     pub max_grade: f32,
+    /// `0` is a kept road. `1` has deep ruts, potholes, rain channels and a
+    /// changing lean, and is hard to drive. Trails ignore it.
+    pub rough: f32,
+    /// Dirt jumps for a trail; ignored without a `bmx` profile.
+    pub jumps: Option<JumpLine>,
 }
 
 impl Default for LandRoute {
@@ -56,6 +65,8 @@ impl Default for LandRoute {
             spec: RoadSpec::default(),
             follow_land: true,
             max_grade: 0.12,
+            rough: 0.0,
+            jumps: None,
         }
     }
 }
@@ -98,6 +109,8 @@ pub struct RouteCarveConfig {
     pub carve: CarveConfig,
     pub shaping: RouteShaping,
     pub routes: Vec<LandRoute>,
+    /// Tracks, bike trails, animal trails and climbs that the land finds itself.
+    pub paths: Option<PathNetwork>,
 }
 
 /// One metre of a formed route. Side arrays hold the negative lateral side
@@ -120,6 +133,8 @@ pub struct RouteStation {
     /// Ground whose water runs in the ditch of each side.
     pub ditch_m2: [f32; 2],
     pub bridge: bool,
+    /// Use of the ground, from `0`, a line of bent grass, to `1`, bare and packed.
+    pub wear: f32,
 }
 
 /// Water that passes under a route.
@@ -141,6 +156,8 @@ pub struct FormedRoute {
     pub length_m: f32,
     pub stations: Vec<RouteStation>,
     pub crossings: Vec<WaterCrossing>,
+    pub jumps: Vec<PlacedJump>,
+    pub rough: f32,
 }
 
 /// Land formed together with its routes.
@@ -155,7 +172,10 @@ pub struct RouteCarveOutput {
     pub fill_m: MaskField,
     /// Ditches and gullies, `0..=1`.
     pub washed: MaskField,
+    /// Wear of the smaller paths, `0..=1`. A value below 0.06 is their fringe.
+    pub trodden: MaskField,
     pub routes: Vec<FormedRoute>,
+    pub paths: Vec<LandPath>,
 }
 
 impl RouteCarveOutput {
@@ -164,7 +184,8 @@ impl RouteCarveOutput {
     pub fn erosion_change(&self) -> Result<MaskField> {
         let data = values(&self.footprint)
             .into_iter()
-            .map(|f| 1.0 - f)
+            .zip(values(&self.trodden))
+            .map(|(road, path)| (1.0 - road) * (1.0 - 0.8 * path))
             .collect();
         MaskField::from_f32("change", self.footprint.width, self.footprint.height, data)
     }
@@ -190,6 +211,8 @@ const FAR: Near = Near {
     lateral: f32::INFINITY,
 };
 const DITCH_WIDTH_M: f32 = 1.6;
+/// A jump is this much wider than its trail.
+const JUMP_WIDTH: f32 = 1.45;
 /// Rise per metre of a cut face next to the works; the bed decides further up.
 const CUT_FACE: f32 = 1.4;
 
@@ -208,27 +231,37 @@ pub fn carve_with_routes(
         shaping.washout,
     ];
     if numbers.iter().any(|v| !v.is_finite() || *v < 0.0)
-        || config
-            .routes
-            .iter()
-            .any(|r| !r.max_grade.is_finite() || r.max_grade <= 0.0)
+        || config.paths.as_ref().is_some_and(|p| {
+            let amounts = [p.tracks, p.bikes, p.animals, p.climbs];
+            !p.spacing_m.is_finite()
+                || p.spacing_m < 10.0
+                || !(0.3..=4.0).contains(&p.width)
+                || amounts.iter().any(|v| !(0.0..=10.0).contains(v))
+                || p.obstacles.iter().flatten().any(|v| !v.is_finite())
+                || p.places.iter().flatten().any(|v| !v.is_finite())
+        })
+        || config.routes.iter().any(|r| {
+            !r.max_grade.is_finite() || r.max_grade <= 0.0 || !(0.0..=1.0).contains(&r.rough)
+        })
     {
         return Err(TerrainError::InvalidParameter(
-            "route settings must be finite, and grades above zero".into(),
+            "route settings must be finite, grades above zero, roughness within 0..=1 and path spacing at least 10 m".into(),
         ));
     }
     let mut land = carve_bedrock(ground, &config.carve)?;
     let (w, h) = (ground.width, ground.height);
     let cells = land.height.data.len();
     let mask = |name: &str, data: Vec<f32>| MaskField::from_f32(name, w, h, data);
-    if config.routes.is_empty() {
+    if config.routes.is_empty() && config.paths.is_none() {
         return Ok(RouteCarveOutput {
             land,
             footprint: mask("road_footprint", vec![0.0; cells])?,
             compaction: mask("road_compaction", vec![0.0; cells])?,
             fill_m: mask("road_fill_m", vec![0.0; cells])?,
             washed: mask("road_washed", vec![0.0; cells])?,
+            trodden: mask("path_trodden", vec![0.0; cells])?,
             routes: Vec::new(),
+            paths: Vec::new(),
         });
     }
 
@@ -236,25 +269,38 @@ pub fn carve_with_routes(
     for route in &config.routes {
         routes.push(fit_route(&land, route, shaping)?);
     }
-    let near = nearest_routes(&land.height, &routes);
-    let seed = fold_seed_u64(config.carve.bedrock.seed) ^ 0x4F0A_D5E1;
-    let (receiver, order) = drainage(
-        &land.height.data,
-        w as usize,
-        h as usize,
-        f64::from(land.height.cell_size),
-        seed,
-    );
-    collect_water(&land, &near, &receiver, &order, &mut routes, &config.carve);
-    for route in &mut routes {
-        run_ditches(route, shaping);
-    }
+    let mut formed = Formed::new(cells);
+    if !routes.is_empty() {
+        let near = nearest_routes(&land.height, &routes);
+        let seed = fold_seed_u64(config.carve.bedrock.seed) ^ 0x4F0A_D5E1;
+        let (receiver, order) = drainage(
+            &land.height.data,
+            w as usize,
+            h as usize,
+            f64::from(land.height.cell_size),
+            seed,
+        );
+        collect_water(&land, &near, &receiver, &order, &mut routes, &config.carve);
+        for route in &mut routes {
+            run_ditches(route, shaping);
+        }
 
-    let mut formed = grade_routes(&mut land, &near, &routes, config);
-    wash_gullies(&mut land, &mut formed, &receiver, &routes, shaping);
+        formed = grade_routes(&mut land, &near, &routes, config);
+        wash_gullies(&mut land, &mut formed, &receiver, &routes, shaping, seed);
+    }
+    let paths = match &config.paths {
+        Some(network) => wear_paths(&mut land, &mut formed, &routes, network),
+        None => Vec::new(),
+    };
 
     let bedrock = Bedrock::new(config.carve.bedrock);
     let beds = beds_at_surface(&land.rock, &bedrock);
+    let soil = values(&land.soil_m);
+    let hardness = beds
+        .iter()
+        .zip(&soil)
+        .map(|(b, &s)| soften(b.0, s))
+        .collect();
     let loose: Vec<f32> = land
         .height
         .data
@@ -266,10 +312,10 @@ pub fn carve_with_routes(
         .data
         .iter()
         .zip(&land.rock.data)
-        .map(|(a, b)| a - b)
+        .map(|(a, b)| (a - b).max(0.0))
         .collect();
     land.scree_m = mask("scree_m", loose)?;
-    land.hardness = mask("hardness", beds.iter().map(|b| b.0).collect())?;
+    land.hardness = mask("hardness", hardness)?;
     land.bed_tone = mask("bed_tone", beds.iter().map(|b| b.1).collect())?;
     land.cut_m = mask("cut_m", cut)?;
     Ok(RouteCarveOutput {
@@ -278,7 +324,9 @@ pub fn carve_with_routes(
         compaction: mask("road_compaction", formed.compaction)?,
         fill_m: mask("road_fill_m", formed.fill)?,
         washed: mask("road_washed", formed.washed)?,
+        trodden: mask("path_trodden", formed.trodden)?,
         routes,
+        paths,
     })
 }
 
@@ -357,8 +405,13 @@ fn fit_route(land: &CarveOutput, route: &LandRoute, shaping: &RouteShaping) -> R
             upslope_m2: [0.0; 2],
             ditch_m2: [0.0; 2],
             bridge: !trail && a.structure == RoadStructureTag::BridgeSpan,
+            wear: 1.0,
         });
     }
+    let jumps = match route.jumps {
+        Some(line) if trail => place_jumps(&mut stations, &line),
+        _ => Vec::new(),
+    };
     let mut spec = spec.clone();
     let stride = stations
         .len()
@@ -382,6 +435,8 @@ fn fit_route(land: &CarveOutput, route: &LandRoute, shaping: &RouteShaping) -> R
         length_m: length,
         stations,
         crossings: Vec::new(),
+        jumps,
+        rough: route.rough,
     })
 }
 
@@ -499,7 +554,7 @@ fn cut_spurs(points: &mut Vec<Vec2>, half_width_m: f32) {
 }
 
 /// Points at an even spacing, ends kept.
-fn resample(points: &[Vec2], spacing: f32) -> Vec<Vec2> {
+pub(super) fn resample(points: &[Vec2], spacing: f32) -> Vec<Vec2> {
     let total: f32 = points.windows(2).map(|p| p[0].distance(p[1])).sum();
     let count = ((total / spacing.max(0.1)).round() as usize).max(1);
     let mut out = Vec::with_capacity(count + 1);
@@ -531,7 +586,12 @@ fn nearest_routes(height: &HeightField, routes: &[FormedRoute]) -> Vec<Near> {
     let mut near = vec![FAR; height.data.len()];
     for (r, route) in routes.iter().enumerate() {
         // Reach past the ditch so every cell beside the road knows its side.
-        let radius = shoulder(&route.spec) + DITCH_WIDTH_M + 5.0 * height.cell_size;
+        let wide = if route.jumps.is_empty() {
+            1.0
+        } else {
+            JUMP_WIDTH
+        };
+        let radius = shoulder(&route.spec) * wide + DITCH_WIDTH_M + 5.0 * height.cell_size;
         for pair in route.stations.windows(2) {
             let (a, b) = (pair[0].center, pair[1].center);
             let (a, b) = (Vec2::new(a.x, a.z), Vec2::new(b.x, b.z));
@@ -673,11 +733,26 @@ fn run_ditches(route: &mut FormedRoute, shaping: &RouteShaping) {
     route.crossings.sort_by_key(|c| c.station);
 }
 
-struct Formed {
-    footprint: Vec<f32>,
-    compaction: Vec<f32>,
-    fill: Vec<f32>,
-    washed: Vec<f32>,
+pub(super) struct Formed {
+    pub footprint: Vec<f32>,
+    pub compaction: Vec<f32>,
+    pub fill: Vec<f32>,
+    pub washed: Vec<f32>,
+    /// Wear of the smaller paths.
+    pub trodden: Vec<f32>,
+}
+
+impl Formed {
+    fn new(cells: usize) -> Self {
+        let none = || vec![0.0; cells];
+        Self {
+            footprint: none(),
+            compaction: none(),
+            fill: none(),
+            washed: none(),
+            trodden: none(),
+        }
+    }
 }
 
 /// Depth of a ditch that carries the water of `area` square metres.
@@ -718,18 +793,15 @@ fn grade_routes(
     let n = near.len();
     let (w, shaping) = (land.height.width as usize, &config.shaping);
     let cell = land.height.cell_size;
-    let mut formed = Formed {
-        footprint: vec![0.0; n],
-        compaction: vec![0.0; n],
-        fill: vec![0.0; n],
-        washed: vec![0.0; n],
-    };
+    let mut formed = Formed::new(n);
     let seed = fold_seed_u64(config.carve.bedrock.seed) ^ 0x3D6E_0001;
     let fall_per_m = libm::tanf(shaping.fill_deg.clamp(10.0, 60.0).to_radians());
     // Top of the loose ground that the works add.
     let mut fill_top = vec![f32::NEG_INFINITY; n];
     let mut heap = BinaryHeap::new();
     let mut graded = vec![false; n];
+    // The finished surface where the works set it; loose ground stays off it.
+    let mut own = vec![f32::NAN; n];
     let ditches: Vec<_> = routes.iter().map(|r| ditch_profile(r, shaping)).collect();
     for i in 0..n {
         let Near {
@@ -754,7 +826,12 @@ fn grade_routes(
         let world = land.height.cell_world_pos((i % w) as u32, (i / w) as u32);
         // Worn edges wander a little and never run as a ruled line.
         let fray = fractal(world.x, world.y, 7.0, 3, seed) * spec.half_width_m * 0.22;
-        let outer = shoulder(spec) + fray;
+        let jump = route
+            .jumps
+            .iter()
+            .map(|j| (j.weight(along), j.rise_m(along)))
+            .fold((0.0_f32, 0.0_f32), |a, b| (a.0.max(b.0), a.1.max(b.1)));
+        let outer = (shoulder(spec) + fray) * (1.0 + (JUMP_WIDTH - 1.0) * jump.0);
         let away = lateral.abs();
         let side = usize::from(lateral > 0.0);
         let held = lateral.clamp(-outer, outer);
@@ -763,8 +840,9 @@ fn grade_routes(
         let mut level = center
             - mix(a.bank, b.bank) * held
             - 0.03 * (held.abs() / spec.half_width_m).min(1.0) * held.abs();
+        let mut packed = None;
         if let Some(bmx) = spec.bmx {
-            level += BmxTrailProfile {
+            let rollers = BmxTrailProfile {
                 spacing_m: bmx.spacing_m,
                 roller_height_m: bmx.roller_height_m,
                 dip_depth_m: bmx.dip_depth_m,
@@ -781,6 +859,24 @@ fn grade_routes(
                 },
                 fold_seed_u64(spec.seed),
             );
+            level += rollers * (1.0 - jump.0) + jump.1;
+        } else if route.rough > 0.0 {
+            let worn = wear(WearAt {
+                along_m: along,
+                lateral_m: held,
+                half_width_m: spec.half_width_m,
+                grade,
+                rough: route.rough,
+                seed: fold_seed_u64(spec.seed),
+                cell_m: cell,
+            });
+            // The rough parts ease in, so two roads still meet at one level.
+            let eased = smoothstep(0.0, 6.0, along.min(route.length_m - along));
+            level += worn.relief_m * eased;
+            packed = Some(worn.packed);
+            if away < outer {
+                formed.washed[i] = worn.washed * eased;
+            }
         } else if cell < spec.half_width_m * 0.3 {
             // Wheel tracks sink where a steep grade lets rain run along them.
             let track = 1.0 - ((away - spec.half_width_m * 0.45).abs() / 0.35).min(1.0);
@@ -792,13 +888,18 @@ fn grade_routes(
             formed.footprint[i] = cover;
             let track =
                 1.0 - ((away - spec.half_width_m * 0.45).abs() / spec.half_width_m).min(1.0);
-            let ride = if spec.bmx.is_some() {
-                1.0 - smoothstep(0.35, 1.05, away / spec.half_width_m)
+            let ride = if let Some(packed) = packed {
+                packed
+            } else if spec.bmx.is_some() {
+                1.0 - smoothstep(0.35, 1.05, away / (outer - fray))
             } else {
                 (1.0 - smoothstep(0.8, 1.05, away / spec.half_width_m)) * (0.55 + 0.45 * track)
             };
             formed.compaction[i] = ride * cover;
             graded[i] = true;
+            if cover >= 1.0 {
+                own[i] = level;
+            }
             if level > ground {
                 fill_top[i] = level;
                 heap.push(Front {
@@ -827,25 +928,35 @@ fn grade_routes(
                 DITCH_WIDTH_M
             }
             .max(cell * 1.5);
-            let deep = mix(ditches[k][side], ditches[k + 1][side]);
+            // Water scours some stretches and silts up others.
+            let scour = fractal(world.x, world.y, 13.0, 3, seed ^ 0x51);
+            let spread = fractal(world.x, world.y, 9.0, 3, seed ^ 0x52);
+            let deep = mix(ditches[k][side], ditches[k + 1][side]) * (0.95 + 1.3 * scour).clamp(0.3, 1.6)
+                // The side of a jump fills the ditch, so water goes around it.
+                * (1.0 - jump.0);
             // A shallow ditch is also a narrow one.
-            let width = width * smoothstep(0.0, 0.3 * shaping.ditch_depth_m, deep).max(0.05);
+            let width = width
+                * smoothstep(0.0, 0.3 * shaping.ditch_depth_m, deep).max(0.05)
+                * (1.1 + 1.5 * spread).clamp(0.5, 1.8);
             let ditch = deep > 0.02;
             let across = past / width;
             let face = if ditch { past - width } else { past };
             if face >= 0.0 {
                 if face < cell * 2.5 {
-                    let bed = level + face * CUT_FACE;
+                    // Blocks fall out of a cut unevenly, so its face is broken.
+                    let ragged = fractal(world.x, world.y, 2.2, 3, seed ^ 0x53);
+                    let bed = level + face * CUT_FACE * (1.0 + 1.1 * ragged).max(0.35);
                     land.rock.data[i] = land.rock.data[i].min(bed);
                 }
                 continue;
             }
-            let bed = level - deep * (1.0 - (2.0 * across - 1.0).abs());
+            // Rounded at the bed and at both rims.
+            let hollow = 0.5 - 0.5 * libm::cosf(std::f32::consts::TAU * across);
+            let bed = level - deep * hollow;
             graded[i] = true;
             land.rock.data[i] = land.rock.data[i].min(bed);
-            formed.washed[i] = (1.0 - (2.0 * across - 1.0).abs())
-                * smoothstep(100.0, 6_000.0, water).max(0.25)
-                * smoothstep(0.0, 0.2, deep);
+            formed.washed[i] =
+                hollow * smoothstep(100.0, 6_000.0, water).max(0.25) * smoothstep(0.0, 0.2, deep);
         }
     }
 
@@ -875,6 +986,9 @@ fn grade_routes(
     }
     spread_down(&land.height.data, w, &mut fill_top, heap, fall_per_m * cell);
     for i in 0..n {
+        if own[i].is_finite() {
+            fill_top[i] = own[i];
+        }
         let added = fill_top[i] - land.height.data[i];
         // The cut side of the road stays a cut: its ditch is not filled again.
         if added > 0.0 && !(graded[i] && formed.footprint[i] == 0.0) {
@@ -892,6 +1006,7 @@ fn wash_gullies(
     receiver: &[usize],
     routes: &[FormedRoute],
     shaping: &RouteShaping,
+    seed: u32,
 ) {
     if shaping.washout <= 0.0 {
         return;
@@ -950,35 +1065,153 @@ fn wash_gullies(
                     line[i] = before[i] * 0.5 + (before[i - 1] + before[i + 1]) * 0.25;
                 }
             }
-            let mut along = 0.0;
-            let mut bed = f32::INFINITY;
-            let mut previous: Option<(Vec2, f32, f32)> = None;
-            for (k, &at) in line.iter().enumerate() {
-                if k > 0 {
-                    along += at.distance(line[k - 1]);
-                }
-                let share =
-                    smoothstep(-6.0, 6.0, along) * (1.0 - smoothstep(0.55, 1.0, along / reach));
-                let deep = depth * share;
-                bed = (land.height.sample_bilinear(at) - deep).min(bed);
-                if let Some((from, level, was)) = previous {
-                    reaches.push(Reach {
-                        from,
-                        to: at,
-                        height: [level, bed],
-                        half_width: 0.35 * was.max(deep) + 0.15,
-                        strength: was.max(deep),
-                    });
-                }
-                previous = Some((at, bed, deep));
-            }
+            let joined = passed < reach;
+            let seed = seed ^ (crossing.station as u32).wrapping_mul(0x9E37_79B1);
+            let main = cut_line(
+                &land.height,
+                &line,
+                depth,
+                [6.0, 0.55, reach],
+                seed,
+                &mut reaches,
+            );
+            branch_gully(&land.height, &line, &main, joined, seed, &mut reaches);
         }
     }
-    // Banks stand at the angle of damp soil.
-    let bank = libm::tanf(42.0_f32.to_radians());
+    dig(land, formed, &reaches, seed);
+}
+
+/// Turn a line into gully pieces and return the depth at each point. `fade` is
+/// the run over which it deepens, the share of its reach where it starts to
+/// silt up, and that reach.
+fn cut_line(
+    height: &HeightField,
+    line: &[Vec2],
+    depth: f32,
+    fade: [f32; 3],
+    seed: u32,
+    reaches: &mut Vec<Reach>,
+) -> Vec<f32> {
+    let mut depths = Vec::with_capacity(line.len());
+    let (mut along, mut bed) = (0.0, f32::INFINITY);
+    let mut previous: Option<(Vec2, f32, f32, f32)> = None;
+    for (k, &at) in line.iter().enumerate() {
+        if k > 0 {
+            along += at.distance(line[k - 1]);
+        }
+        let ground = height.sample_bilinear(at);
+        // Steep ground is scoured; where the slope eases the water drops soil.
+        let ahead = line[(k + 4).min(line.len() - 1)];
+        let run = at.distance(ahead).max(1.0);
+        let slope = (ground - height.sample_bilinear(ahead)) / run;
+        let scour = 0.35 + 0.85 * smoothstep(0.02, 0.28, slope);
+        let uneven = 1.0 + 0.9 * fractal(at.x, at.y, 17.0, 3, seed);
+        let share = smoothstep(-fade[0], fade[0], along)
+            * (1.0 - smoothstep(fade[1], 1.0, along / fade[2].max(1.0)));
+        let deep = depth * share * scour * uneven.max(0.3);
+        // Pools and steps are allowed, water never has to climb far.
+        bed = (ground - deep).min(bed + 0.12);
+        let wide = (0.40 + 0.75 * fractal(at.x, at.y, 11.0, 3, seed ^ 0xB2)).max(0.12);
+        let half_width = wide * deep * (1.0 + 0.8 * (1.0 - scour)) + 0.08;
+        if let Some((from, level, was, width)) = previous {
+            reaches.push(Reach {
+                from,
+                to: at,
+                height: [level, bed],
+                half_width: 0.5 * (width + half_width),
+                strength: 0.5 * (was + deep),
+            });
+        }
+        previous = Some((at, bed, deep, half_width));
+        depths.push(deep);
+    }
+    depths
+}
+
+/// Rills that join a gully from the sides, and the fingers it ends in.
+fn branch_gully(
+    height: &HeightField,
+    line: &[Vec2],
+    depths: &[f32],
+    joined: bool,
+    seed: u32,
+    reaches: &mut Vec<Reach>,
+) {
+    let last = line.len() - 1;
+    if last < 6 {
+        return;
+    }
+    let chance = |k: usize, n: i32| hash2_unit(k as i32, n, seed);
+    let curve = |from: Vec2, middle: Vec2, to: Vec2| -> Vec<Vec2> {
+        (0..=10)
+            .map(|i| {
+                let t = i as f32 / 10.0;
+                from.lerp(middle, t).lerp(middle.lerp(to, t), t)
+            })
+            .collect()
+    };
+    let mut k = 4;
+    while k < last {
+        let flow = (line[k + 1] - line[k - 1]).normalize_or(Vec2::X);
+        let side = if chance(k, 1) > 0.5 { 1.0 } else { -1.0 };
+        let out = flow.perp() * side;
+        let long = 5.0 + 13.0 * chance(k, 2);
+        let from = line[k] + out * long * 0.62 - flow * long * 0.78;
+        let inside = from.cmpge(height.bounds_min).all() && from.cmple(height.bounds_max()).all();
+        if inside
+            && depths[k] > 0.12
+            && height.sample_bilinear(from) > height.sample_bilinear(line[k]) + 0.02 * long
+        {
+            let middle = line[k] + out * long * 0.15 - flow * long * (0.3 + 0.3 * chance(k, 3));
+            let rill = curve(from, middle, line[k]);
+            // Starts as nothing and deepens all the way down to the gully.
+            let share = 0.45 + 0.35 * chance(k, 4);
+            for (i, pair) in rill.windows(2).enumerate() {
+                let deep = |i: usize| depths[k] * share * i as f32 / 10.0;
+                let level = |p: Vec2, i: usize| height.sample_bilinear(p) - deep(i);
+                reaches.push(Reach {
+                    from: pair[0],
+                    to: pair[1],
+                    height: [level(pair[0], i), level(pair[1], i + 1)],
+                    half_width: 0.3 * deep(i + 1) + 0.05,
+                    strength: deep(i + 1),
+                });
+            }
+        }
+        k += 3 + (7.0 * chance(k, 5)) as usize;
+    }
+    if joined {
+        return;
+    }
+    let split = last * 6 / 10;
+    let flow = (line[split] - line[split - 2]).normalize_or(Vec2::X);
+    for side in [-1.0, 1.0] {
+        let long = 9.0 + 9.0 * chance(split, 6 + side as i32);
+        let middle = line[split] + flow * long * 0.5;
+        let to = middle + (flow + flow.perp() * side * 0.75) * long * 0.5;
+        let finger = curve(line[split], middle, to);
+        cut_line(
+            height,
+            &finger,
+            depths[split] * 0.8,
+            [0.1, 0.0, long],
+            seed ^ 0x77,
+            reaches,
+        );
+    }
+}
+
+/// Lower the ground to the gullies, with banks of uneven steepness and soft rims.
+fn dig(land: &mut CarveOutput, formed: &mut Formed, reaches: &[Reach], seed: u32) {
+    let cell = land.height.cell_size;
     let (cols, rows) = (land.height.width as i32, land.height.height as i32);
-    for reach in &reaches {
-        let radius = (reach.half_width + 1.6 * reach.strength / bank).max(cell * 1.1);
+    // Lowest bank over every cell first, so overlapping pieces count once.
+    let mut banks: BTreeMap<usize, (f32, f32)> = BTreeMap::new();
+    for reach in reaches {
+        if reach.strength < 0.02 {
+            continue;
+        }
+        let radius = (reach.half_width + 3.2 * reach.strength).max(cell * 1.1);
         let low = land
             .height
             .world_to_grid(reach.from.min(reach.to) - Vec2::splat(radius));
@@ -988,26 +1221,39 @@ fn wash_gullies(
         let along = reach.to - reach.from;
         for z in (low.y.ceil() as i32).max(0)..=(high.y.floor() as i32).min(rows - 1) {
             for x in (low.x.ceil() as i32).max(0)..=(high.x.floor() as i32).min(cols - 1) {
-                let i = (z * cols + x) as usize;
-                let at = world(i, land);
+                let at = land.height.cell_world_pos(x as u32, z as u32);
                 let t = ((at - reach.from).dot(along) / along.length_squared().max(1e-6))
                     .clamp(0.0, 1.0);
                 let distance = at.distance(reach.from + along * t);
                 if distance > radius {
                     continue;
                 }
+                let steep = (0.85 + 0.9 * fractal(at.x, at.y, 6.0, 2, seed)).clamp(0.45, 1.5);
                 let bed = reach.height[0] + (reach.height[1] - reach.height[0]) * t;
-                let level = bed + (distance - reach.half_width).max(0.0) * bank;
-                if level < land.height.data[i] {
-                    land.height.data[i] = level;
-                    land.rock.data[i] = land.rock.data[i].min(level);
-                    formed.fill[i] = formed.fill[i].min((level - land.rock.data[i]).max(0.0));
-                    let wet = smoothstep(0.0, 0.8, reach.strength)
-                        * (1.0 - smoothstep(0.0, radius, distance));
-                    formed.washed[i] = formed.washed[i].max(wet);
-                }
+                let level = bed + (distance - reach.half_width).max(0.0) * steep;
+                let entry = banks
+                    .entry((z * cols + x) as usize)
+                    .or_insert((f32::MAX, 0.0));
+                entry.0 = entry.0.min(level);
+                entry.1 = entry.1.max(reach.strength);
             }
         }
+    }
+    for (i, (level, strength)) in banks {
+        let ground = land.height.data[i];
+        let soft = 0.10 + 0.45 * strength;
+        // Smooth minimum of ground and bank.
+        let t = (0.5 + 0.5 * (level - ground) / soft).clamp(0.0, 1.0);
+        let lower = level + (ground - level) * t - soft * t * (1.0 - t);
+        if lower >= ground {
+            continue;
+        }
+        land.height.data[i] = lower;
+        land.rock.data[i] = land.rock.data[i].min(lower);
+        formed.fill[i] = formed.fill[i].min((lower - land.rock.data[i]).max(0.0));
+        let wet = smoothstep(0.1, 0.9, (ground - lower) / strength.max(0.1))
+            * smoothstep(0.0, 0.5, strength);
+        formed.washed[i] = formed.washed[i].max(wet);
     }
 }
 

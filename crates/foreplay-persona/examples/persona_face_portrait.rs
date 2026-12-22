@@ -219,7 +219,7 @@ fn shade_skin_px(
         roughness: if s.top.is_some() && on_face && knit(rest) > 0.0 {
             0.95
         } else {
-            skin_roughness(&r)
+            skin_roughness(&r, look)
         },
         ao,
         cavity: skin_cavity(rest, &r, look),
