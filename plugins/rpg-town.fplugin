@@ -1,0 +1,36 @@
+{
+  "id": "rpg-town",
+  "name": "Town life: NPCs, dialogue, quests",
+  "category": "gameplay",
+  "summary": "Townsfolk with daily routines and dialogue, pickups, inventory bag, crafting and a quest chain, wired into the island.",
+  "status": "experimental",
+  "crate": "foreplay-showcase",
+  "paths": [
+    "crates/foreplay-showcase/src/play/rpg.rs",
+    "crates/foreplay-showcase/src/play/rpg"
+  ],
+  "entry": [
+    "Rpg",
+    "RpgConfig",
+    "RpgEvents"
+  ],
+  "used_by": [
+    "crates/foreplay-showcase/src/play/game.rs"
+  ],
+  "controls": {
+    "E": "talk / pick up / use",
+    "Tab": "bag",
+    "1-9 (dialogue)": "choose"
+  },
+  "depends": [
+    "rpg-core"
+  ],
+  "tags": [
+    "sandbox",
+    "rpg"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

@@ -30,6 +30,10 @@ pub enum WeatherPreset {
     MonsoonStorm,
     AlpineBlizzard,
     CoastalFog,
+    /// Grey, dry overcast: full cloud deck, flat light, damp air.
+    Overcast,
+    /// Steady coastal rain without the storm's wind and lightning.
+    CoastalRain,
 }
 
 /// Single authoritative weather state driving sky, clouds, precipitation,
@@ -157,11 +161,78 @@ impl WeatherPreset {
                 transition_rate_hz: 0.5,
                 elapsed_seconds: 0.0,
             },
+            Self::Overcast => SharedWorldWeather {
+                preset: Self::Overcast,
+                cloud_coverage: 0.86,
+                rain_intensity: 0.0,
+                snow_intensity: 0.0,
+                wind_vector: [4.6, 0.0, -2.8],
+                puddle_wetness: 0.12,
+                surf_chop: 0.42,
+                fog_density: 0.22,
+                temperature_c: 18.0,
+                sun_elevation_deg: 40.0,
+                sun_azimuth_deg: 150.0,
+                sky_tint: [0.58, 0.63, 0.70],
+                transition_rate_hz: 0.5,
+                elapsed_seconds: 0.0,
+            },
+            Self::CoastalRain => SharedWorldWeather {
+                preset: Self::CoastalRain,
+                cloud_coverage: 0.92,
+                rain_intensity: 0.55,
+                snow_intensity: 0.0,
+                wind_vector: [6.8, -0.6, -4.2],
+                puddle_wetness: 0.72,
+                surf_chop: 0.58,
+                fog_density: 0.34,
+                temperature_c: 16.5,
+                sun_elevation_deg: 36.0,
+                sun_azimuth_deg: 150.0,
+                sky_tint: [0.36, 0.41, 0.48],
+                transition_rate_hz: 0.5,
+                elapsed_seconds: 0.0,
+            },
         }
+    }
+
+    /// Whether the preset has a thunderstorm (lightning and thunder).
+    #[must_use]
+    pub const fn has_lightning(self) -> bool {
+        matches!(self, Self::MonsoonStorm)
     }
 }
 
+/// Solar elevation and compass azimuth (degrees) for a local solar `hour`
+/// (0..24), a site `latitude_deg` and the sun's `declination_deg`
+/// (+23.4 midsummer, 0 equinox). Azimuth is measured from north (+Z)
+/// towards east (+X), so sunrise lies near 90 deg and sunset near 270 deg.
+#[must_use]
+pub fn solar_angles(hour: f32, latitude_deg: f32, declination_deg: f32) -> (f32, f32) {
+    let h = ((hour - 12.0) * 15.0).to_radians();
+    let lat = latitude_deg.to_radians();
+    let dec = declination_deg.to_radians();
+    let sin_el = libm::sinf(lat) * libm::sinf(dec) + libm::cosf(lat) * libm::cosf(dec) * libm::cosf(h);
+    let el = libm::asinf(sin_el.clamp(-1.0, 1.0));
+    // azimuth from north, clockwise (east positive)
+    let y = -libm::sinf(h) * libm::cosf(dec);
+    let x = libm::cosf(lat) * libm::sinf(dec) - libm::sinf(lat) * libm::cosf(dec) * libm::cosf(h);
+    let az = libm::atan2f(y, x).to_degrees().rem_euclid(360.0);
+    (el.to_degrees(), az)
+}
+
 impl SharedWorldWeather {
+    /// Advance toward `target_preset` like [`Self::step`], but keep the sun
+    /// on the clock: elevation and azimuth come from [`solar_angles`] for
+    /// `hour`, not from the preset (presets carry a representative sun for
+    /// standalone use).
+    pub fn step_with_clock(&mut self, dt: f32, target_preset: WeatherPreset, hour: f32, latitude_deg: f32, declination_deg: f32) {
+        self.step(dt, target_preset);
+        let (el, az) = solar_angles(hour, latitude_deg, declination_deg);
+        self.sun_elevation_deg = el;
+        self.sun_azimuth_deg = az;
+    }
+
     /// Constructs an initialized weather state matching `preset`.
     #[must_use]
     pub const fn from_preset(preset: WeatherPreset) -> Self {
@@ -913,5 +984,31 @@ mod tests {
         assert_eq!(audio_cursor.dropped_count, 32);
         assert_eq!(drained.first().unwrap().seq, 36);
         assert_eq!(drained.last().unwrap().seq, 163);
+    }
+
+    #[test]
+    fn solar_clock_rises_east_peaks_at_noon_sets_west() {
+        let (e6, a6) = solar_angles(6.0, 36.0, 10.0);
+        let (e12, a12) = solar_angles(12.0, 36.0, 10.0);
+        let (e18, a18) = solar_angles(18.0, 36.0, 10.0);
+        let (e0, _) = solar_angles(0.0, 36.0, 10.0);
+        assert!(e12 > 60.0 && e12 < 66.0, "noon elevation {e12}");
+        assert!((a12 - 180.0).abs() < 1.0, "noon azimuth {a12}");
+        assert!(e6 > -5.0 && e6 < 15.0 && a6 > 60.0 && a6 < 120.0, "morning {e6} {a6}");
+        assert!(e18 > -5.0 && e18 < 15.0 && a18 > 240.0 && a18 < 300.0, "evening {e18} {a18}");
+        assert!(e0 < -40.0, "midnight {e0}");
+    }
+
+    #[test]
+    fn rain_and_overcast_presets_transition_and_keep_the_clock() {
+        let mut w = SharedWorldWeather::from_preset(WeatherPreset::ClearCoastal);
+        for _ in 0..600 {
+            w.step_with_clock(0.05, WeatherPreset::CoastalRain, 21.0, 36.0, 10.0);
+        }
+        assert!(w.rain_intensity > 0.5 && w.cloud_coverage > 0.9 && w.puddle_wetness > 0.6);
+        assert!(w.sun_elevation_deg < 0.0, "21:00 is after sunset");
+        assert!(!WeatherPreset::CoastalRain.has_lightning() && WeatherPreset::MonsoonStorm.has_lightning());
+        let o = WeatherPreset::Overcast.state();
+        assert!(o.rain_intensity == 0.0 && o.cloud_coverage > 0.8);
     }
 }

@@ -3770,7 +3770,7 @@ mod tests {
         let input = root.join("port_mounts/persona-g6-1-matrix-round49/Tina.persona.json");
         let receipt_path = root.join("docs/persona/research/g5-4-contact-correction-receipt-round80.json");
         if !input.is_file() || !receipt_path.is_file() {
-            eprintln!("skipping round82 contact-correction document roundtrip: fixture absent");
+            foreplay_persona::fixtures::skip_or_fail(&format!("skipping round82 contact-correction document roundtrip: fixture absent"));
             return;
         }
         let receipt = foreplay_persona::contact_correction::ContactCorrectionReceipt::from_json_str(

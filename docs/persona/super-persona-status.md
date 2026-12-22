@@ -1,5 +1,14 @@
 # Super Persona status
 
+> **2026-12-22, Claude takeover (read first).** **G7 is FAIL 3/4, not candidate PASS.**
+> The round-59 G7-2 pass used a harness-only ladder (68,005/67,005/66,005/65,005,
+> 1.5% per tier) picked after two failed ladders; the shipping Player ladder
+> (full, 1/2, 1/4, 0) never passed. Replacement contract (draft, needs approval):
+> [gates/G7-2-contract-v2.json](gates/G7-2-contract-v2.json). Fixture-dependent tests
+> now fail under `FOREPLAY_REQUIRE_FIXTURES=1` (`scripts/persona/test_with_fixtures.sh`);
+> before, 14 of 415 Persona-crate tests "passed" without their files. From here this
+> page is updated only when a gate changes; evidence lives in tests.
+
 **Snapshot:** 2026-12-22 **05:47 CST**, round-76 status refresh (after round74
 G6 re-audit 2/4,round75 cloth combo,round73 XPBD state;no G8;G7 candidate
 PASS4/4 unsigned;G4 3/4,G5 1/4,G6 2/4). [super-persona.md](super-persona.md) is the target specification;

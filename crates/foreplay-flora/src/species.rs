@@ -78,8 +78,11 @@ pub struct Species {
     pub leaf_spring: [f32; 3],
     pub leaf_summer: [f32; 3],
     pub leaf_autumn: [f32; 3],
-    /// Bark pattern id for the shader (0 furrowed, 1 smooth, 2 birch, 3 plates).
+    /// Bark pattern id for the shader (0 furrowed, 1 smooth, 2 birch,
+    /// 3 plates, 4 fibrous ridges).
     pub bark_pattern: u32,
+    /// Trunk thickness relative to the usual for its height (redwood ~2).
+    pub girth: f32,
 }
 
 pub const OAK: Species = Species {
@@ -105,6 +108,7 @@ pub const OAK: Species = Species {
     leaf_summer: [0.055, 0.13, 0.03],
     leaf_autumn: [0.38, 0.20, 0.05],
     bark_pattern: 0,
+    girth: 1.0,
 };
 
 pub const BEECH: Species = Species {
@@ -130,6 +134,7 @@ pub const BEECH: Species = Species {
     leaf_summer: [0.07, 0.17, 0.035],
     leaf_autumn: [0.48, 0.22, 0.04],
     bark_pattern: 1,
+    girth: 1.0,
 };
 
 pub const BIRCH: Species = Species {
@@ -155,6 +160,7 @@ pub const BIRCH: Species = Species {
     leaf_summer: [0.10, 0.22, 0.04],
     leaf_autumn: [0.62, 0.45, 0.05],
     bark_pattern: 2,
+    girth: 1.0,
 };
 
 pub const MAPLE: Species = Species {
@@ -180,6 +186,7 @@ pub const MAPLE: Species = Species {
     leaf_summer: [0.06, 0.15, 0.035],
     leaf_autumn: [0.62, 0.07, 0.03],
     bark_pattern: 0,
+    girth: 1.0,
 };
 
 pub const SPRUCE: Species = Species {
@@ -205,6 +212,7 @@ pub const SPRUCE: Species = Species {
     leaf_summer: [0.03, 0.085, 0.035],
     leaf_autumn: [0.03, 0.075, 0.032],
     bark_pattern: 3,
+    girth: 1.0,
 };
 
 pub const PINE: Species = Species {
@@ -230,6 +238,85 @@ pub const PINE: Species = Species {
     leaf_summer: [0.06, 0.13, 0.04],
     leaf_autumn: [0.06, 0.12, 0.04],
     bark_pattern: 3,
+    girth: 1.0,
+};
+
+pub const FIR: Species = Species {
+    name: "fir",
+    form: Form::Conifer,
+    crown: Crown::Ellipsoid,
+    height: (22.0, 38.0),
+    crown_base: 0.05,
+    crown_radius: 0.15,
+    points: 0,
+    step: 0.3,
+    tropism: 0.0,
+    droop: 0.08,
+    pipe: 2.3,
+    twig: 0.005,
+    leaf: LeafShape::SpruceShoot,
+    leaf_len: 0.14,
+    leaf_aspect: 0.62,
+    leaf_density: 17.0,
+    evergreen: true,
+    bark: [0.22, 0.21, 0.20],
+    leaf_spring: [0.05, 0.12, 0.07],
+    leaf_summer: [0.025, 0.07, 0.045],
+    leaf_autumn: [0.025, 0.065, 0.042],
+    bark_pattern: 1,
+    girth: 0.95,
+};
+
+pub const DOUGLAS: Species = Species {
+    name: "douglas fir",
+    form: Form::Conifer,
+    crown: Crown::Ellipsoid,
+    height: (34.0, 55.0),
+    crown_base: 0.32,
+    crown_radius: 0.15,
+    points: 0,
+    step: 0.3,
+    tropism: 0.0,
+    droop: 0.4,
+    pipe: 2.3,
+    twig: 0.005,
+    leaf: LeafShape::SpruceShoot,
+    leaf_len: 0.22,
+    leaf_aspect: 0.6,
+    leaf_density: 17.0,
+    evergreen: true,
+    bark: [0.20, 0.12, 0.08],
+    leaf_spring: [0.08, 0.17, 0.06],
+    leaf_summer: [0.04, 0.10, 0.04],
+    leaf_autumn: [0.04, 0.095, 0.038],
+    bark_pattern: 3,
+    girth: 1.25,
+};
+
+pub const REDWOOD: Species = Species {
+    name: "redwood",
+    form: Form::Conifer,
+    crown: Crown::Ovoid,
+    height: (48.0, 72.0),
+    crown_base: 0.42,
+    crown_radius: 0.085,
+    points: 0,
+    step: 0.3,
+    tropism: 0.0,
+    droop: 0.35,
+    pipe: 2.3,
+    twig: 0.005,
+    leaf: LeafShape::SpruceShoot,
+    leaf_len: 0.22,
+    leaf_aspect: 0.75,
+    leaf_density: 18.0,
+    evergreen: true,
+    bark: [0.30, 0.14, 0.08],
+    leaf_spring: [0.07, 0.15, 0.05],
+    leaf_summer: [0.04, 0.095, 0.035],
+    leaf_autumn: [0.04, 0.09, 0.035],
+    bark_pattern: 4,
+    girth: 2.1,
 };
 
 pub const FERN: Species = Species {
@@ -255,6 +342,7 @@ pub const FERN: Species = Species {
     leaf_summer: [0.08, 0.20, 0.035],
     leaf_autumn: [0.36, 0.20, 0.06],
     bark_pattern: 1,
+    girth: 1.0,
 };
 
 pub const HAZEL: Species = Species {
@@ -280,11 +368,14 @@ pub const HAZEL: Species = Species {
     leaf_summer: [0.08, 0.19, 0.04],
     leaf_autumn: [0.45, 0.36, 0.06],
     bark_pattern: 1,
+    girth: 1.0,
 };
 
 /// Every species, in id order. Trees first, then the understory.
-pub const ALL: [Species; 8] = [OAK, BEECH, BIRCH, MAPLE, SPRUCE, PINE, FERN, HAZEL];
+pub const ALL: [Species; 11] = [
+    OAK, BEECH, BIRCH, MAPLE, SPRUCE, PINE, FIR, DOUGLAS, REDWOOD, FERN, HAZEL,
+];
 /// Index of the first understory species in [`ALL`].
-pub const FIRST_UNDERSTORY: usize = 6;
+pub const FIRST_UNDERSTORY: usize = 9;
 /// Seeded variants grown per species.
-pub const VARIANTS: [usize; 8] = [4, 4, 4, 4, 4, 4, 3, 3];
+pub const VARIANTS: [usize; 11] = [4, 4, 4, 4, 4, 4, 3, 3, 3, 3, 3];

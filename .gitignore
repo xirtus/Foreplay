@@ -22,3 +22,8 @@ release-secret.txt
 /.codex/
 __pycache__/
 *.pyc
+/assets-local/
+/games/
+
+# MHR body for the snow walker (scripts/snow/fetch_body.sh), never committed
+/assets/snow/

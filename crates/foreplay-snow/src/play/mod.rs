@@ -15,6 +15,7 @@ mod build;
 pub mod env;
 pub mod glove;
 pub mod ground;
+pub mod human;
 pub mod roller;
 #[cfg(test)]
 mod tests;
@@ -101,6 +102,9 @@ pub struct Play {
     /// what happened in the last update
     pub events: Vec<Event>,
     pub fov: f32,
+    /// A camera outside the walker, for pictures of the whole figure: distance and turn from
+    /// straight in front. The walker still looks with its own eyes.
+    pub watch: Option<(f32, f32)>,
     rng: Rng,
     eye_y: Option<f32>,
     kick: Vec3,
@@ -132,6 +136,7 @@ impl Play {
             time: 0.0,
             events: vec![],
             fov: 74f32.to_radians(),
+            watch: None,
             rng: Rng(77),
             eye_y: None,
             kick: Vec3::ZERO,
@@ -386,13 +391,14 @@ impl Play {
             go: clamp(self.body.vel.length() / 3.5, 0.0, 1.0),
             stride: self.stride,
             hold: None,
+            hold_right: None,
         };
         let free = !self.arms.busy();
         if i.roll && free {
             self.toggle_roll();
         }
         if self.roller.on {
-            m.hold = self.push_roller(dt);
+            [m.hold_right, m.hold] = self.push_roller(dt).map(Some);
             return self.hands_follow(dt, m);
         }
         let first = i.fire && !self.arms.has();
@@ -491,14 +497,14 @@ impl Play {
             self.events.push(Event::Scoop(0.8));
         }
     }
-    /// Keep the ball just ahead of you; returns where the left palm rests on it.
-    fn push_roller(&mut self, dt: f32) -> Option<(Vec3, Vec3, Vec3)> {
+    /// Keep the ball just ahead of you; returns where the right and left palms rest on it.
+    fn push_roller(&mut self, dt: f32) -> [(Vec3, Vec3, Vec3); 2] {
         let f = self.ahead_flat();
-        let t = self.body.pos + f * (0.55 + self.roller.r);
+        let t = self.body.pos + f * (0.42 + self.roller.r);
         let (dx, dz) = (t.x - self.roller.p.x, t.y - self.roller.p.z);
         self.roller.roll(&mut self.snow, dx, dz, dt);
         let a = Vec3::new(f.x, 0.0, f.y);
-        Some(self.roller.hands(a)[1])
+        self.roller.hands(a)
     }
     /// Straight ahead along the ground, as (x, z).
     fn ahead_flat(&self) -> Vec2 {
@@ -574,7 +580,16 @@ impl Play {
             Some(s) => s,
             None => self.show(r),
         };
-        let eye = self.eye();
+        let own = self.eye();
+        let eye = self.watch.map_or(own, |(d, turn)| {
+            let yaw = self.yaw + std::f32::consts::PI + turn;
+            let at = Vec3::new(self.body.pos.x, 0.95, self.body.pos.y);
+            let q = Quat::from_euler(EulerRot::YXZ, yaw, -0.06, 0.0);
+            Eye {
+                p: at - q * Vec3::NEG_Z * d + Vec3::Y * 0.1,
+                q,
+            }
+        });
         let ahead = eye.q * Vec3::NEG_Z;
         let flicker = 0.92 + 0.08 * (self.time * 7.3).sin() * (self.time * 3.1).sin();
         let mut f = Frame {
@@ -696,10 +711,10 @@ impl Play {
                 paint: Paint::Skin,
                 mat,
                 cast: true,
-                show: true,
+                show: self.watch.is_none(),
             });
         }
-        for (p, q) in a.sleeves(&eye) {
+        for (p, q) in a.sleeves(&own) {
             // the long sleeve is only for the eye; its shadow ends at the elbow like an arm's
             let mat = Mat::stuff(1.0, coat, coat).at(p, q, 1.0);
             f.draws.push(Draw {
@@ -707,7 +722,7 @@ impl Play {
                 paint: Paint::Stuff,
                 mat,
                 cast: false,
-                show: true,
+                show: self.watch.is_none(),
             });
             f.draws.push(Draw {
                 mesh: sh.sleeves[1],
@@ -718,7 +733,8 @@ impl Play {
             });
         }
         let mut mat = Mat::stuff(-2.0, coat, Vec3::new(0.50, 0.03, 0.03));
-        mat.col2.w = 1.0; // the arms and head are the eye's own
+        // the arms and head are the eye's own
+        mat.col2.w = self.watch.is_none() as u32 as f32;
         mat.cake.w = 0.5;
         mat.tint.z = f.bones.len() as f32;
         f.bones.extend_from_slice(&self.body.bones);

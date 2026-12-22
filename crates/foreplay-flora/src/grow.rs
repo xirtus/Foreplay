@@ -493,9 +493,13 @@ fn grow_colonised(
 
 fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
     let mut sk = Skeleton { nodes: Vec::new() };
-    let r0 = h * 0.011;
+    let r0 = h * 0.011 * sp.girth;
+    // big trees flare at the base (redwood buttresses)
+    let flare = 0.5 + (sp.girth - 1.0).max(0.0) * 0.6;
     let trunk_r = |y: f32| {
-        r0 * (1.0 - y / h).max(0.0).powf(0.85) + 0.01 + r0 * 0.5 * (-(y + 0.3) / 0.7).exp()
+        r0 * (1.0 - y / h).max(0.0).powf(0.85)
+            + 0.01
+            + r0 * flare * (-(y + 0.3) / (0.7 * sp.girth)).exp()
     };
     // leader
     let mut trunk_ids = Vec::new();
@@ -523,6 +527,9 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
         let below = y < crown_y;
         let profile = if pine {
             (std::f32::consts::PI * t).sin().powf(0.7) * (1.0 - 0.3 * t)
+        } else if sp.crown == Crown::Ovoid {
+            // columnar (redwood): short limbs all the way, rounded top
+            (1.0 - t * t).max(0.0).sqrt() * (0.8 + 0.2 * (t * 7.0).sin())
         } else {
             (1.0 - t).powf(0.95) * (0.85 + 0.15 * (t * 9.0).sin())
         };

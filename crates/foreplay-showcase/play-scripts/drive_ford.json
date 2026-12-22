@@ -1,0 +1,1 @@
+[{"t":0.3,"vehicle":true},{"t":0.9,"shot":"ford_a"},{"t":1.0,"mv":[0,0.55]},{"t":3.5,"shot":"ford_b"},{"t":4.5,"crouch":true},{"t":4.6,"crouch":false},{"t":6.0,"shot":"ford_c"},{"t":8.0,"shot":"ford_d"},{"t":10.0,"shot":"ford_e"},{"t":12.0,"shot":"ford_f"},{"t":14.0,"shot":"ford_g"},{"t":17.0,"shot":"ford_h"},{"t":21.0,"shot":"ford_i"}]

@@ -1,0 +1,38 @@
+{
+  "id": "skate",
+  "name": "Skateboarding (Skate v2)",
+  "category": "gameplay",
+  "summary": "The skate_v2 rig: push, ollie, flip tricks, manuals, grinds on rails and ledges, powerslides, bails with ragdoll hand-off, trick lines and scoring. Andreas: the best skate setup we have.",
+  "status": "shipping",
+  "crate": "foreplay-physics",
+  "paths": [
+    "crates/foreplay-physics/src/skate_v2.rs",
+    "crates/foreplay-showcase/src/play/skate.rs"
+  ],
+  "entry": [
+    "SkateRigV2",
+    "SkateInput",
+    "SkateTrick",
+    "SkateSession"
+  ],
+  "used_by": [
+    "crates/foreplay-showcase/src/play/skate.rs"
+  ],
+  "controls": {
+    "K": "drop the board and ride / pick it up",
+    "Space (skate)": "ollie"
+  },
+  "depends": [
+    "avatar-locomotion"
+  ],
+  "tags": [
+    "sandbox",
+    "board-sports"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "templates/skate-sandbox/README.md"
+  ],
+  "repo": "",
+  "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset."
+}

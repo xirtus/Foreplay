@@ -1,0 +1,24 @@
+{
+  "id": "harness-mcp",
+  "name": "Harness (MCP / JSON-RPC)",
+  "category": "tools",
+  "summary": "Agent API: drive the engine over JSON-RPC / MCP (scenes, captures, Hyper tools).",
+  "status": "shipping",
+  "crate": "foreplay-harness",
+  "paths": [
+    "crates/foreplay-harness"
+  ],
+  "entry": [
+    "HarnessSession"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "tools"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

@@ -76,7 +76,7 @@ fn load_fixture() -> Option<(MhpkgLookSpec, MhpkgCharacterPlan)> {
 #[test]
 fn real_mc_tina_look_emits_exact_final_keys_overrides_and_unsupported_vt() {
     let Some((look, plan)) = load_fixture() else {
-        eprintln!("skipping G4-3 look fixture test: local port_mounts fixtures are absent");
+        foreplay_persona::fixtures::skip_or_fail(&format!("skipping G4-3 look fixture test: local port_mounts fixtures are absent"));
         return;
     };
     assert!(look.has_high_resolution_textures);
@@ -268,7 +268,7 @@ fn real_mc_tina_look_emits_exact_final_keys_overrides_and_unsupported_vt() {
 #[test]
 fn disabled_overrides_and_missing_high_res_slots_are_explicit_not_placeholders() {
     let Some((look, plan)) = load_fixture() else {
-        eprintln!("skipping G4-3 look fixture test: local port_mounts fixtures are absent");
+        foreplay_persona::fixtures::skip_or_fail(&format!("skipping G4-3 look fixture test: local port_mounts fixtures are absent"));
         return;
     };
 

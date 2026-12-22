@@ -26,7 +26,12 @@ snowfield --bench                # times a fixed scene: snow, hand-over, finishe
 snowfield --shots out            # saves pictures of the same scene
 snowfield --size 1280x720        # in real pixels; also sizes the window
 snowfield --browser              # as coarse as the browser version, to compare
+snowfield --shots out --watch 2.3,40   # pictures from 2.3 m away, 40° round from the front
 ```
+
+The walker is a real human shape under the parka when `scripts/snow/fetch_body.sh` has fetched
+Meta's MHR mean body (Apache-2.0, pinned sha256) into `assets/snow/body.grig`. That file is never
+committed; without it the walker keeps its drawn figure. `FOREPLAY_SNOW_BODY` points elsewhere.
 
 ## Layers
 

@@ -2890,7 +2890,7 @@ mod tests {
             )),
         ];
         if paths.iter().flatten().any(|path| !path.is_file()) {
-            eprintln!("skipping DNA 2.8 absent-data reference check: references are absent");
+            crate::fixtures::skip_or_fail(&format!("skipping DNA 2.8 absent-data reference check: references are absent"));
             return;
         }
         for path in paths.into_iter().flatten() {

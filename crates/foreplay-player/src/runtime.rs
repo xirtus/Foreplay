@@ -1189,9 +1189,12 @@ impl PlayerRuntime {
             if node.class_name == "Camera3D" {
                 let eye = extract_vec3_prop(node, "position").unwrap_or(cam.position);
                 let target = extract_vec3_prop(node, "target").unwrap_or(Vec3::ZERO);
+                // 0.5 degrees allows telephoto/scope lenses (and zoomed
+                // inspection captures); the old 15 degree floor silently
+                // widened them.
                 let fov = extract_f32_prop(node, "fov")
                     .unwrap_or(60.0)
-                    .clamp(15.0, 120.0);
+                    .clamp(0.5, 120.0);
                 cam = PerspectiveCamera3D::new(eye, fov, aspect);
                 cam.look_at(target, Vec3::Y);
                 break;

@@ -4363,7 +4363,7 @@ mod tests {
                 assert!(!panel.super_persona_preview_ui.stamp.as_ref().unwrap().skin);
             }
             Err(error) => {
-                eprintln!("skipping studio skin render assertion (no wgpu device?): {error}");
+                foreplay_persona::fixtures::skip_or_fail(&format!("skipping studio skin render assertion (no wgpu device?): {error}"));
                 panel.super_persona_preview_skin = false;
             }
         }
@@ -4463,7 +4463,7 @@ mod tests {
                 );
             }
             Err(error) => {
-                eprintln!("skipping Studio macro wgpu assertion (no wgpu device?): {error}");
+                foreplay_persona::fixtures::skip_or_fail(&format!("skipping Studio macro wgpu assertion (no wgpu device?): {error}"));
             }
         }
         panel.super_persona_preview_skin = true;
@@ -4539,7 +4539,7 @@ mod tests {
         match panel.set_super_persona_dna_v28_preview(true) {
             Ok(()) => {}
             Err(error) => {
-                eprintln!("skipping Studio DnaV28 preview render assertion: {error}");
+                foreplay_persona::fixtures::skip_or_fail(&format!("skipping Studio DnaV28 preview render assertion: {error}"));
                 return;
             }
         }
@@ -4642,7 +4642,7 @@ mod tests {
         let legacy = match panel.render_super_persona_preview() {
             Ok(()) => panel.super_persona_preview_ui.rgba.clone().unwrap(),
             Err(error) => {
-                eprintln!("skipping Studio RuntimeLook wgpu render assertion: {error}");
+                foreplay_persona::fixtures::skip_or_fail(&format!("skipping Studio RuntimeLook wgpu render assertion: {error}"));
                 let _ = std::fs::remove_dir_all(&dir);
                 return;
             }

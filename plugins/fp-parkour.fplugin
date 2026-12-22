@@ -1,0 +1,26 @@
+{
+  "id": "fp-parkour",
+  "name": "First-person parkour",
+  "category": "gameplay",
+  "summary": "Wall runs, ledge grabs and climbing from the first-person rig.",
+  "status": "experimental",
+  "crate": "foreplay-fps",
+  "paths": [
+    "crates/foreplay-fps/src/fp_parkour.rs"
+  ],
+  "entry": [
+    "ParkourState",
+    "ParkourInput"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "first-person",
+    "locomotion"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

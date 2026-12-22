@@ -1781,7 +1781,7 @@ mod tests {
         let neutral_rgba = match render_preview_rgba(&base, &neutral, size, size) {
             Ok(rgba) => rgba,
             Err(error) => {
-                eprintln!("skipping headless MHR render assertion (no wgpu device?): {error}");
+                foreplay_persona::fixtures::skip_or_fail(&format!("skipping headless MHR render assertion (no wgpu device?): {error}"));
                 return;
             }
         };
@@ -1847,7 +1847,7 @@ mod tests {
         let clay = match render_preview_rgba(&base, &deformed, size, size) {
             Ok(rgba) => rgba,
             Err(error) => {
-                eprintln!("skipping headless skin render assertion (no wgpu device?): {error}");
+                foreplay_persona::fixtures::skip_or_fail(&format!("skipping headless skin render assertion (no wgpu device?): {error}"));
                 return;
             }
         };
@@ -2129,7 +2129,7 @@ mod tests {
         ) {
             Ok(rgba) => rgba,
             Err(error) => {
-                eprintln!("skipping wgpu macro render assertion (no wgpu adapter?): {error}");
+                foreplay_persona::fixtures::skip_or_fail(&format!("skipping wgpu macro render assertion (no wgpu adapter?): {error}"));
                 let _ = fs::remove_dir_all(&dir);
                 return;
             }

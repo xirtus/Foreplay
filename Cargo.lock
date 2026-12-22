@@ -1933,12 +1933,17 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "foreplay-audio",
+ "foreplay-core",
  "foreplay-ir",
+ "gilrs",
  "image",
+ "matsynth",
  "naga",
  "parry3d",
  "pollster",
  "wgpu",
+ "winit",
 ]
 
 [[package]]
@@ -1958,6 +1963,8 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "foreplay-core",
+ "neptune 0.4.0",
+ "oxide-mst",
 ]
 
 [[package]]
@@ -2021,6 +2028,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-kit"
+version = "1.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "foreplay-net"
 version = "1.1.0"
 dependencies = [
@@ -2040,11 +2055,14 @@ dependencies = [
  "foreplay-core",
  "gltf",
  "matsynth",
+ "naga",
+ "pollster",
  "proptest",
  "serde",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
+ "wgpu",
  "zip",
 ]
 
@@ -2109,7 +2127,7 @@ dependencies = [
  "gltf",
  "image",
  "matsynth",
- "neptune",
+ "neptune 0.3.0",
  "objc2 0.6.5",
  "objc2-metal 0.3.2",
  "oxide-mst",
@@ -2167,8 +2185,10 @@ dependencies = [
  "foreplay-persona",
  "foreplay-platform",
  "image",
+ "neptune 0.4.0",
  "pollster",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "wgpu",
 ]
@@ -2197,6 +2217,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-showcase"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "foreplay-abilities",
+ "foreplay-ai",
+ "foreplay-assets",
+ "foreplay-audio",
+ "foreplay-core",
+ "foreplay-fps",
+ "foreplay-gameplay",
+ "foreplay-physics",
+ "foreplay-render",
+ "foreplay-rpg",
+ "gltf",
+ "image",
+ "pollster",
+ "serde",
+ "serde_json",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "foreplay-sim"
 version = "1.1.0"
 dependencies = [
@@ -2208,6 +2253,7 @@ dependencies = [
  "foreplay-ir",
  "foreplay-physics",
  "foreplay-rpg",
+ "oxide-mst",
  "proptest",
  "serde",
  "serde_json",
@@ -3386,6 +3432,19 @@ dependencies = [
 name = "neptune"
 version = "0.3.0"
 source = "git+https://github.com/xirtus/neptune?tag=v0.3.0#0d57c00959f6259fcd6a71a59f65233d08a516ee"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "pollster",
+ "serde",
+ "thiserror 2.0.21",
+ "wgpu",
+]
+
+[[package]]
+name = "neptune"
+version = "0.4.0"
+source = "git+https://github.com/xirtus/neptune?rev=33c80a93#33c80a9366cd88e33b62c62a3fd1ad6d1bc89f75"
 dependencies = [
  "bevy_math",
  "bytemuck",
