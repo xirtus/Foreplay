@@ -283,9 +283,58 @@ fn the_shovel_cuts_heaves_and_lays_a_block() {
     wait(&mut p, 2, tap(|i| i.scoop = true));
     wait(&mut p, 40, Input::default());
     let laid = (p.snow.w.volume() - built) * p.snow.w.rho;
-    println!("laid {kg:.2} kg as {laid:.2} kg of built snow, drift {:.4}", p.drift());
-    assert!(p.shovel.kg == 0.0 && (laid - kg).abs() < kg * 0.35, "laid as a block of about its own mass");
+    println!(
+        "laid {kg:.2} kg as {laid:.2} kg of built snow, drift {:.4}",
+        p.drift()
+    );
+    assert!(
+        p.shovel.kg == 0.0 && (laid - kg).abs() < kg * 0.35,
+        "laid as a block of about its own mass"
+    );
     assert!(p.drift().abs() < 0.05, "drift {}", p.drift());
     wait(&mut p, 1, tap(|i| i.shovel = true));
     assert!(!p.shovel.out);
+}
+
+#[test]
+fn an_igloo_goes_up_block_by_block() {
+    let mut p = Play::new(Detail::BROWSER, -4.0);
+    p.yaw = 2.4;
+    let tap = |k: fn(&mut Input)| {
+        let mut i = Input::default();
+        k(&mut i);
+        i
+    };
+    wait(&mut p, 1, tap(|i| i.igloo = true));
+    assert!(p.icing, "an igloo is started in front");
+    let n = p.igloo.as_ref().unwrap().blocks.len();
+    println!(
+        "{n} blocks, drift {:.4} kg after clearing the floor",
+        p.drift()
+    );
+    assert!(
+        (30..90).contains(&n),
+        "a dome of courses, a keystone and a tunnel: {n}"
+    );
+    assert!(
+        p.drift().abs() < 0.01,
+        "the floor dug out is heaped round it"
+    );
+    for k in 0..3 {
+        wait(&mut p, 12, Input::default());
+        wait(&mut p, 2, tap(|i| i.fire = true));
+        wait(&mut p, 25, Input::default());
+        assert_eq!(p.igloo.as_ref().unwrap().placed, k + 1, "block {k} set");
+    }
+    // every block meets the dome's shell: centres between the inner and outer radius
+    let g = p.igloo.as_ref().unwrap();
+    for b in &g.blocks[..n - 11] {
+        let r = (b.c + Vec3::new(0.0, 0.06, 0.0)).length();
+        assert!(r > 1.25 && r < 1.6, "block centre at {r} m");
+    }
+    // put aside and back: the same igloo goes on
+    wait(&mut p, 1, tap(|i| i.igloo = true));
+    assert!(!p.icing);
+    wait(&mut p, 1, tap(|i| i.igloo = true));
+    assert!(p.icing && p.igloo.as_ref().unwrap().placed == 3);
 }

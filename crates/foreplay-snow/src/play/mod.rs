@@ -16,6 +16,7 @@ pub mod env;
 pub mod glove;
 pub mod ground;
 pub mod human;
+pub mod igloo;
 pub mod roller;
 pub mod shovel;
 #[cfg(test)]
@@ -28,6 +29,7 @@ use build::Dice;
 use env::Env;
 use foreplay_gameplay::avatar::{Avatar, AvatarInput};
 use ground::SnowGround;
+use igloo::Igloo;
 use roller::Roller;
 use shovel::Shovel;
 
@@ -57,6 +59,9 @@ pub struct Input {
     pub roll: bool,
     /// press: take the shovel out, or put it away. With it, fire cuts and heaves, scoop lays a block
     pub shovel: bool,
+    /// press: start an igloo in front of you (or go on with the one there), or put it aside. Fire
+    /// sends the block in hand to where its outline shows
+    pub igloo: bool,
 }
 /// Something to hear, or to answer to.
 #[derive(Clone, Copy, Debug)]
@@ -68,6 +73,8 @@ pub enum Event {
     Scoop(f32),
     Pat(f32),
     Throw(f32),
+    /// an ice block set in its place
+    Ice(f32),
     Hit {
         p: Vec3,
         speed: f32,
@@ -88,6 +95,9 @@ struct Shown {
     roller_seen: u32,
     shovel: MeshId,
     heaps: Vec<MeshId>,
+    ice_seated: MeshId,
+    ice_moving: MeshId,
+    ice_seen: (u32, u32),
     bricks: HashMap<usize, MeshId>,
     flying: HashMap<u32, MeshId>,
     spare: Vec<MeshId>,
@@ -101,6 +111,10 @@ pub struct Play {
     pub balls: Balls,
     pub roller: Roller,
     pub shovel: Shovel,
+    pub igloo: Option<Igloo>,
+    /// laying igloo blocks
+    pub icing: bool,
+    igloo_gen: u32,
     pub avatar: Avatar,
     /// where the eyes look
     pub yaw: f32,
@@ -134,6 +148,9 @@ impl Play {
         let shovel = Shovel::new(&mut snow);
         let mut p = Play {
             shovel,
+            igloo: None,
+            icing: false,
+            igloo_gen: 0,
             env,
             arms,
             body: Body::new(),
@@ -335,7 +352,9 @@ impl Play {
             self.avatar.step_120hz(&input, &ground, self.time);
         }
         let mut to = Vec2::new(self.avatar.pos.x, self.avatar.pos.z);
-        let out = self.env.push(to, 0.28) + ground.wall_push(to, 0.27);
+        let out = self.env.push(to, 0.28)
+            + ground.wall_push(to, 0.27)
+            + self.igloo.as_ref().map_or(Vec2::ZERO, |g| g.push(to, 0.28));
         to += out;
         let floor = ground.stand(to.x, to.y);
         (self.avatar.pos.x, self.avatar.pos.z) = (to.x, to.y);
@@ -410,6 +429,23 @@ impl Play {
             } else if free && !self.arms.has() && !self.roller.on {
                 self.shovel.out = true;
             }
+        }
+        if i.igloo {
+            self.toggle_igloo(free);
+        }
+        if self.icing {
+            let f2 = self.ahead_flat();
+            let (eye, f) = (self.eye().p, Vec3::new(f2.x, 0.0, f2.y));
+            if let Some(g) = self.igloo.as_mut()
+                && let Some((h, seated)) = g.carry(dt, i.fire, eye, f)
+            {
+                if seated {
+                    self.events.push(Event::Ice(1.0));
+                }
+                (m.hold_right, m.hold) = (Some(h[0]), Some(h[1]));
+                return self.hands_follow(dt, m);
+            }
+            self.icing = false;
         }
         if self.shovel.out {
             let g = self.dig_with_shovel(dt, i);
@@ -528,6 +564,26 @@ impl Play {
         let a = Vec3::new(f.x, 0.0, f.y);
         self.roller.hands(a)
     }
+    fn toggle_igloo(&mut self, free: bool) {
+        if self.icing {
+            self.icing = false;
+            if let Some(g) = self.igloo.as_mut() {
+                g.drop_held();
+            }
+            return;
+        }
+        if !free || self.arms.has() || self.roller.on || self.shovel.out {
+            return;
+        }
+        if self.igloo.as_ref().is_none_or(|g| g.done()) {
+            let f = self.ahead_flat();
+            let p = self.body.pos + f * 2.6;
+            let (x, z) = (clamp(p.x, -16.0, 16.0), clamp(p.y, -16.0, 16.0));
+            self.igloo = Some(Igloo::new(&mut self.snow, x, z, (-f.x).atan2(-f.y)));
+            self.igloo_gen = self.igloo_gen.wrapping_add(1);
+        }
+        self.icing = true;
+    }
     fn dig_with_shovel(&mut self, dt: f32, i: &Input) -> shovel::Grip {
         let eye = self.eye();
         let f2 = self.ahead_flat();
@@ -623,6 +679,17 @@ impl Play {
             roller_seen: u32::MAX,
             shovel: r.mesh(&self.shovel.mesh),
             heaps: self.shovel.heaps.iter().map(|m| r.mesh(m)).collect(),
+            ice_seated: {
+                let id = r.mesh(&none);
+                r.hang_ice(id);
+                id
+            },
+            ice_moving: {
+                let id = r.mesh(&none);
+                r.hang_ice(id);
+                id
+            },
+            ice_seen: (u32::MAX, u32::MAX),
             bricks: HashMap::new(),
             flying: HashMap::new(),
             spare: vec![],
@@ -720,8 +787,12 @@ impl Play {
             f.draws.push(Draw {
                 mesh: sh.shovel,
                 paint: Paint::Stuff,
-                mat: Mat::stuff(-1.0, Vec3::new(0.32, 0.34, 0.37), Vec3::new(0.36, 0.23, 0.12))
-                    .at(sv.p, sv.q, 1.0),
+                mat: Mat::stuff(
+                    -1.0,
+                    Vec3::new(0.32, 0.34, 0.37),
+                    Vec3::new(0.36, 0.23, 0.12),
+                )
+                .at(sv.p, sv.q, 1.0),
                 cast: true,
                 show: true,
             });
@@ -734,6 +805,30 @@ impl Play {
                     show: true,
                 });
             }
+        }
+        // the igloo: blocks set, and the one in hand with the outline of its place
+        let ice_gen =
+            self.igloo.as_ref().map_or(0, |g| g.changes) ^ self.igloo_gen.wrapping_mul(7919);
+        if sh.ice_seen.0 != ice_gen {
+            sh.ice_seen.0 = ice_gen;
+            let m = self
+                .igloo
+                .as_ref()
+                .map(|g| g.seated_mesh())
+                .unwrap_or_default();
+            r.refill(sh.ice_seated, &m.v, &m.i);
+        }
+        match self.igloo.as_ref().filter(|_| self.icing) {
+            Some(g) => {
+                let m = g.moving_mesh();
+                r.refill(sh.ice_moving, &m.v, &m.i);
+                sh.ice_seen.1 = 1;
+            }
+            None if sh.ice_seen.1 != 0 => {
+                r.refill(sh.ice_moving, &[], &[]);
+                sh.ice_seen.1 = 0;
+            }
+            None => {}
         }
         // a big ball being rolled
         if self.roller.on {

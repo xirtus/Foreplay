@@ -116,6 +116,8 @@ fn knit(q: vec2f) -> vec3f {
 // hanging ice: refracts what is behind it, absorbs red, carries bubbles
 @fragment fn fs_ice(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let uv = v.pos.xy / g.res.xy; if (lin(v.pos.z) > textureLoad(depth_t, vec2i(v.pos.xy), 0).r * 1.0002) { discard; }
+    // an outline of where a block goes: a sparse screen-door of it
+    if (v.t.y > 1.5) { let k = floor(v.pos.xy); if (fract(52.98 * fract(dot(k, vec2f(.0671, .0058)))) > .22) { discard; } }
     let p = v.p; let e = normalize(g.cam.xyz - p); let dist = length(g.cam.xyz - p); var n = normalize(v.n); if (!front) { n = -n; }
     let a = vnd(v.l * 9. + v.t.y * 7.); let b = vnd(v.l * 34.); let wn = normalize(n + a.yzw * .05 + b.yzw * .02 * ss(8., 1., dist));
     let nv = max(dot(wn, e), 0.); let fr = .02 + .98 * pow(1. - nv, 5.); let off = (g.view * vec4f(wn, 0.)).xy * vec2f(1., -1.) * (.045 + .02 * a.x) / max(dist * .35, .4);

@@ -19,9 +19,14 @@ enum Step {
     #[default]
     Idle,
     /// cutting a load from the ground at `at`, or from built snow when `wall`
-    Cut { at: Vec3, wall: bool },
+    Cut {
+        at: Vec3,
+        wall: bool,
+    },
     Heave,
-    Lay { to: Vec3 },
+    Lay {
+        to: Vec3,
+    },
 }
 
 /// What the shovel does with the hands this frame.
@@ -62,14 +67,17 @@ fn put_cyl(m: &mut Mesh, c: Vec3, axis: Quat, r0: f32, r1: f32, len: f32, n: usi
     let base = (m.v.len() / 8) as u32;
     let slope = (r0 - r1) / len;
     for j in 0..2 {
-        let (y, r) = if j == 0 { (-len * 0.5, r0) } else { (len * 0.5, r1) };
+        let (y, r) = if j == 0 {
+            (-len * 0.5, r0)
+        } else {
+            (len * 0.5, r1)
+        };
         for i in 0..=n {
             let a = i as f32 / n as f32 * std::f32::consts::TAU;
             let (s, co) = a.sin_cos();
             let p = c + axis * Vec3::new(co * r, y, s * r);
             let nn = (axis * Vec3::new(co, slope, s)).normalize();
-            m.v
-                .extend_from_slice(&[p.x, p.y, p.z, nn.x, nn.y, nn.z, kind, 1.0]);
+            m.v.extend_from_slice(&[p.x, p.y, p.z, nn.x, nn.y, nn.z, kind, 1.0]);
         }
     }
     let w = n as u32 + 1;
@@ -84,7 +92,10 @@ fn shovel_mesh() -> Mesh {
     // the scoop: a sheet curled up at the sides and the back, both faces
     let (nx, ny) = (16usize, 12usize);
     let at = |i: usize, j: usize| {
-        let (u, w) = (i as f32 / nx as f32 * 2.0 - 1.0, j as f32 / ny as f32 * 2.0 - 1.0);
+        let (u, w) = (
+            i as f32 / nx as f32 * 2.0 - 1.0,
+            j as f32 / ny as f32 * 2.0 - 1.0,
+        );
         let (x, y) = (u * 0.26, w * 0.21);
         let z = 0.055 * u.abs().powf(3.2) + 0.035 * clamp((w + 0.2) / 1.2, 0.0, 1.0).powf(2.4)
             - 0.007 * (u * 9.4).cos();
@@ -99,8 +110,7 @@ fn shovel_mesh() -> Mesh {
                 let dy = at(i, (j + 1).min(ny)) - at(i, j.saturating_sub(1));
                 let n = dx.cross(dy).normalize() * side;
                 let p = p - Vec3::Z * if side < 0.0 { 0.003 } else { 0.0 };
-                m.v
-                    .extend_from_slice(&[p.x, p.y, p.z, n.x, n.y, n.z, 11.0, 1.0]);
+                m.v.extend_from_slice(&[p.x, p.y, p.z, n.x, n.y, n.z, 11.0, 1.0]);
             }
         }
         let w = nx as u32 + 1;
@@ -121,11 +131,38 @@ fn shovel_mesh() -> Mesh {
         }
     }
     let up = Quat::IDENTITY;
-    put_cyl(&mut m, v(0.0, 0.80, 0.032), up, 0.017, 0.0155, 0.86, 12, 8.0); // ash shaft
-    put_cyl(&mut m, v(0.0, 0.40, 0.030), up, 0.024, 0.021, 0.16, 12, 11.0); // collar
+    put_cyl(
+        &mut m,
+        v(0.0, 0.80, 0.032),
+        up,
+        0.017,
+        0.0155,
+        0.86,
+        12,
+        8.0,
+    ); // ash shaft
+    put_cyl(
+        &mut m,
+        v(0.0, 0.40, 0.030),
+        up,
+        0.024,
+        0.021,
+        0.16,
+        12,
+        11.0,
+    ); // collar
     // the D: a half ring under a wooden bar
     let side = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
-    put_cyl(&mut m, v(0.0, 1.300, 0.032), side, 0.013, 0.013, 0.10, 10, 8.0);
+    put_cyl(
+        &mut m,
+        v(0.0, 1.300, 0.032),
+        side,
+        0.013,
+        0.013,
+        0.10,
+        10,
+        8.0,
+    );
     let n = 9;
     for k in 0..n {
         let (a0, a1) = (
@@ -137,7 +174,16 @@ fn shovel_mesh() -> Mesh {
             v(a1.cos() * 0.048, 1.255 + 0.045 + a1.sin() * 0.048, 0.032),
         );
         let axis = Quat::from_rotation_arc(Vec3::Y, (p1 - p0).normalize());
-        put_cyl(&mut m, (p0 + p1) * 0.5, axis, 0.011, 0.011, p0.distance(p1) + 0.004, 8, 11.0);
+        put_cyl(
+            &mut m,
+            (p0 + p1) * 0.5,
+            axis,
+            0.011,
+            0.011,
+            p0.distance(p1) + 0.004,
+            8,
+            11.0,
+        );
     }
     m
 }
@@ -215,7 +261,15 @@ impl Shovel {
         if self.kg > 0.0 {
             let p = self.at(v(0.0, 0.2, 0.05));
             let kg = self.take(s);
-            s.burst(c3(p), v3(0.0, 0.3, 0.0), kg, 0.12, 0.5, 230.0, v3(0.0, 1.0, 0.0));
+            s.burst(
+                c3(p),
+                v3(0.0, 0.3, 0.0),
+                kg,
+                0.12,
+                0.5,
+                230.0,
+                v3(0.0, 1.0, 0.0),
+            );
         }
         self.out = false;
         self.step = Step::Idle;
@@ -323,7 +377,15 @@ impl Shovel {
                     self.step = Step::Idle;
                     let over = self.kg - MOST;
                     if over > 0.0 {
-                        s.burst(c3(tip), v3(0.0, 0.2, 0.0), over, 0.15, 0.4, 200.0, v3(0.0, 1.0, 0.0));
+                        s.burst(
+                            c3(tip),
+                            v3(0.0, 0.2, 0.0),
+                            over,
+                            0.15,
+                            0.4,
+                            200.0,
+                            v3(0.0, 1.0, 0.0),
+                        );
                         self.set_load(s, MOST);
                     }
                 }

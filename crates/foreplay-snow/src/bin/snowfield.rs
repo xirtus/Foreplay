@@ -174,6 +174,25 @@ const CUES: &[Cue] = &[
     (1195, |p, _| p.yaw -= 0.5),
     (1196, |_, i| i.scoop = true),
     (1198, |_, i| i.scoop = false),
+    // an igloo: set the first block, then (to keep the run short) all but the last few
+    (1232, |_, i| i.shovel = true),
+    (1233, |p, i| {
+        i.shovel = false;
+        p.yaw += 2.2;
+        p.pitch = -0.2
+    }),
+    (1236, |_, i| i.igloo = true),
+    (1237, |_, i| i.igloo = false),
+    (1255, |_, i| i.fire = true),
+    (1257, |_, i| i.fire = false),
+    (1291, |p, _| {
+        if let Some(g) = p.igloo.as_mut() {
+            g.placed = g.blocks.len() - 4;
+            g.changes += 1;
+        }
+    }),
+    (1300, |_, i| i.fire = true),
+    (1302, |_, i| i.fire = false),
 ];
 const SHOTS: &[(u32, &str)] = &[
     (30, "arena"),
@@ -193,6 +212,8 @@ const SHOTS: &[(u32, &str)] = &[
     (1115, "loaded"),
     (1132, "heave"),
     (1230, "laid"),
+    (1290, "block"),
+    (1318, "igloo"),
 ];
 
 fn scene(o: &Options) -> Result<(), Failure> {
@@ -352,7 +373,7 @@ impl App {
         let mut r = Renderer::new(dev, queue, view_format, self.o.look, &mut p.snow);
         r.light = self.o.light;
         println!(
-            "{}: WASD walk, Shift run, Space jump, Q crouch. Right mouse or R scoops, left mouse or E winds up and throws, F packs, N sets the ball down, G smooths a wall, B rolls a big ball, V takes the shovel (left cuts and heaves, right lays a block). T slow motion, 1 2 3 light, Esc lets go of the mouse.",
+            "{}: WASD walk, Shift run, Space jump, Q crouch. Right mouse or R scoops, left mouse or E winds up and throws, F packs, N sets the ball down, G smooths a wall, B rolls a big ball, V takes the shovel (left cuts and heaves, right lays a block), I builds an igloo (left sets each block). T slow motion, 1 2 3 light, Esc lets go of the mouse.",
             adapter.get_info().name
         );
         Ok(Run {
@@ -397,7 +418,8 @@ impl App {
             self.input.put,
             self.input.roll,
             self.input.shovel,
-        ) = (false, false, false, false, false);
+            self.input.igloo,
+        ) = (false, false, false, false, false, false);
         run.sim += (run.last.elapsed().as_secs_f32() * 1e3 - run.sim) * 0.1;
         use wgpu::CurrentSurfaceTexture as C;
         let out = match run.surface.get_current_texture() {
@@ -463,6 +485,7 @@ impl App {
             KeyCode::KeyN => i.put = true,
             KeyCode::KeyB => i.roll = true,
             KeyCode::KeyV => i.shovel = true,
+            KeyCode::KeyI => i.igloo = true,
             KeyCode::KeyT => self.slow = !self.slow,
             KeyCode::Escape => self.hold(false),
             KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 => {
