@@ -2418,6 +2418,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-skate"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-flora",
+ "foreplay-motion",
+ "foreplay-people",
+ "foreplay-persona",
+ "foreplay-physics",
+ "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=b2a2a9a)",
+]
+
+[[package]]
 name = "foreplay-snow"
 version = "1.1.0"
 dependencies = [

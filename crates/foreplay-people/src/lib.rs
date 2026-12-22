@@ -45,6 +45,7 @@
 pub mod basis;
 pub mod extremities;
 pub mod face;
+pub mod loose;
 pub mod motion;
 pub mod mover;
 pub mod outfit;
@@ -56,6 +57,7 @@ pub mod scan_feature;
 pub use face::{Expression, FaceMuscles};
 pub use foreplay_anatomy::pose::{PoseSpec, Side};
 pub use foreplay_motion::own::Style;
+pub use loose::{LooseGarment, Piece};
 pub use motion::Motion;
 pub use mover::{MotionLibrary, Mover};
 pub use outfit::{Hair, Legs, Outfit, Region, Sleeves};

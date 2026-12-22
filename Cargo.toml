@@ -17,6 +17,7 @@ members = [
     "crates/foreplay-render",
     "crates/foreplay-anatomy",
     "crates/foreplay-people",
+    "crates/foreplay-skate",
     "crates/foreplay-gnm",
     "crates/foreplay-eyes",
     "crates/foreplay-motion",

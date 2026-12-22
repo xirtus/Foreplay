@@ -78,6 +78,10 @@ pub fn trick_id(t: SkateTrick) -> u8 {
         SkateTrick::AcidDrop => 12,
         SkateTrick::SpineTransfer => 13,
         SkateTrick::Wallride => 14,
+        SkateTrick::VarialKickflip => 15,
+        SkateTrick::Air => 16,
+        SkateTrick::FiveO => 17,
+        SkateTrick::Nosegrind => 18,
     }
 }
 
@@ -98,6 +102,10 @@ pub fn trick_name(t: SkateTrick) -> &'static str {
         SkateTrick::AcidDrop => "ACID DROP",
         SkateTrick::SpineTransfer => "SPINE TRANSFER",
         SkateTrick::Wallride => "WALLRIDE",
+        SkateTrick::VarialKickflip => "VARIAL KICKFLIP",
+        SkateTrick::Air => "AIR",
+        SkateTrick::FiveO => "5-0 GRIND",
+        SkateTrick::Nosegrind => "NOSEGRIND",
     }
 }
 
@@ -225,7 +233,7 @@ impl SkateSession {
         rig.config.max_pop_velocity = 5.1;
         let fwd = Vec3::new(yaw.sin(), 0.0, yaw.cos());
         rig.rider_vel = fwd * Vec3::new(vel.x, 0.0, vel.z).dot(fwd).max(0.0);
-        let env = SkateEnvironment { ground_y: feet.y, rails: spot.rails.clone(), transitions: spot.kickers.clone(), walls: Vec::new() };
+        let env = SkateEnvironment { ground_y: feet.y, rails: spot.rails.clone(), transitions: spot.kickers.clone(), walls: Vec::new(), field: None };
         Self {
             rig,
             env,
