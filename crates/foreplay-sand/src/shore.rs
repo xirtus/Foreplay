@@ -1505,3 +1505,79 @@ impl Shore {
         None
     }
 }
+
+/// The beach as ground for the tools shared with the snow (a big rolled ball, and more to come).
+impl foreplay_lattice::ground::Ground for Shore {
+    fn surf(&self, x: f32, z: f32) -> f32 {
+        self.f.surf(x, z)
+    }
+    fn depth(&self, x: f32, z: f32) -> f32 {
+        self.f.depth(x, z)
+    }
+    /// Damp sand packs, dry and drowned sand do not: the capillary cohesion over its plateau.
+    fn packs(&self, x: f32, z: f32) -> f32 {
+        clamp(cohesion(self.f.wetness(x, z)) / 1.2, 0.0, 1.0)
+    }
+    fn carve(
+        &mut self,
+        x: f32,
+        y: f32,
+        z: f32,
+        rx: f32,
+        ry: f32,
+        rz: f32,
+        yaw: f32,
+        rough: f32,
+    ) -> f32 {
+        Shore::carve(self, x, y, z, rx, ry, rz, yaw, rough)
+    }
+    fn carve_strip(
+        &mut self,
+        x: f32,
+        z: f32,
+        yaw: f32,
+        hw: f32,
+        hl: f32,
+        ybot: f32,
+        wander: f32,
+    ) -> f32 {
+        self.carve_quad(x, z, yaw, hw, hl, ybot, wander)
+    }
+    fn spill(&mut self, x: f32, z: f32, kg: f32, sx: f32, sz: f32) {
+        let wet = self.f.wetness(x, z);
+        self.deposit(x, z, kg, sx, sz, 0.0, wet, 1.0, 0.5);
+    }
+    /// The snow's load in kPa, as how far toward packed the skin is pressed.
+    fn press(&mut self, x: f32, z: f32, r: f32, kpa: f32, flat: f32) -> f32 {
+        Shore::press(self, x, z, r, clamp(kpa / 80.0, 0.0, 1.0), flat)
+    }
+    fn plough(
+        &mut self,
+        a: (f32, f32),
+        b: (f32, f32),
+        r: f32,
+        ybot: f32,
+        ahead: f32,
+        spray: f32,
+        up: f32,
+        dt: f32,
+    ) -> f32 {
+        Shore::plough(self, a.0, a.1, b.0, b.1, r, ybot, ahead, spray, up, dt)
+    }
+    fn ball(&self, i: usize) -> &Ball {
+        &self.balls[i]
+    }
+    fn ball_mut(&mut self, i: usize) -> &mut Ball {
+        &mut self.balls[i]
+    }
+    fn ball_mesh(&mut self, i: usize) {
+        Shore::ball_mesh(self, i, 0.0);
+    }
+    fn build_ball(&mut self, i: usize, p: V3, q: Q, k: f32) -> f32 {
+        let wet = self.f.wetness(p.x, p.z);
+        self.world_ball(i, p.x, p.y, p.z, q[0], q[1], q[2], q[3], k, wet)
+    }
+    fn rng(&mut self) -> &mut Rng {
+        &mut self.d.rng
+    }
+}

@@ -353,6 +353,13 @@ impl Field {
     pub fn looseness(&self, x: f32, z: f32) -> f32 {
         self.bil(&self.loose, x, z)
     }
+    /// Sand above the bedrock at (x, z).
+    pub fn depth(&self, x: f32, z: f32) -> f32 {
+        if !(x.abs() < HALF && z.abs() < HALF) {
+            return 0.0;
+        }
+        self.bil(&self.h, x, z)
+    }
     pub fn wetness(&self, x: f32, z: f32) -> f32 {
         self.sat(Field::at(x, z).0)
     }

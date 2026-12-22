@@ -11,7 +11,7 @@ default = []
 # Draw it with wgpu.
 render = ["dep:wgpu", "dep:bytemuck", "dep:bevy_math", "dep:glam"]
 # Hands, tools, a walker, the beach, the filmed scenes and the tide game.
-play = ["render", "dep:foreplay-people", "dep:foreplay-anatomy"]
+play = ["render", "dep:foreplay-people", "dep:foreplay-anatomy", "foreplay-lattice/kit"]
 # The window: `cargo run --release -p foreplay-sand --features app --bin shoreline`
 app = ["play", "dep:winit", "dep:pollster", "dep:image", "dep:egui", "dep:egui-wgpu", "dep:cpal"]
 
