@@ -72,6 +72,7 @@ pub const SOP_OP_KINDS: &[&str] = &[
     "CurveAnimate",
     "BlendShapes",
     "SequenceBlend",
+    "ConvexDecompose",
 ];
 
 /// One input or output port.
@@ -415,6 +416,7 @@ impl SopOp {
             SopOp::CurveAnimate(_) => "CurveAnimate",
             SopOp::BlendShapes(_) => "BlendShapes",
             SopOp::SequenceBlend(_) => "SequenceBlend",
+            SopOp::ConvexDecompose(_) => "ConvexDecompose",
         }
     }
 
@@ -514,6 +516,8 @@ impl SopOp {
                 vec![detail()]
             }
             SopOp::SurfaceWalk(_) => vec![detail(), vec![]],
+            // Hull faces are new surface; ids and detail data are what still has meaning.
+            SopOp::ConvexDecompose(_) => vec![detail()],
         }
     }
 
@@ -1029,7 +1033,7 @@ impl SopOp {
                         n(Vertex, "point_ref"),
                         n(Prim, "material_id"),
                     ],
-                    canonical_mesh_writes(),
+                    with_canonical(&[n(Prim, "fracture_parent_id"), n(Prim, "cluster_id")]),
                     T::Rewires,
                     false,
                     Halo::Global,
@@ -1209,6 +1213,21 @@ impl SopOp {
                         C::Linear,
                     )
                 }
+                SopOp::ConvexDecompose(_) => (
+                    geo_in(),
+                    vec![
+                        n(Point, "P"),
+                        n(Vertex, "point_ref"),
+                        n(Prim, "fracture_piece_id"),
+                    ],
+                    with_canonical(&[n(Prim, "hull_id"), n(Prim, "hull_concave")]),
+                    T::Rewires,
+                    false,
+                    Halo::Global,
+                    I::CanonicalOnly,
+                    G::CpuOnly,
+                    C::Superlinear,
+                ),
                 SopOp::SequenceBlend(p) => {
                     let mut reads = vec![n(Point, "P"), n(Vertex, "point_ref")];
                     let mut writes = vec![n(Point, "P"), n(Detail, "blend_delta_bytes")];
@@ -1425,6 +1444,7 @@ pub(crate) mod tests {
                 blend: 0.5,
                 ..Default::default()
             }),
+            SopOp::ConvexDecompose(crate::convex_decompose::DecomposeParams::default()),
         ]
     }
 

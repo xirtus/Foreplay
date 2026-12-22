@@ -4,12 +4,16 @@
 pub mod arbor_geometry;
 pub mod cage_bake;
 pub mod constraint_graph;
+pub mod convex_decompose;
+pub mod convex_hull;
 pub mod curve_animate;
 pub mod fhda_interface;
 pub mod fracture_asset;
+pub mod fracture_levels;
 pub mod geo_carry;
 pub mod geo_detail;
 mod geo_fingerprint;
+pub mod glue_spread;
 pub mod io;
 pub mod kinefx;
 pub mod kinefx_retarget;

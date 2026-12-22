@@ -2106,6 +2106,7 @@ dependencies = [
  "foreplay-gameplay",
  "foreplay-ir",
  "foreplay-persona",
+ "foreplay-polyamour",
  "rapier2d",
  "rapier3d",
  "serde",
