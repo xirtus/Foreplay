@@ -252,3 +252,89 @@ fn both_palms_stay_on_a_rolled_ball() {
     println!("palms within {:.1} cm of the ball's skin", worst * 100.0);
     assert!(worst < 0.03, "palms {:.1} cm off the ball", worst * 100.0);
 }
+
+#[test]
+fn the_shovel_cuts_heaves_and_lays_a_block() {
+    let mut p = Play::new(Detail::BROWSER, -4.0);
+    (p.yaw, p.pitch) = (2.4, -0.45);
+    let tap = |k: fn(&mut Input)| {
+        let mut i = Input::default();
+        k(&mut i);
+        i
+    };
+    wait(&mut p, 1, tap(|i| i.shovel = true));
+    assert!(p.shovel.out, "the shovel comes out with empty hands");
+    let cut = |p: &mut Play| {
+        wait(p, 2, tap(|i| i.fire = true));
+        wait(p, 45, Input::default());
+    };
+    cut(&mut p);
+    let kg = p.shovel.kg;
+    println!("first load {kg:.2} kg, drift {:.4} kg", p.drift());
+    assert!(kg > 1.0 && kg <= 7.0, "a cut fills the blade: {kg} kg");
+    assert!(p.drift().abs() < 0.01, "the load is booked: {}", p.drift());
+    // heave it: it leaves the blade as flowing snow and broken pieces
+    wait(&mut p, 2, tap(|i| i.fire = true));
+    wait(&mut p, 30, Input::default());
+    assert!(p.shovel.kg == 0.0 && p.snow.flowing() > 0, "heaved");
+    // another load, laid down as built snow
+    cut(&mut p);
+    let (kg, built) = (p.shovel.kg, p.snow.w.volume());
+    wait(&mut p, 2, tap(|i| i.scoop = true));
+    wait(&mut p, 40, Input::default());
+    let laid = (p.snow.w.volume() - built) * p.snow.w.rho;
+    println!(
+        "laid {kg:.2} kg as {laid:.2} kg of built snow, drift {:.4}",
+        p.drift()
+    );
+    assert!(
+        p.shovel.kg == 0.0 && (laid - kg).abs() < kg * 0.35,
+        "laid as a block of about its own mass"
+    );
+    assert!(p.drift().abs() < 0.05, "drift {}", p.drift());
+    wait(&mut p, 1, tap(|i| i.shovel = true));
+    assert!(!p.shovel.out);
+}
+
+#[test]
+fn an_igloo_goes_up_block_by_block() {
+    let mut p = Play::new(Detail::BROWSER, -4.0);
+    p.yaw = 2.4;
+    let tap = |k: fn(&mut Input)| {
+        let mut i = Input::default();
+        k(&mut i);
+        i
+    };
+    wait(&mut p, 1, tap(|i| i.igloo = true));
+    assert!(p.icing, "an igloo is started in front");
+    let n = p.igloo.as_ref().unwrap().blocks.len();
+    println!(
+        "{n} blocks, drift {:.4} kg after clearing the floor",
+        p.drift()
+    );
+    assert!(
+        (30..90).contains(&n),
+        "a dome of courses, a keystone and a tunnel: {n}"
+    );
+    assert!(
+        p.drift().abs() < 0.01,
+        "the floor dug out is heaped round it"
+    );
+    for k in 0..3 {
+        wait(&mut p, 12, Input::default());
+        wait(&mut p, 2, tap(|i| i.fire = true));
+        wait(&mut p, 25, Input::default());
+        assert_eq!(p.igloo.as_ref().unwrap().placed, k + 1, "block {k} set");
+    }
+    // every block meets the dome's shell: centres between the inner and outer radius
+    let g = p.igloo.as_ref().unwrap();
+    for b in &g.blocks[..n - 11] {
+        let r = (b.c + Vec3::new(0.0, 0.06, 0.0)).length();
+        assert!(r > 1.25 && r < 1.6, "block centre at {r} m");
+    }
+    // put aside and back: the same igloo goes on
+    wait(&mut p, 1, tap(|i| i.igloo = true));
+    assert!(!p.icing);
+    wait(&mut p, 1, tap(|i| i.igloo = true));
+    assert!(p.icing && p.igloo.as_ref().unwrap().placed == 3);
+}

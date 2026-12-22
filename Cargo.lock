@@ -2266,6 +2266,7 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "cpal",
  "foreplay-gameplay",
  "glam 0.33.12",
  "image",

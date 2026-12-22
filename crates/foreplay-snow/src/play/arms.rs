@@ -118,6 +118,8 @@ pub struct Moving {
     pub hold: Option<(Vec3, Vec3, Vec3)>,
     /// and the right palm rests here (both push a big ball)
     pub hold_right: Option<(Vec3, Vec3, Vec3)>,
+    /// both hands close round a handle (the shovel) instead of resting flat
+    pub clasp: bool,
 }
 
 #[derive(Debug)]
@@ -530,6 +532,10 @@ impl Arms {
                 g: eye.dir(g),
                 d: 0.0,
             };
+        }
+        if m.clasp {
+            let fist = [0.62, 0.62, 0.62, 0.62, 0.55];
+            (curl_l, free_r, tl.d, tr.d) = (fist, Some(fist), 0.010, 0.006);
         }
         // palms on something that moves with the walker keep up with it, or a gap opens at every step
         let rate = if m.hold_right.is_some() { 60.0 } else { rate };
