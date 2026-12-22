@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sha2::{Digest, Sha256};
 use super_persona::{
     CharacterDocument, CharacterDocumentError, CharacterGroomReceipt, CharacterSourceOrigin,
-    CharacterSourceProvenance, GroomRenderConfig, SuperPersonaCommand, SuperPersonaError,
-    SuperPersonaProgram,
+    CharacterSourceProvenance, GroomCardsReceipt, GroomRenderConfig, SuperPersonaCommand,
+    SuperPersonaError, SuperPersonaProgram,
 };
 
 static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
@@ -514,6 +514,7 @@ fn round43_groom_render_config_persists_and_survives_reopen() {
         strand_lod_subdivisions: 1,
         cards_enabled: false,
         physics_enabled: false,
+        ..GroomRenderConfig::default()
     };
     let receipt = receipt.with_render_config(config).unwrap();
     let groom_doc = document
@@ -558,4 +559,75 @@ fn round43_groom_render_config_persists_and_survives_reopen() {
     assert_eq!(reopened_config.strand_lod_subdivisions, 1);
     assert_eq!(reopened_config.cards_enabled, false);
     assert_eq!(reopened_config.physics_enabled, false);
+}
+
+#[test]
+fn round62_cards_receipt_and_physics_defaults_survive_reopen() {
+    let fixture = Fixture::new();
+    let document = fixture.create();
+    let (binding_file, curves_file, _, _) = write_valid_groom(&fixture);
+    let receipt = document
+        .validated_authored_groom(&fixture.document, &binding_file, &curves_file)
+        .unwrap();
+    assert!(receipt.cards().is_none());
+    // Authored physics defaults (no simulation claim).
+    let rc = receipt.render_config();
+    assert_eq!(rc.physics_damping, 0.1);
+    assert_eq!(rc.physics_collision_radius_m, 0.01);
+    assert_eq!(rc.physics_gravity_scale, 1.0);
+    assert!(!rc.physics_enabled);
+
+    let cards = GroomCardsReceipt {
+        quad_count: 715,
+        atlas_cols: 4,
+        atlas_rows: 4,
+        geometry_sha256: "a".repeat(64),
+        atlas_sha256: Some("b".repeat(64)),
+        atlas_width: 1024,
+        atlas_height: 1024,
+        provenance: "strand_to_card_baker_derived".to_string(),
+    };
+    let receipt = receipt.with_cards(Some(cards.clone())).unwrap();
+    assert_eq!(receipt.cards(), Some(&cards));
+    let config = GroomRenderConfig {
+        strand_lod_subdivisions: 1,
+        cards_enabled: true,
+        physics_enabled: false,
+        physics_damping: 0.25,
+        physics_collision_radius_m: 0.02,
+        physics_gravity_scale: 0.5,
+    };
+    let receipt = receipt.with_render_config(config).unwrap();
+    let groom_doc = document.with_revised_authored_groom(Some(receipt)).unwrap();
+
+    let json = serde_json::to_string(&groom_doc).unwrap();
+    let reparsed: CharacterDocument = serde_json::from_str(&json).unwrap();
+    assert_eq!(reparsed, groom_doc);
+    let rc = reparsed.authored_groom().unwrap();
+    assert_eq!(rc.cards(), Some(&cards));
+    assert_eq!(rc.render_config().physics_damping, 0.25);
+    assert_eq!(rc.render_config().physics_collision_radius_m, 0.02);
+    assert_eq!(rc.render_config().physics_gravity_scale, 0.5);
+    assert!(rc.render_config().cards_enabled);
+
+    // Legacy JSON with no cards field deserializes to None; missing physics
+    // fields fall back to their defaults.
+    let mut raw: serde_json::Value = serde_json::from_str(&json).unwrap();
+    raw["authored_groom"].as_object_mut().unwrap().remove("cards");
+    let legacy: CharacterDocument = serde_json::from_value(raw).unwrap();
+    assert!(legacy.authored_groom().unwrap().cards().is_none());
+
+    // Wrong provenance is rejected.
+    let bad = GroomCardsReceipt { provenance: "source_recovered".into(), ..cards.clone() };
+    assert!(legacy.authored_groom().unwrap().clone().with_cards(Some(bad)).is_err());
+
+    // Save + reopen via the program keeps the cards + physics config.
+    let mut program = SuperPersonaProgram::new_project("Round 62 cards").unwrap();
+    program.apply(0, attach(groom_doc.clone()), "user", Some("attach")).unwrap();
+    let dir = fixture.root.join("round62_program_out");
+    let saved = program.save(&dir).unwrap();
+    let reopened = SuperPersonaProgram::open(&saved).unwrap();
+    let rc = reopened.character_document().unwrap().authored_groom().unwrap();
+    assert_eq!(rc.cards(), Some(&cards));
+    assert_eq!(rc.render_config().physics_damping, 0.25);
 }

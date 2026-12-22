@@ -1,8 +1,8 @@
 # Super Persona gap audit
 
-**Snapshot:** 2026-12-22 **03:19 CST**, round-61 status refresh (after round60 G4
-eye-channel absence+hero fail-closed gate+G5-3 solver boundary;no new gate
-receipt;G7 candidate PASS4/4 unsigned;G4 3/4,G5 1/4,G6 2/4;no G8). This
+**Snapshot:** 2026-12-22 **03:48 CST**, round-62 status refresh (after round61
+shorts-boundary simulation alternative;no new gate receipt;G7 candidate PASS
+4/4 unsigned;G4 3/4,G5 1/4,G6 2/4;no G8). This
 is the gap register for [super-persona.md](super-persona.md);
 [super-persona-status.md](super-persona-status.md) is the one-page state.
 Counts are reported evidence; this docs-only refresh did not re-run suites.
@@ -130,6 +130,19 @@ bounded example-level,not whole-renderer retrofit. G4-4 FAIL3/4.
 worst.411,area.82–1.199,dot.537,stretch1.0557;no full run. Seam topology fixed
 1.516mm,unaffected by substeps;needs seam-geometry change. 32×2/alternate
 ordering not run;defaults unchanged. G5-3 FAIL.
+
+**Round-61 G5-3 shorts simulation alternative — FAIL (no new receipt):**
+[shorts boundary JSON](../../port_mounts/persona-tina-g5-3-second-shape/g5_3_round61_shorts_boundary.json):
+CA_ARCJ_SHORTS LOD0(ChaosClothAsset_1;render6032/sim5459,10648 sim faces,10
+patterns);nearest map covers5459 sim verts,seam residual0.000mm(≤1.0 PASS;
+avoids top1.516mm seam). Lenient loader16 non-manifold edges;16112 edges/296
+boundary/15800 interior. **Static shorts 0/121 pass both shapes:**shape1
+worst−1.485mm,43,543 body pairs;shape2 worst−1.563mm,48,787 pairs;head0,
+area1.0,dot1.0,flips0. One-step shape2 gravity-on:flips266,dot−.999,area
+.733–1.217,worst.459mm,stretch1.2141;gravity-off:flips275,dot−.999,area
+.781–1.215,worst.467mm,stretch1.2128. No full gravity run;needs prepared
+shorts fit/settle;`garment_sim_tina_shorts_static_gate` FAILED(2 tests,exit101;
+305.2s/524.5s logs). **G5-3 remains FAIL;G5 1/4.**
 
 **Round-53 G7 re-audit (prior):** FAIL — 2 PASS /2 FAIL; G7-1 PASS,G7-4
 PASS;G7-2 FAIL,G7-3 FAIL; no candidate,no G8. Attempted2026-12-22T07:40:56Z,
@@ -419,6 +432,7 @@ licence-boundary1,Python rights18. No full all-targets run.
 | **G5-2 — FAIL; persisted LOD VERIFIED, hole still unproven** | hole metric15–25% root-hit;round45 geometry coverage98.9–99.6% mask-on-geometry consistent subpixel;high-res capture missing. **Round46 persisted LOD verified:** lod1 doc→`strand LOD ·1(persisted render_config)`,68,005 curves,3,047,186 segments,292,529,856B,PNGsha6283814a…=round24 LOD1;default→subdiv2,6,094,372 segments,585,059,712B,PNGshad21635aa…=round15;halves segment/bytes. | Persisted config reaches Studio hero draw;still no no-hole proof/no high-res/card actual geometry/physics state/no source card dump. Still FAIL. |
 | **G5-3 — FAIL; seam .36 area fails** | round43 static121/121 PASS;seam.55 1.516mm>1.0;gravity-on114/121 partial,14 fails,worst0.196mm,13 flips. Round44 seam.36:0.992mm PASS;area frame0 0.771–1.199<0.80,first25 measured frames0..200 all fail;worst clearance0.478mm,0 flips,max stretch1.0557,stoppedlabel200/no full121 run. | Per-residual clamp/additional iterations not completed;still need seam≤1.0 and complete121/121,zero flips. Synthetic shoulder33/121 unchanged. FAIL. |
 | **Round60 G5-3 solver-quality boundary** | 16×4 shape2 labels0–217(27/121):0 fail,worst.367mm,area.819–1.199,min_dot.731,flips0,stretch1.0359;16×2 worst.411,dot.537,stretch1.0557;no full run;seam topology1.516mm unaffected by substeps;32×2/ordering not run;defaults unchanged. | G5-3 still FAIL;seam needs geometry change. |
+| **Round61 G5-3 shorts boundary** | shorts seam0.000mm PASS;raw static0/121 both shapes,worst−1.485/−1.563mm,43,543/48,787 body pairs;one-step flips266/275;no full run;needs fit/settle pipeline. | G5-3 FAIL;no new receipt. |
 | **G5-4 — FAIL; wardrobe clip + five poses×two LODs×3views** | neutral0.976214;pose9 0.980384;pose27 0.979102;clip:neck front0.977844;clip:forearm0.976214;round47 clip:neck profile0.997106/studio0.996408; **round48 clip:wardrobe front0.976214(diff850,masks35,362/35,260),profile0.998036(diff203,103,270/103,205),studio0.994362(diff444,78,553/78,501),all3 views,build EXIT0,all exit0;front pose changes8,990px but hair mask equals neutral;profile/studio distinct.** | Round50 correction:captures include static cloth geometry,not hair-only;adds blink/jaw LOD1+baseline and LOD0→LOD1 4 front states: blink35,446/35,345 diff875 IoU0.975581;jaw35,020/34,882 diff904 IoU0.974465;turn0.980384. No threshold;intersection not performed(root removal invalid). Still no cloth simulation/intersection tolerance/Player LOD/temporal. **Still FAIL.** |
 | **G6 — FAIL 2 PASS /2 FAIL (round49), no candidate** | [G6-render-export-receipt.md](gates/G6-render-export-receipt.md)/JSON: HEAD`363617bc…`/digest`9bb54660…` at05:52:59Z (5,216 files/932,341,911 B); **G6-3 PASS,G6-4 PASS;G6-1 FAIL,G6-2 FAIL**;no candidate;no G7. G6-1 no fixed-rig complete-character matrix/readout. G6-2 metadata flags true but byte_level_zero_ue_eula_verified=false/no derived-byte proof. | G6-1/G6-2 FAIL. G6-3/G6-4 PASS retained. Round49 evidence docs/tests review of commit363617bc;no G6-1 render rerun. **No G6 candidate;no G7.** |
 | **G6-2/G6-3 export package (round46; now G6-3 PASS)** | [super-persona-g6-2-3-round46.md](super-persona-g6-2-3-round46.md):`export_revision_package`/`load_revision_package`;self-contained JSON+GLB dir with manifest revision/digests/rights policy+cleared ids/evaluation summary/file roles/provenance;export stages/renames/checks;loader only package rehash/re-gate/reopen. `cargo test ... export_package`→2 passed. Round47 G6-3 PASS. | **G6-2 still FAIL:** minimal package only,not PersonaCookedPack/FPPERS01;no cook from DNA;no byte-level zero-UE-EULA/reference audit;no material digest;look/materials/provider/.mhpkg not embedded;evaluation equality stored summary,not new DnaV28 run. |
@@ -452,8 +466,9 @@ licence-boundary1,Python rights18. No full all-targets run.
    and clip:neck/forearm sweeps;round47 adds profile+studio clip:neck;
    round48 clip:wardrobe front/profile/studio but front hair silhouette
    unchanged;no high-res no-hole proof,no cards/physics,G5-3 seam .36 area
-   fail;round60 16×4 boundary 27/121 measured,0fail,worst.367,stretch1.0359,
-   dot.731 but seam topology1.516mm unaffected;no full run;no G5 candidate.
+   fail;round61 shorts seam0.000mm PASS but static overlap0/121 both shapes,
+   worst−1.485/−1.563mm,43,543/48,787 body pairs;one-step flips266/275.
+   No G5 candidate.
 4. **G4-4 only blocker after round55 eye maps:** authored local DCC2048² eye
    basecolour L/R+adapted1024² normal wired. Round60 proves eye roughness/
    metallic/fuzz/SRMF absent from captured source;GLB .22/0 is preview attach
@@ -477,6 +492,9 @@ licence-boundary1,Python rights18. No full all-targets run.
 - Pre-round59 G7 text says round57 actual-distance capture still missing;
   round58 actual Player1280×720/FOV60 Metal hardware19 captures:4/5 checks
   pass,only boundary-pop fails all3;gate unchanged3/4,no new receipt.
+- Pre-round62 G5-3 text stops at round60 solver boundary;round61 shorts seam
+  PASS0.000mm but raw static overlap0/121 both shapes,worst−1.485/−1.563mm,
+  43,543/48,787 pairs;one-step flips266/275;G5-3 FAIL/no new receipt.
 - Pre-round60 G7 text says FAIL3/4 pending boundary-pop fix;round59 re-audit
   is candidate PASS4/4 unsigned,L2 passes all boundaries;HEAD7bd19e50…/
   digest42fd8371… at09:01:11Z (5,438 files/944,989,415 B);G4/G5/G6 still

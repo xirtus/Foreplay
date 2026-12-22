@@ -2278,6 +2278,29 @@ fn inspect_glb_geometry(
             )
             .with_hero_strands(strands, volume);
         dispatch.hero_strand_vertex_tints = vertex_tints;
+        // Round-62 G5-2 opt-in derived-card capture (env only; default unchanged).
+        if let Ok(cards_path) = std::env::var("FOREPLAY_G5_CARDS_GEOMETRY") {
+            let json = std::fs::read_to_string(&cards_path).map_err(|error| error.to_string())?;
+            let atlas: foreplay_persona::HairCardAtlas =
+                serde_json::from_str(&json).map_err(|error| error.to_string())?;
+            dispatch.hair_card_count = atlas.quads.len() as u32;
+            dispatch.hair_cards =
+                foreplay_render::PersonaGpuFrameDispatch::pack_hair_card_quads(&atlas.quads);
+            dispatch.hair_atlas_dims = [atlas.atlas_cols, atlas.atlas_rows];
+            if let Ok(tex_path) = std::env::var("FOREPLAY_G5_CARDS_ATLAS") {
+                let bytes = std::fs::read(&tex_path).map_err(|error| error.to_string())?;
+                dispatch.hair_texture_atlas = Some((bytes, 1024, 1024));
+            }
+            if std::env::var("FOREPLAY_G5_CARDS_ONLY").ok().as_deref() == Some("1") {
+                dispatch.hero_strands.clear();
+                dispatch.hero_strand_vertex_tints = None;
+                dispatch.hero_groom = None;
+            }
+            report.details.push(format!(
+                "G5 derived cards attached · {} quads · atlas {}x{} (env FOREPLAY_G5_CARDS_GEOMETRY)",
+                atlas.quads.len(), atlas.atlas_cols, atlas.atlas_rows
+            ));
+        }
         dispatch.hair_sheen.melanin = authored_look.melanin;
         dispatch.hair_sheen.roughness_longitudinal = authored_look.roughness_longitudinal;
         dispatch.hair_sheen.roughness_azimuthal = authored_look.roughness_azimuthal;

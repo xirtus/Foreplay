@@ -77,6 +77,27 @@ pub fn parse_tessera_hw_consumer_flag(value: &str) -> HwQueueConsumerMode {
     }
 }
 
+/// Wave L G3x: opt-in flag for conservative Hi-Z occlusion in the GPU-driven editor view.
+///
+/// Set `FOREPLAY_TESSERA_GPU_DRIVEN_HIZ=1` (also `true`/`on`/`yes`/`hiz`) to enable it when the
+/// persistent [`Viewport3dResidentState::tessera_gpu_driven_view`] is built. Unset (the
+/// default) keeps the existing plain hierarchy cull, so a normal editor launch is unchanged.
+/// A caller can also call `TesseraGpuDrivenViewState::enable_hiz_occlusion` directly.
+pub fn tessera_gpu_driven_hiz_from_env() -> bool {
+    std::env::var("FOREPLAY_TESSERA_GPU_DRIVEN_HIZ")
+        .map(|value| parse_tessera_gpu_driven_hiz_flag(&value))
+        .unwrap_or(false)
+}
+
+/// Parse a `FOREPLAY_TESSERA_GPU_DRIVEN_HIZ` value: the documented truthy spellings enable the
+/// conservative Hi-Z occlusion path; anything else keeps it off.
+pub fn parse_tessera_gpu_driven_hiz_flag(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "on" | "yes" | "hiz"
+    )
+}
+
 /// Interactive Rays House rendering tier selector for the 3D Editor viewport.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum RaysHouseTier {
@@ -335,6 +356,23 @@ impl Viewport3dResidentState {
             id.hash(&mut h);
             node.class_name.hash(&mut h);
             visible_3d(node).hash(&mut h);
+            // Wave L G3w: the procedural mesh primitive + its parameters are scene state too.
+            // A parameter edit must invalidate the cached draw-item list exactly like a move.
+            if let Some(IrValue::String(primitive)) = node.properties.get("polyamour_primitive") {
+                primitive.hash(&mut h);
+            }
+            for key in [
+                crate::tessera_gpu_driven_view::TESSERA_GPU_DRIVEN_SPHERE_STACKS_PROPERTY,
+                crate::tessera_gpu_driven_view::TESSERA_GPU_DRIVEN_SPHERE_SLICES_PROPERTY,
+                crate::tessera_gpu_driven_view::TESSERA_GPU_DRIVEN_SPHERE_RADIUS_PROPERTY,
+            ] {
+                match node.properties.get(key) {
+                    Some(IrValue::I64(value)) => value.hash(&mut h),
+                    Some(IrValue::F64(value)) => value.to_bits().hash(&mut h),
+                    Some(IrValue::String(value)) => value.hash(&mut h),
+                    _ => {}
+                }
+            }
             if let Some(IrValue::String(recipe)) = node
                 .properties
                 .get(foreplay_ir::flora_recipe::FLORA_RECIPE_PROPERTY)
@@ -783,7 +821,14 @@ impl Viewport3dResidentState {
                     match crate::tessera_gpu_driven_view::TesseraGpuDrivenViewState::new(
                         device, scene, width, height, digest,
                     ) {
-                        Ok(view) => {
+                        Ok(mut view) => {
+                            if tessera_gpu_driven_hiz_from_env() {
+                                if let Err(error) = view.enable_hiz_occlusion(device) {
+                                    self.tessera_gpu_driven_view = None;
+                                    self.tessera_gpu_driven_view_error = Some(error);
+                                    return false;
+                                }
+                            }
                             self.tessera_gpu_driven_view = Some(view);
                             self.tessera_gpu_driven_view_builds =
                                 self.tessera_gpu_driven_view_builds.saturating_add(1);
@@ -2299,6 +2344,19 @@ pub fn resolve_node_tri_mesh(
             .map(|mesh| mesh.triangles.clone());
     }
 
+    // Wave L G3w: the 1M displaced sphere is a real procedural scene primitive. It is resolved
+    // here (before the `selected_node` Polyamour shortcut below) so it works whether the node is
+    // selected or not, and it is regenerated from the persisted parameters on every scene sync.
+    if let Some((stacks, slices, radius)) =
+        crate::tessera_gpu_driven_view::tessera_gpu_driven_sphere_params_from_node(node)
+    {
+        return Some(
+            crate::tessera_gpu_driven_view::tessera_gpu_driven_displaced_sphere_tri_mesh(
+                stacks, slices, radius,
+            ),
+        );
+    }
+
     if app.selected_node == Some(node.id)
         && (node.properties.contains_key("polyamour_sculpt_mesh_json")
             || node.properties.contains_key("sop_dag_json")
@@ -3715,6 +3773,236 @@ mod tests {
             snapshot.routing_counters.hw_clusters_count, 0,
             "this capture has no mode-2 hardware-queue clusters"
         );
+    }
+
+    /// Wave L G3w: the procedural displaced sphere is a normal persistent `IrScene` node. Its
+    /// draw item is produced by the real viewport scene sync (never injected into
+    /// `frame_input.draw_items`), survives a tick on every UI frame, and survives an explicit
+    /// cache wipe + node selection. A small 40x48 parameter set keeps the DAG build cheap here;
+    /// the 1M default is covered by the ignored test below and the G3w capture example.
+    #[test]
+    fn tessera_gpu_driven_scene_node_survives_scene_sync_and_ticks() {
+        let mut app = ForeplayEditorApp::new("TesseraGpuDrivenSceneNodeTest");
+        if !app
+            .render_device
+            .as_ref()
+            .is_some_and(|d| d.is_hardware_accelerated())
+        {
+            eprintln!(
+                "skipping: no hardware wgpu adapter for the GPU-driven scene-node sync test"
+            );
+            return;
+        }
+        app.set_workspace(crate::EditorWorkspace::Workspace3D);
+        app.selected_node = None;
+        app.view_mode_3d = ViewMode3D::TesseraVisBufGpuDriven;
+        app.camera_3d = crate::camera::Camera3D {
+            yaw: std::f32::consts::FRAC_PI_2,
+            pitch: 0.0,
+            distance: 58.041,
+            target: Vec3::ZERO,
+            fov_y: 15.0_f32.to_radians(),
+        };
+        let (stacks, slices) = (40usize, 48usize);
+        let expected_triangles = (stacks - 1) * 2 * slices;
+        let node_id = NodeId::new(1, 1).expect("node id");
+        let node = crate::tessera_gpu_driven_view::tessera_gpu_driven_displaced_sphere_node(
+            node_id,
+            "TesseraSceneNodeSphere",
+            stacks,
+            slices,
+            5.0,
+        );
+        app.execute_command(EditorCommand::InsertNode { node });
+
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let mut signatures = Vec::new();
+        let mut ticks = Vec::new();
+        for step in 0..3u32 {
+            if step > 0 {
+                app.session.verify_headless_ticks(1);
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(rect),
+                time: Some(f64::from(step) / 60.0),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.render_ui(ui));
+            output.textures_delta.clear();
+            let (signature, items, builds, frames, tick) =
+                with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
+                    (
+                        state.last_scene_signature,
+                        state.frame_input.draw_items.len(),
+                        state.tessera_gpu_driven_view_builds,
+                        state
+                            .tessera_gpu_driven_view
+                            .as_ref()
+                            .map_or(0, |view| view.frames_rendered),
+                        app.session.tree.tick_count,
+                    )
+                });
+            signatures.push(signature);
+            ticks.push(tick);
+            assert_eq!(
+                items, 1,
+                "the scene node must produce exactly one draw item on every sync"
+            );
+            assert_eq!(
+                builds, 1,
+                "tick-driven scene sync must not rebuild the persistent view"
+            );
+            assert_eq!(frames, u64::from(step + 1));
+        }
+        assert_eq!(ticks, vec![0, 1, 2]);
+        assert!(
+            signatures.windows(2).all(|pair| pair[0] != pair[1]),
+            "every tick must change the scene signature and force the sync: {signatures:?}"
+        );
+        let (counts, digest, error) =
+            with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
+                let view = state
+                    .tessera_gpu_driven_view
+                    .as_ref()
+                    .expect("GPU-driven view from the scene node");
+                (
+                    view.counts.clone(),
+                    view.scene_digest,
+                    state.tessera_gpu_driven_view_error.clone(),
+                )
+            });
+        assert!(error.is_none(), "GPU-driven view error: {error:?}");
+        assert_eq!(counts.draw_items, 1);
+        assert_eq!(counts.source_triangles, expected_triangles);
+
+        // The old Wave K capture injected frame_input.draw_items after a prime frame. Drop that
+        // cached list and select the node; the next ticked UI frame must rebuild the very same
+        // draw item from the scene node (and keep the persistent view because the digest is equal).
+        with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
+            state.frame_input.draw_items.clear();
+        });
+        app.selected_node = Some(node_id);
+        app.session.verify_headless_ticks(1);
+        let input = egui::RawInput {
+            screen_rect: Some(rect),
+            time: Some(3.0 / 60.0),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.render_ui(ui));
+        output.textures_delta.clear();
+        let (items, builds, frames, error, digest_after) =
+            with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
+                (
+                    state.frame_input.draw_items.len(),
+                    state.tessera_gpu_driven_view_builds,
+                    state
+                        .tessera_gpu_driven_view
+                        .as_ref()
+                        .map_or(0, |view| view.frames_rendered),
+                    state.tessera_gpu_driven_view_error.clone(),
+                    state
+                        .tessera_gpu_driven_view
+                        .as_ref()
+                        .map_or(0, |view| view.scene_digest),
+                )
+            });
+        assert_eq!(
+            items, 1,
+            "a ticked sync after a wiped cache must regenerate the draw item from the scene node"
+        );
+        assert_eq!(builds, 1, "the rebuilt draw item has the same digest");
+        assert_eq!(frames, 4);
+        assert_eq!(digest_after, digest);
+        assert!(error.is_none(), "GPU-driven view error after resync: {error:?}");
+    }
+
+    /// Wave L G3w: the full 700x720x5.0 persistent scene node through the real editor UI path.
+    /// Ignored because the first frame builds the 20,971-cluster DAG + 45.9 MB identity pool
+    /// (release ~5 s). Run with:
+    /// `cargo test --release -p foreplay-editor --lib gpu_driven_1m_scene_node -- --ignored --test-threads=1`
+    #[test]
+    #[ignore = "1M DAG build: run with --release --ignored"]
+    fn tessera_gpu_driven_1m_scene_node_survives_tick_and_resync() {
+        let mut app = ForeplayEditorApp::new("TesseraGpuDriven1MSceneNodeTest");
+        if !app
+            .render_device
+            .as_ref()
+            .is_some_and(|d| d.is_hardware_accelerated())
+        {
+            eprintln!("skipping: no hardware wgpu adapter for the 1M scene-node sync test");
+            return;
+        }
+        app.set_workspace(crate::EditorWorkspace::Workspace3D);
+        app.selected_node = None;
+        app.view_mode_3d = ViewMode3D::TesseraVisBufGpuDriven;
+        app.camera_3d = crate::camera::Camera3D {
+            yaw: std::f32::consts::FRAC_PI_2,
+            pitch: 0.0,
+            distance: 58.041,
+            target: Vec3::ZERO,
+            fov_y: 15.0_f32.to_radians(),
+        };
+        let node_id = NodeId::new(1, 1).expect("node id");
+        let node = crate::tessera_gpu_driven_view::tessera_gpu_driven_1m_scene_node(node_id);
+        let expected_scene_bytes = node
+            .properties
+            .iter()
+            .map(|(key, _)| key.len())
+            .sum::<usize>();
+        assert!(
+            expected_scene_bytes < 256,
+            "the persistent scene node must be parameters-only, not mesh data"
+        );
+        app.execute_command(EditorCommand::InsertNode { node });
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let mut last_signature = 0u64;
+        for (step, tick_before_frame) in [(0u32, false), (1u32, true)].into_iter() {
+            if tick_before_frame {
+                app.session.verify_headless_ticks(1);
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(rect),
+                time: Some(f64::from(step) / 60.0),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.render_ui(ui));
+            output.textures_delta.clear();
+            let (signature, items, builds, error) =
+                with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
+                    (
+                        state.last_scene_signature,
+                        state.frame_input.draw_items.len(),
+                        state.tessera_gpu_driven_view_builds,
+                        state.tessera_gpu_driven_view_error.clone(),
+                    )
+                });
+            assert_eq!(items, 1);
+            assert!(error.is_none(), "GPU-driven view error: {error:?}");
+            assert_eq!(builds, 1, "tick-driven scene sync must not rebuild the 1M view");
+            if tick_before_frame {
+                assert_ne!(
+                    signature, last_signature,
+                    "the tick must invalidate the scene signature and force sync"
+                );
+            }
+            last_signature = signature;
+        }
+        let (counts, frames) =
+            with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
+                let view = state
+                    .tessera_gpu_driven_view
+                    .as_ref()
+                    .expect("1M GPU-driven view");
+                (view.counts.clone(), view.frames_rendered)
+            });
+        assert_eq!(counts.draw_items, 1);
+        assert_eq!(counts.source_vertices, 505_421);
+        assert_eq!(counts.source_triangles, 1_006_560);
+        assert_eq!(counts.dag_clusters, 20_971);
+        assert_eq!(counts.dag_lod_count, 4);
+        assert_eq!(frames, 2);
     }
 
     /// Wave K G3v: the opt-in env-flag parser only turns the documented truthy spellings into

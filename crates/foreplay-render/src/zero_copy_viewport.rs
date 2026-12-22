@@ -206,6 +206,73 @@ impl ZeroCopyViewportBridge {
         queue.submit(Some(encoder.finish()));
         Ok(())
     }
+
+    /// Verification-only synchronous CPU readback of the GPU-resident tonemapped `Rgba8Unorm`
+    /// viewport target.
+    ///
+    /// This is **not** part of any render path: it copies the texture into a staging buffer and
+    /// blocks in [`crate::gpu_scratch::map_and_wait_read_buffers`]. Call it after a timed /
+    /// readback-free frame loop for golden images, hashes and pixel diffs.
+    pub fn readback_rgba8(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<Vec<u8>, RenderHardwareError> {
+        let Some(texture) = self.texture.as_ref() else {
+            return Err(RenderHardwareError::InvalidDimensions(
+                self.width,
+                self.height,
+            ));
+        };
+        let w = self.width.max(1);
+        let h = self.height.max(1);
+        let unpadded = w * 4;
+        let padded = crate::gpu_scratch::align_up_u32(unpadded, wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("zero_copy_verify_readback_staging"),
+            size: u64::from(padded) * u64::from(h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("zero_copy_verify_readback_encoder"),
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(Some(encoder.finish()));
+        crate::gpu_scratch::map_and_wait_read_buffers(device, &[&staging])?;
+        let slice = staging.slice(..);
+        let mapped = slice.get_mapped_range().map_err(|e| {
+            RenderHardwareError::Execution(format!("zero-copy viewport readback map failed: {e}"))
+        })?;
+        let mut out = Vec::with_capacity((w * h * 4) as usize);
+        for row in 0..h {
+            let start = (row * padded) as usize;
+            out.extend_from_slice(&mapped[start..start + unpadded as usize]);
+        }
+        drop(mapped);
+        staging.unmap();
+        Ok(out)
+    }
 }
 
 /// Standalone 120Hz swapchain presenter managing `wgpu::Surface` configuration and frame acquisition.

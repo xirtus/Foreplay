@@ -1009,6 +1009,31 @@ impl PlayerRuntime {
         self.render_device.render_scene_unified_hdr(&input)
     }
 
+    /// Render the loaded scene through the unified GPU pipeline into a GPU-resident
+    /// [`ZeroCopyViewportBridge`] target with **no CPU pixel/HDR/depth readback**.
+    ///
+    /// The returned [`UnifiedRenderFrameOutput`] keeps `rgba8`, `hdr_rgba32f` and `depth_ndc`
+    /// empty: the tonemapped result stays in the bridge texture. Verification (golden images,
+    /// hashes, pixel diffs) can use [`ZeroCopyViewportBridge::readback_rgba8`] after the timed /
+    /// readback-free frame loop, with the same device and queue as the runtime.
+    pub fn render_offscreen_unified_zero_copy(
+        &mut self,
+        width: u32,
+        height: u32,
+        target: &mut ZeroCopyViewportBridge,
+    ) -> Result<UnifiedRenderFrameOutput, RenderHardwareError> {
+        let w = width.max(1);
+        let h = height.max(1);
+        if target.texture().is_none() || target.dimensions() != (w, h) {
+            if let Some(device) = self.render_device.device() {
+                target.ensure_target(device, w, h);
+            }
+        }
+        let input = self.unified_scene_input(w, h)?;
+        self.render_device
+            .render_scene_unified_zero_copy(&input, target)
+    }
+
     /// Profile the loaded scene using hardware GPU timestamps, without reading frame pixels.
     pub fn profile_offscreen_unified(
         &mut self,

@@ -30,20 +30,33 @@ use super::{
 /// are not recovered source data. They persist with the receipt and survive
 /// reopen. Setting them true records intent only (no card/physics renderer
 /// effect exists yet).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct GroomRenderConfig {
     /// Catmull-Rom sub-segments per authored edge (1..=4; 2 = Studio default).
     pub strand_lod_subdivisions: u32,
-    /// Authored placeholder default: no card representation exists (false).
+    /// Authored default: when true a persisted derived card receipt may be used.
     pub cards_enabled: bool,
-    /// Authored placeholder default: no groom simulation exists (false).
+    /// Authored default: groom simulation is not implemented (false).
     pub physics_enabled: bool,
+    /// Round-62 authored physics defaults (no claim simulated). Linear drag.
+    pub physics_damping: f32,
+    /// Round-62 authored physics defaults: collision radius (metres).
+    pub physics_collision_radius_m: f32,
+    /// Round-62 authored physics defaults: gravity multiplier.
+    pub physics_gravity_scale: f32,
 }
 
 impl Default for GroomRenderConfig {
     fn default() -> Self {
-        Self { strand_lod_subdivisions: 2, cards_enabled: false, physics_enabled: false }
+        Self {
+            strand_lod_subdivisions: 2,
+            cards_enabled: false,
+            physics_enabled: false,
+            physics_damping: 0.1,
+            physics_collision_radius_m: 0.01,
+            physics_gravity_scale: 1.0,
+        }
     }
 }
 
@@ -60,6 +73,60 @@ impl GroomRenderConfig {
                 "authored groom strand LOD subdivisions must be 1..=4",
             ));
         }
+        if !self.physics_damping.is_finite()
+            || self.physics_damping < 0.0
+            || !self.physics_collision_radius_m.is_finite()
+            || self.physics_collision_radius_m < 0.0
+            || !self.physics_gravity_scale.is_finite()
+        {
+            return Err(groom_error("authored groom physics defaults must be finite/non-negative"));
+        }
+        Ok(())
+    }
+}
+
+/// Round-62 G5-2: persisted derived card receipt (NOT source card data).
+///
+/// Cards are baked deterministically from the authoured curves with
+/// `foreplay_persona::StrandToCardBaker`; provenance is
+/// `"strand_to_card_baker_derived"`. The geometry hash is SHA-256 over the
+/// canonical serialized `HairCardAtlas` (quad positions/uvs/tangent/lock ids
+/// + atlas grid). `atlas_sha256` hashes an optional RGBA8 card texture atlas.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroomCardsReceipt {
+    pub quad_count: u32,
+    pub atlas_cols: u32,
+    pub atlas_rows: u32,
+    /// Lowercase hex SHA-256 of the canonical HairCardAtlas geometry JSON.
+    pub geometry_sha256: String,
+    /// Optional lowercase hex SHA-256 of the RGBA8 texture atlas payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atlas_sha256: Option<String>,
+    #[serde(default)]
+    pub atlas_width: u32,
+    #[serde(default)]
+    pub atlas_height: u32,
+    /// Must be `strand_to_card_baker_derived` (these cards are not source data).
+    pub provenance: String,
+}
+
+impl GroomCardsReceipt {
+    pub fn validate(&self) -> Result<(), CharacterDocumentError> {
+        if self.provenance != "strand_to_card_baker_derived" {
+            return Err(groom_error(
+                "card provenance must be strand_to_card_baker_derived",
+            ));
+        }
+        for digest in [Some(self.geometry_sha256.as_str()), self.atlas_sha256.as_deref()] {
+            if let Some(d) = digest {
+                if d.len() != 64
+                    || !d.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+                {
+                    return Err(groom_error("invalid card geometry/atlas sha256"));
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -73,7 +140,7 @@ impl GroomRenderConfig {
 /// document's source through [`CharacterDocument::validated_authored_groom`]
 /// (or by creating a document with an authored groom), and it is the payload
 /// of `SuperPersonaCommand::SetCharacterAuthoredGroom`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GroomReceipt {
     binding: Payload,
@@ -90,6 +157,9 @@ pub struct GroomReceipt {
     /// receipts without this field deserialize to the defaults.
     #[serde(default)]
     render_config: GroomRenderConfig,
+    /// Round-62 G5-2 persisted derived cards summary (None = no cards).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cards: Option<GroomCardsReceipt>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -256,6 +326,7 @@ impl GroomReceipt {
             source_sha256: Some(expected_digest.to_owned()),
             source_bytes: Some(expected_bytes),
             render_config: GroomRenderConfig::default(),
+            cards: None,
         };
         receipt.validate()?;
         Ok(receipt)
@@ -265,6 +336,9 @@ impl GroomReceipt {
         self.binding.validate("pgbind", MAX_GROOM_BINDING_BYTES)?;
         self.curves.validate("pgdraw", MAX_GROOM_CURVE_BYTES)?;
         self.render_config.validate()?;
+        if let Some(cards) = &self.cards {
+            cards.validate()?;
+        }
         match (&self.source_sha256, self.source_bytes) {
             (Some(sha256), Some(bytes)) => {
                 if bytes == 0
@@ -359,6 +433,25 @@ impl GroomReceipt {
     ) -> Result<Self, CharacterDocumentError> {
         config.validate()?;
         self.render_config = config;
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Round-62 persisted derived-card receipt (None = no cards).
+    #[must_use]
+    pub fn cards(&self) -> Option<&GroomCardsReceipt> {
+        self.cards.as_ref()
+    }
+
+    /// Return this receipt with a persisted derived-card summary.
+    pub fn with_cards(
+        mut self,
+        cards: Option<GroomCardsReceipt>,
+    ) -> Result<Self, CharacterDocumentError> {
+        if let Some(cards) = &cards {
+            cards.validate()?;
+        }
+        self.cards = cards;
         self.validate()?;
         Ok(self)
     }

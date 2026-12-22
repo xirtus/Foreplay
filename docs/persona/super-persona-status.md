@@ -1,8 +1,8 @@
 # Super Persona status
 
-**Snapshot:** 2026-12-22 **03:19 CST**, round-61 status refresh (after round60
-G4 eye-channel absence+hero fail-closed gate+G5-3 solver boundary;no new gate
-receipt;G7 candidate PASS4/4 unsigned;G4 3/4,G5 1/4,G6 2/4;no G8). [super-persona.md](super-persona.md) is the target specification;
+**Snapshot:** 2026-12-22 **03:48 CST**, round-62 status refresh (after round61
+shorts-boundary simulation alternative;no new gate receipt;G7 candidate PASS
+4/4 unsigned;G4 3/4,G5 1/4,G6 2/4;no G8). [super-persona.md](super-persona.md) is the target specification;
 [super-persona-gap-audit.md](super-persona-gap-audit.md) is the gap register.
 Counts are reported evidence; this docs-only refresh did not re-run suites.
 Gate receipts were not modified. “Verified” is component evidence, not a
@@ -142,6 +142,21 @@ stretch1.0359;16×2 same range worst.411,area.82–1.199,dot.537,stretch1.0557.
 Improves stretch/dot but lower clearance;no full run;seam topology1.516mm
 unaffected by substeps/iterations;needs seam-geometry change;32×2/alternate
 ordering not run,defaults unchanged. **G5-3 still FAIL.**
+
+**Round61 G5-3 shorts simulation alternative — FAIL,no new gate receipt:**
+[shorts boundary JSON](../../port_mounts/persona-tina-g5-3-second-shape/g5_3_round61_shorts_boundary.json):
+CA_ARCJ_SHORTS LOD0(ChaosClothAsset_1;render6032/sim5459,10648 sim faces,10
+patterns);nearest map covers all5459 sim verts→seam residual0.000mm(≤1.0
+PASS;avoids top1.516mm seam failure). Lenient loader allows16 non-manifold
+edges(stretch kept,bends skipped);16112 edges/296 boundary/15800 interior.
+Static shorts raw gate **0/121 pass both shapes**:shape1 worst−1.485mm,
+43,543 body-overlap pairs;shape2 worst−1.563mm,48,787 pairs;both head0,
+area1.0,dot1.0,flips0. One accepted-profile step shape2:gravity-on flips266,
+dot−.999,area.733–1.217,worst.459mm,stretch1.2141;gravity-off flips275,dot
+−.999,area.781–1.215,worst.467mm,stretch1.2128. No full gravity run. Needs
+prepared shorts fit/settle pipeline;shorts avoids seam but not static
+overlap. Source sha4242d61c…,2336 lines;`garment_sim_tina_shorts_static_gate`
+FAILED(2 tests,exit101;305.2s/524.5s logs). **G5-3 still FAIL;G5 remains1/4.**
 
 **Round-55 G4 re-audit:** FAIL — 3 PASS /1 FAIL;G4-1/G4-2/G4-3 PASS,G4-4 FAIL;
 attempted08:08:57Z,recorded08:15:00Z;HEAD`a869d58b…`/digest`562d1f74…` at
@@ -507,6 +522,9 @@ receipt;round46/47/48 results below are post-audit.
   **Round60 solver-boundary:** 16×4 27/121 measured,0 fail,worst.367,area
   .819–1.199,dot.731,flips0,stretch1.0359;16×2 worst.411,dot.537,stretch
   1.0557;no full run,seam topology1.516mm unaffected;G5-3 FAIL.
+  **Round61 shorts alternative:** seam residual0.000mm PASS;raw static gate0/121
+  both shapes,worst−1.485/−1.563mm,43,543/48,787 body pairs;one-step flips
+  266/275;no full gravity run;needs prepared shorts fit/settle;G5-3 FAIL.
 - **G5-4 FAIL:** neutral IoU0.976214,pose9 0.980384,pose27 0.979102;clip:neck
   0.977844,clip:forearm0.976214;round47 clip:neck profile0.997106/studio
   0.996408;round48 clip:wardrobe front/profile/studio below.
@@ -737,6 +755,7 @@ round60 test1 passed;example HERO GATE FAIL);G4-4 remains FAIL. Detail:
 | G4 round55 authored eye maps | **wired;G4-4 still FAIL** | local DCC2048² eye basecolor L/R wired t_eye_albedo;adapted1024² normal strength.35;old sclera-like169→6 superseded;no eye/teeth SRMF etc |
 | Round60 G4 eye absence+hero gate | **source absent;G4-4 FAIL** | no authored eye roughness/metal/fuzz/SRMF;GLB .22/0 is preview script hardcode;bounded `authored_hero_output_allowed`;8 blockers;round60 test1 pass;not whole-renderer retrofit |
 | Round60 G5-3 solver boundary | **FAIL/no pass** | 16×4 27/121 measured,0fail,worst.367mm,area.819–1.199,dot.731,flips0,stretch1.0359;16×2 worst.411,dot.537,stretch1.0557;seam topology1.516mm fixed;no full run |
+| Round61 G5-3 shorts boundary | **FAIL/no pass** | shorts seam0.000mm PASS;raw static0/121 both shapes,worst−1.485/−1.563mm,43,543/48,787 body pairs;one-step flips266/275,no full run;needs fit/settle pipeline |
 | G4 round39 prior | **FAIL3/4,no candidate** | G4-1,G4-2,G4-3 PASS;G4-4 FAIL;missing source data |
 | Round40 G4 coverage | mhpkg_material11 passed | missing authored7 channels;no G4 pass |
 | G3 round35 | **candidate PASS4/4,signed:false** | Player9,assets5,Studio5 |
@@ -786,7 +805,8 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
    5 poses×2LOD×3views where available;round48 clip:wardrobe adds front/profile/
    studio,front hair unchanged;captures include static cloth geometry;still no
    cloth simulation/intersection/tolerance/Player LOD/temporal proof;G5-3
-   seam.36 area fail;high-res hole proof missing. No G5 candidate.
+   seam.36 area fail;round61 shorts seam pass but static overlap0/121 both
+   shapes,worst−1.485/−1.563mm;no G5 candidate.
 4. **G4-4 only blocker:** round55 authored local DCC eye basecolour/normal
    wired;old sclera-like gate retired. Still missing eye SRMF/roughness/
    metallic/fuzz,teeth SRMF,per-texel face SRMF/Scatter/micro masks;146/158
@@ -804,6 +824,9 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
 
 ## Stale claims still in other docs (not rewritten here)
 
+- Pre-round62 G5-3 text stops at round60 solver boundary;round61 shorts seam
+  pass0.000mm but static overlap0/121 both shapes,worst−1.485/−1.563mm,
+  43,543/48,787 body pairs;one-step flips266/275;no G5-3 pass/no new receipt.
 - Pre-round61 G4 text says no fail-closed hero gate/eye-channel absence unproven;
   round60 proves eye roughness/metal/fuzz/SRMF absent,adds bounded example
   fail-closed authored_hero_output_allowed(8 blockers;test1 pass),G4 remains

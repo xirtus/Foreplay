@@ -6,6 +6,7 @@
 //! and deduplicated math/encoding utilities for `foreplay-render` (`MPL-2.0`, zero `unsafe`).
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bevy_math::Vec3;
 use bytemuck::Pod;
@@ -590,6 +591,30 @@ pub fn write_texture_2d(
 // 3. Synchronized & Batched Zero-Allocation GPU Readback Helpers
 // ============================================================================
 
+/// Process-wide observability probe: number of blocking readback map batches
+/// ([`map_and_wait_read_buffers`] calls with at least one buffer) issued since process start.
+///
+/// This is a diagnostic counter only (it inspects no GPU state). A readback-free frame path
+/// should show a delta of zero across its frame calls. Because it is process-wide it is meant
+/// for single-threaded proof binaries, not as a per-renderer metric.
+static BLOCKING_READBACK_MAP_BATCHES: AtomicU64 = AtomicU64::new(0);
+
+/// Process-wide observability probe: number of individual buffers mapped by
+/// [`map_and_wait_read_buffers`] since process start.
+static BLOCKING_READBACK_MAPPED_BUFFERS: AtomicU64 = AtomicU64::new(0);
+
+/// Process-wide count of [`map_and_wait_read_buffers`] calls (non-empty batches).
+#[must_use]
+pub fn blocking_readback_map_batches() -> u64 {
+    BLOCKING_READBACK_MAP_BATCHES.load(Ordering::Relaxed)
+}
+
+/// Process-wide count of buffers mapped by [`map_and_wait_read_buffers`].
+#[must_use]
+pub fn blocking_readback_mapped_buffers() -> u64 {
+    BLOCKING_READBACK_MAPPED_BUFFERS.load(Ordering::Relaxed)
+}
+
 /// Issue `map_async(Read)` on all `buffers` and wait with a **single** `device.poll(Wait)`.
 pub fn map_and_wait_read_buffers(
     device: &wgpu::Device,
@@ -598,6 +623,8 @@ pub fn map_and_wait_read_buffers(
     if buffers.is_empty() {
         return Ok(());
     }
+    BLOCKING_READBACK_MAP_BATCHES.fetch_add(1, Ordering::Relaxed);
+    BLOCKING_READBACK_MAPPED_BUFFERS.fetch_add(buffers.len() as u64, Ordering::Relaxed);
     let mut receivers = Vec::with_capacity(buffers.len());
     for &buf in buffers {
         let (tx, rx) = std::sync::mpsc::channel();

@@ -3333,6 +3333,99 @@ pub struct UnifiedSceneRenderer {
     timestamp_pool: Option<UnifiedEncoderTimestampPool>,
 }
 
+/// Stage the particle-overlay camera uniform and cached `bg_particle` bind group for either the
+/// blocking capture overlay or the zero-readback GPU-only overlay. Both overlays render the same
+/// GPU-compacted indirect billboards/ribbons; only the color destination differs.
+#[allow(clippy::too_many_arguments)]
+fn ensure_unified_particle_overlay_bindings(
+    gpu: &mut UnifiedGpuCache,
+    layouts: &UnifiedGpuLayouts,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    input: &UnifiedRenderFrameInput,
+    active_cam: &PerspectiveCamera3D,
+    active_vp: Mat4,
+    gpu_particle_count: u32,
+    gpu_ribbon_vcount: u32,
+) {
+    let inv_v = active_cam.view_matrix().inverse();
+    let cam_right =
+        Vec3::new(inv_v.x_axis.x, inv_v.x_axis.y, inv_v.x_axis.z).normalize_or_zero();
+    let cam_up = Vec3::new(inv_v.y_axis.x, inv_v.y_axis.y, inv_v.y_axis.z).normalize_or_zero();
+    let pcam = UnifiedParticleCamUniform {
+        view_proj: active_vp.to_cols_array_2d(),
+        cam_right: [cam_right.x, cam_right.y, cam_right.z, 0.0],
+        cam_up: [cam_up.x, cam_up.y, cam_up.z, 0.0],
+        params: [
+            if gpu_particle_count > 0 {
+                gpu_ribbon_vcount / gpu_particle_count
+            } else {
+                0
+            },
+            0,
+            input
+                .particles
+                .as_ref()
+                .map(|p| p.render_radius_scale.max(0.001).to_bits())
+                .unwrap_or(1.0_f32.to_bits()),
+            0,
+        ],
+    };
+    gpu.pool.write_pod(
+        device,
+        queue,
+        "u_part_cam",
+        &pcam,
+        wgpu::BufferUsages::UNIFORM,
+    );
+    let runner = gpu.particles_runner.as_ref().expect("particles_runner");
+    let pt_p = runner.particle_buffer().expect("pt_p");
+    let pt_ribbon = runner.ribbon_buffer().expect("pt_ribbon");
+    let pt_alive = runner.alive_index_buffer().expect("pt_alive");
+    let pt_trail_alive = runner.trail_index_buffer().expect("pt_trail_alive");
+    let pt_gen = gpu.pool.generation_hash(
+        &["u_part_cam"],
+        &[],
+        &[
+            runner.draw_resource_generation(),
+            pt_p.size(),
+            pt_ribbon.size(),
+            pt_alive.size(),
+            pt_trail_alive.size(),
+        ],
+    );
+    let _ = gpu
+        .pool
+        .ensure_bind_group_with("bg_particle", pt_gen, |v| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("unified_particle_bg"),
+                layout: &layouts.particle_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: v.buf("u_part_cam").as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: pt_p.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: pt_ribbon.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: pt_alive.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: pt_trail_alive.as_entire_binding(),
+                    },
+                ],
+            })
+        });
+}
+
 impl UnifiedSceneRenderer {
     /// Create a unified scene renderer bound to `render_device`'s hardware `wgpu::Device`
     /// (or deterministic software fallback when no hardware adapter is present).
@@ -5117,6 +5210,22 @@ impl UnifiedSceneRenderer {
         self.scratch.reactive_mask.clear();
         self.scratch.reactive_mask.resize(pixel_count, 0.0_f32);
 
+        // Bind particle/trail overlay resources for both the blocking capture overlay and the
+        // zero-readback GPU-only overlay (which blends straight onto `u_final_hdr`).
+        if gpu_particle_count > 0 || gpu_ribbon_vcount > 0 {
+            ensure_unified_particle_overlay_bindings(
+                &mut self.gpu,
+                layouts,
+                device,
+                queue,
+                &input,
+                &active_cam,
+                active_vp,
+                gpu_particle_count,
+                gpu_ribbon_vcount,
+            );
+        }
+
         if blocking_cpu
             && (!input.gdshader_draws.is_empty() || gpu_particle_count > 0 || gpu_ribbon_vcount > 0)
         {
@@ -5352,91 +5461,6 @@ impl UnifiedSceneRenderer {
                 });
                 active_gd.push((src_key, gd_slot_i, gd_item.indices.len() as u32));
                 gd_slot_i += 1;
-            }
-
-            if gpu_particle_count > 0 || gpu_ribbon_vcount > 0 {
-                let inv_v = active_cam.view_matrix().inverse();
-                let cam_right =
-                    Vec3::new(inv_v.x_axis.x, inv_v.x_axis.y, inv_v.x_axis.z).normalize_or_zero();
-                let cam_up =
-                    Vec3::new(inv_v.y_axis.x, inv_v.y_axis.y, inv_v.y_axis.z).normalize_or_zero();
-                let pcam = UnifiedParticleCamUniform {
-                    view_proj: active_vp.to_cols_array_2d(),
-                    cam_right: [cam_right.x, cam_right.y, cam_right.z, 0.0],
-                    cam_up: [cam_up.x, cam_up.y, cam_up.z, 0.0],
-                    params: [
-                        if gpu_particle_count > 0 {
-                            gpu_ribbon_vcount / gpu_particle_count
-                        } else {
-                            0
-                        },
-                        0,
-                        input
-                            .particles
-                            .as_ref()
-                            .map(|p| p.render_radius_scale.max(0.001).to_bits())
-                            .unwrap_or(1.0_f32.to_bits()),
-                        0,
-                    ],
-                };
-                self.gpu.pool.write_pod(
-                    device,
-                    queue,
-                    "u_part_cam",
-                    &pcam,
-                    wgpu::BufferUsages::UNIFORM,
-                );
-                let runner = self
-                    .gpu
-                    .particles_runner
-                    .as_ref()
-                    .expect("particles_runner");
-                let pt_p = runner.particle_buffer().expect("pt_p");
-                let pt_ribbon = runner.ribbon_buffer().expect("pt_ribbon");
-                let pt_alive = runner.alive_index_buffer().expect("pt_alive");
-                let pt_trail_alive = runner.trail_index_buffer().expect("pt_trail_alive");
-                let pt_gen = self.gpu.pool.generation_hash(
-                    &["u_part_cam"],
-                    &[],
-                    &[
-                        runner.draw_resource_generation(),
-                        pt_p.size(),
-                        pt_ribbon.size(),
-                        pt_alive.size(),
-                        pt_trail_alive.size(),
-                    ],
-                );
-                let _ = self
-                    .gpu
-                    .pool
-                    .ensure_bind_group_with("bg_particle", pt_gen, |v| {
-                        device.create_bind_group(&wgpu::BindGroupDescriptor {
-                            label: Some("unified_particle_bg"),
-                            layout: &layouts.particle_bgl,
-                            entries: &[
-                                wgpu::BindGroupEntry {
-                                    binding: 0,
-                                    resource: v.buf("u_part_cam").as_entire_binding(),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 1,
-                                    resource: pt_p.as_entire_binding(),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 2,
-                                    resource: pt_ribbon.as_entire_binding(),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 3,
-                                    resource: pt_alive.as_entire_binding(),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 4,
-                                    resource: pt_trail_alive.as_entire_binding(),
-                                },
-                            ],
-                        })
-                    });
             }
 
             let unpadded = w * 8;
@@ -6237,6 +6261,60 @@ impl UnifiedSceneRenderer {
                 &[self.gpu.pool.bind_group("bg_hdr_combine")],
                 [wg_x, wg_y, 1],
             );
+        }
+        if !blocking_cpu && !rays_applied && (gpu_particle_count > 0 || gpu_ribbon_vcount > 0) {
+            // Readback-free particle/trail overlay: the same GPU-compacted indirect billboards and
+            // ribbons the BlockingCapture path draws, additive-blended straight onto the tonemapped
+            // source `u_final_hdr` (Rgba16Float, already RENDER_ATTACHMENT) after the GPU HDR
+            // combine. No staging buffer, no `map_async`, no CPU composition.
+            let mut rpass = tm_enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("unified_particle_overlay_gpu_only_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.gpu.pool.texture("u_final_hdr").view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.gpu.pool.texture("u_depth").view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if gpu_particle_count > 0 {
+                let pt_runner = self
+                    .gpu
+                    .particles_runner
+                    .as_ref()
+                    .expect("particles_runner");
+                rpass.set_pipeline(&pipes.particle_hdr_pipeline);
+                rpass.set_bind_group(0, self.gpu.pool.bind_group("bg_particle"), &[]);
+                rpass.draw_indirect(pt_runner.particle_indirect_buffer().expect("pt_args"), 0);
+                telemetry.draw_calls += 1;
+            }
+            if gpu_ribbon_vcount > 0 {
+                let pt_runner = self
+                    .gpu
+                    .particles_runner
+                    .as_ref()
+                    .expect("particles_runner");
+                rpass.set_pipeline(&pipes.particle_ribbon_hdr_pipeline);
+                rpass.set_bind_group(0, self.gpu.pool.bind_group("bg_particle"), &[]);
+                rpass.draw_indirect(
+                    pt_runner.ribbon_indirect_buffer().expect("pt_ribbon_args"),
+                    0,
+                );
+                telemetry.draw_calls += 1;
+            }
         }
         self.gpu
             .authored_grooms

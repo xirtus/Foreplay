@@ -24,16 +24,21 @@
 //!   raster → finalize → HW fallback → shade) → `composite_into_view`.
 //! * readbacks (`verification_cull_readback`, `verification_work_items`,
 //!   `verification_snapshot`) are **verification-only** and never called from the draw path.
+//! * Wave L G3x: opt-in conservative Hi-Z occlusion (`enable_hiz_occlusion`) built from the
+//!   previous frame's compressed-VisBuf depth output. The pyramid is consulted only when the
+//!   current `view_proj` is bit-identical to the one that produced that depth (a camera change
+//!   invalidates it for one frame and re-captures); no temporal reprojection is claimed.
 //!
 //! Scope limits (all explicit, no claim of closure): one shared DAG geometry per view
 //! (multi-mesh hierarchy traversal is not implemented by `NaniteClusterHierarchyCullerGpu`), no
-//! skinning/streaming/Hi-Z in the hierarchy cull, the hierarchy cull dispatch grid is still the
-//! static per-level frontier capacity, and the produce pass still uses the static capacity grid.
+//! skinning/streaming, the hierarchy cull dispatch grid is still the static per-level frontier
+//! capacity, and the produce pass still uses the static capacity grid. The Hi-Z path is opt-in
+//! (default off) and uses the existing VisBuf depth-output readback as its depth source.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use bevy_math::Vec3;
+use bevy_math::{Mat4, Vec3};
 use eframe::wgpu;
 use foreplay_render::gpu_visbuf_3dgs_sr::GpuVisBufInstance;
 use foreplay_render::nanite_cluster_codec::{
@@ -41,8 +46,8 @@ use foreplay_render::nanite_cluster_codec::{
 };
 use foreplay_render::nanite_cluster_gpu::{
     ClusterBuildConfig, ClusterDagBuildDiagnostics, ClusterDagBuilder, ClusterDagStats,
-    ClusteredMesh, GpuClusterInstance, GpuHierarchyCullReadback, NaniteClusterHierarchyCullerGpu,
-    NaniteCullParams,
+    ClusteredMesh, CpuHiZPyramid, GpuClusterInstance, GpuHierarchyCullReadback,
+    NaniteClusterHierarchyCullerGpu, NaniteCullParams, NaniteHiZPyramid, DEFAULT_HIZ_DEPTH_BIAS,
 };
 use foreplay_render::nanite_compressed_visbuf::{
     CompressedVisBufFrameOutput, CompressedVisBufShadeConfig, GpuDrivenWorkItemReadback,
@@ -60,6 +65,10 @@ use crate::tessera_view::{TESSERA_VISBUF_EXPOSURE, TESSERA_VISBUF_MAX_SW_RASTER_
 /// Hierarchy cull screen-space error budget (pixels) used by the editor view. Same default as
 /// the Wave I GPU-driven proof (`DEFAULT_PIXEL_ERROR_THRESHOLD`).
 pub const TESSERA_GPU_DRIVEN_PIXEL_ERROR_THRESHOLD: f32 = 1.0;
+
+/// Conservative Hi-Z depth bias (same default as the G3t hierarchy Hi-Z proof:
+/// `DEFAULT_HIZ_DEPTH_BIAS`, 5e-4 in standard near-to-far depth).
+pub const TESSERA_GPU_DRIVEN_HIZ_DEPTH_BIAS: f32 = DEFAULT_HIZ_DEPTH_BIAS;
 
 /// What the editor's draw-item list became after the DAG build.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -91,6 +100,97 @@ pub struct TesseraGpuDrivenSceneCounts {
     /// Leaf nodes (LOD0 only for a valid complete hierarchy).
     pub dag_leaves: u32,
 }
+
+/// Wave L G3x: per-view conservative Hi-Z occlusion state for the GPU-driven editor view.
+///
+/// The depth source is the **previous frame's** compressed-VisBuf depth output
+/// (`CompressedVisBufFrameOutput::depth_bits`), converted from the VisBuf's reverse-Z convention
+/// (`0` = sky, larger = nearer) to the standard near-to-far `[0, 1]` depth that
+/// [`NaniteHiZPyramid`] expects (`1.0` = far). The view captures it only when no valid depth
+/// exists for the current view-projection (first enabled frame, after a camera change, after
+/// [`TesseraGpuDrivenViewState::invalidate_hiz_depth`]).
+///
+/// Conservative rule: the pyramid is consulted only when the current `view_proj` is
+/// bit-identical to the `view_proj` that produced the captured depth. A camera change therefore
+/// runs one plain cull and re-captures instead of reprojecting old depth; temporal
+/// reprojection under a moving camera is **not** claimed.
+pub struct TesseraGpuDrivenHiZState {
+    depth_texture: wgpu::Texture,
+    depth_view: wgpu::TextureView,
+    /// Previous-frame standard depth upload (`R32Float`; copies to a depth format are forbidden).
+    upload_texture: wgpu::Texture,
+    /// Full-screen pass that writes the uploaded depth into the `Depth32Float` source texture
+    /// via `@builtin(frag_depth)` (wgpu cannot `write_texture` into a depth format).
+    depth_write_pipeline: wgpu::RenderPipeline,
+    depth_upload_bind_group: wgpu::BindGroup,
+    pyramid: NaniteHiZPyramid,
+    /// `view_proj` that produced `depth_texture`'s current contents (`None` = no valid depth).
+    depth_view_proj: Option<Mat4>,
+    /// The pyramid mips must be rebuilt from `depth_texture` before the next Hi-Z cull.
+    pyramid_dirty: bool,
+    /// Bias added to the sampled Hi-Z max depth before the strict comparison.
+    depth_bias: f32,
+    depth_captures: u64,
+    hiz_cull_frames: u64,
+    plain_cull_frames: u64,
+    pyramid_builds: u64,
+    view_invalidations: u64,
+    last_capture_ms: f64,
+}
+
+/// Snapshot of the editor view's Hi-Z occlusion state for receipts / tests.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TesseraGpuDrivenHiZStats {
+    /// Hi-Z occlusion was enabled with `enable_hiz_occlusion`.
+    pub enabled: bool,
+    /// A previous-frame depth exists for the current view-projection.
+    pub depth_valid: bool,
+    pub depth_bias: f32,
+    /// Source `Depth32Float` texture size (= view size).
+    pub depth_width: u32,
+    pub depth_height: u32,
+    /// Power-of-two `R32Float` Hi-Z pyramid dimensions.
+    pub pyramid_width: u32,
+    pub pyramid_height: u32,
+    pub pyramid_mips: u32,
+    /// Previous-frame depth captures (each is one VisBuf depth-output readback + upload).
+    pub depth_captures: u64,
+    /// Frames whose hierarchy cull ran the Hi-Z path.
+    pub hiz_cull_frames: u64,
+    /// Frames rendered while Hi-Z was enabled but no valid depth matched the view (plain cull).
+    pub plain_cull_frames: u64,
+    /// `cs_hiz_from_depth` + downsample mip builds executed.
+    pub pyramid_builds: u64,
+    /// Plain frames caused by a view-projection change after a valid capture.
+    pub view_invalidations: u64,
+    /// Wall time of the most recent depth capture (readback + conversion + upload).
+    pub last_capture_ms: f64,
+}
+
+const TESSERA_GPU_DRIVEN_HIZ_DEPTH_WRITE_WGSL: &str = r#"
+@group(0) @binding(0) var src_depth: texture_2d<f32>;
+
+@vertex
+fn vs_depth_write(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    var positions = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, 3.0),
+    );
+    return vec4<f32>(positions[index], 0.0, 1.0);
+}
+
+@fragment
+fn fs_depth_write(@builtin(position) position: vec4<f32>) -> @builtin(frag_depth) f32 {
+    let dims = textureDimensions(src_depth);
+    let coord = clamp(
+        vec2<i32>(i32(position.x), i32(position.y)),
+        vec2<i32>(0, 0),
+        vec2<i32>(i32(dims.x) - 1, i32(dims.y) - 1),
+    );
+    return textureLoad(src_depth, coord, 0).x;
+}
+"#;
 
 /// The editor mesh's hierarchy asset: real multi-LOD DAG + identity-indexed compressed pool.
 ///
@@ -339,30 +439,41 @@ pub const TESSERA_GPU_DRIVEN_1M_SLICES: usize = 720;
 /// Base radius (metres) of the Wave K G3u 1M-triangle displaced sphere.
 pub const TESSERA_GPU_DRIVEN_1M_RADIUS: f32 = 5.0;
 
-/// Build the deterministic displaced UV-sphere as a real editor `HardwareDrawItem3D`.
+/// Wave L G3w: `polyamour_primitive` value that makes a normal `IrScene` node resolve to the
+/// deterministic displaced UV-sphere. The node stores only these parameters — never the
+/// 505,421 vertices / 3,019,680 indices — and `resolve_node_tri_mesh` regenerates the mesh while
+/// the editor scene is synced. Any tick/scene resync therefore rebuilds the same draw item.
+pub const TESSERA_GPU_DRIVEN_DISPLACED_SPHERE_PRIMITIVE: &str = "tessera_displaced_sphere";
+/// Scene-node property: latitude segments (default [`TESSERA_GPU_DRIVEN_1M_STACKS`]).
+pub const TESSERA_GPU_DRIVEN_SPHERE_STACKS_PROPERTY: &str = "tessera_displaced_sphere_stacks";
+/// Scene-node property: longitude segments (default [`TESSERA_GPU_DRIVEN_1M_SLICES`]).
+pub const TESSERA_GPU_DRIVEN_SPHERE_SLICES_PROPERTY: &str = "tessera_displaced_sphere_slices";
+/// Scene-node property: base radius in metres (default [`TESSERA_GPU_DRIVEN_1M_RADIUS`]).
+pub const TESSERA_GPU_DRIVEN_SPHERE_RADIUS_PROPERTY: &str = "tessera_displaced_sphere_radius";
+/// Upper bound accepted from a scene node for `stacks`/`slices` (editor guard against absurd
+/// parameter values in an untrusted `.fscn`). The default 700/720 is below this.
+pub const TESSERA_GPU_DRIVEN_SPHERE_MAX_SEGMENTS: usize = 1024;
+
+/// Generate the deterministic displaced UV-sphere as a `TriangulatedMesh` (the format
+/// `viewport_3d::resolve_node_tri_mesh` returns for every specialized scene geometry).
 ///
-/// This is the Wave K G3u 1M scene geometry: the same deterministically displaced sphere used
-/// by the Wave I GPU-driven proof (`stacks = 700`, `slices = 720`, `radius = 5.0`), packed into
-/// the same `HardwareVertex3D` / `u32` index form the editor viewport's draw-item list uses.
 /// `stacks x slices` grid with the degenerate pole caps skipped: produced triangles are
-/// `(stacks - 1) * 2 * slices` = 1,006,560 for the default arguments.
-///
-/// The returned item is a plain geometry carrier (identity model matrix, no scene-node state);
-/// the capture example injects it into `Viewport3dResidentState::frame_input.draw_items` so the
-/// real editor viewport path (`tabs::viewport_3d::show` →
-/// `draw_tessera_gpu_driven_viewport` → `render_tessera_gpu_driven_frame`) builds the DAG and
-/// runs the GPU hierarchy cull on it.
-pub fn tessera_gpu_driven_displaced_sphere_draw_item(
+/// `(stacks - 1) * 2 * slices` = 1,006,560 for the default arguments. This is the single geometry
+/// generator shared by the scene-node resolver and the direct `HardwareDrawItem3D` helper.
+#[must_use]
+pub fn tessera_gpu_driven_displaced_sphere_tri_mesh(
     stacks: usize,
     slices: usize,
     radius: f32,
-) -> HardwareDrawItem3D {
+) -> foreplay_polyamour::TriangulatedMesh {
     assert!(
         stacks >= 2 && slices >= 3,
         "displaced sphere needs stacks >= 2 and slices >= 3"
     );
     let vertex_count = (stacks + 1) * (slices + 1);
-    let mut vertices = Vec::with_capacity(vertex_count);
+    let mut positions = Vec::with_capacity(vertex_count);
+    let mut normals = Vec::with_capacity(vertex_count);
+    let mut uvs = Vec::with_capacity(vertex_count);
     let mut indices = Vec::with_capacity(stacks * slices * 6);
     let rock_radius = |dir: Vec3| -> f32 {
         let n1 = (dir.x * 3.1 + dir.y * 2.3).sin() * (dir.z * 2.7).cos();
@@ -382,12 +493,9 @@ pub fn tessera_gpu_driven_displaced_sphere_draw_item(
             };
             let dir = Vec3::new(sin_t * phi.cos(), cos_t, sin_t * phi.sin()).normalize();
             let p = dir * rock_radius(dir);
-            vertices.push(foreplay_render::HardwareVertex3D {
-                position: p.to_array(),
-                normal: dir.to_array(),
-                uv: [u, v],
-                ..Default::default()
-            });
+            positions.push(p);
+            normals.push(dir);
+            uvs.push([u, v]);
         }
     }
     let stride = slices + 1;
@@ -405,9 +513,47 @@ pub fn tessera_gpu_driven_displaced_sphere_draw_item(
             }
         }
     }
+    foreplay_polyamour::TriangulatedMesh {
+        positions,
+        normals,
+        uvs,
+        indices,
+        material_slots: Vec::new(),
+    }
+}
+
+/// Build the deterministic displaced UV-sphere as a real editor `HardwareDrawItem3D`.
+///
+/// This is the Wave K G3u 1M scene geometry: the same deterministically displaced sphere used
+/// by the Wave I GPU-driven proof (`stacks = 700`, `slices = 720`, `radius = 5.0`), packed into
+/// the same `HardwareVertex3D` / `u32` index form the editor viewport's draw-item list uses.
+/// `stacks x slices` grid with the degenerate pole caps skipped: produced triangles are
+/// `(stacks - 1) * 2 * slices` = 1,006,560 for the default arguments.
+///
+/// Wave L G3w: this is now the geometry helper only. The persistent editor path is the scene
+/// node from [`tessera_gpu_driven_1m_scene_node`] resolved by `resolve_node_tri_mesh`; the
+/// viewport's `sync_scene_into_reusable_input` rebuilds this same drawing item from that node on
+/// every scene sync/tick.
+pub fn tessera_gpu_driven_displaced_sphere_draw_item(
+    stacks: usize,
+    slices: usize,
+    radius: f32,
+) -> HardwareDrawItem3D {
+    let tri = tessera_gpu_driven_displaced_sphere_tri_mesh(stacks, slices, radius);
+    let vertices = tri
+        .positions
+        .iter()
+        .enumerate()
+        .map(|(index, position)| foreplay_render::HardwareVertex3D {
+            position: position.to_array(),
+            normal: tri.normals[index].to_array(),
+            uv: tri.uvs[index],
+            ..Default::default()
+        })
+        .collect();
     HardwareDrawItem3D {
         vertices,
-        indices,
+        indices: tri.indices,
         model_matrix: bevy_math::Mat4::IDENTITY,
         albedo_color: [0.37, 0.51, 1.0, 1.0],
         roughness: 0.35,
@@ -422,6 +568,105 @@ pub fn tessera_gpu_driven_displaced_sphere_draw_item(
 #[must_use]
 pub fn tessera_gpu_driven_1m_scene_draw_item() -> HardwareDrawItem3D {
     tessera_gpu_driven_displaced_sphere_draw_item(
+        TESSERA_GPU_DRIVEN_1M_STACKS,
+        TESSERA_GPU_DRIVEN_1M_SLICES,
+        TESSERA_GPU_DRIVEN_1M_RADIUS,
+    )
+}
+
+/// Read the displaced-sphere parameters from a scene node, or `None` when the node is not using
+/// this procedural primitive. Missing parameters take the 1M defaults; `stacks`/`slices` are
+/// clamped to `2..=`[`TESSERA_GPU_DRIVEN_SPHERE_MAX_SEGMENTS`] and `radius` to `(0, 1000]`.
+#[must_use]
+pub fn tessera_gpu_driven_sphere_params_from_node(
+    node: &foreplay_ir::IrNode,
+) -> Option<(usize, usize, f32)> {
+    match node.properties.get("polyamour_primitive") {
+        Some(foreplay_ir::IrValue::String(name))
+            if name.eq_ignore_ascii_case(TESSERA_GPU_DRIVEN_DISPLACED_SPHERE_PRIMITIVE) => {}
+        _ => return None,
+    }
+    let read_segments = |key: &str, default: usize, minimum: usize| -> usize {
+        let raw = match node.properties.get(key) {
+            Some(foreplay_ir::IrValue::I64(value)) => Some(*value),
+            Some(foreplay_ir::IrValue::F64(value)) if value.is_finite() => Some(*value as i64),
+            _ => None,
+        };
+        let value = raw.unwrap_or(default as i64);
+        value.clamp(minimum as i64, TESSERA_GPU_DRIVEN_SPHERE_MAX_SEGMENTS as i64) as usize
+    };
+    let stacks = read_segments(
+        TESSERA_GPU_DRIVEN_SPHERE_STACKS_PROPERTY,
+        TESSERA_GPU_DRIVEN_1M_STACKS,
+        2,
+    );
+    let slices = read_segments(
+        TESSERA_GPU_DRIVEN_SPHERE_SLICES_PROPERTY,
+        TESSERA_GPU_DRIVEN_1M_SLICES,
+        3,
+    );
+    let radius = match node.properties.get(TESSERA_GPU_DRIVEN_SPHERE_RADIUS_PROPERTY) {
+        Some(foreplay_ir::IrValue::F64(value)) if value.is_finite() => *value as f32,
+        Some(foreplay_ir::IrValue::I64(value)) => *value as f32,
+        _ => TESSERA_GPU_DRIVEN_1M_RADIUS,
+    };
+    let radius = if radius.is_finite() && radius > 0.0 {
+        radius.min(1000.0)
+    } else {
+        TESSERA_GPU_DRIVEN_1M_RADIUS
+    };
+    Some((stacks, slices, radius))
+}
+
+/// Build the persistent `IrScene` node for the procedural displaced UV-sphere.
+///
+/// The node carries the primitive keyword plus the three numeric parameters only. It is a normal
+/// scene asset: insert it with `EditorCommand::InsertNode`, and the viewport's
+/// `sync_scene_into_reusable_input` resolves it through `resolve_node_tri_mesh` on every sync
+/// (including every tick). Add more than one node to instance the same geometry.
+#[must_use]
+pub fn tessera_gpu_driven_displaced_sphere_node(
+    id: foreplay_ir::NodeId,
+    name: impl Into<String>,
+    stacks: usize,
+    slices: usize,
+    radius: f32,
+) -> foreplay_ir::IrNode {
+    let mut properties = std::collections::BTreeMap::new();
+    properties.insert(
+        "polyamour_primitive".to_string(),
+        foreplay_ir::IrValue::String(TESSERA_GPU_DRIVEN_DISPLACED_SPHERE_PRIMITIVE.to_string()),
+    );
+    properties.insert(
+        TESSERA_GPU_DRIVEN_SPHERE_STACKS_PROPERTY.to_string(),
+        foreplay_ir::IrValue::I64(stacks as i64),
+    );
+    properties.insert(
+        TESSERA_GPU_DRIVEN_SPHERE_SLICES_PROPERTY.to_string(),
+        foreplay_ir::IrValue::I64(slices as i64),
+    );
+    properties.insert(
+        TESSERA_GPU_DRIVEN_SPHERE_RADIUS_PROPERTY.to_string(),
+        foreplay_ir::IrValue::F64(f64::from(radius)),
+    );
+    foreplay_ir::IrNode {
+        id,
+        name: name.into(),
+        class_name: "MeshInstance3D".to_string(),
+        parent: None,
+        instance_scene: None,
+        properties,
+        groups: Vec::new(),
+    }
+}
+
+/// Wave L G3w: the default persistent 1M scene node (`700 x 720`, radius 5.0 m) — the 1M
+/// displaced sphere that used to be injected into `frame_input.draw_items` after UI frame 0.
+#[must_use]
+pub fn tessera_gpu_driven_1m_scene_node(id: foreplay_ir::NodeId) -> foreplay_ir::IrNode {
+    tessera_gpu_driven_displaced_sphere_node(
+        id,
+        "Tessera1MDisplacedSphere",
         TESSERA_GPU_DRIVEN_1M_STACKS,
         TESSERA_GPU_DRIVEN_1M_SLICES,
         TESSERA_GPU_DRIVEN_1M_RADIUS,
@@ -514,6 +759,10 @@ pub struct TesseraGpuDrivenViewState {
     culler: NaniteClusterHierarchyCullerGpu,
     renderer: HardwareCompressedVisBufRenderer,
     bridge: ZeroCopyViewportBridge,
+    /// Wave L G3x: conservative Hi-Z occlusion state (`None` = plain hierarchy cull, the default).
+    hiz: Option<TesseraGpuDrivenHiZState>,
+    /// `view_proj` of the most recent submitted frame (used by enable-time depth capture).
+    last_view_proj: Option<Mat4>,
     /// Draw submissions since construction (both presentation routes).
     pub frames_rendered: u64,
     /// Frames that copied the composed bridge texture to the CPU for the egui `TextureHandle`.
@@ -589,6 +838,8 @@ impl TesseraGpuDrivenViewState {
             culler,
             renderer,
             bridge,
+            hiz: None,
+            last_view_proj: None,
             frames_rendered: 0,
             presentation_readbacks: 0,
             draw_only_frames: 0,
@@ -691,6 +942,301 @@ impl TesseraGpuDrivenViewState {
         self.culler.buffer_usage().total_bytes()
     }
 
+    /// Wave L G3x: enable conservative Hi-Z occlusion for subsequent GPU-driven frames using
+    /// the previous frame's compressed-VisBuf depth output.
+    ///
+    /// Allocates one `Depth32Float` source texture (view size) + the `NaniteHiZPyramid`
+    /// (`R32Float` max-depth mips). If a frame was already rendered, its depth output is
+    /// captured immediately as the previous-frame depth (one VisBuf depth-output readback).
+    /// From then on depth is captured automatically only when no valid depth matches the
+    /// current `view_proj` (first frame / camera change / [`Self::invalidate_hiz_depth`]).
+    /// The plain `encode_cull` path is untouched while Hi-Z is disabled (the default).
+    pub fn enable_hiz_occlusion(&mut self, device: &WgpuRenderDevice) -> Result<(), String> {
+        if self.hiz.is_some() {
+            return Ok(());
+        }
+        let (Some(wgpu_device), Some(_queue)) = (device.device(), device.queue()) else {
+            return Err("Tessera GPU-driven VisBuf view: no live wgpu device/queue".into());
+        };
+        let depth_texture = wgpu_device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("tessera_gpu_driven_view_hiz_depth"),
+            size: wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("tessera_gpu_driven_view_hiz_depth_view"),
+            ..Default::default()
+        });
+        let upload_texture = wgpu_device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("tessera_gpu_driven_view_hiz_depth_upload"),
+            size: wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let upload_view = upload_texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("tessera_gpu_driven_view_hiz_depth_upload_view"),
+            ..Default::default()
+        });
+        let depth_write_bgl = wgpu_device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("tessera_gpu_driven_view_hiz_depth_write_bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let depth_write_module = wgpu_device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("tessera_gpu_driven_view_hiz_depth_write_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(
+                TESSERA_GPU_DRIVEN_HIZ_DEPTH_WRITE_WGSL.into(),
+            ),
+        });
+        let depth_write_layout =
+            wgpu_device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("tessera_gpu_driven_view_hiz_depth_write_pl"),
+                bind_group_layouts: &[Some(&depth_write_bgl)],
+                immediate_size: 0,
+            });
+        let depth_write_pipeline =
+            wgpu_device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("tessera_gpu_driven_view_hiz_depth_write_pipe"),
+                layout: Some(&depth_write_layout),
+                vertex: wgpu::VertexState {
+                    module: &depth_write_module,
+                    entry_point: Some("vs_depth_write"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &depth_write_module,
+                    entry_point: Some("fs_depth_write"),
+                    targets: &[],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Always),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+        let depth_upload_bind_group = wgpu_device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("tessera_gpu_driven_view_hiz_depth_write_bg"),
+            layout: &depth_write_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&upload_view),
+            }],
+        });
+        let pyramid = NaniteHiZPyramid::new(wgpu_device, self.width, self.height);
+        self.hiz = Some(TesseraGpuDrivenHiZState {
+            depth_texture,
+            depth_view,
+            upload_texture,
+            depth_write_pipeline,
+            depth_upload_bind_group,
+            pyramid,
+            depth_view_proj: None,
+            pyramid_dirty: false,
+            depth_bias: TESSERA_GPU_DRIVEN_HIZ_DEPTH_BIAS,
+            depth_captures: 0,
+            hiz_cull_frames: 0,
+            plain_cull_frames: 0,
+            pyramid_builds: 0,
+            view_invalidations: 0,
+            last_capture_ms: 0.0,
+        });
+        if self.frames_rendered > 0 {
+            if let Some(view_proj) = self.last_view_proj {
+                self.capture_hiz_depth_from_last_frame(device, view_proj)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Disable Hi-Z occlusion and drop the depth texture + pyramid. The next frame uses the
+    /// plain `encode_cull` path (the existing default).
+    pub fn disable_hiz_occlusion(&mut self) {
+        self.hiz = None;
+    }
+
+    #[must_use]
+    pub fn hiz_enabled(&self) -> bool {
+        self.hiz.is_some()
+    }
+
+    /// Snapshot of the Hi-Z state/counters (see [`TesseraGpuDrivenHiZStats`]).
+    #[must_use]
+    pub fn hiz_stats(&self) -> TesseraGpuDrivenHiZStats {
+        match &self.hiz {
+            Some(hiz) => TesseraGpuDrivenHiZStats {
+                enabled: true,
+                depth_valid: hiz.depth_view_proj.is_some(),
+                depth_bias: hiz.depth_bias,
+                depth_width: self.width,
+                depth_height: self.height,
+                pyramid_width: hiz.pyramid.width(),
+                pyramid_height: hiz.pyramid.height(),
+                pyramid_mips: hiz.pyramid.mip_count(),
+                depth_captures: hiz.depth_captures,
+                hiz_cull_frames: hiz.hiz_cull_frames,
+                plain_cull_frames: hiz.plain_cull_frames,
+                pyramid_builds: hiz.pyramid_builds,
+                view_invalidations: hiz.view_invalidations,
+                last_capture_ms: hiz.last_capture_ms,
+            },
+            None => TesseraGpuDrivenHiZStats::default(),
+        }
+    }
+
+    /// Override the Hi-Z depth bias (default [`TESSERA_GPU_DRIVEN_HIZ_DEPTH_BIAS`]). Larger
+    /// values are more conservative; the comparison stays strict `z_min > hiz_max + bias`.
+    pub fn set_hiz_depth_bias(&mut self, depth_bias: f32) {
+        if let Some(hiz) = self.hiz.as_mut() {
+            hiz.depth_bias = depth_bias.max(0.0);
+        }
+    }
+
+    /// Invalidate the captured depth: the next frame runs the plain cull and re-captures its
+    /// depth output for the following frame. Call after an external scene change that did not
+    /// rebuild this view (the view rebuild path already resets Hi-Z).
+    pub fn invalidate_hiz_depth(&mut self) {
+        if let Some(hiz) = self.hiz.as_mut() {
+            hiz.depth_view_proj = None;
+            hiz.pyramid_dirty = true;
+        }
+    }
+
+    /// `view_proj` that produced the captured previous-frame depth, if the depth is valid.
+    #[must_use]
+    pub fn hiz_source_view_proj(&self) -> Option<Mat4> {
+        self.hiz.as_ref().and_then(|hiz| hiz.depth_view_proj)
+    }
+
+    /// **Verification-only** CPU mirror of the GPU Hi-Z pyramid (all mips read back), for the
+    /// `hierarchical_cull_clusters_top_down_hiz` oracle.
+    pub fn verification_hiz_cpu_pyramid(
+        &self,
+        device: &WgpuRenderDevice,
+    ) -> Result<CpuHiZPyramid, String> {
+        let Some(hiz) = &self.hiz else {
+            return Err("Tessera GPU-driven VisBuf view: Hi-Z occlusion is not enabled".into());
+        };
+        let (Some(wgpu_device), Some(queue)) = (device.device(), device.queue()) else {
+            return Err("Tessera GPU-driven VisBuf view: no live wgpu device/queue".into());
+        };
+        hiz.pyramid
+            .readback_cpu_pyramid(wgpu_device, queue)
+            .map_err(|e| format!("NaniteHiZPyramid::readback_cpu_pyramid failed: {e:?}"))
+    }
+
+    /// Capture the just-rendered frame's depth output as the Hi-Z source (previous-frame
+    /// depth). Uses the existing VisBuf depth output API
+    /// (`HardwareCompressedVisBufRenderer::read_back_frame`), converts the VisBuf reverse-Z
+    /// depth (`0` = sky, larger = nearer) to standard near-to-far depth (`1` = far) and writes
+    /// it into the `Depth32Float` source texture. This allocates staging buffers, so it runs
+    /// only when no valid depth exists for the current `view_proj`; the steady-state Hi-Z frame
+    /// path performs no readbacks.
+    fn capture_hiz_depth_from_last_frame(
+        &mut self,
+        device: &WgpuRenderDevice,
+        view_proj: Mat4,
+    ) -> Result<(), String> {
+        let Some(hiz) = self.hiz.as_mut() else {
+            return Ok(());
+        };
+        let (Some(wgpu_device), Some(queue)) = (device.device(), device.queue()) else {
+            return Err("Tessera GPU-driven VisBuf view: no live wgpu device/queue".into());
+        };
+        let started = std::time::Instant::now();
+        let output = self
+            .renderer
+            .read_back_frame(wgpu_device, queue)
+            .map_err(|e| format!("Hi-Z previous-frame depth readback failed: {e:?}"))?;
+        let expected = (self.width as usize) * (self.height as usize);
+        if output.depth_bits.len() != expected {
+            return Err(format!(
+                "Hi-Z previous-frame depth readback has {} pixels, expected {expected}",
+                output.depth_bits.len()
+            ));
+        }
+        let mut bytes = Vec::with_capacity(expected * size_of::<f32>());
+        for &bits in &output.depth_bits {
+            let reverse_z = f32::from_bits(bits);
+            let standard = 1.0 - reverse_z;
+            let depth = if standard.is_finite() {
+                standard.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            bytes.extend_from_slice(&depth.to_le_bytes());
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &hiz.depth_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.width * size_of::<f32>() as u32),
+                rows_per_image: Some(self.height),
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        hiz.depth_view_proj = Some(view_proj);
+        hiz.pyramid_dirty = true;
+        hiz.depth_captures += 1;
+        hiz.last_capture_ms = started.elapsed().as_secs_f64() * 1000.0;
+        Ok(())
+    }
+
+    /// Bit-identical view-projection comparison: only a depth captured for exactly this
+    /// projection may be used by the conservative Hi-Z test.
+    fn same_view_proj(a: &Mat4, b: &Mat4) -> bool {
+        a.to_cols_array()
+            .iter()
+            .zip(b.to_cols_array().iter())
+            .all(|(x, y)| x.to_bits() == y.to_bits())
+    }
+
     fn shade_config(
         camera_pos: Vec3,
         time_sec: f32,
@@ -731,6 +1277,19 @@ impl TesseraGpuDrivenViewState {
             self.height,
         );
         params.pixel_error_threshold = self.pixel_error_threshold;
+        // Wave L G3x: use the previous-frame Hi-Z pyramid only when it was captured for this
+        // exact view-projection (bit-identical). Otherwise this frame culls plain and captures
+        // its depth output for the next frame.
+        let use_hiz = self
+            .hiz
+            .as_ref()
+            .and_then(|hiz| hiz.depth_view_proj)
+            .is_some_and(|source| Self::same_view_proj(&source, &view_proj));
+        let hiz_source_view_proj = if use_hiz {
+            self.hiz.as_ref().and_then(|hiz| hiz.depth_view_proj)
+        } else {
+            None
+        };
         let validation_scope = if self.validation_scope_enabled {
             Some(wgpu_device.push_error_scope(wgpu::ErrorFilter::Validation))
         } else {
@@ -740,9 +1299,33 @@ impl TesseraGpuDrivenViewState {
         let mut encoder = wgpu_device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("tessera_editor_gpu_driven_encoder"),
         });
-        self.culler
-            .encode_cull(queue, &mut encoder, &params)
-            .map_err(|e| format!("hierarchy cull encode failed: {e:?}"))?;
+        if let Some(source_view_proj) = hiz_source_view_proj {
+            let hiz = self
+                .hiz
+                .as_mut()
+                .ok_or("Tessera GPU-driven VisBuf view: Hi-Z state disappeared")?;
+            if hiz.pyramid_dirty {
+                hiz.pyramid
+                    .encode_build(wgpu_device, &mut encoder, &hiz.depth_view);
+                hiz.pyramid_builds += 1;
+                hiz.pyramid_dirty = false;
+            }
+            self.culler
+                .encode_cull_with_hiz(
+                    wgpu_device,
+                    queue,
+                    &mut encoder,
+                    &params,
+                    &hiz.pyramid,
+                    source_view_proj,
+                    hiz.depth_bias,
+                )
+                .map_err(|e| format!("hierarchy Hi-Z cull encode failed: {e:?}"))?;
+        } else {
+            self.culler
+                .encode_cull(queue, &mut encoder, &params)
+                .map_err(|e| format!("hierarchy cull encode failed: {e:?}"))?;
+        }
         self.renderer
             .encode_gpu_driven_frame(
                 queue,
@@ -757,7 +1340,18 @@ impl TesseraGpuDrivenViewState {
         queue.submit(Some(encoder.finish()));
         self.last_submit_ms = started.elapsed().as_secs_f64() * 1000.0;
         self.frames_rendered += 1;
+        self.last_view_proj = Some(view_proj);
         self.last_dispatch = self.renderer.dispatch_counts();
+        if let Some(hiz) = self.hiz.as_mut() {
+            if use_hiz {
+                hiz.hiz_cull_frames += 1;
+            } else {
+                hiz.plain_cull_frames += 1;
+                if hiz.depth_view_proj.is_some() {
+                    hiz.view_invalidations += 1;
+                }
+            }
+        }
         if let Some(scope) = validation_scope {
             let error = pollster::block_on(scope.pop());
             self.validation_render_scopes += 1;
@@ -767,6 +1361,13 @@ impl TesseraGpuDrivenViewState {
                     "Tessera GPU-driven VisBuf view: wgpu validation error during render: {error}"
                 ));
             }
+        }
+        let needs_depth_capture = self.hiz.as_ref().is_some_and(|hiz| {
+            hiz.depth_view_proj
+                .map_or(true, |source| !Self::same_view_proj(&source, &view_proj))
+        });
+        if needs_depth_capture {
+            self.capture_hiz_depth_from_last_frame(device, view_proj)?;
         }
         Ok(shade_config)
     }
@@ -956,6 +1557,69 @@ mod tests {
             .vertices
             .iter()
             .all(|v| v.position.iter().all(|c| c.is_finite())));
+    }
+
+    /// Wave L G3w: the 1M displaced sphere is an `IrScene` node carrying parameters only, and it
+    /// round-trips through the normal `.fscn` scene serialization. The scene-node resolver's
+    /// generator is the exact same geometry as the Wave K direct draw item.
+    #[test]
+    fn gpu_driven_1m_scene_node_round_trips_parameters_and_resolves_to_mesh() {
+        let mut scene = foreplay_ir::IrScene::new("G3wPersistent1MScene");
+        let id = foreplay_ir::NodeId::new(1, 1).expect("node id");
+        let node = tessera_gpu_driven_1m_scene_node(id);
+        assert_eq!(node.class_name, "MeshInstance3D");
+        assert_eq!(node.name, "Tessera1MDisplacedSphere");
+        assert_eq!(
+            tessera_gpu_driven_sphere_params_from_node(&node),
+            Some((TESSERA_GPU_DRIVEN_1M_STACKS, TESSERA_GPU_DRIVEN_1M_SLICES, TESSERA_GPU_DRIVEN_1M_RADIUS))
+        );
+        foreplay_ir::EditorCommand::InsertNode { node }
+            .apply(&mut scene)
+            .expect("insert scene node through EditorCommand");
+        let text = scene.to_fscn_string();
+        assert!(
+            text.len() < 1024,
+            "the persisted 1M scene must carry parameters only, got {} bytes of fscn",
+            text.len()
+        );
+        assert!(!text.contains("positions"));
+        assert!(!text.contains("vertices"));
+        let parsed = foreplay_ir::IrScene::from_fscn_str(&text).expect("fscn round-trip");
+        let persisted = parsed.nodes.get(&id).expect("persisted scene node");
+        assert_eq!(persisted.name, "Tessera1MDisplacedSphere");
+        assert_eq!(
+            tessera_gpu_driven_sphere_params_from_node(persisted),
+            Some((700, 720, 5.0))
+        );
+        assert_eq!(
+            persisted.properties.get("polyamour_primitive"),
+            Some(&foreplay_ir::IrValue::String(
+                TESSERA_GPU_DRIVEN_DISPLACED_SPHERE_PRIMITIVE.into()
+            ))
+        );
+
+        let tri = tessera_gpu_driven_displaced_sphere_tri_mesh(
+            TESSERA_GPU_DRIVEN_1M_STACKS,
+            TESSERA_GPU_DRIVEN_1M_SLICES,
+            TESSERA_GPU_DRIVEN_1M_RADIUS,
+        );
+        assert_eq!(tri.positions.len(), 505_421);
+        assert_eq!(tri.indices.len(), 3_019_680);
+        let item = tessera_gpu_driven_1m_scene_draw_item();
+        assert_eq!(tri.indices, item.indices, "scene-node geometry is unchanged");
+        for (i, vertex) in item.vertices.iter().enumerate() {
+            assert_eq!(tri.positions[i].to_array(), vertex.position);
+            assert_eq!(tri.normals[i].to_array(), vertex.normal);
+            assert_eq!(tri.uvs[i], vertex.uv);
+        }
+
+        let small = tessera_gpu_driven_displaced_sphere_node(id, "Small", 24, 32, 2.0);
+        assert_eq!(
+            tessera_gpu_driven_sphere_params_from_node(&small),
+            Some((24, 32, 2.0))
+        );
+        let small_tri = tessera_gpu_driven_displaced_sphere_tri_mesh(24, 32, 2.0);
+        assert_eq!(small_tri.indices.len() / 3, (24 - 1) * 2 * 32);
     }
 
     /// Wave K G3u: the full 1M-triangle DAG scene through the editor GPU-driven view state.
@@ -1195,5 +1859,210 @@ mod tests {
             snapshot.routing_counters.sw_triangles_count as u64,
             cull.selected_triangles()
         );
+    }
+
+    fn hiz_test_camera(width: u32, height: u32) -> PerspectiveCamera3D {
+        let mut cam = PerspectiveCamera3D::new(
+            Vec3::new(0.0, 0.0, 36.0),
+            35.0,
+            width as f32 / height as f32,
+        );
+        // The editor viewport path uses near 0.1 / far 1000 (`draw_tessera_gpu_driven_viewport`).
+        cam.near = 0.1;
+        cam.far = 1000.0;
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        cam
+    }
+
+    /// Two instances of one displaced-sphere mesh: the back sphere at the origin and an
+    /// identical front sphere 12 m closer to the camera (camera eye z = 36).
+    fn hiz_two_instance_items(stacks: usize, slices: usize) -> Vec<HardwareDrawItem3D> {
+        let back = tessera_gpu_driven_displaced_sphere_draw_item(stacks, slices, 5.0);
+        let mut front = back.clone();
+        front.model_matrix = Mat4::from_translation(Vec3::new(0.0, 0.0, 12.0));
+        front.albedo_color = [1.0, 0.55, 0.25, 1.0];
+        vec![back, front]
+    }
+
+    /// Wave L G3x: previous-frame depth -> depth texture -> `NaniteHiZPyramid` ->
+    /// `NaniteClusterHierarchyCullerGpu::encode_cull_with_hiz` inside the real editor view
+    /// state. The occluded instance must be rejected (selection subset), the rendered frame
+    /// must be pixel-identical to the plain-cull frame, and the GPU must equal the CPU Hi-Z
+    /// mirror. A camera change invalidates Hi-Z for one plain frame and re-captures.
+    #[test]
+    fn gpu_driven_view_hiz_previous_depth_reduces_selection_and_never_false_culls() {
+        let Some(device) = hardware_device_or_skip() else {
+            return;
+        };
+        let width = 256u32;
+        let height = 192u32;
+        let items = hiz_two_instance_items(64, 72);
+        let scene =
+            TesseraGpuDrivenScene::from_draw_items(&items).expect("Hi-Z scene builds");
+        assert_eq!(scene.counts.instances, 2);
+        assert!(scene.counts.dag_clusters > 0);
+        let digest = gpu_driven_scene_digest(&items, width, height);
+        let mut state =
+            TesseraGpuDrivenViewState::new(&device, scene, width, height, digest).unwrap();
+        assert!(!state.hiz_enabled());
+        assert!(!state.hiz_stats().enabled);
+        let cam = hiz_test_camera(width, height);
+        let time = 0.0f32;
+
+        // Baseline: the existing plain hierarchy cull.
+        state.render_frame(&device, &cam, time, &[]).unwrap();
+        let baseline = state.verification_cull_readback(&device).unwrap();
+        let baseline_frame = state.verification_snapshot(&device).unwrap();
+        let baseline_rgba = state.last_frame_rgba.clone();
+        assert!(baseline.selected_count > 0);
+        assert_eq!(baseline.hiz_tested, 0);
+        assert_eq!(baseline.hiz_culled, 0);
+
+        // Enable: the just-rendered frame's depth output becomes the previous-frame depth.
+        state.enable_hiz_occlusion(&device).unwrap();
+        let enabled = state.hiz_stats();
+        assert!(enabled.enabled && enabled.depth_valid);
+        assert_eq!(enabled.depth_captures, 1);
+        assert_eq!(enabled.hiz_cull_frames, 0);
+        assert_eq!(enabled.plain_cull_frames, 0);
+        assert_eq!(state.hiz_source_view_proj(), Some(cam.view_projection_matrix()));
+        assert_eq!(enabled.pyramid_width, 1u32 << (31 - width.leading_zeros()));
+        assert_eq!(enabled.pyramid_height, 1u32 << (31 - height.leading_zeros()));
+        assert_eq!(enabled.depth_width, width);
+        assert_eq!(enabled.depth_height, height);
+
+        // Next frame: Hi-Z cull against that previous-frame depth.
+        state.render_frame(&device, &cam, time, &[]).unwrap();
+        let stats = state.hiz_stats();
+        assert_eq!(stats.hiz_cull_frames, 1);
+        assert_eq!(stats.plain_cull_frames, 0);
+        assert_eq!(stats.depth_captures, 1, "steady Hi-Z frame must not re-capture depth");
+        assert_eq!(stats.pyramid_builds, 1);
+        assert!(stats.pyramid_mips > 1);
+
+        let hiz = state.verification_cull_readback(&device).unwrap();
+        let hiz_frame = state.verification_snapshot(&device).unwrap();
+        let hiz_rgba = state.last_frame_rgba.clone();
+        eprintln!(
+            "G3x test: baseline {} clusters / {} tris visited {} -> Hi-Z {} / {} visited {} (hiz tested {}, culled {}, skipped {})",
+            baseline.selected_count,
+            baseline.selected_triangles(),
+            baseline.nodes_visited(),
+            hiz.selected_count,
+            hiz.selected_triangles(),
+            hiz.nodes_visited(),
+            hiz.hiz_tested,
+            hiz.hiz_culled,
+            hiz.hiz_skipped
+        );
+        assert_eq!(baseline.overflow, 0);
+        assert_eq!(hiz.overflow, 0);
+
+        // Conservative subset of the same-view plain selection.
+        let baseline_keys = baseline.sorted_selection_keys();
+        let hiz_keys = hiz.sorted_selection_keys();
+        assert!(hiz_keys.iter().all(|key| baseline_keys.binary_search(key).is_ok()));
+        assert!(hiz.selected_count < baseline.selected_count);
+        assert!(hiz.selected_triangles() < baseline.selected_triangles());
+        assert!(hiz.hiz_culled > 0, "expected Hi-Z to reject the occluded sphere");
+        assert_eq!(hiz.hiz_culled, hiz.hiz_culled_by_lod_total() as u32);
+        assert!(hiz.hiz_tested >= hiz.hiz_culled);
+
+        // End-to-end no-false-cull: the shaded frame, depth and resolved identity are identical.
+        assert_eq!(hiz_frame.covered_pixel_count(), baseline_frame.covered_pixel_count());
+        assert_eq!(hiz_frame.depth_bits, baseline_frame.depth_bits);
+        assert_eq!(hiz_rgba, baseline_rgba);
+        assert_eq!(hiz_frame.payloads, baseline_frame.payloads);
+        assert_eq!(hiz_frame.work_item_indices, baseline_frame.work_item_indices);
+
+        // GPU Hi-Z selection == CPU mirror of the same conservative predicate (all GPU mips).
+        let params = NaniteCullParams {
+            view_proj: cam.view_projection_matrix(),
+            projection: cam.projection_matrix(),
+            camera_pos: cam.position,
+            near_plane: cam.near,
+            viewport_width: width,
+            viewport_height: height,
+            pixel_error_threshold: state.pixel_error_threshold,
+            cull_flags: baseline_params_flags(),
+        };
+        let cpu_hiz = state.verification_hiz_cpu_pyramid(&device).unwrap();
+        assert_eq!(cpu_hiz.mip_count(), stats.pyramid_mips);
+        let source_view_proj = state.hiz_source_view_proj().unwrap();
+        let oracle = foreplay_render::nanite_cluster_gpu::hierarchical_cull_clusters_top_down_hiz(
+            &state.scene.mesh,
+            &state.scene.culler_instances,
+            &params,
+            &cpu_hiz,
+            &source_view_proj,
+            stats.depth_bias,
+        )
+        .unwrap();
+        let mut oracle_keys: Vec<(u32, u32)> = oracle
+            .selected
+            .iter()
+            .map(|draw| (draw.instance_index, draw.cluster_index))
+            .collect();
+        oracle_keys.sort_unstable();
+        assert_eq!(oracle_keys, hiz_keys, "GPU Hi-Z must equal the CPU Hi-Z mirror");
+        assert_eq!(oracle.nodes_visited, hiz.nodes_visited());
+        let oracle_baseline =
+            foreplay_render::nanite_cluster_gpu::hierarchical_cull_clusters_top_down(
+                &state.scene.mesh,
+                &state.scene.culler_instances,
+                &params,
+            )
+            .unwrap();
+        let mut oracle_baseline_keys: Vec<(u32, u32)> = oracle_baseline
+            .selected
+            .iter()
+            .map(|draw| (draw.instance_index, draw.cluster_index))
+            .collect();
+        oracle_baseline_keys.sort_unstable();
+        assert_eq!(oracle_baseline_keys, baseline_keys);
+
+        // Camera change: Hi-Z is invalid for the new view-projection for exactly one frame
+        // (plain cull + re-capture), then resumes without further captures.
+        let mut cam_moved = PerspectiveCamera3D::new(
+            Vec3::new(0.75, 0.0, 36.0),
+            35.0,
+            width as f32 / height as f32,
+        );
+        cam_moved.near = 0.1;
+        cam_moved.far = 1000.0;
+        cam_moved.look_at(Vec3::ZERO, Vec3::Y);
+        assert_ne!(cam_moved.view_projection_matrix(), cam.view_projection_matrix());
+        state.render_frame(&device, &cam_moved, time, &[]).unwrap();
+        let after_move = state.hiz_stats();
+        assert_eq!(after_move.plain_cull_frames, 1);
+        assert_eq!(after_move.hiz_cull_frames, 1);
+        assert_eq!(after_move.view_invalidations, 1);
+        assert_eq!(after_move.depth_captures, 2);
+        state.render_frame(&device, &cam_moved, time, &[]).unwrap();
+        let resumed = state.hiz_stats();
+        assert_eq!(resumed.hiz_cull_frames, 2);
+        assert_eq!(resumed.plain_cull_frames, 1);
+        assert_eq!(resumed.depth_captures, 2);
+        state.render_frame_gpu_only(&device, &cam_moved, time, &[]).unwrap();
+        assert_eq!(state.hiz_stats().depth_captures, 2);
+        assert_eq!(state.hiz_stats().hiz_cull_frames, 3);
+
+        state.disable_hiz_occlusion();
+        assert!(!state.hiz_enabled());
+    }
+
+    fn baseline_params_flags() -> u32 {
+        foreplay_render::nanite_cluster_gpu::DEFAULT_CULL_FLAGS
+    }
+
+    /// The Hi-Z reuse guard is a bitwise view-projection equality, not an epsilon comparison.
+    #[test]
+    fn gpu_driven_hiz_view_proj_guard_is_bitwise() {
+        let cam = hiz_test_camera(256, 192);
+        let vp = cam.view_projection_matrix();
+        assert!(TesseraGpuDrivenViewState::same_view_proj(&vp, &vp));
+        let mut moved = vp;
+        moved.w_axis.x += f32::EPSILON;
+        assert!(!TesseraGpuDrivenViewState::same_view_proj(&vp, &moved));
     }
 }
