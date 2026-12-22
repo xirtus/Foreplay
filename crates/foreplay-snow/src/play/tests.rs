@@ -379,3 +379,37 @@ fn the_snowcat_ploughs_and_lets_you_out() {
     let off = Vec2::new(p.cat.p.x, p.cat.p.z).distance(p.body.pos);
     assert!(off > 0.8 && off < 2.0, "beside the cab: {off} m");
 }
+
+#[test]
+fn rivals_scoop_throw_and_go_down() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    p.set_fight(Some(fight::Level::Hard));
+    let (mut thrown, mut struck, mut down) = (0, 0, 0);
+    for _ in 0..60 * 25 {
+        p.update(1.0 / 60.0, &Input::default());
+        thrown += p.balls.list.iter().filter(|b| b.by > 0).count().min(1);
+        for e in &p.events {
+            match e {
+                Event::Struck { .. } => struck += 1,
+                Event::Down { .. } => down += 1,
+                _ => {}
+            }
+        }
+    }
+    let f = &p.fight;
+    println!(
+        "{thrown} frames with a rival's ball in the air, {struck} hits, {down} down; {}; drift {:.4} kg",
+        f.board(),
+        p.drift()
+    );
+    assert!(thrown > 30, "the rivals throw");
+    assert!(struck > 3, "and hit someone");
+    assert!(down > 0, "someone went down");
+    assert!(p.drift().abs() < 0.05, "drift {}", p.drift());
+    for r in &f.rivals {
+        let d = r.body.pos.length();
+        assert!(d < 16.0, "{} stays in the clearing: {d} m", r.name);
+    }
+    p.set_fight(None);
+    assert!(!p.fight.on && p.fight.held() == 0.0);
+}

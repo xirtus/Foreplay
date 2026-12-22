@@ -9,6 +9,7 @@
 //! - `--sound FILE.wav`: with the fixed scene, write what it sounds like
 use bevy_math::Vec2;
 use foreplay_snow::Detail;
+use foreplay_snow::play::fight::Level;
 use foreplay_snow::play::foley::{self, Foley};
 use foreplay_snow::play::{Input, Play};
 use foreplay_snow::render::{Light, Look, Renderer};
@@ -34,6 +35,7 @@ struct Options {
     until: u32,
     watch: Option<(f32, f32)>,
     sound: Option<String>,
+    fight: Option<Level>,
 }
 fn options() -> Result<Options, Failure> {
     let mut o = Options {
@@ -48,6 +50,7 @@ fn options() -> Result<Options, Failure> {
         until: 690,
         watch: None,
         sound: None,
+        fight: None,
     };
     let mut a = std::env::args().skip(1);
     while let Some(k) = a.next() {
@@ -63,6 +66,9 @@ fn options() -> Result<Options, Failure> {
                 o.watch = Some((d.parse()?, t.parse::<f32>()?.to_radians()));
             }
             "--sound" => o.sound = Some(value()?),
+            "--fight" => {
+                o.fight = Some(Level::parse(&value()?).ok_or("--fight takes easy, normal or hard")?)
+            }
             "--until" => o.until = value()?.parse()?,
             "--temp" => o.temp = value()?.parse()?,
             "--size" => {
@@ -221,6 +227,17 @@ const CUES: &[Cue] = &[
         p.yaw += 1.9;
         p.pitch = -0.25
     }),
+    // a snowball fight: back to the start, facing Juniper's wall, and keep throwing
+    (1540, |p, i| {
+        p.warp(Vec2::new(9.0, 9.4), 0.0);
+        p.cat.warp(-14.0, -14.0, 0.0);
+        i.fight = true
+    }),
+    (1541, |p, i| {
+        i.fight = false;
+        p.yaw = (-0.6f32).atan2(5.0);
+        p.pitch = -0.12
+    }),
 ];
 const SHOTS: &[(u32, &str)] = &[
     (30, "arena"),
@@ -245,6 +262,8 @@ const SHOTS: &[(u32, &str)] = &[
     (1400, "snowcat"),
     (1460, "ploughing"),
     (1530, "ploughed"),
+    (1640, "rivals"),
+    (1760, "fight"),
 ];
 
 fn scene(o: &Options) -> Result<(), Failure> {
@@ -256,6 +275,7 @@ fn scene(o: &Options) -> Result<(), Failure> {
     );
     let mut p = Play::new(o.detail, o.temp);
     p.watch = o.watch;
+    p.set_fight(o.fight);
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut r = Renderer::new(dev, queue, format, o.look, &mut p.snow);
     r.light = o.light;
@@ -417,10 +437,11 @@ impl App {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&dev, &config);
         let mut p = Play::new(self.o.detail, self.o.temp);
+        p.set_fight(self.o.fight);
         let mut r = Renderer::new(dev, queue, view_format, self.o.look, &mut p.snow);
         r.light = self.o.light;
         println!(
-            "{}: WASD walk, Shift run, Space jump, Q crouch. Right mouse or R scoops, left mouse or E winds up and throws, F packs, N sets the ball down, G smooths a wall, B rolls a big ball, V takes the shovel (left cuts and heaves, right lays a block), I builds an igloo (left sets each block), C drives the snowcat (Q lifts the blade). T slow motion, M sound, 1 2 3 light, Esc lets go of the mouse.",
+            "{}: WASD walk, Shift run, Space jump, Q crouch. Right mouse or R scoops, left mouse or E winds up and throws, F packs, N sets the ball down, G smooths a wall, B rolls a big ball, V takes the shovel (left cuts and heaves, right lays a block), I builds an igloo (left sets each block), C drives the snowcat (Q lifts the blade), P starts or ends a snowball fight against three rivals. T slow motion, M sound, 1 2 3 light, Esc lets go of the mouse.",
             adapter.get_info().name
         );
         Ok(Run {
@@ -469,7 +490,8 @@ impl App {
             self.input.shovel,
             self.input.igloo,
             self.input.cat,
-        ) = (false, false, false, false, false, false, false);
+            self.input.fight,
+        ) = (false, false, false, false, false, false, false, false);
         run.sim += (run.last.elapsed().as_secs_f32() * 1e3 - run.sim) * 0.1;
         if let Some((mix, _)) = &run.ears {
             let e = run.p.eye();
@@ -520,8 +542,13 @@ impl App {
             } else {
                 "empty hands".into()
             };
+            let fight = if run.p.fight.on {
+                format!(" | {}", run.p.fight.board())
+            } else {
+                String::new()
+            };
             run.window.set_title(&format!(
-                "Snowfield: {:.0} frames a second, slowest {worst:.0} ms, snow {:.1} ms, {ball}",
+                "Snowfield: {:.0} frames a second, slowest {worst:.0} ms, snow {:.1} ms, {ball}{fight}",
                 1e3 / mean,
                 run.sim
             ));
@@ -547,6 +574,7 @@ impl App {
             KeyCode::KeyV => i.shovel = true,
             KeyCode::KeyI => i.igloo = true,
             KeyCode::KeyC => i.cat = true,
+            KeyCode::KeyP => i.fight = true,
             KeyCode::KeyT => self.slow = !self.slow,
             KeyCode::KeyM => {
                 if let Some(run) = &mut self.run {
