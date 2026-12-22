@@ -1,0 +1,40 @@
+{
+  "id": "foreplay-sand",
+  "name": "Wet sand you can walk on, dig, drip and build with",
+  "category": "physics",
+  "summary": "A wet sand shoreline with one mass ledger: live shallow-water waves over a water table, sand that soaks, drains and takes footprints, MLS-MPM flowing sand, drips, spade and bucket, castles the tide takes. The surfer is a Genny person (foreplay-people scan body) on the walker's bones.",
+  "status": "experimental",
+  "crate": "foreplay-sand",
+  "paths": [
+    "crates/foreplay-sand"
+  ],
+  "entry": [
+    "Shore",
+    "Field",
+    "Water",
+    "Play"
+  ],
+  "used_by": [],
+  "controls": {
+    "1 to 4": "hands, spade, bucket, drip",
+    "Right mouse / R": "scoop, fill the bucket",
+    "Left mouse / E": "throw, cut, turn the bucket out, drip",
+    "F / N / G / B": "pack, set down, smooth, cut an arch",
+    "Enter": "let the tide in"
+  },
+  "depends": [
+    "persona-people"
+  ],
+  "tags": [
+    "sandbox",
+    "physics",
+    "sand",
+    "water"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "crates/foreplay-sand/README.md"
+  ],
+  "repo": "",
+  "notes": "Run: cargo run --release -p foreplay-sand --features app --bin shoreline (--play, --game, --scene NAME, --shots DIR, --bench). FOREPLAY_SAND_PERSON=<seed> picks another surfer, 0 brings back the drawn figure. Physics match the browser version bit for bit (tests/browser_match.rs)."
+}

@@ -11,6 +11,7 @@ pub fn run(o: &Options) -> Result<(), Failure> {
     println!("{} ({:?})", info.name, info.backend);
     let t0 = Instant::now();
     let mut b = Beach::new();
+    b.play_mut().watch = o.watch;
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let look = o.look.unwrap_or(Look::ALL[3]);
     let made = t0.elapsed();

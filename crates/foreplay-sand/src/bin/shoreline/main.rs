@@ -29,6 +29,7 @@ pub struct Options {
     pub bench: bool,
     pub quiet: bool,
     pub panels: bool,
+    pub watch: Option<(f32, f32, f32)>,
 }
 fn options() -> Result<Options, Failure> {
     let mut o = Options::default();
@@ -42,6 +43,14 @@ fn options() -> Result<Options, Failure> {
             "--quiet" => o.quiet = true,
             "--panels" => o.panels = true,
             "--shots" => o.shots = Some(value()?),
+            "--watch" => {
+                let v = value()?;
+                let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                let [d, deg, h] = n[..] else {
+                    return Err("--watch takes DIST,DEG,HEIGHT".into());
+                };
+                o.watch = Some((d, deg, h));
+            }
             "--frames" => {
                 let v = value()?;
                 o.frames = Some(v.split(',').map(str::parse).collect::<Result<_, _>>()?);

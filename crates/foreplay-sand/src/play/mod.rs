@@ -14,6 +14,7 @@ pub mod body;
 pub mod env;
 pub mod game;
 pub mod glove;
+pub mod person;
 pub mod player;
 pub mod show;
 pub mod slurry;
@@ -51,6 +52,8 @@ pub struct Orbit {
 }
 #[derive(Debug)]
 pub struct Play {
+    /// `--watch DIST,DEG,HEIGHT`: a camera that stays on the surfer, DEG round from her front
+    pub watch: Option<(f32, f32, f32)>,
     pub st: Stage,
     pub env: env::Env,
     pub castle: tools::Castle,
@@ -92,6 +95,7 @@ impl Play {
         let damp = Mat::sand(Mat::OWN, 0.0, 0.8);
         let flowing = [0; 2].map(|_| env::hidden(&mut st, Mesh::default(), Paint::Sand, damp));
         let mut p = Play {
+            watch: None,
             env,
             castle: tools::Castle::new(),
             spade: tools::Spade::new(&mut st),
@@ -303,6 +307,21 @@ impl Play {
             (v(body.x, eye_y - 0.7, body.z), 3.4)
         };
     }
+    /// `--watch`: the camera stays on the surfer whatever the scene does.
+    fn watched(&mut self) {
+        let Some((d, deg, h)) = self.watch else {
+            return;
+        };
+        let body = self.body.pos;
+        let a = self.body.yaw + deg.to_radians();
+        let at = v(body.x, self.body.hip.unwrap_or(0.93) + h - 0.93, body.z);
+        let p = at + v(a.sin(), 0.0, a.cos()) * d;
+        let c = &mut self.st.c;
+        (c.eye, c.turn, c.ground) = (p, facing(p, at), p);
+        c.fov = 34f32.to_radians();
+        c.focus.0 = d;
+        c.near = (at, d * 1.2);
+    }
     /// Everything that happens by itself, after you or the scene have done your part.
     fn rest(&mut self, dt: f32) {
         let st = &mut self.st;
@@ -455,6 +474,7 @@ impl Beach {
                 p.game_update(dt);
                 p.look_on(dt);
             }
+            self.play.borrow_mut().watched();
             self.play.borrow_mut().rest(dt);
         }
         self.play.borrow_mut().mesh();

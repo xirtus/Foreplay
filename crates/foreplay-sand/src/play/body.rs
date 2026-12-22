@@ -31,7 +31,7 @@ fn right(p: Vec3) -> Vec3 {
     v(-p.x, p.y, p.z)
 }
 /// pelvis, chest, head, right arm, left arm, right leg, left leg: where each bone runs from and to
-fn segments() -> [(Vec3, Vec3); BONES] {
+pub fn segments() -> [(Vec3, Vec3); BONES] {
     [
         (PELVIS, CHEST),
         (CHEST, NECK),
@@ -99,31 +99,39 @@ fn parts(p: Vec3) -> [(u8, f32); 5] {
     let hair = {
         let d = ell(p, [0.0, 1.672, -0.012], [0.087, 0.112, 0.100])
             .max(p.z - 0.045 + (p.y - 1.66) * 0.3);
-        let tail = capsule(
-            p,
-            v(0.0, 1.60, -0.085),
-            v(0.006, 1.47, -0.088),
-            0.032,
-            0.014,
-        );
-        smin(d, tail, 0.03) + 0.003 * (p.x * 210.0 + p.y * 40.0).sin()
+        smin(d, tail(p), 0.03) + 0.003 * (p.x * 210.0 + p.y * 40.0).sin()
     };
-    let hat = {
-        let r = Vec2::new(p.x, p.z - 0.004).length();
-        let top = ell(p, [0.0, 1.690, 0.004], [0.099, 0.100, 0.112]).max(1.692 - p.y);
-        let wave = 0.010 * (p.x.atan2(p.z) * 2.0).cos();
-        let brim = (r - 0.205).max((p.y - 1.698 + r * r * 0.55 - wave).abs() - 0.0078);
-        smin(top, brim, 0.010)
-    };
-    let glasses = {
-        let lens = ell(m, [0.034, 1.652, 0.083], [0.031, 0.024, 0.018]).max(0.082 - p.z);
-        let round = Vec2::new(p.x, (p.z - 0.006) * 0.80).length();
-        let frame = ((round - 0.083).abs() - 0.0035)
-            .max((p.y - 1.657).abs() - 0.006)
-            .max(p.z - 0.085);
-        lens.min(frame)
-    };
+    let (hat, glasses) = (hat(p), glasses(p, false));
     [(1, suit), (5, skin), (6, hair), (4, hat), (7, glasses)]
+}
+/// The ponytail.
+fn tail(p: Vec3) -> f32 {
+    capsule(
+        p,
+        v(0.0, 1.60, -0.085),
+        v(0.006, 1.47, -0.088),
+        0.032,
+        0.014,
+    )
+}
+/// The straw hat.
+fn hat(p: Vec3) -> f32 {
+    let r = Vec2::new(p.x, p.z - 0.004).length();
+    let top = ell(p, [0.0, 1.690, 0.004], [0.099, 0.100, 0.112]).max(1.692 - p.y);
+    let wave = 0.010 * (p.x.atan2(p.z) * 2.0).cos();
+    let brim = (r - 0.205).max((p.y - 1.698 + r * r * 0.55 - wave).abs() - 0.0078);
+    smin(top, brim, 0.010)
+}
+/// The sunglasses.
+fn glasses(p: Vec3, front: bool) -> f32 {
+    let m = v(p.x.abs(), p.y, p.z);
+    let lens = ell(m, [0.034, 1.652, 0.083], [0.031, 0.024, 0.018]).max(0.082 - p.z);
+    let round = Vec2::new(p.x, (p.z - 0.006) * 0.80).length();
+    let frame = ((round - 0.083).abs() - 0.0035)
+        .max((p.y - 1.657).abs() - 0.006)
+        .max(p.z - 0.085);
+    // on a head of another shape only the front of the frame is kept; the arms would float
+    lens.min(if front { frame.max(-0.03 - p.z) } else { frame })
 }
 /// The left foot at its own finer grain, in the rest pose of its ankle.
 fn foot(p: Vec3) -> f32 {
@@ -190,6 +198,9 @@ fn foot(p: Vec3) -> f32 {
     d.max(0.0015 - p.y).max(p.y - 0.150)
 }
 fn build(st: &mut Stage) -> (Mesh, Skin) {
+    if let Some(found) = super::person::surfer(&segments()) {
+        return person(st, found);
+    }
     let (lo, hi) = (v3(-0.46, 0.06, -0.21), v3(0.46, 1.83, 0.22));
     let mut m = mesh_sdf(&mut st.s, lo, hi, 0.0092, |p| {
         parts(p).iter().map(|d| d.1).fold(1.0, f32::min)
@@ -233,6 +244,52 @@ fn build(st: &mut Stage) -> (Mesh, Skin) {
                 strongest(w.collect())
             })
             .collect();
+    (m, skin)
+}
+/// A Genny person under the drawn straw hat, ponytail and sunglasses, each moved to where this
+/// person's head is.
+fn person(
+    st: &mut Stage,
+    (mut m, mut skin, fit): (Mesh, Skin, super::person::Fitted),
+) -> (Mesh, Skin) {
+    // the drawn head: crown 1.784, middle -0.012 above the eyes, face 0.092 beside the nose, 0.083 wide
+    let on_head = v(0.0, fit.crown - 1.784, fit.head_z + 0.012);
+    let on_face = v(0.0, fit.eye_y - 1.654, fit.face_z - 0.092);
+    let wide = (fit.half_width / 0.083).clamp(0.85, 1.25);
+    // the hat and the tail grow round a bigger head, about the middle of the drawn one
+    let big = wide.max(fit.depth / 0.200).clamp(0.9, 1.3) * 1.03;
+    let mid = v(0.0, 1.672, -0.012);
+    let round_head = |p: Vec3| {
+        let q = p - on_head - mid;
+        mid + v(q.x / big, q.y, q.z / big)
+    };
+    let lens = |p: Vec3| {
+        let q = p - on_face;
+        glasses(v(q.x / wide, q.y, q.z), true) * wide.min(1.0)
+    };
+    let worn = |p: Vec3| {
+        let q = round_head(p);
+        [
+            (4u8, hat(q) * big.min(1.0)),
+            (6, tail(q) * big.min(1.0)),
+            (7, lens(p)),
+        ]
+    };
+    let (lo, hi) = (v3(-0.27, 1.40, -0.27), v3(0.27, 1.90, 0.27));
+    let extra = mesh_sdf(&mut st.s, lo, hi, 0.0045, |p| {
+        worn(p).iter().map(|d| d.1).fold(1.0, f32::min)
+    });
+    let base = (m.v.len() / 8) as u32;
+    for c in extra.v.chunks_exact(8) {
+        let p = Vec3::new(c[0], c[1], c[2]);
+        let id = worn(p)
+            .into_iter()
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(4, |d| d.0);
+        m.v.extend_from_slice(&[c[0], c[1], c[2], c[3], c[4], c[5], id as f32, 0.0]);
+        skin.push(([2, 2, 2, 2], [1.0, 0.0, 0.0, 0.0]));
+    }
+    m.i.extend(extra.i.iter().map(|i| i + base));
     (m, skin)
 }
 /// A frame at `a` whose y runs to `b` and whose z leans towards `pole`.
@@ -332,7 +389,7 @@ impl Body {
     pub fn new(st: &mut Stage, hands: [MeshId; 2]) -> Body {
         let (m, skin) = build(st);
         let m = st.c.skinned(m, Some(skin));
-        let mut mat = Mat::stuff(-2.0, [0.012, 0.016, 0.022], [0.02, 0.20, 0.24]);
+        let mut mat = Mat::stuff(-2.0, [0.012, 0.016, 0.022], [0.95, 0.03, 0.42]);
         mat.tint.z = AT as f32;
         let node = st.c.add(Node::new(m, Paint::Skin, mat));
         let bare = |k, i: usize| {

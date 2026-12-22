@@ -88,7 +88,8 @@ fn vgrad(q: vec3f, e: f32) -> vec3f { let x = vec3f(e, 0., 0.); let y = vec3f(0.
 // Skin, neoprene, cloth, straw, plastic, wood. The kind is in aux.x unless the material sets it.
 @fragment fn fs_mat(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     var n = normalize(v.n); let p = v.p; let q = v.l; let foot = Foot(dpdx(q), dpdy(q)); let frag = v.pos.xy; if (!front) { n = -n; } let dist = length(g.cam.xyz - p); let ln = normalize(v.ln);
-    let sets = m.col.w >= 0.; let k = select(floor(v.id + .5), m.col.w, sets); let col = m.col.rgb; let col2 = m.col2.rgb; let cake4 = m.cake; let sun = g.sun.xyz; let gn = normalize(v.n);
+    let sets = m.col.w >= 0.; var k = select(floor(v.id + .5), m.col.w, sets);
+    if (m.col.w < -1.5 && m.col.w > -2.5 && k > 4.5 && k < 5.5 && v.t.y > .5) { k = 1.; } /* the surfer's skin under her suit, hemmed between vertices */ let col = m.col.rgb; let col2 = m.col2.rgb; let cake4 = m.cake; let sun = g.sun.xyz; let gn = normalize(v.n);
     var alb = col; var ro = .6; var sheen = .2; var ao = 1.; var wet = cake4.w * .35; let skin = k < .5 || (k > 4.5 && k < 5.5);
     if (m.col2.w > .5 && (q.y > .99 || abs(q.x) > .232)) { discard; } // your own body seen from inside: only what hangs below the eyes
     if (skin) {

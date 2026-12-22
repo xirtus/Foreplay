@@ -2224,6 +2224,8 @@ dependencies = [
  "cpal",
  "egui",
  "egui-wgpu",
+ "foreplay-anatomy",
+ "foreplay-people",
  "glam 0.33.12",
  "image",
  "libm",
