@@ -1,8 +1,8 @@
 # Super Persona status
 
-**Snapshot:** 2026-12-22 **03:03 CST**, round-60 status refresh (round59 G7
-candidate PASS 4/4 unsigned;L2 ladder passes all boundaries;G4 3/4,G5 1/4,
-G6 2/4;no G8). [super-persona.md](super-persona.md) is the target specification;
+**Snapshot:** 2026-12-22 **03:19 CST**, round-61 status refresh (after round60
+G4 eye-channel absence+hero fail-closed gate+G5-3 solver boundary;no new gate
+receipt;G7 candidate PASS4/4 unsigned;G4 3/4,G5 1/4,G6 2/4;no G8). [super-persona.md](super-persona.md) is the target specification;
 [super-persona-gap-audit.md](super-persona-gap-audit.md) is the gap register.
 Counts are reported evidence; this docs-only refresh did not re-run suites.
 Gate receipts were not modified. “Verified” is component evidence, not a
@@ -125,6 +125,24 @@ Capture receipt metadata still says round58/contract-round57 while metrics
 cite round59(thresholds identical);contract+probes one commit,ordering rests
 on committed contract/commit note. **G8 not attempted;no signed gate.**
 
+**Round60 G4 eye-channel absence + hero gate (no new gate receipt):**
+[face-skin-round60-eye-channel-absence.md](research/face-skin-round60-eye-channel-absence.md):
+**explicit absence** of authored eye roughness/metallic/fuzz/SRMF maps or
+numeric parameters in look JSON,DCC bake receipt/raw set,PersonaEyeBake.cpp
+and both GLBs. Character.glb roughnessFactor.22/metallicFactor0 is our own
+`attach_persona_dcc_eyes.py` hardcode,not authored. Eye shader analytic
+specular only. Adds pure fail-closed `authored_hero_output_allowed(warnings)`
+(true only empty;MC Tina returns8 blockers;example prints HERO GATE FAIL);
+round60 test `round60_missing_channel_warnings_fail_closed_hero_gate` **1
+passed**(13 filtered);bounded example-level decision,not whole-renderer
+retrofit,does not call G4 passed. **G4-4 remains FAIL(3/4).**
+**Round60 G5-3 solver-boundary sweep:** shape2 16×4/seam.55 measured
+labels0–217(27/121),0fail,worst.367mm,area.819–1.199,min_dot.731,flips0,
+stretch1.0359;16×2 same range worst.411,area.82–1.199,dot.537,stretch1.0557.
+Improves stretch/dot but lower clearance;no full run;seam topology1.516mm
+unaffected by substeps/iterations;needs seam-geometry change;32×2/alternate
+ordering not run,defaults unchanged. **G5-3 still FAIL.**
+
 **Round-55 G4 re-audit:** FAIL — 3 PASS /1 FAIL;G4-1/G4-2/G4-3 PASS,G4-4 FAIL;
 attempted08:08:57Z,recorded08:15:00Z;HEAD`a869d58b…`/digest`562d1f74…` at
 08:10:01Z (5,391 files/941,152,291 B). Local DCC 2048² eye basecolour L/R
@@ -133,8 +151,8 @@ attempted08:08:57Z,recorded08:15:00Z;HEAD`a869d58b…`/digest`562d1f74…` at
 count169→6 retired as superseded. Still FAIL:no authored eye SRMF/roughness/
 metallic/fuzz;normal approximate/no orientation ground truth;no teeth SRMF;no
 per-texel face SRMF/Scatter path/micro masks;146/158 active fields unconsumed;
-no all-surface supplied-channel receipt/fail-closed hero gate;local maps
-licensed local-only,not committed/no release claim.
+no all-surface supplied-channel receipt (round60 bounded example-level fail-closed
+hero gate exists);local maps licensed local-only,not committed/no release claim.
 
 **Round-50 correction:** captures since round43 used the4-mesh assembled source
 GLB (Head including teeth/eyes,body,top,shorts),so they included **static cloth
@@ -486,6 +504,9 @@ receipt;round46/47/48 results below are post-audit.
 - **G5-3 FAIL:** shape2 static PASS121/121;seam.55 1.516mm>1.0;gravity-on
   partial114/121 (worst0.196mm,13 flips);round44 seam.36→0.992mm PASS but
   area0.771–1.199 fails frame0;per-residual clamp/iterations not completed.
+  **Round60 solver-boundary:** 16×4 27/121 measured,0 fail,worst.367,area
+  .819–1.199,dot.731,flips0,stretch1.0359;16×2 worst.411,dot.537,stretch
+  1.0557;no full run,seam topology1.516mm unaffected;G5-3 FAIL.
 - **G5-4 FAIL:** neutral IoU0.976214,pose9 0.980384,pose27 0.979102;clip:neck
   0.977844,clip:forearm0.976214;round47 clip:neck profile0.997106/studio
   0.996408;round48 clip:wardrobe front/profile/studio below.
@@ -660,11 +681,19 @@ approximation(T_EyeSclera_N+T_Iris_F_N .30 mix),orientation not ground-truth
 checked;no teeth SRMF;no per-texel face SRMF/Scatter path(no authored face
 normal beyond base override;micro masks/microdetail unshaded);146/158 active
 look fields unconsumed(preview12/158);no all-surface supplied-channel final
-board/no fail-closed hero gate on missing-channel warnings;local DCC maps are
-licensed local-only,not committed/no distributable release claim.
+board (round60 bounded example-level fail-closed hero gate exists,but not a
+whole-renderer retrofit);local DCC maps are licensed local-only,not committed/
+no distributable release claim.
 [Round55 report](research/face-skin-round55-authored-eye-maps.md):no G4 suites
 rerun;before final tiny strength revert reports13 passed;not a gate rerun.
 **No G4-4 pass;G4 remains3/4;no G5.**
+
+**Round60 G4-4 source audit:** no authored eye SRMF/roughness/metallic/fuzz
+exists in captured look,DCC receipt/raw set,PersonaEyeBake.cpp,GLBs;GLB
+roughness.22/metal0 is hardcoded preview attach constant,not authored. Added
+bounded fail-closed `authored_hero_output_allowed`(8 MC Tina blockers;
+round60 test1 passed;example HERO GATE FAIL);G4-4 remains FAIL. Detail:
+[Round60 report](research/face-skin-round60-eye-channel-absence.md).
 
 ## Evidence and test counts (reported round 49)
 
@@ -706,6 +735,8 @@ rerun;before final tiny strength revert reports13 passed;not a gate rerun.
 | G7-4 round51 | **PASS** | ProviderCapabilityLedger grant/revoke;provider_http14 pass;fresh-child mid-job restart;loopback only |
 | G4 round55 re-audit | **FAIL3/4,no candidate** | [receipt](gates/G4-look-receipt.md):HEAD`a869d58b…`/digest`562d1f74…` at08:10:01Z(5,391 files/941,152,291 B);G4-1,G4-2,G4-3 PASS;G4-4 FAIL |
 | G4 round55 authored eye maps | **wired;G4-4 still FAIL** | local DCC2048² eye basecolor L/R wired t_eye_albedo;adapted1024² normal strength.35;old sclera-like169→6 superseded;no eye/teeth SRMF etc |
+| Round60 G4 eye absence+hero gate | **source absent;G4-4 FAIL** | no authored eye roughness/metal/fuzz/SRMF;GLB .22/0 is preview script hardcode;bounded `authored_hero_output_allowed`;8 blockers;round60 test1 pass;not whole-renderer retrofit |
+| Round60 G5-3 solver boundary | **FAIL/no pass** | 16×4 27/121 measured,0fail,worst.367mm,area.819–1.199,dot.731,flips0,stretch1.0359;16×2 worst.411,dot.537,stretch1.0557;seam topology1.516mm fixed;no full run |
 | G4 round39 prior | **FAIL3/4,no candidate** | G4-1,G4-2,G4-3 PASS;G4-4 FAIL;missing source data |
 | Round40 G4 coverage | mhpkg_material11 passed | missing authored7 channels;no G4 pass |
 | G3 round35 | **candidate PASS4/4,signed:false** | Player9,assets5,Studio5 |
@@ -759,8 +790,9 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
 4. **G4-4 only blocker:** round55 authored local DCC eye basecolour/normal
    wired;old sclera-like gate retired. Still missing eye SRMF/roughness/
    metallic/fuzz,teeth SRMF,per-texel face SRMF/Scatter/micro masks;146/158
-   active fields unconsumed;no all-surface supplied-channel/fail-closed hero
-   gate;local-only licence. No G4 pass;owner signatures G0–G3 remain.
+   active fields unconsumed;round60 bounded fail-closed hero gate exists;no
+   all-surface supplied-channel receipt;local-only licence. No G4 pass;owner
+   signatures G0–G3 remain.
 5. **Deeper capabilities beyond G2 minimal standard:** source/import plans;
    anatomy measurements/locks/regional sculpt/asymmetry/blend;look layers;
    groom editing;garment layer/seams/grading/fit/cloth simulation;animation
@@ -772,6 +804,10 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
 
 ## Stale claims still in other docs (not rewritten here)
 
+- Pre-round61 G4 text says no fail-closed hero gate/eye-channel absence unproven;
+  round60 proves eye roughness/metal/fuzz/SRMF absent,adds bounded example
+  fail-closed authored_hero_output_allowed(8 blockers;test1 pass),G4 remains
+  3/4;G5-3 16×4 boundary improves stretch/dot but not seam;no gate change.
 - Pre-round60 G7 text says FAIL3/4 pending boundary-pop fix;round59 re-audit
   is candidate PASS4 PASS/0FAIL unsigned,L2 passes all3;HEAD7bd19e50…/
   digest42fd8371… at09:01:11Z (5,438 files/944,989,415 B);G4/G5/G6 still

@@ -188,6 +188,40 @@ impl ClothSimTopology {
         render_to_sim: Vec<u32>,
         seam_residuals: Vec<Vec3>,
     ) -> Result<Self, ClothSimError> {
+        Self::from_parts_mode(
+            sim_rest_positions,
+            triangles,
+            render_to_sim,
+            seam_residuals,
+            false,
+        )
+    }
+
+    /// Like [`Self::from_parts`], but admits the 16 non-manifold 3D edges in
+    /// CA_ARCJ_SHORTS: those edges remain stretch constraints and only their
+    /// bend candidate is skipped. The top loader stays strict.
+    pub fn from_parts_lenient(
+        sim_rest_positions: Vec<Vec3>,
+        triangles: Vec<[u32; 3]>,
+        render_to_sim: Vec<u32>,
+        seam_residuals: Vec<Vec3>,
+    ) -> Result<Self, ClothSimError> {
+        Self::from_parts_mode(
+            sim_rest_positions,
+            triangles,
+            render_to_sim,
+            seam_residuals,
+            true,
+        )
+    }
+
+    fn from_parts_mode(
+        sim_rest_positions: Vec<Vec3>,
+        triangles: Vec<[u32; 3]>,
+        render_to_sim: Vec<u32>,
+        seam_residuals: Vec<Vec3>,
+        allow_nonmanifold: bool,
+    ) -> Result<Self, ClothSimError> {
         let n = sim_rest_positions.len();
         if n == 0 || triangles.is_empty() {
             return Err(ClothSimError::Topology(
@@ -220,16 +254,20 @@ impl ClothSimTopology {
         let mut boundary = 0_usize;
         let mut interior = 0_usize;
         for (key, tris) in &edge_tris {
-            if tris.len() > 2 {
-                return Err(ClothSimError::Topology(format!(
-                    "non-manifold sim edge {key:?} shared by {} triangles",
-                    tris.len()
-                )));
-            }
             edges.push([key.0, key.1]);
             if tris.len() == 1 {
                 boundary += 1;
                 continue;
+            }
+            if tris.len() > 2 {
+                if !allow_nonmanifold {
+                    return Err(ClothSimError::Topology(format!(
+                        "non-manifold sim edge {key:?} shared by {} triangles",
+                        tris.len()
+                    )));
+                }
+                interior += 1;
+                continue; // stretch only; no unique opposite-vertex bend candidate
             }
             interior += 1;
             let opposite = |ti: usize| -> u32 {
@@ -297,6 +335,35 @@ impl ClothSimTopology {
         data_path: &Path,
         render_rest: &[Vec3],
     ) -> Result<Self, ClothSimError> {
+        Self::load_asset_from_manifest(manifest_path, data_path, render_rest, "CA_tt101", false)
+    }
+
+    /// Load the stored CA_ARCJ_SHORTS sim topology with the same nearest-map
+    /// rule. Its 16 non-manifold edges remain stretch edges and are skipped for
+    /// bends (`from_parts_lenient`). The 6,032 captured shorts render vertices
+    /// map to 5,459 sim vertices with no seam residual (the raw shorts are the
+    /// authored rest).
+    pub fn load_tina_shorts_from_manifest(
+        manifest_path: &Path,
+        data_path: &Path,
+        render_rest: &[Vec3],
+    ) -> Result<Self, ClothSimError> {
+        Self::load_asset_from_manifest(
+            manifest_path,
+            data_path,
+            render_rest,
+            "CA_ARCJ_SHORTS",
+            true,
+        )
+    }
+
+    fn load_asset_from_manifest(
+        manifest_path: &Path,
+        data_path: &Path,
+        render_rest: &[Vec3],
+        asset_name: &str,
+        allow_nonmanifold: bool,
+    ) -> Result<Self, ClothSimError> {
         let manifest_text = std::fs::read_to_string(manifest_path)
             .map_err(|e| ClothSimError::Input(format!("read manifest: {e}")))?;
         let manifest: serde_json::Value = serde_json::from_str(&manifest_text)
@@ -310,10 +377,10 @@ impl ClothSimTopology {
         let collection = collections
             .iter()
             .find(|c| {
-                c.get("asset_name").and_then(serde_json::Value::as_str) == Some("CA_tt101")
+                c.get("asset_name").and_then(serde_json::Value::as_str) == Some(asset_name)
                     && c.get("lod_index").and_then(serde_json::Value::as_u64) == Some(0)
             })
-            .ok_or_else(|| ClothSimError::Input("no CA_tt101 LOD0 collection".to_owned()))?;
+            .ok_or_else(|| ClothSimError::Input(format!("no {asset_name} LOD0 collection")))?;
         let blocks = collection
             .get("blocks")
             .ok_or_else(|| ClothSimError::Input("collection has no blocks".to_owned()))?;
@@ -401,12 +468,21 @@ impl ClothSimTopology {
             .map(|i| render_rest[i] - sim_rest_positions[render_to_sim[i] as usize])
             .collect();
 
-        Self::from_parts(
-            sim_rest_positions,
-            sim_indices,
-            render_to_sim,
-            seam_residuals,
-        )
+        if allow_nonmanifold {
+            Self::from_parts_lenient(
+                sim_rest_positions,
+                sim_indices,
+                render_to_sim,
+                seam_residuals,
+            )
+        } else {
+            Self::from_parts(
+                sim_rest_positions,
+                sim_indices,
+                render_to_sim,
+                seam_residuals,
+            )
+        }
     }
 
     /// Map simulated sim positions back to all 5,184 render vertices, adding
@@ -1580,11 +1656,104 @@ mod tests {
 
     #[test]
     #[ignore = "requires the stored CA_tt101 topology, G1 derivative GLB and extracted baseline frames"]
+    #[test]
+    #[ignore = "requires shape captures; reads draw 3 (shorts)"]
+    fn garment_sim_tina_shorts_static_gate() {
+        let Some(root) = std::env::var_os("FOREPLAY_PERSONA_CLOTH_FRAME_DIR") else {
+            return;
+        };
+        let root = std::path::PathBuf::from(root);
+        let mut labels: Vec<u32> = std::fs::read_dir(root.join("Baseline"))
+            .unwrap()
+            .filter_map(|e| {
+                let n = e.ok()?.file_name().into_string().ok()?;
+                n.strip_prefix("Player-")?
+                    .strip_suffix(".meshdata")?
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        labels.sort_unstable();
+        assert_eq!(labels.len(), 121);
+        let sampling = crate::garment_contact::ContactSampling::VerticesCentroidsAndEdgeMidpoints;
+        let t = std::time::Instant::now();
+        let mut worst = f64::INFINITY;
+        let mut min_ratio = f64::INFINITY;
+        let mut max_ratio = 0.0_f64;
+        let mut min_dot = f64::INFINITY;
+        let mut flips = 0usize;
+        let mut hp = 0usize;
+        let mut bp = 0usize;
+        let mut failed = 0usize;
+        let mut worst_frame = 0u32;
+        for &label in &labels {
+            let draws = read_player_draws(
+                &root
+                    .join("Baseline")
+                    .join(format!("Player-{label:04}.meshdata")),
+            );
+            let classifier = match try_collider_from_draws(&draws) {
+                Ok((_, c)) => c,
+                Err(crate::garment_contact::GarmentContactError::DegenerateWeldTriangle {
+                    ..
+                }) => {
+                    try_collider_from_draws_shifted(&draws, Vec3::new(-1.0e-7, 0.0, 0.0))
+                        .expect("shifted classifier")
+                        .1
+                }
+                Err(e) => panic!("static cert collider {e:?}"),
+            };
+            let report = crate::garment_contact::measure_garment_contact(
+                &draws[3].0,
+                &draws[3].1,
+                &draws[0].0,
+                &draws[0].1,
+                &draws[1].0,
+                &draws[1].1,
+                &classifier,
+                sampling,
+            )
+            .unwrap();
+            let shape =
+                crate::garment_contact::compare_shape(&draws[3].0, &draws[3].0, &draws[3].1)
+                    .unwrap();
+            worst = worst.min(report.worst_clearance_mm);
+            if report.worst_clearance_mm <= worst {
+                worst_frame = label;
+            }
+            min_ratio = min_ratio.min(shape.minimum_area_ratio);
+            max_ratio = max_ratio.max(shape.maximum_area_ratio);
+            min_dot = min_dot.min(shape.minimum_normal_dot);
+            flips += shape.flipped;
+            hp += report.head_overlap_pairs;
+            bp += report.body_overlap_pairs;
+            if report.worst_clearance_mm < 0.20
+                || report.head_overlap_pairs > 0
+                || report.body_overlap_pairs > 0
+                || shape.flipped > 0
+            {
+                failed += 1;
+            }
+        }
+        eprintln!(
+            "SHORTS STATIC GATE: {}/121 pass; worst {worst:.3} mm at label {worst_frame} ratio {min_ratio:.3}..{max_ratio:.3} dot {min_dot:.3} flips {flips} pairs {hp}/{bp}; {:.1}s",
+            labels.len() - failed,
+            t.elapsed().as_secs_f64()
+        );
+        assert_eq!(flips, 0);
+        assert_eq!(hp, 0);
+        assert_eq!(bp, 0);
+        assert!(worst >= 0.20);
+        assert_eq!(failed, 0);
+    }
+
     fn garment_sim_tina_clip_probe() {
         let Some(root) = std::env::var_os("FOREPLAY_PERSONA_CLOTH_FRAME_DIR") else {
             return;
         };
         let root = std::path::PathBuf::from(root);
+        let shorts = std::env::var("G13_GARMENT").ok().as_deref() == Some("shorts");
+        let draw_index = if shorts { 3 } else { 2 };
         let glb = std::fs::read(tina_glb_path()).unwrap();
         let sk = crate::garment_fit_glb::read_glb_linear_skinning(
             &glb,
@@ -1629,16 +1798,27 @@ mod tests {
         d /= sk.source_positions.len() as f32;
         let capture_rest: Vec<Vec3> = if let Some(path) = std::env::var_os("G13_REST_CAPTURE_FRAME")
         {
-            read_player_draws(std::path::Path::new(&path))[2].0.clone()
+            read_player_draws(std::path::Path::new(&path))[draw_index]
+                .0
+                .clone()
         } else {
             sk.source_positions.iter().map(|p| *p + d).collect()
         };
-        let mut topology = ClothSimTopology::load_tina_top_from_manifest(
-            &tina_manifest_path(),
-            &tina_data_path(),
-            &capture_rest,
-        )
+        let mut topology = if shorts {
+            ClothSimTopology::load_tina_shorts_from_manifest(
+                &tina_manifest_path(),
+                &tina_data_path(),
+                &capture_rest,
+            )
+        } else {
+            ClothSimTopology::load_tina_top_from_manifest(
+                &tina_manifest_path(),
+                &tina_data_path(),
+                &capture_rest,
+            )
+        }
         .unwrap();
+        let render_triangles = draws0[draw_index].1.clone();
         let env_f32 = |name: &str, default: f32| -> f32 {
             std::env::var(name)
                 .ok()
@@ -1778,7 +1958,7 @@ mod tests {
             let step = sim.step(&distance, &classifier).unwrap();
             total_contacts += step.contact_responses;
             let polished = sim
-                .polish_render_contact_samples(&sk.triangles, &distance, &classifier)
+                .polish_render_contact_samples(&render_triangles, &distance, &classifier)
                 .unwrap();
             total_contacts += polished;
             let polished_vertices = sim
@@ -1825,7 +2005,7 @@ mod tests {
             measured_frames += 1;
             let report = crate::garment_contact::measure_garment_contact(
                 &sim.render_positions(),
-                &sk.triangles,
+                &render_triangles,
                 &draws[0].0,
                 &draws[0].1,
                 &draws[1].0,
@@ -1835,9 +2015,9 @@ mod tests {
             )
             .unwrap();
             let shape = crate::garment_contact::compare_shape(
-                &draws[2].0,
+                &draws[draw_index].0,
                 &sim.render_positions(),
-                &sk.triangles,
+                &render_triangles,
             )
             .unwrap();
             worst_signed = worst_signed.min(report.worst_clearance_mm);
@@ -1864,7 +2044,7 @@ mod tests {
                 ));
                 if std::env::var_os("G13_DIAG").is_some() {
                     let rendered = sim.render_positions();
-                    let probes = sampling.probes(&rendered, &sk.triangles);
+                    let probes = sampling.probes(&rendered, &render_triangles);
                     let vertex_end = rendered.len();
                     let centroid_end = vertex_end + sk.triangles.len();
                     let mut min_v = f64::INFINITY;

@@ -301,3 +301,15 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 | G4l Cascade unified pixels | **Delivered: cascade gen2 visibly changes pixels; 19/19 checks** | Tiny IR recipe (6 parents, child pool 48, max_generation2, spawn2); 24 enabled steps via PlayerRuntime unify at 256×256. At step10 cascade [gen0=1,gen1=8,gen2=4] vs max_generation1 [1,8,0]: 481/65536 px changed (0.734%), max Δ1.699; step23 [0,0,4] vs off: 1,426/65536 changed (2.176%), max Δ3.398; max_gen1 at step23 equals off. 18 queued events, 36 children, cursor36, overflow0; GPU gen counts == CPU oracle all 24; seed once 3456B, steps2-24 zero state uploads/trail/reset; 72 compaction dispatches; replay exact. 7 producer tests pass. Limits: small attribution, no GPU timing, debug readback harness only, trail off, gravity+drag only. [README](continuum-cascade-unified-pixels-v1/README.md) |
 
 **Lead verification:** artifacts present; targeted tests below. C-02 remains open; T-01 still needs persistent scene/mesh, windowed present and production-path timing. Goal active.
+
+---
+
+## Wave L — close the C-02 evidence gap and 1M live-scene gap
+
+| Gap | Work package | Agent scope | Closure condition |
+|---|---|---|---|
+| G4m C-02 exact-production timing | Measure the actual production 100k recipe (100k alive, trail8, sections6, seed1337) with native Metal timing; compare to C-02 p95 <2ms and 60Hz gates. | native timing proof + docs | valid exact-recipe p50/p95 and per-gate result; update C-02 dossier if justified |
+| G4n C-02 readback-free frame path | Remove per-capture BlockingCapture from 100k runtime proof path: render to same-device/GPU texture; verification readback only outside timed; measure zero map/readback in frame path. | runtime/unified proof + docs | 100k 24-frame loop with readback-free frames; visible/hash evidence; update G4 gate |
+| G3w Persistent 1M scene object | Make 1M displaced sphere a real persistent scene/draw item that survives editor scene sync/tick, not injection after prime; capture normal viewport path. | editor/IR scene integration + example/docs | 1M view from persistent scene object, no injection workaround; capture/tests |
+| G3x Hi-Z bound to view | Bind conservative Hi-Z depth pyramid into GPU-driven editor view / visbuf path (previous-frame depth or analogous) and prove selected reduction/correctness. | editor GPU-driven view + nanite if needed + example/docs | view uses Hi-Z with oracle/no-false-cull; or exact blocker |
+

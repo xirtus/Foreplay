@@ -1,7 +1,8 @@
 # Super Persona gap audit
 
-**Snapshot:** 2026-12-22 **03:03 CST**, round-60 status refresh (round59 G7
-candidate PASS4/4 unsigned;G4 3/4,G5 1/4,G6 2/4;G8 not attempted). This
+**Snapshot:** 2026-12-22 **03:19 CST**, round-61 status refresh (after round60 G4
+eye-channel absence+hero fail-closed gate+G5-3 solver boundary;no new gate
+receipt;G7 candidate PASS4/4 unsigned;G4 3/4,G5 1/4,G6 2/4;no G8). This
 is the gap register for [super-persona.md](super-persona.md);
 [super-persona-status.md](super-persona-status.md) is the one-page state.
 Counts are reported evidence; this docs-only refresh did not re-run suites.
@@ -113,7 +114,22 @@ adapted1024² normal wired(t_eye_normal,strength.35);old eye-band-v2 sclera-like
 gate169→6 retired superseded. Still FAIL:no authored eye SRMF/roughness/
 metallic/fuzz;normal approximate/no orientation ground truth;no teeth SRMF;no
 per-texel face SRMF/Scatter/micro masks;146/158 active fields unconsumed;no
-all-surface supplied-channel/fail-closed hero gate;local-only licence.
+all-surface supplied-channel receipt (round60 bounded fail-closed hero gate
+exists);local-only licence.
+
+**Round-60 G4-4 eye-channel absence+hero gate (no new receipt):**
+[face-skin-round60-eye-channel-absence.md](research/face-skin-round60-eye-channel-absence.md):
+no authored eye roughness/metallic/fuzz/SRMF map or value in look JSON,DCC
+bake receipts/raw set,PersonaEyeBake.cpp,both GLBs. Character.glb .22 roughness/
+0 metal is hardcode in attach_persona_dcc_eyes.py,not authored;eye shader has
+analytic specular only. Adds pure fail-closed authored_hero_output_allowed:
+true only empty;MC Tina8 blockers;example HERO GATE FAIL;round60 test1 passed;
+bounded example-level,not whole-renderer retrofit. G4-4 FAIL3/4.
+**Round-60 G5-3 solver boundary:** 16×4/seam.55 measured labels0–217(27/121),
+0fail,worst.367,area.819–1.199,dot.731,flips0,stretch1.0359;16×2 same range
+worst.411,area.82–1.199,dot.537,stretch1.0557;no full run. Seam topology fixed
+1.516mm,unaffected by substeps;needs seam-geometry change. 32×2/alternate
+ordering not run;defaults unchanged. G5-3 FAIL.
 
 **Round-53 G7 re-audit (prior):** FAIL — 2 PASS /2 FAIL; G7-1 PASS,G7-4
 PASS;G7-2 FAIL,G7-3 FAIL; no candidate,no G8. Attempted2026-12-22T07:40:56Z,
@@ -396,11 +412,13 @@ licence-boundary1,Python rights18. No full all-targets run.
 | **G2 — candidate PASS4/4, signed:false (round32)** | [G2-edit-receipt.md](gates/G2-edit-receipt.md): snapshot `232bcd89…`;G2-1,G2-2(minimal-example),G2-3,G2-4 PASS;25 variants all surfaces;focused56,Studio41,harness20. | Owner signature required;candidate only. Deeper features beyond minimal standard remain partial. |
 | **G3 — candidate PASS4/4, signed:false (round35)** | [G3-rig-receipt.md](gates/G3-rig-receipt.md): snapshot `0b386904…`;G3-1,G3-2,G3-3,G3-4 PASS;Player persona_runtime9,assets persona_pack5,Studio dna_v28_preview5. | Owner signature required;candidate only. No-DNA packs keep labelled legacy263→808 fallback. |
 | **G4 — FAIL3/4 (round55), no candidate** | [G4-look-receipt.md](gates/G4-look-receipt.md)/JSON:HEAD`a869d58b…`/digest`562d1f74…` at08:10:01Z (5,391 files/941,152,291 B);G4-1/G4-2/G4-3 PASS;G4-4 FAIL. Authored DCC2048² eye basecolor L/R+adapted1024² normal wired;old sclera-like169→6 superseded. | G4-4 remains missing eye SRMF/roughness/metallic/fuzz,teeth SRMF,per-texel face SRMF/Scatter,micro masks,146/158 fields,all-surface gate,local-only licence. No G4 candidate. |
-| **G4-4 — FAIL after round55 eye maps** | Round55 wired local DCC2048² eye basecolor L/R(t_eye_albedo) and adapted1024² normal(t_eye_normal,strength.35);numeric sclera-like169→6,old gate retired;v40→v55-base2,090px>6 both eyes only. | Still missing eye SRMF/roughness/metallic/fuzz,teeth SRMF,per-texel face SRMF/Scatter/micro masks,146/158 fields,no all-surface supplied-channel/fail-closed gate,local-only licence. **G4 remains3/4.** |
+| **G4-4 — FAIL after round55 eye maps** | Round55 wired local DCC2048² eye basecolor L/R(t_eye_albedo) and adapted1024² normal(t_eye_normal,strength.35);numeric sclera-like169→6,old gate retired;v40→v55-base2,090px>6 both eyes only. | Still missing eye SRMF/roughness/metallic/fuzz,teeth SRMF,per-texel face SRMF/Scatter/micro masks,146/158 fields,no all-surface supplied-channel receipt (round60 bounded fail-closed hero gate exists),local-only licence. **G4 remains3/4.** |
+| **Round60 G4-4 eye-channel absence+hero gate** | eye roughness/metallic/fuzz/SRMF explicitly absent;GLB .22/0 is hardcoded preview attach constant;adds bounded `authored_hero_output_allowed` true only empty warnings,MC Tina8 blockers,test1 pass. | G4-4 still FAIL3/4;bounded example-level fail-closed gate,not whole-renderer. |
 | **G5 — FAIL1/3 (round44), no candidate** | [G5-groom-cloth-receipt.md](gates/G5-groom-cloth-receipt.md)/JSON: HEAD`8b0c1cfa…`/digest`5f46545c…` at03:34:56Z (5,050 files/893,961,461 B);G5-1 PASS;G5-2,G5-3,G5-4 FAIL;no candidate;no G6. No new G5 receipt since round44. | G5-1 PASS;G5-2/G5-3/G5-4 open below. Round46 LOD/clips post-audit. **G5 not passed.** |
 | **G5-1 — PASS (retained)** | Count auth all pass (281,867 strands/3,380 guides/11,475,378 verts/99,181 guide verts);all3 full-follower clay full-body accepted(board1920×960,715,282B,sha0c9afc1e…;png232,032/241,289/244,869B;subdiv1 for G5 calls only). | PASS. No formal hole metric;clay diagnostic not G6 material. |
 | **G5-2 — FAIL; persisted LOD VERIFIED, hole still unproven** | hole metric15–25% root-hit;round45 geometry coverage98.9–99.6% mask-on-geometry consistent subpixel;high-res capture missing. **Round46 persisted LOD verified:** lod1 doc→`strand LOD ·1(persisted render_config)`,68,005 curves,3,047,186 segments,292,529,856B,PNGsha6283814a…=round24 LOD1;default→subdiv2,6,094,372 segments,585,059,712B,PNGshad21635aa…=round15;halves segment/bytes. | Persisted config reaches Studio hero draw;still no no-hole proof/no high-res/card actual geometry/physics state/no source card dump. Still FAIL. |
 | **G5-3 — FAIL; seam .36 area fails** | round43 static121/121 PASS;seam.55 1.516mm>1.0;gravity-on114/121 partial,14 fails,worst0.196mm,13 flips. Round44 seam.36:0.992mm PASS;area frame0 0.771–1.199<0.80,first25 measured frames0..200 all fail;worst clearance0.478mm,0 flips,max stretch1.0557,stoppedlabel200/no full121 run. | Per-residual clamp/additional iterations not completed;still need seam≤1.0 and complete121/121,zero flips. Synthetic shoulder33/121 unchanged. FAIL. |
+| **Round60 G5-3 solver-quality boundary** | 16×4 shape2 labels0–217(27/121):0 fail,worst.367mm,area.819–1.199,min_dot.731,flips0,stretch1.0359;16×2 worst.411,dot.537,stretch1.0557;no full run;seam topology1.516mm unaffected by substeps;32×2/ordering not run;defaults unchanged. | G5-3 still FAIL;seam needs geometry change. |
 | **G5-4 — FAIL; wardrobe clip + five poses×two LODs×3views** | neutral0.976214;pose9 0.980384;pose27 0.979102;clip:neck front0.977844;clip:forearm0.976214;round47 clip:neck profile0.997106/studio0.996408; **round48 clip:wardrobe front0.976214(diff850,masks35,362/35,260),profile0.998036(diff203,103,270/103,205),studio0.994362(diff444,78,553/78,501),all3 views,build EXIT0,all exit0;front pose changes8,990px but hair mask equals neutral;profile/studio distinct.** | Round50 correction:captures include static cloth geometry,not hair-only;adds blink/jaw LOD1+baseline and LOD0→LOD1 4 front states: blink35,446/35,345 diff875 IoU0.975581;jaw35,020/34,882 diff904 IoU0.974465;turn0.980384. No threshold;intersection not performed(root removal invalid). Still no cloth simulation/intersection tolerance/Player LOD/temporal. **Still FAIL.** |
 | **G6 — FAIL 2 PASS /2 FAIL (round49), no candidate** | [G6-render-export-receipt.md](gates/G6-render-export-receipt.md)/JSON: HEAD`363617bc…`/digest`9bb54660…` at05:52:59Z (5,216 files/932,341,911 B); **G6-3 PASS,G6-4 PASS;G6-1 FAIL,G6-2 FAIL**;no candidate;no G7. G6-1 no fixed-rig complete-character matrix/readout. G6-2 metadata flags true but byte_level_zero_ue_eula_verified=false/no derived-byte proof. | G6-1/G6-2 FAIL. G6-3/G6-4 PASS retained. Round49 evidence docs/tests review of commit363617bc;no G6-1 render rerun. **No G6 candidate;no G7.** |
 | **G6-2/G6-3 export package (round46; now G6-3 PASS)** | [super-persona-g6-2-3-round46.md](super-persona-g6-2-3-round46.md):`export_revision_package`/`load_revision_package`;self-contained JSON+GLB dir with manifest revision/digests/rights policy+cleared ids/evaluation summary/file roles/provenance;export stages/renames/checks;loader only package rehash/re-gate/reopen. `cargo test ... export_package`→2 passed. Round47 G6-3 PASS. | **G6-2 still FAIL:** minimal package only,not PersonaCookedPack/FPPERS01;no cook from DNA;no byte-level zero-UE-EULA/reference audit;no material digest;look/materials/provider/.mhpkg not embedded;evaluation equality stored summary,not new DnaV28 run. |
@@ -434,12 +452,15 @@ licence-boundary1,Python rights18. No full all-targets run.
    and clip:neck/forearm sweeps;round47 adds profile+studio clip:neck;
    round48 clip:wardrobe front/profile/studio but front hair silhouette
    unchanged;no high-res no-hole proof,no cards/physics,G5-3 seam .36 area
-   fail;no cloth/intersection/Player LOD/temporal proof. No G5 candidate.
+   fail;round60 16×4 boundary 27/121 measured,0fail,worst.367,stretch1.0359,
+   dot.731 but seam topology1.516mm unaffected;no full run;no G5 candidate.
 4. **G4-4 only blocker after round55 eye maps:** authored local DCC2048² eye
-   basecolour L/R+adapted1024² normal wired;old sclera-like gate retired.
-   Still missing eye SRMF/roughness/metallic/fuzz,teeth SRMF,per-texel face
-   SRMF/Scatter,micro masks;146/158 active fields unconsumed;all-surface gate;
-   local-only licence. No G4 pass. Owner signatures G0–G3 remain.
+   basecolour L/R+adapted1024² normal wired. Round60 proves eye roughness/
+   metallic/fuzz/SRMF absent from captured source;GLB .22/0 is preview attach
+   hardcode. Bounded fail-closed hero gate added(8 blockers;test1 pass).
+   Still missing teeth SRMF,per-texel face SRMF/Scatter,micro masks,146/158
+   fields,all-surface supplied-channel receipt;local-only licence. No G4 pass.
+   Owner signatures G0–G3 remain.
 5. **Deeper capabilities beyond G2 minimal standard:** source/import plans;
    anatomy measurements/locks/regional sculpt/asymmetry/blend;look layers;
    groom editing;garment layer/seams/grading/fit/cloth simulation;animation
@@ -447,7 +468,7 @@ licence-boundary1,Python rights18. No full all-targets run.
 6. **Cloth generality / MHR-ANSUR / hair / face:** cloth best35/121 fail/
    35flips,no adopted solver;ANSUR A3 fails;H06 opt-in;LOD1 Studio-only;iris
    opt-in/procedural;no authored maps/parity.
-7. **Release:** G7 0/4;no G8 receipt;no legal clearance.
+7. **Release:** G7 candidate PASS4/4 unsigned;G4 3/4,G5 1/3,G6 2/4 remain FAIL,no G8;no legal clearance.
 
 ## 3. Stale lines in other docs (not rewritten here)
 

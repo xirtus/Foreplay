@@ -29,6 +29,7 @@ def main(src, out):
     replace(j, bin_, 0, str(Path(out).parent / 'shape2_head_f32.bin'))
     replace(j, bin_, 1, str(Path(out).parent / 'shape2_body_f32.bin'))
     replace(j, bin_, 2, str(Path(out).parent / ('shape2_baseline_top_f32.bin' if 'baseline' in out else 'shape2_g1_top_f32.bin')))
+    replace(j, bin_, 3, str(Path(out).parent / 'shape2_shorts_f32.bin'))
     content = json.dumps(j, separators=(',', ':'), ensure_ascii=False).encode(); content += b' ' * (-len(content) % 4)
     size = 28 + len(content) + len(bin_)
     Path(out).write_bytes(struct.pack('<4sIII4s', b'glTF', 2, size, len(content), b'JSON') + content + struct.pack('<I4s', len(bin_), b'BIN\0') + bytes(bin_))
