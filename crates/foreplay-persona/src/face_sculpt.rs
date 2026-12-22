@@ -509,15 +509,19 @@ impl FaceSculpt {
         let i = (x as usize).min(5);
         let rim = RIM[i] + (RIM[i + 1] - RIM[i]) * (x - i as f32);
         let behind = r - rim;
-        let w = smooth01((angle - 104.0) / 46.0)
+        let w = smooth01((angle - 90.0) / 28.0)
             * smooth01((222.0 - angle) / 70.0)
             * smooth01((behind + 0.02) / 0.22)
             * smooth01((1.5 - behind) / 1.2)
             * smooth01((8.75 - q.x) / 0.35)
             * smooth01(q.x - 4.0);
-        // Over the top the rim stays level with the head; it frees itself behind.
-        let pull = 0.62 * (1.0 - 0.62 * smooth01((150.0 - angle) / 40.0));
-        Vec3::new(-0.32, -pull * up / r, -pull * ahead / r) * w * self.ear_free
+        let pull = Vec3::new(-0.32, -0.62 * up / r, -0.62 * ahead / r) * w;
+        // Over the top, the scans web the rim to the head: the rim stands up, the
+        // skin between drops, and the head's side runs straight down to it.
+        let rim_up = 0.28 * bump(q, Vec3::new(8.65, 162.0, 1.6), Vec3::new(0.6, 0.8, 2.2));
+        let web = 0.42 * bump(q, Vec3::new(8.08, 162.7, 1.7), Vec3::new(0.5, 0.8, 2.2));
+        let side = 0.2 * bump(q, Vec3::new(7.75, 164.5, 1.8), Vec3::new(0.9, 1.8, 3.4));
+        (pull + Vec3::new(side, rim_up - web, 0.0)) * self.ear_free
     }
 
     /// Displacement in centimetres for a vertex at mean-mesh point `p` (cm).
@@ -835,6 +839,7 @@ mod tests {
                 Vec3::new(3.3, 162.9, 12.0),
                 Vec3::new(0.0, 154.8, 14.0),
                 Vec3::new(8.4, 161.5, 1.2),
+                Vec3::new(8.0, 160.6, 0.3),
                 Vec3::new(0.0, 147.5, 7.0),
             ]
             .iter()

@@ -860,10 +860,12 @@ mod tests {
             .count();
         // The head and upper neck, never the body below them.
         assert!(moved > 200, "moved {moved}");
+        // A head of another height keeps the person's stature, so the body may
+        // stretch by a fraction of a percent.
         let low = (a.body.rest_positions.iter())
             .zip(&b.body.rest_positions)
             .filter(|(p, _)| p[1] < 1.2)
-            .all(|(p, q)| (0..3).all(|k| (p[k] - q[k]).abs() < 5e-3));
+            .all(|(p, q)| (0..3).all(|k| (p[k] - q[k]).abs() < 1e-2));
         assert!(low, "the body moved");
     }
 
