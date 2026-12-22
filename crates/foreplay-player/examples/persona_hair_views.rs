@@ -109,7 +109,8 @@ fn zoom_views(
     label: &str,
 ) {
     // (name, camera offset from head, look-at offset, frame height in m, size)
-    let views: [(&str, [f32; 3], [f32; 3], f32, (u32, u32)); 9] = [
+    let views: [(&str, [f32; 3], [f32; 3], f32, (u32, u32)); 10] = [
+        ("eyes", [0.0, 0.0, 0.45], [0.0, 0.0, 0.08], 0.09, (1024, 1024)),
         ("hairline", [0.0, 0.10, 0.55], [0.0, 0.06, 0.06], 0.22, (1024, 1024)),
         ("crown", [0.35, 0.55, 0.75], [0.0, 0.08, 0.0], 0.42, (1024, 1024)),
         ("d1", [0.0, 0.0, 1.0], [0.0; 3], 0.7, (1024, 1024)),
@@ -162,6 +163,9 @@ fn zoom_views(
             .render_device
             .render_scene_unified_hdr(&input)
             .unwrap_or_else(|error| panic!("render {name}: {error:?}"));
+        if std::env::var("FOREPLAY_HAIR_VIEWS_OPACITY").is_ok() {
+            opacity_probe(runtime, &input, out, label, name);
+        }
         let ps = runtime.portable_personas();
         let tier = ps.lod_tiers()[&persona];
         let curves = ps.instances()[&persona].authored_groom_rendered_curves();
@@ -174,4 +178,50 @@ fn zoom_views(
             path.display()
         );
     }
+}
+
+/// See-through measure: render the same frame over a black and a white
+/// background and read coverage from the linear HDR difference,
+/// alpha = 1 - (white - black) / (white_bg - black_bg). Everything solid
+/// (skin, cloth, opaque hair) has alpha 1; background showing through the
+/// hair lowers it. Prints, over pixels with any coverage that are not fully
+/// solid in the bald reference sense (alpha in 0.02..=1):
+///   mean alpha, and the share of covered pixels that are under 0.9 opaque.
+/// Writes `<label>_<name>_alpha.png` (white = solid).
+fn opacity_probe(
+    runtime: &mut PlayerRuntime,
+    input: &foreplay_render::unified_pipeline::UnifiedRenderFrameInput,
+    out: &std::path::Path,
+    label: &str,
+    name: &str,
+) {
+    let mut black = input.clone();
+    black.config.scene.clear_color = [0.0, 0.0, 0.0, 1.0];
+    let mut white = input.clone();
+    white.config.scene.clear_color = [1.0, 1.0, 1.0, 1.0];
+    let b = runtime.render_device.render_scene_unified_hdr(&black).expect("black frame");
+    let wf = runtime.render_device.render_scene_unified_hdr(&white).expect("white frame");
+    let (w, h) = (input.width.max(1), input.height.max(1));
+    let mut alpha_img = image::GrayImage::new(w, h);
+    let (mut sum, mut covered, mut thin) = (0.0f64, 0usize, 0usize);
+    for (i, (pb, pw)) in b.hdr_rgba32f.chunks_exact(4).zip(wf.hdr_rgba32f.chunks_exact(4)).enumerate() {
+        let diff = ((pw[0] - pb[0]) + (pw[1] - pb[1]) + (pw[2] - pb[2])) / 3.0;
+        let alpha = (1.0 - diff).clamp(0.0, 1.0);
+        alpha_img.put_pixel(i as u32 % w, i as u32 / w, image::Luma([(alpha * 255.0) as u8]));
+        {
+            if alpha > 0.02 {
+                sum += alpha as f64;
+                covered += 1;
+                if alpha < 0.9 {
+                    thin += 1;
+                }
+            }
+        }
+    }
+    alpha_img.save(out.join(format!("{label}_{name}_alpha.png"))).unwrap();
+    println!(
+        "{label} {name} opacity: mean alpha {:.3} over {covered} covered px, see-through (<0.9) {:.1}%",
+        sum / covered.max(1) as f64,
+        100.0 * thin as f64 / covered.max(1) as f64
+    );
 }

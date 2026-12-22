@@ -41,12 +41,45 @@ fn player_authored_groom_round14() -> bool {
 
 /// Round-19 opt-in H06: `FOREPLAY_PLAYER_AUTHORED_GROOM_SELF_SHADOW=1` builds
 /// the 32³ volume and enables the calibrated MessyWavy fill (3.0, chroma 1.0).
-fn player_authored_groom_self_shadow() -> bool {
-    player_env_flag("FOREPLAY_PLAYER_AUTHORED_GROOM_SELF_SHADOW")
+/// `FOREPLAY_PERSONA_HAIR_LOOK="specular_scale=0.6,roughness_longitudinal=0.3"`
+/// overrides look fields for look-development captures.
+fn look_with_env_overrides(mut look: AuthoredGroomLook) -> AuthoredGroomLook {
+    let Ok(spec) = std::env::var("FOREPLAY_PERSONA_HAIR_LOOK") else {
+        return look;
+    };
+    for pair in spec.split(',') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        let Ok(value) = value.trim().parse::<f32>() else {
+            continue;
+        };
+        match key.trim() {
+            "melanin" => look.melanin = value,
+            "pheomelanin_redness" => look.pheomelanin_redness = value,
+            "roughness_longitudinal" => look.roughness_longitudinal = value,
+            "roughness_azimuthal" => look.roughness_azimuthal = value,
+            "cuticle_tilt_rad" => look.cuticle_tilt_rad = value,
+            "ior" => look.ior = value,
+            "backlit" => look.backlit = value,
+            "specular_scale" => look.specular_scale = value,
+            "dual_scatter_scale" => look.dual_scatter_scale = value,
+            other => eprintln!("FOREPLAY_PERSONA_HAIR_LOOK: unknown field {other}"),
+        }
+    }
+    look
 }
 
-/// Shared authored-groom defaults for the Player: every curve and the shared
-/// `AuthoredGroomLook::default()` (Round 15). `round14 = true` reproduces the
+/// Hair self-shadowing is on by default (without it the groom reads as a
+/// flat film); `FOREPLAY_PLAYER_AUTHORED_GROOM_SELF_SHADOW=0` turns it off.
+fn player_authored_groom_self_shadow() -> bool {
+    std::env::var("FOREPLAY_PLAYER_AUTHORED_GROOM_SELF_SHADOW")
+        .map_or(true, |value| !matches!(value.as_str(), "0" | "false"))
+}
+
+/// Shared authored-groom defaults for the Player: every curve and
+/// `AuthoredGroomLook::THICK` (`FOREPLAY_PLAYER_AUTHORED_GROOM_ROUND15=1`
+/// gives the Round-15 look back). `round14 = true` reproduces the
 /// Round-14 default look; `round12 = true` the Round-12 default;
 /// `legacy = true` the old Player capture (8,000 curves +
 /// `AuthoredGroomLook::PLAYER_LEGACY`).
@@ -74,7 +107,11 @@ fn player_groom_defaults(
     } else {
         (
             curve_count.min(AUTHORED_GROOM_ALL_CURVES),
-            AuthoredGroomLook::default(),
+            if player_env_flag("FOREPLAY_PLAYER_AUTHORED_GROOM_ROUND15") {
+                AuthoredGroomLook::ROUND15
+            } else {
+                AuthoredGroomLook::THICK
+            },
         )
     }
 }
@@ -156,7 +193,7 @@ impl PortableGroom {
             contact_correction: None,
             contact_correction_applied: Mutex::new(None),
             contact_correction_logged_budget: Mutex::new(None),
-            look,
+            look: look_with_env_overrides(look),
             self_shadow: player_authored_groom_self_shadow(),
         })
     }
@@ -421,15 +458,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn player_defaults_use_all_curves_and_the_shared_round15_look() {
+    fn player_defaults_use_all_curves_and_the_thick_look() {
         let (budget, look) = player_groom_defaults(false, false, false, 68_005);
         assert_eq!(budget, 68_005);
-        assert_eq!(look, AuthoredGroomLook::ROUND15);
-        assert!((look.roughness_longitudinal - 0.55).abs() < 1e-6);
+        assert_eq!(look, AuthoredGroomLook::THICK);
+        assert!((look.roughness_longitudinal - 0.25).abs() < 1e-6);
+        assert!((look.specular_scale - 0.45).abs() < 1e-6);
         assert!((look.roughness_azimuthal - 0.75).abs() < 1e-6);
         assert!((look.pheomelanin_redness - 0.60).abs() < 1e-6);
         assert_eq!(look.tint_rgb, [1.0, 0.85, 0.72]);
-        assert!((look.dual_scatter_scale - 2.25).abs() < 1e-6);
+        assert!((look.dual_scatter_scale - 1.4).abs() < 1e-6);
         assert!((look.melanin - 0.93).abs() < 1e-6);
     }
 

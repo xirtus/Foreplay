@@ -89,7 +89,7 @@ impl Detail {
 }
 impl Snow {
     pub fn new(q: Detail) -> Snow {
-        let bubble = || Bubble::new(q.grid, q.particles, q.flow, q.parallel);
+        let bubble = || Bubble::new(q.grid, q.particles, q.flow, q.parallel, SnowPack::default());
         let mut f = Field::new(Grid::new(q.cells, q.cell));
         (f.passes, f.parallel) = (q.passes, q.parallel);
         let mut d = Debris::new(q.lumps, q.grains, q.split, q.crumb, q.parallel);

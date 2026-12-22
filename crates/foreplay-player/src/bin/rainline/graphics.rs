@@ -269,6 +269,11 @@ pub struct Graphics {
     precipitation_weather: PrecipitationWeather,
     precipitation_lens_pass: PrecipitationLensPass,
     precipitation_lens: PrecipitationLensSettings,
+    /// Physically based raindrops: falling drops, splashes, creek ripples.
+    rain_world: foreplay_raindrops::world::RainWorldPass,
+    rain_world_settings: foreplay_raindrops::world::RainWorldSettings,
+    /// (slow-motion factor, shutter in level seconds) for the rain pass.
+    rain_world_clock: (f32, f32),
     sky: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
     snow_shadow: wgpu::RenderPipeline,
@@ -1257,6 +1262,27 @@ impl Graphics {
         );
         let precipitation = PrecipitationPass::new(&device, format, DEPTH_FORMAT);
         let precipitation_lens_pass = PrecipitationLensPass::new(&device, format, DEPTH_FORMAT);
+        let mut rain_world = foreplay_raindrops::world::RainWorldPass::new(&device, format);
+        {
+            // Top-down water heights from the creek and pool surfaces.
+            let positions: Vec<[f32; 3]> = world.water.vertices.iter().map(|v| v.position).collect();
+            if !positions.is_empty() {
+                let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+                for p in &positions {
+                    lo = [lo[0].min(p[0]), lo[1].min(p[2])];
+                    hi = [hi[0].max(p[0]), hi[1].max(p[2])];
+                }
+                let size = (hi[0] - lo[0]).max(hi[1] - lo[1]) + 1.0;
+                let map = foreplay_raindrops::world::WaterMap::from_triangles(
+                    &positions,
+                    &world.water.indices,
+                    [lo[0] - 0.5, lo[1] - 0.5],
+                    size,
+                    1024,
+                );
+                rain_world.set_water_map(&device, &queue, &map);
+            }
+        }
         let mut falls = FluidWaterfallStreaksGpu::new(
             &device,
             FluidWaterfallStreaksConfig {
@@ -1371,6 +1397,12 @@ impl Graphics {
             precipitation_weather: PrecipitationWeather::default(),
             precipitation_lens_pass,
             precipitation_lens: PrecipitationLensSettings::default(),
+            rain_world,
+            rain_world_settings: foreplay_raindrops::world::RainWorldSettings {
+                enabled: false,
+                ..Default::default()
+            },
+            rain_world_clock: (1.0, 1.0 / 100.0),
             sky,
             shadow,
             snow_shadow,
@@ -1505,6 +1537,16 @@ impl Graphics {
 
     pub(super) fn set_precipitation_weather(&mut self, weather: PrecipitationWeather) {
         self.precipitation_weather = weather.sanitized();
+    }
+
+    pub(super) fn set_rain_world(
+        &mut self,
+        settings: foreplay_raindrops::world::RainWorldSettings,
+        slowmo: f32,
+        shutter_s: f32,
+    ) {
+        self.rain_world_settings = settings;
+        self.rain_world_clock = (slowmo.max(1.0), shutter_s.max(1e-6));
     }
 
     pub(super) fn set_precipitation_lens(&mut self, lens: PrecipitationLensSettings) {
@@ -2242,6 +2284,44 @@ impl Graphics {
                 &precipitation_frame,
                 &self.precipitation_weather,
                 &self.precipitation_lens,
+                &self.targets.opaque,
+                &self.targets.sampled_depth,
+            );
+        }
+        if self.rain_world_settings.enabled {
+            let mut rain_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Rainline raindrops"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                ..Default::default()
+            });
+            let (slowmo, shutter_s) = self.rain_world_clock;
+            self.rain_world.draw(
+                &self.device,
+                &self.queue,
+                &mut rain_pass,
+                &foreplay_raindrops::world::RainWorldCamera {
+                    view_proj: view_projection.to_cols_array_2d(),
+                    inv_view_proj: view_projection.inverse().to_cols_array_2d(),
+                    eye: view.eye.to_array(),
+                    time_s: time,
+                    slowmo,
+                    shutter_s,
+                    resolution: [self.size.0, self.size.1],
+                    sun_dir: sun.to_array(),
+                    sun_strength: 0.35,
+                    sky_horizon: [0.66, 0.70, 0.72],
+                    sky_zenith: [0.50, 0.55, 0.60],
+                },
+                &self.rain_world_settings,
                 &self.targets.opaque,
                 &self.targets.sampled_depth,
             );
@@ -5044,4 +5124,127 @@ mod tests {
         .validate(&module)
         .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
     }
+}
+
+/// One camera key of the rain cinematic: wall time (s), eye, target, vertical
+/// fov (deg) and slow-motion factor (1 = realtime).
+struct RainKey {
+    wall: f32,
+    eye: Vec3,
+    target: Vec3,
+    fov: f32,
+    slowmo: f32,
+}
+
+/// Rain cinematic: a slow-motion close-up of drops landing on the creek, a
+/// ramp back to realtime as the camera cranes up the ravine, through the
+/// hornbeam's rain-hit leaves and out to the far woods.
+///
+/// `RAIN_CINEMA_SIZE=WxH` (default 1280x720), `RAIN_CINEMA_FPS` (24),
+/// `RAIN_CINEMA_FRAMES=a,b,c` renders only those frames (look checks).
+pub(super) fn capture_rain_cinema(mut world: World, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    use foreplay_raindrops::world::RainWorldSettings;
+    std::fs::create_dir_all(out)?;
+    let journal = out.join("player-journal");
+    if journal.exists() {
+        return Err("--capture-rain-cinema needs a fresh output directory".into());
+    }
+    let frames_dir = out.join("frames");
+    std::fs::create_dir_all(&frames_dir)?;
+    let size = std::env::var("RAIN_CINEMA_SIZE").unwrap_or_else(|_| "1280x720".into());
+    let (w, h) = size
+        .split_once('x')
+        .and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)))
+        .unwrap_or((1280, 720));
+    let fps: f32 = std::env::var("RAIN_CINEMA_FPS").ok().and_then(|s| s.parse().ok()).unwrap_or(24.0);
+    let only: Option<Vec<u32>> = std::env::var("RAIN_CINEMA_FRAMES")
+        .ok()
+        .map(|s| s.split(',').filter_map(|v| v.trim().parse().ok()).collect());
+
+    let (mut play, _) = ContactPlay::prepare(&mut world, Some(&journal), None, false)?;
+    let root = world.hero.root;
+    let mut graphics = Graphics::offscreen(&world, w, h)?;
+    play.session.select_season(Season::Summer);
+    play.project_season(&mut graphics, view(1).eye.xz(), 0.0);
+    play.project(&mut graphics, 0.0, true)?;
+
+    // A calm reach of the creek downstream of the hornbeam.
+    let wz = 8.6_f32;
+    let water = Vec3::new(super::river_x(wz), super::river_surface(wz), wz);
+    let leaves = super::flora::REFERENCE_SHOOT;
+    let keys = [
+        // Macro on the water: the lens 0.4 m off the surface, looking down.
+        RainKey { wall: 0.0, eye: water + Vec3::new(0.10, 0.30, 0.42), target: water, fov: 24.0, slowmo: 160.0 },
+        RainKey { wall: 5.0, eye: water + Vec3::new(0.02, 0.26, 0.36), target: water + Vec3::new(-0.04, 0.0, -0.02), fov: 22.0, slowmo: 160.0 },
+        // Back to realtime while lifting off the water, looking up the creek.
+        RainKey { wall: 7.5, eye: water + Vec3::new(0.4, 0.9, 1.6), target: water + Vec3::new(-1.2, 0.6, -4.0), fov: 40.0, slowmo: 1.0 },
+        // Crane up toward the hornbeam.
+        RainKey { wall: 10.5, eye: root + Vec3::new(3.2, 4.5, 3.8), target: root + Vec3::new(0.0, 6.5, 0.0), fov: 46.0, slowmo: 1.0 },
+        // Into the leaves the rain is hitting (the reference leaf shot).
+        RainKey { wall: 13.5, eye: leaves.eye + (leaves.eye - leaves.target).normalize() * 0.6, target: leaves.target, fov: leaves.fov, slowmo: 1.0 },
+        RainKey { wall: 15.5, eye: leaves.eye, target: leaves.target, fov: leaves.fov, slowmo: 4.0 },
+        // Out over the ravine: rain on near and far trees.
+        RainKey { wall: 19.0, eye: view(0).eye, target: view(0).target, fov: view(0).fov, slowmo: 1.0 },
+    ];
+    let duration = keys.last().map_or(1.0, |k| k.wall);
+    let frame_count = (duration * fps).round() as u32 + 1;
+    let smooth = |x: f32| x * x * (3.0 - 2.0 * x);
+    let sample = |wall: f32| -> (View, f32) {
+        let i = keys.iter().rposition(|k| k.wall <= wall).unwrap_or(0).min(keys.len() - 2);
+        let (a, b) = (&keys[i], &keys[i + 1]);
+        let s = smooth(((wall - a.wall) / (b.wall - a.wall)).clamp(0.0, 1.0));
+        let slow = (a.slowmo.ln() + (b.slowmo.ln() - a.slowmo.ln()) * s).exp();
+        let fov = a.fov * (b.fov / a.fov).powf(s);
+        (View { eye: a.eye.lerp(b.eye, s), target: a.target.lerp(b.target, s), fov }, slow)
+    };
+    // Level time is the integral of 1/slowmo over wall time.
+    let time0 = 5.0_f32;
+    let mut level_time = time0;
+    let mut last_wall = 0.0_f32;
+    let mut receipt = Vec::new();
+    let started = Instant::now();
+    for frame in 0..frame_count {
+        let wall = frame as f32 / fps;
+        let steps = 16;
+        for k in 0..steps {
+            let a = last_wall + (wall - last_wall) * (k as f32 + 0.5) / steps as f32;
+            level_time += (wall - last_wall) / steps as f32 / sample(a).1;
+        }
+        last_wall = wall;
+        if let Some(list) = &only
+            && !list.contains(&frame)
+        {
+            continue;
+        }
+        let (camera, slowmo) = sample(wall);
+        // 180-degree shutter of the display frame, in level seconds.
+        let shutter = 0.5 / fps / slowmo;
+        graphics.set_precipitation_weather(PrecipitationWeather {
+            rain_intensity: 0.9,
+            shutter_s: shutter,
+            ..Default::default()
+        });
+        graphics.set_rain_world(
+            RainWorldSettings { rain_mm_h: 22.0, ..Default::default() },
+            slowmo,
+            shutter,
+        );
+        let image = graphics.capture(camera, level_time)?;
+        image.save(frames_dir.join(format!("frame-{frame:04}.png")))?;
+        receipt.push(serde_json::json!({
+            "frame": frame, "wall_s": wall, "level_s": level_time, "slowmo": slowmo,
+            "shutter_s": shutter, "eye": camera.eye.to_array(), "target": camera.target.to_array(), "fov": camera.fov,
+        }));
+        if frame % 12 == 0 {
+            eprintln!("rain cinema {frame}/{frame_count} x{slowmo:.0} {:.1}s", started.elapsed().as_secs_f32());
+        }
+    }
+    std::fs::write(
+        out.join("receipt.json"),
+        serde_json::to_string_pretty(&serde_json::json!({
+            "size": [w, h], "fps": fps, "frames": receipt,
+            "rain_mm_h": 22.0, "seconds": started.elapsed().as_secs_f32(),
+        }))?,
+    )?;
+    Ok(())
 }
