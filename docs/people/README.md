@@ -79,14 +79,14 @@ let rosa = cast_person(cast_member("Rosa").unwrap())?;   // a posable `Person`
 ```
 
 The "cavepeople" set: Rosa, Marina, Violet, Lime, Peony, Azure, Jade (women), Basil, Sol, Cobalt, Clover, Amber,
-Ember (men). The "neighbours" set is truer to life (`NEIGHBOURS`: Iris, Freya, Naomi, Mei, Marco, Theo, Kofi, Jun), with
-fuller brows, flushed skin and dark roots; those settings are each member's `Groom`.
+Ember (men), are soft and cartoonish on purpose. The "first real" set (`FIRST_REAL`: Iris, Freya, Naomi,
+Mei, Alma, Wren, Marco, Theo, Kofi, Jun, Dorian, Ellis) is the first true-to-life generation, kept as it is.
+The "real" set (`REAL`: Nova, Sky, Amara, Yuki, Luca, Finn, Kwame, Ren) is the newest: wider eyes with a low
+inner corner, clustered lashes, and each person's own brows, features and make-up (their `Groom`).
 
-`people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else: each
-person mixes two of the `FACE_LOOKS` (soft, striking; strong, lean, rugged) and adds their own
-variation. That table is the only place that sets the style of generated faces, so a look can be
-changed or removed there without touching code. The looks are slider values on our own head; no
-outside mesh, texture or morph data is in them.
+`people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else: each person mixes the two
+`face_form::REAL_FORMS` of their sex and adds their own variation and brows. The forms are weights of our own
+learned head plus `FaceSculpt` slider values; no outside mesh, texture or morph data is in them.
 
 See a face in the portrait renderer (`--cast NAME`, `--person SEED [--expr smile]` or `--look NAME`):
 

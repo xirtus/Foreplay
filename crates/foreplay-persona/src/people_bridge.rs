@@ -10,9 +10,10 @@
 //! every [`Person`] without any data download. Vertex order is the same as
 //! [`Person::skin`], so everything works on posed skin.
 
+use crate::face_form::FormMix;
 use crate::face_sculpt::{FaceSculpt, MEAN_HEIGHT_CM, SCULPT_CONTROLS};
 use crate::scalp_hair::{GrownStrand, HairParams, HairStyle, ScalpHair};
-use crate::face_space::{EyeGlobe, FaceParams, FaceRig, FaceRigError, HairStrand, IrisColour, vertex_normals};
+use crate::face_space::{BrowShape, EyeGlobe, FaceParams, FaceRig, FaceRigError, HairStrand, IrisColour, vertex_normals};
 use crate::shape_space::ShapeTargets;
 use crate::shape_space::{
     PersonaShapeSpace, REGION_ARM, REGION_THIGH_CORE, REGION_TORSO, REGION_UPPER_ARM_CORE,
@@ -67,14 +68,18 @@ pub fn cc0_head_offsets(mean: &[Vec3], faces: &[[u32; 3]], sex: f32) -> Vec<Vec3
                 return Vec3::ZERO;
             }
             let k = key(p);
+            // The scalp's vertices lie far apart, so the reach grows there.
+            let scalp = ((p.y - 1.655) / 0.03).max((0.06 - p.z) / 0.04).clamp(0.0, 1.0);
+            let reach = CELL * (1.0 + 2.0 * scalp);
+            let r = (reach / CELL).ceil() as i32;
             let (mut sum, mut weight) = (Vec3::ZERO, 0.0_f32);
-            for x in -1..=1 {
-                for y in -1..=1 {
-                    for z in -1..=1 {
+            for x in -r..=r {
+                for y in -r..=r {
+                    for z in -r..=r {
                         let cell = grid.get(&(k + bevy_math::IVec3::new(x, y, z)));
                         for &i in cell.into_iter().flatten() {
                             let d2 = (v3(base[i]) - p).length_squared();
-                            let fade = (1.0 - d2 / (CELL * CELL)).max(0.0);
+                            let fade = (1.0 - d2 / (reach * reach)).max(0.0);
                             let same = n.dot(coarse_n[i]).max(0.02).powi(3);
                             let w = same * fade * fade / (d2 + 1e-6);
                             sum += v3(off[i]) * w;
@@ -236,8 +241,7 @@ pub fn sculpt_face(person: &mut Person, sculpt: &FaceSculpt) {
     person.add_rest_offsets(&d);
 }
 
-/// A named face style: [`FaceSculpt`] slider values every face of the style
-/// starts from, and how much of the CC0 head sculpt goes under them.
+/// A named face style: the [`FaceSculpt`] slider values it starts from, and how much of the CC0 head sculpt goes under them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FaceLook {
     /// Name for menus and command lines.
@@ -248,9 +252,8 @@ pub struct FaceLook {
     pub sliders: &'static [(&'static str, f32)],
 }
 
-/// The face styles of generated people. This table is the one place that sets
-/// how they look: add a style here and it joins every crowd. The first
-/// [`WOMEN_LOOKS`] are for women, the rest for men.
+/// The light-hearted face styles behind the "cavepeople" cast: two for women,
+/// then three for men. (Crowds use the true-to-life [`crate::face_form`]s.)
 pub const FACE_LOOKS: [FaceLook; 5] = [
     // Tall round lids, a small nose and mouth, a tapered jaw, a slim neck.
     FaceLook {
@@ -396,10 +399,7 @@ pub const FACE_LOOKS: [FaceLook; 5] = [
     },
 ];
 
-/// How many of [`FACE_LOOKS`] are women's.
-pub const WOMEN_LOOKS: usize = 2;
-
-/// Per-person variation on top of a look: `(control, standard deviation)`.
+/// Per-person variation on top of a form mix: `(control, standard deviation)`.
 const VARIATION: [(&str, f32); 20] = [
     ("face_length", 0.25),
     ("head_width", 0.2),
@@ -423,36 +423,18 @@ const VARIATION: [(&str, f32); 20] = [
     ("chin_length", 0.35),
 ];
 
-/// The two [`FACE_LOOKS`] a person mixes and the second one's share. Most
-/// people lean clearly to one look.
-fn look_mix(recipe: &PersonRecipe) -> (&'static FaceLook, &'static FaceLook, f32) {
-    let looks = if recipe.sex < 0.5 {
-        &FACE_LOOKS[..WOMEN_LOOKS]
-    } else {
-        &FACE_LOOKS[WOMEN_LOOKS..]
-    };
-    let mut r = Rng::new(recipe.seed ^ 0x100C_FACE);
-    let n = looks.len();
-    let a = (r.uniform() * n as f32) as usize % n;
-    let b = (a + 1 + (r.uniform() * (n - 1) as f32) as usize) % n;
-    (&looks[a], &looks[b], 0.5 * r.uniform().powi(2))
-}
-
-/// The face sculpt for a recipe: its mix of [`FACE_LOOKS`] with its own
-/// per-seed variation.
+/// The face for a recipe: its own mix of the true-to-life forms
+/// ([`crate::face_form`]) with per-seed variation.
 #[must_use]
-pub fn natural_sculpt(recipe: &PersonRecipe) -> FaceSculpt {
-    let (a, b, t) = look_mix(recipe);
-    let mut s = look_sculpt(a, 1.0 - t);
-    let other = look_sculpt(b, t);
+pub fn natural_face(recipe: &PersonRecipe) -> FormMix {
+    let mut r = Rng::new(recipe.seed ^ 0x100C_FACE);
+    let mut face = FormMix::real(recipe.sex >= 0.5, 1.4 * r.uniform() - 0.2);
     let mut r = Rng::new(recipe.seed ^ 0x5C0F_7ACE);
     for name in SCULPT_CONTROLS {
         let spread = VARIATION.iter().find(|v| v.0 == name).map_or(0.0, |v| v.1);
-        let vary = spread * r.normal().clamp(-2.0, 2.0) * recipe.face_variety;
-        let mixed = s.get(name).unwrap_or(0.0) + other.get(name).unwrap_or(0.0);
-        s.set(name, mixed + vary);
+        face.add(name, spread * r.normal().clamp(-2.0, 2.0) * recipe.face_variety);
     }
-    s
+    face
 }
 
 /// A look's sliders at `amount` (1 = the full look).
@@ -465,22 +447,35 @@ pub fn look_sculpt(look: &FaceLook, amount: f32) -> FaceSculpt {
     s
 }
 
-/// The recipe with the CC0 head share its looks were judged with.
-fn house_head(recipe: &PersonRecipe) -> PersonRecipe {
-    let (a, b, t) = look_mix(recipe);
+/// Brows for a recipe: men's lower, straighter and thicker, everyone's own.
+fn natural_brows(recipe: &PersonRecipe) -> BrowShape {
+    let mut r = Rng::new(recipe.seed ^ 0xB120_5EED);
+    let man = recipe.sex.clamp(0.0, 1.0);
+    BrowShape {
+        height: 0.98 - 0.08 * man + 0.16 * (r.uniform() - 0.5),
+        arch: 0.4 - 0.18 * man + 0.24 * (r.uniform() - 0.5),
+        drop: 0.1 + 0.2 * r.uniform(),
+        thickness: 0.72 + 0.12 * man + 0.25 * (r.uniform() - 0.5),
+        density: 0.65 + 0.25 * r.uniform(),
+    }
+}
+
+/// The recipe with the CC0 head share of its face.
+fn with_face(recipe: &PersonRecipe, face: &FormMix) -> PersonRecipe {
     PersonRecipe {
-        sculpted_head: recipe.sculpted_head * (a.sculpted_head * (1.0 - t) + b.sculpted_head * t),
+        sculpted_head: recipe.sculpted_head * face.sculpted_head,
         ..recipe.clone()
     }
 }
 
-/// A person with Persona's natural face sculpt applied.
+/// A person with Persona's natural face.
 ///
 /// # Errors
 /// As [`Person::new`].
 pub fn persona_person(recipe: &PersonRecipe) -> Result<Person, foreplay_people::PersonError> {
-    let mut p = Person::new(&house_head(recipe))?;
-    sculpt_face(&mut p, &natural_sculpt(recipe));
+    let face = natural_face(recipe);
+    let mut p = Person::new(&with_face(recipe, &face))?;
+    face.apply(&mut p);
     Ok(p)
 }
 
@@ -502,7 +497,8 @@ pub fn shapely_person(
     recipe: &PersonRecipe,
     shapeliness: f32,
 ) -> Result<Person, foreplay_people::PersonError> {
-    let recipe = &house_head(recipe);
+    let face = natural_face(recipe);
+    let recipe = &with_face(recipe, &face);
     let base = Person::new(recipe)?;
     let space = shape_space();
     let now = space.measure(&space.evaluate(&base.body_coefficients, recipe.height_m));
@@ -525,7 +521,7 @@ pub fn shapely_person(
         *b = v;
     }
     let mut p = Person::from_body_coefficients(recipe, body)?;
-    sculpt_face(&mut p, &natural_sculpt(recipe));
+    face.apply(&mut p);
     Ok(p)
 }
 
@@ -590,6 +586,14 @@ pub fn people_params(person: &Person) -> FaceParams {
         } else {
             0.0
         },
+        brow_fullness: 0.9,
+        lash_fullness: if r.sex > 0.5 { 0.1 } else { 0.3 },
+        flush: if r.sex > 0.5 { 0.6 } else { 0.9 },
+        lip_colour: if r.sex > 0.5 { 0.1 } else { 0.45 },
+        lid_rest: 0.2,
+        bare: if r.sex > 0.5 { 1.0 } else { 0.6 },
+        brow_shape: Some(natural_brows(r)),
+        natural_lashes: true,
         hair: hair_style(person),
         hair_colour: v3(person.outfit.hair_color),
         iris: if blue > green {
