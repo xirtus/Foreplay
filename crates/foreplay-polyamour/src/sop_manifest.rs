@@ -70,6 +70,8 @@ pub const SOP_OP_KINDS: &[&str] = &[
     "Knife",
     "SurfaceWalk",
     "CurveAnimate",
+    "BlendShapes",
+    "SequenceBlend",
 ];
 
 /// One input or output port.
@@ -381,6 +383,8 @@ impl SopOp {
             SopOp::Knife(_) => "Knife",
             SopOp::SurfaceWalk(_) => "SurfaceWalk",
             SopOp::CurveAnimate(_) => "CurveAnimate",
+            SopOp::BlendShapes(_) => "BlendShapes",
+            SopOp::SequenceBlend(_) => "SequenceBlend",
         }
     }
 
@@ -1014,6 +1018,83 @@ impl SopOp {
                     G::CpuOnly,
                     C::Linear,
                 ),
+                // Point-wise affine blend on matched points; topology untouched. Normals are
+                // rebuilt from the one-ring when the rule is `Recompute`.
+                SopOp::BlendShapes(p) => {
+                    let mut reads = vec![n(Point, "P"), n(Vertex, "point_ref")];
+                    let mut writes = vec![n(Point, "P"), n(Detail, "blend_delta_bytes")];
+                    if let crate::sop_blend::PointMatch::IdAttr(id) = &p.matching {
+                        reads.push(n(Point, id));
+                    }
+                    if let Some(m) = &p.mask_attr {
+                        reads.push(n(Point, m));
+                    }
+                    for a in &p.attrs {
+                        reads.push(n(Point, a));
+                        writes.push(n(Point, a));
+                    }
+                    if p.normals == crate::sop_blend::NormalRule::Recompute {
+                        writes.push(n(Vertex, "N"));
+                    }
+                    (
+                        vec![
+                            PortSpec::req("base"),
+                            PortSpec {
+                                name: "targets".into(),
+                                required: false,
+                                multi: true,
+                            },
+                        ],
+                        reads,
+                        writes,
+                        T::None,
+                        false,
+                        if p.normals == crate::sop_blend::NormalRule::Recompute {
+                            Halo::OneRing
+                        } else {
+                            Halo::None
+                        },
+                        I::PassThrough,
+                        G::CpuOnly,
+                        C::Linear,
+                    )
+                }
+                SopOp::SequenceBlend(p) => {
+                    let mut reads = vec![n(Point, "P"), n(Vertex, "point_ref")];
+                    let mut writes = vec![n(Point, "P"), n(Detail, "blend_delta_bytes")];
+                    if let crate::sop_blend::PointMatch::IdAttr(id) = &p.matching {
+                        reads.push(n(Point, id));
+                    }
+                    for a in &p.attrs {
+                        reads.push(n(Point, a));
+                        writes.push(n(Point, a));
+                    }
+                    if p.normals == crate::sop_blend::NormalRule::Recompute {
+                        writes.push(n(Vertex, "N"));
+                    }
+                    (
+                        vec![
+                            PortSpec::req("sequence"),
+                            PortSpec {
+                                name: "more".into(),
+                                required: false,
+                                multi: true,
+                            },
+                        ],
+                        reads,
+                        writes,
+                        T::None,
+                        false,
+                        if p.normals == crate::sop_blend::NormalRule::Recompute {
+                            Halo::OneRing
+                        } else {
+                            Halo::None
+                        },
+                        I::PassThrough,
+                        G::CpuOnly,
+                        C::Linear,
+                    )
+                }
             };
 
         SopOpManifest {
@@ -1184,6 +1265,15 @@ mod tests {
                 ..Default::default()
             }),
             SopOp::CurveAnimate(crate::curve_animate::CurveAnimateParams::default()),
+            SopOp::BlendShapes(crate::sop_blend::BlendShapesParams {
+                weights: vec![0.5],
+                mask_attr: Some("mask".into()),
+                ..Default::default()
+            }),
+            SopOp::SequenceBlend(crate::sop_blend::SequenceBlendParams {
+                blend: 0.5,
+                ..Default::default()
+            }),
         ]
     }
 
