@@ -141,13 +141,13 @@ fn kind(l: Lithology) -> Kind {
         Lithology::Sandstone => Kind {
             skew: 0.24,
             cuts: (1, 3),
-            rough: 0.028,
-            hackle: 0.15,
-            round: 0.045,
+            rough: 0.036,
+            hackle: 0.30,
+            round: 0.034,
             jut: 0.016,
-            ledge: 0.050,
-            bed: 0.10,
-            pit: 0.0025,
+            ledge: 0.026,
+            bed: 0.085,
+            pit: 0.0042,
         },
         Lithology::Limestone => Kind {
             skew: 0.26,
@@ -267,6 +267,8 @@ impl Beds {
         let t = self.up.dot(q)
             + self.fold * noise(q * 0.13 + self.off)
             + 0.22 * noise(q * 0.7 + self.off);
+        // thin beds come together, and so do thick ones
+        let t = t + 0.8 * noise(Vec3::new(t * 0.38, 0.0, 0.0) + self.off);
         // beds of unequal thickness: the borders wander about the whole numbers
         let i = t.floor() as i32;
         let edge = |i: i32| i as f32 + 0.6 * (cell(i, self.salt ^ 77) - 0.5);
@@ -281,7 +283,7 @@ impl Beds {
         let own = cell(i, self.salt);
         // a parting of soft rock between beds
         // open in places, tight in others
-        let tight = smooth(-0.25, 0.35, noise(q * 0.11 + self.off + Vec3::splat(5.0)));
+        let tight = smooth(-0.50, 0.15, noise(q * 0.11 + self.off + Vec3::splat(5.0)));
         let part = 1.0 - (1.0 - smooth(0.0, 0.16, f) * smooth(1.0, 0.88, f)) * (1.0 - 0.85 * tight);
         own * (0.25 + 0.75 * part)
     }
@@ -489,7 +491,15 @@ pub fn cook(spec: &StoneSpec) -> Result<Volume, String> {
         let a = a * (0.25 + 1.2 * smooth(-0.3, 0.5, noise(p * (5.0 / l) + grain)));
         let n = fbm(p * f + grain, 3, 0.6);
         let hole = smooth(0.25, 0.75, noise(p * f * 0.62 + grain + Vec3::splat(9.0)));
-        d + pit * a * (0.9 * n + 1.5 * hole)
+        // the thin layers a bed was laid down in, etched by rain where the skin is old
+        let q = beds.up * beds.up.dot(p - mid);
+        let lamina = if k.ledge > 0.0 {
+            let along = (p - mid - q) * 0.12;
+            noise((q + along) * (f * 0.8) + grain) * smooth(-0.2, 0.4, noise(p * (4.0 / l) + patch))
+        } else {
+            0.0
+        };
+        d + pit * a * (0.9 * n + 1.5 * hole + 1.3 * lamina)
     });
     g.keep_largest();
     g.close();

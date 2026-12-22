@@ -123,6 +123,26 @@ fn main() {
         &[("1-knee", knee), ("2-close", close)],
     );
 
+    // the field stones that stand furthest out, with what grew and fell on them
+    let mut big = soil.stones.clone();
+    let out = |s: &foreplay_soil::Stone| s.y + s.r * s.flat - soil.height(s.x + s.r, s.z);
+    big.sort_by(|a, b| out(b).total_cmp(&out(a)));
+    for (st, name) in big.iter().zip(["8-stone", "9-stone", "10-stone"]) {
+        let y = st.y + st.r * st.flat;
+        let shot = Shot {
+            eye: [st.x + 0.34, y + 0.24, st.z + 0.62],
+            target: [st.x, y - 0.05, st.z],
+            canopy: 0.75,
+            ..base
+        };
+        let w = Window {
+            x: st.x,
+            z: st.z - 0.2,
+            half: 0.95,
+        };
+        shoot(&soil, w, &[], &[(name, shot)]);
+    }
+
     // a bed of leaf mulch, and a wet handful pulled out of it
     if want("7-mulch") {
         let (x, z) = (0.3, 0.05);

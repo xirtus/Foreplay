@@ -158,7 +158,10 @@ fn rock_look(a: RockAt) -> RockSkin {
         c = mix(iron, vec3f(0.44, 0.38, 0.29), a.bed) * (1.0 + 0.20 * blot);
         c *= 1.0 + 0.16 * rock_n(p / 0.0011) * rock_keep(0.0011, a.px);
         skin = c * vec3f(0.44, 0.40, 0.36);
-        bump_mm = 0.16;
+        // laid down in thin layers, some darker with iron
+        let lam = rock_n(vec3f(p.x * 6.0, p.y * 210.0 + 1.5 * broad * 8.0, p.z * 6.0));
+        skin *= 1.0 + 0.22 * lam * rock_keep(0.006, a.px);
+        bump_mm = 0.24;
         bump_w = 0.0022;
         rough = 0.92;
     } else if (a.kind == 2u) {
@@ -199,9 +202,15 @@ fn rock_look(a: RockAt) -> RockSkin {
     // the grain stands up from the face
     let k1 = rock_keep(bump_w, a.px);
     let k2 = rock_keep(bump_w * 4.0, a.px);
+    let k3 = rock_keep(0.022, a.px);
     var slope = vec3f(0.0);
     if (k1 > 0.0) { slope += rock_nd(p / bump_w).xyz * (bump_mm * 0.001 / bump_w) * k1; }
     if (k2 > 0.0) { slope += rock_nd(p / (bump_w * 4.0) + 7.0).xyz * (bump_mm * 0.0022 / (bump_w * 4.0)) * k2; }
+    // and the face is uneven at a finger's width, more than the mesh can hold
+    if (k3 > 0.0) {
+        let q = p / 0.022;
+        slope += (rock_nd(q).xyz + 0.9 * rock_nd(q * 2.3 + 5.0).xyz) * 0.085 * old * k3;
+    }
 
     // Lichen likes old open faces with light.
     if (a.lichen > 0.0) {

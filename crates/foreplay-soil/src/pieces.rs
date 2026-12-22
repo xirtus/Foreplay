@@ -442,7 +442,7 @@ impl PieceRenderer {
             let steps: [f32; 3] = match kind {
                 Kind::Moss => [60.0, 22.0, 0.0],
                 Kind::Clod => [70.0, 24.0, 8.0],
-                Kind::Stone => [160.0, 60.0, 16.0],
+                Kind::Stone => [210.0, 75.0, 20.0],
                 _ => [70.0, 24.0, 0.0],
             };
             let have = l.slots[p.proto as usize].len();
