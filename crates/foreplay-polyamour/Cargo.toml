@@ -17,6 +17,7 @@ gltf = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["arbitrary_precision"] }
 thiserror = { workspace = true }
+rayon = "1.12"
 
 [dev-dependencies]
 wgpu = { workspace = true }

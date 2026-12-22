@@ -821,72 +821,305 @@ pub fn vdb_advect(
     }
 }
 
-/// Converts a [`GpuSparseSdfTree`] back into a polygon [`GeoDetail`] via Surface Nets,
-/// optionally transferring attributes from `source_geo_for_attrs`.
-pub fn convert_vdb(tree: &GpuSparseSdfTree, source_geo_for_attrs: Option<&GeoDetail>) -> GeoDetail {
-    let mut geo = GeoDetail::new();
-    if tree.brick_coords.is_empty() {
-        return geo;
+/// Read-only accelerated view of a [`GpuSparseSdfTree`] for hot loops.
+///
+/// The tree's `brick_lookup` is a `BTreeMap` (stable serialisation order); this view replaces
+/// it with a dense index over the brick bounding box (or a hash map for very sparse trees).
+/// Every sample returns exactly the same `f32` as the corresponding tree method, so callers can
+/// switch to it without changing results. `Sync`, so worker threads share one view.
+#[derive(Debug)]
+pub struct SdfReader<'a> {
+    pub tree: &'a GpuSparseSdfTree,
+    min: [i32; 3],
+    dim: [i32; 3],
+    dense: Vec<u32>,
+    hash: Option<crate::remesh::FxMap<[i32; 3], u32>>,
+}
+
+impl<'a> SdfReader<'a> {
+    pub fn new(tree: &'a GpuSparseSdfTree) -> Self {
+        let mut mn = [i32::MAX; 3];
+        let mut mx = [i32::MIN; 3];
+        for bc in &tree.brick_coords {
+            for k in 0..3 {
+                mn[k] = mn[k].min(bc[k]);
+                mx[k] = mx[k].max(bc[k]);
+            }
+        }
+        if tree.brick_coords.is_empty() {
+            return Self {
+                tree,
+                min: [0; 3],
+                dim: [0; 3],
+                dense: Vec::new(),
+                hash: None,
+            };
+        }
+        let dim = [mx[0] - mn[0] + 1, mx[1] - mn[1] + 1, mx[2] - mn[2] + 1];
+        let vol = dim[0] as i64 * dim[1] as i64 * dim[2] as i64;
+        if vol <= (64 * tree.brick_coords.len() as i64).max(4096) {
+            let mut dense = vec![u32::MAX; vol as usize];
+            for (&bc, &i) in &tree.brick_lookup {
+                let o = (bc[0] - mn[0]) + dim[0] * ((bc[1] - mn[1]) + dim[1] * (bc[2] - mn[2]));
+                dense[o as usize] = i;
+            }
+            Self {
+                tree,
+                min: mn,
+                dim,
+                dense,
+                hash: None,
+            }
+        } else {
+            let hash = tree.brick_lookup.iter().map(|(k, v)| (*k, *v)).collect();
+            Self {
+                tree,
+                min: mn,
+                dim,
+                dense: Vec::new(),
+                hash: Some(hash),
+            }
+        }
     }
 
-    let vs = tree.voxel_size;
+    /// Leaf index of brick `bc`, if allocated.
+    #[inline(always)]
+    pub fn brick(&self, bc: [i32; 3]) -> Option<u32> {
+        if let Some(h) = &self.hash {
+            return h.get(&bc).copied();
+        }
+        let x = bc[0] - self.min[0];
+        let y = bc[1] - self.min[1];
+        let z = bc[2] - self.min[2];
+        if x < 0 || y < 0 || z < 0 || x >= self.dim[0] || y >= self.dim[1] || z >= self.dim[2] {
+            return None;
+        }
+        let i = self.dense[(x + self.dim[0] * (y + self.dim[1] * z)) as usize];
+        (i != u32::MAX).then_some(i)
+    }
 
-    // Collect candidate cells `(cx, cy, cz)` covering active bricks and 1-voxel boundary halo.
-    let mut cell_coords: BTreeSet<[i32; 3]> = BTreeSet::new();
-    for &bc in &tree.brick_coords {
-        let ox = bc[0] * BRICK_DIM as i32;
-        let oy = bc[1] * BRICK_DIM as i32;
-        let oz = bc[2] * BRICK_DIM as i32;
-        for z in -1..BRICK_DIM as i32 {
-            for y in -1..BRICK_DIM as i32 {
-                for x in -1..BRICK_DIM as i32 {
-                    cell_coords.insert([ox + x, oy + y, oz + z]);
+    /// Same value as [`GpuSparseSdfTree::sample_voxel`].
+    #[inline(always)]
+    pub fn sample_voxel(&self, v: [i32; 3]) -> f32 {
+        const _: () = assert!(BRICK_DIM == 8);
+        // BRICK_DIM = 8: arithmetic shift / mask are floor-div / euclidean remainder
+        let bc = [v[0] >> 3, v[1] >> 3, v[2] >> 3];
+        match self.brick(bc) {
+            Some(b) => {
+                let q = self.tree.leaf_bricks[b as usize].get_quantized(
+                    (v[0] & 7) as usize,
+                    (v[1] & 7) as usize,
+                    (v[2] & 7) as usize,
+                );
+                self.tree.dequantize(q)
+            }
+            None => self.tree.narrow_band_half_width,
+        }
+    }
+
+    /// Same value as [`GpuSparseSdfTree::sample_trilinear`].
+    pub fn sample_trilinear(&self, p: Vec3) -> f32 {
+        let vc = self.tree.world_to_voxel(p) - Vec3::splat(0.5);
+        let base = vc.floor();
+        let f = vc - base;
+        let ix = base.x as i32;
+        let iy = base.y as i32;
+        let iz = base.z as i32;
+        let s000 = self.sample_voxel([ix, iy, iz]);
+        let s100 = self.sample_voxel([ix + 1, iy, iz]);
+        let s010 = self.sample_voxel([ix, iy + 1, iz]);
+        let s110 = self.sample_voxel([ix + 1, iy + 1, iz]);
+        let s001 = self.sample_voxel([ix, iy, iz + 1]);
+        let s101 = self.sample_voxel([ix + 1, iy, iz + 1]);
+        let s011 = self.sample_voxel([ix, iy + 1, iz + 1]);
+        let s111 = self.sample_voxel([ix + 1, iy + 1, iz + 1]);
+        let c00 = s000 + (s100 - s000) * f.x;
+        let c10 = s010 + (s110 - s010) * f.x;
+        let c01 = s001 + (s101 - s001) * f.x;
+        let c11 = s011 + (s111 - s011) * f.x;
+        let c0 = c00 + (c10 - c00) * f.y;
+        let c1 = c01 + (c11 - c01) * f.y;
+        c0 + (c1 - c0) * f.z
+    }
+
+    /// Same value as [`GpuSparseSdfTree::sample_normal`].
+    pub fn sample_normal(&self, p: Vec3) -> Vec3 {
+        let e = self.tree.voxel_size * 0.75;
+        let gx = self.sample_trilinear(p + Vec3::X * e) - self.sample_trilinear(p - Vec3::X * e);
+        let gy = self.sample_trilinear(p + Vec3::Y * e) - self.sample_trilinear(p - Vec3::Y * e);
+        let gz = self.sample_trilinear(p + Vec3::Z * e) - self.sample_trilinear(p - Vec3::Z * e);
+        Vec3::new(gx, gy, gz).normalize_or(Vec3::Y)
+    }
+}
+
+/// Inclusive brick-coordinate box restricting cell extraction.
+pub type BrickBox = ([i32; 3], [i32; 3]);
+
+#[inline]
+fn in_brick_box(b: [i32; 3], r: &Option<BrickBox>) -> bool {
+    match r {
+        None => true,
+        Some((a, c)) => (0..3).all(|k| b[k] >= a[k] && b[k] <= c[k]),
+    }
+}
+
+/// Sign-changing cells of the `iso` level, in lexicographic `[x, y, z]` order.
+///
+/// The candidate cell set is the same as Surface Nets has always used (every allocated brick
+/// plus its one-voxel low-side halo); `vals[i] = sample(corner i) − iso` with the
+/// [`CELL_CORNERS`] ordering. With `region`, only bricks inside the box are considered (a
+/// masked recook extracts the zero set near the edit only). Bricks are processed in parallel
+/// and merged in a fixed order, so the result is independent of the thread count.
+pub fn sign_change_cells(
+    reader: &SdfReader,
+    iso: f32,
+    region: Option<BrickBox>,
+) -> Vec<([i32; 3], [f32; 8])> {
+    use rayon::prelude::*;
+    let tree = reader.tree;
+    let set: Vec<[i32; 3]> = tree
+        .brick_coords
+        .iter()
+        .copied()
+        .filter(|b| in_brick_box(*b, &region))
+        .collect();
+    if set.is_empty() {
+        return Vec::new();
+    }
+    let present = |b: [i32; 3]| -> bool { in_brick_box(b, &region) && reader.brick(b).is_some() };
+    // cell c belongs to the candidate set iff some allocated brick b has c ∈ [8b − 1, 8b + 7];
+    // group cells by owner brick floor(c / 8)
+    let mut owners: Vec<[i32; 3]> = Vec::with_capacity(set.len() * 2);
+    for b in &set {
+        for d in 0..8 {
+            owners.push([b[0] - (d & 1), b[1] - ((d >> 1) & 1), b[2] - ((d >> 2) & 1)]);
+        }
+    }
+    owners.sort_unstable();
+    owners.dedup();
+    const N: usize = BRICK_DIM;
+    const P: usize = N + 1;
+    let ni = N as i32;
+    let per_owner: Vec<Vec<([i32; 3], [f32; 8])>> = owners
+        .par_iter()
+        .map(|&ob| {
+            let mut has = [false; 8];
+            let mut any = false;
+            for (d, h) in has.iter_mut().enumerate() {
+                *h = present([
+                    ob[0] + (d as i32 & 1),
+                    ob[1] + ((d as i32 >> 1) & 1),
+                    ob[2] + ((d as i32 >> 2) & 1),
+                ]);
+                any |= *h;
+            }
+            let mut out = Vec::new();
+            if !any {
+                return out;
+            }
+            // padded 9³ value block
+            let mut blk = vec![0.0f32; P * P * P];
+            for z in 0..P {
+                for y in 0..P {
+                    for x in 0..P {
+                        blk[x + P * (y + P * z)] = reader.sample_voxel([
+                            ob[0] * ni + x as i32,
+                            ob[1] * ni + y as i32,
+                            ob[2] * ni + z as i32,
+                        ]) - iso;
+                    }
                 }
             }
-        }
-    }
-
-    const CORNER_OFFSETS: [[i32; 3]; 8] = [
-        [0, 0, 0],
-        [1, 0, 0],
-        [0, 1, 0],
-        [1, 1, 0],
-        [0, 0, 1],
-        [1, 0, 1],
-        [0, 1, 1],
-        [1, 1, 1],
-    ];
-    const CELL_EDGES: [[usize; 2]; 12] = [
-        [0, 1],
-        [2, 3],
-        [4, 5],
-        [6, 7],
-        [0, 2],
-        [1, 3],
-        [4, 6],
-        [5, 7],
-        [0, 4],
-        [1, 5],
-        [2, 6],
-        [3, 7],
-    ];
-
-    let mut cell_vertex: BTreeMap<[i32; 3], u32> = BTreeMap::new();
-    let mut cell_values: BTreeMap<[i32; 3], [f32; 8]> = BTreeMap::new();
-
-    for c in cell_coords {
-        let mut vals = [0.0f32; 8];
-        let mut mask = 0u8;
-        for (i, off) in CORNER_OFFSETS.iter().enumerate() {
-            let v = tree.sample_voxel([c[0] + off[0], c[1] + off[1], c[2] + off[2]]);
-            vals[i] = v;
-            if v < 0.0 {
-                mask |= 1 << i;
+            for x in 0..N {
+                for y in 0..N {
+                    for z in 0..N {
+                        // candidate test
+                        let l = [x, y, z];
+                        let mut cand = false;
+                        for (d, &h) in has.iter().enumerate() {
+                            if !h {
+                                continue;
+                            }
+                            if (0..3).all(|k| (d >> k) & 1 == 0 || l[k] == N - 1) {
+                                cand = true;
+                                break;
+                            }
+                        }
+                        if !cand {
+                            continue;
+                        }
+                        let mut vals = [0.0f32; 8];
+                        let mut mask = 0u8;
+                        for (i, off) in CELL_CORNERS.iter().enumerate() {
+                            let v = blk[(x + off[0] as usize)
+                                + P * ((y + off[1] as usize) + P * (z + off[2] as usize))];
+                            vals[i] = v;
+                            if v < 0.0 {
+                                mask |= 1 << i;
+                            }
+                        }
+                        if mask == 0 || mask == 255 {
+                            continue;
+                        }
+                        out.push((
+                            [
+                                ob[0] * ni + x as i32,
+                                ob[1] * ni + y as i32,
+                                ob[2] * ni + z as i32,
+                            ],
+                            vals,
+                        ));
+                    }
+                }
             }
-        }
-        if mask == 0 || mask == 255 {
-            continue;
-        }
+            out
+        })
+        .collect();
+    let mut cells: Vec<([i32; 3], [f32; 8])> = per_owner.into_iter().flatten().collect();
+    cells.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    cells
+}
+
+/// Corner offsets of a dual cell (bit `i` of the inside mask).
+pub const CELL_CORNERS: [[i32; 3]; 8] = [
+    [0, 0, 0],
+    [1, 0, 0],
+    [0, 1, 0],
+    [1, 1, 0],
+    [0, 0, 1],
+    [1, 0, 1],
+    [0, 1, 1],
+    [1, 1, 1],
+];
+const CELL_EDGES: [[usize; 2]; 12] = [
+    [0, 1],
+    [2, 3],
+    [4, 5],
+    [6, 7],
+    [0, 2],
+    [1, 3],
+    [4, 6],
+    [5, 7],
+    [0, 4],
+    [1, 5],
+    [2, 6],
+    [3, 7],
+];
+
+/// Surface Nets vertices (one per sign-changing cell, in cell order) and oriented quads.
+///
+/// Identical points and quads to the ones [`convert_vdb`] has always produced (same order,
+/// same arithmetic), restricted to `region` when given.
+pub fn surface_nets_raw(
+    reader: &SdfReader,
+    region: Option<BrickBox>,
+) -> (Vec<Vec3>, Vec<[u32; 4]>) {
+    let vs = reader.tree.voxel_size;
+    let cells = sign_change_cells(reader, 0.0, region);
+    let mut pos = Vec::with_capacity(cells.len());
+    let mut index: crate::remesh::FxMap<[i32; 3], u32> = crate::remesh::FxMap::default();
+    index.reserve(cells.len());
+    for (c, vals) in &cells {
         let mut sum = Vec3::ZERO;
         let mut crossings = 0u32;
         for &[e0, e1] in &CELL_EDGES {
@@ -900,98 +1133,98 @@ pub fn convert_vdb(tree: &GpuSparseSdfTree, source_geo_for_attrs: Option<&GeoDet
                     0.5
                 };
                 let p0 = Vec3::new(
-                    CORNER_OFFSETS[e0][0] as f32,
-                    CORNER_OFFSETS[e0][1] as f32,
-                    CORNER_OFFSETS[e0][2] as f32,
+                    CELL_CORNERS[e0][0] as f32,
+                    CELL_CORNERS[e0][1] as f32,
+                    CELL_CORNERS[e0][2] as f32,
                 );
                 let p1 = Vec3::new(
-                    CORNER_OFFSETS[e1][0] as f32,
-                    CORNER_OFFSETS[e1][1] as f32,
-                    CORNER_OFFSETS[e1][2] as f32,
+                    CELL_CORNERS[e1][0] as f32,
+                    CELL_CORNERS[e1][1] as f32,
+                    CELL_CORNERS[e1][2] as f32,
                 );
                 sum += p0.lerp(p1, t);
                 crossings += 1;
             }
         }
-        if crossings > 0 {
-            let local = sum / (crossings as f32);
-            let world_pos = Vec3::new(
-                (c[0] as f32 + 0.5 + local.x) * vs,
-                (c[1] as f32 + 0.5 + local.y) * vs,
-                (c[2] as f32 + 0.5 + local.z) * vs,
-            );
-            let pt_idx = geo.add_point(world_pos);
-            cell_vertex.insert(c, pt_idx);
-            cell_values.insert(c, vals);
+        // a sign-changing cell always has a crossing edge
+        let local = sum / (crossings.max(1) as f32);
+        index.insert(*c, pos.len() as u32);
+        pos.push(Vec3::new(
+            (c[0] as f32 + 0.5 + local.x) * vs,
+            (c[1] as f32 + 0.5 + local.y) * vs,
+            (c[2] as f32 + 0.5 + local.z) * vs,
+        ));
+    }
+    let mut quads = Vec::with_capacity(cells.len());
+    for (c, vals) in &cells {
+        let s000 = vals[0] < 0.0;
+        let rings: [(usize, [[i32; 3]; 3]); 3] = [
+            (
+                1,
+                [
+                    [c[0], c[1] - 1, c[2]],
+                    [c[0], c[1] - 1, c[2] - 1],
+                    [c[0], c[1], c[2] - 1],
+                ],
+            ),
+            (
+                2,
+                [
+                    [c[0], c[1], c[2] - 1],
+                    [c[0] - 1, c[1], c[2] - 1],
+                    [c[0] - 1, c[1], c[2]],
+                ],
+            ),
+            (
+                4,
+                [
+                    [c[0] - 1, c[1], c[2]],
+                    [c[0] - 1, c[1] - 1, c[2]],
+                    [c[0], c[1] - 1, c[2]],
+                ],
+            ),
+        ];
+        for (corner, ring) in rings {
+            if s000 == (vals[corner] < 0.0) {
+                continue;
+            }
+            let v0 = index[c];
+            if let (Some(&v1), Some(&v2), Some(&v3)) = (
+                index.get(&ring[0]),
+                index.get(&ring[1]),
+                index.get(&ring[2]),
+            ) {
+                quads.push(if s000 {
+                    [v0, v3, v2, v1]
+                } else {
+                    [v0, v1, v2, v3]
+                });
+            }
         }
     }
+    (pos, quads)
+}
 
-    // Emit Surface Nets quads for every sign-changing edge along +X, +Y, +Z.
-    for (&c, &vals) in &cell_values {
-        let s000 = vals[0] < 0.0;
-        // Edge along +X (0 -> 1): shared by cells c, c-(0,1,0), c-(0,1,1), c-(0,0,1)
-        let s100 = vals[1] < 0.0;
-        if s000 != s100 {
-            let c0 = c;
-            let c1 = [c[0], c[1] - 1, c[2]];
-            let c2 = [c[0], c[1] - 1, c[2] - 1];
-            let c3 = [c[0], c[1], c[2] - 1];
-            if let (Some(&v0), Some(&v1), Some(&v2), Some(&v3)) = (
-                cell_vertex.get(&c0),
-                cell_vertex.get(&c1),
-                cell_vertex.get(&c2),
-                cell_vertex.get(&c3),
-            ) {
-                let quad = if s000 {
-                    [v0, v3, v2, v1]
-                } else {
-                    [v0, v1, v2, v3]
-                };
-                emit_surface_net_quad(&mut geo, tree, &quad);
-            }
-        }
-        // Edge along +Y (0 -> 2): shared by cells c, c-(0,0,1), c-(1,0,1), c-(1,0,0)
-        let s010 = vals[2] < 0.0;
-        if s000 != s010 {
-            let c0 = c;
-            let c1 = [c[0], c[1], c[2] - 1];
-            let c2 = [c[0] - 1, c[1], c[2] - 1];
-            let c3 = [c[0] - 1, c[1], c[2]];
-            if let (Some(&v0), Some(&v1), Some(&v2), Some(&v3)) = (
-                cell_vertex.get(&c0),
-                cell_vertex.get(&c1),
-                cell_vertex.get(&c2),
-                cell_vertex.get(&c3),
-            ) {
-                let quad = if s000 {
-                    [v0, v3, v2, v1]
-                } else {
-                    [v0, v1, v2, v3]
-                };
-                emit_surface_net_quad(&mut geo, tree, &quad);
-            }
-        }
-        // Edge along +Z (0 -> 4): shared by cells c, c-(1,0,0), c-(1,1,0), c-(0,1,0)
-        let s001 = vals[4] < 0.0;
-        if s000 != s001 {
-            let c0 = c;
-            let c1 = [c[0] - 1, c[1], c[2]];
-            let c2 = [c[0] - 1, c[1] - 1, c[2]];
-            let c3 = [c[0], c[1] - 1, c[2]];
-            if let (Some(&v0), Some(&v1), Some(&v2), Some(&v3)) = (
-                cell_vertex.get(&c0),
-                cell_vertex.get(&c1),
-                cell_vertex.get(&c2),
-                cell_vertex.get(&c3),
-            ) {
-                let quad = if s000 {
-                    [v0, v3, v2, v1]
-                } else {
-                    [v0, v1, v2, v3]
-                };
-                emit_surface_net_quad(&mut geo, tree, &quad);
-            }
-        }
+/// Converts a [`GpuSparseSdfTree`] back into a polygon [`GeoDetail`] via Surface Nets,
+/// optionally transferring attributes from `source_geo_for_attrs`.
+pub fn convert_vdb(tree: &GpuSparseSdfTree, source_geo_for_attrs: Option<&GeoDetail>) -> GeoDetail {
+    let mut geo = GeoDetail::new();
+    if tree.brick_coords.is_empty() {
+        return geo;
+    }
+    let reader = SdfReader::new(tree);
+    let (pos, quads) = surface_nets_raw(&reader, None);
+    for p in &pos {
+        geo.add_point(*p);
+    }
+    let uvs = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let normals: Vec<Vec3> = {
+        use rayon::prelude::*;
+        pos.par_iter().map(|&p| reader.sample_normal(p)).collect()
+    };
+    for quad in &quads {
+        let n = quad.map(|v| normals[v as usize]);
+        geo.add_polygon(quad, &uvs, Some(&n), 0, true);
     }
 
     if let Some(src) = source_geo_for_attrs {
@@ -1000,15 +1233,6 @@ pub fn convert_vdb(tree: &GpuSparseSdfTree, source_geo_for_attrs: Option<&GeoDet
 
     geo.rebuild_edge_table();
     geo
-}
-
-fn emit_surface_net_quad(geo: &mut GeoDetail, tree: &GpuSparseSdfTree, quad: &[u32; 4]) {
-    let normals: Vec<Vec3> = quad
-        .iter()
-        .map(|&pt| tree.sample_normal(geo.point_position(pt as usize)))
-        .collect();
-    let uvs = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-    geo.add_polygon(quad, &uvs, Some(&normals), 0, true);
 }
 
 fn transfer_closest_point_attributes(dst: &mut GeoDetail, src: &GeoDetail) {
