@@ -22,8 +22,8 @@ The rejected-attempt screenshots and receipts are in [`rejected/`](rejected/).
   `exit=0`. This is the proof to quote for the latest tools pass.
 - `verify-post-lens.log` — historical copy of the earlier 2026-12-21 23:48
   post-lens PASS, before residue and tools. It is not the current verify log.
-- `shore-tests.log` — complete `shore` suite before the sand-tool addition:
-  58 passed, 0 failed, 45 filtered.
+- `shore-tests.log` — complete `shore` suite on the handoff HEAD, after
+  residue and sand tools: 65 passed, 0 failed, 45 filtered; 195.61 s.
 - `shore-bed-tools-tests.log` — focused `shore_bed` tests after sand tools:
   18 passed, 0 failed, 92 filtered; 60.47 s. Covers dig, pour budget, wall,
   downhill rill and ledger, smooth conservation, invalid arguments without
@@ -47,9 +47,9 @@ The rejected-attempt screenshots and receipts are in [`rejected/`](rejected/).
 - `capture-receipt.json` — refreshed capture: tick 840 renders 381 patches,
   3,429 vertices and 9,144 indices, area 49.55 m², density-area 11.46,
   peak 0.567. `shore_residue.rs` emits no geometry when no residue exists.
-- The latest complete `shore` suite is 58 passed, 0 failed; its raw log is
-  saved as `shore-tests.log` in this folder. The later focused `shore_bed`
-  tool tests are 18 passed in `shore-bed-tools-tests.log`.
+- The latest complete `shore` suite is 65 passed, 0 failed; its raw log is
+  saved as `shore-tests.log` in this folder. The focused `shore_bed` tool
+  tests are 18 passed in `shore-bed-tools-tests.log`.
 
 ## Images and provenance
 

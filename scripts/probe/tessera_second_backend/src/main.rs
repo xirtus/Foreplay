@@ -1286,6 +1286,14 @@ fn probe_backend(name: &str, args: &Args) -> Value {
         return Value::Object(phase);
     };
     phase.insert("request_device_ok".into(), json!(true));
+    // Optional diagnostic: log uncaptured wgpu errors instead of wgpu's default fatal panic.
+    // This lets a backend's first validation error be recorded before any later contagious
+    // invalidity (e.g. an invalid buffer) turns into a util::create_buffer_init panic.
+    if std::env::var("TESSERA_PROBE_LOG_UNCAPTURED").ok().as_deref() == Some("1") {
+        device.on_uncaptured_error(std::sync::Arc::new(|err| {
+            eprintln!("[probe-uncaptured] {err}");
+        }));
+    }
     phase.insert(
         "device_features".into(),
         feature_summary(device.features()),

@@ -11,8 +11,8 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use bevy_math::Vec3;
-    use foreplay_assets::glb::load_glb_or_gltf_bytes;
+    use bevy_math::{Mat4, Quat, Vec3};
+    use foreplay_assets::glb::{GlbTrackValues, LoadedGlbAsset, load_glb_or_gltf_bytes};
     use foreplay_persona::authored_groom::AuthoredGroom;
     use foreplay_persona::garment_contact::GarmentContactSurface;
 
@@ -273,6 +273,205 @@ mod tests {
             "G5_4_CORRECTION margin_mm={} hair_pushed={} hair_max_push_mm={:.4} hair_worst_after_mm={:.4} hair_deep_after={} root_max_after_mm={:.4} cloth_total={} cloth_pushed={} cloth_max_push_mm={:.4} cloth_worst_after_mm={:.4} cloth_deep_after={}",
             margin_mm, hair_pushed, hair_max_push_mm, hair_worst, hair_deep, root_max_after, cloth_total, cloth_pushed, cloth_max_push_mm, cloth_worst_after, cloth_deep_after
         );
+    }
+
+
+    fn skinned_positions(
+        asset: &LoadedGlbAsset,
+        node_index: usize,
+        primitive_index: usize,
+        worlds: &[Mat4],
+    ) -> Vec<Vec3> {
+        let node = &asset.nodes[node_index];
+        let mesh = &asset.meshes[node.mesh_index.unwrap()];
+        let primitive = &mesh.primitives[primitive_index];
+        let skin = &asset.skins[node.skin_index.unwrap()];
+        let binds = skin.inverse_bind_mat4s();
+        let palette: Vec<Mat4> = skin
+            .joints
+            .iter()
+            .zip(binds)
+            .map(|(&joint, bind)| worlds[joint] * bind)
+            .collect();
+        assert_eq!(primitive.joints_0.len(), primitive.positions.len());
+        assert_eq!(primitive.weights_0.len(), primitive.positions.len());
+        primitive
+            .positions
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let p = Vec3::from_array(*p);
+                let mut out = Vec3::ZERO;
+                let mut total = 0.0_f32;
+                for k in 0..4 {
+                    let w = primitive.weights_0[i][k];
+                    if w > 0.0 {
+                        let joint = primitive.joints_0[i][k] as usize;
+                        out += palette[joint].transform_point3(p) * w;
+                        total += w;
+                    }
+                }
+                if total > 0.0 { out / total } else { p }
+            })
+            .collect()
+    }
+
+    fn turn_worlds(asset: &LoadedGlbAsset, frame: u16) -> Vec<Mat4> {
+        let world = asset.compute_node_world_matrices();
+        let head = asset
+            .nodes
+            .iter()
+            .find(|node| node.name.as_deref().is_some_and(|name| name.eq_ignore_ascii_case("head")))
+            .unwrap()
+            .index;
+        let pivot = world[head].transform_point3(Vec3::ZERO);
+        let t = std::f32::consts::TAU * f32::from(frame) / 36.0;
+        let turn = Quat::from_rotation_y(0.56 * t.sin() + 0.07 * (2.0 * t).sin())
+            * Quat::from_rotation_z(0.06 * t.sin());
+        let delta = Mat4::from_rotation_translation(turn, pivot - turn * pivot);
+        let mut posed = world;
+        let mut pending = vec![head];
+        while let Some(node) = pending.pop() {
+            posed[node] = delta * posed[node];
+            pending.extend(asset.nodes[node].children.iter().copied());
+        }
+        posed
+    }
+
+    fn neck_clip_worlds(asset: &LoadedGlbAsset) -> Vec<Mat4> {
+        let clip = asset
+            .animations
+            .iter()
+            .find(|clip| clip.name == "Persona neck check")
+            .unwrap();
+        let mut nodes = asset.nodes.clone();
+        for track in &clip.tracks {
+            let GlbTrackValues::Rotations(values) = &track.values else { continue };
+            let index = track
+                .timestamps
+                .iter()
+                .position(|time| (*time - 0.6).abs() < 1e-5)
+                .unwrap_or(1);
+            nodes[track.target_node].rotation = values[index];
+        }
+        let posed = LoadedGlbAsset {
+            nodes,
+            default_scene: None,
+            scenes: Vec::new(),
+            meshes: Vec::new(),
+            materials: Vec::new(),
+            skins: Vec::new(),
+            animations: Vec::new(),
+        };
+        posed.compute_node_world_matrices()
+    }
+
+    #[test]
+    fn mc_tina_posed_contact_correction_pose9_and_neck() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dir = root.join("port_mounts/persona-g6-1-matrix-round49");
+        let glb_path = dir.join("Character.glb");
+        let binding_path = dir.join("groom/Roots.pgbind");
+        let curves_path = dir.join("groom/Curves.pgdraw");
+        if !glb_path.is_file() || !binding_path.is_file() || !curves_path.is_file() {
+            eprintln!("skipping round79 posed contact probe: source/groom copies are absent");
+            return;
+        }
+        let bytes = fs::read(&glb_path).unwrap();
+        let binding = fs::read(&binding_path).unwrap();
+        let curves = fs::read(&curves_path).unwrap();
+        let asset = load_glb_or_gltf_bytes(&bytes).unwrap();
+        let groom = AuthoredGroom::from_bytes(&bytes, &binding, &curves).unwrap();
+        let head_node = asset.nodes.iter().position(|node| node.name.as_deref() == Some("Head")).unwrap();
+        let body_node = asset.nodes.iter().position(|node| node.name.as_deref() == Some("body_lod0_mesh")).unwrap();
+        let rest_world = asset.compute_node_world_matrices();
+        let cl: Vec<(usize, usize, Vec3)> = Vec::new();
+
+        for (name, worlds) in [
+            ("pose9", turn_worlds(&asset, 9)),
+            ("neck", neck_clip_worlds(&asset)),
+        ] {
+            let head = skinned_positions(&asset, head_node, 0, &worlds);
+            let body = skinned_positions(&asset, body_node, 0, &worlds);
+            let head_tris = triangles(
+                &asset.meshes[asset.nodes[head_node].mesh_index.unwrap()].primitives[0].indices,
+                head.len(),
+            );
+            let body_tris = triangles(
+                &asset.meshes[asset.nodes[body_node].mesh_index.unwrap()].primitives[0].indices,
+                body.len(),
+            );
+            let mut sp = head.clone();
+            sp.extend_from_slice(&body);
+            let hc = head.len() as u32;
+            let mut st = head_tris;
+            st.extend(body_tris.iter().map(|[a, b, c]| [a + hc, b + hc, c + hc]));
+            let surface = GarmentContactSurface::try_new(&sp, &st).unwrap();
+            let strands = groom.strands_at_pose(&head, 100).unwrap();
+            let mut root_max = 0.0_f64;
+            let mut points = 0_usize;
+            let mut behind = 0_usize;
+            let mut deep = 0_usize;
+            let mut worst = f64::INFINITY;
+            for strand in &strands {
+                root_max = root_max.max(surface.closest_point(strand.root_pos).unwrap().distance_m * 1000.0);
+                for p in &strand.control_points {
+                    let (s, _) = signed_side_mm(&surface, *p);
+                    points += 1;
+                    if s < 0.0 { behind += 1; }
+                    if s < -0.5 { deep += 1; }
+                    worst = worst.min(s);
+                }
+            }
+            // apply same fit: roots to nearest surface; points below margin pushed out
+            let margin_mm = 0.25_f64;
+            let mut pushed = 0_usize;
+            let mut max_push = 0.0_f64;
+            let mut worst_after = f64::INFINITY;
+            let mut deep_after = 0_usize;
+            let mut root_after = 0.0_f64;
+            for strand in &strands {
+                root_after = root_after.max(surface.closest_point(surface.closest_point(strand.root_pos).unwrap().point).unwrap().distance_m * 1000.0);
+                for p in &strand.control_points {
+                    let (s_mm, normal) = signed_side_mm(&surface, *p);
+                    let corrected = if s_mm < margin_mm {
+                        let push_mm = margin_mm - s_mm;
+                        pushed += 1;
+                        max_push = max_push.max(push_mm);
+                        *p + normal * (push_mm as f32 / 1000.0)
+                    } else { *p };
+                    let (sa, _) = signed_side_mm(&surface, corrected);
+                    worst_after = worst_after.min(sa);
+                    if sa < -0.5 { deep_after += 1; }
+                }
+            }
+            // cloth: use skinned cloth vertices through their mesh skin (top/shorts nodes on body skin)
+            let mut cloth_total = 0_usize;
+            let mut cloth_deep = 0_usize;
+            let mut cloth_worst = f64::INFINITY;
+            let mut cloth_deep_after = 0_usize;
+            let mut cloth_worst_after = f64::INFINITY;
+            for mesh_index in [2usize, 3] {
+                let node = asset.nodes.iter().position(|n| n.mesh_index == Some(mesh_index)).unwrap();
+                let positions = skinned_positions(&asset, node, 0, &worlds);
+                for p in &positions {
+                    let (s, normal) = signed_side_mm(&surface, *p);
+                    cloth_total += 1;
+                    if s < -0.5 { cloth_deep += 1; }
+                    cloth_worst = cloth_worst.min(s);
+                    let corrected = if s < margin_mm { *p + normal * ((margin_mm - s) as f32 / 1000.0) } else { *p };
+                    let (sa, _) = signed_side_mm(&surface, corrected);
+                    if sa < -0.5 { cloth_deep_after += 1; }
+                    cloth_worst_after = cloth_worst_after.min(sa);
+                }
+            }
+            eprintln!(
+                "G5_4_POSED {} points={} behind={} deep0p5={} worst_mm={:.4} root_max_mm={:.4} cloth_total={} cloth_deep0p5={} cloth_worst_mm={:.4} | after pushed={} max_push_mm={:.4} worst={:.4} deep={} root={:.4} cloth_deep={} cloth_worst={:.4}",
+                name, points, behind, deep, worst, root_max, cloth_total, cloth_deep, cloth_worst,
+                pushed, max_push, worst_after, deep_after, root_after, cloth_deep_after, cloth_worst_after
+            );
+        }
+        let _ = (rest_world, cl);
     }
 
 }
