@@ -58,7 +58,8 @@ else
 fi
 
 cargo build --release -p foreplay-snow --features app --bin snowfield || echo "snow build failed" >> "$OUT/summary.txt"
-step snow "$TGT/release/snowfield" --bench
+step snow-cold "$TGT/release/snowfield" --bench --temp -3
+step snow-thaw "$TGT/release/snowfield" --bench --temp 4 --weather 4,60
 
 # Tessera 1M on Metal: the cluster DAG and coverage must now match Linux exactly
 # (docs/design/tessera-second-backend-linux-vulkan-v1, deterministic sin/cos mesh).
