@@ -64,6 +64,19 @@ pub struct Rig {
     floor: f32,
 }
 
+/// The car at one moment, small enough to keep hundreds of.
+#[derive(Clone, Debug, Default)]
+pub struct Moment {
+    pub time: f64,
+    points: Vec<Vec3>,
+    state: Vec<(bool, f32)>,
+    /// For each part that rides a solid lump: from, to, turn.
+    lumps: Vec<(Vec3, Vec3, Quat)>,
+    pub crumbs: Vec<Crumb>,
+    /// Where each wall stands.
+    pub walls: Vec<Vec3>,
+}
+
 /// A crumb of toughened glass, a cube a few millimetres wide.
 #[derive(Clone, Copy, Debug)]
 pub struct Crumb {
@@ -120,7 +133,6 @@ impl Rig {
         let mut ways: Vec<Option<Way>> = vec![None; items.len()];
         let index: HashMap<&str, usize> = items.iter().enumerate().map(|(i, p)| (p.name.as_str(), i)).collect();
         // sheets, each thinned to the solver's size
-        let clock = std::time::Instant::now();
         let coarse: Vec<Option<Coarse>> = items
             .par_iter()
             .with_max_len(1)
@@ -151,21 +163,6 @@ impl Rig {
                 }
             })
             .collect();
-        eprintln!("thinned {:?}", clock.elapsed());
-        if std::env::var("QUALITY").is_ok() {
-            for (p, c) in items.iter().zip(&coarse) {
-                let Some(c) = c else { continue };
-                let mut h: Vec<f32> = c.sheets.tris.iter().map(|t| {
-                    let c = t.map(|i| c.sheets.points[i as usize]);
-                    let l = c[0].distance(c[1]).max(c[1].distance(c[2])).max(c[2].distance(c[0]));
-                    (c[1] - c[0]).cross(c[2] - c[0]).length() / l * 1e3
-                }).collect();
-                h.sort_unstable_by(f32::total_cmp);
-                let mut e: HashMap<(u32, u32), u32> = HashMap::new();
-                for t in &c.sheets.tris { for k in 0..3 { let (a, b) = (t[k], t[(k + 1) % 3]); *e.entry((a.min(b), a.max(b))).or_default() += 1; } }
-                println!("Q {:26} {:5} tris, height mm least {:.2} tenth {:.1} middle {:.1}; edges with 3+ {}", p.name, h.len(), h[0], h[h.len() / 10], h[h.len() / 2], e.values().filter(|n| **n > 2).count());
-            }
-        }
         let mut lumps: HashMap<&String, u32> = HashMap::new();
         let mut first: Vec<(u32, u32)> = vec![(0, 0); items.len()];
         for (i, (p, c)) in items.iter().zip(coarse).enumerate() {
@@ -294,7 +291,6 @@ impl Rig {
             let (Fix::Seam { a, b, .. } | Fix::Pin { a, b, .. }) = f;
             std::iter::repeat_n((find(a) as u32, find(b) as u32), m.as_ref().map_or(0, Vec::len))
         }).collect();
-        eprintln!("joined {:?}", clock.elapsed());
         s.ties = made.into_iter().flatten().flatten().collect();
         s.velocity = vec![speed; s.points.len()];
         let ways = ways.into_iter().map(|w| w.unwrap_or(Way::Lump(u32::MAX))).collect();
@@ -360,7 +356,10 @@ impl Rig {
         }
     }
 
-    /// The crumbs as little cubes.
+}
+
+impl Moment {
+    /// The crumbs of glass as little cubes.
     #[must_use]
     pub fn crumb_mesh(&self) -> Mesh {
         let mut m = Mesh::default();
@@ -377,7 +376,9 @@ impl Rig {
         }
         m
     }
+}
 
+impl Rig {
     /// Fastest node of every sheet part, against the car as a whole; and how many have run away.
     #[must_use]
     pub fn speeds(&self) -> Vec<(f32, &str, u32)> {
@@ -398,13 +399,29 @@ impl Rig {
     /// Every part, finely drawn, where the crash has left it.
     #[must_use]
     pub fn pose(&self) -> Vec<Posed> {
-        let now = self.crash.points();
-        let state: Vec<(bool, f32)> = self.crash.state().collect();
+        self.pose_at(&self.moment())
+    }
+
+    /// Everything needed to draw this moment later on.
+    #[must_use]
+    pub fn moment(&self) -> Moment {
+        let lumps = self.ways.iter().map(|w| match w {
+            Way::Lump(k) => self.crash.lump(*k).unwrap_or_default(),
+            _ => Default::default(),
+        }).collect();
+        Moment { time: self.crash.time, points: self.crash.points(), state: self.crash.state().collect(), lumps, crumbs: self.crumbs.clone(), walls: self.crash.walls.iter().map(|w| w.at).collect() }
+    }
+
+    /// [`pose`](Self::pose) at a moment kept from before.
+    #[must_use]
+    pub fn pose_at(&self, m: &Moment) -> Vec<Posed> {
+        let (now, state) = (&m.points, &m.state);
         self.items
             .par_iter()
             .zip(&self.ways)
+            .zip(&m.lumps)
             .with_max_len(1)
-            .map(|(p, w)| {
+            .map(|((p, w), lump)| {
                 let sheet = |coarse: &Coarse, points: &std::ops::Range<usize>, first: u32, fine: &[Vec3]| {
                     let points = coarse.carry(fine, &now[points.clone()]);
                     let of = |i: u32| {
@@ -426,8 +443,8 @@ impl Rig {
                         let c = Coarse { sheets: coarse.sheets.clone(), seats: seats.clone(), near: vec![] };
                         Posed { points: c.carry(&p.mesh.points, &now[points.clone()]), tris: p.mesh.tris.clone(), worn: vec![] }
                     }
-                    Way::Lump(k) => {
-                        let (from, to, q) = self.crash.lump(*k).unwrap_or_default();
+                    Way::Lump(_) => {
+                        let (from, to, q) = *lump;
                         Posed { points: p.mesh.points.iter().map(|p| to + q * (*p - from)).collect(), tris: p.mesh.tris.clone(), worn: vec![] }
                     }
                 }

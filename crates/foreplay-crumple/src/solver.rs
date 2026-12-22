@@ -454,6 +454,33 @@ impl Crash {
         self.x.iter().map(|p| p.as_vec3()).collect()
     }
 
+    /// Send the whole car off at `v`, turning at `spin` (radians per second) about its middle.
+    pub fn throw(&mut self, v: Vec3, spin: Vec3) {
+        let mut mid = DVec3::ZERO;
+        for i in 0..self.m.len() {
+            if self.lump_of[i] == u32::MAX && self.used[i] {
+                mid += self.x[i] * f64::from(self.m[i]);
+            }
+        }
+        for l in &self.lumps {
+            mid += l.at * l.mass;
+        }
+        mid /= self.mass();
+        for (x, u) in self.x.iter().zip(&mut self.v) {
+            *u = v + spin.cross((*x - mid).as_vec3());
+        }
+        for l in &mut self.lumps {
+            l.v = v.as_dvec3() + spin.as_dvec3().cross(l.at - mid);
+            l.spin = spin.as_dvec3();
+        }
+    }
+
+    /// Put up another wall, still or moving.
+    pub fn add_wall(&mut self, w: Wall) {
+        self.walls.push(w);
+        self.wall_force.push(0.0);
+    }
+
     /// The three nodes of a triangle.
     #[must_use]
     pub fn corners(&self, tri: u32) -> [u32; 3] {

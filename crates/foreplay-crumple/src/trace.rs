@@ -138,7 +138,7 @@ impl Bvh {
             let mut bin = [(Vec3::MAX, Vec3::MIN, 0u32); BINS];
             for &i in id.iter() {
                 let b = &boxes[i as usize];
-                let s = &mut bin[((b.2[ax] - cl[ax]) * k) as usize];
+                let s = &mut bin[(((b.2[ax] - cl[ax]) * k) as usize).min(BINS - 1)];
                 *s = (s.0.min(b.0), s.1.max(b.1), s.2 + 1);
             }
             let mut right = [0.0; BINS];
@@ -416,6 +416,15 @@ pub struct Camera {
     pub lens: f32,
 }
 
+impl Camera {
+    /// Ahead, right, up, and the half height of the view one metre away.
+    fn axes(&self) -> (Vec3, Vec3, Vec3, f32) {
+        let f = (self.look_at - self.eye).normalize();
+        let right = f.cross(Vec3::Y).normalize();
+        (f, right, right.cross(f), (self.fov.to_radians() * 0.5).tan())
+    }
+}
+
 /// Everything a picture needs.
 #[derive(Debug)]
 pub struct Studio<'a> {
@@ -635,18 +644,89 @@ impl Studio<'_> {
     }
 
     /// Take the picture: linear colour, `w` x `h`, row by row from the top.
+    /// [`shoot`](Self::shoot) with few samples, then cleaned: what is grain and what is picture is
+    /// told apart by shooting twice and by the shapes in view.
+    #[must_use]
+    pub fn shoot_clean(&self, cam: &Camera, w: usize, h: usize, samples: u32) -> Vec<Vec3> {
+        let half = (samples / 2).max(1);
+        let a = self.shoot_seeded(cam, w, h, half, 0x51);
+        let b = self.shoot_seeded(cam, w, h, half, 0xa3);
+        let (f, right, up, k) = cam.axes();
+        let view: Vec<(Vec3, Vec3, f32)> = (0..w * h).into_par_iter().map(|i| {
+            let (x, y) = ((i % w) as f32 + 0.5, (i / w) as f32 + 0.5);
+            let d = (f + right * ((2.0 * x / w as f32 - 1.0) * k * w as f32 / h as f32) + up * ((1.0 - 2.0 * y / h as f32) * k)).normalize();
+            self.meet(cam.eye, d).map_or((Vec3::ZERO, Vec3::ZERO, 1e4), |s| (s.n, s.look.base, s.p.distance(cam.eye)))
+        }).collect();
+        // work on a scale where grain is even: bright pixels are grainier
+        let flat = |c: Vec3| c / (Vec3::ONE + c);
+        let mut px: Vec<Vec3> = a.iter().zip(&b).map(|(a, b)| flat((*a + *b) * 0.5)).collect();
+        let raw: Vec<f32> = a.iter().zip(&b).map(|(a, b)| (flat(*a) - flat(*b)).length_squared() * 0.25).collect();
+        let near = |i: usize, dx: i32, dy: i32| {
+            let (x, y) = ((i % w) as i32 + dx, (i / w) as i32 + dy);
+            (x >= 0 && y >= 0 && x < w as i32 && y < h as i32).then(|| y as usize * w + x as usize)
+        };
+        let mut grain: Vec<f32> = (0..w * h).into_par_iter().map(|i| {
+            let (mut s, mut n) = (0.0, 0.0);
+            for y in -3..=3 {
+                for x in -3..=3 {
+                    if let Some(j) = near(i, x, y) {
+                        s += raw[j];
+                        n += 1.0;
+                    }
+                }
+            }
+            s / n
+        }).collect();
+        // lone sparks: no pixel may stand out from all of its neighbours
+        px = (0..w * h).into_par_iter().map(|i| {
+            let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+            for y in -1..=1 {
+                for x in -1..=1 {
+                    if let Some(j) = near(i, x, y).filter(|j| *j != i) {
+                        (lo, hi) = (lo.min(px[j]), hi.max(px[j]));
+                    }
+                }
+            }
+            px[i].clamp(lo, hi)
+        }).collect();
+        for pass in 0..4 {
+            let step = 1 << pass;
+            let next: Vec<(Vec3, f32)> = (0..w * h).into_par_iter().map(|i| {
+                let (n, base, far) = view[i];
+                let (mut sum, mut all, mut g) = (px[i] * 0.140_625, 0.140_625f32, grain[i] * 0.140_625 * 0.140_625);
+                for y in -2i32..=2 {
+                    for x in -2i32..=2 {
+                        let Some(j) = near(i, x * step, y * step).filter(|j| *j != i) else { continue };
+                        let kernel = [0.375, 0.25, 0.0625];
+                        let (nj, bj, fj) = view[j];
+                        let same = n.dot(nj).max(0.0).powi(48) * (-(base - bj).length_squared() * 60.0).exp() * (-((far - fj) / (0.02 * far * step as f32)).abs()).exp();
+                        let same = if far > 9e3 && fj > 9e3 { 1.0 } else { same };
+                        let k = kernel[x.unsigned_abs() as usize] * kernel[y.unsigned_abs() as usize] * same * (-(px[i] - px[j]).length_squared() / (5.0 * grain[i] + 1e-6)).exp();
+                        sum += px[j] * k;
+                        g += grain[j] * k * k;
+                        all += k;
+                    }
+                }
+                (sum / all, g / (all * all))
+            }).collect();
+            (px, grain) = next.into_iter().unzip();
+        }
+        px.into_iter().map(|c| c / (Vec3::ONE - c).max(Vec3::splat(0.02))).collect()
+    }
+
     #[must_use]
     pub fn shoot(&self, cam: &Camera, w: usize, h: usize, samples: u32) -> Vec<Vec3> {
-        let f = (cam.look_at - cam.eye).normalize();
-        let right = f.cross(Vec3::Y).normalize();
-        let up = right.cross(f);
-        let k = (cam.fov.to_radians() * 0.5).tan();
+        self.shoot_seeded(cam, w, h, samples, 0x51)
+    }
+
+    fn shoot_seeded(&self, cam: &Camera, w: usize, h: usize, samples: u32, seed: u64) -> Vec<Vec3> {
+        let (f, right, up, k) = cam.axes();
         let focus = (cam.look_at - cam.eye).length();
         (0..w * h)
             .into_par_iter()
             .map(|i| {
                 let (x, y) = (i % w, i / w);
-                let mut r = Rng((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x51);
+                let mut r = Rng((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ seed);
                 r.f();
                 let mut sum = Vec3::ZERO;
                 for _ in 0..samples {

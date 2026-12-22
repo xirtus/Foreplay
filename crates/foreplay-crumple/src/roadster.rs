@@ -5,57 +5,17 @@
 //! The skin is one lofted shape. Its lines are read off as a small table of stations; every
 //! panel is then cut from that skin, so neighbours always agree.
 
-use crate::rig::{Fix, Item, Role};
+use crate::kit::{Car, Finish, Piece, Shop, Trim, Tyre, at, blob, boxed, bullet, coil, ellipse, laminated, metal, resample, ring_for, rod, toughened, turned};
+use crate::rig::{Fix, Role};
 use crate::shape::{Curve, Mesh, ease, path, polygon};
-use crate::vehicle::{Matter, MatterKind};
 use bevy_math::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
-/// What a part is finished in; the renderer and the crash solver both read it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Finish {
-    Paint,
-    /// Painted, but out of sight and plain.
-    Under,
-    Chrome,
-    Steel,
-    Iron,
-    Alloy,
-    Tube,
-    Glass,
-    LampGlass,
-    Mirror,
-    Red,
-    Amber,
-    Tyre,
-    Rubber,
-    Leather,
-    Carpet,
-    Wood,
-    Cloth,
-    Black,
-    Dial,
-}
-
-/// One part, in place on the car.
-#[derive(Clone, Debug)]
-pub struct Piece {
-    pub name: String,
-    pub mesh: Mesh,
-    pub finish: Finish,
-    /// Sheet thickness in metres; 0 for solid parts.
-    pub sheet: f32,
-    /// Kilograms.
-    pub mass: f32,
-    /// When it goes on: 0 is first.
-    pub stage: u8,
-}
-
-/// `u` behind the front axle, `y` left of the middle, `h` above the road.
-#[must_use]
-pub fn at(u: f32, y: f32, h: f32) -> Vec3 {
-    Vec3::new(y, h, -u)
-}
+pub const CAR: Car = Car {
+    name: "sateen",
+    trim: Trim { paint: [0.30, 0.38, 0.45], metal: 0.85, seats: [0.32, 0.17, 0.08], carpet: [0.12, 0.06, 0.035] },
+    make,
+};
 
 pub const WHEELBASE: f32 = 2.438;
 pub const TRACK: f32 = 1.270;
@@ -270,7 +230,7 @@ const GAP: f32 = 0.0028;
 /// Everything outside: the panels, cut from the skin and folded at their edges.
 fn panels(out: &mut Vec<Piece>) {
     let skin = Skin::default().half(0.0085);
-    let mut put = |name: &str, mesh: Mesh, mass: f32, stage: u8| out.push(Piece { name: name.into(), mesh, finish: Finish::Paint, sheet: 0.0009, mass, stage });
+    let mut put = |name: &str, mesh: Mesh, mass: f32, stage: u8| out.push(Piece { name: name.into(), mesh, finish: Finish::Paint, sheet: 0.0009, mass, stage, role: Role::Rides(String::new()), cage: None });
     let hem = |m: Mesh, r: f32, d: f32| m.hem(r, d, |p| p.x.abs() > 1e-4);
     // the whole nose is one lid, back to the scuttle and down to its sill line
     let nose = |p: Vec3| {
@@ -314,108 +274,8 @@ fn panels(out: &mut Vec<Piece>) {
     put("boot lid", skin.keep(|p| boot(p) + 2.0 * GAP).hem(0.0025, 0.012, |p| p.x.abs() > 1e-4).both(), 10.0, 6);
     let glass = skin.keep(|p| lamp(p) + 0.004);
     for (n, m) in [("left", glass.clone()), ("right", glass.mirrored())] {
-        out.push(Piece { name: format!("lamp cover {n}"), mesh: m, finish: Finish::LampGlass, sheet: 0.004, mass: 1.0, stage: 8 });
+        out.push(Piece { name: format!("lamp cover {n}"), mesh: m, finish: Finish::LampGlass, sheet: 0.004, mass: 1.0, stage: 8, role: Role::Rides(String::new()), cage: None });
     }
-}
-
-struct Shop<'a>(&'a mut Vec<Piece>);
-
-impl Shop<'_> {
-    fn put(&mut self, name: &str, mesh: Mesh, finish: Finish, sheet: f32, mass: f32, stage: u8) {
-        self.0.push(Piece { name: name.into(), mesh, finish, sheet, mass, stage });
-    }
-    /// One for each side; `mass` is for one.
-    fn pair(&mut self, name: &str, mesh: Mesh, finish: Finish, sheet: f32, mass: f32, stage: u8) {
-        let other = mesh.mirrored();
-        self.put(&format!("{name} left"), mesh, finish, sheet, mass, stage);
-        self.put(&format!("{name} right"), other, finish, sheet, mass, stage);
-    }
-}
-
-fn ellipse(a: f32, b: f32, n: usize) -> Vec<Vec2> {
-    (0..n).map(|i| Vec2::from_angle(i as f32 / n as f32 * TAU) * Vec2::new(a, b)).collect()
-}
-
-/// Ends of a rod drawn in to a point.
-fn bullet(t: f32) -> f32 {
-    let e = (1.0 - (2.0 * t - 1.0).abs()) * 6.0;
-    if e >= 1.0 { 1.0 } else { (1.0 - (1.0 - e).powi(2)).max(0.0004).sqrt() }
-}
-
-fn blob(half: Vec3) -> Mesh {
-    Mesh::grid(20, 32, |a, b| {
-        let (s, c) = (a * PI).sin_cos();
-        let (p, q) = (b * TAU).sin_cos();
-        Vec3::new(s * p, c, s * q) * half
-    })
-}
-
-/// A turned part standing on `from`, its axis along `dir`; the profile runs (along, radius).
-fn turned(from: Vec3, dir: Vec3, profile: &[[f32; 2]], n: usize) -> Mesh {
-    let p: Vec<Vec2> = profile.iter().map(|p| Vec2::from(*p)).collect();
-    Mesh::lathe(&p, n).turned(Quat::from_rotation_arc(Vec3::X, dir.normalize())).moved(from)
-}
-
-fn rod(a: Vec3, b: Vec3, r: f32) -> Mesh {
-    Mesh::tube(&[a, b], r, 14)
-}
-
-fn boxed(mid: Vec3, half: [f32; 3], r: f32) -> Mesh {
-    Mesh::block(Vec3::from(half), r).moved(mid)
-}
-
-/// Helical spring from `a` to `b`.
-fn coil(a: Vec3, b: Vec3, r: f32, wire: f32, turns: f32) -> Mesh {
-    let d = (b - a).normalize();
-    let x = d.any_orthonormal_vector();
-    let y = d.cross(x);
-    let n = (turns * 20.0) as usize;
-    let line: Vec<Vec3> = (0..=n).map(|i| {
-        let t = i as f32 / n as f32;
-        let (s, c) = (t * turns * TAU).sin_cos();
-        a.lerp(b, t) + (x * c + y * s) * r
-    }).collect();
-    let ring = ellipse(wire, wire, 8);
-    Mesh::sweep(&line, &ring, true, false, |_| d, |_| 1.0)
-}
-
-/// Tyre with a ribbed cross-ply tread, standing on the road. The hub is at the origin, outside is +x.
-fn tyre() -> Mesh {
-    // outline from the inner bead round the tread to the outer bead: x, radius
-    let half = [[0.058, 0.190], [0.066, 0.196], [0.071, 0.206], [0.079, 0.232], [0.0835, 0.258], [0.082, 0.284], [0.075, 0.305], [0.066, 0.3165], [0.060, 0.3205], [0.052, 0.3245], [0.036, 0.3288], [0.018, 0.3312], [0.0, 0.332]];
-    let mut k: Vec<[f32; 2]> = half.iter().map(|p| [-p[0], p[1]]).collect();
-    k.extend(half.iter().rev().skip(1).copied());
-    let c = Curve::new(&k);
-    let (nu, nv) = (230, 900);
-    Mesh::grid(nu, nv, |a, b| {
-        let [x, mut r] = c.at(c.len() * a);
-        let th = b * TAU;
-        // tread: five zigzag ribs, small cuts across them, plain wall below the shoulder
-        if r > 0.300 {
-            let zig = ((b * 96.0).fract() - 0.5).abs() * 4.0 - 1.0;
-            let mut cut: f32 = 0.0;
-            for g in [-0.040, -0.0135, 0.0135, 0.040f32] {
-                cut = cut.max(1.0 - ease(0.0014, 0.0026, (x - g - zig * 0.0030).abs()));
-            }
-            let sipe = ((b * 192.0 + 0.25 * (x * 200.0).sin()).fract() - 0.5).abs() * TAU * 0.332 / 192.0;
-            cut = cut.max(0.75 * (1.0 - ease(0.0004, 0.0012, sipe)) * ease(0.002, 0.004, ((x / 0.027 + 0.5).rem_euclid(1.0) - 0.5).abs() * 0.027));
-            // open shoulder blocks
-            let block = ((b * 96.0).fract() - 0.5).abs() * TAU * 0.332 / 96.0;
-            cut = cut.max((1.0 - ease(0.0016, 0.0032, block)) * ease(0.050, 0.056, x.abs()) * ease(0.300, 0.306, r));
-            r -= cut * 0.0075;
-        }
-        let wall = [0.236f32, 0.279].iter().map(|g| 1.0 - ease(0.0006, 0.002, (r - g).abs())).fold(0.0, f32::max) * 0.0011;
-        let x = x + x.signum() * wall;
-        let (s, co) = th.sin_cos();
-        let mut p = Vec3::new(x, r * co, r * s);
-        // weight on the road: flat foot, and the wall above it swells
-        let foot = -HUB;
-        if p.y < foot + 0.05 {
-            p.x += p.x.signum() * 0.006 * ease(foot + 0.05, foot, p.y) * ease(0.0, 0.06, p.x.abs());
-        }
-        p.y = p.y.max(foot);
-        p
-    })
 }
 
 /// Wire wheel, hub at the origin, outside +x: rim and shell, spokes and their nipples, and the spinner.
@@ -459,7 +319,7 @@ fn wire_wheel() -> (Mesh, Mesh, Mesh) {
 }
 
 fn wheels(s: &mut Shop<'_>) {
-    let tyre = tyre();
+    let tyre = Tyre { r: TYRE, wide: 0.167, bead: 0.190, hub: HUB }.mesh();
     let (rim, wires, cap) = wire_wheel();
     let disc = turned(Vec3::new(-0.075, 0.0, 0.0), Vec3::X, &[[0.0, 0.05], [0.0, 0.139], [0.0127, 0.139], [0.0127, 0.06], [0.05, 0.055], [0.05, 0.0]], 72);
     for (axle, u, stage) in [("front", 0.0, 9), ("rear", WHEELBASE, 9)] {
@@ -598,25 +458,6 @@ fn trim(s: &mut Shop<'_>, skin: &Skin, cover: &Mesh) {
     let d = skin.flank(1.80, 0.700);
     let h = path(&[d + Vec3::new(0.002, 0.0, 0.055), d + Vec3::new(0.022, 0.0, 0.040), d + Vec3::new(0.026, 0.001, 0.0), d + Vec3::new(0.022, 0.0, -0.045), d + Vec3::new(0.004, 0.0, -0.062)], 0.004);
     s.pair("door handle", Mesh::sweep(&h, &ellipse(0.0055, 0.0095, 16), true, false, |_| Vec3::Y, |t| 0.85 + 0.3 * (t * PI).sin()).with(&turned(d + Vec3::new(0.0, 0.0, 0.062), Vec3::X, &[[0.0, 0.014], [0.008, 0.013], [0.011, 0.0]], 24)), Finish::Chrome, 0.0, 0.4, 6);
-}
-
-fn resample(ring: &[Vec3], n: usize) -> Vec<Vec3> {
-    let mut run = vec![0.0f32];
-    for i in 0..ring.len() {
-        run.push(run[i] + ring[i].distance(ring[(i + 1) % ring.len()]));
-    }
-    let all = run[ring.len()];
-    let pts: Vec<Vec3> = (0..n).map(|k| {
-        let t = all * k as f32 / n as f32;
-        let i = run.partition_point(|r| *r <= t).clamp(1, ring.len()) - 1;
-        ring[i].lerp(ring[(i + 1) % ring.len()], (t - run[i]) / (run[i + 1] - run[i]).max(1e-9))
-    }).collect();
-    // the cut leaves a fine zigzag; three rounds take it out
-    let mut p = pts;
-    for _ in 0..3 {
-        p = (0..n).map(|i| p[i] * 0.5 + (p[(i + 1) % n] + p[(i + n - 1) % n]) * 0.25).collect();
-    }
-    p
 }
 
 /// Windscreen, seats, dash and all that is seen inside.
@@ -878,8 +719,7 @@ fn works(s: &mut Shop<'_>, skin: &Skin) {
 }
 
 /// All the parts of the car.
-#[must_use]
-pub fn build() -> Vec<Piece> {
+fn build() -> Vec<Piece> {
     let mut out = vec![];
     let skin = Skin::default();
     panels(&mut out);
@@ -893,31 +733,19 @@ pub fn build() -> Vec<Piece> {
         if p.sheet > 0.0 {
             p.mesh = std::mem::take(&mut p.mesh).refine(0.03);
         }
+        (p.role, p.cage) = (role(p), cage(p));
+        if p.name == "radiator" {
+            p.sheet = 0.0012;
+        }
     }
     debug_assert!(out.iter().all(|p| p.mesh.points.iter().all(|p| p.is_finite())));
     out
-}
-
-fn metal(low: f32, high: f32, tears: f32) -> Matter {
-    // mild sheet: hardens as it is worked, and answers harder the faster it is struck
-    Matter {
-        kind: MatterKind::Metal,
-        density: 7850.0,
-        young: 2.05e11,
-        poisson: 0.3,
-        yield_curve: vec![[0.0, low], [0.05, low + 0.45 * (high - low)], [0.15, low + 0.75 * (high - low)], [0.4, high], [1.5, high * 1.15]],
-        fail_strain: tears,
-        rate_c: 802.0,
-        rate_p: 3.585,
-        ..Matter::default()
-    }
 }
 
 fn role(p: &Piece) -> Role {
     let n = p.name.as_str();
     let side = if n.ends_with("right") { "right" } else { "left" };
     let has = |l: &[&str]| l.iter().any(|s| n.contains(s));
-    let glass = |strength: f32| Role::Sheet(Matter { kind: MatterKind::Glass, density: 2500.0, young: 7.0e10, poisson: 0.23, yield_curve: vec![[0.0, strength]], ..Matter::default() });
     if has(&["front tyre", "front wheel rim", "front wheel spokes", "front spinner", "front brake", "front caliper", "wishbone", "upright", "front damper"]) {
         return Role::Lump(if side == "left" { "front left corner" } else { "front right corner" }.into(), has(&["tyre", "wishbone"]));
     }
@@ -972,11 +800,10 @@ fn role(p: &Piece) -> Role {
         return pair("engine frame");
     }
     if n == "windscreen" {
-        // laminated: once it cracks it stays on its film, limp and bent
-        return Role::Sheet(Matter { kind: MatterKind::Metal, density: 2500.0, young: 7.0e10, poisson: 0.23, yield_curve: vec![[0.0, 5.5e7], [0.0015, 6.0e6], [0.4, 1.4e7]], fail_strain: 0.45, ..Matter::default() });
+        return Role::Sheet(laminated());
     }
     if n.starts_with("lamp cover") {
-        return glass(7.0e7);
+        return Role::Sheet(toughened());
     }
     if has(&["engine frame", "picture frame", "bonnet frame"]) {
         return Role::Sheet(metal(5.2e8, 7.0e8, 0.30));
@@ -1002,25 +829,13 @@ fn cage(p: &Piece) -> Option<Mesh> {
             at(3.430 - deep, 0.405 * c * r * k, 0.47 + 0.085 * s * r * k)
         }).weld(1e-4));
     }
-    if p.name.contains("tyre") {
-        let (lo, hi) = p.mesh.points.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
-        let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
-        let fat = 0.062;
-        return Some(Mesh::grid(36, 12, |a, b| {
-            let (a, b) = (std::f32::consts::TAU * a, std::f32::consts::TAU * b);
-            // rounder than a circle would be: the tread is nearly flat
-            let r = half.y - fat + fat * b.cos().signum() * b.cos().abs().powf(0.7);
-            mid + Vec3::new(half.x * b.sin(), r * a.cos(), r * a.sin())
-        }).weld(1e-4));
-    }
-    None
+    p.name.contains("tyre").then(|| ring_for(&p.mesh))
 }
 
-/// The car ready to be crashed: every part with its part to play, and everything that holds it
-/// together.
+/// Every part, and everything that holds them together.
 #[must_use]
-pub fn ready() -> (Vec<Item>, Vec<Fix>) {
-    let items: Vec<Item> = build().into_iter().map(|p| Item { cage: cage(&p), role: role(&p), sheet: if p.name == "radiator" { 0.0012 } else { p.sheet }, name: p.name, mesh: p.mesh, mass: p.mass }).collect();
+pub fn make() -> (Vec<Piece>, Vec<Fix>) {
+    let items = build();
     let mut f = vec![];
     let mut seam = |a: &str, b: &str, reach: f32, pitch: f32, kn: f32| f.push(Fix::Seam { a: a.into(), b: b.into(), reach, pitch, strength: kn * 1e3 });
     seam("intake duct", "bonnet", 0.02, 0.05, 5.0);

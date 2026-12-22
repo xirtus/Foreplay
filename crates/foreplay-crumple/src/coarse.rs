@@ -95,6 +95,8 @@ impl Patch {
                 seen.entry((a.min(b), a.max(b))).or_insert((0, k as u32)).0 += 1;
             }
         }
+        let mut seen: Vec<_> = seen.into_iter().collect();
+        seen.sort_unstable();
         for ((a, b), (c, k)) in seen {
             if c != 2 {
                 // hold borders and seams in place with an upright plane

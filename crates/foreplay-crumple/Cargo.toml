@@ -8,12 +8,12 @@ description = "Vehicles made of their real parts: sheet metal that folds, tears 
 
 [features]
 default = []
-# Path-traced pictures on the processor: the `crumple` program's `shot` command.
+# Path-traced pictures on the processor: the `crumple` program.
 render = ["dep:image"]
 
 [[bin]]
 name = "crumple"
-path = "src/bin/crumple.rs"
+path = "src/bin/crumple/main.rs"
 required-features = ["render"]
 
 [dependencies]
