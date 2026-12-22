@@ -30,9 +30,27 @@ captures, no SideFX code or assets.
 | Determinism | Fixed hasher, sorted candidate lists, Jacobi updates, quantised positions (`target/4096`): bit-identical repeat is a test. |
 | Receipt | `RemeshReport`: counts, quad fraction, mean edge, CV, fraction within `[0.5,1.5]×local target`, sampled Hausdorff both directions, feature edge counts, closed/manifold flags, min angle, unclaimed content. |
 
-Real-time angle: single-threaded release build remeshes an 82k-triangle irregular sphere to 59k
-triangles in **0.94 s**, quad-dominant (84 % quads) in **1.26 s** (4-core container; no SIMD or
-threads yet). Every result carries a measurable receipt instead of an opaque "looks right".
+Real-time angle (release, 4-core container, no GPU; wave 1 → wave 2 "realtime"):
+
+| Case (82k-tri irregular sphere) | Wave 1 | Now |
+|---|---|---|
+| Full remesh → 59k triangles | 0.94 s | **0.60 s** |
+| Full remesh, quad-dominant (84 % quads) | 1.24 s | **0.73 s** |
+| `remesh_local` edit (patch 581 → 565 tris, 63 seam verts) | — (full 0.57 s) | **16 ms** (4 threads), 25 ms (1 thread) |
+
+Wave 2 removed algorithmic waste (fixed-stack BVH with per-node slab bounds and per-triangle
+plane pruning, hinted closest-point queries that keep the identical winner, speculative collapse
+projections, allocation-free flips, deduplicated Hausdorff samples) and parallelised the
+order-free passes with rayon (batched projection, Jacobi relax / orientation field, BVH build,
+edge sort, measure). Output is **bit-identical** to the wave-1 single-thread result and
+independent of the thread count (`remesh_is_thread_count_independent`). The greedy
+collapse/flip passes stay sequential, so the full-remesh target of < 300 ms is **not met**.
+
+`remesh_local(prev, input, region, spec)` re-meshes only the patch of the previous output
+within 2·lmax of an edit region: seam vertices are pinned and seam edges never split, the
+reference is cropped to the patch, and the result is stitched back. The receipt reports patch
+Hausdorff, within-tolerance fraction and global closed/manifold. Every result carries a
+measurable receipt instead of an opaque "looks right".
 
 ## Acceptance tests (all in `remesh.rs`)
 
@@ -46,9 +64,14 @@ threads yet). Every result carries a measurable receipt instead of an opaque "lo
 - `remesh_quad_dominant_sphere` (> 75 % quads), `remesh_quad_dominant_box_aligns_to_features`.
 - `remesh_symmetry_is_exact` — every vertex has a mirror partner on an asymmetric tessellation.
 - `remesh_geo_transfers_attributes_and_groups`, `remesh_sop_node_cooks_in_dag`.
-- `remesh_bench_50k` (ignored; release timing).
+- `remesh_is_thread_count_independent` — 1-thread pool == default pool, bit for bit.
+- `remesh_local_edit_stitches_seam_and_keeps_the_rest` — vertices outside the patch unchanged,
+  closed + manifold after stitching, patch Hausdorff < 1.5 × full-recook Hausdorff.
+- `remesh_bench_50k`, `remesh_local_bench` (ignored; release timing).
 
 ## Not done yet
 
 Pure-quad extraction from a position field / global parameterisation; guide curves; UV-seam
-"harden" mode; parallel passes and a GPU relax kernel; per-point size attributes.
+"harden" mode; per-point size attributes; a parallel (graph-coloured) collapse/flip to reach
+the < 300 ms full-remesh target; a GPU relax kernel; `remesh_local` for quad-dominant and
+symmetric specs (these fall back to a full remesh today).

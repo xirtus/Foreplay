@@ -18,10 +18,11 @@
 
 use crate::geo_detail::GeoDetail;
 use crate::remesh::{RemeshSpec, remesh_triangles};
-use crate::sparse_sdf::{BRICK_DIM, GpuSparseSdfTree};
+use crate::sparse_sdf::{GpuSparseSdfTree, SdfReader, sign_change_cells};
 use bevy_math::{Mat3, Vec3};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Conversion policy for [`convert_vdb_adaptive`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -84,8 +85,8 @@ const EDGES: [[usize; 2]; 12] = [
     [3, 7],
 ];
 
-fn gradient(tree: &GpuSparseSdfTree, p: Vec3) -> Vec3 {
-    let e = tree.voxel_size * 0.5;
+fn gradient(tree: &SdfReader, p: Vec3) -> Vec3 {
+    let e = tree.tree.voxel_size * 0.5;
     Vec3::new(
         tree.sample_trilinear(p + Vec3::X * e) - tree.sample_trilinear(p - Vec3::X * e),
         tree.sample_trilinear(p + Vec3::Y * e) - tree.sample_trilinear(p - Vec3::Y * e),
@@ -96,85 +97,73 @@ fn gradient(tree: &GpuSparseSdfTree, p: Vec3) -> Vec3 {
 /// Dual mesh (positions + CCW triangles, outward normals) of the `iso` level.
 pub fn dual_mesh(tree: &GpuSparseSdfTree, iso: f32, sharpen: bool) -> (Vec<Vec3>, Vec<[u32; 3]>) {
     let vs = tree.voxel_size;
-    let mut cells: BTreeSet<[i32; 3]> = BTreeSet::new();
-    let n = BRICK_DIM as i32;
-    for &bc in &tree.brick_coords {
-        for z in -1..n {
-            for y in -1..n {
-                for x in -1..n {
-                    cells.insert([bc[0] * n + x, bc[1] * n + y, bc[2] * n + z]);
+    let reader = SdfReader::new(tree);
+    let world = |v: [i32; 3]| tree.voxel_to_world(v);
+    // sign-changing cells in sorted order (parallel scan, same set and order as a serial one)
+    let cells = sign_change_cells(&reader, iso, None);
+    // vertex placement is independent per cell
+    let placed: Vec<Vec3> = cells
+        .par_iter()
+        .map(|(c, vals)| {
+            let c = *c;
+            let inside = vals.map(|v| v < 0.0);
+            let mut pts: Vec<Vec3> = Vec::with_capacity(6);
+            for &[a, b] in &EDGES {
+                if inside[a] != inside[b] {
+                    let t = (vals[a] / (vals[a] - vals[b])).clamp(0.0, 1.0);
+                    let pa = world([
+                        c[0] + CORNERS[a][0],
+                        c[1] + CORNERS[a][1],
+                        c[2] + CORNERS[a][2],
+                    ]);
+                    let pb = world([
+                        c[0] + CORNERS[b][0],
+                        c[1] + CORNERS[b][1],
+                        c[2] + CORNERS[b][2],
+                    ]);
+                    pts.push(pa.lerp(pb, t));
                 }
             }
-        }
-    }
-    let world = |v: [i32; 3]| tree.voxel_to_world(v);
+            let mass = pts.iter().copied().sum::<Vec3>() / pts.len() as f32;
+            let lo = world(c) - Vec3::splat(0.25 * vs);
+            let hi = world([c[0] + 1, c[1] + 1, c[2] + 1]) + Vec3::splat(0.25 * vs);
+            let p = if sharpen {
+                let mut a = Mat3::from_diagonal(Vec3::splat(0.02));
+                let mut rhs = Vec3::ZERO;
+                for &q in &pts {
+                    let nrm = gradient(&reader, q).normalize_or_zero();
+                    a += Mat3::from_cols(nrm * nrm.x, nrm * nrm.y, nrm * nrm.z);
+                    rhs += nrm * nrm.dot(q - mass);
+                }
+                let det = a.determinant();
+                let x = if det.abs() > 1e-9 {
+                    mass + a.inverse() * rhs
+                } else {
+                    mass
+                };
+                x.clamp(lo, hi)
+            } else {
+                let mut x = mass;
+                for _ in 0..3 {
+                    let f = reader.sample_trilinear(x) - iso;
+                    let g = gradient(&reader, x);
+                    let g2 = g.length_squared();
+                    if g2 < 1e-12 {
+                        break;
+                    }
+                    x -= (g * (f / g2)).clamp_length_max(0.5 * vs);
+                }
+                x.clamp(lo, hi)
+            };
+            p
+        })
+        .collect();
     let mut vert: BTreeMap<[i32; 3], u32> = BTreeMap::new();
     let mut signs: BTreeMap<[i32; 3], [bool; 8]> = BTreeMap::new();
-    let mut pos: Vec<Vec3> = Vec::new();
-    for c in cells {
-        let mut vals = [0.0f32; 8];
-        let mut inside = [false; 8];
-        let mut mask = 0u8;
-        for (i, o) in CORNERS.iter().enumerate() {
-            vals[i] = tree.sample_voxel([c[0] + o[0], c[1] + o[1], c[2] + o[2]]) - iso;
-            inside[i] = vals[i] < 0.0;
-            if inside[i] {
-                mask |= 1 << i;
-            }
-        }
-        if mask == 0 || mask == 255 {
-            continue;
-        }
-        let mut pts: Vec<Vec3> = Vec::with_capacity(6);
-        for &[a, b] in &EDGES {
-            if inside[a] != inside[b] {
-                let t = (vals[a] / (vals[a] - vals[b])).clamp(0.0, 1.0);
-                let pa = world([
-                    c[0] + CORNERS[a][0],
-                    c[1] + CORNERS[a][1],
-                    c[2] + CORNERS[a][2],
-                ]);
-                let pb = world([
-                    c[0] + CORNERS[b][0],
-                    c[1] + CORNERS[b][1],
-                    c[2] + CORNERS[b][2],
-                ]);
-                pts.push(pa.lerp(pb, t));
-            }
-        }
-        let mass = pts.iter().copied().sum::<Vec3>() / pts.len() as f32;
-        let lo = world(c) - Vec3::splat(0.25 * vs);
-        let hi = world([c[0] + 1, c[1] + 1, c[2] + 1]) + Vec3::splat(0.25 * vs);
-        let p = if sharpen {
-            let mut a = Mat3::from_diagonal(Vec3::splat(0.02));
-            let mut rhs = Vec3::ZERO;
-            for &q in &pts {
-                let nrm = gradient(tree, q).normalize_or_zero();
-                a += Mat3::from_cols(nrm * nrm.x, nrm * nrm.y, nrm * nrm.z);
-                rhs += nrm * nrm.dot(q - mass);
-            }
-            let det = a.determinant();
-            let x = if det.abs() > 1e-9 {
-                mass + a.inverse() * rhs
-            } else {
-                mass
-            };
-            x.clamp(lo, hi)
-        } else {
-            let mut x = mass;
-            for _ in 0..3 {
-                let f = tree.sample_trilinear(x) - iso;
-                let g = gradient(tree, x);
-                let g2 = g.length_squared();
-                if g2 < 1e-12 {
-                    break;
-                }
-                x -= (g * (f / g2)).clamp_length_max(0.5 * vs);
-            }
-            x.clamp(lo, hi)
-        };
-        vert.insert(c, pos.len() as u32);
-        signs.insert(c, inside);
+    let mut pos: Vec<Vec3> = Vec::with_capacity(cells.len());
+    for ((c, vals), p) in cells.iter().zip(placed) {
+        vert.insert(*c, pos.len() as u32);
+        signs.insert(*c, vals.map(|v| v < 0.0));
         pos.push(p);
     }
     let mut tris: Vec<[u32; 3]> = Vec::new();

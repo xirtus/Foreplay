@@ -29,6 +29,11 @@ Measured: 0.7 m sphere at 0.04 m voxels — dual mesh 11 424 triangles; adaptivi
 triangles, both within their declared bound against the analytic sphere. Sharpen recovers a box
 corner to < 0.35 voxel (plain dual vertices sit ~0.5 voxel inside).
 
+Wave 2 (realtime): the dual extraction uses the shared `SdfReader` and the parallel per-brick
+`sign_change_cells`, and places vertices in parallel. Output is bit-identical (hash-checked,
+smooth and sharpen). The 9k-vertex box-sphere test case (both modes) went from 0.28 s to 0.03 s,
+and `convert_vdb` Surface Nets on 17k points from 0.27 s to ~0.03 s (release, 4 cores).
+
 ## Acceptance tests (`vdb_mesh.rs`)
 
 `adaptive_sphere_fewer_triangles_within_bound`, `sharpen_recovers_box_edges`,
@@ -38,4 +43,5 @@ corner to < 0.35 voxel (plain dual vertices sit ~0.5 voxel inside).
 
 Reference-surface attribute transfer and seam groups for the adaptive path, internal-region
 adaptivity, mask fields, per-chunk seam-stable meshing for streamed bricks, sharper normals
-(one-sided gradients) for sub-0.2-voxel corners, WGSL.
+(one-sided gradients) for sub-0.2-voxel corners, WGSL, and an incremental (dirty-brick)
+re-extraction for the adaptive path.
