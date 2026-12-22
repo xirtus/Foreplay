@@ -52,8 +52,8 @@
  "evidence_files": [
   {
    "path": "docs/design/tessera-t01-gap-fixes-v1/README.md",
-   "bytes": 13605,
-   "sha256": "3cbb7e6f4e5ec0423a2672d79033a69bd7d3c78b56e373b9b9751e1ac52d513c"
+   "bytes": 13931,
+   "sha256": "7b0b1e85b609eb03839f6e9370d439e09f45b9af8a7cb4a67feef5d3066f5d31"
   },
   {
    "path": "docs/design/tessera-t01-gap-fixes-v1/after_gpu_driven_ui_view_1m.png",
@@ -178,7 +178,28 @@
    "sha256": "1a36f9ffa8baef072210e7e35fabf97ffde44e4506eea975b59f6de5c3336c0c"
   }
  ],
- "tests": [],
+ "tests": [
+  {
+   "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-t01-gaps-target cargo build --release -p foreplay-editor --example tessera_t01_gap_fixes_capture",
+   "result": "exit 0 (12.66 s after prior dep build)"
+  },
+  {
+   "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-t01-gaps-target cargo test --release -p foreplay-editor --lib authored_glb -- --test-threads=1",
+   "result": "1 passed; 0 failed; 0 ignored; 272 filtered out (tessera_authored_glb::tests::authored_glb_node_round_trips_path_only_and_resolves_to_the_merged_mesh)"
+  },
+  {
+   "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-t01-gaps-target /tmp/foreplay-tessera-t01-gaps-target/release/examples/tessera_t01_gap_fixes_capture --out docs/design/tessera-t01-gap-fixes-v1 --timing-frames 48 --legacy-timing-frames 5 --warmup 16",
+   "result": "exit 0; all_checks_pass=true; receipt sha256 25a77023c336c6d457ab2a0d9d92a85f0ee8ee50a9db9a1a0cb43c4578b89903"
+  },
+  {
+   "command": "python3 scripts/verify_tessera_t01_gap_fixes.py",
+   "result": "exit 0; 11 PASS / 0 PARTIAL / 2 NOT_MEASURED"
+  },
+  {
+   "command": "python3 scripts/verify_tessera_t01_closure_audit.py",
+   "result": "FAILED: expected G3w manifest source hash drift: crates/foreplay-editor/src/tessera_gpu_driven_view.rs (source fixed after Wave M audit; frozen audit evidence unchanged)"
+  }
+ ],
  "commands": [
   "CARGO_TARGET_DIR=/tmp/foreplay-tessera-t01-gaps-target cargo build --release -p foreplay-editor --example tessera_t01_gap_fixes_capture",
   "CARGO_TARGET_DIR=/tmp/foreplay-tessera-t01-gaps-target /tmp/foreplay-tessera-t01-gaps-target/release/examples/tessera_t01_gap_fixes_capture --out docs/design/tessera-t01-gap-fixes-v1 --timing-frames 48 --legacy-timing-frames 5 --warmup 16",

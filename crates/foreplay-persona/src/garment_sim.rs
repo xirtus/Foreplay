@@ -1655,8 +1655,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the stored CA_tt101 topology, G1 derivative GLB and extracted baseline frames"]
-    #[test]
     #[ignore = "requires shape captures; reads draw 3 (shorts)"]
     fn garment_sim_tina_shorts_static_gate() {
         let Some(root) = std::env::var_os("FOREPLAY_PERSONA_CLOTH_FRAME_DIR") else {
@@ -1747,6 +1745,8 @@ mod tests {
         assert_eq!(failed, 0);
     }
 
+    #[test]
+    #[ignore = "requires the stored CA_tt101 topology, G1 derivative GLB and extracted baseline frames"]
     fn garment_sim_tina_clip_probe() {
         let Some(root) = std::env::var_os("FOREPLAY_PERSONA_CLOTH_FRAME_DIR") else {
             return;

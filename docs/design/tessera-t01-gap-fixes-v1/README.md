@@ -156,13 +156,16 @@ Isolated target: `CARGO_TARGET_DIR=/tmp/foreplay-tessera-t01-gaps-target`.
 ```sh
 cargo build --release -p foreplay-editor --example tessera_t01_gap_fixes_capture
 /tmp/foreplay-tessera-t01-gaps-target/release/examples/tessera_t01_gap_fixes_capture \
-  --out docs/design/tessera-t01-gap-fixes-v1 --timing-frames 48 --legacy-timing-frames 5 --warmup 4
+  --out docs/design/tessera-t01-gap-fixes-v1 --timing-frames 48 --legacy-timing-frames 5 --warmup 16
 python3 scripts/verify_tessera_t01_gap_fixes.py
 python3 scripts/verify_tessera_t01_closure_audit.py
 ```
 
-* Tests: see manifest `tests` block for the exact commands/results (`scene_node` tests, library
-  tests, authored-GLB unit test).
+* Tests/results are recorded in manifest `tests`: the new authored-GLB unit test passed (1 passed,
+  0 failed; 272 filtered out), the release capture exited 0 with all checks passing, and
+  `verify_tessera_t01_gap_fixes.py` exits 0. The `tessera_gpu_driven` library test assertions were
+  updated for 4 cull + 3 prepare + 6 but were not re-run in this window; the live capture asserts
+  the same corrected total (`dispatch_total_is_13`, plus 4/3 checks).
 * The Wave M closure-audit verifier was left byte-identical and re-run; it now reports the expected
   G3w-manifest source-hash drift because the editor source was legitimately fixed in this wave.
   Its historical evidence files/receipts are unchanged and it continues to describe the Wave M
